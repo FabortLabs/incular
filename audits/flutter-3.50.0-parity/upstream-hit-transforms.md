@@ -69,8 +69,40 @@ and keep the corresponding display list unchanged. Native oval clips
 use an analytic oval layer instead of Flutter's internal path layer.
 This comparison establishes layer lifetime, not pixel equivalence.
 
-Pinned :529 uses a 3D X-axis rotation to force composition. Native
-affine rotation retains its real transform layer across the same forced
-paint; that is partial rather than 3D projection parity. The proxy
-suite, five physical-model controls, and fifteen shader/backdrop
-controls passed.
+Pinned :529 and the native test now both use the original 0.1-radian
+X-axis matrix over a repaint boundary under tight 10×10 constraints.
+The native compositor keeps the actual transform layer ID and its
+projected Y scale across a real repaint without layout. This tests
+layer reuse, not perspective or retained depth. Both pinned originals
+and 20 focused native proxy and FittedBox tests passed.
+
+### Layer-link handoff and duplicate leaders
+
+The two pinned `rendering/object_test.dart:386,428` originals pass.
+A checked native frame accepts a link moving between two retained
+leaders in either order. The target at (70, 0) and the target at (70, 30)
+retain their render IDs; the link tracks exactly one after each frame.
+Leaving both attached on the same link produces a typed debug-frame
+error; resolving the conflict restores normal display on the next frame.
+Low-level unchecked composition and release keep the established first
+drawable leader fallback, and separate Incular views retain their
+isolated link scopes.
+
+A singular ancestor also previously let the unlinked follower fallback
+announce a zero-area semantic child. Paint and hits already culled it;
+semantic collection now uses its accumulated world transform and agrees.
+All 29 focused link, boundary, and disposal tests passed.
+
+### Input and paint use different perspective clipping rules
+
+The pinned authored `projective_pointer_divisor_test.dart` switches a
+mounted 20×30 listener between equivalent positive and negative planar
+projections. In both cases local (16,10) projects to view (18,20), and a
+real touch there arrives at the same local coordinate. A touch on the
+inverse horizon, at (26,20), does not reach the listener. Before the fix
+Incular projected the coordinates correctly but dropped the negative
+case in hit testing. It now accepts either finite nonzero divisor without
+changing camera clipping for raster output. The native test checks that
+no rectangle is submitted for the negative case and that changing signs
+retains the listener. The pinned probe and all 42 focused native transform
+and linked-layer checks passed. This does not add an original registration.

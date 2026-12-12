@@ -17,9 +17,24 @@ five existing platform memory-pressure tests and four package-font
 checks. These tests exercise explicit native notification delivery; they
 do not certify automatic detection by each operating-system adapter.
 
-Pinned :46 also passed but is not counted. The native suite checks
-that previous text measures stay usable before refresh, not that a
-custom render mixin exposes the same interface.
+## Deferred custom text layout
+
+The unchanged :46 original passed. Its custom render mixin keeps the
+current text layout valid immediately after the system message.
+Incular's custom single- and multi-child delegates can opt into
+deferred font relayout explicitly. The mounted native fixture caches
+real shaped text in both delegates. Both cached layouts remain
+readable before the next frame, then both refresh exactly once without
+rebuilding widgets. The opted-out peer and following idle frame do not
+relayout. The descriptor API differs from Dart's mixin, so this is a
+paired mismatch.
+
+The previous paragraph/editor tests hit an existing brittle aggregate
+count: a window's viewport is also part of application layout, and both
+assertions failed the same way on the unmodified source. The replacement
+tests check the actual retained leaf's text line storage before and
+after the notice, unchanged measured geometry, and no eager layout.
+All 26 focused Rust system-font and custom-layout checks passed.
 
 Pinned :73 now pairs: the real system channel synchronously marks a
 Banner paint-dirty without moving the deferred paragraph layout boundary.

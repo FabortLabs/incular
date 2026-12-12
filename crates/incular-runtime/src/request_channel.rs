@@ -1,5 +1,5 @@
 //! Private transport and caller lifetime shared by native services.
-use crate::{request_admission::RequestAdmission, tasks::RuntimeWake};
+use super::{request_admission::RequestAdmission, tasks::RuntimeWake};
 use incular_core::IdGenerator;
 use std::{
     future::Future,
@@ -54,6 +54,12 @@ impl<Q> RequestChannel<Q> {
         self.wake();
         Ok(result)
     }
+    /// Reserves an ID for a request generated directly on the UI thread.
+    /// The caller queues it at the same host boundary as other requests.
+    pub(crate) fn reserve_id(&self) -> Option<u64> {
+        self.admission.admit(|| self.next_id.try_next()).flatten()
+    }
+
     pub(crate) fn cancel<I>(&self, sender: &mpsc::Sender<I>, id: I) {
         if self.admission.admit(|| sender.send(id)).is_some() {
             self.wake();

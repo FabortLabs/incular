@@ -12,6 +12,34 @@ pub enum WindowLevel {
     AlwaysOnTop,
 }
 
+/// What a top-level window is for, Flutter's window controller classes
+/// (`WindowController`, `DialogWindowController`, `TooltipWindowController`,
+/// `PopupWindowController` and `SatelliteWindowController`). Hosts style
+/// and focus each kind natively.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum WindowKind {
+    /// An ordinary application window.
+    #[default]
+    Regular,
+    /// A dialog owned by another window.
+    Dialog,
+    /// A borderless, non-activating window that floats above its owner.
+    /// It never takes keyboard focus, so it never reports activation.
+    Tooltip,
+    /// A borderless transient window such as a menu, which takes focus.
+    Popup,
+    /// A tool window that accompanies its owner, such as a palette.
+    Satellite,
+}
+
+impl WindowKind {
+    /// Whether a window of this kind can become the active window.
+    #[must_use]
+    pub const fn can_activate(self) -> bool {
+        !matches!(self, Self::Tooltip)
+    }
+}
+
 /// Strength of a desktop user-attention request.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum UserAttentionType {

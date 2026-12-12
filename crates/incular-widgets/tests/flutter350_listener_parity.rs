@@ -65,34 +65,38 @@ fn a_buttonless_touch_move_delivers_one_hover() {
     assert_eq!(*seen.borrow(), ["bottom"]);
 }
 
-// widgets/listener_test.dart:70,136,207,280. The four positions and two
-// delta fields are observable. Rust RawPointerEvent does not expose a matrix.
+// widgets/listener_test.dart:70,136,207,280. Compare the local values
+// and the six coefficients of the original planar inverse matrix.
 #[test]
 fn original_transformed_touch_and_wheel_event_fields() {
-    for (mode, down, local, local_delta) in [
+    for (mode, down, local, local_delta, inverse) in [
         (
             "offset",
             Offset::new(400., 300.),
             Offset::new(50., 50.),
             Offset::new(20., 30.),
+            [1., 0., 0., 1., -350., -250.],
         ),
         (
             "scale",
             Offset::new(100., 100.),
             Offset::new(50., 50.),
             Offset::new(10., 15.),
+            [0.5, 0., 0., 0.5, 0., 0.],
         ),
         (
             "scale and offset",
             Offset::new(450., 350.),
             Offset::new(50., 50.),
             Offset::new(10., 15.),
+            [0.5, 0., 0., 0.5, -175., -125.],
         ),
         (
             "rotation",
             Offset::new(310., 305.),
             Offset::new(55., 40.),
             Offset::new(30., -20.),
+            [0., -1., 1., 0., -250., 350.],
         ),
     ] {
         let events = Rc::new(RefCell::new(Vec::new()));
@@ -100,11 +104,16 @@ fn original_transformed_touch_and_wheel_event_fields() {
             let events = events.clone();
             move |event| events.borrow_mut().push(event)
         };
+        let routed = Rc::new(RefCell::new(Vec::new()));
         let listener: Widget = Listener::new(Widget::box_(Size::new(100., 100.), Color::WHITE))
             .on_pointer_down(record())
             .on_pointer_move(record())
             .on_pointer_up(record())
             .on_pointer_signal(record())
+            .on_routed_pointer({
+                let routed = routed.clone();
+                move |event| routed.borrow_mut().push(event)
+            })
             .into();
         let scene: Widget = match mode {
             "offset" => Center::new(listener).into(),
@@ -130,6 +139,17 @@ fn original_transformed_touch_and_wheel_event_fields() {
         let _ = tree.scroll_at(down, Offset::new(0., 20.));
         let seen = events.borrow();
         assert_eq!(seen.len(), 4, "{mode}: wheel");
+        assert_eq!(routed.borrow().len(), 4, "{mode}: routed wheel");
+        for (event, routed) in seen.iter().zip(routed.borrow().iter()) {
+            assert_eq!(*event, routed.event, "{mode}: routed value");
+            let actual = routed.transform.unwrap().coefficients();
+            for (got, want) in actual.into_iter().zip(inverse) {
+                assert!(
+                    (got - want).abs() < 0.0001,
+                    "{mode}: actual matrix {actual:?}"
+                );
+            }
+        }
         for (event, want) in seen.iter().zip([
             (down, local, Offset::ZERO, Offset::ZERO),
             (down + moved, local + local_delta, moved, local_delta),
@@ -153,5 +173,45 @@ fn original_transformed_touch_and_wheel_event_fields() {
                 "{mode}: {event:?}"
             );
         }
+    }
+}
+
+#[test]
+fn a_contact_keeps_its_hit_matrix_while_a_wheel_signal_uses_the_new_layout() {
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let scene = |left| {
+        let events = seen.clone();
+        let listener = Listener::new(Widget::box_(Size::new(100., 100.), Color::WHITE))
+            .on_routed_pointer(move |event| events.borrow_mut().push(event));
+        Align::new(
+            Alignment::TOP_LEFT,
+            Transform::new(Affine::translation(Offset::new(left, 0.)), listener),
+        )
+        .into()
+    };
+    let mut tree = mount(scene(10.));
+    let before = Offset::new(35., 30.);
+    let after = Offset::new(65., 40.);
+    touch(&mut tree, PointerPhase::Down, before, 1);
+    tree.update(tree.root().unwrap(), scene(50.)).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    touch(&mut tree, PointerPhase::Move, after, 1);
+    tree.scroll_at(after, Offset::new(0., 20.));
+    touch(&mut tree, PointerPhase::Up, after, 0);
+
+    let seen = seen.borrow();
+    assert_eq!(seen.len(), 4);
+    for (event, left, local_x) in [
+        (seen[0], -10., 25.),
+        (seen[1], -10., 55.),
+        (seen[2], -50., 15.),
+        (seen[3], -10., 55.),
+    ] {
+        assert_eq!(
+            event.transform.unwrap().coefficients(),
+            [1., 0., 0., 1., left, 0.]
+        );
+        assert_eq!(event.event.local_position.x, local_x);
     }
 }

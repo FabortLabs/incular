@@ -1,25 +1,31 @@
 //! Route information, router delegates, and application back dispatch.
 //!
 //! This module is the renderer-independent counterpart of Flutter's
-//! `Router` family.  It deliberately keeps route parsing synchronous: Incular
-//! builds widgets synchronously, so an asynchronous platform/parser can feed
-//! a later [`RouteInformationProvider::set_value`] update after completing its
-//! own work.  The retained delegate/provider subscriptions, restoration
-//! snapshot, reporting policy, and back transaction are still owned here.
+//! `Router` family. Parsing and delegate application run synchronously by
+//! default, but can defer completion without blocking the UI or replacing the
+//! currently accepted route. The router owns its subscriptions, restoration
+//! snapshot, reporting policy, and back transaction.
 
 use super::Widget;
 use crate::back_gesture::{
     BackGestureObserver, BackGestureObserverRegistration, add_shared_back_gesture_observer,
 };
-use incular_core::{RestorationKey, RestorationScope};
+use crate::{BuildContext, UiFuture};
+use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
+#[cfg(debug_assertions)]
+use incular_core::FlutterErrorDetails;
+use incular_core::{FlutterError, RestorationKey, RestorationScope};
 use serde_json::{Value, json};
 use std::{
+    any::Any,
     cell::{Cell, RefCell},
     collections::BTreeMap,
     fmt,
     rc::{Rc, Weak},
 };
 type RouteParser<T> = Rc<dyn Fn(&RouteInformation) -> Result<T, RouterError>>;
+type ContextRouteParser<T> =
+    Rc<dyn for<'a> Fn(&RouteInformation, &BuildContext<'a>) -> RouteWork<T>>;
 type RouteRestorer<T> = Rc<dyn Fn(&T) -> Result<RouteInformation, RouterError>>;
 type SetRoutePath<T> = Rc<dyn Fn(T) -> Result<(), RouterError>>;
 type PopRoute = Rc<dyn Fn() -> bool>;
@@ -56,6 +62,7 @@ pub fn normalize_route_location(location: &str) -> String {
 #[derive(Clone, Debug, PartialEq)]
 pub struct RouteInformation {
     location: String,
+    platform_uri: Option<Box<str>>,
     state: Option<Value>,
 }
 
@@ -65,6 +72,7 @@ impl RouteInformation {
     pub fn new(location: impl AsRef<str>) -> Self {
         Self {
             location: normalize_route_location(location.as_ref()),
+            platform_uri: None,
             state: None,
         }
     }
@@ -74,20 +82,57 @@ impl RouteInformation {
     pub fn with_state(location: impl AsRef<str>, state: Option<Value>) -> Self {
         Self {
             location: normalize_route_location(location.as_ref()),
+            platform_uri: None,
             state,
         }
     }
 
-    /// Returns the normalized route location.
+    /// Parses a URI instead of normalizing it as a named route.
+    ///
+    /// Unlike [`Self::new`], this preserves a relative path as relative and
+    /// keeps any scheme or authority in [`Self::uri`].
+    #[must_use]
+    pub fn from_uri(uri: impl AsRef<str>) -> Self {
+        Self::with_uri_state(uri, None)
+    }
+
+    /// Parses a URI and associates a serializable platform state payload.
+    #[must_use]
+    pub fn with_uri_state(uri: impl AsRef<str>, state: Option<Value>) -> Self {
+        super::route_uri::parse(uri.as_ref(), state)
+    }
+
+    /// Creates route information from an embedder's parsed URI. The legacy
+    /// location omits the scheme and authority and may be a relative route.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_platform_uri(uri: String, location: String, state: Option<Value>) -> Self {
+        Self {
+            platform_uri: Some(uri.into_boxed_str()),
+            location,
+            state,
+        }
+    }
+
+    /// Returns the named route location. For platform URIs this is the
+    /// legacy path, query, and fragment without the scheme or authority.
     #[must_use]
     pub fn location(&self) -> &str {
         &self.location
     }
 
-    /// `uri` is an explicit alias for callers that model Flutter's URI API.
+    /// Returns the full URI when constructed from a URI; otherwise the
+    /// normalized named location.
     #[must_use]
     pub fn uri(&self) -> &str {
-        self.location()
+        self.platform_uri.as_deref().unwrap_or(&self.location)
+    }
+
+    /// Whether these routes address the same history location, ignoring
+    /// state, authority, scheme, and query ordering but not duplicates.
+    #[must_use]
+    pub fn same_history_location(&self, other: &Self) -> bool {
+        super::route_uri::same_history_location(self.uri(), other.uri())
     }
 
     /// Returns the optional platform state payload.
@@ -106,10 +151,11 @@ impl RouteInformation {
     /// Encodes route information for a [`RestorationScope`].
     #[must_use]
     pub fn to_json(&self) -> Value {
-        json!({
-            "location": self.location,
-            "state": self.state,
-        })
+        if let Some(uri) = self.platform_uri.as_deref() {
+            json!({ "location": self.location, "state": self.state, "uri": uri })
+        } else {
+            json!({ "location": self.location, "state": self.state })
+        }
     }
 
     /// Decodes route information written by [`Self::to_json`].
@@ -121,13 +167,17 @@ impl RouteInformation {
             .get("location")
             .and_then(Value::as_str)
             .ok_or_else(|| RouterError::Restoration("route information has no location".into()))?;
-        Ok(Self::with_state(
-            location,
-            object
-                .get("state")
-                .cloned()
-                .filter(|state| !state.is_null()),
-        ))
+        let state = object
+            .get("state")
+            .cloned()
+            .filter(|state| !state.is_null());
+        Ok(
+            if let Some(uri) = object.get("uri").and_then(Value::as_str) {
+                Self::from_platform_uri(uri.to_owned(), location.to_owned(), state)
+            } else {
+                Self::with_state(location, state)
+            },
+        )
     }
 }
 
@@ -152,7 +202,7 @@ impl From<String> for RouteInformation {
 /// How a router report should affect platform history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RouteInformationReportingType {
-    /// Do not report this change to the platform.
+    /// Use this provider's default history policy.
     #[default]
     None,
     /// Replace the current platform entry without adding history.
@@ -170,6 +220,9 @@ pub enum RouterError {
     /// A parser rejected route information.
     #[error("route parser: {0}")]
     Parse(String),
+    /// A named route could not be built by the route table or its fallback.
+    #[error(transparent)]
+    RouteGeneration(incular_core::FlutterError),
     /// A delegate rejected a parsed route configuration.
     #[error("router delegate: {0}")]
     Delegate(String),
@@ -193,6 +246,14 @@ pub struct RouteInformationSubscription {
     _listener: Option<RouteInformationListener>,
 }
 
+impl RouteInformationSubscription {
+    pub(super) fn new(listener: RouteInformationListener) -> Self {
+        Self {
+            _listener: Some(listener),
+        }
+    }
+}
+
 impl fmt::Debug for RouteInformationSubscription {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("RouteInformationSubscription(..)")
@@ -206,6 +267,12 @@ pub type RouteInformationListener = Rc<dyn Fn(RouteInformation)>;
 pub trait RouteInformationProvider: 'static {
     /// Returns the current platform route.
     fn value(&self) -> RouteInformation;
+
+    /// Whether an incoming platform message should be claimed. Explicit
+    /// platform-history providers opt in only while they have listeners.
+    fn accepts_platform_updates(&self) -> bool {
+        true
+    }
 
     /// Publishes a platform-originated route change into this provider.
     ///
@@ -339,19 +406,89 @@ impl RouteInformationProvider for MemoryRouteInformationProvider {
         information: RouteInformation,
         reporting: RouteInformationReportingType,
     ) -> Result<(), RouterError> {
-        if reporting != RouteInformationReportingType::None {
-            let mut state = self.state.borrow_mut();
-            state.value = information.clone();
-            state.reports.push((information, reporting));
-        }
+        let mut state = self.state.borrow_mut();
+        state.value = information.clone();
+        state.reports.push((information, reporting));
         Ok(())
+    }
+}
+
+type RouteWorkCompletion<T> = Box<dyn FnOnce(Result<T, RouterError>)>;
+type RouteWorkLease = Box<dyn Any>;
+type DeferredRouteWork<T> = Box<dyn FnOnce(RouteWorkCompletion<T>) -> Option<RouteWorkLease>>;
+type ResumeRouteWork<T, U> = fn(
+    &Rc<RefCell<RouterRuntime<T>>>,
+    RouteAttempt,
+    Result<U, RouterError>,
+) -> Result<(), RouterError>;
+
+/// One parser or delegate operation: immediate, or deferred on the UI thread.
+///
+/// This leaves the ordinary synchronous path allocation-free and does not
+/// require synchronous route types to implement `Clone`.
+pub struct RouteWork<T>(RouteWorkState<T>);
+
+enum RouteWorkState<T> {
+    Ready(Result<T, RouterError>),
+    Deferred(DeferredRouteWork<T>),
+}
+
+impl<T: 'static> RouteWork<T> {
+    /// An operation which is already complete.
+    pub fn ready(outcome: Result<T, RouterError>) -> Self {
+        Self(RouteWorkState::Ready(outcome))
+    }
+
+    /// Completes when this UI-thread future finishes. The router keeps the
+    /// completion subscribed only while the operation is current.
+    pub fn from_future(future: UiFuture<T, RouterError>) -> Self
+    where
+        T: Clone,
+    {
+        Self(RouteWorkState::Deferred(Box::new(move |handle| {
+            future
+                .listen_once(handle)
+                .map(move |lease| Box::new((lease, future)) as RouteWorkLease)
+        })))
     }
 }
 
 /// Parses and restores a typed router configuration.
 pub trait RouteInformationParser<T>: 'static {
     /// Parses platform route information into delegate configuration.
-    fn parse_route_information(&self, information: &RouteInformation) -> Result<T, RouterError>;
+    fn parse_route_information(&self, _information: &RouteInformation) -> Result<T, RouterError> {
+        Err(RouterError::Parse(
+            "this parser requires asynchronous route work".into(),
+        ))
+    }
+
+    /// Starts parsing platform route information. Implement this hook
+    /// instead of the synchronous method when the result can be deferred.
+    fn parse_route_information_work(&self, information: &RouteInformation) -> RouteWork<T>
+    where
+        T: 'static,
+    {
+        RouteWork::ready(self.parse_route_information(information))
+    }
+
+    /// Whether this parser must run at its mounted build context.
+    fn uses_build_context(&self) -> bool {
+        false
+    }
+
+    /// Parses with a mounted context. Tracked inherited reads invalidate only
+    /// the router's parsing builder; untracked reads do not request a reparse.
+    /// A custom implementation should return true from [`Self::uses_build_context`].
+    fn parse_route_information_with_dependencies(
+        &self,
+        information: &RouteInformation,
+        _context: &BuildContext<'_>,
+    ) -> RouteWork<T>
+    where
+        T: 'static,
+    {
+        self.parse_route_information_work(information)
+    }
 
     /// Converts the delegate's current configuration back into route information.
     fn restore_route_information(&self, configuration: &T)
@@ -360,14 +497,26 @@ pub trait RouteInformationParser<T>: 'static {
 
 /// A closure-backed route parser for application-owned route types.
 pub struct ClosureRouteInformationParser<T> {
-    parse: RouteParser<T>,
+    parse: ClosureRouteParser<T>,
     restore: RouteRestorer<T>,
+}
+
+enum ClosureRouteParser<T> {
+    Synchronous(RouteParser<T>),
+    Contextual(ContextRouteParser<T>),
 }
 
 impl<T> Clone for ClosureRouteInformationParser<T> {
     fn clone(&self) -> Self {
         Self {
-            parse: self.parse.clone(),
+            parse: match &self.parse {
+                ClosureRouteParser::Synchronous(parse) => {
+                    ClosureRouteParser::Synchronous(parse.clone())
+                }
+                ClosureRouteParser::Contextual(parse) => {
+                    ClosureRouteParser::Contextual(parse.clone())
+                }
+            },
             restore: self.restore.clone(),
         }
     }
@@ -381,7 +530,34 @@ impl<T> ClosureRouteInformationParser<T> {
         restore: impl Fn(&T) -> Result<RouteInformation, RouterError> + 'static,
     ) -> Self {
         Self {
-            parse: Rc::new(parse),
+            parse: ClosureRouteParser::Synchronous(Rc::new(parse)),
+            restore: Rc::new(restore),
+        }
+    }
+
+    /// Creates a parser that reads inherited state during the router's build.
+    #[must_use]
+    pub fn with_dependencies(
+        parse: impl for<'a> Fn(&RouteInformation, &BuildContext<'a>) -> Result<T, RouterError> + 'static,
+        restore: impl Fn(&T) -> Result<RouteInformation, RouterError> + 'static,
+    ) -> Self
+    where
+        T: 'static,
+    {
+        Self::with_dependency_work(
+            move |info, context| RouteWork::ready(parse(info, context)),
+            restore,
+        )
+    }
+
+    /// Creates a context-dependent parser that may defer its result.
+    #[must_use]
+    pub fn with_dependency_work(
+        parse: impl for<'a> Fn(&RouteInformation, &BuildContext<'a>) -> RouteWork<T> + 'static,
+        restore: impl Fn(&T) -> Result<RouteInformation, RouterError> + 'static,
+    ) -> Self {
+        Self {
+            parse: ClosureRouteParser::Contextual(Rc::new(parse)),
             restore: Rc::new(restore),
         }
     }
@@ -389,7 +565,27 @@ impl<T> ClosureRouteInformationParser<T> {
 
 impl<T: 'static> RouteInformationParser<T> for ClosureRouteInformationParser<T> {
     fn parse_route_information(&self, information: &RouteInformation) -> Result<T, RouterError> {
-        (self.parse)(information)
+        match &self.parse {
+            ClosureRouteParser::Synchronous(parse) => parse(information),
+            ClosureRouteParser::Contextual(_) => Err(RouterError::Parse(
+                "this parser requires a mounted Router context".into(),
+            )),
+        }
+    }
+
+    fn uses_build_context(&self) -> bool {
+        matches!(&self.parse, ClosureRouteParser::Contextual(_))
+    }
+
+    fn parse_route_information_with_dependencies(
+        &self,
+        information: &RouteInformation,
+        context: &BuildContext<'_>,
+    ) -> RouteWork<T> {
+        match &self.parse {
+            ClosureRouteParser::Synchronous(parse) => RouteWork::ready(parse(information)),
+            ClosureRouteParser::Contextual(parse) => parse(information, context),
+        }
     }
 
     fn restore_route_information(
@@ -454,6 +650,22 @@ pub trait RouterDelegate<T>: 'static {
     /// Applies restored state.  The default forwards to the new-route hook.
     fn set_restored_route_path(&self, configuration: T) -> Result<(), RouterError> {
         self.set_new_route_path(configuration)
+    }
+
+    /// Starts a new-route update. Override when applying a route can defer.
+    fn set_new_route_path_work(&self, configuration: T) -> RouteWork<()> {
+        RouteWork::ready(self.set_new_route_path(configuration))
+    }
+
+    /// Starts an initial-route update. The default preserves the synchronous
+    /// initial-route hook; asynchronous delegates can forward to new-route work.
+    fn set_initial_route_path_work(&self, configuration: T) -> RouteWork<()> {
+        RouteWork::ready(self.set_initial_route_path(configuration))
+    }
+
+    /// Starts a restored-route update, preserving the synchronous hook by default.
+    fn set_restored_route_path_work(&self, configuration: T) -> RouteWork<()> {
+        RouteWork::ready(self.set_restored_route_path(configuration))
     }
 
     /// Handles one system back request.  `true` means the delegate consumed it.
@@ -670,6 +882,10 @@ impl fmt::Debug for BackButtonDispatcher {
 }
 
 impl BackButtonDispatcher {
+    pub(crate) fn same_dispatcher(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
+    }
+
     /// Adds a callback.  Newer callbacks get first refusal, matching nested
     /// Flutter back-dispatcher priority.
     pub fn add_callback(&self, callback: impl Fn() -> bool + 'static) -> BackCallbackSubscription {
@@ -698,14 +914,11 @@ impl BackButtonDispatcher {
         }
     }
 
-    /// Flutter `hasCallbacks`: whether a live callback is registered.
+    /// Flutter `hasCallbacks`: whether a live callback or prioritized child
+    /// can handle a notification.
     #[must_use]
     pub fn has_callbacks(&self) -> bool {
-        self.state
-            .borrow()
-            .callbacks
-            .values()
-            .any(|callback| callback.strong_count() > 0)
+        self.state.borrow().has_callbacks()
     }
 
     /// Flutter `createChildBackButtonDispatcher`: a dispatcher for a nested
@@ -725,12 +938,24 @@ impl BackButtonDispatcher {
         if !child.is_child_of(self) {
             return;
         }
-        let target = Rc::downgrade(&child.dispatcher.state);
-        let mut state = self.state.borrow_mut();
-        state
-            .children
-            .retain(|entry| entry.strong_count() > 0 && !entry.ptr_eq(&target));
-        state.children.push(target);
+        self.prioritize_child(&child.dispatcher);
+    }
+
+    fn prioritize_child(&self, child: &Self) {
+        let target = Rc::downgrade(&child.state);
+        let ancestor = {
+            let mut state = self.state.borrow_mut();
+            state
+                .children
+                .retain(|entry| entry.strong_count() > 0 && !entry.ptr_eq(&target));
+            state.children.push(target);
+            state.parent.as_ref().and_then(Weak::upgrade)
+        };
+        // Flutter's ChildBackButtonDispatcher.deferTo promotes this branch
+        // all the way to the root without clearing its own prioritized child.
+        if let Some(state) = ancestor {
+            Self { state }.prioritize_child(self);
+        }
     }
 
     /// Flutter `forget`: stops consulting `child` before this dispatcher's
@@ -873,6 +1098,15 @@ impl fmt::Debug for BackCallbackSubscription {
     }
 }
 
+impl BackDispatcherState {
+    fn has_callbacks(&self) -> bool {
+        self.callbacks
+            .values()
+            .any(|entry| entry.strong_count() > 0)
+            || self.children.iter().any(|entry| entry.strong_count() > 0)
+    }
+}
+
 impl Drop for BackCallbackSubscription {
     fn drop(&mut self) {
         let Some(dispatcher) = self.dispatcher.upgrade() else {
@@ -881,11 +1115,7 @@ impl Drop for BackCallbackSubscription {
         let (parent, platform_observer) = {
             let mut state = dispatcher.borrow_mut();
             state.callbacks.remove(&self.id);
-            let empty = !state
-                .callbacks
-                .values()
-                .any(|callback| callback.strong_count() > 0);
-            if empty {
+            if !state.has_callbacks() {
                 (
                     state.parent.as_ref().and_then(Weak::upgrade),
                     state.platform_observer.take(),
@@ -986,6 +1216,7 @@ impl From<RootBackButtonDispatcher> for BackButtonDispatcher {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NavigationNotificationKind {
     RouteInformationChanged,
+    RouteStackChanged,
     DelegateChanged,
     Restored,
     BackHandled,
@@ -993,7 +1224,7 @@ pub enum NavigationNotificationKind {
     ParseFailed,
 }
 
-/// A router event suitable for an application-level notification hook.
+/// A route event delivered to a router listener or bubbled by a mounted navigator.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NavigationNotification {
     pub kind: NavigationNotificationKind,
@@ -1143,6 +1374,7 @@ pub struct Router<T> {
     config: RouterConfig<T>,
     from_explicit_config: bool,
     restoration: Option<RouterRestoration>,
+    restoration_id: Option<RestorationKey>,
     listeners: NavigationNotificationListeners,
 }
 
@@ -1152,6 +1384,7 @@ impl<T> Clone for Router<T> {
             config: self.config.clone(),
             from_explicit_config: self.from_explicit_config,
             restoration: self.restoration.clone(),
+            restoration_id: self.restoration_id.clone(),
             listeners: self.listeners.clone(),
         }
     }
@@ -1162,7 +1395,10 @@ impl<T> fmt::Debug for Router<T> {
         formatter
             .debug_struct("Router")
             .field("config", &self.config)
-            .field("restorable", &self.restoration.is_some())
+            .field(
+                "restorable",
+                &(self.restoration.is_some() || self.restoration_id.is_some()),
+            )
             .finish()
     }
 }
@@ -1187,6 +1423,20 @@ impl<T: 'static> Router<T> {
         )
     }
 
+    /// Supplies a parser without installing a platform provider.
+    ///
+    /// A delegate can manage its own routes while the parser serializes its
+    /// configuration for restoration. No platform startup path is invented.
+    #[must_use]
+    pub fn with_route_information_parser(
+        delegate: impl RouterDelegate<T>,
+        parser: impl RouteInformationParser<T>,
+    ) -> Self {
+        let mut config = RouterConfig::new(delegate);
+        config.route_information_parser = Some(Rc::new(parser));
+        Self::from_parts(config, false)
+    }
+
     /// Uses the default platform route, `/`, with a parser. Hosts with a
     /// different initial location can pass an explicit provider instead.
     #[must_use]
@@ -1203,11 +1453,12 @@ impl<T: 'static> Router<T> {
         Self::from_parts(config, true)
     }
 
-    fn from_parts(config: RouterConfig<T>, from_explicit_config: bool) -> Self {
+    pub(super) fn from_parts(config: RouterConfig<T>, from_explicit_config: bool) -> Self {
         Self {
             config,
             from_explicit_config,
             restoration: None,
+            restoration_id: None,
             listeners: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -1216,6 +1467,17 @@ impl<T: 'static> Router<T> {
     #[must_use]
     pub fn restoration_scope(mut self, scope: RestorationScope, key: RestorationKey) -> Self {
         self.restoration = Some(RouterRestoration { scope, key });
+        self.restoration_id = None;
+        self
+    }
+
+    /// Claims a child bucket in the mounted restoration scope. Rebinding the
+    /// ambient scope applies its saved route through the restoration hook
+    /// without replacing this router's delegate or its mounted subtree.
+    #[must_use]
+    pub fn restoration_id(mut self, id: RestorationKey) -> Self {
+        self.restoration = None;
+        self.restoration_id = Some(id);
         self
     }
 
@@ -1229,6 +1491,71 @@ impl<T: 'static> Router<T> {
         NavigationNotificationSubscription {
             _listener: Some(listener),
         }
+    }
+
+    /// Returns the nearest router when its route type is `T`.
+    ///
+    /// The lookup stops at the nearest router, even if its route type is
+    /// different from `T`.
+    #[must_use]
+    pub fn maybe_of(context: &BuildContext<'_>) -> Option<Rc<Self>> {
+        context
+            .depend_on_shared::<RouterScope>()?
+            .descriptor
+            .clone()
+            .downcast()
+            .ok()
+    }
+
+    /// Returns the nearest router of the requested route type.
+    ///
+    /// # Panics
+    /// Panics with a [`FlutterError`] if the context is not below a router
+    /// of this route type.
+    #[track_caller]
+    #[must_use]
+    pub fn of(context: &BuildContext<'_>) -> Rc<Self> {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            std::panic::panic_any(FlutterError::new(
+                "Router operation requested with a context that does not include a Router of the requested route type.\nUse a descendant BuildContext from that Router's subtree.",
+            ))
+        })
+    }
+
+    /// Captures the nearest router's history handle for event callbacks.
+    #[must_use]
+    pub fn maybe_history_of(context: &BuildContext<'_>) -> Option<RouterHistory> {
+        Some(context.find_shared::<RouterScope>()?.history.clone())
+    }
+
+    /// Captures the nearest router's history handle.
+    ///
+    /// # Panics
+    /// Panics if the context has no router ancestor.
+    #[track_caller]
+    #[must_use]
+    pub fn history_of(context: &BuildContext<'_>) -> RouterHistory {
+        Self::maybe_history_of(context).unwrap_or_else(|| {
+            std::panic::panic_any(FlutterError::new(
+                "Router history requested with a context that does not include a Router.",
+            ))
+        })
+    }
+
+    /// Forces a history push even if the URI does not change.
+    pub fn navigate<R>(context: &BuildContext<'_>, action: impl FnOnce() -> R) -> R {
+        Self::history_of(context).navigate(action)
+    }
+
+    /// Updates the current history entry without pushing a new one.
+    pub fn neglect<R>(context: &BuildContext<'_>, action: impl FnOnce() -> R) -> R {
+        Self::history_of(context).neglect(action)
+    }
+
+    /// Returns this router's configuration without replacing its components.
+    #[must_use]
+    pub fn config(&self) -> &RouterConfig<T> {
+        &self.config
     }
 
     /// Returns the configured route provider, if one is installed.
@@ -1258,9 +1585,14 @@ impl<T: 'static> Router<T> {
     #[must_use]
     pub fn into_widget(self) -> Widget {
         let runtime = RouterRuntime::new(self);
-        let revision = runtime.borrow().revision.clone();
-        let retained = runtime.clone();
-        Widget::stateful_builder(revision, move |_| RouterRuntime::build_widget(&retained))
+        Widget::mount_scoped_builder(
+            |_| RouterReportMount(RefCell::new(Weak::<RefCell<RouterRuntime<T>>>::new())),
+            move |mount, context| {
+                mount.bind(&runtime);
+                RouterRuntime::sync_ambient_restoration(&runtime, context);
+                RouterRuntime::content_widget(&runtime)
+            },
+        )
     }
 
     /// Alias for [`Self::into_widget`] useful in an application root builder.
@@ -1276,19 +1608,92 @@ impl<T: 'static> From<Router<T>> for Widget {
     }
 }
 
-#[derive(Clone, Copy)]
+/// A mounted router's history controls, safe to keep in UI event handlers.
+#[derive(Clone)]
+pub struct RouterHistory {
+    set_mode: Rc<dyn Fn(RouteInformationReportingType)>,
+}
+
+impl RouterHistory {
+    /// Routes resulting from this callback push an entry, including runs
+    /// where only state changes or the route information stays identical.
+    pub fn navigate<R>(&self, action: impl FnOnce() -> R) -> R {
+        (self.set_mode)(RouteInformationReportingType::Navigate);
+        action()
+    }
+
+    /// Routes resulting from this callback replace the current history
+    /// entry, including runs that change the location.
+    pub fn neglect<R>(&self, action: impl FnOnce() -> R) -> R {
+        (self.set_mode)(RouteInformationReportingType::Neglect);
+        action()
+    }
+}
+
+struct RouterReportMount<T: 'static>(RefCell<Weak<RefCell<RouterRuntime<T>>>>);
+
+impl<T: 'static> crate::tree::RetainedState for RouterReportMount<T> {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl<T: 'static> RouterReportMount<T> {
+    fn bind(&self, runtime: &Rc<RefCell<RouterRuntime<T>>>) {
+        let target = Rc::downgrade(runtime);
+        if self.0.borrow().ptr_eq(&target) {
+            return;
+        }
+        let old = self.0.replace(target);
+        if let Some(old) = old.upgrade() {
+            old.borrow_mut().release_report_mount();
+        }
+        runtime.borrow_mut().report_mounts += 1;
+        RouterRuntime::schedule_route_report(runtime);
+    }
+}
+
+impl<T: 'static> Drop for RouterReportMount<T> {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.0.get_mut().upgrade() {
+            runtime.borrow_mut().release_report_mount();
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum RouteApplyKind {
     Initial,
     Restored,
     New,
 }
 
+struct RouteAttempt {
+    information: RouteInformation,
+    kind: RouteApplyKind,
+    transaction: u64,
+    operation: u64,
+    generation: u64,
+    deferred: bool,
+}
+
+#[derive(Default)]
+struct ContextualRouteParse {
+    revision: Rc<Cell<u64>>,
+    pending: Option<(RouteInformation, RouteApplyKind)>,
+}
+
+struct AmbientRouterRestoration {
+    id: RestorationKey,
+    initialized: bool,
+    parent: Option<RestorationScope>,
+}
+
 struct RouterRuntime<T: 'static> {
     provider: Option<Rc<dyn RouteInformationProvider>>,
     parser: Option<Rc<dyn RouteInformationParser<T>>>,
     delegate: Rc<dyn RouterDelegate<T>>,
-    back_dispatcher: BackButtonDispatcher,
+    scope: Rc<RouterScope>,
     restoration: Option<RouterRestoration>,
+    ambient_restoration: Option<AmbientRouterRestoration>,
     listeners: NavigationNotificationListeners,
     current: Option<RouteInformation>,
     revision: Rc<Cell<u64>>,
@@ -1297,6 +1702,15 @@ struct RouterRuntime<T: 'static> {
     /// a newer commit preempts older operations.  Failed operations never
     /// bump it, so they preempt nothing.
     transaction: u64,
+    /// A new request or back dispatch invalidates deferred continuations,
+    /// even if it has not yet committed a new route.
+    generation: u64,
+    pending_work: Option<(u64, RouteWorkLease)>,
+    contextual_parse: Option<ContextualRouteParse>,
+    report_mounts: usize,
+    report_epoch: u64,
+    report_queued: bool,
+    report_intent: RouteInformationReportingType,
     /// Allocates operation numbers, one per route application, at that
     /// application's entry.  Numbers are never compared for commit rights
     /// (only `transaction` grants those); they attribute delegate reactions
@@ -1355,23 +1769,58 @@ impl SubscriptionKeepAlive {
 
 impl<T: 'static> RouterRuntime<T> {
     fn new(router: Router<T>) -> Rc<RefCell<Self>> {
-        let config = router.config;
-        let back_dispatcher = config.back_button_dispatcher.clone().unwrap_or_default();
-        let runtime = Rc::new(RefCell::new(Self {
-            provider: config.route_information_provider,
-            parser: config.route_information_parser,
-            delegate: config.router_delegate,
-            back_dispatcher,
-            restoration: router.restoration,
-            listeners: router.listeners,
-            current: None,
-            revision: Rc::new(Cell::new(0)),
-            transaction: 0,
-            next_operation: 0,
-            open_operation: None,
-            pending_delegate: None,
-            subscriptions: Vec::new(),
-        }));
+        let descriptor = Rc::new(router);
+        let config = descriptor.config.clone();
+        let contextual_parse = config
+            .route_information_parser
+            .as_ref()
+            .filter(|parser| parser.uses_build_context())
+            .map(|_| ContextualRouteParse::default());
+        let runtime = Rc::new_cyclic(|weak: &Weak<RefCell<Self>>| {
+            let history = RouterHistory {
+                set_mode: Rc::new({
+                    let weak = weak.clone();
+                    move |mode| {
+                        if let Some(runtime) = weak.upgrade() {
+                            Self::set_report_intent(&runtime, mode);
+                        }
+                    }
+                }),
+            };
+            RefCell::new(Self {
+                provider: config.route_information_provider,
+                parser: config.route_information_parser,
+                delegate: config.router_delegate,
+                scope: Rc::new(RouterScope {
+                    descriptor: descriptor.clone(),
+                    back_dispatcher: config.back_button_dispatcher,
+                    history,
+                }),
+                restoration: descriptor.restoration.clone(),
+                ambient_restoration: descriptor.restoration_id.clone().map(|id| {
+                    AmbientRouterRestoration {
+                        id,
+                        initialized: false,
+                        parent: None,
+                    }
+                }),
+                listeners: descriptor.listeners.clone(),
+                current: None,
+                revision: Rc::new(Cell::new(0)),
+                transaction: 0,
+                generation: 0,
+                pending_work: None,
+                contextual_parse,
+                report_mounts: 0,
+                report_epoch: 0,
+                report_queued: false,
+                report_intent: RouteInformationReportingType::None,
+                next_operation: 0,
+                open_operation: None,
+                pending_delegate: None,
+                subscriptions: Vec::new(),
+            })
+        });
 
         let weak_runtime = Rc::downgrade(&runtime);
         // Release the borrow before `subscribe`: the provider is application
@@ -1397,11 +1846,18 @@ impl<T: 'static> RouterRuntime<T> {
         };
 
         let weak_runtime = Rc::downgrade(&runtime);
-        let back_subscription = runtime.borrow().back_dispatcher.add_callback(move || {
-            weak_runtime
-                .upgrade()
-                .is_some_and(|runtime| Self::handle_back(&runtime))
-        });
+        let back_subscription = runtime
+            .borrow()
+            .scope
+            .back_dispatcher
+            .as_ref()
+            .map(|dispatcher| {
+                dispatcher.add_callback(move || {
+                    weak_runtime
+                        .upgrade()
+                        .is_some_and(|runtime| Self::handle_back(&runtime))
+                })
+            });
 
         {
             let mut state = runtime.borrow_mut();
@@ -1413,30 +1869,138 @@ impl<T: 'static> RouterRuntime<T> {
             state
                 .subscriptions
                 .push(SubscriptionKeepAlive::Delegate(delegate_subscription));
-            state
-                .subscriptions
-                .push(SubscriptionKeepAlive::Back(back_subscription));
+            if let Some(subscription) = back_subscription {
+                state
+                    .subscriptions
+                    .push(SubscriptionKeepAlive::Back(subscription));
+            }
         }
-        Self::initialize(&runtime);
+        if runtime.borrow().ambient_restoration.is_none() {
+            Self::initialize(&runtime);
+        }
         runtime
     }
 
-    fn initialize(runtime: &Rc<RefCell<Self>>) {
-        let (restoration, provider, parser) = {
-            let state = runtime.borrow();
+    fn sync_ambient_restoration(runtime: &Rc<RefCell<Self>>, context: &BuildContext<'_>) {
+        if runtime.borrow().ambient_restoration.is_none() {
+            return;
+        }
+        let parent = crate::current_restoration_scope(context);
+        let (first, retired) = {
+            let mut state = runtime.borrow_mut();
+            let ambient = state.ambient_restoration.as_mut().unwrap();
+            if ambient.initialized && ambient.parent == parent {
+                return;
+            }
+            let first = !ambient.initialized;
+            ambient.initialized = true;
+            let restoration = parent.as_ref().map(|parent| RouterRestoration {
+                scope: parent.child_unchecked(ambient.id.clone()),
+                key: RestorationKey::new("route").expect("valid router state key"),
+            });
+            ambient.parent = parent;
+            state.restoration = restoration;
+            state.generation = state.generation.wrapping_add(1);
+            let retired = state.cancel_pending_work();
+            if let Some(context) = &mut state.contextual_parse {
+                context.pending = None;
+            }
+            (first, retired)
+        };
+        drop(retired);
+        let revision = runtime.borrow().revision.clone();
+        revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        if first || runtime.borrow().restoration.is_some() {
+            Self::initialize(runtime);
+        }
+    }
+
+    fn release_report_mount(&mut self) {
+        self.report_mounts -= 1;
+        if self.report_mounts == 0 {
+            self.report_epoch = self.report_epoch.wrapping_add(1);
+            self.report_queued = false;
+            self.report_intent = RouteInformationReportingType::None;
+        }
+    }
+
+    fn set_report_intent(runtime: &Rc<RefCell<Self>>, intent: RouteInformationReportingType) {
+        let previous = {
+            let mut state = runtime.borrow_mut();
+            if state.report_mounts == 0 {
+                return;
+            }
+            std::mem::replace(&mut state.report_intent, intent)
+        };
+        #[cfg(debug_assertions)]
+        if previous != intent && previous != RouteInformationReportingType::None {
+            FlutterError::report_error(&FlutterErrorDetails::new(
+                "Both Router.navigate and Router.neglect were called in the same frame. Use only one history mode per frame.",
+            ));
+        }
+        #[cfg(not(debug_assertions))]
+        let _ = previous;
+        Self::schedule_route_report(runtime);
+        schedule_frame();
+    }
+
+    fn schedule_route_report(runtime: &Rc<RefCell<Self>>) {
+        let epoch = {
+            let mut state = runtime.borrow_mut();
+            if state.report_mounts == 0 || state.provider.is_none() || state.report_queued {
+                return;
+            }
+            state.report_queued = true;
+            state.report_epoch
+        };
+        let runtime = Rc::downgrade(runtime);
+        add_post_frame_callback(move |_| {
+            if let Some(runtime) = runtime.upgrade() {
+                Self::report_route_information(&runtime, epoch);
+            }
+        });
+    }
+
+    fn report_route_information(runtime: &Rc<RefCell<Self>>, epoch: u64) {
+        let (delegate, parser, provider, intent, revision) = {
+            let mut state = runtime.borrow_mut();
+            if state.report_epoch != epoch || state.report_mounts == 0 {
+                return;
+            }
+            state.report_queued = false;
             (
-                state.restoration.clone(),
-                state.provider.clone(),
+                state.delegate.clone(),
                 state.parser.clone(),
+                state.provider.clone(),
+                std::mem::take(&mut state.report_intent),
+                state.revision.get(),
             )
         };
+        if let (Some(parser), Some(provider), Some(config)) =
+            (parser, provider, delegate.current_configuration())
+            && let Ok(info) = parser.restore_route_information(&config)
+        {
+            // Configuration and restoration are application calls. A newer
+            // route or mount may have taken over while restoring this one.
+            let current = {
+                let state = runtime.borrow();
+                state.revision.get() == revision && state.report_epoch == epoch
+            };
+            if current {
+                let _ = provider.router_reports_new_route_information(info, intent);
+            }
+        }
+    }
+
+    fn initialize(runtime: &Rc<RefCell<Self>>) {
+        let restoration = runtime.borrow().restoration.clone();
 
         if let Some(restoration) = restoration
             && let Some(value) = restoration.scope.get_json(&restoration.key)
         {
             match RouteInformation::from_json(&value) {
                 Ok(information) => {
-                    if Self::apply_route(runtime, information, RouteApplyKind::Restored).is_ok() {
+                    if Self::start_route(runtime, information, RouteApplyKind::Restored).is_ok() {
                         return;
                     }
                 }
@@ -1457,18 +2021,31 @@ impl<T: 'static> RouterRuntime<T> {
             }
         }
 
-        // The restoration attempt above — including its failure observers —
-        // may have installed a route reentrantly; the provider fallback must
-        // not overwrite an accepted commit.
-        let installed = runtime.borrow().current.is_some();
+        Self::initialize_from_provider(runtime);
+    }
+
+    fn initialize_from_provider(runtime: &Rc<RefCell<Self>>) {
+        let (provider, parser, installed) = {
+            let state = runtime.borrow();
+            // Restoration and subscription callbacks may already have
+            // installed or requested a route.
+            (
+                state.provider.clone(),
+                state.parser.clone(),
+                state.current.is_some() || state.pending_work.is_some() || state.has_queued_parse(),
+            )
+        };
         if !installed && let (Some(provider), Some(_parser)) = (provider, parser) {
             let information = provider.value();
-            // A reentrant commit during the provider read owns the route; the
-            // fallback must not overwrite it with a stale read.
-            if runtime.borrow().current.is_some() {
+            // Provider code can publish reentrantly during this read.
+            let res = {
+                let state = runtime.borrow();
+                state.current.is_some() || state.pending_work.is_some() || state.has_queued_parse()
+            };
+            if res {
                 return;
             }
-            if Self::apply_route(runtime, information, RouteApplyKind::Initial).is_ok() {
+            if Self::start_route(runtime, information, RouteApplyKind::Initial).is_ok() {
                 return;
             }
         }
@@ -1482,9 +2059,70 @@ impl<T: 'static> RouterRuntime<T> {
         information: RouteInformation,
         kind: RouteApplyKind,
     ) {
+        // Before an ambient scope mounts, its saved value must have
+        // precedence over a provider that publishes during subscription.
+        // Without a saved value, startup reads the provider's latest value.
+        if runtime
+            .borrow()
+            .ambient_restoration
+            .as_ref()
+            .is_some_and(|scope| !scope.initialized)
+        {
+            return;
+        }
         // Every failure inside `apply_route` already notified exactly once;
         // adding another notification here would double-report.
-        let _ = Self::apply_route(runtime, information, kind);
+        let _ = Self::start_route(runtime, information, kind);
+    }
+
+    fn has_queued_parse(&self) -> bool {
+        self.contextual_parse
+            .as_ref()
+            .is_some_and(|parse| parse.pending.is_some())
+    }
+
+    fn start_route(
+        runtime: &Rc<RefCell<Self>>,
+        information: RouteInformation,
+        kind: RouteApplyKind,
+    ) -> Result<(), RouterError> {
+        if runtime.borrow().contextual_parse.is_none() {
+            return Self::apply_route(runtime, information, kind, None);
+        }
+        let (revision, retired) = {
+            let mut state = runtime.borrow_mut();
+            state.generation = state.generation.wrapping_add(1);
+            let retired = state.cancel_pending_work();
+            let parse = state.contextual_parse.as_mut().unwrap();
+            parse.pending = Some((information, kind));
+            (parse.revision.clone(), retired)
+        };
+        drop(retired);
+        revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Ok(())
+    }
+
+    fn drive_contextual_parse(runtime: &Rc<RefCell<Self>>, context: &BuildContext<'_>) {
+        let (pending, current, provider) = {
+            let mut state = runtime.borrow_mut();
+            (
+                state.contextual_parse.as_mut().unwrap().pending.take(),
+                state.current.clone(),
+                state.provider.clone(),
+            )
+        };
+        let Some((information, kind)) = pending.or_else(|| {
+            current
+                .or_else(|| provider.map(|provider| provider.value()))
+                .map(|value| (value, RouteApplyKind::New))
+        }) else {
+            return;
+        };
+        if Self::apply_route(runtime, information, kind, Some(context)).is_err()
+            && kind == RouteApplyKind::Restored
+        {
+            Self::initialize_from_provider(runtime);
+        }
     }
 
     /// Applies one route attempt with exactly-once failure reporting.
@@ -1518,109 +2156,225 @@ impl<T: 'static> RouterRuntime<T> {
         runtime: &Rc<RefCell<Self>>,
         information: RouteInformation,
         kind: RouteApplyKind,
+        context: Option<&BuildContext<'_>>,
     ) -> Result<(), RouterError> {
-        // Snapshot handles without bumping the transaction: only a commit
-        // owns the next number, so failed operations preempt nothing.  The
-        // operation mark spans the whole body (guard-restored, so panics
-        // cannot leak it): while set, `delegate_changed` stages instead of
-        // committing, which is what distinguishes this application's own
-        // notification from an independent change.
-        let (parser, delegate, transaction, operation, _open) = {
+        let (attempt, parser, previous_work, _open) = {
             let mut state = runtime.borrow_mut();
             let operation = state.next_operation;
             state.next_operation = state
                 .next_operation
                 .checked_add(1)
                 .expect("router operation identity space exhausted");
+            state.generation = state.generation.wrapping_add(1);
             let previous = state.open_operation.replace(operation);
             (
+                RouteAttempt {
+                    information,
+                    kind,
+                    transaction: state.transaction,
+                    operation,
+                    generation: state.generation,
+                    deferred: false,
+                },
                 state.parser.clone(),
-                state.delegate.clone(),
-                state.transaction,
-                operation,
+                state.cancel_pending_work(),
                 OpenOperationGuard {
                     runtime: Rc::downgrade(runtime),
                     previous,
                 },
             )
         };
+        drop(previous_work);
         let parser = parser.ok_or_else(|| {
             RouterError::InvalidConfiguration("a route provider requires a route parser".into())
         })?;
-        // The parser is application code and may deliver another route
-        // reentrantly; that nested commit owns the route state afterwards.
-        let configuration = match parser.parse_route_information(&information) {
-            Ok(configuration) => configuration,
-            Err(error) => {
-                Self::notify(
-                    runtime,
-                    NavigationNotification {
-                        kind: NavigationNotificationKind::ParseFailed,
-                        route_information: Some(information),
-                        can_handle_pop: false,
-                        error: Some(error.clone()),
-                    },
-                );
-                return Err(error);
+        let work = match context {
+            Some(context) => {
+                parser.parse_route_information_with_dependencies(&attempt.information, context)
             }
+            None => parser.parse_route_information_work(&attempt.information),
         };
-        if let Some(adopted) =
-            Self::reconcile_staged_reaction(runtime, &information, transaction, operation)
-        {
-            Self::adopt_route(runtime, adopted, transaction);
+        match work.0 {
+            RouteWorkState::Ready(configuration) => {
+                Self::route_parsed(runtime, attempt, configuration)
+            }
+            RouteWorkState::Deferred(work) => {
+                Self::defer_route_work(runtime, attempt, work, Self::route_parsed);
+                Ok(())
+            }
+        }
+    }
+
+    fn defer_route_work<U: 'static>(
+        runtime: &Rc<RefCell<Self>>,
+        mut attempt: RouteAttempt,
+        work: DeferredRouteWork<U>,
+        resume: ResumeRouteWork<T, U>,
+    ) {
+        let generation = attempt.generation;
+        let operation = attempt.operation;
+        if runtime.borrow().generation != generation {
+            Self::take_pending_delegate(runtime, operation);
+            return;
+        }
+        attempt.deferred = true;
+        let weak = Rc::downgrade(runtime);
+        let kind = attempt.kind;
+        let lease = work(Box::new(move |outcome| {
+            let Some(runtime) = weak.upgrade() else {
+                return;
+            };
+            let (_open, previous_work) = {
+                let mut state = runtime.borrow_mut();
+                if state.generation != generation {
+                    return;
+                }
+                let previous = state.open_operation.replace(attempt.operation);
+                (
+                    OpenOperationGuard {
+                        runtime: Rc::downgrade(&runtime),
+                        previous,
+                    },
+                    state.pending_work.take(),
+                )
+            };
+            drop(previous_work);
+            let failed = resume(&runtime, attempt, outcome).is_err();
+            drop(_open);
+            if failed
+                && kind == RouteApplyKind::Restored
+                && runtime.borrow().generation == generation
+            {
+                Self::initialize_from_provider(&runtime);
+            }
+        }));
+        // An already complete future may reenter synchronously and install
+        // a second-stage lease. Such a future returns no lease of its own.
+        if let Some(lease) = lease {
+            let retired = {
+                let mut state = runtime.borrow_mut();
+                if state.generation == generation {
+                    state.pending_work.replace((operation, lease))
+                } else {
+                    Some((operation, lease))
+                }
+            };
+            drop(retired);
+        }
+    }
+
+    fn route_parsed(
+        runtime: &Rc<RefCell<Self>>,
+        attempt: RouteAttempt,
+        configuration: Result<T, RouterError>,
+    ) -> Result<(), RouterError> {
+        if Self::has_superseded_work(runtime, &attempt) {
             return Ok(());
         }
-        if Self::is_superseded(runtime, transaction) {
-            // A nested transaction committed while parsing: the older
-            // operation reports success (a route is installed) but commits
-            // nothing over the newer transaction.
-            return Ok(());
-        }
-        // The delegate hooks are application code with the same reentrancy
-        // contract: a nested commit preempts this operation's commit below.
-        let result = match kind {
-            RouteApplyKind::Initial => delegate.set_initial_route_path(configuration),
-            RouteApplyKind::Restored => delegate.set_restored_route_path(configuration),
-            RouteApplyKind::New => delegate.set_new_route_path(configuration),
+        let configuration = match configuration {
+            Ok(configuration) => configuration,
+            Err(error) => return Self::route_failed(runtime, attempt, error),
         };
-        if let Err(error) = result {
-            // The attempt failed: discard any reaction staged in its window
-            // so a later attempt never adopts a stale one.  The failure
-            // below stays the single report for this attempt.
-            Self::take_pending_delegate(runtime, operation);
-            Self::notify(
-                runtime,
-                NavigationNotification {
-                    kind: NavigationNotificationKind::ParseFailed,
-                    route_information: Some(information),
-                    can_handle_pop: false,
-                    error: Some(error.clone()),
-                },
-            );
-            return Err(error);
-        }
-        if let Some(adopted) =
-            Self::reconcile_staged_reaction(runtime, &information, transaction, operation)
-        {
-            Self::adopt_route(runtime, adopted, transaction);
+        if Self::accept_staged_route(runtime, &attempt) {
             return Ok(());
         }
-        if Self::is_superseded(runtime, transaction) {
-            Self::take_pending_delegate(runtime, operation);
+        let delegate = runtime.borrow().delegate.clone();
+        let work = match attempt.kind {
+            RouteApplyKind::Initial => delegate.set_initial_route_path_work(configuration),
+            RouteApplyKind::Restored => delegate.set_restored_route_path_work(configuration),
+            RouteApplyKind::New => delegate.set_new_route_path_work(configuration),
+        };
+        match work.0 {
+            RouteWorkState::Ready(outcome) => Self::route_applied(runtime, attempt, outcome),
+            RouteWorkState::Deferred(work) => {
+                Self::defer_route_work(runtime, attempt, work, Self::route_applied);
+                Ok(())
+            }
+        }
+    }
+
+    fn route_applied(
+        runtime: &Rc<RefCell<Self>>,
+        attempt: RouteAttempt,
+        outcome: Result<(), RouterError>,
+    ) -> Result<(), RouterError> {
+        if Self::has_superseded_work(runtime, &attempt) {
+            return Ok(());
+        }
+        if let Err(error) = outcome {
+            return Self::route_failed(runtime, attempt, error);
+        }
+        if Self::accept_staged_route(runtime, &attempt) {
             return Ok(());
         }
         Self::commit_route(
             runtime,
-            information,
-            if matches!(kind, RouteApplyKind::Restored) {
+            attempt.information,
+            if attempt.kind == RouteApplyKind::Restored {
                 NavigationNotificationKind::Restored
             } else {
                 NavigationNotificationKind::RouteInformationChanged
             },
             None,
-            transaction,
+            attempt.transaction,
         );
         Ok(())
+    }
+
+    fn has_superseded_work(runtime: &Rc<RefCell<Self>>, attempt: &RouteAttempt) -> bool {
+        let stale = {
+            let state = runtime.borrow();
+            state.generation != attempt.generation
+                && (attempt.deferred || state.pending_work.is_some() || state.has_queued_parse())
+        };
+        if stale {
+            Self::take_pending_delegate(runtime, attempt.operation);
+        }
+        stale
+    }
+
+    fn cancel_pending_work(&mut self) -> Option<RouteWorkLease> {
+        let (operation, lease) = self.pending_work.take()?;
+        if self
+            .pending_delegate
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner == operation)
+        {
+            self.pending_delegate = None;
+        }
+        Some(lease)
+    }
+
+    fn accept_staged_route(runtime: &Rc<RefCell<Self>>, attempt: &RouteAttempt) -> bool {
+        if let Some(adopted) = Self::reconcile_staged_reaction(
+            runtime,
+            &attempt.information,
+            attempt.transaction,
+            attempt.operation,
+        ) {
+            Self::adopt_route(runtime, adopted, attempt.transaction);
+            true
+        } else {
+            Self::is_superseded(runtime, attempt.transaction)
+        }
+    }
+
+    fn route_failed(
+        runtime: &Rc<RefCell<Self>>,
+        attempt: RouteAttempt,
+        error: RouterError,
+    ) -> Result<(), RouterError> {
+        Self::take_pending_delegate(runtime, attempt.operation);
+        Self::notify(
+            runtime,
+            NavigationNotification {
+                kind: NavigationNotificationKind::ParseFailed,
+                route_information: Some(attempt.information),
+                can_handle_pop: false,
+                error: Some(error.clone()),
+            },
+        );
+        Err(error)
     }
 
     /// Reconciles a delegate reaction staged while this application was open.
@@ -1676,6 +2430,7 @@ impl<T: 'static> RouterRuntime<T> {
                 .set_json(&restoration.key, information.to_json());
         }
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Self::schedule_route_report(runtime);
     }
 
     /// Reports whether a newer transaction committed since `transaction` was
@@ -1716,6 +2471,7 @@ impl<T: 'static> RouterRuntime<T> {
                 .set_json(&restoration.key, information.to_json());
         }
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Self::schedule_route_report(runtime);
         Self::notify(
             runtime,
             NavigationNotification {
@@ -1743,17 +2499,17 @@ impl<T: 'static> RouterRuntime<T> {
         if Self::is_superseded(runtime, transaction) {
             return;
         }
-        let (parser, provider, restoration, revision) = {
+        let (parser, restoration, revision) = {
             let state = runtime.borrow();
             (
                 state.parser.clone(),
-                state.provider.clone(),
                 state.restoration.clone(),
                 state.revision.clone(),
             )
         };
         let Some(configuration) = configuration else {
             revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+            Self::schedule_route_report(runtime);
             return;
         };
         let Some(parser) = parser else {
@@ -1773,17 +2529,6 @@ impl<T: 'static> RouterRuntime<T> {
             Ok(information) => {
                 // The restorer is application code: a nested commit meanwhile
                 // owns the route state and this reaction commits nothing.
-                if Self::is_superseded(runtime, transaction) {
-                    return;
-                }
-                if let Some(provider) = provider {
-                    let _ = provider.router_reports_new_route_information(
-                        information.clone(),
-                        RouteInformationReportingType::Navigate,
-                    );
-                }
-                // A custom provider report may also reenter the router, so
-                // the commit right is rechecked before writing.
                 if Self::is_superseded(runtime, transaction) {
                     return;
                 }
@@ -1824,6 +2569,7 @@ impl<T: 'static> RouterRuntime<T> {
                     state.current = Some(information.clone());
                 }
                 revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+                Self::schedule_route_report(runtime);
                 Self::notify(
                     runtime,
                     NavigationNotification {
@@ -1850,12 +2596,25 @@ impl<T: 'static> RouterRuntime<T> {
     }
 
     fn handle_back(runtime: &Rc<RefCell<Self>>) -> bool {
-        let delegate = runtime.borrow().delegate.clone();
+        let (delegate, generation, pending) = {
+            let mut state = runtime.borrow_mut();
+            state.generation = state.generation.wrapping_add(1);
+            (
+                state.delegate.clone(),
+                state.generation,
+                state.cancel_pending_work(),
+            )
+        };
+        drop(pending);
         let handled = delegate.pop_route();
+        // A back handler that started a newer route has already handled
+        // navigation. Do not bubble that back gesture to a parent.
+        let handled = handled || runtime.borrow().generation != generation;
         let can_handle_pop = delegate.current_configuration().is_some();
         let information = runtime.borrow().current.clone();
         let revision = runtime.borrow().revision.clone();
         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+        Self::schedule_route_report(runtime);
         Self::notify(
             runtime,
             NavigationNotification {
@@ -1887,8 +2646,30 @@ impl<T: 'static> RouterRuntime<T> {
         }
     }
 
+    fn content_widget(runtime: &Rc<RefCell<Self>>) -> Widget {
+        let revision = runtime.borrow().revision.clone();
+        let retained = runtime.clone();
+        let content = Widget::stateful_builder(revision, move |_| Self::build_widget(&retained));
+        let parse_revision = runtime
+            .borrow()
+            .contextual_parse
+            .as_ref()
+            .map(|parse| parse.revision.clone());
+        if let Some(parse_revision) = parse_revision {
+            let retained = runtime.clone();
+            // The delegate lives in its own builder. Its inherited reads
+            // and ordinary notifications never invalidate this parser.
+            Widget::stateful_builder(parse_revision, move |context| {
+                Self::drive_contextual_parse(&retained, context);
+                content.clone()
+            })
+        } else {
+            content
+        }
+    }
+
     fn build_widget(runtime: &Rc<RefCell<Self>>) -> Widget {
-        let (delegate, current_route, revision) = {
+        let (delegate, current_route, revision, scope, ambient_restoration) = {
             let state = runtime.borrow();
             for subscription in &state.subscriptions {
                 subscription.touch();
@@ -1897,6 +2678,13 @@ impl<T: 'static> RouterRuntime<T> {
                 state.delegate.clone(),
                 state.current.clone(),
                 state.revision.get(),
+                state.scope.clone(),
+                state.ambient_restoration.as_ref().map(|_| {
+                    state
+                        .restoration
+                        .as_ref()
+                        .map(|restoration| restoration.scope.clone())
+                }),
             )
         };
         // Delegate queries are application code and run outside the borrow.
@@ -1905,8 +2693,20 @@ impl<T: 'static> RouterRuntime<T> {
             can_pop: delegate.current_configuration().is_some(),
             revision,
         };
-        Widget::environment_scope(data, delegate.build())
+        let mut content = delegate.build();
+        if let Some(restoration) = ambient_restoration {
+            content =
+                crate::UnmanagedRestorationScope::with_optional_scope(restoration, content).into();
+        }
+        Widget::shared_environment_scope(scope, Widget::environment_scope(data, content))
     }
+}
+
+/// Shared identity of the nearest router, independent of its current route.
+pub(crate) struct RouterScope {
+    descriptor: Rc<dyn Any>,
+    pub(crate) back_dispatcher: Option<BackButtonDispatcher>,
+    history: RouterHistory,
 }
 
 /// Ambient router state installed above a delegate's current route subtree.

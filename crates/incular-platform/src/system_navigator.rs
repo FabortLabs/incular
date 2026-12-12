@@ -1,5 +1,6 @@
 //! Flutter's system navigation commands at the host boundary.
 
+use incular_config::TargetPlatform;
 use serde_json::{Value, json};
 
 use crate::flutter_platform_channel::{
@@ -41,6 +42,40 @@ impl<M: FlutterPlatformMessenger> SystemNavigator<M> {
             Self::PLATFORM_CHANNEL,
             "SystemNavigator.pop",
             animated.map_or(Value::Null, Value::Bool),
+        )
+        .await
+    }
+
+    /// Tells an Android host whether the framework consumes Back instead
+    /// of letting the operating system navigate away from the application.
+    pub async fn set_framework_handles_back(
+        &mut self,
+        framework_handles_back: bool,
+    ) -> Result<(), FlutterPlatformChannelError<M::Error>> {
+        self.set_framework_handles_back_for(
+            TargetPlatform::current(),
+            cfg!(target_arch = "wasm32"),
+            framework_handles_back,
+        )
+        .await
+    }
+
+    /// Explicit target variant for embedders and platform-policy tests.
+    /// Web and non-Android targets do not send a platform message.
+    pub async fn set_framework_handles_back_for(
+        &mut self,
+        target: TargetPlatform,
+        is_web: bool,
+        framework_handles_back: bool,
+    ) -> Result<(), FlutterPlatformChannelError<M::Error>> {
+        if is_web || target != TargetPlatform::Android {
+            return Ok(());
+        }
+        invoke_optional_json(
+            &mut self.messenger,
+            Self::PLATFORM_CHANNEL,
+            "SystemNavigator.setFrameworkHandlesBack",
+            Value::Bool(framework_handles_back),
         )
         .await
     }

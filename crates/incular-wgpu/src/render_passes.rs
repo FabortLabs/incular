@@ -25,7 +25,12 @@ pub(crate) struct DestinationTargets {
 }
 impl OffscreenTarget {
     pub(crate) fn bytes(&self) -> usize {
-        self.width as usize * self.height as usize * 4
+        let texel = if self.format == crate::pipelines::COVERAGE_FORMAT {
+            1
+        } else {
+            4
+        };
+        self.width as usize * self.height as usize * texel
     }
 }
 impl DestinationTargets {
@@ -188,15 +193,28 @@ pub(crate) struct OffscreenCacheEntry {
     pub(crate) height: u32,
     pub(crate) scale_factor_bits: u32,
     pub(crate) generation: u64,
+    /// Child translation in the texture's pixel-aligned coordinate space.
+    pub(crate) source_translation: Option<Offset>,
     /// Mask placement relative to the pixel-aligned offscreen target.
     /// Integer device-pixel translations can still reuse the group.
     pub(crate) mask_placement: Option<incular_core::Transform>,
+    /// Whether this matrix input can omit its padding without cutting a
+    /// rasterized glyph. Cache rejections too, so unchanged inputs do not
+    /// keep resolving their atlas entries.
+    pub(crate) matrix_glyph_ink: Option<Box<(MatrixGlyphInkProof, bool)>>,
     pub(crate) device_generation: u64,
     pub(crate) last_used_frame: u64,
     pub(crate) bytes: usize,
     /// Stamped when the texture was rendered: equal revisions are the same
     /// pixels.
     pub(crate) revision: u64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct MatrixGlyphInkProof {
+    pub(crate) active_origin: Offset,
+    pub(crate) translation: Offset,
+    pub(crate) candidate: incular_core::Rect,
 }
 pub(crate) struct EffectCacheEntry {
     pub(crate) target: OffscreenTarget,
@@ -209,7 +227,7 @@ pub(crate) struct EffectCacheEntry {
     pub(crate) sigma_y_bits: u32,
     pub(crate) matrix_bits: [u32; 20],
     /// A color filter stage (`ColorFilterStage::encoded`) as bits.
-    pub(crate) stage_bits: [u32; 6],
+    pub(crate) stage_bits: [u32; 7],
     pub(crate) device_generation: u64,
     pub(crate) last_used_frame: u64,
     pub(crate) bytes: usize,
@@ -246,7 +264,7 @@ pub(crate) struct CachedEffect {
 /// attachment per pass size therefore serves every target of that size, and
 /// targets whose content has no clip masks get none at all. Without this,
 /// each retained group, effect temp and pooled target carried its own
-/// full-size `Depth24PlusStencil8` texture, doubling its memory.
+/// full-size stencil texture.
 #[derive(Default)]
 pub(crate) struct StencilAttachments {
     entries: HashMap<(u32, u32), StencilAttachment>,

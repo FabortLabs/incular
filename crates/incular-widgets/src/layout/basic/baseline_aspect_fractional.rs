@@ -84,6 +84,8 @@ widget_from_kind!(FractionallySizedBox => Fractional { width_factor, height_fact
 pub struct Baseline {
     #[builder(setter(transform = |baseline: f32| incular_core::finite_or_zero(baseline)))]
     baseline: f32,
+    #[builder(default)]
+    baseline_type: incular_text::TextBaseline,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -94,12 +96,20 @@ impl Baseline {
     pub fn new(baseline: f32, child: impl Into<Widget>) -> Self {
         Self {
             baseline: incular_core::finite_or_zero(baseline),
+            baseline_type: incular_text::TextBaseline::Alphabetic,
             child: child.into(),
         }
     }
+
+    /// Selects the child's baseline used to compute its vertical placement.
+    #[must_use]
+    pub fn baseline_type(mut self, baseline_type: incular_text::TextBaseline) -> Self {
+        self.baseline_type = baseline_type;
+        self
+    }
 }
 
-widget_from_kind!(Baseline => Baseline { baseline, child });
+widget_from_kind!(Baseline => Baseline { baseline, baseline_type, child });
 
 /// Sizes its child to match a specified aspect ratio.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]

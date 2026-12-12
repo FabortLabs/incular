@@ -6,21 +6,88 @@ use incular_rendering::DisplayList;
 use incular_runtime::Application;
 use incular_wgpu::RendererError;
 
+/// Presents `list`, inline or by queueing it on the compositor thread.
+/// Returns whether the frame settled now.
 pub(crate) fn present_window(
     application: &mut Application,
     state: &mut NativeWindowState,
-    list: &DisplayList,
-    #[cfg(feature = "devtools")] frame: &incular_runtime::FrameStats,
+    list: DisplayList,
+    #[cfg(feature = "devtools")] frame: incular_runtime::FrameStats,
+    #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
+) -> bool {
+    #[cfg(feature = "devtools")]
+    state
+        .surface
+        .set_draw_attribution(devtools.streams_frames());
+    let outcome = state.surface.present(application, list);
+    if matches!(outcome, PresentOutcome::Queued) {
+        #[cfg(feature = "devtools")]
+        state.pending_frames.push_back(frame);
+        return false;
+    }
+    settle_window(
+        application,
+        state,
+        outcome,
+        #[cfg(feature = "devtools")]
+        &frame,
+        #[cfg(feature = "devtools")]
+        devtools,
+    )
+}
+
+/// Settles a frame the compositor thread finished for this window.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn settle_compositor_frame(
+    application: &mut Application,
+    state: &mut NativeWindowState,
+    completion: incular_host::Completion,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
 ) {
-    match state.surface.present(application, list) {
-        PresentOutcome::Presented(stats) => {
+    let outcome = state.surface.settle(application, completion);
+    #[cfg(feature = "devtools")]
+    let frame = state.pending_frames.pop_front().unwrap_or_default();
+    settle_window(
+        application,
+        state,
+        outcome,
+        #[cfg(feature = "devtools")]
+        &frame,
+        #[cfg(feature = "devtools")]
+        devtools,
+    );
+}
+
+fn settle_window(
+    application: &mut Application,
+    state: &mut NativeWindowState,
+    outcome: PresentOutcome,
+    #[cfg(feature = "devtools")] frame: &incular_runtime::FrameStats,
+    #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
+) -> bool {
+    // The first frame that reaches the screen, or a renderer failure that
+    // ends the wait, shows a window held hidden for it.
+    if matches!(
+        outcome,
+        PresentOutcome::Presented { .. } | PresentOutcome::Unchanged | PresentOutcome::Failed(_)
+    ) {
+        state.reveal();
+    }
+    match outcome {
+        PresentOutcome::Presented {
+            stats,
+            gpu,
+            sources,
+        } => {
             #[cfg(feature = "devtools")]
-            record_devtools_frame(application, state, &stats, frame, devtools);
+            record_devtools_frame(application, state, &stats, gpu, &sources, frame, devtools);
             #[cfg(not(feature = "devtools"))]
-            let _ = stats;
+            let _ = (stats, gpu, sources, state, application);
+            true
         }
-        PresentOutcome::Skipped => {}
+        PresentOutcome::Queued => false,
+        PresentOutcome::Unchanged => true,
+        PresentOutcome::Skipped => false,
         PresentOutcome::Failed(error) => {
             let message = match error {
                 RendererError::OutOfMemory => "renderer stopped: out of GPU memory".to_owned(),
@@ -33,6 +100,9 @@ pub(crate) fn present_window(
                 target: "incular::renderer".into(),
                 message,
             });
+            // A terminal render error is settled too: readiness listeners
+            // must not wait forever for an attempt that will not retry.
+            true
         }
     }
 }
@@ -42,11 +112,12 @@ fn record_devtools_frame(
     application: &mut Application,
     state: &NativeWindowState,
     stats: &incular_wgpu::RenderStats,
+    gpu: Option<incular_wgpu::GpuFrameTimings>,
+    sources: &[incular_wgpu::DrawSource],
     frame: &incular_runtime::FrameStats,
     devtools: &mut crate::devtools_runner::DevToolsState,
 ) {
     let id = state.surface.id();
-    let renderer = state.surface.renderer();
     let budget_us = state
         .window
         .current_monitor()
@@ -59,9 +130,7 @@ fn record_devtools_frame(
         .saturating_add(stats.prepare_us)
         .saturating_add(stats.encode_us)
         .saturating_add(stats.submit_us);
-    let gpu_us = renderer
-        .gpu_frame_timings()
-        .map(|timing| timing.main_pass_us);
+    let gpu_us = gpu.map(|timing| timing.main_pass_us);
     devtools.record_frame_sample(
         id,
         crate::devtools_overlay::FrameSample {
@@ -98,6 +167,8 @@ fn record_devtools_frame(
             instances: stats.total_instances(),
             upload_bytes: stats.upload_bytes,
             pipelines_created: stats.pipelines_created,
+            draw_breakdown: draw_breakdown_wire(stats),
+            draw_sources: draw_sources_wire(application, id, sources),
         },
     ));
     if devtools.note_recorded_frame()
@@ -105,5 +176,52 @@ fn record_devtools_frame(
         && let Some(trace) = application.devtools_take_deep_trace(id, frame_id)
     {
         let _ = devtools.push_frame(incular_devtools_protocol::TargetEvent::DeepTrace(trace));
+    }
+}
+
+/// `sources` with each picture named by the widget that paints it.
+#[cfg(feature = "devtools")]
+fn draw_sources_wire(
+    application: &Application,
+    window: incular_platform::WindowId,
+    sources: &[incular_wgpu::DrawSource],
+) -> Vec<incular_devtools_protocol::DrawSourceWire> {
+    if sources.is_empty() {
+        return Vec::new();
+    }
+    let pictures: Vec<_> = sources.iter().map(|source| source.picture).collect();
+    let owners = application.devtools_picture_owners(window, &pictures);
+    sources
+        .iter()
+        .zip(owners)
+        .map(
+            |(source, widget)| incular_devtools_protocol::DrawSourceWire {
+                widget,
+                draws: source.batches,
+            },
+        )
+        .collect()
+}
+
+/// `stats`' draw breakdown as DevTools receives it.
+#[cfg(feature = "devtools")]
+fn draw_breakdown_wire(
+    stats: &incular_wgpu::RenderStats,
+) -> incular_devtools_protocol::DrawBreakdownWire {
+    let draws = stats.draw_breakdown;
+    let count = |value: u64| u32::try_from(value).unwrap_or(u32::MAX);
+    incular_devtools_protocol::DrawBreakdownWire {
+        rectangles: count(draws.rectangles),
+        rounded_rects: count(draws.rounded_rects),
+        text: count(draws.text),
+        images: count(draws.images),
+        paths: count(draws.paths),
+        clip_masks: count(draws.clip_masks),
+        layers: count(draws.layers),
+        effects: count(draws.effects),
+        rectangle_instances: stats.rectangle_instances,
+        rounded_rect_instances: stats.rounded_rect_instances,
+        glyph_instances: stats.glyph_instances,
+        image_instances: stats.image_instances,
     }
 }

@@ -1,62 +1,95 @@
-//! Hashing for maps keyed by process-local identities.
+//! Fast hashing for maps keyed by process-local values.
 //!
-//! Consumer, source and arena ids are small process-local handles,
-//! never untrusted input. Dependency tracking looks them up for every
-//! element a tree mounts, rebuilds or unmounts, where the default SipHash
-//! costs more than the rest of the bookkeeping.
+//! The framework's hottest maps are keyed by small process-local values:
+//! element, render and semantic ids, glyph placements, path meshes and
+//! retained text layouts. Their keys come from the application itself, not
+//! from a network peer, so they need no protection against crafted
+//! collisions, and the default SipHash spends most of each lookup on that
+//! protection. [`FastHasher`] is foldhash's fast hasher (hashbrown's own
+//! default) with a fixed seed, so a value hashes the same in every run.
+//! Don't use it for maps whose keys an attacker controls.
+//!
+//! An earlier multiply-rotate ("Fx") hasher lost the high bits of each
+//! 8-byte word: 3,000 labels such as `"label 1234"` had 112 full 64-bit
+//! collisions, and `"ab"` hashed like `"ab\0"`. foldhash mixes strings
+//! properly at the same speed for integer keys.
 
 use std::collections::{HashMap, HashSet};
-use std::hash::{BuildHasherDefault, Hasher};
+use std::hash::{BuildHasher, Hasher};
 
-/// Multiply-rotate hasher over machine words (the "Fx" construction).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct FastHasher(u64);
+use foldhash::fast::{FixedState, FoldHasher};
 
-impl FastHasher {
-    const SEED: u64 = 0x517c_c1b7_2722_0a95;
+/// Seed of every [`FastHasher`]; fixed so hashes are reproducible.
+const SEED: u64 = 0x517c_c1b7_2722_0a95;
 
+/// A fast, deterministic, non-cryptographic hasher; see the
+/// [module docs](self).
+#[derive(Clone)]
+pub struct FastHasher(FoldHasher<'static>);
+
+impl Default for FastHasher {
     #[inline]
-    fn add(&mut self, word: u64) {
-        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
+    fn default() -> Self {
+        FastBuildHasher::default().build_hasher()
     }
 }
 
 impl Hasher for FastHasher {
     #[inline]
     fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut word = [0_u8; 8];
-            word[..chunk.len()].copy_from_slice(chunk);
-            self.add(u64::from_le_bytes(word));
-        }
+        self.0.write(bytes);
     }
     #[inline]
     fn write_u8(&mut self, value: u8) {
-        self.add(u64::from(value));
+        self.0.write_u8(value);
     }
     #[inline]
     fn write_u16(&mut self, value: u16) {
-        self.add(u64::from(value));
+        self.0.write_u16(value);
     }
     #[inline]
     fn write_u32(&mut self, value: u32) {
-        self.add(u64::from(value));
+        self.0.write_u32(value);
     }
     #[inline]
     fn write_u64(&mut self, value: u64) {
-        self.add(value);
+        self.0.write_u64(value);
+    }
+    #[inline]
+    fn write_u128(&mut self, value: u128) {
+        self.0.write_u128(value);
     }
     #[inline]
     fn write_usize(&mut self, value: usize) {
-        self.add(value as u64);
+        self.0.write_usize(value);
     }
     #[inline]
     fn finish(&self) -> u64 {
-        // The multiply leaves the low bits weakest; fold the high half in
-        // so both the bucket index and the control byte are well mixed.
-        self.0 ^ (self.0 >> 32)
+        self.0.finish()
     }
 }
 
-pub(crate) type FastHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FastHasher>>;
-pub(crate) type FastHashSet<K> = HashSet<K, BuildHasherDefault<FastHasher>>;
+/// Builds [`FastHasher`]s for [`FastHashMap`] and [`FastHashSet`].
+#[derive(Clone, Debug)]
+pub struct FastBuildHasher(FixedState);
+
+impl Default for FastBuildHasher {
+    #[inline]
+    fn default() -> Self {
+        Self(FixedState::with_seed(SEED))
+    }
+}
+
+impl BuildHasher for FastBuildHasher {
+    type Hasher = FastHasher;
+
+    #[inline]
+    fn build_hasher(&self) -> FastHasher {
+        FastHasher(self.0.build_hasher())
+    }
+}
+
+/// A [`HashMap`] hashed with [`FastHasher`].
+pub type FastHashMap<K, V> = HashMap<K, V, FastBuildHasher>;
+/// A [`HashSet`] hashed with [`FastHasher`].
+pub type FastHashSet<K> = HashSet<K, FastBuildHasher>;

@@ -83,12 +83,20 @@ an explicit keyboard or semantic override. With the pinned Ahem font at
 10 px, the default single-line viewport measures exactly 10 px even
 when the controller holds ten newline-terminated lines.
 
-The pinned :200 comparison remains partial. The exposed collapsed
-handle moves from (0, 20) to (100, 220)
-when the editor's origin moves by (100, 200); this is actual retained
-selection geometry, not Flutter's pair of internal LeaderLayers.
-All four direct native tests and two adjacent handle-reveal tests
-passed with the pinned font, including the repository-checkout fallback.
+Pinned :200 passed. The raw editor now optionally publishes two
+composited handle links. In the mounted native fixture both real
+leader layers paint at (0, 20), then at (100, 220) when the parent
+translates the editor by (100, 200). A collapsed value still presents
+only one visible handle; publishing two links does not draw a second one.
+
+The pinned authored `editable_handle_links_test.dart` and the native
+retained control also verify a reversed selection with endpoints
+(120, 220) and (180, 220), link replacement without remounting, immediate
+retirement when the selection is unset, and re-publication on the same
+point when a caret is restored. Native also removes links when the
+optional configuration is dropped. Endpoints are editor-local, clamped
+to its bounds, then transformed through its real paint placement.
+Sixteen focused native tests passed.
 
 
 ## Actual height of a taller styled child
@@ -217,13 +225,13 @@ the wire style from RobotoMono to Raleway, weight 600 to 700,
 letter spacing 1 and word spacing 2. The same client receives one
 style update, and a repeated identical frame emits nothing.
 
-An authored pinned reference and the mounted native fixture also
-show the earlier field relayout from 9 to 20 px after its controller
-and style are replaced, while the current field stays 9 px and
-retains focus. Native uses separate focus nodes, as does the authored
-reference, so :1772 is partial rather than claiming equivalent
-behavior for the original's shared FocusNode attachment. The eight
-focused native tests used the matching embedded FlutterTest font.
+The original :1772 and the mounted native fixture use the same
+focus node for both editors. After routing real taps to each editor,
+the earlier field relayouts from 9 to 20 px when its controller
+and style change. The later field stays 9 px and remains the actual
+focused element, and neither element is replaced. A native control
+also checks separate focus nodes. All three tests reran with the
+matching embedded FlutterTest font; the original is paired.
 
 ### Paste replaces the selection and lands after the inserted text
 

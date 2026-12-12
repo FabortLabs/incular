@@ -18,9 +18,13 @@ layout propagation, not inherent font metric disagreement.
 See `flutter350_wrap_constraints_parity` and
 `wrap_child_baseline_reference_test.dart`.
 
-Dart RenderWrap formatting (:851,:858) remains reference-only. The clipBehavior update at :962 is now paired. All
-22 original registrations in this file are now disposed of
-as paired, partial, or reference-only, not all matches.
+The mounted diagnostics control (:851) now pairs: an empty centered
+Wrap's actual render object reports its name and alignment in a
+single nonempty, trimmed diagnostic line. :858 is named like a
+formatting test but actually queries minimum intrinsic width.
+Four vertical 500×400 children with 7px between runs return 2,021
+at available height 600, exactly as pinned Flutter does. The
+clipBehavior update at :962 is paired as well.
 
 ## Current baseline behavior
 

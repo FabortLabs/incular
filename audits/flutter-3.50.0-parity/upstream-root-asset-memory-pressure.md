@@ -54,13 +54,22 @@ unrelated cached root string, keeps an already observed image's pixels
 valid, and verifies a later lookup decodes a new handle. All six focused
 native application-asset tests passed.
 
-## Reference-only binding cases
+## Binding startup
 
-Pinned `painting/binding_test.dart:46` confirms the Flutter engine's
-global ShaderWarmUp hook is absent by default. There is no equivalent
-public hook on Incular's wgpu renderer. Pinned
-`painting/image_cache_binding_test.dart:15` confirms Flutter buffers a
-pre-initialization system channel message and delivers it in a later
-microtask, after the image cache is ready. The current native host
-delivers memory warnings to an already constructed application; the
-exact early-message/microtask ordering has not been paired.
+Pinned `painting/binding_test.dart:46` confirms that the optional
+Flutter shader warm-up hook is absent by default. Native renderer
+startup now has a [paired WGPU comparison](upstream-shader-warmup.md#no-automatic-warm-up).
+
+### Early memory pressure
+
+Pinned `painting/image_cache_binding_test.dart:15` passed. The native
+control pushes the same codec payload into the real inbound messenger
+before application construction. Binding the system handler does not
+deliver inline: the image cache is ready and empty while observers
+and the reply remain untouched. A real image loaded before the scheduled
+drain is then evicted before the observer is called. Its live handle's
+pixels are unchanged and the reply is null. After the application drops,
+the messenger acknowledges another packet without clearing the cache
+or invoking a stale observer. All 15 focused native cache, observer
+and font-notification tests passed. This is an opt-in embedder path;
+native host memory warnings keep their existing delivery.

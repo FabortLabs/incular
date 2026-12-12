@@ -118,7 +118,8 @@ fn flexible_and_expanded_preserve_lowering() {
         .flex(2)
         .build();
     assert_eq!(expanded.flex, 2);
-    assert_eq!(Widget::from(expanded).debug_type_name(), "Flexible");
+    // Flutter keeps `Expanded` as its own widget in the element tree.
+    assert_eq!(Widget::from(expanded).debug_type_name(), "Expanded");
 }
 
 #[cfg(debug_assertions)]

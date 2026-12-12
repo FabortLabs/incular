@@ -225,3 +225,50 @@ fn an_inherited_action_state_change_rebuilds_only_its_scope_readers() {
     assert_eq!(&*trace.borrow(), &[Some(true), Some(false)]);
     assert_eq!(builds.get(), 1);
 }
+
+#[test]
+fn inherited_override_lookup_tracks_live_ancestors_until_the_plain_override() {
+    let outer = Action::<Edit>::new(Edit::First, || {});
+    let middle = Action::<Edit>::new(Edit::First, || {});
+    let unrelated = Action::<Edit>::new(Edit::Second, || {});
+    let local = Action::<Edit>::new(Edit::First, || {}).overridable();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let observed = seen.clone();
+    let reader = Builder::new(move |context| {
+        let result = context
+            .maybe_find_action(&Intent::<Edit>::new(Edit::First))
+            .unwrap();
+        observed.borrow_mut().push(result.is_enabled());
+        SizedBox::shrink().into()
+    });
+    let local_scope = Widget::from(ActionScope::new(registry(&[&local]), reader));
+    let middle_scope = ActionScope::new(registry(&[&middle]), local_scope.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(ActionScope::new(registry(&[&outer]), middle_scope).into())
+        .unwrap();
+    let view = Constraints::tight(Size::new(100., 100.));
+    tree.layout(view).unwrap();
+    assert_eq!(&*seen.borrow(), &[true]);
+
+    outer.set_enabled(false);
+    assert!(!tree.has_dirty_dependencies());
+    middle.set_enabled(false);
+    assert!(tree.has_dirty_dependencies());
+    tree.layout(view).unwrap();
+    assert_eq!(&*seen.borrow(), &[true, false]);
+
+    let middle_element = tree.children(tree.root().unwrap()).unwrap()[0];
+    tree.update(
+        middle_element,
+        ActionScope::new(registry(&[&unrelated]), local_scope).into(),
+    )
+    .unwrap();
+    tree.layout(view).unwrap();
+    assert!(seen.borrow().ends_with(&[false]));
+    unrelated.set_enabled(false);
+    assert!(!tree.has_dirty_dependencies());
+    outer.set_enabled(true);
+    assert!(tree.has_dirty_dependencies());
+    tree.layout(view).unwrap();
+    assert!(seen.borrow().ends_with(&[false, true]));
+}

@@ -95,7 +95,7 @@ fn enabling_disabling_and_removing_fields_updates_the_same_scope() {
 fn a_reparented_global_key_keeps_its_client_identity_but_changes_scope() {
     let key = GlobalKey::new();
     let state = |inner| -> Widget {
-        let moved = field(Some("3")).with_key(key.clone());
+        let moved = field(Some("3")).with_key(key);
         let mut inside = vec![field(Some("2"))];
         let mut outside = vec![field(Some("1"))];
         if inner {
@@ -136,7 +136,7 @@ fn registration_order_survives_sibling_reorder_and_cross_group_move() {
     let screen = |phase| -> Widget {
         let first = field(Some("first")).with_key(1_u64);
         let second = field(Some("second")).with_key(2_u64);
-        let third = field(Some("moving")).with_key(moving.clone());
+        let third = field(Some("moving")).with_key(moving);
         let mut outside = if phase == 0 {
             vec![first, second]
         } else {

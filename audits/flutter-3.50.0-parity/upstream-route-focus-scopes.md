@@ -4,8 +4,8 @@ Pinned Flutter 3.50.0 `widgets/routes_test.dart:1921,1964` both
 pair. The native route outlet mounts a retained focus scope for each
 normal Page route. On a committed activation, a page with no focused
 child/autofocus can focus its own scope instead of leaving focus
-vacant; it does not override a live unrelated focus target or an
-invalidated explicit saved record.
+vacant. Returning to a prior page does not override a live unrelated
+focus target or an invalidated explicit saved record.
 
 The native test pushes three actual routes, verifies focus belongs to
 only the active page's scope, and pops two using one `pop_until`
@@ -79,3 +79,28 @@ returns. The native regression sends actual text before, during, and
 after the focused dialog, with select-all-on-focus explicitly disabled
 so the assertions isolate delivery rather than selection behavior.
 The authored Flutter case adds no upstream registration credit.
+
+## Navigator-wide focus preference
+
+Both unchanged `widgets/navigator_test.dart` registrations :5010
+and :5082 passed. The mounted native navigator starts beside a real
+external FocusScope. With the default request enabled, push and
+replacement transfer primary focus to the incoming route scope.
+An explicit navigator opt-out preserves outside focus. Returning
+via pop and adding local back history both leave outside focus
+alone. The preexisting page is retained on push and removed on
+replacement. A route-specific opt-in still wins over a navigator
+opt-out, and changing the preference alone does not move focus.
+
+The scope must receive focus, not merely clear the previous
+element. The route presenter was aiming at the scope's non-focusable
+semantics wrapper instead of its retained focus anchor. It now
+resolves the anchor and checks eligibility before releasing external
+focus. A route-owned target in another outlet is not outside focus;
+the sibling navigator isolation control still passes.
+
+All nine mounted Navigator checks and all 107 focused route-outlet
+tests passed. Comparing the wider target against the unchanged
+baseline identified 15 preexisting failures; the scope and context
+corrections recover all 15. The earlier pinned :1921, :1964, :2051
+and :2776 checks were rerun without counting them again.

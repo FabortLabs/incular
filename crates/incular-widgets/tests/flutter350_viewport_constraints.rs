@@ -109,3 +109,83 @@ fn shrink_wrapping_accepts_an_unbounded_main_axis_when_cross_axis_is_bounded() {
         assert_eq!(controller.max_offset(), 0.);
     }
 }
+
+#[test]
+fn checked_intrinsic_queries_reject_lazy_viewports_without_building_children() {
+    use std::{cell::Cell, rc::Rc};
+
+    use incular_widgets::{ShrinkWrappingViewport, Sliver, SliverList, Viewport, Widget};
+
+    const EXPANDING: &str = "FlutterError
+   RenderViewport does not support returning intrinsic dimensions.
+   Calculating the intrinsic dimensions would require instantiating
+   every child of the viewport, which defeats the point of viewports
+   being lazy.
+   If you are merely trying to shrink-wrap the viewport in the main
+   axis direction, consider a RenderShrinkWrappingViewport render
+   object (ShrinkWrappingViewport widget), which achieves that
+   effect without implementing the intrinsic dimension API.
+";
+    const SHRINK_WRAP: &str = "FlutterError
+   RenderShrinkWrappingViewport does not support returning intrinsic
+   dimensions.
+   Calculating the intrinsic dimensions would require instantiating
+   every child of the viewport, which defeats the point of viewports
+   being lazy.
+   If you are merely trying to shrink-wrap the viewport in the main
+   axis direction, you should be able to achieve that effect by just
+   giving the viewport loose constraints, without needing to measure
+   its intrinsic dimensions.
+";
+    for shrink_wrap in [false, true] {
+        let builds = Rc::new(Cell::new(0));
+        let counted = builds.clone();
+        let sliver: Box<dyn Sliver> = Box::new(SliverList::builder(1000, move |_| {
+            counted.set(counted.get() + 1);
+            SizedBox::new().height(40.)
+        }));
+        let controller = ScrollController::new();
+        let viewport: Widget = if shrink_wrap {
+            ShrinkWrappingViewport::new([sliver])
+                .controller(controller.clone())
+                .into()
+        } else {
+            Viewport::new([sliver])
+                .controller(controller.clone())
+                .into()
+        };
+        let mut tree = WidgetTree::new();
+        let element = tree.mount(viewport).unwrap();
+        let render = tree.render_id(element).unwrap();
+        assert_eq!(builds.get(), 0);
+        assert!(!controller.has_clients());
+        let expected = if shrink_wrap { SHRINK_WRAP } else { EXPANDING };
+        let check = |tree: &WidgetTree| {
+            for query in [
+                tree.try_min_intrinsic_height(render, 0.),
+                tree.try_max_intrinsic_height(render, f32::INFINITY),
+                tree.try_min_intrinsic_width(render, 100.),
+                tree.try_max_intrinsic_width(render, 100.),
+            ] {
+                let error = query.unwrap_err();
+                assert_eq!(error.diagnostics().len(), 3);
+                if cfg!(debug_assertions) {
+                    assert_eq!(error.to_string_deep(), expected);
+                }
+            }
+            assert_eq!(tree.min_intrinsic_height(render, 0.), None);
+        };
+        check(&tree);
+        assert_eq!(builds.get(), 0);
+        assert!(!controller.has_clients());
+
+        tree.layout(bounds()).unwrap();
+        let measured = builds.get();
+        let viewport = controller.viewport_extent();
+        assert!((1..1000).contains(&measured));
+        assert!(controller.has_clients());
+        check(&tree);
+        assert_eq!(builds.get(), measured);
+        assert_eq!(controller.viewport_extent(), viewport);
+    }
+}

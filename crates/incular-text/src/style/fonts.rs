@@ -82,14 +82,36 @@ impl FontWeight {
     pub const fn value(self) -> u16 {
         self.0
     }
+
+    /// Flutter's optional weight interpolation. An absent endpoint behaves
+    /// like w400 only if the other endpoint specifies a weight.
+    #[must_use]
+    pub fn lerp_optional(a: Option<Self>, b: Option<Self>, t: f32) -> Option<Self> {
+        if a.is_none() && b.is_none() {
+            return None;
+        }
+        Some(
+            a.unwrap_or(Self::NORMAL)
+                .lerp(&b.unwrap_or(Self::NORMAL), t),
+        )
+    }
 }
 
 impl Lerp for FontWeight {
     fn lerp(&self, other: &Self, t: f32) -> Self {
-        let t = t.clamp(0.0, 1.0);
-        let left = self.0 as f32;
-        let right = other.0 as f32;
-        Self::new((left + (right - left) * t).round() as u16)
+        assert!(
+            t.is_finite(),
+            "font weight interpolation requires finite progress"
+        );
+        let left = f64::from(self.0);
+        let right = f64::from(other.0);
+        // Flutter extrapolates before rounding and clamps the *result*
+        // to its animation range, not the constructor's wider range.
+        Self(
+            (left + (right - left) * f64::from(t))
+                .round()
+                .clamp(100.0, 900.0) as u16,
+        )
     }
 }
 

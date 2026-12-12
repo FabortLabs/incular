@@ -30,11 +30,12 @@ fn laid_out(widget: Widget) -> WidgetTree {
 }
 
 fn has_command(tree: &mut WidgetTree, matches: impl Fn(&PaintCommand) -> bool) -> bool {
-    tree.paint().commands().iter().any(matches)
+    tree.paint().expanded().commands().iter().any(matches)
 }
 
 fn white_fill_bounds(tree: &mut WidgetTree) -> Option<Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -100,34 +101,21 @@ fn physical_shape_elevation_casts_a_shadow() {
 #[test]
 fn physical_model_circle_shape_and_clip_follow_the_shape() {
     let child = SizedBox::new().width(60.).height(60.);
-    let mut rectangle =
-        laid_out(PhysicalModel::new(Color::rgba(0, 0, 255, 255), child.clone()).into());
-    let circle = laid_out(
-        PhysicalModel::new(Color::rgba(0, 0, 255, 255), child)
+    let blue = Color::rgba(0, 0, 255, 255);
+    let mut rectangle = laid_out(PhysicalModel::new(blue, child.clone()).into());
+    let mut circle = laid_out(
+        PhysicalModel::new(blue, child)
             .shape(BoxShape::Circle)
             .into(),
     );
-    assert!(
-        circle.compositor_debug_tree() != rectangle.compositor_debug_tree(),
-        "a circle is a different surface from a rectangle"
-    );
-    // The surface is a 120 x 120 blue circle: a rounded rectangle of radius
-    // half the side (a `DecoratedBox` with a circle decoration).
-    let mut circle_surface = laid_out(
-        PhysicalModel::new(
-            Color::rgba(0, 0, 255, 255),
-            SizedBox::new().width(120.).height(120.),
-        )
-        .shape(BoxShape::Circle)
-        .into(),
-    );
-    assert!(
-        has_command(&mut circle_surface, |command| matches!(
-            command,
-            PaintCommand::RRect { .. } | PaintCommand::FillPath { .. }
-        )),
-        "the circle surface paints"
-    );
+    assert!(has_command(&mut rectangle, |command| matches!(
+        command, PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == blue
+    )));
+    assert!(has_command(&mut circle, |command| matches!(
+        command, PaintCommand::FillPath { path, brush: Brush::Solid(color), fill_rule }
+            if *color == blue && path.contains(Offset::new(30., 30.), *fill_rule)
+                && !path.contains(Offset::new(1., 1.), *fill_rule)
+    )));
     assert!(
         !has_command(&mut rectangle, |command| matches!(
             command,
@@ -150,4 +138,52 @@ fn physical_model_clips_its_child_to_the_shape_when_asked() {
         clipped.compositor_debug_tree().contains("ClipOval"),
         "a circular model clips its child with an oval clip"
     );
+}
+
+#[test]
+fn a_path_clipper_keeps_rounded_and_oval_contours_instead_of_their_bounding_rectangles() {
+    use incular_rendering::RRect;
+    use incular_widgets::{ClipPath, ClipShape, CustomClipper};
+
+    struct Outline(bool);
+    impl CustomClipper for Outline {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            let rect = Rect::from_origin_size(Offset::ZERO, size);
+            if self.0 {
+                ClipShape::Oval(rect)
+            } else {
+                ClipShape::RRect(RRect::uniform(rect, 9.))
+            }
+        }
+    }
+
+    let bounds = Size::new(80., 36.);
+    for oval in [false, true] {
+        let mut tree = laid_out(
+            ClipPath::new(Path::builder().build(), Widget::box_(bounds, Color::BLACK))
+                .custom_clipper(Outline(oval))
+                .into(),
+        );
+        // The contour stays a rounded rectangle or an oval, never its
+        // bounding rectangle; simple shapes keep their dedicated clips.
+        let rect = Rect::from_origin_size(Offset::ZERO, bounds);
+        let paint = tree.paint().expanded();
+        let clip = paint.commands().iter().find_map(|command| match command {
+            PaintCommand::PushClipRRect { rrect, .. } => {
+                Some(Some(*rrect) == (!oval).then(|| RRect::uniform(rect, 9.)))
+            }
+            PaintCommand::PushClipOval { rect: clipped, .. } => Some(oval && *clipped == rect),
+            PaintCommand::PushClipPath {
+                path, fill_rule, ..
+            } => Some(
+                !path.contains(Offset::new(1., 1.), *fill_rule)
+                    && path.contains(Offset::new(40., 18.), *fill_rule)
+                    && path.contains(Offset::new(4., 4.), *fill_rule) == !oval,
+            ),
+            _ => None,
+        });
+        assert_eq!(clip, Some(true), "oval: {oval}");
+        assert!(tree.hit_test(Offset::new(1., 1.)).is_none());
+        assert!(tree.hit_test(Offset::new(40., 18.)).is_some());
+    }
 }

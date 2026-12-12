@@ -1,4 +1,6 @@
 //! Flutter 3.50 TableBorder construction, interpolation and paint order.
+use std::{borrow::Cow, ptr};
+
 use incular_config::EdgeInsets;
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{Brush, Canvas, FillRule, PaintCommand};
@@ -7,6 +9,50 @@ use incular_widgets::{BorderRadius, BorderSide, BorderStyle, Radius, TableBorder
 const BLUE: Color = Color::rgba(0, 0, 255, 255);
 const RED: Color = Color::rgba(255, 0, 0, 255);
 const GREEN: Color = Color::rgba(0, 255, 0, 255);
+
+#[test]
+fn identity_aware_interpolation_retains_radius_only_for_the_same_table_border() {
+    assert!(TableBorder::lerp_ref(None, None, 0.).is_none());
+    let empty = TableBorder::default();
+    assert!(
+        matches!(TableBorder::lerp_ref(Some(&empty), Some(&empty), 0.5), Some(Cow::Borrowed(value)) if ptr::eq(value, &empty))
+    );
+
+    let radius = BorderRadius::all(Radius::circular(8.));
+    let square = TableBorder::symmetric(BorderSide::NONE, BorderSide::solid(BLUE, 2.));
+    let rounded = square.border_radius(radius);
+    let equal = std::hint::black_box(rounded);
+    let same = TableBorder::lerp_ref(Some(&rounded), Some(&rounded), 0.5).unwrap();
+    let separate = TableBorder::lerp_ref(Some(&rounded), Some(&equal), 0.5).unwrap();
+    assert!(matches!(&same, Cow::Borrowed(value) if ptr::eq(*value, &rounded)));
+    assert_eq!(same.border_radius, radius);
+    assert_eq!(separate, Cow::Owned(square));
+
+    let draw = |border: TableBorder| {
+        let mut canvas = Canvas::default();
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(80., 50.));
+        border.paint(&mut canvas, bounds, &[10.], &[12.]);
+        canvas.finish()
+    };
+    let round = draw(*same);
+    assert!(matches!(
+        round.expanded().commands(),
+        [PaintCommand::FillPath {
+            brush: Brush::Solid(BLUE),
+            fill_rule: FillRule::EvenOdd,
+            ..
+        }]
+    ));
+    assert_ne!(
+        round.expanded().commands(),
+        draw(*separate).expanded().commands()
+    );
+    assert_eq!(
+        draw(*separate).expanded().commands(),
+        draw(square).expanded().commands()
+    );
+    assert!(draw(empty).expanded().commands().is_empty());
+}
 
 #[test]
 fn standard_constructors_and_dimensions_describe_all_six_sides() {
@@ -94,7 +140,7 @@ fn border_defaults_to_no_paint_then_draws_vertical_horizontal_and_outer_in_order
     };
     let mut canvas = Canvas::default();
     border.paint(&mut canvas, rect, &[25.], &[40.]);
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [vertical, horizontal, outside] = list.commands() else {
         panic!("{list:?}");
     };
@@ -177,7 +223,7 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
         tree.paint()
     };
     let default = paint(&mut tree);
-    assert!(default.commands().iter().all(|command| {
+    assert!(default.expanded().commands().iter().all(|command| {
         !matches!(
             command,
             PaintCommand::StrokePath { .. } | PaintCommand::FillPath { .. }
@@ -188,11 +234,13 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
         tree.update(root, scene(direction, Some(explicit))).unwrap();
         let list = paint(&mut tree);
         let last_cell = list
+            .expanded()
             .commands()
             .iter()
             .rposition(|op| matches!(op, PaintCommand::Rect { color: CELL, .. }))
             .unwrap();
         let first_line = list
+            .expanded()
             .commands()
             .iter()
             .position(|op| matches!(op, PaintCommand::StrokePath { .. }))
@@ -202,6 +250,7 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
             "table border must overlay cell paint"
         );
         let lines: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|op| match op {
@@ -236,7 +285,7 @@ fn retained_table_adds_only_explicit_strokes_over_cells_and_clears_them_on_remov
     )
     .unwrap();
     let list = paint(&mut tree);
-    assert!(list.commands().iter().all(|op| !matches!(
+    assert!(list.expanded().commands().iter().all(|op| !matches!(
         op,
         PaintCommand::StrokePath { .. } | PaintCommand::FillPath { .. }
     )));
@@ -250,9 +299,14 @@ fn all_preserves_the_radius_and_paints_a_rounded_one_pixel_ring() {
     let rect = Rect::from_origin_size(Offset::ZERO, Size::new(80., 50.));
     let mut canvas = Canvas::default();
     border.paint(&mut canvas, rect, &[], &[]);
-    let list = canvas.finish();
-    let [PaintCommand::FillPath { path, brush: Brush::Solid(Color::BLACK), fill_rule }] =
-        list.commands()
+    let list = canvas.finish().expanded();
+    let [
+        PaintCommand::FillPath {
+            path,
+            brush: Brush::Solid(Color::BLACK),
+            fill_rule,
+        },
+    ] = list.commands()
     else {
         panic!("expected a rounded ring, got {list:?}");
     };
@@ -268,7 +322,14 @@ fn different_inside_dividers_do_not_make_the_outer_edges_different() {
     let blue = BorderSide::solid(BLUE, 1.);
     let outer_uniform = TableBorder::symmetric(blue, black);
     assert!(!outer_uniform.is_uniform());
-    assert_eq!([outer_uniform.right, outer_uniform.bottom, outer_uniform.left], [outer_uniform.top; 3]);
+    assert_eq!(
+        [
+            outer_uniform.right,
+            outer_uniform.bottom,
+            outer_uniform.left
+        ],
+        [outer_uniform.top; 3]
+    );
     let outer_nonuniform = TableBorder {
         right: BorderSide::solid(GREEN, 2.),
         ..TableBorder::all(black)
@@ -286,11 +347,21 @@ fn different_inside_dividers_do_not_make_the_outer_edges_different() {
         );
     let list = canvas.finish();
     assert!(matches!(
-        list.commands(),
+        list.expanded().commands(),
         [
-            PaintCommand::StrokePath { brush: Brush::Solid(BLUE), .. },
-            PaintCommand::StrokePath { brush: Brush::Solid(BLUE), .. },
-            PaintCommand::FillPath { brush: Brush::Solid(Color::BLACK), fill_rule: FillRule::EvenOdd, .. },
+            PaintCommand::StrokePath {
+                brush: Brush::Solid(BLUE),
+                ..
+            },
+            PaintCommand::StrokePath {
+                brush: Brush::Solid(BLUE),
+                ..
+            },
+            PaintCommand::FillPath {
+                brush: Brush::Solid(Color::BLACK),
+                fill_rule: FillRule::EvenOdd,
+                ..
+            },
         ]
     ));
 }
@@ -308,7 +379,10 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
     };
     assert_ne!(border.top.width, border.bottom.width);
     assert_ne!(border.left.width, border.right.width);
-    assert_eq!([border.right.color, border.bottom.color, border.left.color], [border.top.color; 3]);
+    assert_eq!(
+        [border.right.color, border.bottom.color, border.left.color],
+        [border.top.color; 3]
+    );
     assert_eq!(border.border_radius, radius);
 
     let mut canvas = Canvas::default();
@@ -318,8 +392,14 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
         &[],
         &[],
     );
-    let list = canvas.finish();
-    let [PaintCommand::FillPath { path, brush: Brush::Solid(BLUE), fill_rule }] = list.commands()
+    let list = canvas.finish().expanded();
+    let [
+        PaintCommand::FillPath {
+            path,
+            brush: Brush::Solid(BLUE),
+            fill_rule,
+        },
+    ] = list.commands()
     else {
         panic!("expected a single rounded ring, got {list:?}");
     };
@@ -331,8 +411,14 @@ fn same_color_nonuniform_widths_keep_the_rounded_corners_and_independent_insets(
         (Offset::new(40., 48.5), Offset::new(40., 47.5)),
         (Offset::new(1., 25.), Offset::new(2., 25.)),
     ] {
-        assert!(path.contains(inside_stroke, *fill_rule), "{inside_stroke:?}");
-        assert!(!path.contains(outside_stroke, *fill_rule), "{outside_stroke:?}");
+        assert!(
+            path.contains(inside_stroke, *fill_rule),
+            "{inside_stroke:?}"
+        );
+        assert!(
+            !path.contains(outside_stroke, *fill_rule),
+            "{outside_stroke:?}"
+        );
     }
 }
 
@@ -360,7 +446,7 @@ fn table_border_value_hash_distinguishes_an_absent_edge_from_a_hairline() {
     hairline.paint(&mut canvas, rect, &[], &[]);
     let list = canvas.finish();
     assert!(matches!(
-        list.commands(),
+        list.expanded().commands(),
         [PaintCommand::StrokePath { stroke, brush: Brush::Solid(Color::BLACK), .. }]
             if stroke.width == 0.
     ));
@@ -376,8 +462,15 @@ fn table_border_description_preserves_six_sides_and_the_corner_radius() {
     );
     let radius = BorderRadius::all(Radius::circular(8.));
     assert_eq!(
-        TableBorder { top: BorderSide::default(), border_radius: radius, ..zero }.to_string(),
-        format!("TableBorder(BorderSide, {none}, {none}, {none}, {none}, {none}, BorderRadius.circular(8.0))")
+        TableBorder {
+            top: BorderSide::default(),
+            border_radius: radius,
+            ..zero
+        }
+        .to_string(),
+        format!(
+            "TableBorder(BorderSide, {none}, {none}, {none}, {none}, {none}, BorderRadius.circular(8.0))"
+        )
     );
     let radius = BorderRadius {
         top_left: Radius::elliptical(3., 4.),

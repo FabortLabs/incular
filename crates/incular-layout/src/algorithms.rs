@@ -213,6 +213,23 @@ pub fn layout_flex<C>(constraints: Constraints, children: &[FlexChild], config: 
 where
     C: Borrow<Flex>,
 {
+    let mut placed = Vec::new();
+    let size = layout_flex_into(constraints, children, config, &mut placed);
+    LayoutResult::new(size, placed)
+}
+
+/// [`layout_flex`] into `placed`, which it clears first: the children's
+/// layouts in child order. Returns the line's size. Retained layout calls
+/// this on every flex with a reused buffer, so it does not allocate.
+pub fn layout_flex_into<C>(
+    constraints: Constraints,
+    children: &[FlexChild],
+    config: C,
+    placed: &mut Vec<ChildLayout>,
+) -> Size
+where
+    C: Borrow<Flex>,
+{
     let config = config.borrow();
     let direction = config.direction;
     let spacing = finite_non_negative(config.spacing);
@@ -313,7 +330,9 @@ where
     let remaining = (line_main - used_main).max(0.0);
     let (leading, extra_gap) =
         main_distribution(config.main_axis_alignment, remaining, child_count, reverse);
-    let mut offsets = vec![ChildLayout::default(); child_count];
+    placed.clear();
+    placed.resize(child_count, ChildLayout::default());
+    let offsets = placed;
     let mut cursor = leading;
 
     for visual_index in 0..child_count {
@@ -360,7 +379,7 @@ where
         cursor += main + spacing + extra_gap;
     }
 
-    LayoutResult::new(direction.size(line_main, line_cross), offsets)
+    direction.size(line_main, line_cross)
 }
 
 /// Positions a measured child according to an [`Align`] descriptor.
@@ -541,7 +560,8 @@ pub fn aspect_ratio_size(constraints: Constraints, config: AspectRatio) -> Optio
         constraints.max_width(),
         constraints.min_height(),
         constraints.max_height(),
-    ].map(f64::from);
+    ]
+    .map(f64::from);
     let ratio = f64::from(config.effective_ratio());
     let (mut width, mut height) = if max_width.is_finite() {
         (max_width, max_width / ratio)
@@ -580,7 +600,10 @@ where
     let size = aspect_ratio_size(constraints, config).unwrap_or_else(|| {
         let ratio = config.effective_ratio();
         let wanted = if child.height > 0. {
-            Size::new(safe_mul(child.height, ratio).unwrap_or(child.width), child.height)
+            Size::new(
+                safe_mul(child.height, ratio).unwrap_or(child.width),
+                child.height,
+            )
         } else {
             let width = child.width.max(0.);
             Size::new(width, width / ratio)
@@ -908,6 +931,30 @@ where
     place_table_columns(constraints, children, config, &widths)
 }
 
+/// Returns a table row's height and its common baseline, when any of
+/// its baseline-aligned cells supply a real baseline.
+#[doc(hidden)]
+#[must_use]
+pub fn table_row_metrics(
+    cells: impl IntoIterator<Item = TableChild>,
+    default: TableCellVerticalAlignment,
+) -> (f32, Option<f32>) {
+    let (mut tallest, mut above, mut below) = (0.0_f32, 0.0_f32, 0.0_f32);
+    let mut aligned = false;
+    for cell in cells {
+        match (cell.vertical_alignment.unwrap_or(default), cell.baseline) {
+            (TableCellVerticalAlignment::Fill, _) => {}
+            (TableCellVerticalAlignment::Baseline, Some(baseline)) if baseline.is_finite() => {
+                above = above.max(baseline);
+                below = below.max(cell.size.height - baseline);
+                aligned = true;
+            }
+            _ => tallest = tallest.max(cell.size.height),
+        }
+    }
+    (tallest.max(above + below), aligned.then_some(above))
+}
+
 /// Places cells already measured at their resolved column widths.
 #[doc(hidden)]
 #[must_use]
@@ -917,70 +964,108 @@ pub fn place_table_columns(
     config: &Table,
     widths: &[f32],
 ) -> LayoutResult {
-    if children.is_empty() {
+    let columns = config.columns.max(1);
+    let rows = (0..children.len().div_ceil(columns)).map(|row| {
+        let start = row * columns;
+        start..start.saturating_add(columns).min(children.len())
+    });
+    place_table_slots(
+        constraints,
+        children,
+        config,
+        widths,
+        rows,
+        None::<fn(usize) -> usize>,
+    )
+}
+
+/// Places compact measured cells at explicit logical columns without creating
+/// placeholder cells. The row ranges also describe empty rows.
+#[doc(hidden)]
+#[must_use]
+pub fn place_table_slots(
+    constraints: Constraints,
+    children: &[TableChild],
+    config: &Table,
+    widths: &[f32],
+    rows: impl ExactSizeIterator<Item = std::ops::Range<usize>>,
+    sparse_column: Option<impl Fn(usize) -> usize>,
+) -> LayoutResult {
+    let row_count = rows.len();
+    if row_count == 0 {
         return LayoutResult::empty(constraints.constrain(Size::ZERO));
     }
     let columns = config.columns.max(1);
     debug_assert_eq!(widths.len(), columns);
-    let row_count = children.len().div_ceil(columns);
-    let mut heights: Vec<f32> = vec![0.0; row_count];
-    for (index, child) in children.iter().enumerate() {
-        if child
-            .vertical_alignment
-            .unwrap_or(config.default_vertical_alignment)
-            != TableCellVerticalAlignment::Fill
-        {
-            heights[index / columns] = heights[index / columns].max(child.size.height);
-        }
-    }
     let column_spacing = finite_non_negative(config.column_spacing);
     let row_spacing = finite_non_negative(config.row_spacing);
     let natural_width =
         widths.iter().sum::<f32>() + column_spacing * columns.saturating_sub(1) as f32;
-    let natural_height =
-        heights.iter().sum::<f32>() + row_spacing * row_count.saturating_sub(1) as f32;
-    let size = constraints.constrain(Size::new(natural_width, natural_height));
-    // RTL lays out logical column zero last in physical space. Build the
-    // same suffix offsets as RenderTable, rooted at the natural grid's
-    // left edge even when a tight parent makes the overall box wider.
-    let rtl_positions = (config.text_direction == TextDirection::Rtl).then(|| {
+    // Position all columns for RTL (suffix offsets), and for sparse LTR so
+    // omitted cells still contribute their configured column widths.
+    let rtl = config.text_direction == TextDirection::Rtl;
+    let positions = (rtl || sparse_column.is_some()).then(|| {
         let mut positions = vec![0.; columns];
-        for column in (0..columns - 1).rev() {
-            positions[column] = positions[column + 1] + widths[column + 1] + column_spacing;
+        if rtl {
+            for column in (0..columns - 1).rev() {
+                positions[column] = positions[column + 1] + widths[column + 1] + column_spacing;
+            }
+        } else {
+            for column in 1..columns {
+                positions[column] = positions[column - 1] + widths[column - 1] + column_spacing;
+            }
         }
         positions
     });
     let mut output = Vec::with_capacity(children.len());
     let mut y = 0.0;
-    for (row, row_height) in heights.iter().enumerate() {
+    let mut heights = 0.0;
+    for row in rows {
+        let (row_height, baseline) = table_row_metrics(
+            children[row.clone()].iter().copied(),
+            config.default_vertical_alignment,
+        );
         let mut x = 0.0;
-        for (column, column_width) in widths.iter().enumerate() {
-            let index = row * columns + column;
-            let Some(child) = children.get(index).copied() else {
-                break;
-            };
-            let slack = (*row_height - child.size.height).max(0.0);
+        for (dense_column, index) in row.enumerate() {
+            let column = sparse_column
+                .as_ref()
+                .map_or(dense_column, |column_of| column_of(index));
+            let child = children[index];
+            let slack = (row_height - child.size.height).max(0.0);
             let alignment = child
                 .vertical_alignment
                 .unwrap_or(config.default_vertical_alignment);
-            let dy = slack * alignment.factor();
+            let dy =
+                if let (TableCellVerticalAlignment::Baseline, Some(row)) = (alignment, baseline) {
+                    // RenderTable treats a missing real baseline as zero
+                    // while placing cells in a row that has a baseline.
+                    row - child
+                        .baseline
+                        .filter(|baseline| baseline.is_finite())
+                        .unwrap_or(0.)
+                } else {
+                    slack * alignment.factor()
+                };
             let size = if alignment.stretches() {
-                Size::new(child.size.width, *row_height)
+                Size::new(child.size.width, row_height)
             } else {
                 child.size
             };
-            let left = rtl_positions
-                .as_ref()
-                .map_or(x, |positions| positions[column]);
+            let left = positions.as_ref().map_or(x, |positions| positions[column]);
             output.push(
                 ChildLayout::new(Offset::new(left, y + dy), size)
                     .with_optional_baseline(child.baseline),
             );
-            x += *column_width + column_spacing;
+            x += widths[column] + column_spacing;
         }
-        y += *row_height + row_spacing;
+        y += row_height + row_spacing;
+        heights += row_height;
     }
-    LayoutResult::new(size, output)
+    let natural_height = heights + row_spacing * (row_count - 1) as f32;
+    LayoutResult::new(
+        constraints.constrain(Size::new(natural_width, natural_height)),
+        output,
+    )
 }
 
 /// Resolves the width of every table column from its intrinsic policy and
@@ -996,62 +1081,155 @@ pub fn table_column_widths(
     let mut intrinsic = if children.is_empty() {
         Vec::new()
     } else {
-        vec![0.0_f32; columns]
+        vec![[0.0_f32; 2]; columns]
     };
     for (index, child) in children.iter().enumerate() {
         let column = index % columns;
-        intrinsic[column] = intrinsic[column].max(child.size.width);
+        let width = intrinsic[column][1].max(child.size.width);
+        // The older pure API accepts one measured size, not two intrinsic
+        // probes. Treat that width as both bounds for its callers.
+        intrinsic[column] = [width, width];
     }
+    table_column_widths_from_intrinsics(constraints, &intrinsic, config)
+}
 
+/// Resolves columns from each column's measured `[minimum, maximum]`
+/// content widths. The caller need not measure fixed, fractional or
+/// positive flex columns. Omitted columns have zero content width.
+#[doc(hidden)]
+#[must_use]
+pub fn table_column_widths_from_intrinsics(
+    constraints: Constraints,
+    intrinsic: &[[f32; 2]],
+    config: &Table,
+) -> Vec<f32> {
+    let columns = config.columns.max(1);
     let max_width = constraints.max_width();
     let spacing = finite_non_negative(config.column_spacing) * (columns - 1) as f32;
-    let min_content_width = (constraints.min_width() - spacing).max(0.);
-    let target = if max_width.is_finite() {
-        (max_width - spacing).max(0.)
+    let minimum = f64::from((constraints.min_width() - spacing).max(0.));
+    let maximum = f64::from((max_width - spacing).max(0.));
+    let target = if maximum.is_finite() {
+        maximum
     } else {
-        min_content_width
+        minimum
     };
-    let mut widths = Vec::with_capacity(columns);
-    let mut total_flex = 0.;
-    let mut ideal_width = 0.;
-    for column in 0..columns {
-        let kind = config.column_width(column);
-        let intrinsic_width = || intrinsic.get(column).copied().unwrap_or_default();
-        let width = match kind {
-            TableColumnWidth::Fixed(value) => finite_non_negative(value),
-            TableColumnWidth::Fraction(fraction) if max_width.is_finite() => {
-                finite_non_negative(fraction * max_width)
-            }
-            TableColumnWidth::Fraction(_) => 0.,
-            TableColumnWidth::Flex(weight) if !kind.requires_intrinsic_measurement() => {
-                total_flex += weight;
-                0.
-            }
-            TableColumnWidth::Flex(_) | TableColumnWidth::Intrinsic => intrinsic_width(),
-        };
-        ideal_width += width;
-        widths.push(width);
-    }
-
+    let mut resolved = (0..columns)
+        .map(|column| {
+            let policy = config.column_width_ref(column);
+            let [floor, width] = table_policy_intrinsic_widths(
+                policy,
+                intrinsic.get(column).copied().unwrap_or_default(),
+                max_width,
+            );
+            let flex = policy.flex_factor().map(f64::from).unwrap_or(0.);
+            (f64::from(width), f64::from(floor), flex)
+        })
+        .collect::<Vec<_>>();
+    let widths_sum = resolved.iter().map(|&(width, _, _)| width).sum::<f64>();
+    let unflexed_width = resolved
+        .iter()
+        .filter(|&&(_, _, flex)| flex == 0.)
+        .map(|&(width, _, _)| width)
+        .sum::<f64>();
+    let mut total_flex = resolved.iter().map(|&(_, _, flex)| flex).sum::<f64>();
     if total_flex > 0. {
-        let remaining = (target - ideal_width).max(0.);
-        if remaining > 0. {
-            for (column, width) in widths.iter_mut().enumerate() {
-                let kind = config.column_width(column);
-                if let TableColumnWidth::Flex(weight) = kind
-                    && !kind.requires_intrinsic_measurement()
-                {
-                    *width = remaining * (weight / total_flex);
+        if widths_sum < target {
+            let remaining = (target - unflexed_width).max(0.);
+            for (width, _, flex) in &mut resolved {
+                if *flex > 0. {
+                    *width = width.max(remaining * (*flex / total_flex));
                 }
             }
         }
-    } else if ideal_width < min_content_width {
-        let added = (min_content_width - ideal_width) / columns as f32;
-        for width in &mut widths {
-            *width += added;
+    } else if widths_sum < minimum {
+        let extra = (minimum - widths_sum) / columns as f64;
+        for (width, _, _) in &mut resolved {
+            *width += extra;
         }
     }
-    widths
+
+    const PRECISION_TOLERANCE: f64 = 1e-10;
+    let mut deficit = resolved.iter().map(|&(width, _, _)| width).sum::<f64>() - maximum;
+    // Columns at their intrinsic floors cannot absorb their initial share
+    // of the deficit. Redistribute that remainder to the other flex columns
+    // before shrinking any non-flex column.
+    while deficit > PRECISION_TOLERANCE && total_flex > PRECISION_TOLERANCE {
+        let mut next_flex = 0.;
+        let before = deficit;
+        for (width, floor, flex) in &mut resolved {
+            if *flex == 0. {
+                continue;
+            }
+            let next_width = (*width - deficit * (*flex / total_flex)).max(*floor);
+            deficit -= *width - next_width;
+            *width = next_width;
+            if *width <= *floor {
+                *flex = 0.;
+            } else {
+                next_flex += *flex;
+            }
+        }
+        if deficit == before && total_flex == next_flex {
+            break;
+        }
+        total_flex = next_flex;
+    }
+    while deficit > PRECISION_TOLERANCE {
+        let remaining = resolved
+            .iter()
+            .filter(|&&(width, floor, _)| width > floor)
+            .count();
+        if remaining == 0 {
+            break;
+        }
+        let share = deficit / remaining as f64;
+        let before = deficit;
+        for (width, floor, _) in &mut resolved {
+            let new_width = (*width - share).max(*floor);
+            deficit -= *width - new_width;
+            *width = new_width;
+        }
+        if deficit == before {
+            break;
+        }
+    }
+    resolved
+        .into_iter()
+        .map(|(width, _, _)| width as f32)
+        .collect()
+}
+
+/// Evaluates the minimum and maximum policies against one column's
+/// measured content and the available table width.
+#[doc(hidden)]
+#[must_use]
+pub fn table_policy_intrinsic_widths(
+    policy: &TableColumnWidth,
+    natural: [f32; 2],
+    max_width: f32,
+) -> [f32; 2] {
+    use TableColumnWidth::*;
+    match policy {
+        Fixed(value) => [finite_non_negative(*value); 2],
+        Fraction(fraction) if max_width.is_finite() => {
+            [finite_non_negative(*fraction * max_width); 2]
+        }
+        Fraction(_) => [0.; 2],
+        Flex(_) if policy.flex_factor().is_some() => [0.; 2],
+        Flex(_) | Intrinsic => {
+            let max = finite_non_negative(natural[1]);
+            [finite_non_negative(natural[0]).min(max), max]
+        }
+        Min(pair) | Max(pair) => {
+            let a = table_policy_intrinsic_widths(&pair[0], natural, max_width);
+            let b = table_policy_intrinsic_widths(&pair[1], natural, max_width);
+            if matches!(policy, Min(_)) {
+                [a[0].min(b[0]), a[1].min(b[1])]
+            } else {
+                [a[0].max(b[0]), a[1].max(b[1])]
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1086,7 +1264,9 @@ pub fn positioned_axis_size(
             let extent = f64::from(parent) - f64::from(end) - f64::from(start);
             Some(extent.clamp(0., f64::from(f32::MAX)) as f32)
         }
-        _ => size.filter(|value| value.is_finite()).map(|value| value.max(0.)),
+        _ => size
+            .filter(|value| value.is_finite())
+            .map(|value| value.max(0.)),
     }
 }
 

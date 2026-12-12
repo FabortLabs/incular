@@ -13,7 +13,7 @@ use incular_core::Color;
 use incular_semantics::SemanticAction;
 use incular_widgets::internal::{ActionSurface, Expanded};
 use incular_widgets::{
-    BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, FocusScope, GestureDetector,
+    BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, GestureDetector,
     HitTestBehavior, Positioned, Row, Semantics, SizedBox, Stack, Text, Widget,
 };
 use typed_builder::TypedBuilder;
@@ -407,16 +407,12 @@ impl ListTile {
             .hover_color(Color::TRANSPARENT)
             .pressed_color(Color::TRANSPARENT)
             .disabled_color(theme.colors.disabled_surface)
-            .enabled(self.enabled);
+            .enabled(self.enabled)
+            .autofocus(self.autofocus && self.enabled);
         if let Some(callback) = self.on_tap.clone() {
             surface = surface.on_click(move || callback());
         }
         let raw: Widget = surface.into();
-        let raw = if self.autofocus && self.enabled {
-            FocusScope::new(raw).autofocus(true).into()
-        } else {
-            raw
-        };
         let raw = if let Some(callback) = self.on_long_press.clone() {
             GestureDetector::new(raw)
                 .behavior(HitTestBehavior::Opaque)

@@ -1,8 +1,8 @@
 //! Flutter-parity defaults for layout descriptors.
 
 use incular_config::{
-    Alignment, Axis, Clip, CrossAxisAlignment, MainAxisAlignment, MainAxisSize, StackFit,
-    VerticalDirection, WrapAlignment, WrapCrossAlignment,
+    Axis, Clip, CrossAxisAlignment, MainAxisAlignment, MainAxisSize, StackFit, VerticalDirection,
+    WrapAlignment, WrapCrossAlignment,
 };
 use incular_widgets::{Column, Flex, IndexedStack, Row, Stack, Table, Widget, Wrap};
 
@@ -67,7 +67,7 @@ fn stack_defaults_match_flutter() {
         Stack::default(),
         Stack::builder()
             .children(Vec::<Widget>::new())
-            .alignment(Alignment::TOP_LEFT)
+            // Unset means Flutter's `AlignmentDirectional.topStart`.
             .fit(StackFit::Loose)
             .clip_behavior(Clip::HardEdge)
             .build()
@@ -77,7 +77,6 @@ fn stack_defaults_match_flutter() {
         IndexedStack::default(),
         IndexedStack::builder()
             .index(0)
-            .alignment(Alignment::TOP_LEFT)
             .fit(StackFit::Loose)
             .clip_behavior(Clip::HardEdge)
             .children(Vec::<Widget>::new())

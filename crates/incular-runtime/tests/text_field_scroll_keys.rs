@@ -196,6 +196,7 @@ fn apple_single_line_page_keys_preserve_selection_and_reach_the_full_right_exten
 
             let glyph_end = first
                 .0
+                .expanded()
                 .commands()
                 .iter()
                 .filter_map(|command| match command {

@@ -227,3 +227,399 @@ fn hover_stays_visible_until_exit_and_respects_both_scheduled_delays() {
     assert!(probe.frame(86_400_179));
     assert!(!probe.frame(86_400_180));
 }
+
+#[test]
+fn repeated_touch_holds_can_reopen_a_tooltip_that_a_tap_dismissed() {
+    let mut probe = Fixture::new(TooltipTriggerMode::LongPress, NORMAL_DELAY);
+    assert_eq!(probe.long_press(1, 10), (true, true));
+    probe.tap(2, 570);
+    assert!(!probe.frame(670), "a tap dismissed the open tooltip");
+    assert_eq!(probe.triggers.get(), 1, "tap is not a long-press trigger");
+
+    let at = 710;
+    probe.pointer(3, PointerDeviceKind::Touch, PointerPhase::Down, at);
+    assert!(
+        !probe.frame(at + 300),
+        "300 ms is before the long-press deadline"
+    );
+    probe.frame(at + 500);
+    assert!(probe.frame(at + 510));
+    assert!(
+        probe.frame(at + 1_010),
+        "overlay remains while the finger is held"
+    );
+    probe.pointer(3, PointerDeviceKind::Touch, PointerPhase::Up, at + 1_020);
+    assert!(probe.frame(at + 1_030));
+    assert_eq!(probe.triggers.get(), 2);
+}
+
+#[test]
+fn initial_tooltip_build_shows_only_the_anchor_even_when_the_overlay_builder_has_text() {
+    use incular_widgets::{SizedBox, Text, WidgetsApp, internal::Key};
+
+    const MESSAGE: &str = "Tooltip text";
+    for with_text in [true, false] {
+        let controller = RawTooltipController::new();
+        let child = if with_text {
+            Widget::from(Text::new(MESSAGE))
+        } else {
+            Widget::from(SizedBox::shrink())
+        }
+        .with_key(Key::from("anchor"));
+        let raw = RawTooltip::with_builder(
+            child,
+            TooltipComponentBuilder::new(|| Text::new(MESSAGE).into()),
+        )
+        .semantics_tooltip(MESSAGE)
+        .controller(controller.clone());
+        let mut runtime = Runtime::new(WidgetsApp::new(raw).into()).unwrap();
+        let time = Instant::now();
+        let layout = Constraints::tight(Size::new(800., 600.));
+        runtime.run_frame_at(layout, time).unwrap();
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&Key::from("anchor"))
+                .is_some()
+        );
+        assert!(runtime.tree().transient_surfaces().is_empty());
+
+        // Positive control: the same descriptor can paint the overlay when
+        // explicitly triggered. Closed did not mean the builder was absent.
+        assert!(controller.show_at(time + Duration::from_millis(20)));
+        runtime
+            .run_frame_at(layout, time + Duration::from_millis(40))
+            .unwrap();
+        assert_eq!(runtime.tree().transient_surfaces().len(), 1);
+    }
+}
+
+const DAY_MS: u64 = 86_400_000;
+const DEFAULT_EXIT: Duration = Duration::from_millis(100);
+
+#[test]
+fn zero_delay_hover_survives_a_day_and_hides_when_the_cursor_leaves() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        NORMAL_DELAY,
+        Duration::ZERO,
+        DEFAULT_EXIT,
+    );
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        5,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(5));
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+    assert!(probe.frame(10));
+    assert!(probe.frame(DAY_MS + 10));
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        DAY_MS + 20,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(DAY_MS + 220));
+}
+
+#[test]
+fn mouse_hover_keeps_a_tooltip_open_after_a_touch_long_press_and_release() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        NORMAL_DELAY,
+        Duration::ZERO,
+        DEFAULT_EXIT,
+    );
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        5,
+        Offset::ZERO,
+    );
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+    assert!(probe.frame(10));
+    assert!(probe.frame(DAY_MS));
+    assert_eq!(probe.long_press(2, DAY_MS + 20), (true, true));
+    assert_eq!(probe.controller.pending_deadline(), None);
+    assert!(probe.frame(2 * DAY_MS));
+    assert!(probe.frame(3 * DAY_MS));
+
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        3 * DAY_MS + 20,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(4 * DAY_MS));
+}
+
+#[test]
+fn a_longer_touch_delay_does_not_change_the_hover_exit_deadline() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        Duration::from_secs(1),
+        Duration::ZERO,
+        DEFAULT_EXIT,
+    );
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+    assert!(probe.frame(1010));
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        1020,
+        Offset::ZERO,
+    );
+    assert!(probe.frame(1119));
+    probe.frame(1120);
+    assert!(
+        !probe.frame(1196),
+        "exit uses 100 ms, not the one-second touch delay"
+    );
+}
+
+#[test]
+fn a_mouse_moving_onto_the_anchor_with_a_held_button_still_hovers() {
+    let mut probe = Fixture::with_hover_delays(
+        TooltipTriggerMode::LongPress,
+        NORMAL_DELAY,
+        Duration::from_secs(1),
+        DEFAULT_EXIT,
+    );
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Down,
+        10,
+        Offset::ZERO,
+    );
+    probe.runtime.handle_input_at(
+        InputEvent::PointerWithMetadata {
+            pointer: 1,
+            device: 1,
+            kind: PointerDeviceKind::Mouse,
+            buttons: PRIMARY_POINTER_BUTTON,
+            button: None,
+            sample: PointerSampleMetadata::EMPTY,
+            phase: PointerPhase::Move,
+            position: Offset::new(400., 300.),
+        },
+        probe.start + Duration::from_millis(20),
+    );
+    assert!(!probe.frame(1019));
+    assert!(probe.frame(1020));
+
+    probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Up, 1030);
+    assert!(probe.frame(10 * DAY_MS + 1030));
+    probe.pointer_at(
+        1,
+        PointerDeviceKind::Mouse,
+        PointerPhase::Move,
+        10 * DAY_MS + 1040,
+        Offset::ZERO,
+    );
+    assert!(!probe.frame(10 * DAY_MS + 2040));
+}
+
+#[test]
+fn a_still_mouse_press_is_not_a_hover_trigger_even_in_tap_mode() {
+    for mode in [TooltipTriggerMode::LongPress, TooltipTriggerMode::Tap] {
+        let mut probe =
+            Fixture::with_hover_delays(mode, NORMAL_DELAY, Duration::from_secs(1), DEFAULT_EXIT);
+        probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Down, 10);
+        let release = if mode == TooltipTriggerMode::LongPress {
+            1010
+        } else {
+            110
+        };
+        assert!(!probe.frame(release));
+        probe.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Up, release);
+        assert!(!probe.frame(release + 1010));
+        assert_eq!(probe.triggers.get(), 0);
+    }
+}
+
+#[test]
+fn a_tap_wins_against_an_ancestor_vertical_drag_and_expires_at_touch_delay() {
+    use incular_widgets::GestureDetector;
+
+    let controller = RawTooltipController::new();
+    let drags = Rc::new(Cell::new(0));
+    let raw = RawTooltip::with_builder(
+        Widget::box_(Size::new(100., 100.), Color::WHITE),
+        TooltipComponentBuilder::new(|| Widget::box_(Size::new(40., 20.), Color::BLACK)),
+    )
+    .controller(controller.clone())
+    .trigger_mode(TooltipTriggerMode::Tap)
+    .touch_delay(Duration::from_secs(3));
+    let scene = GestureDetector::new(Center::new(raw)).on_vertical_drag_start({
+        let drags = drags.clone();
+        move |_| drags.set(drags.get() + 1)
+    });
+    let mut probe = Fixture {
+        runtime: Runtime::new(scene.into()).unwrap(),
+        start: Instant::now(),
+        controller,
+        triggers: Rc::new(Cell::new(0)),
+    };
+    assert!(!probe.frame(0));
+    probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Down, 10);
+    probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Up, 20);
+    assert!(probe.frame(120));
+    assert!(probe.frame(3019));
+    probe.frame(3020);
+    assert!(!probe.frame(3120));
+    assert_eq!(drags.get(), 0);
+}
+
+mod feedback {
+    use super::*;
+    use incular_config::TargetPlatform;
+    use incular_platform::{
+        FlutterPlatformMessenger, HapticFeedback, SystemSoundType,
+        message_codecs::{JsonMethodCodec, MethodCall},
+    };
+    use std::{
+        cell::RefCell,
+        convert::Infallible,
+        future::{Future, ready},
+    };
+
+    #[derive(Debug, PartialEq)]
+    enum Effect {
+        Haptic(&'static str, MethodCall<serde_json::Value>),
+        Sound(SystemSoundType),
+    }
+
+    type Log = Rc<RefCell<Vec<Effect>>>;
+
+    struct Messenger(Log);
+
+    impl FlutterPlatformMessenger for Messenger {
+        type Error = Infallible;
+
+        fn send_platform_message(
+            &mut self,
+            channel: &'static str,
+            payload: Option<Vec<u8>>,
+        ) -> impl Future<Output = Result<Option<Vec<u8>>, Infallible>> {
+            self.0.borrow_mut().push(Effect::Haptic(
+                channel,
+                JsonMethodCodec::decode_method_call(payload.as_deref().unwrap()).unwrap(),
+            ));
+            ready(Ok(None))
+        }
+    }
+
+    fn haptic(arguments: serde_json::Value) -> Effect {
+        Effect::Haptic(
+            "flutter/platform",
+            MethodCall {
+                method: "HapticFeedback.vibrate".into(),
+                arguments,
+            },
+        )
+    }
+
+    fn tooltip(
+        platform: TargetPlatform,
+        mode: TooltipTriggerMode,
+        enable: Option<bool>,
+    ) -> (Fixture, Log) {
+        let controller = RawTooltipController::new();
+        let raw = RawTooltip::with_builder(
+            Widget::box_(Size::new(100., 100.), Color::WHITE),
+            TooltipComponentBuilder::new(|| Widget::box_(Size::new(40., 20.), Color::BLACK)),
+        )
+        .controller(controller.clone())
+        .trigger_mode(mode)
+        .vertical_offset(24.);
+        let raw = match enable {
+            Some(enable) => raw.enable_feedback(enable),
+            None => raw,
+        };
+        let log = Rc::new(RefCell::new(Vec::new()));
+        let scene = Widget::environment_scope(platform, Center::new(raw).into());
+        let mut runtime = Runtime::new(scene).unwrap();
+        let haptics = RefCell::new(HapticFeedback::new(Messenger(log.clone())));
+        runtime.set_haptic_feedback_handler(Some(Rc::new(move |effect| {
+            pollster::block_on(haptics.borrow_mut().request(Some(effect))).unwrap();
+        })));
+        let sounds = log.clone();
+        runtime
+            .system_sound()
+            .bind_host(move |effect| sounds.borrow_mut().push(Effect::Sound(effect)));
+        let mut fixture = Fixture {
+            runtime,
+            start: Instant::now(),
+            controller,
+            triggers: Rc::new(Cell::new(0)),
+        };
+        assert!(!fixture.frame(0));
+        (fixture, log)
+    }
+
+    #[test]
+    fn an_android_long_press_requests_one_platform_vibration_only_when_enabled() {
+        for enable in [None, Some(false)] {
+            let (mut probe, effects) = tooltip(
+                TargetPlatform::Android,
+                TooltipTriggerMode::LongPress,
+                enable,
+            );
+            probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Down, 10);
+            probe.frame(509);
+            assert!(effects.borrow().is_empty());
+            assert!(probe.frame(510));
+            probe.pointer(1, PointerDeviceKind::Touch, PointerPhase::Up, 530);
+            probe.frame(540);
+            let expected = if enable == Some(false) {
+                vec![]
+            } else {
+                vec![haptic(serde_json::Value::Null)]
+            };
+            assert_eq!(*effects.borrow(), expected);
+        }
+    }
+
+    #[test]
+    fn feedback_dispatch_uses_the_platform_policy_and_does_not_repeat_for_an_open_hover() {
+        let (mut ios, effects) = tooltip(TargetPlatform::Ios, TooltipTriggerMode::LongPress, None);
+        assert!(ios.long_press(1, 10).0);
+        assert_eq!(
+            *effects.borrow(),
+            [
+                Effect::Sound(SystemSoundType::Click),
+                haptic(serde_json::json!("HapticFeedbackType.heavyImpact")),
+            ]
+        );
+
+        let (mut android, effects) =
+            tooltip(TargetPlatform::Android, TooltipTriggerMode::Tap, None);
+        android.pointer(1, PointerDeviceKind::Mouse, PointerPhase::Move, 10);
+        assert!(android.frame(10));
+        assert!(android.tap(2, 40));
+        assert!(
+            effects.borrow().is_empty(),
+            "the hover already created the tooltip"
+        );
+
+        android
+            .controller
+            .hide_at(android.start + Duration::from_millis(60));
+        assert!(!android.frame(70));
+        assert!(android.tap(3, 90));
+        assert_eq!(*effects.borrow(), [Effect::Sound(SystemSoundType::Click)]);
+
+        let (mut desktop, effects) =
+            tooltip(TargetPlatform::Linux, TooltipTriggerMode::LongPress, None);
+        assert!(desktop.long_press(1, 10).0);
+        assert!(effects.borrow().is_empty());
+    }
+}

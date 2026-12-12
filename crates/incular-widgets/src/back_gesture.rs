@@ -38,6 +38,13 @@ pub trait BackGestureObserver {
     fn handle_pop_route(&self) -> bool {
         false
     }
+
+    /// A retained navigator is selected by its mounted view before the
+    /// runtime falls back to thread-level platform observers.
+    #[doc(hidden)]
+    fn uses_mounted_pop_route(&self) -> bool {
+        false
+    }
 }
 
 /// The observer callback that failed.
@@ -172,19 +179,36 @@ pub fn dispatch_pop_route() -> bool {
 /// The checked form of [`dispatch_pop_route`], with observer failures.
 #[must_use]
 pub fn dispatch_pop_route_checked() -> BackGestureDispatch {
-    let observers = REGISTRY.with(|registry| registry.borrow().observers.clone());
     let mut report = BackGestureDispatch::default();
-    // Incular's automatically registered nested navigators retain newest-first
-    // priority. A failing observer declines and does not stop the fallback.
-    let handled = observers.iter().rev().any(|(_, observer)| {
-        report
-            .call(BackGestureNotification::PopRoute, || {
-                observer.handle_pop_route()
-            })
-            .unwrap_or(false)
-    });
-    report.handled = handled;
+    report.handled = dispatch_registered_pop_route(&mut report, true);
     report
+}
+
+/// Dispatches actual mounted routes before thread-level platform observers.
+/// The latter still receive Back if no visible route handles it, but
+/// already-considered navigators must not receive a second chance.
+#[doc(hidden)]
+pub fn dispatch_mounted_pop_route(routes: impl IntoIterator<Item = impl FnOnce() -> bool>) -> bool {
+    let mut report = BackGestureDispatch::default();
+    report.handled = routes.into_iter().any(|route| {
+        report
+            .call(BackGestureNotification::PopRoute, route)
+            .unwrap_or(false)
+    }) || dispatch_registered_pop_route(&mut report, false);
+    report.report()
+}
+
+fn dispatch_registered_pop_route(report: &mut BackGestureDispatch, include_mounted: bool) -> bool {
+    let observers = REGISTRY.with(|registry| registry.borrow().observers.clone());
+    // A failing callback declines and does not interrupt the fallback.
+    observers.iter().rev().any(|(_, observer)| {
+        (include_mounted || !observer.uses_mounted_pop_route())
+            && report
+                .call(BackGestureNotification::PopRoute, || {
+                    observer.handle_pop_route()
+                })
+                .unwrap_or(false)
+    })
 }
 
 /// Delivers one stage of a back gesture to the observers, as Flutter's
@@ -207,6 +231,32 @@ pub fn dispatch_back_gesture(event: &BackGestureEvent) -> bool {
 /// Panic isolation requires a target built with unwinding, not panic abort.
 #[must_use]
 pub fn dispatch_back_gesture_checked(event: &BackGestureEvent) -> BackGestureDispatch {
+    dispatch_gesture_observers(event, true)
+}
+
+/// Dispatches only explicitly registered observers; the runtime owns the
+/// one mounted navigator selected for this gesture.
+#[doc(hidden)]
+pub fn dispatch_non_navigator_back_gesture(event: &BackGestureEvent) -> bool {
+    dispatch_gesture_observers(event, false).report()
+}
+
+/// Delivers an isolated callback from a mounted navigator.
+#[doc(hidden)]
+pub fn run_mounted_back_callback<T>(
+    notification: BackGestureNotification,
+    callback: impl FnOnce() -> T,
+) -> Option<T> {
+    let mut report = BackGestureDispatch::default();
+    let result = report.call(notification, callback);
+    report.report();
+    result
+}
+
+fn dispatch_gesture_observers(
+    event: &BackGestureEvent,
+    include_navigators: bool,
+) -> BackGestureDispatch {
     use BackGestureNotification as Notification;
     let mut report = BackGestureDispatch::default();
     let handled = match event {
@@ -214,7 +264,14 @@ pub fn dispatch_back_gesture_checked(event: &BackGestureEvent) -> BackGestureDis
             let observers = REGISTRY.with(|registry| {
                 let mut registry = registry.borrow_mut();
                 registry.active.clear();
-                registry.observers.clone()
+                registry
+                    .observers
+                    .iter()
+                    .filter(|(_, observer)| {
+                        include_navigators || !observer.uses_mounted_pop_route()
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
             });
             let mut following = Vec::new();
             for (id, observer) in observers {
@@ -232,7 +289,17 @@ pub fn dispatch_back_gesture_checked(event: &BackGestureEvent) -> BackGestureDis
             any
         }
         BackGestureEvent::Update(event) => {
-            let active = REGISTRY.with(|registry| registry.borrow().active.clone());
+            let active = REGISTRY.with(|registry| {
+                registry
+                    .borrow()
+                    .active
+                    .iter()
+                    .filter(|(_, observer)| {
+                        include_navigators || !observer.uses_mounted_pop_route()
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
             for (_, observer) in &active {
                 report.call(Notification::Update, || {
                     observer.handle_update_back_gesture_progress(event)
@@ -241,7 +308,17 @@ pub fn dispatch_back_gesture_checked(event: &BackGestureEvent) -> BackGestureDis
             !active.is_empty()
         }
         BackGestureEvent::Commit => {
-            let active = REGISTRY.with(|registry| registry.borrow().active.clone());
+            let active = REGISTRY.with(|registry| {
+                registry
+                    .borrow()
+                    .active
+                    .iter()
+                    .filter(|(_, observer)| {
+                        include_navigators || !observer.uses_mounted_pop_route()
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
             for (_, observer) in &active {
                 report.call(Notification::Commit, || {
                     observer.handle_commit_back_gesture()
@@ -250,7 +327,17 @@ pub fn dispatch_back_gesture_checked(event: &BackGestureEvent) -> BackGestureDis
             !active.is_empty()
         }
         BackGestureEvent::Cancel => {
-            let active = REGISTRY.with(|registry| registry.borrow().active.clone());
+            let active = REGISTRY.with(|registry| {
+                registry
+                    .borrow()
+                    .active
+                    .iter()
+                    .filter(|(_, observer)| {
+                        include_navigators || !observer.uses_mounted_pop_route()
+                    })
+                    .cloned()
+                    .collect::<Vec<_>>()
+            });
             for (_, observer) in &active {
                 report.call(Notification::Cancel, || {
                     observer.handle_cancel_back_gesture()

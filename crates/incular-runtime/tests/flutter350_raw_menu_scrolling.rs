@@ -24,7 +24,8 @@ fn frame(runtime: &mut Runtime, now: Instant) -> DisplayList {
 }
 
 fn visible(list: &DisplayList) -> bool {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == PANEL))
 }

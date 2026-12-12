@@ -120,6 +120,30 @@ fn inherited_chain_stops_at_first_rejection_but_retains_providers_already_seen()
 }
 
 #[test]
+fn default_inherited_read_tracks_a_provider_appearing_at_the_root() {
+    struct Visible(bool);
+    let root = BuildContext::new();
+    let child = root
+        .child()
+        .for_related_consumer(incular_core::ConsumerId::new());
+    let read = || child.build(|context| context.all_retained_inherited::<Visible>(|flag| flag.0));
+
+    assert!(read(), "no provider is the neutral default");
+    assert_eq!(child.dependency_count(), 1);
+    root.insert(0_u8);
+    assert!(!child.is_dirty(), "unrelated providers remain independent");
+    root.insert(Visible(false));
+    assert!(child.take_dirty());
+    assert!(!read());
+    child.clear_dependencies();
+    root.insert(Visible(true));
+    assert!(
+        !child.is_dirty(),
+        "a detached reader does not follow the old root"
+    );
+}
+
+#[test]
 fn inherited_projection_ignores_gate_handoffs_and_clears_all_subscriptions() {
     struct Enabled(bool);
     let outer = BuildContext::new().provide(Enabled(true));
@@ -141,4 +165,68 @@ fn inherited_projection_ignores_gate_handoffs_and_clears_all_subscriptions() {
     assert_eq!(reader.dependency_count(), 0);
     inner.insert(Enabled(true));
     assert!(!reader.is_dirty());
+}
+
+#[test]
+fn retained_inherited_source_stays_subscribed_across_build_and_detaches_on_clear() {
+    let source = DependencySource::default();
+    let context = BuildContext::new();
+    context.build(|context| {
+        context.retain_inherited_source(&source);
+        context.retain_inherited_source(&source);
+    });
+    assert_eq!(source.subscriber_count(), 1);
+    assert_eq!(context.dependency_count(), 1);
+
+    context.build(|_| {});
+    assert_eq!(source.subscriber_count(), 1);
+    source.notify();
+    assert!(context.take_dirty());
+
+    context.clear_dependencies();
+    assert_eq!(source.subscriber_count(), 0);
+    assert_eq!(context.dependency_count(), 0);
+    source.notify();
+    assert!(!context.take_dirty());
+}
+
+#[test]
+fn a_scoped_dirty_drain_leaves_other_consumers_queued() {
+    let root = BuildContext::new();
+    let matching = root.for_related_consumer(incular_core::ConsumerId::new());
+    let source = DependencySource::default();
+    root.build(|_| source.track());
+    matching.build(|_| source.track());
+    source.notify();
+
+    assert!(root.is_dirty());
+    assert!(matching.is_dirty());
+    assert_eq!(
+        root.take_dirty_consumers_where(|owner| owner == matching.consumer_id()),
+        vec![matching.consumer_id()],
+    );
+    assert!(!matching.is_dirty());
+    assert!(root.is_dirty());
+    assert_eq!(root.take_dirty_consumers(), vec![root.consumer_id()]);
+    assert!(!root.has_dirty_consumers());
+}
+
+#[test]
+fn untracked_reads_skip_the_enclosing_collector_until_the_guard_drops() {
+    use incular_core::reactivity::TrackingGuard;
+    let source = DependencySource::default();
+    let seen = Rc::new(Cell::new(0));
+    let _outer = TrackingGuard::enter({
+        let seen = seen.clone();
+        move |_| seen.set(seen.get() + 1)
+    });
+    assert!(source.track());
+    assert_eq!(seen.get(), 1);
+    {
+        let _untracked = TrackingGuard::untracked();
+        assert!(source.track(), "an untracked scope still collects reads");
+        assert_eq!(seen.get(), 1, "into nothing");
+    }
+    assert!(source.track());
+    assert_eq!(seen.get(), 2, "the outer collector is back");
 }

@@ -70,3 +70,20 @@ pub trait TextInputFormatter {
 
 Related: [`FormField`](/docs/api/input/form-field),
 [`TextEditingController`](/docs/api/content/text-controller).
+
+
+## Reusing a formatter
+
+A static formatter can be borrowed by multiple editable fields:
+
+```rust
+use incular::prelude::*;
+
+static SHORT: LengthLimitingTextInputFormatter =
+    LengthLimitingTextInputFormatter::with_enforcement(2, MaxLengthEnforcement::Enforced);
+
+let left = EditableText::new(TextEditingController::new()).input_formatter(&SHORT);
+let right = EditableText::new(TextEditingController::new()).input_formatter(&SHORT);
+```
+
+The fields still own separate controllers, selections, and editing state.

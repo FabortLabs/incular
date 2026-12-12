@@ -1,10 +1,12 @@
 //! Flutter 3.50.0 Align and SizedBox public layout fixtures.
-use incular_config::{Alignment, Constraints, CrossAxisAlignment, MainAxisAlignment};
+use incular_config::{
+    Alignment, AlignmentDirectional, Constraints, CrossAxisAlignment, MainAxisAlignment,
+};
 use incular_core::{Offset, Size};
 use incular_widgets::{
     Align, Center, Column, Container, Directionality, LayoutBuilder, Placeholder, Row,
     SingleChildScrollView, SizedBox, TextDirection, Widget,
-    internal::{Key, WidgetTree},
+    internal::{Key, TreeError, WidgetTree},
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -45,16 +47,87 @@ fn align_absolute_control_ignores_ambient_direction() {
     }
 }
 #[test]
-fn align_smoke_for_absolute_values_and_empty_child_analogs() {
-    for w in [
-        Align::new(Alignment::new(0.5, 0.5), Container::new()),
-        Align::builder().child(Container::new()).build(),
-        Align::new(Alignment::TOP_LEFT, SizedBox::shrink()),
-        Align::new(Alignment::TOP_RIGHT, SizedBox::shrink()),
+fn align_mounts_with_default_physical_and_directional_alignment_and_optional_child() {
+    let mut tree = mount(
+        Center::new(Align::new(Alignment::new(0.5, 0.5), Container::new())),
+        VIEW,
+    );
+    let root = tree.root().unwrap();
+    for widget in [
+        Widget::from(Align::builder().child(Container::new()).build()),
+        Align::empty(Alignment::TOP_LEFT).into(),
+        Directionality::new(
+            TextDirection::Rtl,
+            Align::builder()
+                .alignment(AlignmentDirectional::TOP_START)
+                .build(),
+        )
+        .into(),
+        Align::empty(Alignment::TOP_LEFT).into(),
     ] {
-        mount(w, VIEW);
+        tree.update(root, Center::new(widget).into()).unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        assert_eq!(tree.element_bounds(root).unwrap().size, VIEW);
     }
 }
+
+#[test]
+fn align_logical_start_tracks_ambient_direction_without_replacing_the_child() {
+    let child = keyed(SizedBox::from_size(Size::new(100., 80.)));
+    let logical = || Align::new(AlignmentDirectional::TOP_START, child.clone());
+    assert_eq!(
+        logical().get_alignment_geometry(),
+        AlignmentDirectional::TOP_START.into()
+    );
+    let ltr = Directionality::new(TextDirection::Ltr, logical());
+    let mut tree = mount(ltr, VIEW);
+    assert_eq!(bounds(&tree).origin, Offset::ZERO);
+    assert_eq!(bounds(&tree).size, Size::new(100., 80.));
+    let root = tree.root().unwrap();
+    let mounted_child = tree.element_with_key(&PROBE).unwrap();
+    for (direction, expected_x) in [(TextDirection::Rtl, 700.), (TextDirection::Ltr, 0.)] {
+        tree.update(root, Directionality::new(direction, logical()).into())
+            .unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let child_bounds = bounds(&tree);
+        assert_eq!(child_bounds.origin, Offset::new(expected_x, 0.));
+        assert_eq!(
+            child_bounds.origin.x + child_bounds.size.width,
+            expected_x + 100.
+        );
+        assert_eq!(child_bounds.size.height, 80.);
+        assert_eq!(tree.element_with_key(&PROBE), Some(mounted_child));
+    }
+    assert!(matches!(
+        WidgetTree::new().mount(logical().into()),
+        Err(TreeError::MissingDirectionality {
+            widget: "Align",
+            ..
+        }),
+    ));
+}
+
+#[test]
+fn sized_box_constructors_preserve_unspecified_zero_finite_and_infinite_requests() {
+    for (box_widget, axes) in [
+        (SizedBox::new(), (None, None)),
+        (SizedBox::new().width(10.), (Some(10.), None)),
+        (
+            SizedBox::new().width(10.).height(20.),
+            (Some(10.), Some(20.)),
+        ),
+        (SizedBox::from_size(None), (None, None)),
+        (SizedBox::from_size(Size::new(1., 2.)), (Some(1.), Some(2.))),
+        (
+            SizedBox::expand(),
+            (Some(f32::INFINITY), Some(f32::INFINITY)),
+        ),
+        (SizedBox::shrink(), (Some(0.), Some(0.))),
+    ] {
+        assert_eq!((box_widget.get_width(), box_widget.get_height()), axes);
+    }
+}
+
 #[test]
 fn align_shrinks_only_the_unbounded_scroll_axis() {
     let a = keyed(Align::builder().child(SizedBox::square(10.)).build());
@@ -277,4 +350,63 @@ fn intrinsic_parents_look_through_align_to_the_childs_reported_extent() {
     assert_eq!(bounds(&intrinsic_width).size, Size::new(50., 55.));
     let intrinsic_height = mount(Center::new(IntrinsicHeight::new(alignment())), VIEW);
     assert_eq!(bounds(&intrinsic_height).size, Size::new(27.5, 100.));
+}
+
+#[test]
+fn sized_box_and_constrained_box_are_distinct_without_changing_the_constraints() {
+    use incular_core::Offset;
+    use incular_widgets::{Center, ConstrainedBox, GlobalKey, SizedBox, Widget, internal::Key};
+
+    let global = Key::from(GlobalKey::new());
+    for (child_key, should_graft) in [(Key::from("local"), false), (global, true)] {
+        let scene = |sized, width| -> Widget {
+            let leaf = Widget::from(SizedBox::shrink()).with_key(child_key.clone());
+            let boxer: Widget = if sized {
+                SizedBox::new().width(width).height(20.).child(leaf).into()
+            } else {
+                ConstrainedBox::new(Constraints::tight(Size::new(width, 20.)), leaf).into()
+            };
+            Center::new(boxer.with_key("box-parent")).into()
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(true, 40.)).unwrap();
+        let mut prior = None;
+        let mut names = Vec::new();
+        for (step, (sized, width, switches_type)) in [
+            (true, 40., false),
+            (true, 60., false),
+            (false, 60., true),
+            (false, 40., false),
+            (true, 40., true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            if step != 0 {
+                tree.update(root, scene(sized, width)).unwrap();
+            }
+            tree.layout(Constraints::tight(Size::new(800., 600.)))
+                .unwrap();
+            let child = tree.element_with_key(&child_key).unwrap();
+            let bounds = tree.element_bounds(child).unwrap();
+            let parent = tree.element_with_key(&Key::from("box-parent")).unwrap();
+            names.push(tree.element_widget(parent).unwrap().debug_type_name());
+            assert_eq!(bounds.origin, Offset::new((800. - width) / 2., 290.));
+            assert_eq!(bounds.size, Size::new(width, 20.));
+            if let Some(previous) = prior {
+                assert_eq!(child != previous, switches_type && !should_graft);
+            }
+            prior = Some(child);
+        }
+        assert_eq!(
+            names,
+            [
+                "SizedBox",
+                "SizedBox",
+                "ConstrainedBox",
+                "ConstrainedBox",
+                "SizedBox"
+            ]
+        );
+    }
 }

@@ -10,7 +10,7 @@ use std::{
 };
 
 use incular_animation::{AnimationController, AnimationStatus, Curve};
-use incular_config::{Alignment, Constraints, TextDirection};
+use incular_config::{AlignmentDirectional, Constraints, TextDirection};
 use incular_core::{DragStartBehavior, Offset, Size};
 
 use crate::async_builders::UiFutureSubscription;
@@ -564,27 +564,6 @@ impl DismissState {
         };
         let content: Widget =
             FractionalTranslation::new(translation, self.config.child.clone()).into();
-        if self.resizing.get()
-            && let Some(resize) = &self.resize_controller
-        {
-            // The child has slid out; the collapse shrinks the space it
-            // leaves across the drag axis. Flutter replaces the child with an
-            // empty box of its prior size (`_sizePriorToCollapse`), so the
-            // child leaves the tree when the resize starts.
-            let factor = 1.0 - resize_time_curve(resize.value());
-            let prior = self.size_prior_to_collapse.get();
-            let placeholder: Widget = SizedBox::new()
-                .width(prior.width)
-                .height(prior.height)
-                .into();
-            let align = Align::new(Alignment::CENTER, placeholder);
-            let align = if x_axis {
-                align.height_factor(factor)
-            } else {
-                align.width_factor(factor)
-            };
-            return ClipRect::new(align).into();
-        }
         let direction = self.dismiss_direction();
         let background = match &self.config.secondary_background {
             Some(secondary)
@@ -597,6 +576,33 @@ impl DismissState {
             }
             _ => self.config.background.clone(),
         };
+        if self.resizing.get()
+            && let Some(resize) = &self.resize_controller
+        {
+            // Flutter retains the selected background in a SizedBox of
+            // the pre-collapse size. Its SizeTransition clips the shrinking
+            // axis without relaying out the background at each new extent.
+            let factor = 1.0 - resize_time_curve(resize.value());
+            let prior = self.size_prior_to_collapse.get();
+            let full_size = SizedBox::new().width(prior.width).height(prior.height);
+            let full_size = match background {
+                Some(background) => full_size.child(background),
+                None => full_size,
+            };
+            let alignment = if x_axis {
+                AlignmentDirectional::new(-1.0, 0.0)
+            } else {
+                AlignmentDirectional::new(0.0, -1.0)
+            }
+            .resolve(self.text_direction.get());
+            let align = Align::new(alignment, full_size);
+            let align = if x_axis {
+                align.height_factor(factor)
+            } else {
+                align.width_factor(factor)
+            };
+            return ClipRect::new(align).into();
+        }
         let Some(background) = background.filter(|_| progress > 0.0) else {
             return content;
         };
@@ -647,18 +653,29 @@ impl DismissState {
     }
 }
 
+type DismissView = (Rc<Dismissible>, Rc<DismissState>, Widget);
+
 #[derive(Default)]
 struct MountedDismissible {
-    view: RefCell<Option<(Rc<Dismissible>, Rc<DismissState>, Widget)>>,
+    view: RefCell<Option<DismissView>>,
 }
 
 impl MountedDismissible {
     fn view(&self, config: &Rc<Dismissible>) -> Widget {
         let mut current = self.view.borrow_mut();
-        if let Some((previous, _, view)) = current.as_ref()
-            && Rc::ptr_eq(previous, config)
-        {
-            return view.clone();
+        if let Some((previous, state, view)) = current.as_ref() {
+            if Rc::ptr_eq(previous, config) {
+                return view.clone();
+            }
+            // A completed collapse is valid until the owner rebuilds.
+            // At that point this keyed slot must be removed rather than
+            // receiving a replacement description for the same row.
+            debug_assert!(
+                !(state.resizing.get() && state.dismissed.get()),
+                "A dismissed Dismissible widget is still part of the tree.\n\
+                 Make sure to implement the onDismissed handler and to immediately remove the \
+                 Dismissible widget from the application once that handler has fired."
+            );
         }
         if let Some((_, old, _)) = current.take() {
             old.deactivate();
@@ -701,7 +718,10 @@ impl DismissState {
 
 impl From<Dismissible> for Widget {
     fn from(value: Dismissible) -> Self {
-        if matches!(value.confirm_dismiss, Some(ConfirmDismiss::Async(_))) {
+        // Debug builds keep the row's dismissal state across descriptions
+        // long enough to diagnose a retained, completed collapse.
+        if cfg!(debug_assertions) || matches!(value.confirm_dismiss, Some(ConfirmDismiss::Async(_)))
+        {
             let config = Rc::new(value);
             Widget::mount_scoped_builder(
                 |_| MountedDismissible::default(),

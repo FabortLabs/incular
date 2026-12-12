@@ -3,9 +3,10 @@
 Pinned Flutter 3.50.0 `ab2912035e`; unchanged Incular production `c647cb85`.
 
 LimitedBox geometry matches the exact width-only and height-only
-unbounded-axis cases (:59, :75). Both unbounded axes and no-child
-layout (:13, :92) also match coordinates, with the Dart debug string
-and optional child API unpaired. See `flutter_limited_box_geometry_parity`.
+unbounded-axis cases (:59, :75). Both unbounded axes and the two
+childless layouts also match, including the meaningful fields in the
+[retained diagnostic comparison](#retained-constraint-diagnostics).
+See `flutter_limited_box_geometry_parity`.
 
 Two original BoxDecoration registrations passed. Self-interpolation
 (:63) was rechecked on the same decoration instance with an explicit
@@ -51,11 +52,16 @@ BoxDecoration retains its outer clipping behavior.
 
 The pinned authored probe passes at both selected circle pixels with and
 without clipping. Exact original Flutter registrations at
-`widgets/container_test.dart:608,621,767` passed. These original cases are
-only partially paired here: Incular uses its analytic specializations
-instead of Flutter's literal ClipPath widget and compares the shadow paint
-order rather than reproducing Flutter's golden. All 51 focused Rust checks passed. No Incular GPU pixel
-comparison in this batch.
+widgets/container_test.dart:608 and :621 now pair: the opt-out mounts no
+ClipPath and emits no clip, while the explicit hard-edge opt-in mounts one
+ClipPath. The render layer still takes the analytic rounded-rectangle path
+for the decoration. A separate mounted ClipPath keeps the same render
+identity while its delegate switches between rectangle, rounded rectangle,
+oval, and an arbitrary path, then back to rectangle. Thirty-three selected
+native decoration, clipper, and hit-test checks passed.
+
+See the WGPU comparisons below for both actual clip isolation and
+measured boundary differences on the original :767 golden.
 
 ## BoxDecoration blend equality and validation repair
 
@@ -174,8 +180,8 @@ The original childless cases at `rendering/limited_box_test.dart:92,129` now
 run with a real absent child, including through the typed builder. The
 retained box is 10×0 at (395,300) with an unbounded height and 10×600
 at (395,0) when it inherits a tight height. Adding and removing a child
-updates the geometry without replacing the keyed box. These cases remain
-partial because the Flutter render-tree diagnostics are not reproduced.
+updates the geometry without replacing the keyed box. Their native
+diagnostic presentation is compared separately below.
 
 The extra pinned `limited_box_parent_minimum_test.dart` probe compares a
 parent minimum (150×250) that exceeds both configured caps (100×200).
@@ -183,3 +189,177 @@ Flutter preserves the minimum on both unbounded axes, with or without a
 child. Incular originally attempted to build inverted constraints and
 panicked; now the minimum takes precedence and both variants lay out
 at (325,175) with size 150×250.
+
+## Retained constraint diagnostics
+
+Three unchanged `rendering/limited_box_test.dart` originals (:13,
+:92, :129) and `widgets/overflow_box_test.dart:93` passed. The mounted
+inspector now distinguishes the bounds the parent specified, a bound
+inherited from its own parent, and the child's actual incoming
+constraints. It shows an explicit Infinity separately from an
+inherited bound, LimitedBox's 100×200 caps even when they do not apply,
+and the constrained child's additional 300×400 bounds before they
+are clamped to 100×200. The measured sizes and offsets are read from the
+same retained nodes, including absent children and the inherited
+600-pixel tight height. An OverflowBox update replaces the declared
+values, fit, and alignment without changing the old snapshot.
+
+The four originals are paired mismatches in diagnostic presentation:
+the native inspector is an element tree with render properties, not a
+byte-for-byte Dart RenderObject dump or a detached widget's
+`debugFillProperties` list. All 15 focused layout and inspector tests
+passed. The new reporting only runs when an inspector asks for it.
+
+## WGPU readback of Container clipping and shadows
+
+An authored pinned Flutter probe now compares all 6,000 pixels of a
+100×60 undecorated green child over white. The unclipped child fills
+the full box; hard clipping exposes the inscribed circle and adds no
+border. In the initial WGPU captures, both the shape clip and the
+explicit tessellated ClipPath included eight additional edge samples:
+x=31 and 68 on rows 6 and 53, and x=26 and 73 on rows 11 and 48.
+The fixed scan below now matches all 6,000 pixels with either clip.
+
+A second 110×110 fixture compares every pixel with child clipping on
+and off. Both Flutter and native WGPU preserve all exterior shadow
+and fill pixels. This holds with the sharp shadow used by the Flutter
+golden binding and with production blur enabled. The center red and
+the sharp exterior blue are exact on both renderers; the sampled
+blurred exterior remains translucent and blue. This compares the
+shadow isolation behavior, not full binary identity between different
+blur implementations. The exact original comparison follows below.
+
+### Original 800×600 Container golden
+
+Ran the unchanged `widgets/container_test.dart:767` on pinned Flutter
+with `--update-goldens`, then again without it. The original viewport
+gives the padded Container a tight 740×540 box; the declared 50×50
+child does not make this the same as the earlier 110×110 control.
+The [generated reference](reference-probes/fixtures/container.clipBehaviour.with.shadow.png)
+was compared against the entire WGPU Vulkan readback with the same
+debug shadow-mask switch. On Incular, toggling the child clip changes
+**zero of 480,000 pixels**, and there is no border or clipped shadow.
+
+Across implementations, **479,559 pixels are exact** and 441 differ.
+Every difference lies within 0.71 device pixels of one of the eight
+rounded antialias arcs; no straight edge, solid interior, or exterior
+region differs. The maximum difference is 51 in a premultiplied channel
+and total absolute premultiplied channel error is 16,618. Unpremultiplied
+RGB can differ by 255 at nearly transparent points, so it is not used
+as the perceptible-error bound. The regression asserts exact equality
+outside the arcs and bounds the remaining corner difference. This is a
+paired raster mismatch, not an unperformed comparison and not an
+exact golden match. All three focused WGPU Container tests passed.
+
+### Hard oval clips at fractional positions
+
+A direct pinned [Canvas probe](reference-probes/test/hard_oval_clip_scanlines_test.dart)
+captures five ovals using both a hard Path clip and an equivalent hard
+RRect clip. Each pair is identical, all alpha values are binary, and
+each covered row is one span. The saved
+[scanlines](reference-probes/fixtures/hard-oval-clip/scanlines.json)
+store row, inclusive start, and exclusive end in physical pixels.
+
+Compared with the mathematical ellipse tested at pixel centers, Flutter
+excludes 8 samples for the original 60 px circle, 25 after shifting it
+right by a quarter pixel, and 14 after shifting it down by half a pixel.
+The fractional ellipse and small circle each exclude 5. No pinned
+scene covers a sample outside its mathematical oval. A fixed inward
+bias is not a general match: in the fractionally shifted and small
+circles, equally distant samples can have different coverage; in the
+half-pixel vertical shift, some included samples are closer to the
+curve than excluded ones. The difference is not a painted border.
+
+This reference capture alone adds no native parity credit. The
+existing Vulkan original already establishes the eight-sample
+mismatch, and neither original registration disposition changes.
+
+```sh
+INCULAR_HARD_OVAL_SCAN_OUTPUT=/tmp/scanlines.json \
+  bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe hard_oval_clip_scanlines_test.dart
+```
+
+A strict mounted Vulkan comparison now reproduces the mismatch with
+both the native Path clip and the dedicated native oval clip (the
+reference RRect is geometrically equivalent). The exact differing
+pixel counts for Path/oval are 8/8, 11/23, 10/20, 4/3, and 5/5 in
+fixture order. The two prior renderer paths therefore differed even
+from each other at some fractional placements.
+
+### Matching the reference's hard oval edges
+
+The fixed scan builds monotone chords from the four quarter conics,
+quantizes the inputs to 26.6, and advances intersections in 16.16.
+Tangent controls are kept in order before quantization, including
+when a rounding error would otherwise move a half-pixel join to a
+different row. This follows the pinned Skia
+[conic edge builder](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeBuilder.cpp)
+and [quadratic scan edge](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdge.cpp).
+WGPU receives compact row intervals and computes the binary result
+from the current left and right chord. It does not upload a mask
+texture or tessellate a new clip per oval.
+
+All 28 mounted Vulkan readbacks match the pinned spans, including
+1× and 2× transforms, the dedicated oval and Path forms, and circular
+RRect clips. The previous eight-pixel exemption is removed from the
+mounted Container control. The change is limited to contained,
+axis-aligned hard clips with positive axis scales. Rotated or reflected
+placements, curves clipped before scanning, destination-reading effects,
+and antialiasing retain their previous paths. This does not add an
+original registration credit or establish performance timing.
+
+### Ovals that cross the viewport or an integer parent clip
+
+The next pinned [Canvas probe](reference-probes/test/hard_oval_clip_trim_test.dart)
+cuts the oval at each of the four viewport edges, clips it by a smaller
+integer parent rectangle, and also checks a near-boundary fraction
+and a wholly outside oval. Flutter's Path and RRect controls again
+agree. The [trimmed spans](reference-probes/fixtures/hard-oval-clip/trimmed-scanlines.json)
+remain binary, including at the intersections.
+
+For a rectangular receiving clip the relevant conic quarters are
+trimmed before the fixed scan. The vertically clipped endpoints are
+recomputed on the curve; on a horizontal side the outside pieces
+become vertical boundaries. Clamping only the completed raster to
+the parent can use different chords near the edges. The choice uses
+the reference's conservative integer bounds, so a near-boundary
+fraction does not force a trim unnecessarily. See the pinned
+[monotone edge clipper](https://github.com/google/skia/blob/0e5d8d1be81b22f5529a41cf4810dd89b63527ba/src/core/SkEdgeClipper.cpp).
+
+The new cases share the exact-pixel native regression. The trimmed
+branch is limited to the receiving surface or an integer rectangular
+parent, not an arbitrary stencil parent or a cropped offscreen
+effect. No original registration was added.
+All 66 native captures across the contained and trimmed checks match
+exactly on both Vulkan and GL, without path tessellation or stencil
+depth increases in the strict oval test. The four neighboring Vulkan
+Container checks also pass.
+
+### Reflections without a change in physical oval bounds
+
+The pinned [reflection probe](reference-probes/test/hard_oval_clip_reflection_test.dart)
+keeps the physical oval fixed while reflecting either or both local
+axes. Across the four fractional and small-oval controls, both the
+Path and RRect produce exactly the unreflected spans. WGPU therefore
+uses the same device-space scan for contained reflected ovals.
+Trimming a reflected oval before scanning still uses the previous
+fallback; this change does not promote any upstream registration.
+Together with the previous controls the strict test compares 132 full
+native frames on Vulkan and GL at 1× and 2×; all are exact. The
+neighboring Vulkan Container tests also pass.
+
+### Hard oval clips with rotation and shear
+
+The pinned [affine Canvas probe](reference-probes/test/hard_oval_clip_affine_test.dart)
+records a rotated circle, rotated ellipse, shear, reflected shear,
+and a small rotated oval. The Path and RRect controls agree. WGPU
+transforms the quarter-conic controls before subdivision, splits
+the quadratic pieces at their vertical extrema, then uses the
+same fixed-point crossing convention. This avoids guessing the
+curved edge from an axis-aligned bounding box or shrinking its radius.
+
+The direct Canvas regression checks all pixels in eleven native
+frames, including the circular RRect form, without tessellating
+their clip path. The existing axis-aligned, trimmed and reflected
+controls stay exact. These are contained hard clips; partially
+visible affine bounds and antialiasing use a different path.

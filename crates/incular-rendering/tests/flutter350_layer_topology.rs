@@ -33,6 +33,7 @@ fn reparenting_a_layer_moves_its_paint_instead_of_leaving_a_ghost() {
     );
     assert_eq!(
         before
+            .expanded()
             .commands()
             .iter()
             .filter(|op| matches!(
@@ -59,6 +60,7 @@ fn reparenting_a_layer_moves_its_paint_instead_of_leaving_a_ghost() {
     assert!(tree.layer(old).unwrap().1.is_empty());
     assert_eq!(
         after
+            .expanded()
             .commands()
             .iter()
             .filter(|op| matches!(
@@ -261,7 +263,7 @@ fn a_retained_leader_still_projects_its_offset_after_its_parent_repaints() {
     });
     tree.update_picture(outer_picture, rebuilt, unit());
     let display = tree.flatten();
-    assert!(display.commands().iter().any(|op| matches!(
+    assert!(display.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::BLACK,
@@ -421,4 +423,120 @@ fn shared_link_placements_are_independent_and_expire_with_their_trees() {
     assert_eq!(first.leader_placement(&link), Some(first_placement));
     drop(first);
     assert!(!link.is_linked());
+}
+
+#[test]
+fn a_nested_follower_publication_can_read_coordinates_on_dirty_and_clean_scenes() {
+    use incular_rendering::{
+        FollowerLayer, LayerAnchor, LayerLink, resolve_linked_follower_world_transform,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    let mut tree = LayerTree::new();
+    let link = LayerLink::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let leader_origin = Offset::new(23., 7.);
+    let leader = tree.create_leader_at(link.clone(), unit().size, leader_origin);
+    let follower_offset = Offset::new(10., 0.);
+    let follower = tree.create_follower(FollowerLayer {
+        link: link.clone(),
+        show_when_unlinked: false,
+        offset: follower_offset,
+        target_anchor: LayerAnchor::TOP_LEFT,
+        follower_anchor: LayerAnchor::TOP_LEFT,
+        size: unit().size,
+    });
+    let child_offset = Offset::new(5., 2.);
+    let nested = tree.create_transform(Transform::translation(child_offset));
+    let layer_picture = picture(&mut tree);
+    tree.set_root(root);
+    tree.set_children(root, vec![leader]);
+    tree.set_children(leader, vec![follower]);
+    tree.set_children(follower, vec![nested]);
+    tree.set_children(nested, vec![layer_picture]);
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _subscriber = tree
+        .add_composition_callback(nested, {
+            let seen = seen.clone();
+            move |layer| {
+                assert_eq!(layer, nested);
+                let world = resolve_linked_follower_world_transform(
+                    link.leader_transform()
+                        .expect("leader is already published"),
+                    link.leader_size().unwrap(),
+                    LayerAnchor::TOP_LEFT,
+                    unit().size,
+                    LayerAnchor::TOP_LEFT,
+                    follower_offset,
+                )
+                .then(Transform::translation(child_offset));
+                seen.borrow_mut()
+                    .push(world.inverse().unwrap().transform_point(Offset::ZERO));
+            }
+        })
+        .unwrap();
+
+    for root_offset in [
+        Offset::ZERO,
+        Offset::ZERO,
+        Offset::new(17., 33.),
+        Offset::new(17., 33.),
+    ] {
+        let _ = tree.update_transform(root, Transform::translation(root_offset));
+        let _ = tree.flatten();
+        let origin = root_offset + leader_origin + follower_offset + child_offset;
+        let [placed] = tree.flattened_pictures() else {
+            panic!("only the follower publishes paint");
+        };
+        assert_eq!(placed.layer, layer_picture);
+        assert_eq!(placed.world_bounds.origin, origin);
+        assert_eq!(seen.borrow().last().copied(), Some(Offset::ZERO - origin));
+    }
+    assert_eq!(seen.borrow().len(), 4);
+}
+
+#[test]
+fn neutral_placement_chain_bypasses_paint_but_keeps_ids_live_for_movement() {
+    use incular_rendering::{ImageSampling, SurfacePartitionId};
+
+    let mut tree = LayerTree::new();
+    let [root, anchor, inner] = std::array::from_fn(|_| tree.create_transform(Transform::IDENTITY));
+    let content = picture(&mut tree);
+    tree.set_root(root);
+    tree.set_children(root, vec![anchor]);
+    tree.set_children(anchor, vec![inner]);
+    tree.set_children(inner, vec![content]);
+
+    let before = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 3);
+    assert_eq!(tree.depth_first_children(root), [anchor, inner, content]);
+    assert_eq!(tree.flattened_pictures()[0].world_bounds, unit());
+    assert!(tree.flatten().shares_buffer(&before));
+    assert_eq!(tree.diagnostics().identity_placements_elided, 3);
+
+    let translation = Offset::new(17., 9.);
+    assert!(tree.update_transform(anchor, Transform::translation(translation)));
+    let moved = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 5);
+    assert!(!moved.shares_buffer(&before));
+    assert_eq!(tree.flattened_pictures()[0].layer, content);
+    assert_eq!(
+        tree.flattened_pictures()[0].world_bounds.origin,
+        translation
+    );
+
+    assert!(tree.update_transform(anchor, Transform::IDENTITY));
+    assert!(tree.update_transform_sampling(anchor, Some(ImageSampling::Nearest)));
+    let filtered = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 7);
+    assert!(filtered.expanded().commands().iter().any(|op| matches!(op,
+        PaintCommand::PushMatrixFilter { layer, .. } if *layer == anchor)));
+
+    assert!(tree.update_transform_sampling(anchor, None));
+    let partition = SurfacePartitionId::from_parts(1, 1);
+    tree.set_surface_partition(inner, Some(partition));
+    let partitioned = tree.flatten();
+    assert_eq!(tree.diagnostics().identity_placements_elided, 9);
+    assert!(partitioned.commands().iter().any(|op| matches!(op,
+        PaintCommand::PushSurfacePartition { id } if *id == partition)));
 }

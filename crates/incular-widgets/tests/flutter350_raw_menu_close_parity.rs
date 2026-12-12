@@ -7,6 +7,8 @@ use incular_widgets::{
 };
 use std::{cell::RefCell, panic::AssertUnwindSafe, rc::Rc};
 
+type SharedCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+
 fn box_() -> Widget {
     Widget::box_(Size::new(30., 20.), Color::WHITE)
 }
@@ -177,7 +179,7 @@ fn a_deferred_parent_requests_children_but_its_hide_forces_descendant_cleanup_fi
     let parent = MenuController::new();
     let child = MenuController::new();
     let log = Rc::new(RefCell::new(Vec::new()));
-    let hide_parent: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+    let hide_parent: SharedCallback = Rc::default();
     let submenu: Widget = RawMenuAnchor::new(child.clone(), |_, _| box_())
         .child(box_())
         .on_close_requested({

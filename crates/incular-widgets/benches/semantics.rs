@@ -3,7 +3,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_widgets::internal::{ActionSurface, WidgetTree};
-use incular_widgets::{Text, Widget};
+use incular_widgets::{Directionality, Text, TextDirection, Widget};
 
 fn semantic_tree(width: usize) -> Widget {
     let mut children: Vec<Widget> = Vec::with_capacity(width);
@@ -14,7 +14,7 @@ fn semantic_tree(width: usize) -> Widget {
             children.push(Text::new(format!("label {index}")).into());
         }
     }
-    incular_widgets::Column::new(children).into()
+    Directionality::new(TextDirection::Ltr, incular_widgets::Column::new(children)).into()
 }
 
 fn bench(c: &mut Criterion) {

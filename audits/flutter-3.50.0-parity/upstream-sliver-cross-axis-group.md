@@ -104,3 +104,82 @@ the 30 px pinned minimum shifted up 20 px. In both cases the painted
 region ends at y=10, and lifting the finger keeps the same geometry
 and offset because snap is disabled. All three focused native
 floating-header cases passed.
+
+## Exhausted lanes and the exact paint boundary
+
+Four unchanged registrations passed: `sliver_cross_axis_group_test.dart`
+:428, :588, :628 and :1013.
+
+- **428:** Flutter reports a missing direct cross-axis group owner when
+  applying the expanded descriptor. The Incular baseline produced no
+  diagnostic. The normal sliver factory now reports the same parent
+  requirement in debug builds. A keyed descriptor used directly in a
+  group remains transparent and preserves the 2:1 lane widths. An
+  intermediate padding render does not pass its group's permission to
+  the nested descriptor. Release rendering is unchanged. The unchanged
+  pinned original and 45 focused native group tests passed.
+- **588 and 628:** fixed lanes run before flex lanes. Neither native
+  failure was reported in the baseline. A positive-width group that
+  consumes its entire width before another fixed or flexible lane now
+  emits the same diagnostic and stops that invalid group layout. The
+  diagnostic is once per invalid episode. Widening from 300 to 350
+  restores the flex lane at x=300 with width 50; narrowing again reports
+  once more. A fully zero-width host remains supported without a
+  diagnostic. Release behavior is unchanged.
+- **1013:** at offset 0 the four native lanes of heights 1000, 400,
+  500 and 300 paint in order. At offset 400 the published display list
+  includes only the 1000 and 500 lanes; a lane that ends exactly at
+  the viewport start does not paint. Flutter invokes both visible
+  painters again. The native retained renderer reuses both recordings,
+  so no application painter is called again in this frame.
+
+All 22 focused native tests passed. The neighboring constrained adapter
+fixture now checks measured and published geometry without assuming that
+feeding back its already-known explicit height must change state.
+
+### Unknown lane extent before a footer
+
+An authored Flutter probe uses a parallel group with a 160 px fixed
+lane and a nullable one-column grid. The grid eventually has eight
+40 px rows. A 30 px footer follows the group in a 100 px viewport
+with caching disabled. The initial range is open, and only the first
+three grid indices are built. At offset 225 the grid finds its end
+and the maximum becomes 250. The last grid row starts at (100, 55),
+and the footer moves into view at (0, 95), then to (0, 70) at the end.
+
+Incular originally published its internal 171,796,070,000 px estimate
+as a real maximum. The group correctly reported the unknown lane,
+but the viewport only honored that flag when it had a single sliver.
+The viewport now checks the entire forward growth run. The finite
+sibling and footer don't close the range prematurely. An off-window
+retained footer also no longer counts as cache coverage for an earlier
+visible gap, so the jump lays out the missing rows. The internal seek
+estimate and builder policy are unchanged. This probe is authored and
+doesn't add an upstream registration.
+
+A one-pixel native scroll inside the already materialized window invokes
+no builder and adds no layouts. The pinned probe and 36 distinct focused
+native checks passed, including cache geometry and centered viewports.
+
+### Expanded lane flex must be positive
+
+The authored pinned constructor probe rejects zero and negative flex
+and preserves positive weights of one and two. The native flex type is
+unsigned, but both the direct constructor and typed builder previously
+silently treated zero as one. Both now diagnose zero in debug builds.
+Positive weights and the release fallback are unchanged. This authored
+check does not add an original registration.
+
+### Constrained lanes diagnose invalid width limits
+
+The authored pinned probe rejects negative, negative-infinite and NaN
+limits in the render constructor. Mounted zero, 125 px and positive
+infinity limits in an 800 px viewport produce widths 0, 125 and 800 px,
+each with the same 18 px main-axis height.
+
+Both native descriptor constructors formerly erased invalid values before
+the render could diagnose them. The lowering path now reports invalid
+limits in debug builds and keeps the existing safe zero-width fallback.
+The valid mounted widths match, including zero and positive infinity.
+Both pinned probe cases and 20 focused native tests passed. These are
+supplementary cases, not additional original registrations.

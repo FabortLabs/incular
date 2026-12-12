@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-ios"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -23,18 +25,18 @@ path = "src/lib.rs"
 
 [dependencies]
 incular-accessibility = { workspace = true }
-incular-mobile = { workspace = true }
 incular-runtime = { workspace = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 incular-config = { workspace = true }
 incular-core = { workspace = true }
+incular-mobile = { workspace = true }
 incular-platform = { workspace = true }
 incular-wgpu = { workspace = true }
 objc2 = { workspace = true }
 objc2-foundation = { workspace = true, features = ["NSDate", "NSDictionary", "NSEnumerator", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSRunLoop", "NSSet", "NSString", "NSThread"] }
 objc2-quartz-core = { workspace = true, features = ["CADisplayLink", "CALayer", "CAMetalLayer"] }
-objc2-ui-kit = { workspace = true, features = ["UIApplication", "UIEvent", "UIGeometry", "UIResponder", "UIScene", "UISceneDefinitions", "UISceneOptions", "UISceneSession", "UITouch", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
+objc2-ui-kit = { workspace = true, features = ["UIApplication", "UIEvent", "UIFeedbackGenerator", "UIGeometry", "UIImpactFeedbackGenerator", "UINotificationFeedbackGenerator", "UIResponder", "UISelectionFeedbackGenerator", "UIScene", "UISceneDefinitions", "UISceneOptions", "UISceneSession", "UITouch", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
 raw-window-handle = { workspace = true }
 tracing-subscriber = { workspace = true }
 

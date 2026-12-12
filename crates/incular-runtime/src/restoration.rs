@@ -5,6 +5,7 @@
 //! callbacks, gestures, and semantics are never part of a snapshot.
 
 use std::{
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet, HashSet},
     fmt,
     fs::{self, File},
@@ -18,12 +19,27 @@ use std::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
-use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
+use incular_core::{
+    RestorationBackend, RestorationKey, RestorationScope,
+    reactivity::{DependencySource, Subscription},
+};
 
 use crate::{Signal, tasks};
 
+mod date;
+mod enumeration;
 mod handoff;
-pub use handoff::{PendingRestorationScope, RestorationHandoffError};
+mod properties;
+mod relocation;
+mod text;
+pub use date::{
+    RestorableDateTime, RestorableDateTimeN, RestorationDateOutOfRange, RestorationDateTime,
+};
+pub use enumeration::{RestorableEnum, RestorableEnumError, RestorableEnumN};
+pub use handoff::{PendingRestorationScope, RestorationHandoffError, RestorationOwnershipConflict};
+pub use properties::{RestorationPropertyRegistry, RestorationRegistrationError};
+pub use relocation::RestorationRelocationError;
+pub use text::RestorableTextEditingController;
 
 /// The Incular-owned snapshot format. It is intentionally independent from
 /// the application's own restoration schema version.
@@ -489,6 +505,9 @@ struct ManagerState {
     retry_pending: bool,
     persist_migrated_snapshot: bool,
     active_scope_paths: HashSet<String>,
+    mounted_namespaces: BTreeMap<String, usize>,
+    /// Optional process-local diagnostics, never part of the snapshot.
+    scope_debug_owners: BTreeMap<String, String>,
     pending_scope_handoffs: BTreeMap<String, usize>,
     handoff_epoch: u64,
 }
@@ -549,7 +568,7 @@ impl RestorationHandle {
     /// guard releases ownership, not the persisted bucket.
     pub fn claim_scope(&self, scope: &RestorationScope) -> Result<ClaimedRestorationScope, String> {
         let lease = self.manager.acquire_scope(scope.path())?;
-        self.manager.remember_claimed_scope(&lease.path);
+        self.manager.remember_encoded_scope(&lease.path);
         Ok(ClaimedRestorationScope { _lease: lease })
     }
 
@@ -572,6 +591,28 @@ pub struct ClaimedRestorationScope {
 }
 
 impl ClaimedRestorationScope {
+    /// Names the live owner for explicit handoff diagnostics. The name is
+    /// removed when this claim ends and is never serialized.
+    #[must_use]
+    pub fn with_debug_owner(self, name: impl Into<String>) -> Self {
+        let name = name.into();
+        if let Some(manager) = self._lease.manager.upgrade() {
+            manager
+                .state
+                .borrow_mut()
+                .scope_debug_owners
+                .insert(self._lease.path.clone(), name);
+        }
+        self
+    }
+
+    /// Returns this live claim's optional diagnostic name, not saved data.
+    pub fn debug_owner(&self) -> Option<String> {
+        let manager = self._lease.manager.upgrade()?;
+        let state = manager.state.borrow();
+        state.scope_debug_owners.get(&self._lease.path).cloned()
+    }
+
     /// Explicitly releases this claim and deletes the persisted subtree.
     /// Ordinary drop still releases ownership without deleting saved data.
     /// Returns the number of removed values, excluding empty-scope metadata.
@@ -636,6 +677,8 @@ impl RestorationManager {
                     retry_pending: false,
                     persist_migrated_snapshot: migrated,
                     active_scope_paths: HashSet::new(),
+                    mounted_namespaces: BTreeMap::new(),
+                    scope_debug_owners: BTreeMap::new(),
                     pending_scope_handoffs: BTreeMap::new(),
                     handoff_epoch: 0,
                 }),
@@ -687,19 +730,15 @@ impl RestorationManager {
         self.mark_dirty();
     }
 
-    pub(crate) fn remove(&self, path: &[RestorationKey]) -> bool {
+    pub(crate) fn take(&self, path: &[RestorationKey]) -> Option<Value> {
         let encoded = encode_path(path);
         let mut state = self.inner.state.borrow_mut();
-        let removed = state.snapshot.state.remove(&encoded).is_some();
-        if removed {
-            uncount_scope(&mut state.scope_counts, &encoded);
-            refresh_counts(&mut state);
-        }
+        let removed = state.snapshot.state.remove(&encoded)?;
+        uncount_scope(&mut state.scope_counts, &encoded);
+        refresh_counts(&mut state);
         drop(state);
-        if removed {
-            self.mark_dirty();
-        }
-        removed
+        self.mark_dirty();
+        Some(removed)
     }
 
     pub(crate) fn remove_scope(&self, path: &[RestorationKey]) -> usize {
@@ -821,7 +860,7 @@ impl RestorationManager {
         })
     }
 
-    fn remember_claimed_scope(&self, path: &str) {
+    fn remember_encoded_scope(&self, path: &str) {
         if path.is_empty() {
             return;
         }
@@ -1091,6 +1130,53 @@ impl RestorationManager {
     }
 }
 
+/// Guard for an implicitly mounted RootRestorationScope. Ordinary tree
+/// teardown leaves saved state intact. Only a move can retire an unused
+/// empty marker; existing values, other mounts and explicit claims win.
+struct MountedNamespace {
+    manager: Weak<RestorationManagerInner>,
+    path: String,
+    retire_empty: bool,
+}
+
+impl incular_core::RestorationNamespaceLease for MountedNamespace {
+    fn retire_empty(mut self: Box<Self>) {
+        self.retire_empty = true;
+    }
+}
+
+impl Drop for MountedNamespace {
+    fn drop(&mut self) {
+        let Some(inner) = self.manager.upgrade() else {
+            return;
+        };
+        let mut state = inner.state.borrow_mut();
+        decrement_scope(&mut state.mounted_namespaces, &self.path);
+        if !self.retire_empty
+            || state.mounted_namespaces.contains_key(&self.path)
+            || state.active_scope_paths.contains(&self.path)
+            || state.pending_scope_handoffs.contains_key(&self.path)
+            || state.scope_counts.get(&self.path) != Some(&1)
+        {
+            return;
+        }
+        let prefix = format!("{}/", self.path);
+        if state
+            .scope_counts
+            .range(prefix.clone()..)
+            .next()
+            .is_some_and(|(scope, _)| scope.starts_with(&prefix))
+            || !state.snapshot.claimed_scopes.remove(&self.path)
+        {
+            return;
+        }
+        decrement_scope(&mut state.scope_counts, &self.path);
+        refresh_counts(&mut state);
+        drop(state);
+        RestorationManager { inner }.mark_dirty();
+    }
+}
+
 /// Duplicate-sibling guard held by a mounted restoration scope.
 pub(crate) struct ScopeLease {
     manager: Weak<RestorationManagerInner>,
@@ -1100,11 +1186,9 @@ pub(crate) struct ScopeLease {
 impl Drop for ScopeLease {
     fn drop(&mut self) {
         if let Some(manager) = self.manager.upgrade() {
-            manager
-                .state
-                .borrow_mut()
-                .active_scope_paths
-                .remove(&self.path);
+            let mut state = manager.state.borrow_mut();
+            state.active_scope_paths.remove(&self.path);
+            state.scope_debug_owners.remove(&self.path);
         }
     }
 }
@@ -1185,9 +1269,10 @@ fn remove_snapshot_scope(state: &mut ManagerState, prefix: &str) -> (usize, bool
     let descendants = format!("{prefix}/");
     let before = state.snapshot.state.len();
     let scope_counts = &mut state.scope_counts;
-    let belongs = |key: &str| key == prefix || key.starts_with(&descendants);
     state.snapshot.state.retain(|key, _| {
-        if belongs(key) {
+        // An exact path is a value owned by the parent that shares
+        // the child's ID. Only values below the bucket belong to it.
+        if key.starts_with(&descendants) {
             uncount_scope(scope_counts, key);
             false
         } else {
@@ -1197,7 +1282,7 @@ fn remove_snapshot_scope(state: &mut ManagerState, prefix: &str) -> (usize, bool
     let removed = before - state.snapshot.state.len();
     let scopes_before = state.snapshot.claimed_scopes.len();
     state.snapshot.claimed_scopes.retain(|scope| {
-        if belongs(scope) {
+        if scope == prefix || scope.starts_with(&descendants) {
             decrement_scope(scope_counts, scope);
             false
         } else {
@@ -1260,60 +1345,411 @@ pub type RestorableStringN = Restorable<Option<String>>;
 ///
 /// Any `Serialize + DeserializeOwned` type is restorable: the primitive
 /// aliases above, other numeric types, and enums or structs that derive serde.
-/// There is no `DateTime` or `Listenable` property; store a time as a number
-/// and observe state through [`Restorable::signal`].
+/// Use [`RestorableDateTime`] for microsecond dates with millisecond checkpoints,
+/// [`RestorableTextEditingController`] for Flutter's text-only editor property
+/// and [`Restorable::signal`] to observe ordinary value changes.
 #[derive(Clone)]
 pub struct Restorable<T> {
     signal: Signal<T>,
-    write: Rc<dyn Fn(&T)>,
-    remove: Rc<dyn Fn()>,
+    registration: Rc<RestorableSlot>,
+}
+
+impl<T> Drop for Restorable<T> {
+    fn drop(&mut self) {
+        if Rc::strong_count(&self.registration) == 1
+            && let Some(registration) = self.registration.binding.borrow().active()
+        {
+            registration.release_registry(&self.registration);
+        }
+    }
+}
+
+struct RestorableRegistration {
+    key: RestorationKey,
+    scope: Option<RestorationScope>,
+    enabled: bool,
+    registry: Option<Weak<properties::RegistryInner>>,
+}
+
+impl RestorableRegistration {
+    fn release_registry(&self, slot: &Rc<RestorableSlot>) {
+        if let Some(owner) = self.registry.as_ref().and_then(Weak::upgrade) {
+            owner.release(&self.key, slot);
+        }
+    }
+}
+
+struct RestorableSlot {
+    binding: RefCell<RestorableBinding>,
+    listeners: std::cell::OnceCell<DependencySource>,
+}
+
+impl RestorableSlot {
+    fn shared(binding: RestorableBinding) -> Rc<Self> {
+        Rc::new(Self {
+            binding: RefCell::new(binding),
+            listeners: std::cell::OnceCell::new(),
+        })
+    }
+}
+
+enum RestorableBinding {
+    Active(RestorableRegistration),
+    Unregistered,
+    Disposed,
+}
+
+impl RestorableBinding {
+    fn active(&self) -> Option<&RestorableRegistration> {
+        match self {
+            Self::Active(registration) => Some(registration),
+            _ => None,
+        }
+    }
+
+    fn active_mut(&mut self) -> Option<&mut RestorableRegistration> {
+        match self {
+            Self::Active(registration) => Some(registration),
+            _ => None,
+        }
+    }
+
+    fn unregister(&mut self) -> Option<RestorableRegistration> {
+        match std::mem::replace(self, Self::Unregistered) {
+            Self::Active(registration) => Some(registration),
+            inactive => {
+                *self = inactive;
+                None
+            }
+        }
+    }
+}
+
+/// The persistence side of this property has already been disposed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("restorable property was already disposed")]
+pub struct RestorablePropertyDisposed;
+
+/// Why a registration-checked property read could not use its value.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum RestorableValueAccessError {
+    /// A local value exists, but the property has no live registration.
+    #[error("the restorable value is not registered")]
+    Unregistered,
+    /// All aliases have lost the disposed property registration.
+    #[error("the restorable property was disposed")]
+    Disposed,
+}
+
+#[derive(Clone, Copy)]
+enum RestorableScopeChange {
+    Restore,
+    SaveLive,
+    FollowMove,
+}
+
+#[derive(PartialEq, Eq)]
+enum RestorableScopeUpdate {
+    Unchanged,
+    Rebound,
+    Restored,
+}
+
+/// A binding's dependency effects can run before a parent's restored value
+/// changes which scope is actually inherited by the child. Do not commit
+/// a descendant's provisional scope in that interval.
+#[derive(Default)]
+struct AmbientRestoreOrder {
+    parent: RefCell<Option<Weak<Self>>>,
+    changes: incular_core::reactivity::DependencySource,
+    epoch: Cell<u64>,
+    pending: RefCell<Option<AmbientRestoreCandidate>>,
+    descendant_waiting: Cell<bool>,
+}
+
+struct AmbientRestoreCandidate {
+    scope: Option<RestorationScope>,
+    ancestors: Vec<(Weak<AmbientRestoreOrder>, u64)>,
+}
+
+impl AmbientRestoreOrder {
+    fn capture(
+        self: &Rc<Self>,
+        context: &incular_widgets::BuildContext<'_>,
+    ) -> AmbientRestoreCandidate {
+        let mut parent = context.depend_on::<Rc<Self>>();
+        self.parent.replace(parent.as_ref().map(Rc::downgrade));
+        let mut ancestors = Vec::new();
+        while let Some(ancestor) = parent {
+            let weak = Rc::downgrade(&ancestor);
+            if Rc::ptr_eq(self, &ancestor)
+                || ancestors.iter().any(|(seen, _)| Weak::ptr_eq(seen, &weak))
+            {
+                break;
+            }
+            ancestor.changes.track();
+            ancestors.push((weak, ancestor.epoch.get()));
+            parent = ancestor.parent.borrow().as_ref().and_then(Weak::upgrade);
+        }
+        AmbientRestoreCandidate {
+            scope: incular_widgets::current_restoration_scope(context),
+            ancestors,
+        }
+    }
+
+    fn finish(&self, changed: bool) {
+        let wake_descendants = self.descendant_waiting.replace(false);
+        if changed || wake_descendants {
+            self.epoch.set(self.epoch.get().wrapping_add(1));
+            self.changes.notify();
+        }
+    }
+}
+
+impl AmbientRestoreCandidate {
+    fn is_current(&self) -> bool {
+        self.ancestors.iter().all(|(ancestor, epoch)| {
+            let Some(ancestor) = ancestor.upgrade() else {
+                return false;
+            };
+            if ancestor.epoch.get() != *epoch {
+                return false;
+            }
+            if ancestor.pending.borrow().is_some() {
+                // A reordered callback may reach its child first. The parent
+                // will wake it even if its stored value ultimately agrees.
+                ancestor.descendant_waiting.set(true);
+                return false;
+            }
+            true
+        })
+    }
 }
 
 impl<T> Restorable<T>
 where
     T: Clone + PartialEq + Serialize + DeserializeOwned + 'static,
 {
-    pub(crate) fn new(
-        initial: T,
-        write: impl Fn(&T) + 'static,
-        remove: impl Fn() + 'static,
-    ) -> Self {
+    /// Starts with a local value and no persistence scope. Use
+    /// [`Self::rebind_scope`] when the enclosing route acquires a scope.
+    #[must_use]
+    pub fn detached(key: RestorationKey, default: T) -> Self {
         Self {
-            signal: Signal::new(initial),
-            write: Rc::new(write),
-            remove: Rc::new(remove),
+            signal: Signal::new(default),
+            registration: RestorableSlot::shared(RestorableBinding::Active(
+                RestorableRegistration {
+                    key,
+                    scope: None,
+                    enabled: true,
+                    registry: None,
+                },
+            )),
         }
     }
 
-    /// Reads `key` before returning the normal reactive signal wrapper. A
-    /// missing, corrupt, or type-incompatible stored value exposes `default`
-    /// without failing the build that requested it; a present but
-    /// type-incompatible value is additionally counted as stale.
+    /// Reads `key` before returning the normal reactive signal wrapper.
+    /// Missing or corrupt data leaves the value at `default`; malformed
+    /// values also contribute to restoration diagnostics.
     #[must_use]
     pub fn from_scope(scope: RestorationScope, key: RestorationKey, default: T) -> Self {
-        let stored = scope.get_json(&key);
-        let initial = match stored {
-            None => default,
-            Some(value) => match serde_json::from_value(value) {
-                Ok(initial) => initial,
-                Err(_) => {
-                    scope.note_restoration_outcome(0, 1);
-                    default
-                }
-            },
+        let initial = Self::read(&scope, &key).unwrap_or(default);
+        Self::from_scoped_value(scope, key, initial)
+    }
+
+    fn from_scoped_value(scope: RestorationScope, key: RestorationKey, initial: T) -> Self {
+        Self {
+            signal: Signal::new(initial),
+            registration: RestorableSlot::shared(RestorableBinding::Active(
+                RestorableRegistration {
+                    key,
+                    scope: Some(scope),
+                    enabled: true,
+                    registry: None,
+                },
+            )),
+        }
+    }
+
+    /// Moves the live property to a new restoration scope. Saved data in
+    /// the new scope takes precedence. If it has no valid value, an enabled
+    /// property saves its current value instead. Passing None detaches the
+    /// scope without erasing its previous checkpoint. Call from a mount or
+    /// dependency effect, not during a pure widget build.
+    pub fn rebind_scope(&self, next: Option<RestorationScope>) -> bool {
+        self.change_scope(next, RestorableScopeChange::Restore) != RestorableScopeUpdate::Unchanged
+    }
+
+    /// Loads a checkpoint into this mounted property, even if its scope
+    /// address did not change. A missing or malformed value restores the
+    /// supplied default instead of transferring an unsaved live edit.
+    /// A malformed entry is reported and left intact. Returns false for a
+    /// released property or if the new scope would bypass its registry.
+    /// Call outside pure widget builds.
+    pub fn restore_checkpoint(&self, scope: RestorationScope, default: T) -> bool {
+        let result: Result<_, std::convert::Infallible> =
+            self.restore_checkpoint_with(scope, |key, scope| {
+                Ok(match scope.get_json(key) {
+                    None => (default, true),
+                    Some(saved) => match serde_json::from_value(saved) {
+                        Ok(value) => (value, false),
+                        Err(_) => {
+                            scope.note_restoration_outcome(0, 1);
+                            (default, false)
+                        }
+                    },
+                })
+            });
+        match result {
+            Ok(restored) => restored,
+            Err(never) => match never {},
+        }
+    }
+
+    fn restore_checkpoint_with<E>(
+        &self,
+        scope: RestorationScope,
+        load: impl FnOnce(&RestorationKey, &RestorationScope) -> Result<(T, bool), E>,
+    ) -> Result<bool, E> {
+        let can_restore = |binding: &RestorableRegistration| {
+            binding.registry.is_none()
+                || binding
+                    .scope
+                    .as_ref()
+                    .is_some_and(|owner| owner.same_location(&scope))
         };
-        let write_scope = scope.clone();
-        let write_key = key.clone();
-        let remove_scope = scope;
-        Self::new(
-            initial,
-            move |value| {
-                if let Ok(value) = serde_json::to_value(value) {
-                    write_scope.set_json(&write_key, value);
-                }
-            },
-            move || remove_scope.remove(&key),
-        )
+        let key = {
+            let binding = self.registration.binding.borrow();
+            let Some(binding) = binding.active().filter(|binding| can_restore(binding)) else {
+                return Ok(false);
+            };
+            binding.key.clone()
+        };
+        let (value, missing) = load(&key, &scope)?;
+        let (previous, enabled) = {
+            let mut registration = self.registration.binding.borrow_mut();
+            let Some(binding) = registration
+                .active_mut()
+                .filter(|binding| binding.key == key && can_restore(binding))
+            else {
+                return Ok(false);
+            };
+            (binding.scope.replace(scope.clone()), binding.enabled)
+        };
+        drop(previous);
+        if missing
+            && enabled
+            && let Ok(default) = serde_json::to_value(&value)
+        {
+            scope.set_json(&key, default);
+        }
+        self.signal.set(value);
+        Ok(true)
+    }
+
+    /// Attaches an already-initialized property to a new scope without
+    /// restoring from it. The current live value takes precedence over a
+    /// stale checkpoint at the destination; this is appropriate when a
+    /// retained owner gains a restoration ID, not when loading saved state.
+    /// Passing None detaches without deleting data owned by a scope lease.
+    pub fn rebind_live_scope(&self, next: Option<RestorationScope>) -> bool {
+        self.change_scope(next, RestorableScopeChange::SaveLive) != RestorableScopeUpdate::Unchanged
+    }
+
+    /// Retargets the binding after the owner has atomically moved its scope.
+    /// The current local value is retained without reading or writing the
+    /// checkpoint, which was already transferred by the scope owner.
+    pub fn follow_relocated_scope(&self, next: RestorationScope) -> bool {
+        self.change_scope(Some(next), RestorableScopeChange::FollowMove)
+            != RestorableScopeUpdate::Unchanged
+    }
+
+    fn change_scope(
+        &self,
+        next: Option<RestorationScope>,
+        mode: RestorableScopeChange,
+    ) -> RestorableScopeUpdate {
+        let (old, key, enabled) = {
+            let mut registered = self.registration.binding.borrow_mut();
+            let Some(registration) = registered.active_mut() else {
+                return RestorableScopeUpdate::Unchanged;
+            };
+            if registration.registry.is_some() {
+                return RestorableScopeUpdate::Unchanged;
+            }
+            let same = match (&registration.scope, &next) {
+                (Some(current), Some(next)) => current.same_location(next),
+                (None, None) => true,
+                _ => false,
+            };
+            if same {
+                return RestorableScopeUpdate::Unchanged;
+            }
+            let old = std::mem::replace(&mut registration.scope, next.clone());
+            (old, registration.key.clone(), registration.enabled)
+        };
+        drop(old);
+        if !matches!(mode, RestorableScopeChange::FollowMove)
+            && let Some(scope) = next
+        {
+            if matches!(mode, RestorableScopeChange::Restore)
+                && let Some(value) = Self::read(&scope, &key)
+            {
+                return if self.signal.set(value) {
+                    RestorableScopeUpdate::Restored
+                } else {
+                    RestorableScopeUpdate::Rebound
+                };
+            } else if enabled && let Ok(value) = serde_json::to_value(self.signal.get_untracked()) {
+                scope.set_json(&key, value);
+            }
+        }
+        RestorableScopeUpdate::Rebound
+    }
+
+    /// Keeps this mounted value attached to the nearest restoration scope.
+    ///
+    /// Scope changes are applied outside pure builds. If restoring an
+    /// ancestor changes its live state, descendants resolve their actual
+    /// scope again before loading saved values.
+    #[must_use]
+    pub fn bind_to_ambient_scope(
+        &self,
+        child: impl Into<incular_widgets::Widget>,
+    ) -> incular_widgets::Widget {
+        let value = self.clone();
+        let order = Rc::new(AmbientRestoreOrder::default());
+        let child = incular_widgets::Widget::environment_scope(order.clone(), child.into());
+        incular_widgets::DependencyEffect::new(child, move |context| {
+            let candidate = order.capture(context);
+            if order.pending.replace(Some(candidate)).is_none() {
+                let owner = Rc::downgrade(&order);
+                let value = value.clone();
+                incular_animation::scheduler::add_post_frame_callback(move |_| {
+                    let Some(owner) = owner.upgrade() else {
+                        return;
+                    };
+                    let Some(candidate) = owner.pending.borrow_mut().take() else {
+                        return;
+                    };
+                    let changed = candidate.is_current()
+                        && value.change_scope(candidate.scope, RestorableScopeChange::Restore)
+                            == RestorableScopeUpdate::Restored;
+                    owner.finish(changed);
+                });
+            }
+        })
+        .into()
+    }
+
+    fn read(scope: &RestorationScope, key: &RestorationKey) -> Option<T> {
+        let stored = scope.get_json(key)?;
+        match serde_json::from_value(stored) {
+            Ok(value) => Some(value),
+            Err(_) => {
+                scope.note_restoration_outcome(0, 1);
+                None
+            }
+        }
     }
 
     #[must_use]
@@ -1321,11 +1757,83 @@ where
         self.signal.get()
     }
 
+    /// Reads the value only while the property has a live registration.
+    ///
+    /// The value remains reactive after a successful check. Registration
+    /// itself is a lifecycle precondition, not a dependency subscription.
+    /// Use [Self::get] for explicitly detached local state.
+    pub fn get_registered(&self) -> Result<T, RestorableValueAccessError> {
+        self.require_registered_value()?;
+        Ok(self.get())
+    }
+
+    fn require_registered_value(&self) -> Result<(), RestorableValueAccessError> {
+        match &*self.registration.binding.borrow() {
+            RestorableBinding::Active(binding)
+                if binding.registry.as_ref().map_or_else(
+                    || binding.scope.is_some(),
+                    |owner| owner.strong_count() != 0,
+                ) =>
+            {
+                Ok(())
+            }
+            RestorableBinding::Disposed => Err(RestorableValueAccessError::Disposed),
+            _ => Err(RestorableValueAccessError::Unregistered),
+        }
+    }
+
+    /// Observes changed assignments synchronously after the new value is
+    /// saved. Initialization, rebinding and checkpoint loads are silent.
+    /// Dropping the token removes the listener; disposal also stops it.
+    pub fn observe(&self, listener: impl Fn() + 'static) -> Subscription {
+        let owner = Rc::downgrade(&self.registration);
+        self.registration
+            .listeners
+            .get_or_init(DependencySource::default)
+            .subscribe((), move || {
+                if owner.upgrade().is_some_and(|owner| {
+                    !matches!(*owner.binding.borrow(), RestorableBinding::Disposed)
+                }) {
+                    listener();
+                }
+            })
+    }
+
     pub fn set(&self, value: T) -> bool {
+        self.assign(value, || {})
+    }
+
+    /// Assigns a new value and calls a custom hook with the previous value
+    /// before notifying observers. Equal values do not invoke the hook.
+    pub fn set_with_previous(&self, value: T, on_change: impl FnOnce(T)) -> bool {
+        let previous = self.signal.get_untracked();
+        self.assign(value, || on_change(previous))
+    }
+
+    fn assign(&self, value: T, on_change: impl FnOnce()) -> bool {
         if !self.signal.set(value.clone()) {
             return false;
         }
-        (self.write)(&value);
+        let destination = self
+            .registration
+            .binding
+            .borrow()
+            .active()
+            .and_then(|registration| {
+                if !registration.enabled {
+                    return None;
+                }
+                Some((registration.scope.clone()?, registration.key.clone()))
+            });
+        if let Some((scope, key)) = destination
+            && let Ok(value) = serde_json::to_value(value)
+        {
+            scope.set_json(&key, value);
+        }
+        on_change();
+        if let Some(listeners) = self.registration.listeners.get() {
+            listeners.notify();
+        }
         true
     }
 
@@ -1335,9 +1843,78 @@ where
         let _ = self.set(value);
     }
 
-    /// Stops restoring this value and removes its current persisted entry.
+    /// Whether the live property currently permits persistence. This
+    /// can be true while no restoration scope is attached.
+    #[must_use]
+    pub fn is_enabled(&self) -> bool {
+        self.registration
+            .binding
+            .borrow()
+            .active()
+            .is_some_and(|entry| entry.enabled)
+    }
+
+    /// Enables or disables persistence without changing the local value.
+    /// Disabling removes the stored entry; reenabling saves the current
+    /// value, including edits made while disabled. Returns false if the
+    /// setting did not change or the property was unregistered.
+    pub fn set_enabled(&self, enabled: bool) -> bool {
+        let destination = {
+            let mut current = self.registration.binding.borrow_mut();
+            let Some(registration) = current.active_mut() else {
+                return false;
+            };
+            if registration.enabled == enabled {
+                return false;
+            }
+            registration.enabled = enabled;
+            registration
+                .scope
+                .clone()
+                .map(|scope| (scope, registration.key.clone()))
+        };
+        if let Some((scope, key)) = destination {
+            if !enabled {
+                scope.remove(&key);
+            } else if let Ok(value) = serde_json::to_value(self.get()) {
+                scope.set_json(&key, value);
+            }
+        }
+        true
+    }
+
+    /// Unregisters persistence for every clone and removes the stored
+    /// entry once. Later edits still update the live signal locally.
     pub fn remove(&self) {
-        (self.remove)();
+        let registration = self.registration.binding.borrow_mut().unregister();
+        if let Some(registration) = registration {
+            registration.release_registry(&self.registration);
+            if let Some(scope) = registration.scope {
+                scope.remove(&registration.key);
+            }
+        }
+    }
+
+    /// Releases this property's persistence binding without removing its
+    /// saved value. All clones stop persisting; the underlying local signal
+    /// still exists and can be read by a mounted control.
+    ///
+    /// # Errors
+    /// Returns [`RestorablePropertyDisposed`] if this property (or any of
+    /// its clones) was already disposed.
+    pub fn dispose(&self) -> Result<(), RestorablePropertyDisposed> {
+        let released = {
+            let mut binding = self.registration.binding.borrow_mut();
+            if matches!(*binding, RestorableBinding::Disposed) {
+                return Err(RestorablePropertyDisposed);
+            }
+            std::mem::replace(&mut *binding, RestorableBinding::Disposed)
+        };
+        if let RestorableBinding::Active(registration) = &released {
+            registration.release_registry(&self.registration);
+        }
+        drop(released);
+        Ok(())
     }
 
     /// Exposes the reactive read primitive. Write through `Restorable::set`
@@ -1358,7 +1935,42 @@ impl RestorationBackend for RestorationManager {
     }
 
     fn remove_value(&self, path: &[RestorationKey]) {
-        let _ = self.remove(path);
+        let _ = self.take(path);
+    }
+
+    fn remember_scope(&self, path: &[RestorationKey]) {
+        self.remember_encoded_scope(&encode_path(path));
+    }
+
+    fn mount_namespace(
+        &self,
+        path: &[RestorationKey],
+    ) -> Option<Box<dyn incular_core::RestorationNamespaceLease>> {
+        let path = encode_path(path);
+        if path.is_empty() {
+            return None;
+        }
+        self.remember_encoded_scope(&path);
+        *self
+            .inner
+            .state
+            .borrow_mut()
+            .mounted_namespaces
+            .entry(path.clone())
+            .or_default() += 1;
+        Some(Box::new(MountedNamespace {
+            manager: Rc::downgrade(&self.inner),
+            path,
+            retire_empty: false,
+        }))
+    }
+
+    fn remove_scope(&self, path: &[RestorationKey]) -> usize {
+        RestorationManager::remove_scope(self, path)
+    }
+
+    fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
+        self.take(path)
     }
 
     fn note_restoration_outcome(&self, restored: u64, invalid: u64) {

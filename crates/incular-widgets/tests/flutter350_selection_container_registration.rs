@@ -55,7 +55,7 @@ fn a_disabled_child_never_registers_itself_or_its_text() {
     assert!(!outer.selection_geometry().has_content);
 
     // A disabled subtree still lays out and paints its text.
-    assert!(!tree.paint().commands().is_empty());
+    assert!(!tree.paint().expanded().commands().is_empty());
 }
 
 #[test]
@@ -320,7 +320,13 @@ fn a_child_delegate_formats_selected_paragraphs_before_the_outer_region_callback
     let start = point(first, 4);
     let finish = point(second, 10);
     assert!(tree.selectable_text_set_selection(first, start, false));
-    assert!(observed.borrow().is_none());
+    // A collapsed start selects nothing; Flutter reports it as empty content.
+    assert!(
+        observed
+            .borrow()
+            .as_ref()
+            .is_none_or(|content| content.plain_text.is_empty())
+    );
     assert!(tree.selectable_text_set_selection(second, finish, true));
     let expected = "o World!\nHow are yo";
     assert_eq!(nested.selected_text(), expected);

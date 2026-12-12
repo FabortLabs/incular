@@ -1,5 +1,6 @@
 use super::*;
 use incular_core::finite_non_negative;
+use std::rc::Weak;
 
 /// A first-class scrollable box that scrolls a single child.
 #[derive(Clone, TypedBuilder)]
@@ -14,6 +15,8 @@ pub struct SingleChildScrollView {
     padding: Option<EdgeInsets>,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
+    #[builder(default, setter(strip_option))]
+    primary: Option<bool>,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Overrides the default 50-pixel line and 80%-viewport page increments.
@@ -38,6 +41,8 @@ pub struct SingleChildScrollView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl SingleChildScrollView {
@@ -50,12 +55,14 @@ impl SingleChildScrollView {
             reverse: false,
             padding: None,
             controller: None,
+            primary: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
@@ -94,6 +101,20 @@ impl SingleChildScrollView {
         self
     }
 
+    /// Forces or opts out of inheriting the nearest primary controller.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
+    /// Returns the declared primary policy. None resolves from the platform,
+    /// scroll axis, and inherited controller at mount rather than forcing true.
+    #[must_use]
+    pub const fn primary_value(&self) -> Option<bool> {
+        self.primary
+    }
+
     /// Sets scroll physics.
     #[must_use]
     pub fn physics(mut self, physics: ScrollPhysics) -> Self {
@@ -110,7 +131,6 @@ impl SingleChildScrollView {
         self.increment_calculator = Some(ScrollIncrementCalculator::new(calculator));
         self
     }
-
 
     /// Sets how the viewport clips its content (Flutter `clipBehavior`).
     /// `Clip::None` paints children that extend past the viewport.
@@ -154,6 +174,13 @@ impl SingleChildScrollView {
         self.page_storage_key = Some(key);
         self
     }
+
+    /// Saves the scroll position in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
 }
 
 /// The physics a view without its own inherits from the ambient `ScrollBehavior`.
@@ -172,17 +199,60 @@ pub(super) fn inherit_physics(widget: Widget, inherit: Option<InheritedPhysics>)
     }
 }
 
+/// Whether a ScrollView declares always-scrollable physics by default.
+pub(super) const fn uses_primary_scrollability(
+    has_controller: bool,
+    primary: Option<bool>,
+    axis: Axis,
+) -> bool {
+    match primary {
+        Some(value) => value,
+        None => !has_controller && matches!(axis, Axis::Vertical),
+    }
+}
+
+/// Creates a local position eligible to inherit a surrounding nested scope.
+pub(super) fn scroll_view_controller(
+    controller: &mut Option<ScrollController>,
+    primary: Option<bool>,
+    axis: Axis,
+) -> ScrollController {
+    assert!(
+        controller.is_none() || primary != Some(true),
+        "a primary scroll view cannot also receive an explicit controller",
+    );
+    let position = controller
+        .get_or_insert_with(|| {
+            ScrollController::new()
+                .with_nested_scope_participation(axis == Axis::Vertical && primary != Some(false))
+        })
+        .clone();
+    if primary == Some(false) {
+        position.with_nested_scope_participation(false)
+    } else {
+        position
+    }
+}
+
 impl From<SingleChildScrollView> for Widget {
     fn from(mut value: SingleChildScrollView) -> Self {
-        let controller = value
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
+        let controller =
+            scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
-        let viewport = single_child_scroll_view_widget(value)
+        let mut viewport = single_child_scroll_view_widget(value)
             .with_scroll_increment_calculator(increment_calculator);
+        if let WidgetKind::Scroll {
+            primary_selection,
+            owns_scroll_position,
+            ..
+        } = viewport.kind_mut()
+        {
+            *primary_selection = primary;
+            *owns_scroll_position = true;
+        }
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }
@@ -203,8 +273,14 @@ fn single_child_scroll_view_widget(value: SingleChildScrollView) -> Widget {
         value.drag_start_behavior,
         value.hit_test_behavior,
     );
-    if let WidgetKind::Scroll { keyboard_dismiss, .. } = viewport.kind_mut() {
+    if let WidgetKind::Scroll {
+        keyboard_dismiss,
+        restoration_id,
+        ..
+    } = viewport.kind_mut()
+    {
         *keyboard_dismiss = value.keyboard_dismiss_behavior;
+        *restoration_id = value.restoration_id.map(Rc::new);
     }
     viewport
 }
@@ -317,7 +393,10 @@ impl SliverGridDelegate {
     }
 
     fn set_main_axis_extent(&mut self, extent: f32) {
-        debug_assert!(extent >= 0., "mainAxisExtent == null || mainAxisExtent >= 0");
+        debug_assert!(
+            extent >= 0.,
+            "mainAxisExtent == null || mainAxisExtent >= 0"
+        );
         let extent = extent.is_finite().then_some(extent.max(0.));
         match self {
             Self::FixedCrossAxisCount {
@@ -330,17 +409,16 @@ impl SliverGridDelegate {
     }
 
     /// Resolves the regular tile geometry against the sliver's current
-    /// available cross extent and ambient direction.
+    /// available cross extent and physical cross-axis direction.
     #[must_use]
     pub fn get_layout(&self, constraints: SliverConstraints) -> SliverGridRegularTileLayout {
         let cross_extent = constraints.cross_axis_extent.max(0.);
         let columns = self.cross_axis_count(cross_extent);
         let cross_spacing = self.resolved_cross_axis_spacing();
-        let child_cross = (cross_extent - cross_spacing * columns.saturating_sub(1) as f32)
-            .max(0.) / columns as f32;
+        let child_cross = (cross_extent - cross_spacing * columns.saturating_sub(1) as f32).max(0.)
+            / columns as f32;
         let child_main = self.resolve_main_axis_extent(cross_extent, columns);
-        let reverse_cross_axis = constraints.axis == Axis::Vertical
-            && constraints.text_direction == Some(incular_config::TextDirection::Rtl);
+        let reverse_cross_axis = constraints.cross_axis_direction.is_reversed();
         SliverGridRegularTileLayout::new(
             columns,
             child_main + self.resolved_main_axis_spacing(),
@@ -421,14 +499,24 @@ impl Default for SliverGridDelegate {
 #[derive(Clone)]
 enum ListViewStrategy {
     Children(Vec<Widget>),
+    Custom(Rc<dyn SliverChildDelegate>),
     Builder {
         item_count: usize,
-        builder: Rc<dyn Fn(usize) -> Widget>,
+        unbounded: bool,
+        builder: LazyBoxBuilder,
         separated: bool,
     },
 }
 
-fn automatic_keep_alive_builder(
+pub(super) fn separated_slot_count(items: usize) -> usize {
+    items.checked_sub(1).map_or(0, |last| {
+        last.checked_mul(2)
+            .and_then(|slot| slot.checked_add(1))
+            .expect("separated list slot count overflow")
+    })
+}
+
+pub(super) fn automatic_keep_alive_builder(
     build: Rc<dyn Fn(usize) -> Widget>,
     enabled: bool,
 ) -> Rc<dyn Fn(usize) -> Widget> {
@@ -452,7 +540,7 @@ pub struct ListView {
     #[builder(default, setter(skip))]
     item_extent: Option<f32>,
     #[builder(default, setter(skip))]
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     #[builder(default, setter(skip))]
     prototype_item: Option<Widget>,
     #[builder(default, setter(skip))]
@@ -465,12 +553,22 @@ pub struct ListView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    #[builder(default = true)]
+    add_semantic_indexes: bool,
+    /// Opts built-in lists into an independent repaint boundary per item.
+    /// Custom delegates control their own boundaries.
+    #[builder(default = false)]
+    add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
-    padding: Option<EdgeInsets>,
+    primary: Option<bool>,
     #[builder(default, setter(strip_option))]
-    cache_extent: Option<f32>,
+    padding: Option<EdgeInsets>,
+    #[builder(default, setter(strip_option, into))]
+    cache_extent: Option<ScrollCacheExtent>,
+    #[builder(default, setter(strip_option))]
+    semantic_child_count: Option<usize>,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Overrides the default 50-pixel line and 80%-viewport page increments.
@@ -494,6 +592,8 @@ pub struct ListView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl Default for ListView {
@@ -503,6 +603,25 @@ impl Default for ListView {
 }
 
 impl ListView {
+    /// Declared scroll physics before composition with the ambient behavior.
+    #[must_use]
+    pub fn configured_physics(&self) -> Option<ScrollPhysics> {
+        self.physics.or_else(|| {
+            uses_primary_scrollability(
+                self.controller.is_some(),
+                self.primary,
+                self.scroll_direction,
+            )
+            .then_some(ScrollPhysics::ALWAYS_SCROLLABLE)
+        })
+    }
+
+    /// The explicit primary request, or None to use the inherited policy.
+    #[must_use]
+    pub const fn primary_setting(&self) -> Option<bool> {
+        self.primary
+    }
+
     /// Creates a ListView from an explicit collection of child widgets.
     #[must_use]
     pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
@@ -517,30 +636,43 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
 
-    /// Creates a lazily virtualized ListView with a child builder closure.
+    /// Creates a lazily virtualized ListView. A builder returning an optional
+    /// widget may end the list early with `None`.
+    ///
+    /// The count cannot be negative.
+    /// ```compile_fail
+    /// use incular_widgets::{ListView, SizedBox};
+    /// let _ = ListView::builder(-1, |_| SizedBox::new());
+    /// ```
     #[must_use]
     pub fn builder<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
         Self {
             children: Vec::new(),
             strategy: Some(ListViewStrategy::Builder {
                 item_count,
-                builder: Rc::new(move |i| builder(i).into()),
+                unbounded: false,
+                builder: LazyBoxBuilder::from_items(builder),
                 separated: false,
             }),
             item_extent: None,
@@ -551,26 +683,49 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
+    }
+
+    /// Creates a lazy list without an app-supplied count. Return `None`
+    /// to end the contiguous sequence. Unmeasured slots take no space in
+    /// the extent index.
+    #[must_use]
+    pub fn builder_unbounded<W>(builder: impl Fn(usize) -> W + 'static) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        let mut view = Self::builder(SliverChildId::MAX_LAZY_SLOTS, builder);
+        if let Some(ListViewStrategy::Builder { unbounded, .. }) = &mut view.strategy {
+            *unbounded = true;
+        }
+        view
     }
 
     /// Creates a ListView whose lazy children and wrapping policies are
     /// supplied by a sliver child delegate (Flutter's `ListView.custom`).
     #[must_use]
     pub fn custom(delegate: impl SliverChildDelegate + 'static) -> Self {
-        let (count, builder) = delegate_builder(Rc::new(delegate));
-        // The delegate already owns repaint, semantics and keep-alive wrappers.
-        Self::builder(count, builder).add_automatic_keep_alives(false)
+        Self {
+            strategy: Some(ListViewStrategy::Custom(Rc::new(delegate))),
+            // The delegate already owns repaint, semantics and keep-alive wrappers.
+            add_automatic_keep_alives: false,
+            ..Self::new(std::iter::empty::<Widget>())
+        }
     }
 
     /// Creates a lazily virtualized ListView with alternating separator items.
@@ -581,28 +736,17 @@ impl ListView {
         separator_builder: impl Fn(usize) -> S + 'static,
     ) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
         S: Into<Widget> + 'static,
     {
-        let total_count = if item_count == 0 {
-            0
-        } else {
-            item_count * 2 - 1
-        };
-        let item_builder = Rc::new(move |i| item_builder(i).into());
-        let separator_builder = Rc::new(move |i| separator_builder(i).into());
+        let total_count = separated_slot_count(item_count);
         Self {
             children: Vec::new(),
             strategy: Some(ListViewStrategy::Builder {
                 item_count: total_count,
+                unbounded: false,
                 separated: true,
-                builder: Rc::new(move |index| {
-                    if index % 2 == 0 {
-                        item_builder(index / 2)
-                    } else {
-                        separator_builder(index / 2)
-                    }
-                }),
+                builder: LazyBoxBuilder::from_separated(item_builder, separator_builder),
             }),
             item_extent: None,
             item_extent_builder: None,
@@ -612,15 +756,20 @@ impl ListView {
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             increment_calculator: None,
         }
     }
@@ -643,7 +792,13 @@ impl ListView {
         mut self,
         callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
     ) -> Self {
-        let stride = if matches!(self.strategy, Some(ListViewStrategy::Builder { separated: true, .. })) {
+        let stride = if matches!(
+            self.strategy,
+            Some(ListViewStrategy::Builder {
+                separated: true,
+                ..
+            })
+        ) {
             2
         } else {
             1
@@ -660,10 +815,35 @@ impl ListView {
         self
     }
 
+    /// Controls generated semantic indexes for built-in children and
+    /// builders, including separated lists. Defaults to true. Explicit
+    /// IndexedSemantics and a custom delegate's policy are unchanged.
+    #[must_use]
+    pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
+        self.add_semantic_indexes = enabled;
+        self
+    }
+
+    /// Wraps every materialized item (and separator) in a repaint boundary.
+    /// Defaults to false to keep the shared-layer path for simple rows.
+    /// For [`ListView::custom`], set this policy on its delegate instead.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
+        self
+    }
+
     /// Sets the scroll controller.
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
+        self
+    }
+
+    /// Controls whether an implicit position inherits a nested primary scope.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
         self
     }
 
@@ -705,8 +885,22 @@ impl ListView {
     /// Sets cache extent in logical pixels.
     #[must_use]
     pub fn cache_extent(mut self, cache_extent: f32) -> Self {
-        self.cache_extent = Some(finite_non_negative(cache_extent));
+        self.cache_extent = Some(ScrollCacheExtent::pixels(finite_non_negative(cache_extent)));
         self
+    }
+
+    /// Offscreen cache on each side, in logical pixels or viewport lengths.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Typed cache policy, including the default 250 logical pixels.
+    #[must_use]
+    pub fn effective_scroll_cache_extent(&self) -> ScrollCacheExtent {
+        self.cache_extent
+            .unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT))
     }
 
     /// Sets scroll physics.
@@ -725,7 +919,6 @@ impl ListView {
         self.increment_calculator = Some(ScrollIncrementCalculator::new(calculator));
         self
     }
-
 
     /// Sets how the viewport clips its content (Flutter `clipBehavior`).
     /// `Clip::None` paints children that extend past the viewport.
@@ -770,9 +963,67 @@ impl ListView {
         self
     }
 
+    /// Persists this list's scroll offset in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
+
+    /// Overrides the number of logical items announced by accessibility.
+    /// A custom delegate does not announce a total unless it is supplied here.
+    ///
+    /// The count cannot be negative.
+    /// ```compile_fail
+    /// use incular_widgets::{ListView, SizedBox};
+    /// let _ = ListView::builder(1, |_| SizedBox::new()).semantic_child_count(-1);
+    /// ```
+    #[must_use]
+    pub fn semantic_child_count(mut self, count: usize) -> Self {
+        self.semantic_child_count = Some(count);
+        self.assert_valid_semantic_child_count();
+        self
+    }
+
+    fn assert_valid_semantic_child_count(&self) {
+        if let Some(count) = self.semantic_child_count {
+            let bound = match &self.strategy {
+                None => Some(self.children.len()),
+                Some(ListViewStrategy::Children(children)) => Some(children.len()),
+                Some(ListViewStrategy::Custom(_)) => None,
+                Some(ListViewStrategy::Builder {
+                    item_count,
+                    unbounded,
+                    separated,
+                    ..
+                }) => (!unbounded).then_some(if *separated {
+                    item_count.div_ceil(2)
+                } else {
+                    *item_count
+                }),
+            };
+            debug_assert!(
+                bound.is_none_or(|bound| count <= bound),
+                "semanticChildCount cannot exceed itemCount",
+            );
+        }
+    }
+
+    #[track_caller]
+    fn assert_exclusive_extent(allowed: bool) {
+        debug_assert!(
+            allowed,
+            "only one of itemExtent, prototypeItem, and itemExtentBuilder may be provided"
+        );
+    }
+
     /// Sets fixed item extent.
     #[must_use]
+    #[track_caller]
     pub fn item_extent(mut self, extent: f32) -> Self {
+        Self::assert_exclusive_extent(
+            self.prototype_item.is_none() && self.item_extent_builder.is_none(),
+        );
         self.item_extent = extent.is_finite().then_some(extent.max(0.));
         self.item_extent_builder = None;
         self.prototype_item = None;
@@ -781,7 +1032,11 @@ impl ListView {
 
     /// Sets a prototype child item for measuring extent.
     #[must_use]
+    #[track_caller]
     pub fn prototype_item(mut self, prototype: impl Into<Widget>) -> Self {
+        Self::assert_exclusive_extent(
+            self.item_extent.is_none() && self.item_extent_builder.is_none(),
+        );
         self.prototype_item = Some(prototype.into());
         self.item_extent = None;
         self.item_extent_builder = None;
@@ -791,8 +1046,26 @@ impl ListView {
     /// Sets the extent of each child using the same index as the item
     /// builder. The measured index remains internal to the retained sliver.
     #[must_use]
+    #[track_caller]
     pub fn item_extent_builder(mut self, builder: impl Fn(usize) -> f32 + 'static) -> Self {
-        self.item_extent_builder = Some(Rc::new(builder));
+        Self::assert_exclusive_extent(self.item_extent.is_none() && self.prototype_item.is_none());
+        self.item_extent_builder = Some(ListItemExtentBuilder::Indexed(Rc::new(builder)));
+        self.item_extent = None;
+        self.prototype_item = None;
+        self
+    }
+
+    /// Computes explicit extents using the live sliver dimensions. Returning
+    /// `None` ends the list at that index. The extent prefix is recomputed when
+    /// those dimensions change, but widgets are still built only in cache.
+    #[must_use]
+    #[track_caller]
+    pub fn item_extent_builder_with_dimensions(
+        mut self,
+        builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
+    ) -> Self {
+        Self::assert_exclusive_extent(self.item_extent.is_none() && self.prototype_item.is_none());
+        self.item_extent_builder = Some(ListItemExtentBuilder::WithDimensions(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
         self
@@ -801,51 +1074,107 @@ impl ListView {
 
 impl From<ListView> for Widget {
     fn from(mut value: ListView) -> Self {
-        let controller = value
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        value.assert_valid_semantic_child_count();
+        let always_scrollable = value.physics.is_none()
+            && uses_primary_scrollability(
+                value.controller.is_some(),
+                value.primary,
+                value.scroll_direction,
+            );
+        let primary = PrimaryScrollSelection::for_view(value.controller.is_some(), value.primary);
+        let controller =
+            scroll_view_controller(&mut value.controller, value.primary, value.scroll_direction);
         let key = value.page_storage_key.take();
+        let restoration_id = value.restoration_id.take();
         let increment_calculator = value.increment_calculator.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
-        let viewport = list_view_widget(value)
-            .with_scroll_increment_calculator(increment_calculator);
+        let mut viewport = list_view_widget(value)
+            .with_scroll_increment_calculator(increment_calculator)
+            .with_sliver_primary_selection(primary)
+            .with_sliver_default_scrollability(always_scrollable)
+            .with_sliver_restoration_id(restoration_id);
+        if let WidgetKind::SliverViewport { config } = viewport.kind_mut() {
+            // A ListView keeps its mounted ScrollPosition when a new
+            // controller is attached, unless an explicit storage key
+            // requests a different saved position.
+            let config = Rc::make_mut(config);
+            config.preserve_scroll_position_on_rebuild = key.is_none();
+            config.start_fresh_scroll_position = true;
+        }
         keep_scroll_offset(inherit_physics(viewport, inherit), &controller, key)
     }
 }
 fn list_view_widget(value: ListView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
+    let semantic_indexes = value.add_semantic_indexes;
+    let repaint_boundaries = value.add_repaint_boundaries;
     let item_extent = value.item_extent;
     let item_extent_builder = value.item_extent_builder;
     let prototype_item = value.prototype_item;
     let strategy = value
         .strategy
         .unwrap_or_else(|| ListViewStrategy::Children(value.children));
+    let layout_observer = match &strategy {
+        ListViewStrategy::Custom(delegate) => Some(delegate.clone()),
+        _ => None,
+    };
+    let separated = matches!(
+        &strategy,
+        ListViewStrategy::Builder {
+            separated: true,
+            ..
+        }
+    );
+    let unbounded = matches!(
+        &strategy,
+        ListViewStrategy::Builder {
+            unbounded: true,
+            ..
+        }
+    );
     let mut sliver: Box<dyn RenderSliver> = match strategy {
         ListViewStrategy::Children(children) => {
-            // The explicit children already exist. Their unanimous tight
-            // main-axis extent is exact, not a lazy measurement estimate.
-            // Preserve an explicitly supplied extent, prototype, or builder.
-            let item_extent = if item_extent_builder.is_none() && prototype_item.is_none() {
-                item_extent
-                    .or_else(|| uniform_explicit_item_extent(&children, value.scroll_direction))
+            // A plain static ListView remains a variable sliver even if
+            // its declared sizes happen to be uniform in this build. Unlike
+            // itemExtent, those row sizes can change above a retained window.
+            let auto_seed =
+                item_extent.is_none() && item_extent_builder.is_none() && prototype_item.is_none();
+            let axis = value.scroll_direction;
+            let known_index = if auto_seed && !children.is_empty() {
+                if let Some(uniform) = uniform_explicit_item_extent(&children, axis) {
+                    Some(MeasuredExtentIndex::new(children.len(), uniform))
+                } else if children
+                    .iter()
+                    .all(|item| exact_explicit_extent(item, axis).is_some())
+                {
+                    Some(MeasuredExtentIndex::with_estimates(
+                        children.len(),
+                        DEFAULT_LAZY_ITEM_EXTENT,
+                        |index| {
+                            exact_explicit_extent(&children[index], axis)
+                                .expect("fully seeded list")
+                        },
+                    ))
+                } else {
+                    None
+                }
             } else {
-                item_extent
+                None
             };
             let children = Rc::new(children);
-            // Eager descriptors can supply exact extents for their tight
-            // rows without calling any lazy builders. This lets an initial
-            // deep jump see the known range before clamping its position.
-            let item_extent_builder = if item_extent.is_none()
-                && item_extent_builder.is_none()
-                && prototype_item.is_none()
-                && children.iter().any(|row| exact_explicit_extent(row, value.scroll_direction).is_some())
+            // Mixed rows can still seed their known sizes without measuring
+            // callbacks, but retain their ordinary lazy measurement protocol.
+            let item_extent_builder = if auto_seed
+                && known_index.is_none()
+                && children
+                    .iter()
+                    .any(|row| exact_explicit_extent(row, axis).is_some())
             {
                 let rows = children.clone();
-                let axis = value.scroll_direction;
-                Some(Rc::new(move |index| exact_explicit_extent(&rows[index], axis).unwrap_or(f32::NAN))
-                    as Rc<dyn Fn(usize) -> f32>)
+                Some(ListItemExtentBuilder::Indexed(Rc::new(move |index| {
+                    exact_explicit_extent(&rows[index], axis).unwrap_or(f32::NAN)
+                })))
             } else {
                 item_extent_builder
             };
@@ -863,30 +1192,82 @@ fn list_view_widget(value: ListView) -> Widget {
                     index.get(key).copied()
                 })
             };
+            let item_count = children.len();
+            let builder: Rc<dyn Fn(usize) -> Widget> = if repaint_boundaries {
+                Rc::new(move |index| {
+                    super::child_delegates::with_row_repaint_boundary(children[index].clone())
+                })
+            } else {
+                Rc::new(move |index| children[index].clone())
+            };
+            let builder = automatic_keep_alive_builder(builder, automatic);
+            let builder = if semantic_indexes {
+                builder
+            } else {
+                Rc::new(move |index| builder(index).without_sliver_collection_index())
+            };
+            let lookup = Some(ListIndexLookup {
+                index: find_child_index,
+                include_active: false,
+            });
+            if let Some(index) = known_index {
+                let mut sliver = VariableExtentRenderSliver::new(index, builder);
+                sliver.find_child_index = lookup;
+                sliver.known_static_bias = Some(0.);
+                Box::new(sliver)
+            } else {
+                build_list_render_sliver(
+                    Some(item_count),
+                    LazyBoxBuilder::Required(builder),
+                    item_extent,
+                    item_extent_builder,
+                    prototype_item,
+                    false,
+                    lookup,
+                )
+            }
+        }
+        ListViewStrategy::Custom(delegate) => {
+            // A count hint can be absent, and an actual missing child can
+            // end the list before an app-supplied count. Neither requires
+            // invoking the delegate before the viewport lays out.
+            let find_child_index: Option<FindChildIndex> = value.find_child_index.or_else(|| {
+                delegate.can_find_index_by_key().then(|| {
+                    let delegate = delegate.clone();
+                    Rc::new(move |key: &WidgetKey| delegate.find_index_by_key(key))
+                        as FindChildIndex
+                })
+            });
+            let (item_count, builder) = lazy_delegate_builder(delegate);
             build_list_render_sliver(
-                children.len(),
-                automatic_keep_alive_builder(Rc::new(move |index| children[index].clone()), automatic),
-                value.scroll_direction,
+                item_count,
+                builder.with_automatic_keep_alive(automatic),
                 item_extent,
                 item_extent_builder,
                 prototype_item,
-                Some(ListIndexLookup {
-                    index: find_child_index,
-                    include_active: false,
+                false,
+                find_child_index.map(|index| ListIndexLookup {
+                    index,
+                    include_active: true,
                 }),
             )
         }
         ListViewStrategy::Builder {
             item_count,
+            unbounded,
             builder,
-            ..
+            separated,
         } => build_list_render_sliver(
-            item_count,
-            automatic_keep_alive_builder(builder, automatic),
-            value.scroll_direction,
+            (!unbounded).then_some(item_count),
+            builder
+                .recover_child_errors(separated)
+                .with_repaint_boundaries(repaint_boundaries)
+                .with_automatic_keep_alive(automatic)
+                .with_automatic_semantic_indexes(semantic_indexes),
             item_extent,
             item_extent_builder,
             prototype_item,
+            separated,
             value.find_child_index.map(|index| ListIndexLookup {
                 index,
                 include_active: true,
@@ -894,21 +1275,36 @@ fn list_view_widget(value: ListView) -> Widget {
         ),
     };
 
-    if let Some(padding) = value.padding {
-        sliver = Box::new(PaddingRenderSliver {
-            inner: RefCell::new(sliver),
-            padding: padding.into(),
-            safe_padding: None,
-        });
-    }
-    let semantic_child_count = sliver.child_count();
+    let implicit_media_padding = value.padding.is_none();
+    sliver = Box::new(PaddingRenderSliver {
+        inner: RefCell::new(sliver),
+        padding: value.padding.unwrap_or(EdgeInsets::ZERO).into(),
+        safe_padding: implicit_media_padding.then(|| super::layout::SliverSafePadding {
+            minimum: EdgeInsets::ZERO,
+            edges: MediaAxisPadding::edges(value.scroll_direction),
+            preserve_view_padding: true,
+            geometry_only: true,
+        }),
+        resolved_main_axis: None,
+        #[cfg(debug_assertions)]
+        debug_padding: None,
+    });
+    let semantic_child_count = value.semantic_child_count.or_else(|| {
+        if unbounded || layout_observer.is_some() {
+            None
+        } else {
+            sliver
+                .child_count()
+                .map(|slots| if separated { slots.div_ceil(2) } else { slots })
+        }
+    });
     single_sliver_viewport_with_options(
         SliverViewportOptions {
             controller,
             axis: value.scroll_direction,
             reverse: value.reverse,
             physics: value.physics.unwrap_or_default(),
-            cache_extent: value.cache_extent.unwrap_or(DEFAULT_SLIVER_CACHE_EXTENT),
+            cache_extent: DEFAULT_SLIVER_CACHE_EXTENT,
             clip_behavior: value.clip_behavior,
             drag_start_behavior: value.drag_start_behavior,
             hit_test_behavior: value.hit_test_behavior,
@@ -916,12 +1312,20 @@ fn list_view_widget(value: ListView) -> Widget {
         },
         sliver,
     )
+    .with_sliver_cache_extent(
+        value
+            .cache_extent
+            .unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT)),
+    )
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()
+    .with_sliver_child_layout_observer(layout_observer)
+    .with_ambient_sliver_media_padding(implicit_media_padding)
     .with_sliver_semantic_child_count(semantic_child_count)
+    .with_sliver_separated_semantics(separated)
 }
 
-fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
+pub(super) fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
     let value = match item.kind() {
         WidgetKind::Box { size, .. } => axis.main_extent(*size),
         WidgetKind::Constrained { constraints, .. } => {
@@ -929,10 +1333,17 @@ fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
                 Axis::Vertical => (constraints.min_height(), constraints.max_height()),
                 Axis::Horizontal => (constraints.min_width(), constraints.max_width()),
             };
-            if min != max { return None; }
+            if min != max {
+                return None;
+            }
             min
         }
-        WidgetKind::Colored { child: Some(child), .. } => exact_explicit_extent(child, axis)?,
+        // Both render objects pass the incoming size constraints through
+        // to their child. Gesture wrapping must not hide a declared extent.
+        WidgetKind::Colored {
+            child: Some(child), ..
+        }
+        | WidgetKind::Gesture { child, .. } => exact_explicit_extent(child, axis)?,
         _ => return None,
     };
     (value.is_finite() && value > 0.).then_some(value)
@@ -940,42 +1351,75 @@ fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
 
 fn uniform_explicit_item_extent(children: &[Widget], axis: Axis) -> Option<f32> {
     let first = exact_explicit_extent(children.first()?, axis)?;
-    children[1..].iter()
+    children[1..]
+        .iter()
         .all(|item| exact_explicit_extent(item, axis) == Some(first))
         .then_some(first)
 }
 
 fn build_list_render_sliver(
-    item_count: usize,
-    builder: Rc<dyn Fn(usize) -> Widget>,
-    axis: Axis,
+    count: Option<usize>,
+    builder: LazyBoxBuilder,
     item_extent: Option<f32>,
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
+    alternating_slots: bool,
     find_child_index: Option<ListIndexLookup>,
 ) -> Box<dyn RenderSliver> {
+    let item_count = count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS);
+    let open_end = count.is_none().then_some(0);
+    let required_open = count.is_none() && matches!(builder, LazyBoxBuilder::Required(_));
     if let Some(extent) = item_extent {
-        let mut sliver = FixedExtentRenderSliver::new(item_count, extent, builder);
+        let mut sliver = FixedExtentRenderSliver::from_builder(item_count, extent, builder);
+        sliver.required_cache_window = required_open.then(Default::default);
         sliver.find_child_index = find_child_index;
+        sliver.open_end_lower_bound = open_end;
         return Box::new(sliver);
     }
     if let Some(prototype) = prototype_item {
-        let extent = widget_main_extent_hint(&prototype, axis)
-            .unwrap_or(DEFAULT_LAZY_ITEM_EXTENT)
-            .max(1.);
-        let mut sliver = FixedExtentRenderSliver::new(item_count, extent, builder);
+        let mut sliver =
+            FixedExtentRenderSliver::from_prototype_builder(item_count, prototype, builder);
         sliver.find_child_index = find_child_index;
+        sliver.open_end_lower_bound = open_end;
         return Box::new(sliver);
     }
-    let index = if let Some(extent_builder) = item_extent_builder {
-        MeasuredExtentIndex::with_estimates(item_count, DEFAULT_LAZY_ITEM_EXTENT, move |index| {
-            extent_builder(index)
-        })
-    } else {
-        MeasuredExtentIndex::new(item_count, DEFAULT_LAZY_ITEM_EXTENT)
+    let sample_scroll_extent = item_extent_builder.is_none();
+    let index = match item_extent_builder {
+        Some(ListItemExtentBuilder::WithDimensions(extents)) => {
+            let mut sliver =
+                super::layout::LayoutExtentRenderSliver::from_builder(item_count, extents, builder);
+            sliver.find_child_index = find_child_index;
+            return Box::new(sliver);
+        }
+        Some(ListItemExtentBuilder::Indexed(extent_builder)) if count.is_none() => {
+            let extents = Rc::new(move |index, _| Some(extent_builder(index)));
+            let mut sliver =
+                super::layout::LayoutExtentRenderSliver::from_builder(item_count, extents, builder);
+            sliver.find_child_index = find_child_index;
+            return Box::new(sliver);
+        }
+        Some(ListItemExtentBuilder::Indexed(extent_builder)) => {
+            MeasuredExtentIndex::with_estimates(
+                item_count,
+                DEFAULT_LAZY_ITEM_EXTENT,
+                move |index| extent_builder(index),
+            )
+        }
+        None if count.is_none() => {
+            MeasuredExtentIndex::new_sparse(item_count, DEFAULT_LAZY_ITEM_EXTENT)
+        }
+        None => MeasuredExtentIndex::new(item_count, DEFAULT_LAZY_ITEM_EXTENT),
     };
-    let mut sliver = VariableExtentRenderSliver::new(index, builder);
+    let mut sliver = VariableExtentRenderSliver::from_builder(index, builder);
     sliver.find_child_index = find_child_index;
+    // A ListView without supplied item extents uses the same sampled
+    // range as its underlying Flutter SliverList, including for
+    // accessibility. Keep explicit Incular extent indexes authoritative.
+    sliver.sample_scroll_extent = sample_scroll_extent;
+    sliver.required_cache_window = (required_open && !alternating_slots).then(Default::default);
+    sliver.seed_uniform_placement = count.is_none();
+    sliver.alternating_slots = alternating_slots;
+    sliver.open_end_lower_bound = open_end;
     Box::new(sliver)
 }
 
@@ -988,8 +1432,10 @@ enum GridViewStrategy {
     },
     Builder {
         item_count: usize,
+        unbounded: bool,
         delegate: SliverGridDelegate,
-        builder: Rc<dyn Fn(usize) -> Widget>,
+        builder: LazyBoxBuilder,
+        custom_delegate: bool,
     },
 }
 
@@ -1003,6 +1449,8 @@ pub struct GridView {
     children: Vec<Widget>,
     #[builder(default, setter(skip))]
     strategy: Option<GridViewStrategy>,
+    #[builder(default, setter(skip))]
+    find_child_index: Option<FindChildIndex>,
     #[builder(default)]
     grid_delegate: SliverGridDelegate,
     #[builder(default = WidgetDefaults::DEFAULT.scroll_direction)]
@@ -1013,12 +1461,20 @@ pub struct GridView {
     shrink_wrap: bool,
     #[builder(default = true)]
     add_automatic_keep_alives: bool,
+    #[builder(default = true)]
+    add_semantic_indexes: bool,
+    #[builder(default = false)]
+    add_repaint_boundaries: bool,
     #[builder(default, setter(strip_option))]
     controller: Option<ScrollController>,
     #[builder(default, setter(strip_option))]
-    padding: Option<EdgeInsets>,
+    primary: Option<bool>,
     #[builder(default, setter(strip_option))]
-    cache_extent: Option<f32>,
+    padding: Option<EdgeInsets>,
+    #[builder(default, setter(strip_option, into))]
+    cache_extent: Option<ScrollCacheExtent>,
+    #[builder(default, setter(strip_option))]
+    semantic_child_count: Option<usize>,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
     /// Flutter `clipBehavior`; defaults to `Clip.hardEdge`.
@@ -1037,6 +1493,8 @@ pub struct GridView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
 }
 
 impl Default for GridView {
@@ -1046,6 +1504,12 @@ impl Default for GridView {
 }
 
 impl GridView {
+    /// The explicit primary request, or None to use the inherited policy.
+    #[must_use]
+    pub const fn primary_setting(&self) -> Option<bool> {
+        self.primary
+    }
+
     /// Creates a grid from a Flutter-style sliver grid delegate and static
     /// children.
     #[must_use]
@@ -1056,20 +1520,26 @@ impl GridView {
         Self {
             children: children.into_iter().map(Into::into).collect(),
             strategy: None,
+            find_child_index: None,
             grid_delegate,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
         }
     }
 
@@ -1080,8 +1550,19 @@ impl GridView {
         grid_delegate: SliverGridDelegate,
         children_delegate: impl SliverChildDelegate + 'static,
     ) -> Self {
-        let (count, builder) = delegate_builder(Rc::new(children_delegate));
-        Self::builder(count, grid_delegate, builder).add_automatic_keep_alives(false)
+        let children: Rc<dyn SliverChildDelegate> = Rc::new(children_delegate);
+        let lookup = lazy_grid_key_lookup(&children);
+        let (count, builder) = lazy_delegate_builder(children);
+        let mut view =
+            Self::from_lazy_builder(count, grid_delegate, builder).add_automatic_keep_alives(false);
+        if let Some(GridViewStrategy::Builder {
+            custom_delegate, ..
+        }) = view.strategy.as_mut()
+        {
+            *custom_delegate = true;
+        }
+        view.find_child_index = lookup;
+        view
     }
 
     /// Creates a grid whose column count is derived from the available
@@ -1114,7 +1595,10 @@ impl GridView {
     #[must_use]
     pub fn main_axis_extent(mut self, extent: f32) -> Self {
         let delegate = match self.strategy.as_mut() {
-            Some(GridViewStrategy::Count { delegate, .. } | GridViewStrategy::Builder { delegate, .. }) => delegate,
+            Some(
+                GridViewStrategy::Count { delegate, .. }
+                | GridViewStrategy::Builder { delegate, .. },
+            ) => delegate,
             None => &mut self.grid_delegate,
         };
         delegate.set_main_axis_extent(extent);
@@ -1122,7 +1606,8 @@ impl GridView {
     }
 
     /// Creates a lazily virtualized grid with a row-major builder and a
-    /// Flutter-style sliver grid delegate.
+    /// Flutter-style sliver grid delegate. Optional children end the grid
+    /// at the first missing item.
     #[must_use]
     pub fn builder<W>(
         item_count: usize,
@@ -1130,36 +1615,96 @@ impl GridView {
         builder: impl Fn(usize) -> W + 'static,
     ) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
+        Self::from_lazy_builder(
+            Some(item_count),
+            grid_delegate,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    fn from_lazy_builder(
+        item_count: Option<usize>,
+        grid_delegate: SliverGridDelegate,
+        builder: LazyBoxBuilder,
+    ) -> Self {
         Self {
             children: Vec::new(),
             strategy: Some(GridViewStrategy::Builder {
-                item_count,
+                item_count: item_count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+                unbounded: item_count.is_none(),
                 delegate: grid_delegate,
-                builder: Rc::new(move |i| builder(i).into()),
+                builder,
+                custom_delegate: false,
             }),
+            find_child_index: None,
             grid_delegate: SliverGridDelegate::default(),
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             shrink_wrap: false,
             add_automatic_keep_alives: true,
+            add_semantic_indexes: true,
+            add_repaint_boundaries: false,
             controller: None,
+            primary: None,
             padding: None,
             cache_extent: None,
+            semantic_child_count: None,
             physics: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             keyboard_dismiss_behavior: None,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
         }
     }
 
     /// Attaches a scroll controller.
+    /// Creates a lazy grid without an app-supplied count, like Flutter's
+    /// `GridView.builder(itemCount: null)`. Return `None` to terminate the
+    /// contiguous tile sequence. A distant seek does not build every tile
+    /// before the requested position. Shrink-wrapping an unbounded main
+    /// axis requires a builder that terminates.
+    #[must_use]
+    pub fn builder_unbounded<W>(
+        grid_delegate: SliverGridDelegate,
+        builder: impl Fn(usize) -> W + 'static,
+    ) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        // The retained sliver identifies rows with a scoped 32-bit leaf ID.
+        Self::from_lazy_builder(
+            None,
+            grid_delegate,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    /// Looks up the new index of a keyed tile when the grid delegate changes.
+    /// Supplying this callback lets kept-alive tiles follow their keys across
+    /// rows even when neither the old nor new slot is visible.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
+        self
+    }
+
     #[must_use]
     pub fn controller(mut self, controller: ScrollController) -> Self {
         self.controller = Some(controller);
+        self
+    }
+
+    /// Controls whether an implicit position inherits a nested primary scope.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
         self
     }
 
@@ -1168,6 +1713,31 @@ impl GridView {
     #[must_use]
     pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
         self.add_automatic_keep_alives = enabled;
+        self
+    }
+
+    /// Controls automatic tile indexes in built-in grids. Defaults to true.
+    /// Explicit IndexedSemantics annotations still supply their own indexes.
+    #[must_use]
+    pub fn add_semantic_indexes(mut self, enabled: bool) -> Self {
+        self.add_semantic_indexes = enabled;
+        self
+    }
+
+    /// Gives each built-in tile its own retained paint layer. Like ListView,
+    /// the native default shares layers; custom delegates control themselves.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    /// Overrides the count published on the accessibility scroll owner.
+    /// Built-in views default to their declared tile count; custom views
+    /// omit the count unless the caller supplies one.
+    #[must_use]
+    pub fn semantic_child_count(mut self, count: usize) -> Self {
+        self.semantic_child_count = Some(count);
         self
     }
 
@@ -1209,8 +1779,22 @@ impl GridView {
     /// Sets the lazy child cache in logical pixels.
     #[must_use]
     pub fn cache_extent(mut self, cache_extent: f32) -> Self {
-        self.cache_extent = Some(finite_non_negative(cache_extent));
+        self.cache_extent = Some(ScrollCacheExtent::pixels(finite_non_negative(cache_extent)));
         self
+    }
+
+    /// Offscreen cache on each side, in logical pixels or viewport lengths.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Typed cache policy, including the default 250 logical pixels.
+    #[must_use]
+    pub fn effective_scroll_cache_extent(&self) -> ScrollCacheExtent {
+        self.cache_extent
+            .unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT))
     }
 
     /// Sets scroll physics for the retained grid viewport.
@@ -1263,6 +1847,13 @@ impl GridView {
         self
     }
 
+    /// Persists this grid's scroll offset in the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
+
     #[must_use]
     pub fn get_scroll_direction(&self) -> Axis {
         self.scroll_direction
@@ -1276,63 +1867,167 @@ impl GridView {
 
 impl From<GridView> for Widget {
     fn from(mut value: GridView) -> Self {
-        let controller = value
-            .controller
-            .get_or_insert_with(ScrollController::default)
-            .clone();
+        let explicit_controller = value.controller.is_some();
+        let always_scrollable = value.physics.is_none()
+            && uses_primary_scrollability(
+                explicit_controller,
+                value.primary,
+                value.scroll_direction,
+            );
+        let primary = PrimaryScrollSelection::for_view(explicit_controller, value.primary);
         let key = value.page_storage_key.take();
         let inherit = value.physics.is_none().then_some(InheritedPhysics::Scroll);
-        keep_scroll_offset(
-            inherit_physics(grid_view_widget(value), inherit),
-            &controller,
-            key,
+        // A shared widget description (including a Hero shuttle's child)
+        // can be mounted in two places. Only explicit controllers are
+        // shared; each implicit viewport owns its fallback position.
+        Widget::with_mounted_value(
+            std::cell::OnceCell::<ScrollController>::new,
+            move |fallback, context| {
+                let mut grid = value.clone();
+                let controller = if grid.controller.is_some() {
+                    scroll_view_controller(
+                        &mut grid.controller,
+                        grid.primary,
+                        grid.scroll_direction,
+                    )
+                } else {
+                    let controller = fallback
+                        .get_or_init(ScrollController::new)
+                        .clone()
+                        .with_nested_scope_participation(
+                            grid.scroll_direction == Axis::Vertical && grid.primary != Some(false),
+                        );
+                    grid.controller = Some(controller.clone());
+                    controller
+                };
+                let mut media = crate::MediaQuery::maybe_of(context);
+                if grid.padding.is_none()
+                    && let Some(media) = &mut media
+                {
+                    let padding = media.safe_insets;
+                    let horizontal = EdgeInsets {
+                        top: 0.,
+                        bottom: 0.,
+                        ..padding
+                    };
+                    let vertical = EdgeInsets {
+                        left: 0.,
+                        right: 0.,
+                        ..padding
+                    };
+                    // Flutter BoxScrollView consumes only its scroll axis.
+                    // Descendants retain cross-axis padding and other fields.
+                    let (applied, leftover) = match grid.scroll_direction {
+                        Axis::Vertical => (vertical, horizontal),
+                        Axis::Horizontal => (horizontal, vertical),
+                    };
+                    grid.padding = Some(applied);
+                    media.safe_insets = leftover;
+                }
+                let restoration_id = grid.restoration_id.take();
+                let viewport = keep_scroll_offset(
+                    inherit_physics(
+                        grid_view_widget(grid)
+                            .with_sliver_primary_selection(primary)
+                            .with_sliver_default_scrollability(always_scrollable)
+                            .with_sliver_restoration_id(restoration_id),
+                        inherit,
+                    ),
+                    &controller,
+                    key.clone(),
+                );
+                if let Some(media) = media {
+                    crate::MediaQuery::new(media, viewport).into()
+                } else {
+                    viewport
+                }
+            },
         )
     }
 }
+
 fn grid_view_widget(value: GridView) -> Widget {
     let controller = value.controller.unwrap_or_default();
     let automatic = value.add_automatic_keep_alives;
-    let mut sliver: Box<dyn RenderSliver> =
-        match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
-            delegate: value.grid_delegate,
-            children: value.children,
-        }) {
-            GridViewStrategy::Count { delegate, children } => {
-                let children = Rc::new(children);
-                Box::new(GridRenderSliver::new(
-                    children.len(),
-                    delegate,
-                    automatic_keep_alive_builder(Rc::new(move |index| children[index].clone()), automatic),
-                    value.scroll_direction,
-                ))
-            }
-            GridViewStrategy::Builder {
-                item_count,
+    let semantic_indexes = value.add_semantic_indexes;
+    let repaint_boundaries = value.add_repaint_boundaries;
+    let custom_delegate = matches!(
+        &value.strategy,
+        Some(GridViewStrategy::Builder {
+            custom_delegate: true,
+            ..
+        })
+    );
+    let mut grid = match value.strategy.unwrap_or_else(|| GridViewStrategy::Count {
+        delegate: value.grid_delegate,
+        children: value.children,
+    }) {
+        GridViewStrategy::Count { delegate, children } => {
+            let children = Rc::new(children);
+            let explicit_children = children.clone();
+            let mut sliver = GridRenderSliver::from_builder(
+                children.len(),
                 delegate,
-                builder,
-            } => Box::new(GridRenderSliver::new(
-                item_count,
-                delegate,
-                automatic_keep_alive_builder(builder, automatic),
+                LazyBoxBuilder::Required(Rc::new(move |index| children[index].clone()))
+                    .with_automatic_keep_alive(automatic)
+                    .with_repaint_boundaries(repaint_boundaries)
+                    .with_automatic_semantic_indexes(semantic_indexes),
                 value.scroll_direction,
-            )),
-        };
+            );
+            sliver.explicit_children = Some(explicit_children);
+            sliver
+        }
+        GridViewStrategy::Builder {
+            item_count,
+            unbounded,
+            delegate,
+            builder,
+            custom_delegate,
+        } => {
+            let mut sliver = GridRenderSliver::from_builder(
+                item_count,
+                delegate,
+                builder
+                    .with_automatic_keep_alive(automatic)
+                    .with_repaint_boundaries(repaint_boundaries && !custom_delegate)
+                    .with_automatic_semantic_indexes(semantic_indexes || custom_delegate),
+                value.scroll_direction,
+            );
+            sliver.open_end_lower_bound = unbounded.then_some(0);
+            sliver
+        }
+    };
+    grid.layout_keyed_tiles = value.find_child_index.is_some();
+    grid.find_child_index = value.find_child_index.map(|index| ListIndexLookup {
+        index,
+        include_active: true,
+    });
+    let mut sliver: Box<dyn RenderSliver> = Box::new(grid);
 
     if let Some(padding) = value.padding {
         sliver = Box::new(PaddingRenderSliver {
             inner: RefCell::new(sliver),
             padding: padding.into(),
             safe_padding: None,
+            resolved_main_axis: None,
+            #[cfg(debug_assertions)]
+            debug_padding: None,
         });
     }
-    let semantic_child_count = sliver.child_count();
+    let semantic_child_count = value.semantic_child_count.or_else(|| {
+        if custom_delegate {
+            None
+        } else {
+            sliver.child_count()
+        }
+    });
     single_sliver_viewport_with_options(
         SliverViewportOptions {
             controller,
             axis: value.scroll_direction,
             reverse: value.reverse,
             physics: value.physics.unwrap_or_default(),
-            cache_extent: value.cache_extent.unwrap_or(DEFAULT_SLIVER_CACHE_EXTENT),
+            cache_extent: DEFAULT_SLIVER_CACHE_EXTENT,
             clip_behavior: value.clip_behavior,
             drag_start_behavior: value.drag_start_behavior,
             hit_test_behavior: value.hit_test_behavior,
@@ -1340,20 +2035,46 @@ fn grid_view_widget(value: GridView) -> Widget {
         },
         sliver,
     )
+    .with_sliver_cache_extent(
+        value
+            .cache_extent
+            .unwrap_or(ScrollCacheExtent::pixels(DEFAULT_SLIVER_CACHE_EXTENT)),
+    )
     .with_sliver_keyboard_dismissal(value.keyboard_dismiss_behavior)
     .with_ambient_sliver_axis()
     .with_sliver_semantic_child_count(semantic_child_count)
 }
 
+/// Failure to address a single PageView through its controller.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PageControllerError {
+    #[error("PageController is not attached to a PageView.")]
+    NoAttachedPageView,
+    #[error("Multiple PageViews are attached to the same PageController.")]
+    MultipleAttachedPageViews,
+}
+
+/// A page read requires exactly one live PageView.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum PageReadError {
+    #[error("PageController.page cannot be accessed before a PageView is built with it.")]
+    NoAttachedPageView,
+    #[error(
+        "The page property cannot be read when multiple PageViews are attached to the same PageController."
+    )]
+    MultipleAttachedPageViews,
+}
+
 /// Controller for paged views (Flutter `PageController`).
 ///
-/// It derefs to the [`ScrollController`] that drives the view, so offset
-/// operations keep working, and adds the page-based API: `initialPage`,
-/// `viewportFraction`, the `page` getter, `jumpToPage`, `animateToPage`,
-/// `nextPage` and `previousPage`.
+/// Multiple views may attach, each with its own retained position. Page
+/// reads and commands require exactly one live position. The legacy
+/// deref remains the original position handle; use [`Self::positions`]
+/// to address multiple positions independently.
 #[derive(Clone)]
 pub struct PageController {
     scroll: ScrollController,
+    positions: Rc<RefCell<Vec<Weak<ScrollController>>>>,
     initial_page: usize,
     /// `None` leaves the view's own `viewport_fraction` in effect.
     viewport_fraction: Option<f32>,
@@ -1417,16 +2138,87 @@ impl PageController {
     fn from_scroll(scroll: ScrollController) -> Self {
         Self {
             scroll,
+            positions: Rc::new(RefCell::new(Vec::new())),
             initial_page: 0,
             viewport_fraction: None,
             last_reported_page: Rc::new(std::cell::Cell::new(0)),
         }
     }
 
-    /// The scroll controller that drives the view.
+    /// Returns the sole attached scroll position when there is one,
+    /// or the original position handle otherwise.
     #[must_use]
     pub fn scroll_controller(&self) -> ScrollController {
-        self.scroll.clone()
+        self.try_page_position()
+            .unwrap_or_else(|_| self.scroll.clone())
+    }
+
+    fn mount_position(&self) -> Rc<ScrollController> {
+        let mut positions = self.positions.borrow_mut();
+        positions.retain(|position| position.strong_count() > 0);
+        let primary_reserved = self.scroll.has_page_client()
+            || positions
+                .iter()
+                .filter_map(Weak::upgrade)
+                .any(|position| *position == self.scroll);
+        let scroll = if primary_reserved {
+            self.scroll.fork_page_position()
+        } else {
+            self.scroll.clone()
+        };
+        let position = Rc::new(scroll);
+        positions.push(Rc::downgrade(&position));
+        position
+    }
+
+    fn for_each_page_position(&self, mut visit: impl FnMut(&ScrollController)) {
+        let mut primary_registered = false;
+        for position in self.positions.borrow().iter().filter_map(Weak::upgrade) {
+            if position.has_page_client() {
+                primary_registered |= *position == self.scroll;
+                visit(&position);
+            }
+        }
+        // A low-level PageView may have received the legacy raw position
+        // through a separately constructed PageController adapter.
+        if !primary_registered && self.scroll.has_page_client() {
+            visit(&self.scroll);
+        }
+    }
+
+    /// Returns each live PageView position, independent of the others.
+    #[must_use]
+    pub fn positions(&self) -> Vec<ScrollController> {
+        let mut positions = Vec::new();
+        self.for_each_page_position(|position| positions.push(position.clone()));
+        positions
+    }
+
+    /// Whether any PageView is currently attached to this controller.
+    #[must_use]
+    pub fn has_clients(&self) -> bool {
+        let mut seen = false;
+        self.for_each_page_position(|_| seen = true);
+        seen
+    }
+
+    /// Returns the one live PageView position, rejecting empty and
+    /// ambiguous groups without changing any position.
+    pub fn try_page_position(&self) -> Result<ScrollController, PageControllerError> {
+        let mut position = None;
+        let mut multiple = false;
+        self.for_each_page_position(|current| {
+            if position.is_none() {
+                position = Some(current.clone());
+            } else {
+                multiple = true;
+            }
+        });
+        if multiple {
+            Err(PageControllerError::MultipleAttachedPageViews)
+        } else {
+            position.ok_or(PageControllerError::NoAttachedPageView)
+        }
     }
 
     /// Invokes the callback when this controller first attaches to a
@@ -1492,11 +2284,31 @@ impl PageController {
         }
     }
 
-    /// Flutter `PageController.page`: the fractional page of the live
-    /// position. A detached or not-yet-laid-out view returns `None`.
+    /// Flutter `PageController.page`: the fractional page of the one live
+    /// position. Ambiguous, detached and unmeasured positions return `None`.
     #[must_use]
     pub fn page(&self) -> Option<f32> {
-        self.scroll.page_for_controller(self.viewport_fraction())
+        self.try_page().ok().flatten()
+    }
+
+    /// Reads the page while distinguishing missing and ambiguous positions.
+    /// A live position without usable dimensions reports `Ok(None)`.
+    pub fn try_page(&self) -> Result<Option<f32>, PageReadError> {
+        let position = match self.try_page_position() {
+            Ok(position) => position,
+            Err(error) => {
+                // Preserve the initial position's reactive observation,
+                // even if a build reads page before the first attachment.
+                let _ = self.scroll.page_for_controller(self.viewport_fraction());
+                return Err(match error {
+                    PageControllerError::NoAttachedPageView => PageReadError::NoAttachedPageView,
+                    PageControllerError::MultipleAttachedPageViews => {
+                        PageReadError::MultipleAttachedPageViews
+                    }
+                });
+            }
+        };
+        Ok(position.page_for_controller(self.viewport_fraction()))
     }
 
     /// Explicitly queues the initial selection for a future PageView.
@@ -1508,25 +2320,32 @@ impl PageController {
     }
 
     /// Flutter `jumpToPage`: moves to `page` without animation. Returns
-    /// false without changing state if no PageView is attached. An
+    /// false without changing state unless one PageView is attached. An
     /// attached position with no viewport dimensions defers the request.
     pub fn jump_to_page(&self, page: usize) -> bool {
-        if !self.scroll.has_page_client() {
-            return false;
-        }
-        if let Some(viewport) = self.scroll.live_page_viewport_extent() {
-            self.scroll.jump_to(incular_scroll::pixels_for_page(
-                page as f32,
-                viewport,
-                self.viewport_fraction(),
-            ))
-        } else {
-            self.queue_initial_page(page)
-        }
+        self.try_jump_to_page(page).unwrap_or(false)
+    }
+
+    /// Checked jump to a page on exactly one attached view.
+    pub fn try_jump_to_page(&self, page: usize) -> Result<bool, PageControllerError> {
+        let position = self.try_page_position()?;
+        let fraction = self.position_fraction(&position);
+        Ok(
+            if let Some(viewport) = position.live_page_viewport_extent() {
+                position.jump_to(incular_scroll::pixels_for_page(
+                    page as f32,
+                    viewport,
+                    fraction,
+                ))
+            } else {
+                position.defer_page(page as f32, fraction)
+            },
+        )
     }
 
     /// Flutter `animateToPage`: animates to `page` on a live PageView.
-    /// Returns false without changing state when detached. An attached
+    /// Returns false without changing state when the position is ambiguous
+    /// or detached. An attached
     /// position can defer the target until it has viewport dimensions.
     pub fn animate_to_page(
         &self,
@@ -1534,18 +2353,37 @@ impl PageController {
         duration: std::time::Duration,
         curve: incular_animation::Curve,
     ) -> bool {
-        if !self.scroll.has_page_client() {
-            return false;
-        }
-        if let Some(viewport) = self.scroll.live_page_viewport_extent() {
-            self.scroll.animate_to(
-                incular_scroll::pixels_for_page(page as f32, viewport, self.viewport_fraction()),
-                duration,
-                curve,
-            )
-        } else {
-            self.queue_initial_page(page)
-        }
+        self.try_animate_to_page(page, duration, curve)
+            .unwrap_or(false)
+    }
+
+    /// Checked animation to a page on exactly one attached view.
+    pub fn try_animate_to_page(
+        &self,
+        page: usize,
+        duration: std::time::Duration,
+        curve: incular_animation::Curve,
+    ) -> Result<bool, PageControllerError> {
+        let position = self.try_page_position()?;
+        let fraction = self.position_fraction(&position);
+        Ok(
+            if let Some(viewport) = position.live_page_viewport_extent() {
+                position.animate_to(
+                    incular_scroll::pixels_for_page(page as f32, viewport, fraction),
+                    duration,
+                    curve,
+                )
+            } else {
+                position.defer_page(page as f32, fraction)
+            },
+        )
+    }
+
+    fn position_fraction(&self, position: &ScrollController) -> f32 {
+        position
+            .attached_physics()
+            .page_geometry_fraction()
+            .unwrap_or(self.viewport_fraction())
     }
 
     /// Flutter `nextPage`: animates to the page after the rounded current page.
@@ -1571,7 +2409,7 @@ impl PageController {
 
     /// Starts a page animation and returns its completion. The future
     /// resolves when the motion stops, even if it was interrupted. A
-    /// detached controller returns `None`; a target deferred for missing
+    /// detached or ambiguous controller returns `None`; a target deferred for missing
     /// dimensions completes immediately, as in Flutter.
     pub fn animate_to_page_async(
         &self,
@@ -1579,19 +2417,20 @@ impl PageController {
         duration: std::time::Duration,
         curve: incular_animation::Curve,
     ) -> Option<incular_scroll::ScrollAnimationCompletion> {
-        if !self.scroll.has_page_client() {
-            return None;
-        }
-        Some(if let Some(viewport) = self.scroll.live_page_viewport_extent() {
-            self.scroll.animate_to_completion(
-                incular_scroll::pixels_for_page(page as f32, viewport, self.viewport_fraction()),
-                duration,
-                curve,
-            )
-        } else {
-            self.queue_initial_page(page);
-            incular_scroll::ScrollAnimationCompletion::ready()
-        })
+        let position = self.try_page_position().ok()?;
+        let fraction = self.position_fraction(&position);
+        Some(
+            if let Some(viewport) = position.live_page_viewport_extent() {
+                position.animate_to_completion(
+                    incular_scroll::pixels_for_page(page as f32, viewport, fraction),
+                    duration,
+                    curve,
+                )
+            } else {
+                position.defer_page(page as f32, fraction);
+                incular_scroll::ScrollAnimationCompletion::ready()
+            },
+        )
     }
 
     /// Animates to the next rounded page, returning its completion.
@@ -1624,9 +2463,15 @@ impl PageController {
         viewport: f32,
         fraction: f32,
     ) -> Option<usize> {
-        let page = incular_scroll::page_for_pixels(pixels.clamp(0., max), viewport, fraction)
-            .round()
-            .max(0.) as usize;
+        let page = page_from_notification(
+            incular_scroll::ScrollMetrics {
+                pixels,
+                max_scroll_extent: max,
+                viewport_dimension: viewport,
+                ..Default::default()
+            },
+            fraction,
+        );
         if page == self.last_reported_page.get() {
             return None;
         }
@@ -1641,7 +2486,8 @@ enum PageViewStrategy {
     Children(Vec<Widget>),
     Builder {
         page_count: usize,
-        builder: Rc<dyn Fn(usize) -> Widget>,
+        unbounded: bool,
+        builder: LazyBoxBuilder,
         find_child_index: Option<FindChildIndex>,
     },
 }
@@ -1656,6 +2502,8 @@ pub struct PageView {
     children: Vec<Widget>,
     #[builder(default, setter(skip))]
     strategy: Option<PageViewStrategy>,
+    #[builder(default, setter(skip))]
+    layout_observer: Option<Rc<dyn SliverChildDelegate>>,
     #[builder(default, setter(strip_option))]
     controller: Option<PageController>,
     #[builder(default = WidgetDefaults::DEFAULT.page_scroll_direction)]
@@ -1676,6 +2524,10 @@ pub struct PageView {
     pad_ends: bool,
     #[builder(default, setter(strip_option))]
     physics: Option<ScrollPhysics>,
+    /// A local policy. Without one, PageView inherits the surrounding
+    /// behavior but suppresses its own automatic scrollbar.
+    #[builder(default, setter(strip_option))]
+    scroll_behavior: Option<crate::ScrollBehavior>,
     /// Flutter `clipBehavior`; defaults to `Clip.hardEdge`.
     #[builder(default = WidgetDefaults::DEFAULT.scroll_clip_behavior)]
     clip_behavior: Clip,
@@ -1689,6 +2541,8 @@ pub struct PageView {
     /// Flutter scroll view keyed with a `PageStorageKey` does.
     #[builder(default, setter(strip_option))]
     page_storage_key: Option<crate::PageStorageKey>,
+    #[builder(default, setter(transform = |id: impl Into<String>| incular_core::RestorationKey::new(id).ok()))]
+    restoration_id: Option<incular_core::RestorationKey>,
     /// Flutter `onPageChanged`, called with each new rounded page.
     #[builder(default, setter(skip))]
     on_page_changed: Option<Rc<dyn Fn(usize)>>,
@@ -1707,6 +2561,7 @@ impl PageView {
         Self {
             children: children.into_iter().map(Into::into).collect(),
             strategy: None,
+            layout_observer: None,
             controller: None,
             scroll_direction: WidgetDefaults::DEFAULT.page_scroll_direction,
             reverse: false,
@@ -1716,27 +2571,39 @@ impl PageView {
             viewport_fraction: 1.0,
             pad_ends: true,
             physics: None,
+            scroll_behavior: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             on_page_changed: None,
         }
     }
 
-    /// Creates a lazily virtualized PageView with a page builder closure.
+    /// Creates a lazily virtualized PageView. An optional page builder ends
+    /// the sequence at its first missing page.
     #[must_use]
     pub fn builder<W>(page_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
-        W: Into<Widget> + 'static,
+        W: ScrollItemBuilderResult + 'static,
     {
+        Self::from_lazy_builder(
+            Some(page_count),
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    fn from_lazy_builder(page_count: Option<usize>, builder: LazyBoxBuilder) -> Self {
         Self {
             children: Vec::new(),
             strategy: Some(PageViewStrategy::Builder {
-                page_count,
-                builder: Rc::new(move |i| builder(i).into()),
+                page_count: page_count.unwrap_or(SliverChildId::MAX_LAZY_SLOTS),
+                unbounded: page_count.is_none(),
+                builder,
                 find_child_index: None,
             }),
+            layout_observer: None,
             controller: None,
             scroll_direction: WidgetDefaults::DEFAULT.page_scroll_direction,
             reverse: false,
@@ -1746,12 +2613,37 @@ impl PageView {
             viewport_fraction: 1.0,
             pad_ends: true,
             physics: None,
+            scroll_behavior: None,
             clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
             drag_start_behavior: DragStartBehavior::Start,
             hit_test_behavior: crate::gestures::HitTestBehavior::Opaque,
             page_storage_key: None,
+            restoration_id: None,
             on_page_changed: None,
         }
+    }
+
+    /// Creates a page builder without an app-supplied page count.
+    /// A nullable builder may end the contiguous page sequence.
+    #[must_use]
+    pub fn builder_unbounded<W>(builder: impl Fn(usize) -> W + 'static) -> Self
+    where
+        W: ScrollItemBuilderResult + 'static,
+    {
+        Self::from_lazy_builder(
+            None,
+            LazyBoxBuilder::from_items(builder).recover_child_errors(false),
+        )
+    }
+
+    /// Uses a custom child delegate to build pages and retain keyed identity.
+    #[must_use]
+    pub fn custom(delegate: impl SliverChildDelegate + 'static) -> Self {
+        let delegate: Rc<dyn SliverChildDelegate> = Rc::new(delegate);
+        let (count, builder) = lazy_delegate_builder(delegate.clone());
+        let mut view = Self::from_lazy_builder(count, builder);
+        view.layout_observer = Some(delegate.clone());
+        view.find_child_index_callback(move |key| delegate.find_index_by_key(key))
     }
 
     /// Resolves a previously materialized [`Widget::key`] after reordering
@@ -1849,6 +2741,14 @@ impl PageView {
         self
     }
 
+    /// Overrides the policy for this PageView's own viewport. The supplied
+    /// behavior may opt in to scrollbars, unlike PageView's inherited mode.
+    #[must_use]
+    pub fn scroll_behavior(mut self, behavior: crate::ScrollBehavior) -> Self {
+        self.scroll_behavior = Some(behavior);
+        self
+    }
+
     /// Sets how the viewport clips its content (Flutter `clipBehavior`).
     /// `Clip::None` paints children that extend past the viewport.
     #[must_use]
@@ -1882,6 +2782,13 @@ impl PageView {
         self
     }
 
+    /// Saves a logical page to the nearest restoration scope.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = incular_core::RestorationKey::new(id).ok();
+        self
+    }
+
     #[must_use]
     pub fn is_reverse(&self) -> bool {
         self.reverse
@@ -1895,6 +2802,12 @@ impl PageView {
     #[must_use]
     pub fn viewport_fraction_value(&self) -> f32 {
         self.viewport_fraction
+    }
+
+    /// Whether the first and last fractional pages are centered.
+    #[must_use]
+    pub const fn pads_ends(&self) -> bool {
+        self.pad_ends
     }
 
     /// Sets Flutter's `padEnds` (default true).
@@ -1915,6 +2828,7 @@ impl PageView {
 /// descriptor (including toggling page-snapping physics) is not a remount.
 struct MountedPageView {
     implicit_controller: RefCell<Option<PageController>>,
+    position: RefCell<Option<(PageController, Rc<ScrollController>)>>,
     last_reported_page: Cell<usize>,
     storage: RefCell<Option<PageStorageBinding>>,
 }
@@ -1927,14 +2841,26 @@ struct PageStorageBinding {
 }
 
 impl MountedPageView {
+    fn position_for(&self, controller: &PageController) -> ScrollController {
+        let mut slot = self.position.borrow_mut();
+        if let Some((owner, position)) = slot.as_ref()
+            && *owner == *controller
+        {
+            return (**position).clone();
+        }
+        let position = controller.mount_position();
+        *slot = Some((controller.clone(), Rc::clone(&position)));
+        (*position).clone()
+    }
+
     fn sync_storage(
         &self,
         context: &crate::BuildContext<'_>,
         key: Option<crate::PageStorageKey>,
         controller: &PageController,
+        scroll: &ScrollController,
         fraction: f32,
     ) {
-        let scroll = controller.scroll_controller();
         let new_position = scroll.metric_owner().is_none();
         if new_position {
             scroll.configure_initial_page(controller.initial_page() as f32, fraction);
@@ -1947,7 +2873,7 @@ impl MountedPageView {
             return;
         };
         if previous.as_ref().is_some_and(|binding| {
-            binding.bucket == bucket && binding.key == key && binding.controller == scroll
+            binding.bucket == bucket && binding.key == key && binding.controller == *scroll
         }) {
             *self.storage.borrow_mut() = previous;
             return;
@@ -1977,7 +2903,7 @@ impl MountedPageView {
         *self.storage.borrow_mut() = Some(PageStorageBinding {
             bucket,
             key,
-            controller: scroll,
+            controller: scroll.clone(),
             _listener: listener,
         });
     }
@@ -2003,6 +2929,7 @@ impl From<PageView> for Widget {
         let widget = Widget::mount_scoped_builder(
             move |_| MountedPageView {
                 implicit_controller: RefCell::new(None),
+                position: RefCell::new(None),
                 last_reported_page: Cell::new(initial_page),
                 storage: RefCell::new(None),
             },
@@ -2041,9 +2968,27 @@ fn build_mounted_page_view(
     } else {
         InheritedPhysics::Scroll
     });
-    state.sync_storage(context, key, &controller, fraction);
-    value.controller = Some(controller);
-    let view = inherit_physics(page_view_widget(value), inherit);
+    let scroll = state.position_for(&controller);
+    state.sync_storage(context, key, &controller, &scroll, fraction);
+    let behavior = value
+        .scroll_behavior
+        .take()
+        .unwrap_or_else(|| crate::ScrollConfiguration::of(context).scrollbars(false));
+    let restoration_id = value.restoration_id.take();
+    let view = inherit_physics(
+        page_view_widget(value, scroll.clone()).with_sliver_restoration_id(restoration_id),
+        inherit,
+    );
+    // Apply it only to this controller. Nested or sibling scrollables
+    // still resolve their own inherited and explicit policies.
+    let view = Widget::environment_scope(
+        ScopedScrollableBehavior {
+            controller: scroll,
+            behavior: Some(Rc::new(behavior)),
+            allow_primary_scroll_actions: true,
+        },
+        view,
+    );
     let listener = on_page_changed.map(|callback| {
         let state = state.clone();
         Rc::new(move |notification: ScrollNotification| {
@@ -2051,14 +2996,7 @@ fn build_mounted_page_view(
                 && notification.kind == incular_scroll::ScrollNotificationType::Update
                 && notification.metrics.viewport_dimension > 0.
             {
-                let metrics = notification.metrics;
-                let page = incular_scroll::page_for_pixels(
-                    metrics.pixels.clamp(0., metrics.max_scroll_extent),
-                    metrics.viewport_dimension,
-                    fraction,
-                )
-                .round()
-                .max(0.) as usize;
+                let page = page_from_notification(notification.metrics, fraction);
                 if state.last_reported_page.replace(page) != page {
                     callback(page);
                 }
@@ -2069,23 +3007,31 @@ fn build_mounted_page_view(
     Widget::notification_listener(listener, view)
 }
 
-fn page_view_widget(value: PageView) -> Widget {
+// Flutter rounds the notification's raw page, not the centered page
+// returned by PageController for an oversized viewport fraction.
+fn page_from_notification(metrics: incular_scroll::ScrollMetrics, fraction: f32) -> usize {
+    metrics
+        .page_metrics()
+        .unwrap_or_else(|| incular_scroll::PageMetrics::new(metrics, fraction))
+        .page()
+        .round() as usize
+}
+
+fn page_view_widget(value: PageView, controller: ScrollController) -> Widget {
     let cache_extent = value.effective_scroll_cache_extent();
-    let page = value.controller.unwrap_or_default();
-    let controller = page.scroll_controller();
     let fraction = value.viewport_fraction.max(0.01);
-    // Flutter composes page snapping on the resolved physics (user
-    // physics or the default), it never replaces them.
+    // Page snapping is the outer policy. The supplied physics handle
+    // release at outward edges, not in-range page settling.
     let physics_for_extent = || {
-        let physics = value
-            .physics
-            .unwrap_or_default()
-            .with_implicit_scrolling(value.allow_implicit_scrolling);
-        if value.page_snapping {
-            physics.with_page_viewport_fraction(fraction)
+        let physics = value.physics.unwrap_or_default();
+        let physics = if value.page_snapping {
+            ScrollPhysics::PAGE.apply_to(physics)
         } else {
-            physics.with_page_geometry(fraction)
-        }
+            physics
+        };
+        physics
+            .with_page_geometry(fraction)
+            .with_implicit_scrolling(value.allow_implicit_scrolling)
     };
     match value
         .strategy
@@ -2116,15 +3062,21 @@ fn page_view_widget(value: PageView) -> Widget {
         }
         PageViewStrategy::Builder {
             page_count,
+            unbounded,
             builder,
             find_child_index,
         } => {
-            let sliver = SliverFillViewport::builder(page_count, move |index| builder(index))
-                .with_child_index_lookup(find_child_index)
-                .viewport_fraction(fraction)
-                .pad_ends(value.pad_ends)
-                .allow_implicit_scrolling(value.allow_implicit_scrolling)
-                .fallback_extent(WidgetDefaults::DEFAULT.sliver_fill_viewport_extent);
+            let sliver = SliverFillViewport::from_builder(page_count, builder);
+            let sliver = if unbounded {
+                sliver.without_child_count()
+            } else {
+                sliver
+            }
+            .with_child_index_lookup(find_child_index)
+            .viewport_fraction(fraction)
+            .pad_ends(value.pad_ends)
+            .allow_implicit_scrolling(value.allow_implicit_scrolling)
+            .fallback_extent(WidgetDefaults::DEFAULT.sliver_fill_viewport_extent);
             let render =
                 sliver.create_render_sliver(&controller, value.scroll_direction, value.reverse);
             single_sliver_viewport_with_options(
@@ -2144,6 +3096,7 @@ fn page_view_widget(value: PageView) -> Widget {
         }
     }
     .with_sliver_cache_extent(cache_extent)
+    .with_sliver_child_layout_observer(value.layout_observer)
     .with_exact_sliver_cache_window()
     .with_ambient_sliver_axis()
 }

@@ -8,6 +8,8 @@ use super::text::{
 };
 use incular_config::WidgetDefaults;
 use incular_core::{ChangeImpact, Color, Lerp};
+use incular_rendering::{BlendMode, Brush, Paint, PaintStyle};
+use std::borrow::Cow;
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
@@ -43,6 +45,28 @@ impl Default for TextMetricAdjustment {
         Self::new(1.0, 0.0)
     }
 }
+
+/// Foreground effects that cannot yet be projected to painted glyph paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextForegroundPaintError {
+    UnsupportedBlendMode,
+    UnsupportedColorFilter,
+}
+
+impl fmt::Display for TextForegroundPaintError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedBlendMode => {
+                f.write_str("unsupported blend mode for text foreground paint")
+            }
+            Self::UnsupportedColorFilter => {
+                f.write_str("text foreground paint does not support color filters")
+            }
+        }
+    }
+}
+
+impl std::error::Error for TextForegroundPaintError {}
 
 /// Replacements and relative metric changes for [TextStyle::apply_options].
 /// Absent options keep the source value. An explicit empty slice replaces a
@@ -82,6 +106,16 @@ fn flutter_height(height: f32) -> LineHeight {
     }
 }
 
+/// Supported operations on the glyph coverage of an explicit foreground paint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextForegroundBlend {
+    /// Normal source-over compositing.
+    #[default]
+    SrcOver,
+    /// Erases exactly the glyph coverage from the destination.
+    Clear,
+}
+
 /// An immutable, Flutter-style text style description.
 #[derive(Clone, Debug)]
 pub struct TextStyle {
@@ -111,6 +145,9 @@ pub struct TextStyle {
     pub leading_distribution: Option<TextLeadingDistribution>,
     pub locale: Option<String>,
     pub foreground: Option<Color>,
+    pub foreground_blend: TextForegroundBlend,
+    /// Explicit non-atlas foreground paint, for brush-filled or stroked outlines.
+    pub foreground_paint: Option<Arc<Paint>>,
     pub background: Option<Color>,
     pub shadows: Arc<[TextShadow]>,
     pub font_variations: Option<Arc<str>>,
@@ -149,6 +186,8 @@ impl PartialEq for TextStyle {
             && self.leading_distribution == other.leading_distribution
             && self.locale == other.locale
             && self.foreground == other.foreground
+            && self.foreground_blend == other.foreground_blend
+            && self.foreground_paint == other.foreground_paint
             && self.background == other.background
             && self.shadows == other.shadows
             && self.font_variations == other.font_variations
@@ -195,6 +234,8 @@ impl Hash for TextStyle {
         self.leading_distribution.hash(state);
         self.locale.hash(state);
         self.foreground.hash(state);
+        self.foreground_blend.hash(state);
+        self.foreground_paint.is_some().hash(state);
         self.background.hash(state);
         self.shadows.len().hash(state);
         for shadow in self.shadows.iter() {
@@ -346,6 +387,8 @@ impl TextStyle {
     pub fn color(mut self, color: Color) -> Self {
         self.color = color;
         self.foreground = None;
+        self.foreground_paint = None;
+        self.foreground_blend = TextForegroundBlend::SrcOver;
         self.has_explicit_color = true;
         self
     }
@@ -431,10 +474,58 @@ impl TextStyle {
     }
 
     #[must_use]
-    pub fn foreground(mut self, color: Color) -> Self {
+    pub fn foreground(self, color: Color) -> Self {
+        self.foreground_with_blend(color, TextForegroundBlend::SrcOver)
+    }
+
+    /// Sets a solid foreground paint and its glyph-coverage blend operation.
+    #[must_use]
+    pub fn foreground_with_blend(mut self, color: Color, mode: TextForegroundBlend) -> Self {
         self.foreground = Some(color);
+        self.foreground_paint = None;
+        self.foreground_blend = mode;
         self.has_explicit_color = false;
         self
+    }
+
+    /// Sets a Flutter-style paint as the glyph foreground. Solid fills
+    /// retain the existing atlas path; other brushes or strokes use glyph
+    /// outlines. Unsupported effects are rejected rather than ignored.
+    pub fn try_foreground_paint(self, paint: Paint) -> Result<Self, TextForegroundPaintError> {
+        if paint.color_filter_value().is_some() {
+            return Err(TextForegroundPaintError::UnsupportedColorFilter);
+        }
+        if paint.style_value() == PaintStyle::Fill
+            && let Brush::Solid(color) = paint.brush_value()
+        {
+            return match paint.blend_mode_value() {
+                BlendMode::SrcOver => Ok(self.foreground(*color)),
+                BlendMode::Clear => {
+                    Ok(self.foreground_with_blend(*color, TextForegroundBlend::Clear))
+                }
+                _ => Err(TextForegroundPaintError::UnsupportedBlendMode),
+            };
+        }
+        if paint.blend_mode_value() != BlendMode::SrcOver {
+            return Err(TextForegroundPaintError::UnsupportedBlendMode);
+        }
+        let fallback = match paint.brush_value() {
+            Brush::Solid(color) => *color,
+            _ => Color::BLACK,
+        };
+        let mut style = self.foreground(fallback);
+        style.foreground_paint = Some(Arc::new(paint));
+        Ok(style)
+    }
+
+    /// Returns the foreground operation; an ordinary color always draws over.
+    #[must_use]
+    pub const fn effective_foreground_blend(&self) -> TextForegroundBlend {
+        if self.foreground.is_some() {
+            self.foreground_blend
+        } else {
+            TextForegroundBlend::SrcOver
+        }
     }
 
     /// The solid foreground supplied to the renderer, including paint
@@ -442,6 +533,17 @@ impl TextStyle {
     #[must_use]
     pub fn effective_foreground_color(&self) -> Color {
         self.foreground.unwrap_or(self.color)
+    }
+
+    /// The declared plain color, equivalent to Flutter's nullable
+    /// `TextStyle.color`. Returns `None` for an unspecified color or a
+    /// foreground paint override, regardless of the stored fallback.
+    #[must_use]
+    pub fn specified_color(&self) -> Option<Color> {
+        (self.foreground.is_none()
+            && self.foreground_paint.is_none()
+            && (self.has_explicit_color || self.color != Color::WHITE))
+            .then_some(self.color)
     }
 
     #[must_use]
@@ -585,6 +687,12 @@ impl TextStyle {
         s
     }
 
+    /// Merging an absent style preserves this style unchanged.
+    #[must_use]
+    pub fn merge_optional(&self, other: Option<&Self>) -> Self {
+        other.map_or_else(|| self.clone(), |other| self.merge(other))
+    }
+
     /// Copies the style and applies the supplied builder updates. An explicit
     /// debug label in the update supersedes the automatically derived label.
     #[must_use]
@@ -622,6 +730,8 @@ impl TextStyle {
         }
         if let Some(foreground) = other.foreground {
             merged.foreground = Some(foreground);
+            merged.foreground_blend = other.foreground_blend;
+            merged.foreground_paint = other.foreground_paint.clone();
             merged.has_explicit_color = false;
         } else if merged.foreground.is_none() && other.has_explicit_color {
             merged.color = other.color;
@@ -652,7 +762,6 @@ impl TextStyle {
         if other.locale.is_some() {
             merged.locale = other.locale.clone();
         }
-
 
         if other.has_explicit_shadows || !other.shadows.is_empty() {
             merged.shadows = other.shadows.clone();
@@ -760,7 +869,9 @@ impl TextStyle {
                 "TextStyle.apply cannot adjust unspecified fontWeight."
             );
         }
-        result.word_spacing = options.word_spacing.specified(self.word_spacing, "wordSpacing");
+        result.word_spacing = options
+            .word_spacing
+            .specified(self.word_spacing, "wordSpacing");
         result.decoration_thickness = options
             .decoration_thickness
             .specified(self.decoration_thickness, "decorationThickness");
@@ -827,6 +938,7 @@ impl TextStyle {
             || self.word_spacing != other.word_spacing
             || self.text_baseline != other.text_baseline
             || self.leading_distribution != other.leading_distribution
+            || self.locale != other.locale
             || self.font_variations != other.font_variations
             || self.font_features != other.font_features
             || self.overflow != other.overflow
@@ -854,6 +966,7 @@ impl TextStyle {
             || self.word_spacing != other.word_spacing
             || self.text_baseline != other.text_baseline
             || self.leading_distribution != other.leading_distribution
+            || self.locale != other.locale
             || self.font_variations != other.font_variations
             || self.font_features != other.font_features
             || self.overflow != other.overflow
@@ -864,6 +977,82 @@ impl TextStyle {
         } else {
             incular_core::Invalidation::PAINT
         }
+    }
+}
+
+impl TextStyle {
+    pub(super) fn specified_weight(&self) -> Option<FontWeight> {
+        (self.has_explicit_weight || self.weight != FontWeight::NORMAL).then_some(self.weight)
+    }
+
+    /// Interpolates nullable styles, returning the original reference when
+    /// both endpoints name the same style. Equal but separately stored styles
+    /// still interpolate; missing endpoints retain their nullable behavior.
+    #[must_use]
+    pub fn lerp_borrowed<'a>(
+        a: Option<&'a Self>,
+        b: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        if let (Some(a), Some(b)) = (a, b)
+            && std::ptr::eq(a, b)
+        {
+            return Some(Cow::Borrowed(a));
+        }
+        Self::lerp_optional(a, b, t).map(Cow::Owned)
+    }
+
+    /// Interpolates nullable styles without treating a missing endpoint as a
+    /// real style. Unspecified dimensions stay absent until the midpoint.
+    #[must_use]
+    pub fn lerp_optional(a: Option<&Self>, b: Option<&Self>, t: f32) -> Option<Self> {
+        let (source, keep_fields, amount) = match (a, b) {
+            (None, None) => return None,
+            (Some(a), Some(b)) => return Some(a.lerp(b, t)),
+            (None, Some(b)) => (b, t >= 0.5, t),
+            (Some(a), None) => (a, t < 0.5, 1. - t),
+        };
+        let mut result = if keep_fields {
+            source.clone()
+        } else {
+            Self::new().inherit(source.inherit)
+        };
+        let fade = |color: Color, factor: f32| Color {
+            alpha: (f32::from(color.alpha) * factor.clamp(0., 1.)).round() as u8,
+            ..color
+        };
+        let explicit_color = source.foreground.is_none()
+            && (source.has_explicit_color || source.color != Color::WHITE);
+        if explicit_color {
+            result.color = fade(source.color, amount);
+            result.has_explicit_color = true;
+        }
+        // Flutter applies the same null-to-color progression to the
+        // background in both nullable branches.
+        result.background_color = source.background_color.map(|color| fade(color, t));
+        result.decoration_color = source.decoration_color.map(|color| fade(color, amount));
+        let weights = FontWeight::lerp_optional(
+            a.and_then(Self::specified_weight),
+            b.and_then(Self::specified_weight),
+            t,
+        );
+        result.weight = weights.unwrap_or(FontWeight::NORMAL);
+        result.has_explicit_weight = weights.is_some();
+        result.font_variations = lerp_font_variation_settings(
+            a.and_then(|style| style.font_variations.as_ref()),
+            b.and_then(|style| style.font_variations.as_ref()),
+            t,
+        );
+        result.debug_label = cfg!(debug_assertions).then(|| {
+            format!(
+                "lerp({} ⎯{t:.1}→ {})",
+                a.and_then(|style| style.debug_label.as_deref())
+                    .unwrap_or("unknown"),
+                b.and_then(|style| style.debug_label.as_deref())
+                    .unwrap_or("unknown"),
+            )
+        });
+        Some(result)
     }
 }
 
@@ -891,6 +1080,8 @@ impl Lerp for TextStyle {
             (Some(left), Some(right)) => Some(mix(left, right)),
             (left, right) => left.or(right),
         };
+        let weight =
+            FontWeight::lerp_optional(self.specified_weight(), other.specified_weight(), t);
         let t = t.clamp(0.0, 1.0);
         let endpoint = if t < 0.5 { self } else { other };
         let size = |style: &Self| {
@@ -974,7 +1165,7 @@ impl Lerp for TextStyle {
             inherit: endpoint.inherit,
             has_explicit_color: foreground.is_none() && color.is_some(),
             has_explicit_size: size.is_some(),
-            has_explicit_weight: self.has_explicit_weight || other.has_explicit_weight,
+            has_explicit_weight: weight.is_some(),
             has_explicit_style: endpoint.has_explicit_style,
             has_explicit_family: endpoint.has_explicit_family,
             has_explicit_fallback_families: endpoint.has_explicit_fallback_families
@@ -987,7 +1178,7 @@ impl Lerp for TextStyle {
             family: endpoint.family.clone(),
             fallback_families: endpoint.fallback_families.clone(),
             size: size.unwrap_or(WidgetDefaults::DEFAULT.text_size),
-            weight: self.weight.lerp(&other.weight, t),
+            weight: weight.unwrap_or(FontWeight::NORMAL),
             style: endpoint.style,
             color: foreground.or(color).unwrap_or(Color::WHITE),
             background_color: if uses_background_paint {
@@ -1035,6 +1226,8 @@ impl Lerp for TextStyle {
                 other.locale.clone()
             },
             foreground,
+            foreground_blend: endpoint.effective_foreground_blend(),
+            foreground_paint: endpoint.foreground_paint.clone(),
             background,
             shadows: if self.shadows == other.shadows {
                 self.shadows.clone()
@@ -1079,14 +1272,31 @@ fn diagnostic_operation(label: &Option<String>, operation: &str) -> Option<Strin
         .map(|label| format!("({label}).{operation}"))
 }
 
+pub(super) struct FlutterStyleColor(pub(super) Color);
+
+impl fmt::Display for FlutterStyleColor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let scale = |channel| f64::from(channel) / 255.;
+        let color = self.0;
+        write!(
+            f,
+            "Color(alpha: {:.4}, red: {:.4}, green: {:.4}, blue: {:.4}, colorSpace: ColorSpace.sRGB)",
+            scale(color.alpha),
+            scale(color.red),
+            scale(color.green),
+            scale(color.blue),
+        )
+    }
+}
+
 impl fmt::Display for TextStyle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut properties = Vec::new();
         if self.has_explicit_color {
-            properties.push(format!("color: {:?}", self.color));
+            properties.push(format!("color: {}", FlutterStyleColor(self.color)));
         }
         if let Some(color) = self.background_color {
-            properties.push(format!("backgroundColor: {color:?}"));
+            properties.push(format!("backgroundColor: {}", FlutterStyleColor(color)));
         }
         if self.has_explicit_family {
             properties.push(format!("family: {}", self.family.name()));
@@ -1118,15 +1328,25 @@ impl fmt::Display for TextStyle {
             properties.push(format!("baseline: {baseline:?}"));
         }
         if let Some(height) = self.line_height {
-            properties.push(format!("height: {height:?}"));
+            properties.push(match height {
+                LineHeight::Normal => "height: 0.0x".to_owned(),
+                LineHeight::Multiplier(factor) => format!("height: {factor:?}x"),
+                LineHeight::Absolute(pixels) => format!("height: {pixels:?}px"),
+            });
         }
         if let Some(distribution) = self.leading_distribution {
-            properties.push(format!("leadingDistribution: {distribution:?}"));
+            let name = match distribution {
+                TextLeadingDistribution::Even => "even",
+                TextLeadingDistribution::Proportional => "proportional",
+            };
+            properties.push(format!("leadingDistribution: {name}"));
         }
         if let Some(locale) = &self.locale {
             properties.push(format!("locale: {locale}"));
         }
-        if let Some(foreground) = self.foreground {
+        if let Some(paint) = &self.foreground_paint {
+            properties.push(format!("foreground: {paint:?}"));
+        } else if let Some(foreground) = self.foreground {
             properties.push(format!("foreground: {foreground:?}"));
         }
         if let Some(background) = self.background {
@@ -1186,6 +1406,8 @@ impl Default for TextStyle {
             leading_distribution: None,
             locale: None,
             foreground: None,
+            foreground_blend: TextForegroundBlend::SrcOver,
+            foreground_paint: None,
             background: None,
             shadows: EMPTY_SHADOWS.clone(),
             font_variations: None,

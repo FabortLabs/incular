@@ -101,3 +101,9 @@ Related: [`Image Providers`](/docs/api/content/image-providers),
 Use `RawImage::from_image_info` to display decoded `ImageInfo` at
 its logical scale. The renderer shares the encoded pixel resource;
 the info's diagnostic label does not affect layout or paint.
+
+
+`RawImage::debug_image_label` names the decoded source in paint diagnostics.
+`RawImage::from_image_info` preserves an existing label and its scale.
+Use `opacity(f32)` for a fixed alpha or `opacity_animation(animation)`
+for a live paint-only alpha. An attached animation takes precedence.

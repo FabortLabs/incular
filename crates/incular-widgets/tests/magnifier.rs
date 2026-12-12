@@ -65,7 +65,7 @@ fn text_magnifier_configuration_defaults() {
 #[test]
 fn raw_magnifier_draws_its_backdrop_through_the_matrix() {
     use incular_config::Constraints;
-    use incular_rendering::PaintCommand;
+    use incular_rendering::{FilterQuality, PaintCommand};
     use incular_widgets::Widget;
     use incular_widgets::internal::WidgetTree;
 
@@ -89,13 +89,15 @@ fn raw_magnifier_draws_its_backdrop_through_the_matrix() {
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
         .expect("backdrop filter");
     let PaintCommand::PushBackdropFilter {
-        matrix: Some(matrix),
+        image_filter: Some(filter),
         enabled: true,
         ..
     } = &commands[backdrop]
     else {
         panic!("a matrix backdrop: {:?}", commands[backdrop]);
     };
+    let (matrix, quality) = filter.matrix_parts().unwrap();
+    assert_eq!(quality, FilterQuality::High);
     assert_eq!(
         matrix.transform_point(Offset::new(60., 25.)),
         Offset::new(50., 25.)

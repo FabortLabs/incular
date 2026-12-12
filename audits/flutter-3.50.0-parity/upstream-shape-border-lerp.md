@@ -12,9 +12,14 @@ can win, and a successful forward hook prevents further calls.
 ShapeDecoration uses this same dispatch. The returned outline
 covers exactly 75 of 100 pixels in the runtime test; filling,
 clipping and hit testing all use the returned contour rather than
-a discrete switch to the original outline. The separate Flutter
-OutlinedBorder-specific entry point remains partial: Incular has
-one shared ShapeBorder protocol, not two dynamic types.
+a discrete switch to the original outline. The separate outlined entry
+point now accepts and returns typed `Rc<dyn OutlinedBorder>` handles
+while sharing the same hook order with general shapes. Both exact
+reverse hooks produce the 75-pixel outline at reversed time 0.75.
+The native test checks its actual 3-pixel stroke and path. Null and
+identical handles are preserved, and a general shape returned by a hook
+is a typed error rather than silently falling back to an endpoint.
+The exact pinned :50 registration is paired.
 
 Pinned `painting/border_test.dart:18,27` also passed. Native tests
 verify all four edge values and actual physical paint coverage
@@ -22,6 +27,26 @@ when either symmetric pair is absent. Those two cases remain
 partial because Dart's assertions check object identity of
 individual sides; Rust stores these small border-side values by copy.
 All 17 focused border, shape interpolation and paint tests passed.
+
+## Same-family dynamic interpolation
+
+Distinct `LinearBorder`, `BeveledRectangleBorder`, and
+`ContinuousRectangleBorder` values used to select an endpoint through
+the dynamic APIs even though concrete interpolation worked. A 2-pixel
+top line moving toward a 6-pixel bottom line now draws a 75-pixel top
+and 25-pixel bottom, each 3 pixels thick, at the original quarter step
+or the corresponding reversed step. The pinned probe checks the painted
+segments and the untouched area. Native typed and general dispatch, and
+the direct forward hook, emit exactly the two expected edge rectangles.
+Actual Vulkan/wgpu readback of the mounted decoration at 2× matches all
+48,000 pixels across both directions, with no extra painted line.
+
+Beveled and continuous outlines preserve the intermediate directional
+radius and stroke. Their decorations now ask for inherited direction;
+the same retained decoration paints the expected paths in LTR, RTL and
+back in LTR. Missing endpoints still scale, and unsupported mixed families
+still select the endpoint. Both pinned probes and all 37 focused native
+widget tests passed. These authored regressions add no registration credit.
 
 ## Circle and star contour interpolation
 
@@ -71,3 +96,20 @@ by-value calls are unchanged. An outlined shape preserves its shared
 handle through Incular's general ShapeBorder dispatcher. Tests also
 verify scaling from absence and unresolving a mixed radius until LTR or
 RTL is supplied. All eight focused native tests passed.
+
+## Compound border layer interpolation
+
+Pinned authored `compound_border_interpolation_test.dart` compares
+paint commands and insets, not just the interpolated type. Between a
+4→12 px outer rounded border and a 2→6 px inner star, the total inset
+is 9 and 15 at 25% and 75% progress, while the painted red stroke is
+3 and 5 px. Before the fix the first native sample retained the 6 px
+starting inset. Compatible layers now interpolate individually.
+
+When a rectangular bevel and an outer star are incompatible, the
+incoming shape supplies the outer contour even before halfway.
+At equal contributions in reverse directions the inset remains 10 px
+and the red stroke 1 px, but the corner is outside the incoming star
+and inside the incoming bevel. The unpaired inner rounded border
+also scales instead of disappearing. Two authored Flutter and 14
+focused native tests passed; no upstream registration credit.

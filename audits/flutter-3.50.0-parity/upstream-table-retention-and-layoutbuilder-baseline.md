@@ -8,8 +8,8 @@ with different labels (:357) match. Changing 3×3 to 4×2
 (:274) preserves the first render identity on both. Rust's
 flat slot 6 wrongly reuses the old third-row render for a new
 second-row cell. Flutter treats the old row as removed.
-An explicitly empty TableRow (:882) cannot be represented
-with the flat Rust API; reference-only.
+The old flat constructor could not represent a TableRow with no children.
+The newer explicit-row API now [pairs :882](upstream-table-direction-rows-and-intrinsics.md#empty-explicit-rows).
 
 In the original structural accessibility case (:967), Flutter
 groups the two named leaves as Table → Row → Cell. Incular's
@@ -94,3 +94,83 @@ two-row, three-column geometry. The tight 800×600 RTL fixture also uses
 the original seven flex weights: 1 and six copies of 0.123. The measured
 cells remain finite, retain their 100-pixel height, and meet edge to edge
 without losing width. All five focused checks passed.
+
+## Empty-table intrinsic dimensions
+
+Pinned `rendering/table_test.dart:405` passes. The retained Incular
+table has no cells and now reports zero for all four min/max intrinsic
+width and height queries at both 100 px and infinity, before live
+layout and after filling a tight 800×600 viewport. It still paints no
+unsolicited border or cell. These queries previously returned no
+intrinsic result for the empty table. All eight focused native table
+tests passed.
+
+The pinned :17 tight table also passes and the native size is exactly
+800×600, but the original additionally asserts its detailed Flutter
+render-tree diagnostic string. That case is partial; it is not counted
+as a complete layout-and-diagnostics match.
+
+## Render-object replacement before and after layout
+
+Pinned `widgets/table_test.dart:753,824,854` passed. Native stateful
+table cells independently switch from an empty box to the sole painted
+and semantically exposed text, both with a parent repump and in the
+last slot of a two-row, six-cell table without repumping the parent.
+The live render kind and identity change for that last leaf only; its
+five neighbors are retained. Another case replaces a mounted table
+cell before its first layout, retires the old key, and paints exactly
+one live replacement. Three focused runtime tests passed.
+
+## Keyed row moves and cell ownership
+
+Pinned `widgets/table_test.dart:490,538,596` passed. Explicit rows
+now accept a table-local key. A moved row retains its unkeyed
+stateful child and its original state setter, and removing the
+first keyed row disposes just its own two cells. The other row
+retains both live identities. A global-key cell moving from a
+three-cell table to a separate subtree retains the same render
+object while the original table keeps exactly two cells.
+
+Native controls also move a global key into an earlier row of
+the same table, allow equal local cell keys in distinct rows, and
+reject duplicates within a row or among row keys. Explicit rows
+have their own reconciliation scopes; otherwise their measured
+geometry is unchanged relative to the flat constructor. The
+flat constructor still supports a ragged tail. Nine runtime and
+30 adjacent retained table, semantics and global-key cases passed.
+
+## Row decoration retention and paint order
+
+Pinned `widgets/table_test.dart:109` passed. The native decorated table
+can reparent through another Center without replacing its table render
+object or losing its row background. The authored pinned
+`table_row_decoration_ownership_test.dart` and native replay also agree
+on the exact colored rectangles behind the two rows, actual cell paint
+on top, their new positions after reordering and reparenting, and no
+stale red background once that decoration is removed.
+
+A row uses the existing box decoration painter. Its background is
+measured from the real table width and row height, but never participates
+as a cell in the table's intrinsic widths, height, focus, pointer hit
+testing or semantic row/cell counts. The native control compares the same
+plain and decorated semantic table and sends a real tap to the cell.
+Nine runtime and 25 adjacent retained row, semantics and border tests
+passed. The exact fixture checks solid fills, not every BoxDecoration
+option or the separate ShapeDecoration type.
+
+## Tight empty-table diagnostics
+
+The unchanged `rendering/table_test.dart:17` passed again. Incular
+reports the same 800 × 600 tight allocation, zero layout columns,
+rows and cells, and default flex column policy of 1. It also exposes
+the descriptor's default configured column separately so it is not
+mistaken for a visible cell. No border, placeholder cell or paint
+command is emitted.
+
+The control mounts two real rows and adds a decorative painter to
+the first one. The inspector still reports two columns, two rows
+and four cells with the retained 200 × 70 layout. The extra child
+is not counted as table content. Native diagnostics are typed
+properties, not Dart's textual dump, semantic boundary flag or
+unknown/empty offset formatting. The original is a paired
+diagnostic difference; all 23 focused native cases passed.

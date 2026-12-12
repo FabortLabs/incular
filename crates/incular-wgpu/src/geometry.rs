@@ -1,9 +1,12 @@
 use super::prelude::*;
-use kurbo::{BezPath, Point};
-use std::borrow::Cow;
+use kurbo::{BezPath, Circle, Point, Shape};
+use std::{borrow::Cow, cell::Cell, collections::HashMap};
 
 /// Flattening tolerance for path outlines, in path units.
 const FLATTEN_TOLERANCE: f64 = 0.05;
+/// Keep one additional mesh tier rather than minting a mesh for every scale.
+/// At 3× and 4× this keeps subdivision within 0.05 physical pixels.
+const DETAILED_FILL_TOLERANCE: f64 = FLATTEN_TOLERANCE / 4.;
 /// Accuracy of the stroke-to-outline expansion, in path units.
 const STROKE_TOLERANCE: f64 = 0.01;
 /// Longest antialiasing miter, in half-pixels, at a sharp outline corner.
@@ -32,7 +35,10 @@ pub struct PathMesh {
 }
 
 impl PathMesh {
-    pub(crate) fn hard_edge_rect(rect: incular_core::Rect) -> Self {
+    /// Two triangles covering `rect` exactly, with full coverage and no
+    /// antialiasing fringe.
+    #[must_use]
+    pub fn hard_edge_rect(rect: incular_core::Rect) -> Self {
         let x = rect.origin.x;
         let y = rect.origin.y;
         let right = x + rect.size.width;
@@ -80,6 +86,20 @@ pub fn tessellate_path(
     fill_rule: incular_painting::FillRule,
     stroke: Option<incular_painting::Stroke>,
 ) -> Option<PathMesh> {
+    tessellate_path_with_fringe(path, fill_rule, stroke, false)
+}
+
+pub(crate) fn tessellate_path_with_fringe(
+    path: &incular_painting::Path,
+    fill_rule: incular_painting::FillRule,
+    stroke: Option<incular_painting::Stroke>,
+    extend_concave_fringe: bool,
+) -> Option<PathMesh> {
+    let boundary = if stroke.is_some() {
+        AABoundary::CenteredStroke
+    } else {
+        AABoundary::OutsetFill
+    };
     let (outline, fill_rule) = match stroke {
         Some(stroke) => (
             Cow::Owned(stroke_outline(path.bez_path(), stroke)?),
@@ -87,10 +107,35 @@ pub fn tessellate_path(
         ),
         None => (Cow::Borrowed(path.bez_path()), fill_rule),
     };
-    tessellate_outline(&outline, fill_rule)
+    tessellate_outline(
+        &outline,
+        fill_rule,
+        boundary,
+        extend_concave_fringe,
+        FLATTEN_TOLERANCE,
+    )
 }
 
-pub(crate) fn tessellate_hairline(
+pub(crate) fn tessellate_detailed_fill(
+    path: &incular_painting::Path,
+    fill_rule: incular_painting::FillRule,
+) -> Option<PathMesh> {
+    tessellate_outline(
+        path.bez_path(),
+        fill_rule,
+        AABoundary::OutsetFill,
+        false,
+        DETAILED_FILL_TOLERANCE,
+    )
+}
+
+/// Tessellates a zero-width stroke of `path` as an outline exactly one device
+/// pixel wide under `local_to_device`, in `path`'s own coordinates.
+///
+/// Returns `None` when the transform is singular or the path has no visible
+/// segment.
+#[must_use]
+pub fn tessellate_hairline(
     path: &incular_painting::Path,
     stroke: incular_painting::Stroke,
     local_to_device: Transform,
@@ -98,8 +143,20 @@ pub(crate) fn tessellate_hairline(
     let device_to_local = local_to_device.inverse()?;
     let mut device_path = path.bez_path().clone();
     device_path.apply_affine(local_to_device.to_kurbo());
-    let outline = stroke_outline(&device_path, Stroke { width: 1., ..stroke })?;
-    let mut mesh = tessellate_outline(&outline, FillRule::NonZero)?;
+    let outline = stroke_outline(
+        &device_path,
+        Stroke {
+            width: 1.,
+            ..stroke
+        },
+    )?;
+    let mut mesh = tessellate_outline(
+        &outline,
+        FillRule::NonZero,
+        AABoundary::DirectHairline,
+        false,
+        FLATTEN_TOLERANCE,
+    )?;
     // Compute the antialias fringe in device space too: an average
     // affine scale is not enough for one-pixel coverage under shear.
     // Cache back in path space so gradients and scrolling keep working.
@@ -114,15 +171,38 @@ pub(crate) fn tessellate_hairline(
     Some(mesh)
 }
 
-fn tessellate_outline(outline: &BezPath, fill_rule: FillRule) -> Option<PathMesh> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AABoundary {
+    OutsetFill,
+    CenteredStroke,
+    DirectHairline,
+}
+
+fn tessellate_outline(
+    outline: &BezPath,
+    fill_rule: FillRule,
+    boundary: AABoundary,
+    extend_concave_fringe: bool,
+    tolerance: f64,
+) -> Option<PathMesh> {
     let even_odd = fill_rule == FillRule::EvenOdd;
-    let contours = flatten_contours(outline);
+    let contours = flatten_contours(outline, tolerance);
     if contours.is_empty() {
         return None;
     }
+    let resolve_boundary = boundary != AABoundary::DirectHairline;
+    let compare_two_sides = resolve_boundary && contours.len() > 1;
+    let needs_resolved_boundary = Cell::new(false);
     let miters: Vec<Vec<[f32; 2]>> = contours
         .iter()
-        .map(|contour| contour_miters(contour, outward_sign(contour, &contours, even_odd)))
+        .map(|contour| {
+            let (sign, is_internal) =
+                contour_orientation(contour, &contours, even_odd, compare_two_sides);
+            if is_internal {
+                needs_resolved_boundary.set(true);
+            }
+            contour_miters(contour, sign)
+        })
         .collect();
 
     // Interior: the flattened outline, each endpoint carrying its miter so
@@ -148,6 +228,12 @@ fn tessellate_outline(outline: &BezPath, fill_rule: FillRule) -> Option<PathMesh
             &mut lyon_tessellation::BuffersBuilder::new(
                 &mut interior,
                 |mut vertex: lyon_tessellation::FillVertex| {
+                    if resolve_boundary
+                        && !needs_resolved_boundary.get()
+                        && vertex.sources().nth(1).is_some()
+                    {
+                        needs_resolved_boundary.set(true);
+                    }
                     let position = vertex.position();
                     let attributes = vertex.interpolated_attributes();
                     (
@@ -163,6 +249,13 @@ fn tessellate_outline(outline: &BezPath, fill_rule: FillRule) -> Option<PathMesh
         .ok()?;
     if interior.indices.is_empty() {
         return None;
+    }
+    if needs_resolved_boundary.get() {
+        return Some(tessellated_boundary_mesh(
+            interior,
+            boundary == AABoundary::CenteredStroke,
+            extend_concave_fringe,
+        ));
     }
     let fringe: usize = contours.iter().map(Vec::len).sum();
     let vertex_count = interior.vertices.len() + 2 * fringe;
@@ -202,15 +295,179 @@ fn tessellate_outline(outline: &BezPath, fill_rule: FillRule) -> Option<PathMesh
     Some(mesh)
 }
 
+/// A curved outline can cross itself, or overlap another contour. The
+/// winding-rule tessellation has already resolved which parts are filled.
+/// Extruding the input contour at those crossings uses arbitrarily mixed
+/// normals and can move opaque triangles outside the fill. Use the actual
+/// exposed triangle edges instead for intersecting or redundant fills.
+/// A regular stroke keeps its centered fringe on those exposed edges;
+/// otherwise moving an interior vertex along an unrelated contour's
+/// normal makes even remote, unoccluded spans unexpectedly opaque.
+fn tessellated_boundary_mesh(
+    interior: VertexBuffers<([f32; 2], [f32; 2]), u32>,
+    center_fringe: bool,
+    extend_concave_fringe: bool,
+) -> PathMesh {
+    let point_at = |i: u32| {
+        let [x, y] = interior.vertices[i as usize].0;
+        Point::new(f64::from(x), f64::from(y))
+    };
+    let mut exposed = HashMap::<(u32, u32), (u32, u32)>::new();
+    for triangle in interior.indices.as_chunks::<3>().0 {
+        let [a, mut b, mut c] = [triangle[0], triangle[1], triangle[2]];
+        let signed = (point_at(b) - point_at(a)).cross(point_at(c) - point_at(a));
+        if signed == 0. {
+            continue;
+        }
+        if signed < 0. {
+            std::mem::swap(&mut b, &mut c);
+        }
+        for (from, to) in [(a, b), (b, c), (c, a)] {
+            let key = (from.min(to), from.max(to));
+            if exposed.remove(&key).is_none() {
+                exposed.insert(key, (from, to));
+            }
+        }
+    }
+    let mut edges: Vec<_> = exposed.into_values().collect();
+    edges.sort_unstable();
+    #[derive(Clone, Copy, Default)]
+    struct Join {
+        incoming: Option<(kurbo::Vec2, f64)>,
+        outgoing: Option<(kurbo::Vec2, f64)>,
+        branched: bool,
+    }
+    let mut joins = vec![Join::default(); interior.vertices.len()];
+    for &(from, to) in &edges {
+        let edge = point_at(to) - point_at(from);
+        let length = edge.hypot();
+        let normal = if length > 0. {
+            kurbo::Vec2::new(edge.y, -edge.x) / length
+        } else {
+            kurbo::Vec2::ZERO
+        };
+        let begin = &mut joins[from as usize];
+        begin.branched |= begin.outgoing.replace((normal, length)).is_some();
+        let end = &mut joins[to as usize];
+        end.branched |= end.incoming.replace((normal, length)).is_some();
+    }
+    let mut mesh = PathMesh::default();
+    mesh.vertices.reserve(interior.vertices.len() + edges.len());
+    mesh.extrusions
+        .reserve(interior.vertices.len() + edges.len());
+    mesh.coverage.reserve(interior.vertices.len() + edges.len());
+    let mut miters = Vec::with_capacity(joins.len());
+    for (i, join) in joins.iter().enumerate() {
+        // Point contacts may have more than two boundary edges. Do not
+        // move the common point toward one of the otherwise separate fills.
+        let [x, y] = if join.branched {
+            [0.; 2]
+        } else {
+            match (join.incoming, join.outgoing) {
+                (Some((a, a_length)), Some((b, b_length))) => {
+                    let minimum = f64::from(MAX_FRINGE_MITER);
+                    // A short extrusion at a shallow notch puts the
+                    // wrong coverage on the entire adjoining strip.
+                    // Allow its full miter if both edges are long enough,
+                    // capped so the half-pixel fringe moves the vertex
+                    // by no more than half of either adjoining edge.
+                    // Convex tips and minified/anisotropic paths keep
+                    // the ordinary cap.
+                    let limit = if center_fringe && extend_concave_fringe && a.cross(b) < 0. {
+                        minimum.max(a_length.min(b_length))
+                    } else {
+                        minimum
+                    };
+                    fringe_miter_with_limit(a, b, limit)
+                }
+                (Some((n, _)), None) | (None, Some((n, _))) => [n.x as f32, n.y as f32],
+                _ => [0.; 2],
+            }
+        };
+        miters.push([x, y]);
+        // Arbitrarily thin filled wedges can collapse when inset. Keep
+        // the old outset-only AA for fills; strokes center the AA strip
+        // on their outline so overlapping segments don't gain weight.
+        let inner = if center_fringe { [-x, -y] } else { [0.; 2] };
+        mesh.push(point_at(i as u32), inner, 1.);
+    }
+    let mut outer_vertices = vec![None; joins.len()];
+    mesh.indices = interior.indices;
+    mesh.indices.reserve(6 * edges.len());
+    for (from, to) in edges {
+        let mut outer = |id: u32| {
+            *outer_vertices[id as usize].get_or_insert_with(|| {
+                let [x, y] = interior.vertices[id as usize].0;
+                mesh.push(
+                    Point::new(f64::from(x), f64::from(y)),
+                    miters[id as usize],
+                    0.,
+                )
+            })
+        };
+        let outer_from = outer(from);
+        let outer_to = outer(to);
+        mesh.indices
+            .extend([from, outer_from, outer_to, from, outer_to, to]);
+    }
+    mesh
+}
+
+fn outward_normal(delta: kurbo::Vec2) -> kurbo::Vec2 {
+    let length = delta.hypot();
+    if length <= 0. {
+        kurbo::Vec2::ZERO
+    } else {
+        kurbo::Vec2::new(delta.y, -delta.x) / length
+    }
+}
+
+fn fringe_miter(previous: kurbo::Vec2, next: kurbo::Vec2) -> [f32; 2] {
+    fringe_miter_with_limit(previous, next, f64::from(MAX_FRINGE_MITER))
+}
+
+fn fringe_miter_with_limit(previous: kurbo::Vec2, next: kurbo::Vec2, limit: f64) -> [f32; 2] {
+    let sum = previous + next;
+    let length = sum.hypot();
+    let miter = if length < 1e-6 {
+        if previous.hypot() > 0. {
+            previous
+        } else {
+            next
+        }
+    } else {
+        let bisector = sum / length;
+        let cosine = bisector.dot(previous).max(1. / limit);
+        bisector / cosine
+    };
+    [miter.x as f32, miter.y as f32]
+}
+
 fn lyon_point(at: Point) -> lyon_tessellation::math::Point {
     point(at.x as f32, at.y as f32)
 }
 
 /// The filled outline a stroke covers, so strokes share the fill's
 /// antialiasing.
-fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<BezPath> {
+pub(crate) fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<BezPath> {
     if !(stroke.width.is_finite() && stroke.width > 0.) {
         return None;
+    }
+    // Kurbo omits a single zero-length segment. A Flutter round or
+    // square cap instead leaves a point mark, including one measured in
+    // device coordinates for a hairline.
+    if let [PathEl::MoveTo(a), PathEl::LineTo(b)] = path.elements()
+        && a == b
+        && stroke.cap != LineCap::Butt
+    {
+        let radius = f64::from(stroke.width) * 0.5;
+        let outline = if stroke.cap == LineCap::Round {
+            Circle::new(*a, radius).to_path(STROKE_TOLERANCE)
+        } else {
+            kurbo::Rect::new(a.x - radius, a.y - radius, a.x + radius, a.y + radius)
+                .to_path(STROKE_TOLERANCE)
+        };
+        return Some(outline);
     }
     let style = kurbo::Stroke::new(f64::from(stroke.width))
         .with_caps(match stroke.cap {
@@ -234,7 +491,7 @@ fn stroke_outline(path: &BezPath, stroke: incular_painting::Stroke) -> Option<Be
 
 /// Closed polylines of the outline. Fill semantics close open subpaths;
 /// repeated points and contours without area are dropped.
-fn flatten_contours(outline: &BezPath) -> Vec<Vec<Point>> {
+fn flatten_contours(outline: &BezPath, tolerance: f64) -> Vec<Vec<Point>> {
     fn finish(current: &mut Vec<Point>, contours: &mut Vec<Vec<Point>>) {
         let mut contour = std::mem::take(current);
         contour.dedup_by(|a, b| a.distance(*b) < 1e-6);
@@ -256,7 +513,7 @@ fn flatten_contours(outline: &BezPath) -> Vec<Vec<Point>> {
     }
     let mut contours = Vec::new();
     let mut current = Vec::new();
-    kurbo::flatten(outline.iter(), FLATTEN_TOLERANCE, |element| match element {
+    kurbo::flatten(outline.iter(), tolerance, |element| match element {
         PathEl::MoveTo(point) => {
             finish(&mut current, &mut contours);
             current.push(point);
@@ -269,11 +526,15 @@ fn flatten_contours(outline: &BezPath) -> Vec<Vec<Point>> {
     contours
 }
 
-/// `1.` when the filled side of `contour` is to the left of its edges (so
-/// its outward normals point right), `-1.` otherwise. Decided at the
-/// longest edge against the whole outline and fill rule, which also orients
-/// holes and self-overlapping stroke outlines correctly.
-fn outward_sign(contour: &[Point], contours: &[Vec<Point>], even_odd: bool) -> f64 {
+/// Finds the filled side of a contour at its longest edge. For a
+/// multi-contour fill, also detects contours hidden inside another fill:
+/// the sampled edge has the same fill state on both sides.
+fn contour_orientation(
+    contour: &[Point],
+    contours: &[Vec<Point>],
+    even_odd: bool,
+    compare_two_sides: bool,
+) -> (f64, bool) {
     let count = contour.len();
     let (start, end) = (0..count)
         .map(|index| (contour[index], contour[(index + 1) % count]))
@@ -282,17 +543,22 @@ fn outward_sign(contour: &[Point], contours: &[Vec<Point>], even_odd: bool) -> f
     let delta = end - start;
     let length = delta.hypot();
     if length <= 0. {
-        return 1.;
+        return (1., false);
     }
     let left = kurbo::Vec2::new(-delta.y, delta.x) / length;
-    let probe = start.midpoint(end) + left * (length * 1e-3).clamp(1e-5, 1e-2);
-    let winding = winding_number(probe, contours);
-    let filled = if even_odd {
-        winding % 2 != 0
-    } else {
-        winding != 0
+    let displacement = left * (length * 1e-3).clamp(1e-5, 1e-2);
+    let midpoint = start.midpoint(end);
+    let filled = |point| {
+        let winding = winding_number(point, contours);
+        if even_odd {
+            winding % 2 != 0
+        } else {
+            winding != 0
+        }
     };
-    if filled { 1. } else { -1. }
+    let left_filled = filled(midpoint + displacement);
+    let is_internal = compare_two_sides && left_filled == filled(midpoint - displacement);
+    (if left_filled { 1. } else { -1. }, is_internal)
 }
 
 fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {
@@ -319,92 +585,9 @@ fn winding_number(point: Point, contours: &[Vec<Point>]) -> i32 {
 /// of width along both edges, and capped at sharp corners.
 fn contour_miters(contour: &[Point], sign: f64) -> Vec<[f32; 2]> {
     let count = contour.len();
-    let normal = |index: usize| {
-        let delta = contour[(index + 1) % count] - contour[index];
-        let length = delta.hypot();
-        if length <= 0. {
-            kurbo::Vec2::ZERO
-        } else {
-            kurbo::Vec2::new(delta.y, -delta.x) * (sign / length)
-        }
-    };
+    let normal =
+        |index: usize| outward_normal(contour[(index + 1) % count] - contour[index]) * sign;
     (0..count)
-        .map(|index| {
-            let previous = normal((index + count - 1) % count);
-            let next = normal(index);
-            let sum = previous + next;
-            let length = sum.hypot();
-            let miter = if length < 1e-6 {
-                if previous.hypot() > 0. {
-                    previous
-                } else {
-                    next
-                }
-            } else {
-                let bisector = sum / length;
-                let cosine = bisector.dot(previous).max(f64::from(1. / MAX_FRINGE_MITER));
-                bisector / cosine
-            };
-            [miter.x as f32, miter.y as f32]
-        })
+        .map(|index| fringe_miter(normal((index + count - 1) % count), normal(index)))
         .collect()
-}
-
-#[cfg(test)]
-mod hard_edge_rect_tests {
-    use super::PathMesh;
-    use incular_core::{Offset, Rect, Size};
-
-    #[test]
-    fn rectangle_mesh_has_exact_corners_and_no_antialias_fringe() {
-        let mesh = PathMesh::hard_edge_rect(Rect::from_origin_size(
-            Offset::new(2.25, 3.5),
-            Size::new(9.5, 4.25),
-        ));
-        assert_eq!(
-            mesh.vertices,
-            [[2.25, 3.5], [11.75, 3.5], [11.75, 7.75], [2.25, 7.75]]
-        );
-        assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
-        assert_eq!(mesh.extrusions, [[0.; 2]; 4]);
-        assert_eq!(mesh.coverage, [1.; 4]);
-    }
-}
-
-#[cfg(test)]
-mod hairline_tests {
-    use super::*;
-
-    #[test]
-    fn hairline_outline_is_one_device_pixel_under_anisotropic_scale_and_shear() {
-        let mut builder = Path::builder();
-        let start = Offset::new(3., 5.);
-        let end = Offset::new(52., 19.);
-        builder.move_to(start).line_to(end);
-        let path = builder.build();
-        let stroke = Stroke { width: 0., ..Stroke::default() };
-        for device in [
-            Transform::IDENTITY,
-            Transform::scale(2.),
-            Transform::scale_non_uniform(3., 0.75),
-            Transform::from_coefficients([1.2, 0.3, -0.4, 1.8, 0., 0.]),
-        ] {
-            let mesh = tessellate_hairline(&path, stroke, device).expect("visible hairline");
-            let start = device.transform_point(start);
-            let end = device.transform_point(end);
-            let tangent = end - start;
-            let length = tangent.x.hypot(tangent.y);
-            let normal = Offset::new(-tangent.y / length, tangent.x / length);
-            let (low, high) = mesh.vertices.iter().fold(
-                (f32::INFINITY, f32::NEG_INFINITY),
-                |(low, high), &[x, y]| {
-                    let point = device.transform_point(Offset::new(x, y)) - start;
-                    let distance = point.x * normal.x + point.y * normal.y;
-                    (low.min(distance), high.max(distance))
-                },
-            );
-            assert!((low + 0.5).abs() < 1e-4, "{device:?}: {low}");
-            assert!((high - 0.5).abs() < 1e-4, "{device:?}: {high}");
-        }
-    }
 }

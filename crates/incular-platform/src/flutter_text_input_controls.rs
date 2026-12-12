@@ -11,10 +11,11 @@ use crate::{
     FlutterTextInputConfiguration, FlutterTextInputStyle, InvalidFlutterTextInputStyleNumber,
     TextInputClientId, TextInputType,
     autofill::{AutofillEditingValue, AutofillMessageError},
-    message_codecs::{JsonMethodCodec, JsonMethodCodecError},
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 
 type ControlCallback = dyn Fn(&FlutterTextInputControlUpdate);
+type ClientCallback = dyn Fn(FlutterTextInputClientEvent) -> bool;
 
 /// Which keyboard UI is current. The platform transport remains attached
 /// even when a custom visual control is used or hidden.
@@ -48,6 +49,16 @@ pub enum FlutterTextInputClientEvent {
         new: FlutterTextInputControl,
     },
     EditingValue(AutofillEditingValue),
+    /// The host closed the connection. The client decides whether to acknowledge it.
+    ConnectionClosed,
+    /// The host requests focus from the most recently attached client.
+    FocusReceived,
+    PerformSelector(String),
+    ShowAutocorrectionPromptRect {
+        start: i64,
+        end: i64,
+    },
+    ShowToolbar,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -90,6 +101,15 @@ pub struct FlutterTextInputWireCall {
 }
 
 impl FlutterTextInputWireCall {
+    /// Starts the host's camera text capture for the attached input client.
+    #[must_use]
+    pub const fn start_live_text_input() -> Self {
+        Self {
+            method: "TextInput.startLiveTextInput",
+            arguments: Value::Null,
+        }
+    }
+
     pub async fn send<M: FlutterPlatformMessenger>(
         &self,
         messenger: &mut M,
@@ -155,6 +175,10 @@ pub enum FlutterTextInputControlsError {
     Style(#[from] InvalidFlutterTextInputStyleNumber),
     #[error("expected a client ID and a text editing object")]
     InvalidEditingMessage,
+    #[error("expected a client ID for the text input lifecycle request")]
+    InvalidLifecycleMessage,
+    #[error("invalid arguments for {method}")]
+    InvalidClientCommand { method: String },
     #[error("attach and detach must go through the attachment operations")]
     InvalidUpdate,
     #[error("text input geometry must be finite")]
@@ -163,10 +187,12 @@ pub enum FlutterTextInputControlsError {
 
 struct Attachment {
     id: TextInputClientId,
-    client: Box<dyn Fn(FlutterTextInputClientEvent)>,
-    configuration: FlutterTextInputConfiguration,
+    client: Rc<ClientCallback>,
+    initial_configuration: FlutterTextInputConfiguration,
+    updated_configuration: Option<FlutterTextInputConfiguration>,
     geometry: GeometryCache,
     editing: Option<AutofillEditingValue>,
+    editing_value_provider: Option<Box<dyn Fn() -> Option<AutofillEditingValue>>>,
     editing_batch_depth: Option<Rc<Cell<usize>>>,
     style: Option<FlutterTextInputStyle>,
     shown: bool,
@@ -220,6 +246,7 @@ impl GeometryCache {
 pub struct FlutterTextInputControls {
     current: FlutterTextInputControl,
     attached: Option<Attachment>,
+    last_client: Option<(TextInputClientId, Rc<ClientCallback>)>,
     next_client: u64,
     hide_pending: bool,
     web_protocol: bool,
@@ -233,6 +260,7 @@ impl FlutterTextInputControls {
         Self {
             current: FlutterTextInputControl::Platform,
             attached: None,
+            last_client: None,
             next_client: 1,
             hide_pending: false,
             web_protocol,
@@ -263,8 +291,21 @@ impl FlutterTextInputControls {
         configuration: FlutterTextInputConfiguration,
         client: impl Fn(FlutterTextInputClientEvent) + 'static,
     ) -> TextInputClientId {
+        self.attach_with_focus_response(configuration, move |event| {
+            client(event);
+            false
+        })
+    }
+
+    /// The callback's return value is used only for `FocusReceived` and is
+    /// sent back to the host as the result of that focus request.
+    pub fn attach_with_focus_response(
+        &mut self,
+        configuration: FlutterTextInputConfiguration,
+        client: impl Fn(FlutterTextInputClientEvent) -> bool + 'static,
+    ) -> TextInputClientId {
         let id = TextInputClientId::new(self.next_client);
-        let bound = self.attach_existing(id, configuration, client);
+        let bound = self.bind_client(id, configuration, Rc::new(client));
         assert!(bound, "text input client IDs exhausted");
         id
     }
@@ -277,6 +318,22 @@ impl FlutterTextInputControls {
         configuration: FlutterTextInputConfiguration,
         client: impl Fn(FlutterTextInputClientEvent) + 'static,
     ) -> bool {
+        self.bind_client(
+            id,
+            configuration,
+            Rc::new(move |event| {
+                client(event);
+                false
+            }),
+        )
+    }
+
+    fn bind_client(
+        &mut self,
+        id: TextInputClientId,
+        configuration: FlutterTextInputConfiguration,
+        client: Rc<ClientCallback>,
+    ) -> bool {
         if id.get() < self.next_client {
             return false;
         }
@@ -284,24 +341,20 @@ impl FlutterTextInputControls {
             return false;
         };
         self.next_client = next;
+        self.last_client = Some((id, client.clone()));
         self.attached = Some(Attachment {
             id,
-            client: Box::new(client),
-            configuration: configuration.clone(),
+            client,
+            initial_configuration: configuration.clone(),
+            updated_configuration: None,
             geometry: GeometryCache::default(),
             editing: None,
+            editing_value_provider: None,
             editing_batch_depth: None,
             style: None,
             shown: false,
         });
-        let arguments = json!([id.get(), self.platform_configuration(&configuration)]);
-        self.forward(
-            FlutterTextInputControlUpdate::Attach {
-                client: id,
-                configuration,
-            },
-            ("TextInput.setClient", arguments),
-        );
+        self.forward_attachment(id, configuration);
         true
     }
 
@@ -315,6 +368,16 @@ impl FlutterTextInputControls {
         );
         self.attached = None;
         self.hide_pending = true;
+        true
+    }
+
+    /// Acknowledge a host closure without clearing or hiding the keyboard
+    /// again. The last client can still receive a host focus request.
+    pub fn connection_closed_received(&mut self, id: TextInputClientId) -> bool {
+        if !self.is_attached(id) {
+            return false;
+        }
+        self.attached = None;
         true
     }
 
@@ -347,7 +410,7 @@ impl FlutterTextInputControls {
         attachment.geometry.record(&update);
         match &update {
             FlutterTextInputControlUpdate::Configuration(configuration) => {
-                attachment.configuration = configuration.clone();
+                attachment.updated_configuration = Some(configuration.clone());
             }
             FlutterTextInputControlUpdate::EditingState(value) => {
                 attachment.editing = Some(value.clone())
@@ -370,10 +433,33 @@ impl FlutterTextInputControls {
         let Some(attachment) = self.attached.as_ref().filter(|attached| attached.id == id) else {
             return Ok(false);
         };
-        if attachment.configuration == configuration {
+        if attachment
+            .updated_configuration
+            .as_ref()
+            .unwrap_or(&attachment.initial_configuration)
+            == &configuration
+        {
             return Ok(false);
         }
-        self.update(id, FlutterTextInputControlUpdate::Configuration(configuration))
+        self.update(
+            id,
+            FlutterTextInputControlUpdate::Configuration(configuration),
+        )
+    }
+
+    /// Supplies the client's live editing value when the host reconnects.
+    /// Without a provider, the most recent editing snapshot is used. A
+    /// provider that returns `None` deliberately suppresses state replay.
+    pub fn set_editing_value_provider(
+        &mut self,
+        id: TextInputClientId,
+        provider: impl Fn() -> Option<AutofillEditingValue> + 'static,
+    ) -> bool {
+        let Some(attached) = self.attached.as_mut().filter(|attached| attached.id == id) else {
+            return false;
+        };
+        attached.editing_value_provider = Some(Box::new(provider));
+        true
     }
 
     /// Publishes changed character bounds without copying a settled snapshot.
@@ -382,29 +468,55 @@ impl FlutterTextInputControls {
         id: TextInputClientId,
         rects: &[FlutterSelectionRect],
     ) -> Result<bool, FlutterTextInputControlsError> {
-        let Some(attachment) = self.attached.as_ref().filter(|attachment| attachment.id == id)
+        let Some(attachment) = self
+            .attached
+            .as_ref()
+            .filter(|attachment| attachment.id == id)
         else {
             return Ok(false);
         };
         if attachment.geometry.selection.as_deref() == Some(rects) {
             return Ok(false);
         }
-        self.update(id, FlutterTextInputControlUpdate::SelectionRects(rects.to_vec()))
+        self.update(
+            id,
+            FlutterTextInputControlUpdate::SelectionRects(rects.to_vec()),
+        )
     }
 
     /// Runs a scoped batch on this attachment. A batch suppresses ordinary
     /// state publication, not local edits, incoming packets, or geometry.
     /// The caller can publish the final editor value after the scope closes.
+    /// There is no separate end operation that can underflow the batch.
+    ///
+    /// ```compile_fail,E0599
+    /// use incular_platform::FlutterTextInputControls;
+    /// let mut controls = FlutterTextInputControls::new(false);
+    /// controls.end_batch_edit();
+    /// ```
     pub fn with_editing_batch<T>(
         &mut self,
         id: TextInputClientId,
         edit: impl FnOnce(&mut Self) -> T,
     ) -> T {
-        let _batch = self.attached.as_mut().filter(|attached| attached.id == id).map(|attachment| {
-            let depth = Rc::clone(attachment.editing_batch_depth.get_or_insert_with(Rc::default));
-            depth.set(depth.get().checked_add(1).expect("text editing batch depth exhausted"));
-            EditingBatch(depth)
-        });
+        let _batch = self
+            .attached
+            .as_mut()
+            .filter(|attached| attached.id == id)
+            .map(|attachment| {
+                let depth = Rc::clone(
+                    attachment
+                        .editing_batch_depth
+                        .get_or_insert_with(Rc::default),
+                );
+                depth.set(
+                    depth
+                        .get()
+                        .checked_add(1)
+                        .expect("text editing batch depth exhausted"),
+                );
+                EditingBatch(depth)
+            });
         edit(self)
     }
 
@@ -412,7 +524,10 @@ impl FlutterTextInputControls {
     pub fn is_editing_batched(&self, id: TextInputClientId) -> bool {
         self.attached.as_ref().is_some_and(|attachment| {
             attachment.id == id
-                && attachment.editing_batch_depth.as_ref().is_some_and(|depth| depth.get() != 0)
+                && attachment
+                    .editing_batch_depth
+                    .as_ref()
+                    .is_some_and(|depth| depth.get() != 0)
         })
     }
 
@@ -459,7 +574,13 @@ impl FlutterTextInputControls {
         &mut self,
         data: &[u8],
     ) -> Result<Option<bool>, FlutterTextInputControlsError> {
-        let call = JsonMethodCodec::decode_method_call(data)?;
+        self.handle_platform_edit_method(&JsonMethodCodec::decode_method_call(data)?)
+    }
+
+    fn handle_platform_edit_method(
+        &mut self,
+        call: &MethodCall<Value>,
+    ) -> Result<Option<bool>, FlutterTextInputControlsError> {
         if call.method != "TextInputClient.updateEditingState" {
             return Ok(None);
         }
@@ -469,11 +590,7 @@ impl FlutterTextInputControls {
         use FlutterTextInputControlsError::InvalidEditingMessage;
         let args = call.arguments.as_array().ok_or(InvalidEditingMessage)?;
         let sender = args.first().ok_or(InvalidEditingMessage)?;
-        let matches = sender
-            .as_u64()
-            .map(|id| id == attachment.id.get())
-            .or_else(|| sender.as_i64().map(|id| cfg!(debug_assertions) && id == -1))
-            .ok_or(InvalidEditingMessage)?;
+        let matches = sender_matches(sender, attachment.id).ok_or(InvalidEditingMessage)?;
         if !matches {
             return Ok(Some(false));
         }
@@ -484,6 +601,116 @@ impl FlutterTextInputControls {
         }
         (attachment.client)(FlutterTextInputClientEvent::EditingValue(value));
         Ok(Some(true))
+    }
+
+    /// Dispatches host closure and focus requests to the registered client.
+    /// Unrelated methods return `None`; a closure has a null wire reply,
+    /// and focus returns the client's result (false for a stale ID).
+    pub fn handle_platform_lifecycle(
+        &self,
+        data: &[u8],
+    ) -> Result<Option<Value>, FlutterTextInputControlsError> {
+        self.handle_platform_lifecycle_method(&JsonMethodCodec::decode_method_call(data)?)
+    }
+
+    fn handle_platform_lifecycle_method(
+        &self,
+        call: &MethodCall<Value>,
+    ) -> Result<Option<Value>, FlutterTextInputControlsError> {
+        let focus = match call.method.as_str() {
+            "TextInputClient.onFocusReceived" => true,
+            "TextInputClient.onConnectionClosed" => false,
+            _ => return Ok(None),
+        };
+        if !focus && self.attached.is_none() {
+            return Ok(Some(Value::Null));
+        }
+        use FlutterTextInputControlsError::InvalidLifecycleMessage;
+        let sender = call
+            .arguments
+            .as_array()
+            .and_then(|args| args.first())
+            .filter(|arg| arg.is_i64() || arg.is_u64())
+            .ok_or(InvalidLifecycleMessage)?;
+        if focus {
+            return Ok(Some(Value::Bool(
+                self.last_client
+                    .as_ref()
+                    .filter(|(id, _)| sender.as_u64() == Some(id.get()))
+                    .is_some_and(|(_, client)| client(FlutterTextInputClientEvent::FocusReceived)),
+            )));
+        }
+        if let Some(attached) = &self.attached
+            && sender_matches(sender, attached.id) == Some(true)
+        {
+            (attached.client)(FlutterTextInputClientEvent::ConnectionClosed);
+        }
+        Ok(Some(Value::Null))
+    }
+
+    /// Handles supported generic text-input client messages. A recognized
+    /// notification has a null reply; focus requests return a boolean.
+    /// Unsupported methods return `None` so the host can handle them elsewhere.
+    pub fn handle_platform_call(
+        &mut self,
+        data: &[u8],
+    ) -> Result<Option<Value>, FlutterTextInputControlsError> {
+        let call = JsonMethodCodec::decode_method_call(data)?;
+        if let Some(reply) = self.handle_platform_lifecycle_method(&call)? {
+            return Ok(Some(reply));
+        }
+        if self.handle_platform_edit_method(&call)?.is_some() {
+            return Ok(Some(Value::Null));
+        }
+        let method = call.method.as_str();
+        if method == "TextInputClient.requestExistingInputState" {
+            self.replay_attachment()?;
+            return Ok(Some(Value::Null));
+        }
+        if !matches!(
+            method,
+            "TextInputClient.performSelectors"
+                | "TextInputClient.showAutocorrectionPromptRect"
+                | "TextInputClient.showToolbar"
+        ) {
+            return Ok(None);
+        }
+        let Some(attached) = &self.attached else {
+            return Ok(Some(Value::Null));
+        };
+        let invalid = || FlutterTextInputControlsError::InvalidClientCommand {
+            method: call.method.clone(),
+        };
+        let args = call.arguments.as_array().ok_or_else(invalid)?;
+        let sender = args.first().ok_or_else(invalid)?;
+        if !sender_matches(sender, attached.id).ok_or_else(invalid)? {
+            return Ok(Some(Value::Null));
+        }
+        let client = &attached.client;
+        use FlutterTextInputClientEvent::{
+            PerformSelector, ShowAutocorrectionPromptRect, ShowToolbar,
+        };
+        match method {
+            "TextInputClient.performSelectors" => {
+                let selectors = args.get(1).and_then(Value::as_array).ok_or_else(invalid)?;
+                if selectors.iter().any(|value| !value.is_string()) {
+                    return Err(invalid());
+                }
+                for selector in selectors.iter().filter_map(Value::as_str) {
+                    client(PerformSelector(selector.to_owned()));
+                }
+            }
+            "TextInputClient.showAutocorrectionPromptRect" => {
+                let start = args.get(1).and_then(Value::as_i64).ok_or_else(invalid)?;
+                let end = args.get(2).and_then(Value::as_i64).ok_or_else(invalid)?;
+                client(ShowAutocorrectionPromptRect { start, end });
+            }
+            "TextInputClient.showToolbar" => {
+                client(ShowToolbar);
+            }
+            _ => unreachable!("recognized text input client notification"),
+        }
+        Ok(Some(Value::Null))
     }
 
     /// Finishes autofill even when the last field is already detached.
@@ -511,6 +738,42 @@ impl FlutterTextInputControls {
         self.attached
             .as_ref()
             .is_some_and(|attachment| attachment.id == id && attachment.shown)
+    }
+
+    fn replay_attachment(&mut self) -> Result<(), FlutterTextInputControlsError> {
+        let Some(attached) = &mut self.attached else {
+            return Ok(());
+        };
+        let id = attached.id;
+        let configuration = attached.initial_configuration.clone();
+        attached.updated_configuration = None;
+        self.forward_attachment(id, configuration);
+        let editing =
+            self.attached
+                .as_ref()
+                .and_then(|attached| match &attached.editing_value_provider {
+                    Some(provide) => provide(),
+                    None => attached.editing.clone(),
+                });
+        if let Some(editing) = editing {
+            self.update(id, FlutterTextInputControlUpdate::EditingState(editing))?;
+        }
+        Ok(())
+    }
+
+    fn forward_attachment(
+        &mut self,
+        id: TextInputClientId,
+        configuration: FlutterTextInputConfiguration,
+    ) {
+        let arguments = json!([id.get(), self.platform_configuration(&configuration)]);
+        self.forward(
+            FlutterTextInputControlUpdate::Attach {
+                client: id,
+                configuration,
+            },
+            ("TextInput.setClient", arguments),
+        );
     }
 
     fn forward(
@@ -591,6 +854,17 @@ impl FlutterTextInputControls {
             }
         })
     }
+}
+
+fn sender_matches(sender: &Value, id: TextInputClientId) -> Option<bool> {
+    sender
+        .as_u64()
+        .map(|sender| sender == id.get())
+        .or_else(|| {
+            sender
+                .as_i64()
+                .map(|sender| cfg!(debug_assertions) && sender == -1)
+        })
 }
 
 fn rect_components(rect: Rect) -> Result<[f32; 4], FlutterTextInputControlsError> {

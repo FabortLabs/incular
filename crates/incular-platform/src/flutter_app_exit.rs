@@ -16,7 +16,8 @@ use serde_json::{Value, json};
 
 use crate::{
     FlutterJsonMethodChannel, FlutterJsonMethodResult, FlutterPlatformChannelError,
-    FlutterPlatformMessenger, message_codecs::MethodCall,
+    FlutterPlatformMessenger,
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 
 /// Controls whether the embedder should ask the app before leaving.
@@ -197,6 +198,23 @@ impl FlutterAppExit {
             }
             Some(_) => AppExitResponse::Exit,
         })
+    }
+
+    /// Decodes and answers only the exit query on the Flutter platform
+    /// channel. Its other methods remain available to the embedder.
+    pub async fn route_message<F: Future<Output = AppExitResponse>>(
+        channel: &str,
+        payload: &[u8],
+        decide: impl FnOnce() -> F,
+    ) -> Result<Option<Vec<u8>>, JsonMethodCodecError> {
+        if channel != Self::CHANNEL.name() {
+            return Ok(None);
+        }
+        let call = JsonMethodCodec::decode_method_call(payload)?;
+        let Some(reply) = Self::route_request(&call, decide).await else {
+            return Ok(None);
+        };
+        reply.encode()
     }
 
     /// Returns a response to an engine exit query, or leaves unrelated

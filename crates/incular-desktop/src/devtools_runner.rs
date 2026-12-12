@@ -3,13 +3,15 @@
 //! Select Widget input interception.
 
 use crate::devtools_overlay::{self, FrameSample};
-use incular_core::time::Instant;
+use incular_core::{PRIMARY_POINTER_BUTTON, PointerPhase, time::Instant};
 use incular_devtools::AgentHandle;
 use incular_devtools::commands::UiCommand;
 use incular_devtools_protocol::{
-    DebugOption, DebugValue, DevWidgetId, DevWindowId, DevtoolsProfilerMode, ErrorCode,
-    MemorySnapshot, RequestMethod, ResponsePayload, TargetEvent, TreeDelta, WidgetNode,
+    DebugOption, DebugValue, DevWidgetId, DevWindowId, DevtoolsProfilerMode, ElementState,
+    ErrorCode, MemorySnapshot, RequestMethod, ResponsePayload, TargetEvent, TreeDelta, WidgetNode,
 };
+use incular_platform::WindowId;
+use incular_widgets::devtools::DevOverlayGeometry;
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
@@ -33,12 +35,41 @@ const PHASE_COLORS: [incular_core::Color; 5] = [
     incular_core::Color::rgba(170, 108, 244, 255),
 ];
 const MAX_FLASHES: usize = 4_000;
+const TREE_SAMPLE_INTERVAL: Duration = Duration::from_millis(250);
 
 /// One element whose phase counters recently advanced. Each phase fades on
 /// its own clock so a later layout flash does not restart an older build one.
 struct Flash {
     bounds: [f32; 4],
     started: [Option<Instant>; 5],
+}
+
+struct NodeHighlight {
+    window: WindowId,
+    id: DevWidgetId,
+    geometry: DevOverlayGeometry,
+    type_name: String,
+    label: String,
+}
+
+/// Last measured state delivered for the most recent detail request in
+/// an open tree. There is only one watch per inspector session.
+struct InspectedLayout {
+    window: DevWindowId,
+    id: DevWidgetId,
+    state: ElementState,
+}
+
+impl InspectedLayout {
+    fn geometry_changed(&self, next: &ElementState) -> bool {
+        let old = &self.state;
+        old.constraints != next.constraints
+            || old.size != next.size
+            || old.offset != next.offset
+            || old.world_bounds != next.world_bounds
+            || old.baseline != next.baseline
+            || old.clip != next.clip
+    }
 }
 
 struct RainbowEntry {
@@ -51,6 +82,14 @@ struct PropertyOverride {
     original: DebugValue,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct InspectionPress {
+    window: WindowId,
+    /// Device and contact identifiers. None represents the direct picker API.
+    pointer: Option<(u64, u64)>,
+    button: Option<u32>,
+}
+
 /// Overlay + inspect-mode state for the whole application.
 #[derive(Default)]
 pub struct DevToolsState {
@@ -59,19 +98,17 @@ pub struct DevToolsState {
     window_map: std::collections::HashMap<DevWindowId, incular_platform::WindowId>,
     /// Window id currently in Select Widget mode.
     select_window: Option<incular_platform::WindowId>,
-    /// Window whose pick gesture was consumed: pointer input stays captured
-    /// until the matching release so the app never sees an unpaired Up.
-    pick_capture: Option<incular_platform::WindowId>,
+    /// Presses withheld from the app, independent of visual selection mode.
+    inspection_presses: Vec<InspectionPress>,
+    /// Paint-visible alternatives from the most recent explicit pick.
+    inspection_candidates: Vec<DevWidgetId>,
+    inspection_candidate_window: Option<WindowId>,
     /// Hovered element while selecting.
     hover: Option<(DevWidgetId, [f32; 4])>,
     hover_content: Option<[f32; 4]>,
     hover_label: Option<String>,
-    highlight_label: Option<String>,
-    /// Node highlighted from the DevTools tree (per window).
-    highlight: Option<(DevWidgetId, [f32; 4])>,
-    highlight_content: Option<[f32; 4]>,
-    highlight_baseline: Option<f32>,
-    highlight_clip: Option<[f32; 4]>,
+    /// Selected widget, owned by one retained window.
+    highlight: Option<NodeHighlight>,
     /// Window-space rectangle selected from the Semantics/Layers inspectors.
     highlight_rect: Option<(incular_platform::WindowId, [f32; 4])>,
     options: std::collections::BTreeSet<DebugOption>,
@@ -101,6 +138,9 @@ pub struct DevToolsState {
     tree_cache:
         std::collections::HashMap<DevWindowId, std::collections::HashMap<DevWidgetId, WidgetNode>>,
     last_tree_sample: Option<Instant>,
+    deferred_tree_sample: Option<Instant>,
+    reported_window_membership: Option<u64>,
+    inspected_layout: Option<InspectedLayout>,
     property_overrides:
         std::collections::HashMap<DevWidgetId, std::collections::HashMap<String, PropertyOverride>>,
     /// `INCULAR_MEMORY_LOG=<seconds>`: how often a memory report goes to
@@ -127,27 +167,48 @@ impl DevToolsState {
     /// True while pointer input for `window` belongs to the picker: either
     /// Select Widget mode is active or a consumed pick has not been released.
     pub fn captures_pointer(&self, window: incular_platform::WindowId) -> bool {
-        self.is_selecting(window) || self.pick_capture == Some(window)
+        self.is_selecting(window)
+            || self
+                .inspection_presses
+                .iter()
+                .any(|press| press.window == window)
     }
 
     /// Enters Select Widget mode for a platform window.
     pub fn begin_inspection(&mut self, window: incular_platform::WindowId) {
+        self.inspection_candidates.clear();
+        self.inspection_candidate_window = None;
         self.select_window = Some(window);
-        self.pick_capture = None;
+        self.clear_inspection_hover();
     }
 
-    /// Cancels the picker without dispatching the gesture to application widgets.
+    /// Alternatives for the most recent explicit on-device widget pick.
+    #[must_use]
+    pub fn inspection_candidates(&self) -> &[DevWidgetId] {
+        &self.inspection_candidates
+    }
+
+    fn clear_inspection_hover(&mut self) -> bool {
+        let had_hover = self.hover.take().is_some();
+        self.hover_content = None;
+        self.hover_label = None;
+        had_hover
+    }
+
+    /// Drops the mouse highlight when the pointer leaves this window,
+    /// without ending Select Widget mode or releasing a consumed press.
+    pub fn leave_inspection_hover(&mut self, window: incular_platform::WindowId) -> bool {
+        self.is_selecting(window) && self.clear_inspection_hover()
+    }
+
+    /// Stops selection. A press already consumed by the picker must still
+    /// finish there rather than hand the application an unpaired release.
     pub fn cancel_inspection(&mut self, window: incular_platform::WindowId) -> bool {
-        if self.pick_capture == Some(window) {
-            self.pick_capture = None;
-        }
         if !self.is_selecting(window) {
             return false;
         }
         self.select_window = None;
-        self.hover = None;
-        self.hover_content = None;
-        self.hover_label = None;
+        self.clear_inspection_hover();
         if let Some(window) = self
             .window_map
             .iter()
@@ -158,6 +219,14 @@ impl DevToolsState {
         true
     }
 
+    /// A closed or unfocused native window will not finish this selection
+    /// gesture normally and must not retain it into the next activation.
+    pub(crate) fn abandon_window_inspection(&mut self, window: WindowId) -> bool {
+        self.inspection_presses
+            .retain(|press| press.window != window);
+        self.cancel_inspection(window)
+    }
+
     /// Enables or disables one debug overlay.
     pub fn set_option(&mut self, option: DebugOption, enabled: bool) {
         if enabled {
@@ -165,6 +234,11 @@ impl DevToolsState {
         } else {
             self.options.remove(&option);
         }
+    }
+
+    /// Reads the current setting without scheduling a frame or changing the overlay.
+    pub fn option_enabled(&self, option: DebugOption) -> bool {
+        self.options.contains(&option)
     }
 
     pub fn animation_speed(&self) -> f32 {
@@ -269,12 +343,16 @@ impl DevToolsState {
                     }
                     Ok(ResponsePayload::Ok)
                 }
-                RequestMethod::GetTargetInfo => Ok(ResponsePayload::TargetInfo(Box::new(
-                    incular_devtools::target_info(
-                        env!("CARGO_PKG_VERSION"),
-                        application.devtools_windows(),
-                    ),
-                ))),
+                RequestMethod::GetTargetInfo => {
+                    let membership = application.devtools_window_membership_revision();
+                    self.remember_window_membership(application, membership);
+                    Ok(ResponsePayload::TargetInfo(Box::new(
+                        incular_devtools::target_info(
+                            env!("CARGO_PKG_VERSION"),
+                            application.devtools_windows(),
+                        ),
+                    )))
+                }
                 RequestMethod::GetWidgetTree { window } => {
                     match application.devtools_widget_tree(window) {
                         Ok(deltas) => {
@@ -288,9 +366,22 @@ impl DevToolsState {
                         Err(code) => Err(code),
                     }
                 }
+                RequestMethod::GetParentChain { window, id } => application
+                    .devtools_parent_chain(window, id)
+                    .map(|path| ResponsePayload::ParentChain { path }),
+                RequestMethod::GetChildren { window, id } => application
+                    .devtools_inspector_children(window, id)
+                    .map(|nodes| ResponsePayload::Children { nodes }),
                 RequestMethod::GetNodeDetails { id } => match application.devtools_node_details(id)
                 {
                     Ok(mut details) => {
+                        if self.tree_subscriptions.contains(&details.window) {
+                            self.inspected_layout = Some(InspectedLayout {
+                                window: details.window,
+                                id,
+                                state: details.state.clone(),
+                            });
+                        }
                         for property in &mut details.properties {
                             property.overridden =
                                 self.property_overrides.get(&id).is_some_and(|overrides| {
@@ -328,24 +419,11 @@ impl DevToolsState {
                         Err(ErrorCode::Unsupported)
                     }
                 }
-                RequestMethod::HighlightNode { id, .. } => {
-                    let geometry = id.and_then(|id| {
-                        application
-                            .devtools_node_overlay_geometry(id)
-                            .map(|geometry| (id, geometry))
-                    });
-                    self.highlight_label = geometry.and_then(|(id, geometry)| {
-                        let details = application.devtools_node_details(id).ok()?;
-                        Some(chip_text(&details.type_name, geometry.bounds))
-                    });
-                    self.highlight = geometry.map(|(id, geometry)| (id, geometry.bounds));
-                    self.highlight_content =
-                        geometry.and_then(|(_, geometry)| geometry.content_bounds);
-                    self.highlight_baseline =
-                        geometry.and_then(|(_, geometry)| geometry.baseline_y);
-                    self.highlight_clip = geometry.and_then(|(_, geometry)| geometry.clip_bounds);
-                    Ok(ResponsePayload::Ok)
-                }
+                RequestMethod::HighlightNode { window, id } => self
+                    .resolve_window(application, window)
+                    .ok_or(ErrorCode::UnknownId)
+                    .and_then(|window| self.highlight_node(application, window, id))
+                    .map(|()| ResponsePayload::Ok),
                 RequestMethod::HighlightRect { window, rect } => match rect {
                     None => {
                         self.highlight_rect = None;
@@ -457,15 +535,10 @@ impl DevToolsState {
 
     fn reset_session(&mut self, application: &mut incular_runtime::Application) {
         self.select_window = None;
-        self.pick_capture = None;
         self.hover = None;
         self.hover_content = None;
         self.hover_label = None;
-        self.highlight_label = None;
         self.highlight = None;
-        self.highlight_content = None;
-        self.highlight_baseline = None;
-        self.highlight_clip = None;
         self.highlight_rect = None;
         self.options.clear();
         self.animation_speed = 1.0;
@@ -477,6 +550,9 @@ impl DevToolsState {
         self.tree_subscriptions.clear();
         self.tree_cache.clear();
         self.last_tree_sample = None;
+        self.deferred_tree_sample = None;
+        self.reported_window_membership = None;
+        self.inspected_layout = None;
         self.window_map.clear();
         self.layout_bounds.clear();
         self.hit_regions.clear();
@@ -555,11 +631,76 @@ impl DevToolsState {
                     application.devtools_window_layout_bounds(window, LIMIT),
                 );
             }
-        } else if let Some((id, _)) = self.highlight
-            && let Some((window, bounds)) = application.devtools_subtree_layout_bounds(id, LIMIT)
+        } else if let Some(highlight) = &self.highlight
+            && let Some(bounds) = application.devtools_window_node_subtree_layout_bounds(
+                highlight.window,
+                highlight.id,
+                LIMIT,
+            )
         {
-            self.layout_bounds.insert(window, bounds);
+            self.layout_bounds.insert(highlight.window, bounds);
         }
+    }
+
+    /// Selects or clears a highlight in the named target window.
+    pub fn highlight_node(
+        &mut self,
+        application: &incular_runtime::Application,
+        window: WindowId,
+        id: Option<DevWidgetId>,
+    ) -> Result<(), ErrorCode> {
+        if let Some(id) = id {
+            let highlight = Self::node_highlight(application, window, id)?;
+            self.inspection_candidates.clear();
+            self.inspection_candidate_window = None;
+            self.highlight = Some(highlight);
+        } else if self
+            .highlight
+            .as_ref()
+            .is_some_and(|node| node.window == window)
+        {
+            self.highlight = None;
+        }
+        self.last_layout_bounds_sample = None;
+        Ok(())
+    }
+
+    fn node_highlight(
+        application: &incular_runtime::Application,
+        window: WindowId,
+        id: DevWidgetId,
+    ) -> Result<NodeHighlight, ErrorCode> {
+        let geometry = application
+            .devtools_window_node_overlay_geometry(window, id)
+            .ok_or(ErrorCode::UnknownId)?;
+        let type_name = application
+            .devtools_window_node_type_name(window, id)
+            .ok_or(ErrorCode::UnknownId)?;
+        Ok(NodeHighlight {
+            window,
+            id,
+            geometry,
+            label: chip_text(&type_name, geometry.bounds),
+            type_name,
+        })
+    }
+
+    fn refresh_highlight(&mut self, application: &incular_runtime::Application, window: WindowId) {
+        let Some(node) = self.highlight.as_mut().filter(|node| node.window == window) else {
+            return;
+        };
+        let Some(geometry) = application.devtools_window_node_overlay_geometry(window, node.id)
+        else {
+            self.highlight = None;
+            self.last_layout_bounds_sample = None;
+            return;
+        };
+        if [node.geometry.bounds[2], node.geometry.bounds[3]]
+            != [geometry.bounds[2], geometry.bounds[3]]
+        {
+            node.label = chip_text(&node.type_name, geometry.bounds);
+        }
+        node.geometry = geometry;
     }
 
     /// Per-frame overlay maintenance for one window, run right after the
@@ -589,6 +730,13 @@ impl DevToolsState {
         application: &incular_runtime::Application,
         window: incular_platform::WindowId,
     ) {
+        if self.inspection_candidate_window == Some(window) {
+            application.devtools_retain_live_candidates(window, &mut self.inspection_candidates);
+            if self.inspection_candidates.is_empty() {
+                self.inspection_candidate_window = None;
+            }
+        }
+        self.refresh_highlight(application, window);
         self.refresh_layout_bounds(application);
         self.refresh_auxiliary_overlays(application);
         self.refresh_phase_flashes(application, window);
@@ -700,6 +848,13 @@ impl DevToolsState {
         history.push_back(sample);
     }
 
+    /// Whether frame records go to a DevTools agent, so per-frame
+    /// diagnostics such as draw attribution are worth collecting.
+    #[must_use]
+    pub const fn streams_frames(&self) -> bool {
+        self.agent.is_some()
+    }
+
     /// Streams one frame record to connected DevTools clients.
     #[must_use]
     pub fn push_frame(&self, event: TargetEvent) -> bool {
@@ -756,6 +911,7 @@ impl DevToolsState {
         list: &mut incular_rendering::DisplayList,
     ) {
         use devtools_overlay::{chrome_highlight, fill, inset, outline, with_alpha};
+        let highlight = self.highlight.as_ref().filter(|node| node.window == window);
         // Adjacent Rect commands are consumed by the renderer's existing
         // rect-instance batch. This is one diagnostic display-list pass, not
         // a widget or a GPU pass per target node.
@@ -793,7 +949,7 @@ impl DevToolsState {
             }
         }
         if self.options.contains(&DebugOption::PaddingContent)
-            && let Some(bounds) = self.highlight_content
+            && let Some(bounds) = highlight.and_then(|node| node.geometry.content_bounds)
         {
             outline(
                 list,
@@ -816,7 +972,7 @@ impl DevToolsState {
             }
         }
         if self.options.contains(&DebugOption::Clips)
-            && let Some(bounds) = self.highlight_clip
+            && let Some(bounds) = highlight.and_then(|node| node.geometry.clip_bounds)
         {
             outline(
                 list,
@@ -826,10 +982,11 @@ impl DevToolsState {
             );
         }
         if self.options.contains(&DebugOption::Baselines)
-            && let Some(y) = self.highlight_baseline
-            && let Some((_, [x, _, width, _])) = self.highlight
-            && width > 0.
+            && let Some(node) = highlight
+            && let Some(y) = node.geometry.baseline_y
+            && node.geometry.bounds[2] > 0.
         {
+            let [x, _, width, _] = node.geometry.bounds;
             fill(
                 list,
                 [x, y, width, 1.],
@@ -841,13 +998,18 @@ impl DevToolsState {
         {
             chrome_highlight(list, bounds, None);
         }
-        let picked = self
-            .highlight
-            .map(|(_, bounds)| (bounds, self.highlight_content, &self.highlight_label))
+        let picked = highlight
+            .map(|node| {
+                (
+                    node.geometry.bounds,
+                    node.geometry.content_bounds,
+                    Some(node.label.as_str()),
+                )
+            })
             .or_else(|| {
                 self.hover
                     .filter(|_| self.is_selecting(window))
-                    .map(|(_, bounds)| (bounds, self.hover_content, &self.hover_label))
+                    .map(|(_, bounds)| (bounds, self.hover_content, self.hover_label.as_deref()))
             });
         if let Some((bounds, content, label)) = picked
             && bounds[2] > 0.
@@ -934,26 +1096,113 @@ impl DevToolsState {
         }
     }
 
-    /// Samples subscribed trees at most four times per second and sends only
-    /// structural/configuration deltas. This bounded cadence prevents a
-    /// static 100k-node target from being repeatedly serialized at frame rate.
+    /// Samples subscribed trees at most four times per second. Alongside
+    /// structural/configuration deltas, the single inspected node can report
+    /// new layout details without adding geometry to every tree row.
     pub fn stream_tree_updates(&mut self, application: &incular_runtime::Application) {
-        if self.tree_subscriptions.is_empty()
-            || self
-                .last_tree_sample
-                .is_some_and(|last| last.elapsed() < Duration::from_millis(250))
-        {
+        if self.tree_subscriptions.is_empty() {
             return;
         }
-        self.last_tree_sample = Some(Instant::now());
+        let now = Instant::now();
+        if let Some(next) = self
+            .last_tree_sample
+            .map(|last| last + TREE_SAMPLE_INTERVAL)
+            && now < next
+        {
+            self.deferred_tree_sample = Some(next);
+        } else {
+            self.sample_trees(application, now);
+        }
+    }
+
+    /// Publishes window membership changes and flushes one tree scan
+    /// skipped by the redraw throttle. The runtime can
+    /// go idle immediately after a resize, so do not wait for another frame
+    /// to publish the final layout. This never schedules a redraw or polls
+    /// again until a new frame defers another scan.
+    pub fn flush_deferred_tree_updates(
+        &mut self,
+        application: &incular_runtime::Application,
+        now: Instant,
+    ) -> Option<Instant> {
+        if let Some(reported) = self.reported_window_membership {
+            let current = application.devtools_window_membership_revision();
+            if reported != current && self.push_frame(TargetEvent::WindowsChanged) {
+                self.remember_window_membership(application, current);
+            }
+        }
+        let pending = self.deferred_tree_sample?;
+        if now < pending {
+            return Some(pending);
+        }
+        self.sample_trees(application, now);
+        None
+    }
+
+    fn remember_window_membership(
+        &mut self,
+        application: &incular_runtime::Application,
+        revision: u64,
+    ) {
+        if self.reported_window_membership == Some(revision) {
+            return;
+        }
+        self.reported_window_membership = Some(revision);
+        // A retired window may never redraw again. Discard its
+        // retained tree cache on this idle-safe membership path.
+        let live: std::collections::HashSet<_> = application
+            .active_window_ids()
+            .into_iter()
+            .map(|id| DevWindowId::new(u64::from(id.index()) + 1, u64::from(id.generation())))
+            .collect();
+        self.window_map.retain(|id, _| live.contains(id));
+        self.tree_subscriptions.retain(|id| live.contains(id));
+        self.tree_cache.retain(|id, _| live.contains(id));
+        if self
+            .inspected_layout
+            .as_ref()
+            .is_some_and(|watch| !live.contains(&watch.window))
+        {
+            self.inspected_layout = None;
+        }
+    }
+
+    fn sample_trees(&mut self, application: &incular_runtime::Application, now: Instant) {
+        self.deferred_tree_sample = None;
+        self.last_tree_sample = Some(now);
         let windows: Vec<_> = self.tree_subscriptions.iter().copied().collect();
         for window in windows {
             let Ok(snapshot) = application.devtools_widget_tree(window) else {
                 self.tree_subscriptions.remove(&window);
                 self.tree_cache.remove(&window);
+                if self
+                    .inspected_layout
+                    .as_ref()
+                    .is_some_and(|watch| watch.window == window)
+                {
+                    self.inspected_layout = None;
+                }
                 continue;
             };
             let next = tree_nodes_owned(snapshot);
+            let mut changed_layout = None;
+            if let Some(watch) = self
+                .inspected_layout
+                .as_ref()
+                .filter(|watch| watch.window == window)
+            {
+                if !next.contains_key(&watch.id) {
+                    self.inspected_layout = None;
+                } else if let Some(state) = application.devtools_window_node_state(window, watch.id)
+                    && watch.geometry_changed(&state)
+                {
+                    changed_layout = Some(InspectedLayout {
+                        window,
+                        id: watch.id,
+                        state,
+                    });
+                }
+            }
             let deltas = {
                 let previous = self.tree_cache.entry(window).or_default();
                 let mut deltas = Vec::new();
@@ -971,18 +1220,29 @@ impl DevToolsState {
                         Some(_) => {}
                     }
                 }
+                // A descriptor insert/update already invalidates details.
+                // Repeat it only if the selected geometry alone changed.
+                if let Some(watch) = &changed_layout
+                    && let Some(node) = next.get(&watch.id)
+                    && previous.get(&watch.id) == Some(node)
+                {
+                    deltas.push(TreeDelta::Update {
+                        node: Box::new(node.clone()),
+                    });
+                }
                 deltas
             };
-            if !deltas.is_empty() {
-                if self.push_frame(TargetEvent::WidgetTreeDeltas {
+            if deltas.is_empty()
+                || self.push_frame(TargetEvent::WidgetTreeDeltas {
                     window,
                     deltas,
                     tree_revision: self.frame_counter,
-                }) {
-                    self.tree_cache.insert(window, next);
-                }
-            } else {
+                })
+            {
                 self.tree_cache.insert(window, next);
+                if changed_layout.is_some() {
+                    self.inspected_layout = changed_layout;
+                }
             }
         }
     }
@@ -1006,52 +1266,195 @@ impl DevToolsState {
         }
     }
 
-    /// Intercepts Select Widget pointer input before normal dispatch. Hover
-    /// never alters app state. A primary press over a retained widget reports
-    /// it and ends the mode, but the whole gesture stays captured until the
-    /// matching release so the app never sees an unpaired Up. While the mode
-    /// is active every pointer event is swallowed, including presses over
-    /// empty space, which keep the mode running.
-    ///
-    /// Returns true when the event must not reach application widgets.
-    pub fn inspect_pointer(
+    /// Routes one translated host input to Select Widget. Contacts carry
+    /// their own positions and keep their input ownership through release.
+    pub fn inspect_platform_input<'a>(
         &mut self,
         application: &incular_runtime::Application,
-        window: incular_platform::WindowId,
-        point: incular_core::Offset,
-        input: InspectInput,
+        window: WindowId,
+        cursor: incular_core::Offset,
+        moved: bool,
+        events: impl IntoIterator<Item = &'a incular_platform::PlatformEvent>,
     ) -> bool {
+        use incular_core::InputEvent;
+        use incular_platform::PlatformEvent;
+
         if !self.captures_pointer(window) {
             return false;
         }
-        if input.released {
-            self.pick_capture = None;
+        let mut consumed = false;
+        let mut saw_pointer = false;
+        for event in events {
+            let event = match event {
+                PlatformEvent::Input(event) | PlatformEvent::InputAt { input: event, .. } => event,
+                _ => continue,
+            };
+            let (pointer, button, phase, position) = match event {
+                InputEvent::PointerWithMetadata {
+                    pointer,
+                    device,
+                    phase,
+                    button,
+                    position,
+                    ..
+                } => (Some((*device, *pointer)), *button, *phase, *position),
+                InputEvent::PointerWithId {
+                    pointer,
+                    phase,
+                    position,
+                } => (Some((0, *pointer)), None, *phase, *position),
+                InputEvent::Pointer { phase, position } => (Some((0, 0)), None, *phase, *position),
+                InputEvent::Scroll { .. }
+                | InputEvent::ScrollAt { .. }
+                | InputEvent::TrackpadGesture(_)
+                | InputEvent::PointerPanZoom(_) => {
+                    consumed |= self.is_selecting(window);
+                    continue;
+                }
+                _ => continue,
+            };
+            saw_pointer = true;
+            consumed |= self.route_inspection_pointer(
+                application,
+                InspectionPress {
+                    window,
+                    pointer,
+                    button,
+                },
+                phase,
+                position,
+                moved,
+            );
+        }
+        if !saw_pointer && moved && self.is_selecting(window) {
+            self.inspect_at(application, window, cursor, false);
             return true;
         }
-        if !self.is_selecting(window) {
-            // A consumed pick: swallow the remaining drag/move events.
-            return true;
-        }
-        if (input.pressed || input.moved)
-            && let Some((id, bounds)) = application.devtools_hit_test(window, point)
-        {
-            if self.hover.map(|(hovered, _)| hovered) != Some(id) {
-                self.hover_label = application
-                    .devtools_node_details(id)
-                    .ok()
-                    .map(|details| chip_text(&details.type_name, bounds));
+        consumed
+    }
+
+    /// Routes the picker without a native contact identity. Real host input
+    /// should use [Self::inspect_platform_input] for per-contact ownership.
+    pub fn inspect_pointer(
+        &mut self,
+        application: &incular_runtime::Application,
+        window: WindowId,
+        point: incular_core::Offset,
+        input: InspectInput,
+    ) -> bool {
+        let phase = if input.released {
+            PointerPhase::Up
+        } else if input.pressed {
+            PointerPhase::Down
+        } else {
+            PointerPhase::Move
+        };
+        self.route_inspection_pointer(
+            application,
+            InspectionPress {
+                window,
+                pointer: None,
+                button: Some(PRIMARY_POINTER_BUTTON),
+            },
+            phase,
+            point,
+            input.moved,
+        )
+    }
+
+    fn route_inspection_pointer(
+        &mut self,
+        application: &incular_runtime::Application,
+        press: InspectionPress,
+        phase: PointerPhase,
+        point: incular_core::Offset,
+        moved: bool,
+    ) -> bool {
+        let same_contact = |entry: &InspectionPress| {
+            entry.window == press.window && entry.pointer == press.pointer
+        };
+        let selecting = self.is_selecting(press.window);
+        match phase {
+            PointerPhase::Up | PointerPhase::Cancel => {
+                // An unrelated release belongs to whatever received its
+                // press, even if a different contact started inspection.
+                let before = self.inspection_presses.len();
+                self.inspection_presses.retain(|entry| {
+                    !same_contact(entry)
+                        || (phase == PointerPhase::Up
+                            && press.button.is_some()
+                            && entry.button != press.button)
+                });
+                before != self.inspection_presses.len()
             }
-            self.note_hover(id, bounds);
-            self.hover_content = application
-                .devtools_node_overlay_geometry(id)
-                .and_then(|geometry| geometry.content_bounds);
-            if input.pressed {
-                self.emit_selection(window, id);
-                self.select_window = None;
-                self.pick_capture = Some(window);
+            PointerPhase::Down => {
+                if self.inspection_presses.contains(&press) {
+                    return true;
+                }
+                if !selecting {
+                    return false;
+                }
+                // Empty and non-primary presses also need a balanced release.
+                self.inspection_presses.push(press);
+                if press.button == Some(PRIMARY_POINTER_BUTTON) {
+                    self.inspect_at(application, press.window, point, true);
+                }
+                true
             }
+            _ if selecting => {
+                if moved {
+                    self.inspect_at(application, press.window, point, false);
+                }
+                true
+            }
+            _ => self.inspection_presses.iter().any(same_contact),
         }
-        true
+    }
+
+    fn inspect_at(
+        &mut self,
+        application: &incular_runtime::Application,
+        window: WindowId,
+        point: incular_core::Offset,
+        pressed: bool,
+    ) {
+        let target = if pressed {
+            let candidates = application.devtools_inspector_candidates(window, point);
+            self.inspection_candidates.clear();
+            self.inspection_candidates
+                .extend(candidates.iter().map(|(id, _)| *id));
+            self.inspection_candidate_window = (!candidates.is_empty()).then_some(window);
+            candidates.first().copied()
+        } else {
+            application.devtools_hit_test(window, point)
+        };
+        let Some((id, bounds)) = target else {
+            self.clear_inspection_hover();
+            return;
+        };
+        if pressed {
+            // Commit the local selection even without an attached client.
+            // Hover cleanup must not remove the selected widget.
+            let Ok(highlight) = Self::node_highlight(application, window, id) else {
+                self.clear_inspection_hover();
+                return;
+            };
+            self.highlight = Some(highlight);
+            self.last_layout_bounds_sample = None;
+            self.clear_inspection_hover();
+            self.emit_selection(window, id);
+            self.select_window = None;
+            return;
+        }
+        if self.hover != Some((id, bounds)) {
+            self.hover_label = application
+                .devtools_window_node_type_name(window, id)
+                .map(|name| chip_text(&name, bounds));
+        }
+        self.note_hover(id, bounds);
+        self.hover_content = application
+            .devtools_window_node_overlay_geometry(window, id)
+            .and_then(|geometry| geometry.content_bounds);
     }
 }
 

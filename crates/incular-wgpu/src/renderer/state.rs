@@ -1,6 +1,7 @@
 use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
+use crate::resources::NativeGpuSurface;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
 use std::collections::VecDeque;
@@ -24,19 +25,51 @@ pub struct WgpuRenderer {
     pub(super) profiler_frames: VecDeque<u64>,
     pub(super) latest_gpu_timing: Option<GpuFrameTimings>,
     pub(super) capture_requested: bool,
+    /// The scene (and scale) the surface currently shows, while its
+    /// contents are known to be intact. A frame asking for the same scene
+    /// again is settled as [`FrameOutcome::Unchanged`] without any GPU work.
+    pub(super) presented_scene: Option<PresentedScene>,
+    /// Slots of the scene lowered last; see `slots.rs`.
+    pub(super) slots: super::slots::SlotFrame,
+    /// The slot draws being lowered belong to: zero outside every slot
+    /// and inside isolated groups, which render without the table.
+    pub(super) lowering_slot: u32,
+    /// The GPU slot table this window's draws read.
+    pub(super) slot_buffer: wgpu::Buffer,
+    /// Binds `slot_buffer` to register b13 for the scene pass.
+    #[cfg(incular_d3d11)]
+    pub(super) slot_bind_group: wgpu::BindGroup,
+    /// Alpha of the opacity slot whose group the next `PushOpacity` opens.
+    pub(super) slot_opacity: Option<f32>,
     pub(super) last_capture: Option<Result<CapturedFrame, String>>,
+    pub(super) owned_layer_images: Arc<std::sync::atomic::AtomicUsize>,
     pub(super) capture_supported: bool,
     pub(super) rectangle_pipeline: DeferredPipeline,
     pub(super) text_pipeline: DeferredPipeline,
+    pub(super) clear_text_pipeline: DeferredPipeline,
     pub(super) image_pipeline: DeferredPipeline,
+    pub(super) filtered_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
     pub(super) square_rect_pipeline: DeferredPipeline,
+    pub(super) solid_rounded_rect_pipeline: DeferredPipeline,
+    pub(super) solid_square_rect_pipeline: DeferredPipeline,
     pub(super) path_pipeline: DeferredPipeline,
+    pub(super) vertex_mesh_pipeline: DeferredPipeline,
+    pub(super) filtered_path_pipeline: DeferredPipeline,
+    pub(super) erase_path_pipeline: DeferredPipeline,
+    pub(super) src_in_rgb_path_pipeline: DeferredPipeline,
+    pub(super) erase_alpha_path_pipeline: DeferredPipeline,
+    pub(super) dst_atop_rgb_path_pipeline: DeferredPipeline,
+    pub(super) add_alpha_path_pipeline: DeferredPipeline,
+    pub(super) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(super) convex_path_pipeline: DeferredPipeline,
     pub(super) composite_pipeline: DeferredPipeline,
     pub(super) straight_alpha_present_pipeline: DeferredPipeline,
     pub(super) fixed_blend_pipelines: Vec<DeferredPipeline>,
     pub(super) blur_pipeline: DeferredPipeline,
     pub(super) resample_pipeline: DeferredPipeline,
+    pub(super) alpha_blur_pipeline: DeferredPipeline,
+    pub(super) alpha_resample_pipeline: DeferredPipeline,
     pub(super) color_matrix_pipeline: DeferredPipeline,
     pub(super) blend_pipeline: DeferredPipeline,
     pub(super) stencil_rrect_increment_pipeline: DeferredPipeline,
@@ -56,12 +89,12 @@ pub struct WgpuRenderer {
     pub(super) path_instance_capacity: usize,
     pub(super) composite_instances: wgpu::Buffer,
     pub(super) composite_instance_capacity: usize,
-    pub(super) cpu_path_cache: crate::fast_hash::FastHashMap<PathMeshKey, PathMesh>,
-    pub(super) gpu_path_cache: crate::fast_hash::FastHashMap<PathMeshKey, GpuPathMesh>,
+    pub(super) cpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, PathMesh>,
+    pub(super) gpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, GpuPathMesh>,
     /// Paths the renderer builds itself for oval clips and transformed
     /// rectangles, kept by shape and size so one shape keeps one identity
     /// (and one tessellated mesh) from frame to frame and across positions.
-    pub(super) shape_paths: crate::fast_hash::FastHashMap<ShapePathKey, RetainedShapePath>,
+    pub(super) shape_paths: incular_core::fast_hash::FastHashMap<ShapePathKey, RetainedShapePath>,
     pub(super) gradient_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) gradient_sampler: wgpu::Sampler,
     pub(super) gradient_cache: RendererImageCache<GradientResourceKey, Arc<SharedGpuGradient>>,
@@ -81,32 +114,44 @@ pub struct WgpuRenderer {
     pub(super) soft_clip_layout: wgpu::BindGroupLayout,
     #[cfg(not(incular_d3d11))]
     pub(super) no_soft_clip: SoftClipBindings,
+    /// Created on the first pass that pushes a clip.
+    #[cfg(not(incular_d3d11))]
+    pub(super) soft_clip_table: Option<SoftClipTable>,
     pub(super) composite_sampler: wgpu::Sampler,
     pub(super) blur_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) blur_sampler: wgpu::Sampler,
+    pub(super) matrix_mip_sampler: wgpu::Sampler,
     pub(super) tiled_blur_samplers: [wgpu::Sampler; 2],
-    /// [`EFFECT_PARAM_SLOTS`] effect-pass parameter blocks,
+    /// `effect_param_slots` effect-pass parameter blocks,
     /// `effect_param_stride` bytes apart, bound with a dynamic offset.
     pub(super) blur_params: wgpu::Buffer,
     pub(super) effect_param_stride: u64,
+    pub(super) effect_param_slots: u64,
+    /// The next free slot of `blur_params`. Slots are not reused until the
+    /// passes that read them are submitted.
+    pub(super) effect_param_slot: u64,
     pub(super) blur_kernel_cache: HashMap<BlurKernelKey, BlurKernel>,
     pub(super) color_matrix_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) color_matrix_sampler: wgpu::Sampler,
-    pub(super) color_matrix_params: wgpu::Buffer,
     pub(super) blend_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) blend_sampler: wgpu::Sampler,
     pub(super) destination_targets: Option<DestinationTargets>,
     /// Full-surface retained scene target used only when the native compositor
     /// requires straight/postmultiplied RGB.
     pub(super) presentation_target: Option<OffscreenTarget>,
+    pub(super) retained_layer_images:
+        incular_core::fast_hash::FastHashMap<usize, super::layer_images::RetainedLayerImage>,
     pub(super) offscreen_cache:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, OffscreenCacheEntry>,
     pub(super) effect_cache:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, EffectCacheEntry>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, EffectCacheEntry>,
+    #[cfg(not(incular_d3d11))]
+    pub(super) raw_image_mipper: Option<super::image_mips::RawImageMipper>,
     pub(super) offscreen_target_pool: OffscreenTargetPool,
     /// Clip stencils for offscreen passes, shared by pass size.
     pub(super) offscreen_stencils: StencilAttachments,
-    pub(super) offscreen_cache_budget: usize,
+    /// Byte budget of the offscreen and effect caches, grown on thrash.
+    pub(super) offscreen_budget: crate::cache_budget::OffscreenBudget,
     pub(super) device_generation: u64,
     pub(super) target_width: u32,
     pub(super) target_height: u32,
@@ -115,34 +160,71 @@ pub struct WgpuRenderer {
     /// Opacity of the folded layers enclosing the commands being lowered:
     /// applied to the one image such layers contain. 1 outside them.
     pub(super) content_opacity: f32,
+    pub(super) image_paint_filter: Option<incular_painting::ColorFilter>,
+    pub(super) image_paint_opacity: f32,
     /// This frame's backdrop captures in paint order, keyed for sharing.
     pub(super) backdrop_captures: incular_painting::BackdropCaptures,
     /// The render target lowering is painting into, for backdrop sharing:
     /// 0 for the frame, a fresh value for each isolated group.
     pub(super) backdrop_scope: u64,
     pub(super) next_backdrop_scope: u64,
+    pub(super) canvas_group_count: u32,
     /// Backdrops captured this frame, by the stage that captured them, with
     /// the target pixels each covers.
-    pub(super) backdrop_capture_targets:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, (OffscreenTarget, PixelRect)>,
+    pub(super) backdrop_capture_targets: incular_core::fast_hash::FastHashMap<
+        incular_painting::LayerId,
+        (OffscreenTarget, PixelRect),
+    >,
     /// The target pixels each capturing stage copies: its own filter input,
     /// grown during lowering to cover every stage that shares the capture.
     pub(super) backdrop_capture_regions:
-        crate::fast_hash::FastHashMap<incular_painting::LayerId, PixelRect>,
+        incular_core::fast_hash::FastHashMap<incular_painting::LayerId, PixelRect>,
     pub(super) atlas_pages: RendererGlyphPages<GpuAtlasPage>,
     /// Atlas pages with batches emitted this frame. Shared eviction skips
     /// these victims: replacing a page mid-frame would rebind already
     /// emitted batches to the replacement content at submit time.
     pub(super) frame_pinned_glyph_pages: HashSet<u16>,
+    /// Masks prepared ahead for text just outside the clips.
+    pub(super) glyph_prefetch: super::glyph_prefetch::GlyphPrefetch,
+    /// Microseconds spent in `queue.submit` since the frame began encoding,
+    /// reported as part of `RenderStats::submit_us`.
+    pub(super) submit_us: u32,
+    /// Lowered batches of unchanged pictures, drawn again next lowering.
+    pub(super) picture_batches: PictureBatches,
     /// CPU staging for the six per-frame instance streams, kept between
     /// uploads so packing a frame reuses last frame's storage.
     pub(super) instance_staging: [Vec<u8>; 6],
     /// Largest upload of each stream in the current frame.
     pub(super) instance_staging_peak: [usize; 6],
+    /// The bytes last written to each stream's buffer, and that buffer.
+    /// A stream packed to the same bytes for the same buffer is not
+    /// uploaded again. Swapped with the staging vector on every upload, so
+    /// it costs no copy.
+    pub(super) instance_uploaded: [Vec<u8>; 6],
+    pub(super) instance_uploaded_to: [Option<wgpu::Buffer>; 6],
+    /// Where each stream's next upload goes, and the buffer that offset is
+    /// in. Recorded passes are submitted together at the end of a frame
+    /// and queue writes land before the submission, so every upload of a
+    /// frame needs bytes of its own.
+    pub(super) instance_cursor: [(Option<wgpu::Buffer>, u64); 6],
+    /// Passes recorded since the last submission. See
+    /// [`Self::flush_commands`].
+    pub(super) commands: super::frame_commands::CommandSlot,
+    /// When the first of `commands` was recorded.
+    pub(super) pending_since: Option<incular_core::time::Instant>,
+    /// Small buffer writes waiting for the next submission.
+    pub(super) uploads: super::upload_belt::UploadBelt,
+    /// Staging for single composite instances drawn outside a batch list.
+    pub(super) composite_upload: Vec<u8>,
     /// When [`Self::trim_idle`] is due: set by every presented frame, taken
     /// by the trim.
     pub(super) idle_trim_at: Option<Instant>,
     pub(super) counters: GpuCounters,
+    /// Spare stacks for `lower_commands_into`, one per nesting level.
+    pub(super) lowering_stacks: Vec<super::lowering::LoweringStacks>,
+    /// Pictures that started draws in the last lowered frame, while
+    /// attribution is on (`set_draw_attribution`).
+    pub(super) draw_sources: Option<Vec<crate::DrawSource>>,
 }
 impl Deref for WgpuRenderer {
     type Target = WindowGpuState;
@@ -237,8 +319,7 @@ impl WgpuRenderer {
         };
         Self::from_shared_pipeline_resources(
             shared,
-            target,
-            surface,
+            Some(NativeGpuSurface { target, surface }),
             config,
             alpha_plan,
             transparency_mode,
@@ -249,14 +330,69 @@ impl WgpuRenderer {
             pipelines,
         )
     }
+    /// Creates an offscreen-only renderer for retained layer images. It
+    /// does not open a native window or configure a swapchain.
+    #[cfg(not(incular_d3d11))]
+    pub async fn new_headless() -> Result<Self, RendererError> {
+        let shared = SharedGpuContext::new_headless().await?;
+        let device = shared.inner.device.clone();
+        let queue = shared.inner.queue.clone();
+        let texture_limit = device.limits().max_texture_dimension_2d;
+        if texture_limit < u32::from(ATLAS_PAGE_SIZE) {
+            return Err(RendererError::GlyphAtlasPageTooLarge {
+                page: ATLAS_PAGE_SIZE,
+                limit: texture_limit,
+            });
+        }
+        let size = PhysicalSize::new(0, 0);
+        // Scene shaders already emit encoded working-space color. Unlike a
+        // constrained surface, headless rendering can always avoid a second
+        // sRGB encode by choosing the ordinary unorm attachment.
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let alpha_plan = SurfaceAlphaPlan::select(
+            TransparencyMode::Transparent,
+            &[wgpu::CompositeAlphaMode::PreMultiplied],
+        )
+        .map_err(RendererError::SurfaceAlpha)?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            format,
+            width: 1,
+            height: 1,
+            present_mode: wgpu::PresentMode::Fifo,
+            alpha_mode: alpha_plan.composite_mode(),
+            view_formats: Vec::new(),
+            color_space: Default::default(),
+            desired_maximum_frame_latency: 1,
+        };
+        shared.register_pipeline_resources(
+            format,
+            create_shared_pipeline_resources(&device, &queue, format).await?,
+        );
+        let pipelines = shared
+            .pipeline_resources(format)
+            .expect("registered headless pipelines");
+        Self::from_shared_pipeline_resources(
+            shared,
+            None,
+            config,
+            alpha_plan,
+            TransparencyMode::Transparent,
+            Color::TRANSPARENT,
+            size,
+            device,
+            queue,
+            pipelines,
+        )
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "constructor takes each owned handle once and moves it into the struct literal"
     )]
     pub(super) fn from_shared_pipeline_resources(
         shared: SharedGpuContext,
-        target: WindowSurfaceTarget,
-        surface: wgpu::Surface<'static>,
+        native: Option<NativeGpuSurface>,
         config: wgpu::SurfaceConfiguration,
         alpha_plan: SurfaceAlphaPlan,
         transparency_mode: TransparencyMode,
@@ -272,19 +408,16 @@ impl WgpuRenderer {
         let rounded_rect_instances = create_rrect_buffer(&device, 1);
         let path_instances = create_path_instance_buffer(&device, 1);
         let composite_instances = create_composite_buffer(&device, 1);
+        let slot_buffer = crate::pipelines::create_slot_buffer(&device);
+        // Direct3D 11 binds a constant buffer only once it holds data.
+        #[cfg(incular_d3d11)]
+        queue.write_buffer(
+            &slot_buffer,
+            0,
+            &[0; crate::pipelines::SLOT_TABLE_BYTES as usize],
+        );
         let effect_param_stride = effect_param_stride(&device);
-        let blur_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("incular gaussian parameters"),
-            size: effect_param_stride * EFFECT_PARAM_SLOTS,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let color_matrix_params = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("incular color matrix parameters"),
-            size: std::mem::size_of::<GpuColorMatrixParams>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
+        let blur_params = create_effect_params(&device, effect_param_stride * EFFECT_PARAM_SLOTS);
         let target_width = config.width;
         let target_height = config.height;
         let device_generation = shared.inner.device_generation;
@@ -295,14 +428,14 @@ impl WgpuRenderer {
         Ok(Self {
             shared,
             window_gpu: WindowGpuState {
-                target,
-                surface,
+                native,
                 config,
                 transparency_mode,
                 background_color,
                 alpha_plan,
                 stencil: None,
                 presentation: WindowGpuPresentation::new(size),
+                headless_frame: None,
             },
             device: device.clone(),
             queue,
@@ -314,19 +447,42 @@ impl WgpuRenderer {
             profiler_frames: VecDeque::new(),
             latest_gpu_timing: None,
             capture_requested: false,
+            presented_scene: None,
+            slots: super::slots::SlotFrame::default(),
+            lowering_slot: 0,
+            slot_buffer: slot_buffer.clone(),
+            #[cfg(incular_d3d11)]
+            slot_bind_group: crate::pipelines::slot_bind_group(&device, &slot_buffer),
+            slot_opacity: None,
             last_capture: None,
+            owned_layer_images: Arc::default(),
             capture_supported,
             rectangle_pipeline: pipelines.rectangle_pipeline.clone(),
             text_pipeline: pipelines.text_pipeline.clone(),
+            clear_text_pipeline: pipelines.clear_text_pipeline.clone(),
             image_pipeline: pipelines.image_pipeline.clone(),
+            filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
             square_rect_pipeline: pipelines.square_rect_pipeline.clone(),
+            solid_rounded_rect_pipeline: pipelines.solid_rounded_rect_pipeline.clone(),
+            solid_square_rect_pipeline: pipelines.solid_square_rect_pipeline.clone(),
             path_pipeline: pipelines.path_pipeline.clone(),
+            vertex_mesh_pipeline: pipelines.vertex_mesh_pipeline.clone(),
+            filtered_path_pipeline: pipelines.filtered_path_pipeline.clone(),
+            erase_path_pipeline: pipelines.erase_path_pipeline.clone(),
+            src_in_rgb_path_pipeline: pipelines.src_in_rgb_path_pipeline.clone(),
+            erase_alpha_path_pipeline: pipelines.erase_alpha_path_pipeline.clone(),
+            dst_atop_rgb_path_pipeline: pipelines.dst_atop_rgb_path_pipeline.clone(),
+            add_alpha_path_pipeline: pipelines.add_alpha_path_pipeline.clone(),
+            covered_path_blend_pipelines: pipelines.covered_path_blend_pipelines.clone(),
+            convex_path_pipeline: pipelines.convex_path_pipeline.clone(),
             composite_pipeline: pipelines.composite_pipeline.clone(),
             straight_alpha_present_pipeline: pipelines.straight_alpha_present_pipeline.clone(),
             fixed_blend_pipelines: pipelines.fixed_blend_pipelines.clone(),
             blur_pipeline: pipelines.blur_pipeline.clone(),
             resample_pipeline: pipelines.resample_pipeline.clone(),
+            alpha_blur_pipeline: pipelines.alpha_blur_pipeline.clone(),
+            alpha_resample_pipeline: pipelines.alpha_resample_pipeline.clone(),
             color_matrix_pipeline: pipelines.color_matrix_pipeline.clone(),
             blend_pipeline: pipelines.blend_pipeline.clone(),
             stencil_rrect_increment_pipeline: pipelines.stencil_rrect_increment_pipeline.clone(),
@@ -364,45 +520,88 @@ impl WgpuRenderer {
             #[cfg(not(incular_d3d11))]
             soft_clip_layout: pipelines.soft_clip_layout.clone(),
             #[cfg(not(incular_d3d11))]
-            no_soft_clip: pipelines.no_soft_clip.clone(),
+            no_soft_clip: SoftClipTable::new(&device, &pipelines.soft_clip_layout, 1, &slot_buffer)
+                .bindings,
+            #[cfg(not(incular_d3d11))]
+            soft_clip_table: None,
             composite_sampler: pipelines.composite_sampler.clone(),
             blur_bind_group_layout: pipelines.blur_bind_group_layout.clone(),
             blur_sampler: pipelines.blur_sampler.clone(),
+            matrix_mip_sampler: pipelines.matrix_mip_sampler.clone(),
             tiled_blur_samplers: pipelines.tiled_blur_samplers.clone(),
             blur_params,
             effect_param_stride,
+            effect_param_slots: EFFECT_PARAM_SLOTS,
+            effect_param_slot: 0,
             blur_kernel_cache: HashMap::new(),
             color_matrix_bind_group_layout: pipelines.color_matrix_bind_group_layout.clone(),
             color_matrix_sampler: pipelines.color_matrix_sampler.clone(),
-            color_matrix_params,
             blend_bind_group_layout: pipelines.blend_bind_group_layout.clone(),
             blend_sampler: pipelines.blend_sampler.clone(),
             destination_targets: None,
             presentation_target: None,
+            retained_layer_images: Default::default(),
             offscreen_cache: Default::default(),
             effect_cache: Default::default(),
+            #[cfg(not(incular_d3d11))]
+            raw_image_mipper: None,
             offscreen_target_pool: OffscreenTargetPool::default(),
             offscreen_stencils: StencilAttachments::default(),
-            offscreen_cache_budget: 64 * 1024 * 1024,
+            offscreen_budget: Default::default(),
             device_generation,
             target_width,
             target_height,
             target_origin: Offset::ZERO,
             offscreen_nesting_depth: 0,
             content_opacity: 1.,
+            image_paint_filter: None,
+            image_paint_opacity: 1.,
             backdrop_captures: incular_painting::BackdropCaptures::new(),
             backdrop_scope: 0,
             next_backdrop_scope: 0,
+            canvas_group_count: 0,
             backdrop_capture_targets: Default::default(),
             backdrop_capture_regions: Default::default(),
             atlas_pages: RendererGlyphPages::new(),
             frame_pinned_glyph_pages: HashSet::new(),
+            glyph_prefetch: Default::default(),
+            submit_us: 0,
+            picture_batches: PictureBatches::default(),
             instance_staging: Default::default(),
             instance_staging_peak: [0; 6],
+            instance_uploaded: Default::default(),
+            instance_uploaded_to: Default::default(),
+            instance_cursor: Default::default(),
+            commands: Default::default(),
+            pending_since: None,
+            uploads: Default::default(),
+            composite_upload: Vec::new(),
             idle_trim_at: None,
             counters: GpuCounters::default(),
+            lowering_stacks: Vec::new(),
+            draw_sources: None,
         })
     }
+    /// Records, per lowered frame, which retained picture started each
+    /// draw batch, for [`Self::draw_sources`]. Off by default; diagnostics
+    /// tools turn it on while they show draw calls.
+    pub fn set_draw_attribution(&mut self, enabled: bool) {
+        match (enabled, &self.draw_sources) {
+            (true, None) => self.draw_sources = Some(Vec::new()),
+            (false, Some(_)) => self.draw_sources = None,
+            _ => {}
+        }
+    }
+
+    /// The pictures that started draw batches in the last lowered frame,
+    /// in painter order, one entry per visit. Empty unless
+    /// [`Self::set_draw_attribution`] is on. A frame redrawn from the
+    /// previous lowering keeps that lowering's sources.
+    #[must_use]
+    pub fn draw_sources(&self) -> &[crate::DrawSource] {
+        self.draw_sources.as_deref().unwrap_or_default()
+    }
+
     #[must_use]
     pub fn counters(&self) -> GpuCounters {
         let mut counters = self.counters_snapshot();
@@ -419,16 +618,22 @@ impl WgpuRenderer {
         // Deferred contracts do not count until compilation succeeds.
         counters.rectangle_pipeline_creations = u64::from(self.rectangle_pipeline.is_created())
             + u64::from(self.rounded_rect_pipeline.is_created())
-            + u64::from(self.square_rect_pipeline.is_created());
+            + u64::from(self.square_rect_pipeline.is_created())
+            + u64::from(self.solid_rounded_rect_pipeline.is_created())
+            + u64::from(self.solid_square_rect_pipeline.is_created());
         counters.text_pipeline_creations = u64::from(self.text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
-        counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created());
+        counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())
+            + u64::from(self.convex_path_pipeline.is_created())
+            + u64::from(self.vertex_mesh_pipeline.is_created());
         counters.surface_present_pipeline_creations =
             u64::from(self.straight_alpha_present_pipeline.is_created());
         counters.composite_pipeline_creations = [
             &self.composite_pipeline,
             &self.blur_pipeline,
             &self.resample_pipeline,
+            &self.alpha_blur_pipeline,
+            &self.alpha_resample_pipeline,
             &self.color_matrix_pipeline,
             &self.blend_pipeline,
         ]
@@ -453,6 +658,8 @@ impl WgpuRenderer {
         counters.glyph_cache_misses = atlas.glyph_cache_misses;
         counters.glyphs_rasterized = atlas.glyphs_rasterized;
         counters.glyphs_skipped = atlas.glyphs_skipped;
+        counters.glyphs_prefetched = atlas.glyphs_prefetched;
+        counters.glyph_prefetch_refusals = atlas.glyph_prefetch_refusals;
         counters.glyph_atlas_uploads = atlas.glyph_atlas_uploads;
         counters.glyph_atlas_pages = atlas.glyph_atlas_pages;
         counters.micro_glyph_rasters = atlas.micro_glyph_rasters;
@@ -468,6 +675,8 @@ impl WgpuRenderer {
         counters.raster_time_total = atlas.raster_time_total;
         counters.oversize_cache_hits = atlas.oversize_cache_hits;
         counters.oversize_cache_misses = atlas.oversize_cache_misses;
+        counters.glyph_budget_growths = atlas.glyph_budget_growths;
+        counters.glyph_page_budget = atlas.glyph_page_budget;
         counters
     }
     /// The shared application-owned GPU context used by this window.
@@ -487,12 +696,13 @@ impl WgpuRenderer {
     pub fn effect_debug_tree(&self, list: &DisplayList, scale_factor: f64) -> String {
         let scale = normalized_scale(scale_factor);
         let mut out = String::new();
-        for command in list.commands() {
+        for command in incular_rendering::expand_pictures(list.commands()) {
             match command {
                 PaintCommand::PushBlur {
                     layer,
                     blur,
                     bounds,
+                    placement,
                     ..
                 } => {
                     let source_warm = self.offscreen_cache.contains_key(layer);
@@ -500,8 +710,11 @@ impl WgpuRenderer {
                     let physical = result
                         .map(|entry| (entry.width, entry.height))
                         .unwrap_or_else(|| {
+                            let support = placement
+                                .as_deref()
+                                .map_or(*blur, |p| blur.projected_support(*p));
                             physical_debug_size(
-                                blur_bounds(*bounds, blur.sigma_x, blur.sigma_y),
+                                blur_bounds(*bounds, support.sigma_x, support.sigma_y),
                                 scale,
                             )
                         });
@@ -622,7 +835,26 @@ impl WgpuRenderer {
         }
         self.config.width = size.width;
         self.config.height = size.height;
-        self.surface.configure(&self.device, &self.config);
+        self.presented_scene = None;
+        if let Some(native) = &self.window_gpu.native {
+            native.surface.configure(&self.device, &self.config);
+        } else {
+            self.window_gpu.headless_frame =
+                Some(self.device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("headless frame"),
+                    size: wgpu::Extent3d {
+                        width: size.width,
+                        height: size.height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: self.config.format,
+                    usage: self.config.usage,
+                    view_formats: &[],
+                }));
+        }
         if self.window_gpu.stencil.take().is_some() {
             self.counters.stencil_texture_recreations += 1;
         }
@@ -634,7 +866,10 @@ impl WgpuRenderer {
     }
 
     pub(super) fn refresh_surface_alpha_plan(&mut self) -> Result<(), RendererError> {
-        let capabilities = self.surface.get_capabilities(&self.shared.inner.adapter);
+        let Some(native) = &self.window_gpu.native else {
+            return Err(RendererError::SurfaceConfigurationUnsupported);
+        };
+        let capabilities = native.surface.get_capabilities(&self.shared.inner.adapter);
         let alpha_plan =
             SurfaceAlphaPlan::select(self.transparency_mode, &capabilities.alpha_modes)
                 .map_err(RendererError::SurfaceAlpha)?;
@@ -644,6 +879,7 @@ impl WgpuRenderer {
         if self.capture_supported {
             self.config.usage.insert(wgpu::TextureUsages::COPY_SRC);
         }
+        self.presented_scene = None;
         if self.alpha_plan != alpha_plan {
             self.presentation_target = None;
             self.counters.surface_present_cached_bytes = 0;
@@ -673,8 +909,25 @@ fn capture_format_supported(format: wgpu::TextureFormat) -> bool {
 
 /// Bytes between effect parameter blocks: one block, rounded up to the
 /// device's dynamic uniform offset alignment.
+pub(super) fn create_effect_params(device: &wgpu::Device, size: u64) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("incular gaussian parameters"),
+        size,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
 fn effect_param_stride(device: &wgpu::Device) -> u64 {
     let size = std::mem::size_of::<GpuBlurParams>() as u64;
     let align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(1);
     size.div_ceil(align) * align
 }
+
+/// What the surface shows: a scene at a scale, with the slot table it was
+/// presented with.
+pub(super) type PresentedScene = (
+    incular_painting::SceneRevision,
+    f32,
+    Option<incular_painting::SlotRevision>,
+);

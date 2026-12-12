@@ -140,6 +140,8 @@ impl ShowOnScreen {
     }
 }
 
+type RevealAxis = (ScrollController, Axis, bool, ScrollPhysics);
+
 /// One enclosing viewport found by the ancestor walk.
 struct AncestorViewport {
     element: ElementId,
@@ -147,10 +149,35 @@ struct AncestorViewport {
     axis: Axis,
     reverse: bool,
     physics: ScrollPhysics,
+    centered_wheel: bool,
+    cross: Option<RevealAxis>,
+}
+
+impl AncestorViewport {
+    /// The grid's horizontal position is nested inside its vertical one
+    /// and receives reveal requests first, independently of paint order.
+    fn positions(&self) -> impl Iterator<Item = (&ScrollController, Axis, bool, ScrollPhysics)> {
+        let primary = (&self.controller, self.axis, self.reverse, self.physics);
+        let cross = self
+            .cross
+            .as_ref()
+            .map(|(controller, axis, reverse, physics)| (controller, *axis, *reverse, *physics));
+        if cross.is_some() && self.axis == Axis::Vertical {
+            [cross, Some(primary)]
+        } else {
+            [Some(primary), cross]
+        }
+        .into_iter()
+        .flatten()
+    }
 }
 
 impl WidgetTree {
-    fn enclosing_viewport(&self, element: ElementId) -> Option<AncestorViewport> {
+    fn enclosing_viewport(
+        &self,
+        element: ElementId,
+        allow_bare_grid: bool,
+    ) -> Option<AncestorViewport> {
         let mut cursor = self.parent(element);
         while let Some(candidate) = cursor {
             let kind = self
@@ -163,22 +190,57 @@ impl WidgetTree {
                     reverse,
                     physics,
                     ..
-                }) => Some((controller.clone(), *axis, *reverse, *physics)),
+                }) => Some((controller.clone(), *axis, *reverse, *physics, false)),
                 Some(RenderKind::SliverViewport { config }) => Some((
                     config.controller.clone(),
                     config.axis,
                     config.reverse,
                     config.physics,
+                    false,
                 )),
+                Some(
+                    RenderKind::ListWheelScrollView { config }
+                    | RenderKind::ListWheelViewport { config },
+                ) => {
+                    let (controller, physics) = config.scroll_interaction();
+                    Some((controller.clone(), Axis::Vertical, false, physics, true))
+                }
+                Some(
+                    RenderKind::TwoDimensionalScrollView { config }
+                    | RenderKind::TwoDimensionalViewport { config },
+                ) if allow_bare_grid
+                    || matches!(kind, Some(RenderKind::TwoDimensionalScrollView { .. })) =>
+                {
+                    let [horizontal, vertical] = config.scroll_interactions();
+                    let (
+                        (controller, axis, reverse, physics),
+                        (other, cross_axis, cross_reverse, cross_physics),
+                    ) = if config.main_axis() == Axis::Horizontal {
+                        (horizontal, vertical)
+                    } else {
+                        (vertical, horizontal)
+                    };
+                    return Some(AncestorViewport {
+                        element: candidate,
+                        controller: controller.clone(),
+                        axis,
+                        reverse,
+                        physics,
+                        centered_wheel: false,
+                        cross: Some((other.clone(), cross_axis, cross_reverse, cross_physics)),
+                    });
+                }
                 _ => None,
             };
-            if let Some((controller, axis, reverse, physics)) = found {
+            if let Some((controller, axis, reverse, physics, centered_wheel)) = found {
                 return Some(AncestorViewport {
                     element: candidate,
                     controller,
                     axis,
                     reverse,
                     physics,
+                    centered_wheel,
+                    cross: None,
                 });
             }
             cursor = self.parent(candidate);
@@ -196,6 +258,74 @@ impl WidgetTree {
                 .then(target_world)
                 .transform_rect_bbox(rect),
         )
+    }
+
+    /// Matches the horizontal-to-vertical handoff in Flutter's
+    /// RenderTwoDimensionalViewport.showInViewport. When the horizontal
+    /// position moves, the projected rectangle is the input to the
+    /// subsequent vertical reveal, not a second independent nearest-edge
+    /// calculation from the original rectangle.
+    fn show_grid_rectangle(
+        &self,
+        viewport: &AncestorViewport,
+        target: ElementId,
+        rect: Rect,
+        moves: &mut Vec<(ScrollController, f32)>,
+    ) -> Option<Rect> {
+        let (_, size) = self.element_geometry(viewport.element)?;
+        let mut handed_rect = rect;
+        let mut projected = self.rect_in_viewport(target, rect, viewport.element)?;
+        for (controller, axis, reverse, physics) in viewport.positions() {
+            if !physics.allows_implicit_scrolling() {
+                continue;
+            }
+            let geometry = self.rect_in_viewport(target, handed_rect, viewport.element)?;
+            let pixels = controller.offset();
+            let aligned = |alignment| {
+                offset_to_reveal(
+                    geometry,
+                    size,
+                    axis,
+                    reverse,
+                    pixels,
+                    alignment,
+                    SliverRevealGeometry::default(),
+                )
+            };
+            let first = aligned(0.0);
+            let last = aligned(1.0);
+            if !first.is_finite() || !last.is_finite() {
+                return None;
+            }
+            let target = pixels.clamp(first.min(last), first.max(last));
+            if target == pixels {
+                continue;
+            }
+            let clamped = target.clamp(controller.min_offset(), controller.max_offset());
+            if clamped != pixels {
+                moves.push((controller.clone(), clamped));
+            }
+            projected = project_revealed_rect(geometry, axis, reverse, pixels, target);
+            handed_rect = projected;
+        }
+        Some(projected)
+    }
+
+    fn reveal_in_wheel(
+        &self,
+        viewport: ElementId,
+        target: ElementId,
+        rect: Rect,
+    ) -> Option<RevealedOffset> {
+        let (row, offset, center_y) = self.wheel_reveal_geometry(viewport, target)?;
+        // The target's transform relative to the row excludes the wheel's
+        // current scrolling and projection. The row will face the viewer
+        // once centered. Flutter applies only the vertical center margin.
+        let bounds = self.rect_in_viewport(target, rect, row)?;
+        Some(RevealedOffset {
+            offset,
+            rect: Rect::from_origin_size(bounds.origin + Offset::new(0., center_y), bounds.size),
+        })
     }
 
     /// Gives the owning sliver first refusal on a descendant reveal (e.g.
@@ -323,7 +453,8 @@ impl Scrollable {
     /// `None` uses the target's layout bounds.
     ///
     /// Use after layout. The offset is not clamped to the scroll range.
-    /// Wheel and two-dimensional viewports are outside this query.
+    /// A wheel centers the entire row regardless of alignment. A grid
+    /// defaults to its configured main axis.
     #[must_use]
     pub fn get_offset_to_reveal(
         tree: &WidgetTree,
@@ -331,23 +462,41 @@ impl Scrollable {
         alignment: f32,
         rect: Option<Rect>,
     ) -> Option<RevealedOffset> {
+        Self::query_reveal(tree, target, alignment, rect, None)
+    }
+
+    fn query_reveal(
+        tree: &WidgetTree,
+        target: ElementId,
+        alignment: f32,
+        rect: Option<Rect>,
+        requested_axis: Option<Axis>,
+    ) -> Option<RevealedOffset> {
+        let viewport = tree.enclosing_viewport(target, true)?;
+        let (_, target_size) = tree.element_geometry(target)?;
+        let rect = rect.unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, target_size));
+        if viewport.centered_wheel {
+            return tree.reveal_in_wheel(viewport.element, target, rect);
+        }
         if !alignment.is_finite() {
             return None;
         }
-        let viewport = tree.enclosing_viewport(target)?;
-        let (_, target_size) = tree.element_geometry(target)?;
         let (_, viewport_size) = tree.element_geometry(viewport.element)?;
-        let rect = tree.rect_in_viewport(
-            target,
-            rect.unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, target_size)),
-            viewport.element,
-        )?;
-        let pixels = viewport.controller.offset();
+        let rect = tree.rect_in_viewport(target, rect, viewport.element)?;
+        let (controller, axis, reverse) = viewport
+            .cross
+            .as_ref()
+            .filter(|(_, axis, ..)| Some(*axis) == requested_axis)
+            .map_or(
+                (&viewport.controller, viewport.axis, viewport.reverse),
+                |(controller, axis, reverse, _)| (controller, *axis, *reverse),
+            );
+        let pixels = controller.offset();
         let offset = offset_to_reveal(
             rect,
             viewport_size,
-            viewport.axis,
-            viewport.reverse,
+            axis,
+            reverse,
             pixels,
             alignment,
             tree.reveal_sliver_for_rect(&viewport, target, rect),
@@ -357,8 +506,81 @@ impl Scrollable {
         }
         Some(RevealedOffset {
             offset,
-            rect: project_revealed_rect(rect, viewport.axis, viewport.reverse, pixels, offset),
+            rect: project_revealed_rect(rect, axis, reverse, pixels, offset),
         })
+    }
+
+    /// Returns the full semantics clip of the target's nearest single-child
+    /// viewport, in viewport-local coordinates after layout. Unlike the
+    /// published accessibility bounds, this includes the offscreen child.
+    /// Sliver and two-dimensional viewports use different clip policies.
+    #[must_use]
+    pub fn describe_semantics_clip(tree: &WidgetTree, target: ElementId) -> Option<Rect> {
+        let viewport = tree.enclosing_viewport(target, true)?;
+        let render = tree.render_id(viewport.element)?;
+        let RenderKind::Scroll {
+            controller,
+            axis,
+            reverse,
+            ..
+        } = tree.render_object_kind(render)?
+        else {
+            return None;
+        };
+        let (_, size) = tree.element_geometry(viewport.element)?;
+        let minimum = controller.min_offset();
+        let maximum = controller.max_offset();
+        let pixels = controller.offset();
+        let leading = if *reverse {
+            maximum - pixels
+        } else {
+            pixels - minimum
+        };
+        let travel = maximum - minimum;
+        let (origin, extent) = match axis {
+            Axis::Horizontal => (
+                Offset::new(-leading, 0.),
+                Size::maybe_new(size.width + travel, size.height)?,
+            ),
+            Axis::Vertical => (
+                Offset::new(0., -leading),
+                Size::maybe_new(size.width, size.height + travel)?,
+            ),
+        };
+        Some(Rect::from_origin_size(origin, extent))
+    }
+
+    /// Calculates a reveal with an explicit requested axis. The nearest
+    /// one-dimensional viewport always uses its own axis, even when the
+    /// caller requests the cross axis, as in Flutter.
+    #[must_use]
+    pub fn get_offset_to_reveal_with_axis(
+        tree: &WidgetTree,
+        target: ElementId,
+        alignment: f32,
+        rect: Option<Rect>,
+        axis: Axis,
+    ) -> Option<RevealedOffset> {
+        Self::query_reveal(tree, target, alignment, rect, Some(axis))
+    }
+
+    /// Reveals a top-level persistent header itself, without a descendant
+    /// target. The index is relative to the viewport's sliver list in its
+    /// latest completed layout; an explicit rectangle uses the header's
+    /// presented content coordinates.
+    ///
+    /// Returns the number of viewports that move, which may be zero even
+    /// when the header expands. Returns `None` if the indexed header has
+    /// no presented content or its layout is not ready.
+    pub fn show_persistent_header_on_screen(
+        tree: &WidgetTree,
+        viewport: ElementId,
+        sliver_index: usize,
+        options: ShowOnScreen,
+    ) -> Option<usize> {
+        tree.viewport_persistent_header_settings(viewport, sliver_index)?;
+        let child = tree.viewport_persistent_header_content(viewport, sliver_index)?;
+        Some(Self::show_on_screen(tree, child, options))
     }
 
     /// Reveals the target with the least scroll movement in each enclosing
@@ -370,8 +592,9 @@ impl Scrollable {
     /// Call after layout. For nested standard viewports, each outer viewport
     /// receives the inner viewport's projected target rectangle. Returns
     /// the number of viewports asked to move; a floating header can also
-    /// expand without moving its viewport. Wheel and two-dimensional
-    /// viewports are not handled by this method.
+    /// expand without moving its viewport. A wheel centers the target row.
+    /// A two-dimensional viewport may move both its positions and counts
+    /// as one affected viewport.
     pub fn show_on_screen(tree: &WidgetTree, target: ElementId, options: ShowOnScreen) -> usize {
         let Some((_, size)) = tree.element_geometry(target) else {
             return 0;
@@ -382,9 +605,33 @@ impl Scrollable {
         let mut object = target;
         let mut ancestor_cursor = target;
         let mut moves = Vec::new();
+        let mut extra_grid_positions = 0;
 
-        while let Some(viewport) = tree.enclosing_viewport(ancestor_cursor) {
+        while let Some(viewport) = tree.enclosing_viewport(ancestor_cursor, true) {
             ancestor_cursor = viewport.element;
+            if viewport.cross.is_some() {
+                let before = moves.len();
+                let Some(rect) = tree.show_grid_rectangle(&viewport, object, request, &mut moves)
+                else {
+                    moves.truncate(before);
+                    break;
+                };
+                extra_grid_positions += (moves.len() - before).saturating_sub(1);
+                object = viewport.element;
+                request = rect;
+                continue;
+            }
+            if viewport.centered_wheel {
+                let Some(revealed) = tree.reveal_in_wheel(viewport.element, object, request) else {
+                    break;
+                };
+                if revealed.offset != viewport.controller.offset() {
+                    moves.push((viewport.controller, revealed.offset));
+                }
+                object = viewport.element;
+                request = revealed.rect;
+                continue;
+            }
             let sliver_rect = tree.reveal_in_sliver(viewport.element, object, request, &options);
             if !viewport.physics.allows_implicit_scrolling() {
                 if let Some(rect) = sliver_rect {
@@ -429,7 +676,7 @@ impl Scrollable {
             object = viewport.element;
             request = project_revealed_rect(rect, viewport.axis, viewport.reverse, pixels, target);
         }
-        let count = moves.len();
+        let count = moves.len() - extra_grid_positions;
         for (controller, offset) in moves {
             if options.duration.is_zero() {
                 controller.reveal_at(offset);
@@ -457,27 +704,57 @@ impl Scrollable {
     /// how many viewports were asked to move.
     ///
     /// Call it after layout. A sequential sliver viewport accounts for
-    /// its preceding pinned slivers. Wheel and two-dimensional viewports
-    /// are not walked.
+    /// its preceding pinned slivers and a wheel centers the target row.
+    /// A two-dimensional scroll view aligns both positions independently
+    /// against the same target and counts as one affected viewport.
     pub fn ensure_visible(tree: &WidgetTree, element: ElementId, options: EnsureVisible) -> usize {
         let Some((_, target_size)) = tree.element_geometry(element) else {
             return 0;
         };
         let mut moves = Vec::new();
+        let mut extra_grid_positions = 0;
         let mut object = element;
         let mut first_target: Option<(ElementId, Size)> = None;
-        while let Some(viewport) = tree.enclosing_viewport(object) {
+        while let Some(viewport) = tree.enclosing_viewport(object, false) {
             let Some((_, viewport_size)) = tree.element_geometry(viewport.element) else {
                 break;
             };
             let Some((_, object_size)) = tree.element_geometry(object) else {
                 break;
             };
+            if viewport.centered_wheel {
+                let Some((_, offset, _)) = tree.wheel_reveal_geometry(viewport.element, object)
+                else {
+                    break;
+                };
+                let controller = viewport.controller;
+                let pixels = controller.offset();
+                let offset = offset.clamp(controller.min_offset(), controller.max_offset());
+                let offset = match options.alignment_policy {
+                    ScrollPositionAlignmentPolicy::Explicit => offset,
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => offset.max(pixels),
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtStart => offset.min(pixels),
+                };
+                if offset != pixels {
+                    moves.push((controller, offset));
+                }
+                first_target.get_or_insert((element, target_size));
+                object = viewport.element;
+                continue;
+            }
             // `ScrollPosition.ensureVisible`: with a recorded first target the
             // revealed rectangle is that target's box, clipped to the size of
             // the object being revealed (`object.paintBounds.intersect(
             // targetRenderObject.paintBounds)`), carried into the object.
-            let rect = match first_target {
+            // _PagePosition drops targetRenderObject when an inner view
+            // already handled it. Align the whole enclosing page instead
+            // of dragging a cell inside it to the far edge of the pager.
+            let preserved_target = if viewport.physics.page_geometry_fraction().is_some() {
+                None
+            } else {
+                first_target
+            };
+            let rect = match preserved_target {
                 Some((target, size)) => tree.rect_in_viewport(
                     target,
                     Rect::from_origin_size(
@@ -498,45 +775,48 @@ impl Scrollable {
             let Some(rect) = rect else {
                 break;
             };
-            let pixels = viewport.controller.offset();
+            let before = moves.len();
             let sliver = tree.reveal_sliver_for_rect(&viewport, object, rect);
-            let min = viewport.controller.min_offset().min(0.0);
-            let max = viewport.controller.max_offset().max(0.0);
-            let reveal = |alignment| {
-                offset_to_reveal(
-                    rect,
-                    viewport_size,
-                    viewport.axis,
-                    viewport.reverse,
-                    pixels,
-                    alignment,
-                    sliver,
-                )
-                .clamp(min, max)
-            };
-            // `_applyAxisDirectionToAlignmentPolicy`: reversed axes swap the
-            // keep-visible policies.
-            let policy = match (viewport.reverse, options.alignment_policy) {
-                (true, ScrollPositionAlignmentPolicy::KeepVisibleAtEnd) => {
-                    ScrollPositionAlignmentPolicy::KeepVisibleAtStart
+            for (controller, axis, reverse, _) in viewport.positions() {
+                let pixels = controller.offset();
+                let min = controller.min_offset().min(0.0);
+                let max = controller.max_offset().max(0.0);
+                let reveal = |alignment| {
+                    offset_to_reveal(
+                        rect,
+                        viewport_size,
+                        axis,
+                        reverse,
+                        pixels,
+                        alignment,
+                        sliver,
+                    )
+                    .clamp(min, max)
+                };
+                // Flutter swaps the keep-visible policies for a reversed position.
+                let policy = match (reverse, options.alignment_policy) {
+                    (true, ScrollPositionAlignmentPolicy::KeepVisibleAtEnd) => {
+                        ScrollPositionAlignmentPolicy::KeepVisibleAtStart
+                    }
+                    (true, ScrollPositionAlignmentPolicy::KeepVisibleAtStart) => {
+                        ScrollPositionAlignmentPolicy::KeepVisibleAtEnd
+                    }
+                    (_, policy) => policy,
+                };
+                let target = match policy {
+                    ScrollPositionAlignmentPolicy::Explicit => reveal(options.alignment),
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => reveal(1.0).max(pixels),
+                    ScrollPositionAlignmentPolicy::KeepVisibleAtStart => reveal(0.0).min(pixels),
+                };
+                if target != pixels {
+                    moves.push((controller.clone(), target));
                 }
-                (true, ScrollPositionAlignmentPolicy::KeepVisibleAtStart) => {
-                    ScrollPositionAlignmentPolicy::KeepVisibleAtEnd
-                }
-                (_, policy) => policy,
-            };
-            let target = match policy {
-                ScrollPositionAlignmentPolicy::Explicit => reveal(options.alignment),
-                ScrollPositionAlignmentPolicy::KeepVisibleAtEnd => reveal(1.0).max(pixels),
-                ScrollPositionAlignmentPolicy::KeepVisibleAtStart => reveal(0.0).min(pixels),
-            };
-            if target != pixels {
-                moves.push((viewport.controller.clone(), target));
             }
+            extra_grid_positions += (moves.len() - before).saturating_sub(1);
             first_target.get_or_insert((element, target_size));
             object = viewport.element;
         }
-        let count = moves.len();
+        let count = moves.len() - extra_grid_positions;
         for (controller, target) in moves {
             if options.duration.is_zero() {
                 controller.jump_to(target);

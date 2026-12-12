@@ -111,6 +111,34 @@ fn focused_gate(focus: bool, release: bool) {
 }
 
 #[test]
+fn mobile_outside_touch_blurs_in_a_browser_but_not_on_a_native_host() {
+    for platform in [TextShortcutPlatform::Android, TextShortcutPlatform::Ios] {
+        for browser in [false, true] {
+            let node = FocusNode::new();
+            let mut runtime = mount([box_(), field(&node, true).into()], platform);
+            runtime.set_browser_text_input(browser);
+            assert!(node.has_primary_focus());
+
+            sample(
+                &mut runtime,
+                PointerPhase::Down,
+                OUTSIDE,
+                PointerDeviceKind::Touch,
+            );
+            assert_eq!(node.has_primary_focus(), !browser);
+
+            sample(
+                &mut runtime,
+                PointerPhase::Up,
+                OUTSIDE,
+                PointerDeviceKind::Touch,
+            );
+            assert_eq!(node.has_primary_focus(), !browser);
+        }
+    }
+}
+
+#[test]
 fn a_focused_editor_receives_pointer_down_outside() {
     focused_gate(true, false);
 }

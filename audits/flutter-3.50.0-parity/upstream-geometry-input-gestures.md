@@ -342,3 +342,22 @@ a 1→2→3→2 contact sequence. It reports rotation +π after crossing the
 first two-contact line, rebases after a contact is replaced, and reports
 −π crossing the new line in the opposite direction. The focal points,
 deltas, callback count, and end sequence match; no tap is delivered.
+
+## Moving a leader link between a parent and child
+
+The unchanged `widgets/framework_test.dart:1794` changes the owner of
+one link from a parent layer to a nested child layer without an
+exception. The native fixture keeps both leaders and the follower
+mounted through the swap and a swap back. The follower's published
+bounds, paint, and hit move from (30,40) to (54,58) and back. In both
+frameworks the supplementary probe hits the currently linked follower
+rather than its unlinked position.
+
+The supplementary Flutter probe also exposes a difference on the
+return trip: the child clears the old link's cached `leaderSize` after
+the parent has published its new size. The leader and top-left
+follower still work, but that cached size is null. Incular clears by
+publisher identity and retains the new parent's 65×50 size. This
+extra difference is not an outcome of the original forward-only
+registration. One exact Flutter, one supplemental Flutter, and
+12 focused native checks passed.

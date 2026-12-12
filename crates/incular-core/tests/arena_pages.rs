@@ -1,8 +1,5 @@
-use incular_core::memory::{CountingAllocator, heap_stats};
+use incular_core::memory::heap_stats;
 use incular_core::{Arena, ArenaId};
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
 fn large_arena_limits_spare_capacity_and_preserves_cross_page_ids() {

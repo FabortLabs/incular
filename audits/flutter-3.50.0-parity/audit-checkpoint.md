@@ -1,10 +1,13 @@
 # Audit continuation checkpoint
 
-Status: **open**. This is audit and evidence only, not authorization to change
-framework behavior. Pinned Flutter 3.50.0 and Incular source are listed in
-[README](README.md); report the implementation revision actually tested if it
-changes. Read [coverage ledger](coverage-ledger.md), [contract review](contract-review.md),
-and [focused comparisons](focused-comparisons.md) before duplicating a probe.
+Status: **open**. The initial registration ledger review now covers all
+cataloged scenarios; behavioral verification and implementation fixes continue.
+See the dated baseline in [README](README.md) and run the coverage validator
+for live results. Report which implementation revision and platform actually
+ran. Read the [coverage ledger](coverage-ledger.md),
+[contract review](contract-review.md), and
+[focused comparisons](focused-comparisons.md) before duplicating a probe.
+The historical checkpoints below retain the state at each recorded slice.
 
 ## Verification backlog
 
@@ -922,3 +925,230 @@ The [long press mask recheck](upstream-current-route-aspect-and-long-press.md#lo
 repairs a historical mismatch: changing buttons before the hold
 deadline cancels the pending long press without affecting the next
 press or an already accepted hold.
+
+## Live worktree progress
+
+- 5 December 2026. Compared 8,645 of 8,856 original Flutter registrations
+  (97.62%), with 7,998 matches. The bounded foreground blur scale and
+  quarter-turn fix passed pinned Flutter and mounted Vulkan checks. This
+  was an additional probe, so the registration counts are unchanged.
+  Next, investigate bounded diagonal placement against Impeller.
+
+- 5 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. Pinned Flutter and mounted Vulkan verified the
+  [bounded foreground diagonal fix](upstream-image-filter-lifecycle.md#bounded-foreground-gaussian-under-diagonal-placement).
+  The foreground and backdrop probes reproduced clear corner samples in
+  Incular where Impeller produced a halo. Both fixes passed pinned
+  Flutter and Vulkan, with 33 focused Rust checks passing across mounted
+  filters, filter configuration, and shader readback. Docs lint and type
+  checks passed. The original counts are unchanged.
+
+- 5 December 2026. Started the remaining bounded halo-edge comparison.
+  The existing half-alpha red and opaque blue control records matching
+  color exclusion and normalization, with a wider extent in Incular.
+  Pinned six additional Impeller scanlines. A radius-only change
+  regressed sigma 3 and a previously matched neighboring-color edge,
+  so the exact halo remains open. Next, diagnose the Shader Model 5
+  build failure blocking default Windows renderer comparisons.
+
+- 5 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. The default Windows D3D11 renderer now builds,
+  and every emitted Shader Model 5 entry point passes the native compiler.
+  Both the Hello and Canvas layers examples opened without a renderer
+  error in the final runs. Vulkan coverage and filter checks passed.
+  Next, isolate three Canvas image color-byte differences reproduced on
+  Windows Vulkan with the branch's original shaders.
+
+- 5 December 2026. The Windows formatter now checks large packages in
+  batches. The check completed within Windows' command-line length
+  limit and reported existing formatting drift. The native
+  shader recheck and 33 focused Vulkan shader, coverage, sampling, and
+  difference-clip tests passed. Workspace Clippy and rustdoc still
+  report the existing `incular-core` lint failures and `incular-assets`
+  broken documentation links.
+
+- 5 December 2026. DX12 reproduced the same three baseline Canvas image
+  byte differences as Vulkan. Premultiplying in the ordinary image
+  fragment shader produced the same output. These authored cases are
+  outside the original tally.
+
+- 5 December 2026. A real browser smoke run caught zero WebGL2 frames
+  because the clip layout required a fragment storage buffer. The
+  browser renderer now packs the same clip records into an unsigned
+  texture. Quarter-row search, mip-chain sampling, and interpolation
+  also use WebGL2-compatible operations. Canvas layers presented on
+  WebGPU and WebGL2 after these fixes. Native D3D11 shader compilation,
+  workspace check, and 40 targeted Vulkan shader, coverage, and
+  projective tests passed.
+
+- 6 December 2026. The final browser smoke run presented one WebGPU
+  frame and eleven WebGL2 frames, with nonblank Canvas layers captures.
+  Windows Vulkan still differed in four vertex pixel comparisons
+  with the original native interpolation. The next renderer comparison
+  is the vertex color and texture-coordinate rounding in those cases.
+
+- 6 December 2026. Compared 8,645 of 8,856 original registrations (97.62%),
+  with 7,998 matches. The unshaded vertex-color rounding fix matches
+  three fresh Flutter fixture frames on both Windows Vulkan and DX12.
+  Next, compare the ordinary Canvas image pixel with matched coverage
+  and a two-level red difference.
+
+- 6 December 2026. The fractional Canvas image edge fix matches all
+  4,800 fixture pixels on both Windows Vulkan and DX12. The three
+  Vulkan image-edge checks passed. The original-case tally is 8,645
+  compared and 7,998 matches. Next, isolate the two atlas Overlay
+  bytes against a fresh Flutter capture.
+
+- 6 December 2026. Atlas Overlay now matches the two previously
+  differing red bytes. Windows Vulkan and DX12 match all 3,520 atlas
+  pixels from the fresh Flutter capture. The original-case tally is
+  8,645 compared and 7,998 matches. Next, test byte rounding after
+  shader dither in the remaining shaded vertex comparisons.
+
+- 6 December 2026. The shaded vertex rounding fix passed all seven
+  vertex tests on Windows Vulkan and DX12. The three fresh Flutter
+  captures matched 4,864 fixture pixels. Original registrations remain
+  at 8,645 of 8,856 compared (97.62%), with 7,998 matches.
+
+- 6 December 2026. Pushed nine parity commits through `1528e5689`
+  to `origin/flutter-3.50-parity`. The audit still covers 8,645 of
+  8,856 original cases (97.62%), with 7,998 matches. The next probe
+  separates bounded blur's halo edge from the source snapshot's
+  pixel alignment and the position of its sampling rectangle.
+
+- 6 December 2026. Pixel-aligned bounded foreground blur now matches four
+  exact Flutter halo scanlines and the offset red-blue sampling-rectangle
+  case. The pinned Impeller probe, focused Vulkan tests, D3D11 shader
+  validation, WebGPU and WebGL2 example smoke checks, and the workspace
+  compile check passed. These authored probes leave the original tally at
+  8,645 of 8,856 compared (97.62%), with 7,998 matches. Next is fractional
+  source placement, where Impeller's halo shifts by a pixel at a half-pixel
+  origin.
+
+- 6 December 2026. Full-resolution bounded blur now keeps the fractional
+  snapshot origin and matches the five Flutter placement positions for
+  each of the four exact scanlines. Pinned Impeller passed the bounded
+  probe and Flutter's default test renderer passed both placement tests.
+  The separate unbounded scaled Gaussian control varies by one alpha
+  level under Impeller. The original tally remains 8,645 of 8,856
+  compared (97.62%), with 7,998 matches. Next are the wider bounded halos,
+  starting with sigma 5 through 12 across the first downsample transition.
+
+- 6 December 2026. Applied the calibrated sigma before selecting the
+  full-resolution bounded blur path. The paired tests now compare 40 exact
+  scanlines across four sigmas, two source widths, and five placements.
+  Original coverage remains 8,645 of 8,856 (97.62%), with 7,998 matches.
+  At sigma 6 a four-pixel source shows a wider halo on Incular, x13 through
+  x50 versus x20 through x43 on Flutter. Wider kernels now have reference
+  scanlines at sigma 6, 8, and 12 to guide the downsample work.
+
+- 6 December 2026. Pushed the three bounded foreground blur follow-ups
+  through 08697b0ae to origin/flutter-3.50-parity. The original centered
+  and translated Flutter widget blur registrations were already paired
+  matches. The current probes cover bounded raster behavior absent from
+  those registrations. The paired tally remains 8,645 of 8,856 (97.62%),
+  with 7,998 matches. Work continues on the downsampled halo.
+
+- 6 December 2026. Bounded foreground blur now matches eight downsampled
+  Flutter scanlines at sigma 6, 8, and 12 across integral and half-pixel
+  placements. The sigma-6 halo with a four-pixel source reduces from
+  x13..50 to the reference x20..43. Half- and quarter-resolution paths
+  mask the four prefilter taps before convolving, then expand the
+  normalized output. The audit still has 8,645 of 8,856 original cases
+  compared (97.62%), with 7,998 matches. Next are the wider 1/8 and 1/16
+  paths, where Impeller changes the tap count.
+
+- 6 December 2026. Incular: 8,645 of 8,856 original Flutter cases
+  compared (97.62%); 7,998 match. The parity branch is merged into
+  master and every crate's tests now build as one binary. A Hero placeholder under an
+  offstage route no longer breaks paint invariants, which fixes 37 of
+  the 192 failing tests. The facade Hero tests now fly through the real
+  frame loop and pin Flutter's pop shuttle position. Next I'm fixing the
+  material sliver app bar and view collection failures.
+
+## 2026-12-06 (later): test suite recovery after the merge
+
+Incular: 8,645 of 8,856 original Flutter cases compared (97.62%); 7,998 match.
+
+Pushed `d913adbef` and `f49a19652`: expanded display lists in the remaining
+paint tests, two-lobe elevation shadows, and stale contracts realigned
+with Flutter (deferred focus on detached nodes, always-scrollable over
+bouncing, retained conic oval clips, mipmap/cubic filter quality, f64
+clamping cases). The architecture spec reviews the edges the parity
+work added. Local, unpushed: `DragGestureDetector::with_kind` now uses
+its device's pan slop, and raw tap details are dispatched after the
+arena award in the timing tests. Next: move about 100 unit tests that
+the merge left under `src/` into `tests/` (devtools, wgpu, widgets),
+then the remaining ~70 failures, then the ledger's 647 mismatches.
+
+## 2026-12-07: scroll physics chains
+
+Incular: 8,645 of 8,856 original Flutter cases compared (97.62%); 8,004 match.
+
+`ScrollPhysics` keeps the ordered chain it was composed from alongside
+its flattened value. `should_update` compares that chain like Flutter's
+`shouldUpdate`, and a mounted view that gets an updating policy
+recreates its position (`ScrollController::position_id`) with the old
+pixels, extents and activity. This closes scroll_physics_test.dart :43,
+:67, :439, :479, :538 and :576. Next: the remaining paired mismatches,
+grouped by evidence cluster.
+
+## 2026-12-08: window kinds
+
+Incular: 8,647 of 8,856 original Flutter cases compared (97.64%); 8,026 match.
+
+Windows carry a `WindowKind` (regular, dialog, tooltip, popup,
+satellite), Flutter's window controller classes. The scope reports it,
+the desktop host styles it, and tooltips never activate. This closes 22
+`windowing_test.dart` cases: scope identity and activation for every
+kind, and mounting dialog and satellite windows. The eight
+windowing-disabled cases stay open (typed `Unsupported` errors instead
+of a thrown `UnsupportedError`).
+
+## 2026-12-08: system context menu widget
+
+Incular: 8,647 of 8,856 original Flutter cases compared (97.64%); 8,030 match.
+
+`SystemContextMenu` is now a widget a field's context-menu builder
+returns, as in Flutter. The runtime shows the native menu while it is
+mounted, moves it with the selection, hides it with the toolbar, and a
+platform dismissal hides the toolbar that mounted it. This closes four
+`system_context_menu_test.dart` cases (:113, :227, :295, :478): show and
+hide, an empty item list, default titles, and multiple instances.
+
+## 2026-12-08: v35 TrueType hinting
+
+Incular: 8,647 of 8,856 original Flutter cases compared (97.64%); 8,030 match.
+
+On Linux and Android, glyphs are now hinted with FreeType's v35
+interpreter, the one Flutter's engine builds there, through a patched
+`vendor/skrifa`; Windows keeps DirectWrite-style vertical hinting. The embedded
+`FlutterTest` square at 42 ppem now fills 42 whole rows like the golden,
+instead of 41 rows plus two half-coverage rows. The two editable-text
+selection originals (:297, :9728) stay partial until their Linux
+originals are replayed; no Linux host was available.
+
+## 2026-12-08: typed errors count as Flutter's throws
+
+Incular: 8,670 of 8,856 original Flutter cases compared (97.90%); 8,104 match.
+
+The maintainer decided that Incular keeps typed `Result` errors (and
+compile-time rejection) where Flutter throws or asserts. Under that
+decision, 74 registrations whose only open difference was how the error
+is delivered now count as matches. Each was re-read against its original
+comparison: the same misuse is rejected, with the same resulting state.
+[upstream-error-shape.md](upstream-error-shape.md) lists them and the
+rows that stay open because the behavior itself differs.
+
+## 2026-12-08: application render boxes
+
+Incular: 8,671 of 8,856 original Flutter cases compared (97.91%); 8,109 match.
+
+Applications can now write a `RenderBox` and mount it with a leaf,
+single-child or multi-child `RenderObjectWidget`. The box is created once
+per element and updated in place. `WidgetTree::set_debug_check_intrinsic_sizes`
+gives Flutter's dry/actual baseline consistency check. Four dry-baseline
+cases in `cached_intrinsics_test.dart` and the non-visiting child case in
+`render_object_widget_test.dart` now match; see
+[upstream-render-box-api.md](upstream-render-box-api.md). Shared dry/actual
+baseline call counts (`:169`) remain a difference.

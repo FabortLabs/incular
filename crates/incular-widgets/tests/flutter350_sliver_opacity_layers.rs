@@ -30,6 +30,7 @@ fn paint(tree: &mut WidgetTree, at: Instant) -> DisplayList {
 
 fn opacity(display: &DisplayList) -> (LayerId, f32, u64) {
     let records: Vec<_> = display
+        .expanded()
         .commands()
         .iter()
         .filter_map(|op| match op {
@@ -53,7 +54,7 @@ fn amount(widget: Widget, byte: u8) {
     let (_, alpha, generation) = opacity(&display);
     assert_eq!(alpha, f32::from(byte) / 255.);
     assert_eq!(
-        display.commands().iter().any(|op| matches!(
+        display.expanded().commands().iter().any(|op| matches!(
             op,
             PaintCommand::Rect {
                 color: Color::WHITE,
@@ -97,7 +98,7 @@ fn repaint_keeps_layer(build: impl Fn(Color) -> Widget) {
     assert_eq!(first.0, second.0);
     assert_eq!(second.1, 128. / 255.);
     assert_ne!(first.2, second.2);
-    assert!(changed.commands().iter().any(|op| matches!(
+    assert!(changed.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::BLACK,
@@ -149,7 +150,7 @@ fn overlapping_sliver_rows_share_one_half_opacity_isolation() {
     let mut group_depth = 0;
     let mut groups = 0;
     let mut draws = 0;
-    for op in list.commands() {
+    for op in list.expanded().commands() {
         match op {
             PaintCommand::PushOpacity { alpha, .. } => {
                 assert_eq!(*alpha, 128. / 255.);
@@ -212,42 +213,55 @@ fn transparent_group_resume(extent: f32) {
             .iter()
             .any(|(_, node)| node.label.as_deref() == Some("fading child"))
     };
-    assert!(!paint(&mut tree, at).commands().iter().any(|op| matches!(
-        op,
-        PaintCommand::Rect {
-            color: Color::WHITE,
-            ..
-        }
-    )));
+    assert!(
+        !paint(&mut tree, at)
+            .expanded()
+            .commands()
+            .iter()
+            .any(|op| matches!(
+                op,
+                PaintCommand::Rect {
+                    color: Color::WHITE,
+                    ..
+                }
+            ))
+    );
     let original_child = tree.element_with_key(&key.into()).unwrap();
     tree.update_semantics();
     assert!(!entry(&tree));
 
     tree.update(root, build(0., true)).unwrap();
-    assert!(!paint(&mut tree, at).commands().iter().any(|op| matches!(
-        op,
-        PaintCommand::Rect {
-            color: Color::WHITE,
-            ..
-        }
-    )));
+    assert!(
+        !paint(&mut tree, at)
+            .expanded()
+            .commands()
+            .iter()
+            .any(|op| matches!(
+                op,
+                PaintCommand::Rect {
+                    color: Color::WHITE,
+                    ..
+                }
+            ))
+    );
     tree.update_semantics();
     assert!(entry(&tree));
 
     tree.update(root, build(0.5, false)).unwrap();
     let list = paint(&mut tree, at);
     assert!(
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::PushOpacity { .. })),
         "visible group must be submitted at viewport {extent}: {:?}; offset {:?}; child {:?}; diagnostics {:?}",
-        list.commands(),
+        list.expanded().commands(),
         scroll.offset(),
         tree.element_bounds(original_child),
         tree.diagnostics(),
     );
     assert_eq!(opacity(&list).1, 128. / 255.);
-    assert!(list.commands().iter().any(|op| matches!(
+    assert!(list.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::Rect {
             color: Color::WHITE,
@@ -281,6 +295,7 @@ fn nested_clip_and_opacity_preserve_outer_to_inner_effect_order() {
         tree.mount(build(opacity_outside)).unwrap();
         let list = paint(&mut tree, Instant::now());
         let scopes: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|op| match op {
@@ -341,7 +356,8 @@ fn implicit_sliver_opacity_isolates_all_rows_together() {
     let list = draw_overlap(&mut tree, Instant::now());
     assert_eq!(opacity(&list).1, 128. / 255.);
     assert_eq!(
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter(|op| matches!(
                 op,
@@ -411,7 +427,7 @@ fn animated_sliver_retains_semantics_only_when_requested(source: &str) {
     let check = |tree: &mut WidgetTree, now, drawn, announced| {
         let list = draw_overlap(tree, now);
         assert_eq!(
-            list.commands().iter().any(|op| matches!(
+            list.expanded().commands().iter().any(|op| matches!(
                 op,
                 PaintCommand::Rect {
                     color: Color::WHITE,
@@ -484,7 +500,7 @@ fn animation_backed_box_fade_can_keep_semantics_at_zero_opacity() {
     let at = Instant::now();
     let check = |tree: &mut WidgetTree, expected| {
         let list = paint(tree, at);
-        assert!(!list.commands().iter().any(|op| matches!(
+        assert!(!list.expanded().commands().iter().any(|op| matches!(
             op,
             PaintCommand::Rect {
                 color: Color::WHITE,

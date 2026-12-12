@@ -1,3 +1,6 @@
+//! Allocation count (not time) of laying out 2,500 message labels: distinct
+//! labels, then one repeated label that the layout cache should serve.
+//! Prints `metric=value` pairs that `scripts/bench.py` records.
 use incular_text::{TextAlign, TextEngine, TextLayoutOptions, TextStyle};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -36,9 +39,11 @@ fn main() {
             let text = if repeated { "Read" } else { label };
             std::hint::black_box(engine.layout_with_options(text, &style, options));
         }
-        println!(
-            "repeated={repeated} allocations={}",
-            CALLS.load(Relaxed) - before
-        );
+        let metric = if repeated {
+            "repeated_label_allocations"
+        } else {
+            "distinct_labels_allocations"
+        };
+        println!("{metric}={}", CALLS.load(Relaxed) - before);
     }
 }

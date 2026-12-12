@@ -241,7 +241,8 @@ fn maintained_app(builds: &Rc<Cell<u32>>) -> Application {
 /// lists carry local rects with scroll/padding translations applied as
 /// separate transforms, so sizes alone prove the resolved padding.
 fn painted_sizes(list: &DisplayList) -> Vec<Size> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, .. } => Some(rect.size),

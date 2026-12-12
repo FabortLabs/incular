@@ -32,15 +32,16 @@ pub use clipping::{
 };
 pub use padding_alignment::{Align, AlignBuilder, Center, CenterBuilder, Padding, PaddingBuilder};
 pub use painting::{
-    ColoredBox, ColoredBoxBuilder, CustomPaint, CustomPaintBuilder, Placeholder,
-    PlaceholderBuilder, RepaintBoundary, RepaintBoundaryBuilder,
+    ColoredBox, ColoredBoxBuilder, CustomPaint, CustomPaintBuilder, CustomPaintCacheHintError,
+    Placeholder, PlaceholderBuilder, RepaintBoundary, RepaintBoundaryBuilder,
 };
 pub use sizing_constraints::{
-    Builder, ConstrainedBox, ConstrainedBoxBuilder, ConstraintsTransformBox, IntrinsicHeight,
-    IntrinsicHeightBuilder, IntrinsicWidth, IntrinsicWidthBuilder, LayoutBuilder, LimitedBox,
-    LimitedBoxBuilder, MaxIntrinsicSize, OverflowBox, OverflowBoxBuilder, OverflowBoxFit, PreferredSize,
-    PreferredSizeBuilder, SizedBox, SizedBoxBuilder, SizedOverflowBox, SizedOverflowBoxBuilder,
-    UnconstrainedBox, UnconstrainedBoxBuilder,
+    Builder, ConstrainedBox, ConstrainedBoxBuilder, ConstraintsTransformBox,
+    ConstraintsTransformPreset, IntrinsicHeight, IntrinsicHeightBuilder, IntrinsicWidth,
+    IntrinsicWidthBuilder, LayoutBuilder, LimitedBox, LimitedBoxBuilder, MaxIntrinsicSize,
+    OverflowBox, OverflowBoxBuilder, OverflowBoxFit, PreferredSize, PreferredSizeBuilder, SizedBox,
+    SizedBoxBuilder, SizedOverflowBox, SizedOverflowBoxBuilder, UnconstrainedBox,
+    UnconstrainedBoxBuilder,
 };
 pub use split_view::{SplitPosition, SplitView, SplitViewBuilder};
 pub use transforms::{FractionalTranslation, FractionalTranslationBuilder, RotatedBox};

@@ -228,6 +228,64 @@ fn window_bounds_enclose_every_root() {
 }
 
 #[test]
+fn scale_only_changes_update_window_and_node_bounds_without_replacing_focus() {
+    let mut semantics = SemanticsTree::new();
+    let child = insert(&mut semantics, "focused", vec![]);
+    let mut node = semantics.node(child).unwrap().clone();
+    node.bounds = rect(8.0, 12.0, 16.0, 20.0);
+    node.state.focused = true;
+    semantics.update(child, node);
+    semantics.set_roots([child]);
+    let revision = semantics.revision();
+
+    let mut projection = AccessKitProjection::new();
+    let mut tree = Tree::new(update(&mut projection, &semantics), true);
+    let native_id = projection.native_node_id(child).unwrap();
+    let focus_id = tree.state().focus().unwrap().id();
+    let expect_bounds = |tree: &Tree, expected| {
+        let state = tree.state();
+        assert_eq!(state.root().bounding_box(), Some(expected));
+        let focus = state.focus().unwrap();
+        assert_eq!(focus.id(), focus_id);
+        assert_eq!(focus.bounding_box(), Some(expected));
+    };
+    let hit = |tree: &Tree, x, y| {
+        tree.state()
+            .root()
+            .node_at_point(
+                accesskit::Point::new(x, y),
+                &accesskit_consumer::common_filter_with_root_exception,
+            )
+            .map(|node| node.id())
+    };
+    expect_bounds(&tree, accesskit::Rect::new(8., 12., 24., 32.));
+    assert_eq!(hit(&tree, 9., 13.), Some(focus_id));
+
+    for (scale, bounds) in [
+        (1.5, accesskit::Rect::new(12., 18., 36., 48.)),
+        (2., accesskit::Rect::new(16., 24., 48., 64.)),
+        (1., accesskit::Rect::new(8., 12., 24., 32.)),
+    ] {
+        let patch = projection
+            .sync(&semantics, scale)
+            .expect("scale-only update");
+        assert_eq!(patch.kind(), AccessKitUpdateKind::Incremental);
+        let patch = patch.into_accesskit();
+        assert_eq!(patch.nodes.len(), 2);
+        tree.update_and_process_changes(patch, &mut Ignore);
+        expect_bounds(&tree, bounds);
+        assert_eq!(hit(&tree, bounds.x0 + 1., bounds.y0 + 1.), Some(focus_id));
+        if scale != 1. {
+            assert_ne!(hit(&tree, 9., 13.), Some(focus_id));
+        }
+        assert_eq!(semantics.revision(), revision);
+        assert_eq!(projection.native_node_id(child), Some(native_id));
+        assert!(projection.sync(&semantics, scale).is_none());
+    }
+    assert!(projection.sync(&semantics, f64::NAN).is_none());
+}
+
+#[test]
 fn mobile_updates_list_every_root() {
     let mut semantics = SemanticsTree::new();
     let first = insert(&mut semantics, "first", vec![]);
@@ -320,12 +378,26 @@ fn checked_publication_rejects_empty_children_and_does_not_emit_orphans() {
     semantic.update_geometry(orphan, empty, &[]);
     let mut published = Published::default();
     let issue = published.publish_visible_tree(&semantic).unwrap_err();
-    assert_eq!(issue.nodes(), &[InvisibleSemanticsNode { node: child, parent: Some(root), bounds: empty }]);
+    assert_eq!(
+        issue.nodes(),
+        &[InvisibleSemanticsNode {
+            node: child,
+            parent: Some(root),
+            bounds: empty
+        }]
+    );
     assert!(published.0.is_empty());
 
     semantic.update_geometry(child, rect(0., 0., 2., 2.), &[]);
     published.publish_visible_tree(&semantic).unwrap();
     assert_eq!(published.0.len(), 1);
     assert_eq!(published.0[0].root, Some(root));
-    assert_eq!(published.0[0].nodes.iter().map(|n| n.id).collect::<Vec<_>>(), [child, root]);
+    assert_eq!(
+        published.0[0]
+            .nodes
+            .iter()
+            .map(|n| n.id)
+            .collect::<Vec<_>>(),
+        [child, root]
+    );
 }

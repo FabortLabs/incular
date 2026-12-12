@@ -174,11 +174,11 @@ fn attributed_alternate_values_keep_their_own_utf16_spans_and_clear_on_plain_upd
         assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
         if increased {
             assert_eq!(node.state.increased_value.as_deref(), Some("test value"));
-            assert_eq!(attrs.increased_value, [up.clone()]);
+            assert_eq!(attrs.increased_value, std::slice::from_ref(&up));
             assert!(attrs.decreased_value.is_empty());
         } else {
             assert_eq!(node.state.decreased_value.as_deref(), Some("test value"));
-            assert_eq!(attrs.decreased_value, [down.clone()]);
+            assert_eq!(attrs.decreased_value, std::slice::from_ref(&down));
             assert!(attrs.increased_value.is_empty());
         }
     }
@@ -344,5 +344,94 @@ fn nested_semantics_recomputes_spans_without_absorbing_an_explicit_boundary() {
     assert_eq!(
         child.semantic.state.text_attributes.as_ref().unwrap().label,
         [StringAttribute::spell_out(0..4)]
+    );
+}
+
+#[test]
+fn attributed_widget_diagnostic_and_published_update_match_flutter() {
+    let annotation = Semantics::new(Placeholder::new())
+        .attributed_label(annotated("label", StringAttribute::spell_out(0..5)))
+        .attributed_value(annotated("value", StringAttribute::locale(0..5, "en-MX")))
+        .attributed_hint(annotated("hint", StringAttribute::spell_out(1..2)));
+    assert_eq!(
+        annotation.to_string(),
+        concat!(
+            "Semantics(container: false, properties: SemanticsProperties, ",
+            "attributedLabel: \"label\" [SpellOutStringAttribute(TextRange(start: 0, end: 5))], ",
+            "attributedValue: \"value\" [LocaleStringAttribute(TextRange(start: 0, end: 5), en-MX)], ",
+            "attributedHint: \"hint\" [SpellOutStringAttribute(TextRange(start: 1, end: 2))])",
+        ),
+    );
+    let constraints = Constraints::tight(Size::new(800., 600.));
+    let scene = |child: Widget| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Semantics::new(child)
+                .container(true)
+                .explicit_child_nodes(true),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(scene(Placeholder::new().into())).unwrap();
+    runtime.run_frame(constraints).unwrap();
+    let mut projection = MobileAccessibilityProjection::new();
+    let initial = projection.sync(runtime.tree().semantics()).unwrap();
+    let [root_before] = initial.nodes.as_slice() else {
+        panic!("only the view's semantic root is present initially");
+    };
+    let application = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(application, scene(annotation.into()))
+        .unwrap();
+    runtime.run_frame(constraints).unwrap();
+    let update = projection.sync(runtime.tree().semantics()).unwrap();
+    let [root_id] = update.roots.as_slice() else {
+        panic!("single semantic root");
+    };
+    assert_eq!(*root_id, root_before.native_id);
+    assert_eq!(update.nodes.len(), 2);
+    let root = update
+        .nodes
+        .iter()
+        .find(|node| node.native_id == *root_id)
+        .unwrap();
+    let [child_id] = root.children.as_slice() else {
+        panic!("one child in traversal order");
+    };
+    let child = update
+        .nodes
+        .iter()
+        .find(|node| node.native_id == *child_id)
+        .unwrap();
+    assert!(child.children.is_empty());
+    assert_eq!(child.semantic.label.as_deref(), Some("label"));
+    assert_eq!(child.semantic.value.as_deref(), Some("value"));
+    assert_eq!(child.semantic.description.as_deref(), Some("hint"));
+    let attributes = child.semantic.state.text_attributes.as_ref().unwrap();
+    assert_eq!(attributes.label, [StringAttribute::spell_out(0..5)]);
+    assert_eq!(attributes.value, [StringAttribute::locale(0..5, "en-MX")]);
+    assert_eq!(attributes.hint, [StringAttribute::spell_out(1..2)]);
+}
+
+#[test]
+fn diagnostics_distinguish_explicit_attribution_from_plain_replacement() {
+    let announcement = Semantics::new(Placeholder::new())
+        .attributed_label(AttributedString::new("line 1\nline 2"))
+        .attributed_hint(annotated("🦄", StringAttribute::spell_out(0..2)));
+    assert!(format!("{announcement:?}").contains("attributedLabel: \"line 1\\nline 2\""));
+    let updated = announcement.label("plain");
+    assert!(updated.to_string().contains("label: \"plain\""));
+    assert!(!updated.to_string().contains("attributedLabel"));
+    assert!(updated.to_string().contains("attributedHint: \"🦄\""));
+    assert_eq!(
+        updated
+            .explicit()
+            .unwrap()
+            .state
+            .text_attributes
+            .as_ref()
+            .unwrap()
+            .hint,
+        [StringAttribute::spell_out(0..2)]
     );
 }

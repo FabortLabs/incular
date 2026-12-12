@@ -18,6 +18,7 @@ For generated Rust signatures and item-level documentation, use
 | `desktop` | Native runner with Direct3D 11 on Windows, Metal on macOS, or Vulkan on Linux | Yes |
 | `desktop-host` | Native runner; pair with at least one backend below | Via `desktop` |
 | `d3d11`, `dx12`, `metal`, `vulkan`, `gl` | Select desktop backends. On Windows, enabling DX12, Vulkan, OpenGL or DevTools selects WGPU. | Optional |
+| `static-dxc` | Bundle DXC for the DX12 backend, so first frames compile shaders in about a second on machines without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC and needs the Visual Studio component "C++ ATL for latest build tools". | No |
 | `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Windows uses system ICU by default (Windows 10 version 1903 or later). | No |
 | `controls` | Incular controls and visual slots | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
@@ -38,6 +39,9 @@ For generated Rust signatures and item-level documentation, use
 - `incular::scroll` — [`ScrollController`](/docs/api/navigation/scroll-controller), [`ScrollPhysics`](/docs/api/painting/physics), [`ScrollMetrics`](/docs/api/navigation/scroll-controller), and notifications
 - `incular::reactive` — [`Action`](/docs/api/state/action), [`Effect`](/docs/api/state/effect), and [`Memo`](/docs/api/state/memo), kept distinct from widget names
 - `incular::testing` — [`Simulation`, `Screenshot`](/docs/api/platform/testing)
+- `incular::widgets::Notification` — optional diagnostic descriptions and
+  context-based dispatch for custom widget events; `NotificationDispatcher`
+  also accepts standalone typed events
 - Top-level mirrors: `animation`, `config`, `core`, `gestures`, `image`,
   `layout`, `navigation`, `rendering` (alias `painting`), `runtime`,
   `semantics`, `text`, `widgets`; `controls`/`material` and

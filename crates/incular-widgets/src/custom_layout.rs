@@ -55,8 +55,37 @@ pub trait SingleChildLayoutDelegate: 'static {
 
     /// The box's size, then constrained to `constraints`. Defaults to the
     /// biggest size the constraints allow.
+    ///
+    /// A custom implementation must return a size; it cannot leave a
+    /// mutable render object's size unset.
+    ///
+    /// ```compile_fail,E0308
+    /// use incular_config::Constraints;
+    /// use incular_core::Size;
+    /// use incular_widgets::SingleChildLayoutDelegate;
+    ///
+    /// struct MissingSize;
+    /// impl SingleChildLayoutDelegate for MissingSize {
+    ///     fn get_size(&self, _: Constraints) -> Size {}
+    ///     fn should_relayout(&self, _: &Self) -> bool { false }
+    /// }
+    /// ```
     fn get_size(&self, constraints: Constraints) -> Size {
         constraints.biggest()
+    }
+
+    /// Optional measurement without running `get_size` or laying out the
+    /// child. The result is constrained by the caller. Leave it unavailable
+    /// when measuring requires live layout state or a side effect.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
+    }
+
+    /// A baseline in this box's local coordinates, for the measured size.
+    /// This must be a pure query and may be called during either dry
+    /// measurement or real layout. `None` means this policy has no baseline.
+    fn baseline_for_size(&self, _size: Size, _policy: incular_text::TextBaseline) -> Option<f32> {
+        None
     }
 
     /// The constraints the child lays out under. Defaults to the box's.
@@ -90,6 +119,13 @@ pub trait MultiChildLayoutDelegate: 'static {
         constraints.biggest()
     }
 
+    /// Optionally measures the box without running live size or placement
+    /// callbacks. The result is constrained by the caller. Return `None`
+    /// when the size cannot be computed without live context.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
+    }
+
     /// Lays out every child through `children` and positions them.
     fn perform_layout(&self, size: Size, children: &mut MultiChildLayoutContext<'_>);
 
@@ -107,6 +143,13 @@ pub trait FlowDelegate: 'static {
     /// biggest size the constraints allow.
     fn get_size(&self, constraints: Constraints) -> Size {
         constraints.biggest()
+    }
+
+    /// Optionally measures the flow without real layout or painting.
+    /// The ancestor bounds constrain the returned size. Return `None`
+    /// when the policy needs live state.
+    fn get_dry_size(&self, _constraints: Constraints) -> Option<Size> {
+        None
     }
 
     /// The constraints the child at `index` lays out under. Defaults to the
@@ -144,6 +187,7 @@ pub struct DelegateCell<D: ?Sized> {
     changed: fn(&dyn Any, &dyn Any) -> bool,
     relayout: Option<LayoutRelayout>,
     relayout_revision: u64,
+    relayout_on_system_font_change: bool,
 }
 
 impl<D: ?Sized> Clone for DelegateCell<D> {
@@ -154,6 +198,7 @@ impl<D: ?Sized> Clone for DelegateCell<D> {
             changed: self.changed,
             relayout: self.relayout.clone(),
             relayout_revision: self.relayout_revision,
+            relayout_on_system_font_change: self.relayout_on_system_font_change,
         }
     }
 }
@@ -187,6 +232,7 @@ impl<D: ?Sized> PartialEq for DelegateCell<D> {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.concrete, &other.concrete)
             && self.relayout_revision == other.relayout_revision
+            && self.relayout_on_system_font_change == other.relayout_on_system_font_change
     }
 }
 
@@ -223,6 +269,7 @@ fn flow_paint_changed<T: FlowDelegate>(new: &dyn Any, old: &dyn Any) -> bool {
 #[doc(hidden)]
 pub struct FlowRenderDelegate {
     base: DelegateCell<dyn FlowDelegate>,
+    type_name: &'static str,
     relayout: fn(&dyn Any, &dyn Any) -> bool,
     repaint: Option<Rc<FlowRepaintSource>>,
     clip_behavior: incular_config::Clip,
@@ -253,6 +300,10 @@ impl PartialEq for FlowRenderDelegate {
 impl FlowRenderDelegate {
     pub(crate) fn get(&self) -> &dyn FlowDelegate {
         self.base.get()
+    }
+
+    pub(crate) fn type_name(&self) -> &'static str {
+        self.type_name
     }
 
     fn tracked(&self) -> Self {
@@ -293,9 +344,12 @@ pub enum CustomLayoutDelegate {
     Single(DelegateCell<dyn SingleChildLayoutDelegate>),
     Multi(DelegateCell<dyn MultiChildLayoutDelegate>),
     Flow(FlowRenderDelegate),
+    Slotted(crate::slotted_layout::SlottedLayout),
     /// A single child laid out first under the box's constraints; the box
     /// then takes its size and the child's offset from the child's size.
     ChildSized(ChildSizedLayout),
+    /// An application [`crate::RenderBox`] created by a render-object widget.
+    RenderBox(crate::render_box::RenderBoxCell),
 }
 
 /// A layout that sizes its box after laying its only child out under the
@@ -374,6 +428,14 @@ impl CustomLayoutDelegate {
         }
     }
 
+    pub(crate) fn uses_system_fonts_for_layout(&self) -> bool {
+        match self {
+            Self::Single(delegate) => delegate.relayout_on_system_font_change,
+            Self::Multi(delegate) => delegate.relayout_on_system_font_change,
+            _ => false,
+        }
+    }
+
     pub(crate) fn tracked(&self) -> Self {
         match self {
             Self::Single(delegate) => Self::Single(delegate.tracked()),
@@ -402,7 +464,9 @@ impl CustomLayoutDelegate {
             Self::Single(_) => "CustomSingleChildLayout",
             Self::Multi(_) => "CustomMultiChildLayout",
             Self::Flow(_) => "Flow",
+            Self::Slotted(_) => "SlottedRenderObjectWidget",
             Self::ChildSized(_) => "ChildSizedLayout",
+            Self::RenderBox(_) => "RenderObjectWidget",
         }
     }
 }
@@ -561,7 +625,10 @@ pub struct FlowPaintingContext<'a> {
     child_sizes: &'a [Size],
     painted: Vec<Option<(CoreTransform, f32)>>,
     order: Vec<usize>,
+    failed: Option<FlowPaintError>,
 }
+
+type FlowPaintOperations = (Vec<Option<(CoreTransform, f32)>>, Vec<usize>);
 
 impl<'a> FlowPaintingContext<'a> {
     pub(crate) fn new(size: Size, child_sizes: &'a [Size]) -> Self {
@@ -570,6 +637,7 @@ impl<'a> FlowPaintingContext<'a> {
             child_sizes,
             painted: vec![None; child_sizes.len()],
             order: Vec::with_capacity(child_sizes.len()),
+            failed: None,
         }
     }
 
@@ -592,12 +660,14 @@ impl<'a> FlowPaintingContext<'a> {
     /// Paints the child at `index` with `transform` and `opacity`. Paint
     /// and hit testing follow the order of these calls.
     ///
-    /// # Panics
-    /// Panics when `index` is out of range or the child was already
-    /// painted, as Flutter asserts.
+    /// An out-of-range or repeated child invalidates this paint pass.
+    /// The render object reports the failure without committing any
+    /// partial work. Use the fallible form to handle invalid requests
+    /// inside the delegate instead.
     pub fn paint_child(&mut self, index: usize, transform: CoreTransform, opacity: f32) {
-        self.try_paint_child(index, transform, opacity)
-            .expect("flow child must exist and be painted once; use try_paint_child");
+        if let Err(error) = self.try_paint_child(index, transform, opacity) {
+            self.failed = Some(error);
+        }
     }
 
     /// Paints the child at `index` like [`Self::paint_child`], or reports why
@@ -613,6 +683,9 @@ impl<'a> FlowPaintingContext<'a> {
         transform: CoreTransform,
         opacity: f32,
     ) -> Result<(), FlowPaintError> {
+        if let Some(error) = self.failed {
+            return Err(error);
+        }
         let slot = self
             .painted
             .get_mut(index)
@@ -625,8 +698,11 @@ impl<'a> FlowPaintingContext<'a> {
         Ok(())
     }
 
-    pub(crate) fn into_painted(self) -> (Vec<Option<(CoreTransform, f32)>>, Vec<usize>) {
-        (self.painted, self.order)
+    pub(crate) fn into_painted(self) -> Result<FlowPaintOperations, FlowPaintError> {
+        match self.failed {
+            Some(error) => Err(error),
+            None => Ok((self.painted, self.order)),
+        }
     }
 }
 
@@ -714,13 +790,14 @@ impl FlowSlot {
     fn wrap(&self, child: Widget) -> Widget {
         Widget::from_kind(WidgetKind::Transform {
             transform: CoreTransform::IDENTITY,
+            source_matrix: None,
             origin: Some(Offset::ZERO),
             alignment: None,
             fraction: None,
             transform_hit_tests: true,
             slot: Some(self.clone()),
             filter_quality: None,
-            child: Opacity::controlled(self.0.opacity.clone(), child).into(),
+            child: Some(Opacity::controlled(self.0.opacity.clone(), child).into()),
         })
     }
 }
@@ -728,12 +805,26 @@ impl FlowSlot {
 /// Flutter's `CustomSingleChildLayout`.
 pub struct CustomSingleChildLayout {
     delegate: DelegateCell<dyn SingleChildLayoutDelegate>,
-    child: Widget,
+    child: Option<Widget>,
 }
 
 impl CustomSingleChildLayout {
     #[must_use]
     pub fn new<D: SingleChildLayoutDelegate>(delegate: D, child: impl Into<Widget>) -> Self {
+        Self::with_optional_child(delegate, Some(child.into()))
+    }
+
+    /// Creates a layout whose delegate still sizes the box, but has no child
+    /// to constrain or position.
+    #[must_use]
+    pub fn without_child<D: SingleChildLayoutDelegate>(delegate: D) -> Self {
+        Self::with_optional_child(delegate, None)
+    }
+
+    fn with_optional_child<D: SingleChildLayoutDelegate>(
+        delegate: D,
+        child: Option<Widget>,
+    ) -> Self {
         let delegate = Rc::new(delegate);
         Self {
             delegate: DelegateCell {
@@ -742,9 +833,18 @@ impl CustomSingleChildLayout {
                 concrete: delegate,
                 changed: single_changed::<D>,
                 relayout_revision: 0,
+                relayout_on_system_font_change: false,
             },
-            child: child.into(),
+            child,
         }
+    }
+    /// Opts in when the delegate sizes content using system fonts. A
+    /// font notification preserves the current layout until the next
+    /// frame's transient phase, then reruns this delegate without rebuilding.
+    #[must_use]
+    pub fn relayout_on_system_font_change(mut self, enabled: bool) -> Self {
+        self.delegate.relayout_on_system_font_change = enabled;
+        self
     }
 }
 
@@ -752,7 +852,7 @@ impl From<CustomSingleChildLayout> for Widget {
     fn from(value: CustomSingleChildLayout) -> Self {
         Widget::from_kind(WidgetKind::CustomLayout {
             delegate: CustomLayoutDelegate::Single(value.delegate),
-            children: vec![value.child],
+            children: value.child.into_iter().collect(),
         })
     }
 }
@@ -769,7 +869,17 @@ impl CustomMultiChildLayout {
         delegate: D,
         children: impl IntoIterator<Item = impl Into<Widget>>,
     ) -> Self {
-        let delegate = Rc::new(delegate);
+        Self::with_shared_delegate(Rc::new(delegate), children)
+    }
+
+    /// Uses the same delegate instance in multiple layouts, including nested
+    /// layouts. Each call receives its own temporary child-slot context; the
+    /// delegate does not own a mutable active child map.
+    #[must_use]
+    pub fn with_shared_delegate<D: MultiChildLayoutDelegate>(
+        delegate: Rc<D>,
+        children: impl IntoIterator<Item = impl Into<Widget>>,
+    ) -> Self {
         Self {
             delegate: DelegateCell {
                 delegate: delegate.clone(),
@@ -777,9 +887,18 @@ impl CustomMultiChildLayout {
                 concrete: delegate,
                 changed: multi_changed::<D>,
                 relayout_revision: 0,
+                relayout_on_system_font_change: false,
             },
             children: children.into_iter().map(Into::into).collect(),
         }
+    }
+    /// Opts in when the delegate sizes content using system fonts. A
+    /// font notification preserves the current layout until the next
+    /// frame's transient phase, then reruns this delegate without rebuilding.
+    #[must_use]
+    pub fn relayout_on_system_font_change(mut self, enabled: bool) -> Self {
+        self.delegate.relayout_on_system_font_change = enabled;
+        self
     }
 }
 
@@ -838,12 +957,14 @@ impl Flow {
         let delegate = Rc::new(delegate);
         Self {
             delegate: FlowRenderDelegate {
+                type_name: std::any::type_name::<D>(),
                 base: DelegateCell {
                     delegate: delegate.clone(),
                     relayout: None,
                     concrete: delegate,
                     changed: flow_paint_changed::<D>,
                     relayout_revision: 0,
+                    relayout_on_system_font_change: false,
                 },
                 relayout: flow_layout_changed::<D>,
                 repaint: None,
@@ -897,6 +1018,7 @@ impl RetainedState for FlowSlots {
 
 impl From<Flow> for Widget {
     fn from(value: Flow) -> Self {
+        let sizing = value.delegate.clone();
         let value = Rc::new(value);
         Widget::retained_builder(
             |_| FlowSlots(RefCell::new(Vec::new())),
@@ -924,6 +1046,7 @@ impl From<Flow> for Widget {
             },
             false,
         )
+        .with_retained_dry_size(move |bounds| sizing.get().get_dry_size(bounds))
     }
 }
 

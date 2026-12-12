@@ -95,7 +95,10 @@ fn animated_and_driven_tweens_observe_the_controller_after_attachment() {
         assert_eq!(whole.lines().count(), 1);
         assert_eq!(details.lines().count(), 1);
         assert!(whole.contains("0.5") && whole.ends_with("0.4"), "{whole}");
-        assert!(details.contains("TweenValue") && details.ends_with("0.4"), "{details}");
+        assert!(
+            details.contains("TweenValue") && details.ends_with("0.4"),
+            "{details}"
+        );
     }
 }
 

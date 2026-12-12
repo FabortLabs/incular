@@ -12,7 +12,8 @@ use incular_platform::{HoverDeviceChange, HoverDeviceEvent, PlatformEvent};
 use incular_rendering::DisplayList;
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Align, CustomPaint, CustomPainter, MouseCursor, MouseRegion, SizedBox, Stack, Widget,
+    Align, CustomPaint, CustomPainter, MouseCursor, MouseRegion, MouseTrackerAnnotation, SizedBox,
+    Stack, Widget,
 };
 
 fn frame(runtime: &mut Runtime) {
@@ -36,6 +37,55 @@ fn move_mouse(runtime: &mut Runtime, x: f32, y: f32) {
 
 fn top_left(child: impl Into<Widget>) -> Widget {
     Align::new(Alignment::TOP_LEFT, child).into()
+}
+
+#[test]
+fn tracker_annotation_diagnostics_describe_the_callbacks_and_cursor_that_route() {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let annotation = MouseTrackerAnnotation::new()
+        .on_enter({
+            let log = log.clone();
+            move |event| log.borrow_mut().push(event.phase)
+        })
+        .on_exit({
+            let log = log.clone();
+            move |event| log.borrow_mut().push(event.phase)
+        });
+    let description = |annotation: &MouseTrackerAnnotation, details: &str| {
+        assert_eq!(
+            annotation.to_string(),
+            format!(
+                "MouseTrackerAnnotation#{:05x}({details})",
+                annotation.short_id()
+            )
+        );
+    };
+    description(&annotation, "callbacks: [enter, exit]");
+    description(&MouseTrackerAnnotation::new(), "callbacks: <none>");
+    let grab = MouseTrackerAnnotation::new()
+        .on_enter(|_| {})
+        .cursor(MouseCursor::Grab);
+    description(&grab, "callbacks: [enter], cursor: SystemMouseCursor(grab)");
+    assert_eq!(grab.clone().to_string(), grab.to_string());
+    assert_ne!(grab.short_id(), annotation.short_id());
+    assert!(
+        log.borrow().is_empty(),
+        "diagnostics must not invoke callbacks"
+    );
+
+    let annotation = annotation.cursor(MouseCursor::Grab);
+    let region = MouseRegion::new(SizedBox::square(40.)).with_annotation(&annotation);
+    let mut runtime = Runtime::new(top_left(region)).unwrap();
+    frame(&mut runtime);
+    move_mouse(&mut runtime, 100., 100.);
+    assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Basic);
+    move_mouse(&mut runtime, 20., 20.);
+    assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Grab);
+    move_mouse(&mut runtime, 30., 30.);
+    assert_eq!(*log.borrow(), [PointerPhase::Enter]);
+    move_mouse(&mut runtime, 100., 100.);
+    assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Basic);
+    assert_eq!(*log.borrow(), [PointerPhase::Enter, PointerPhase::Exit]);
 }
 
 fn update(runtime: &mut Runtime, widget: Widget) {
@@ -356,4 +406,186 @@ fn editable_cursor_override_then_default_wins_over_a_hovered_ancestor() {
 
     update(&mut runtime, build(Some(MouseCursor::Defer)));
     assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::NotAllowed);
+}
+
+#[test]
+fn detached_mouse_region_can_replace_callbacks_and_opacity_before_mounting() {
+    let log = PaintLog::default();
+    let track = |action| {
+        let log = log.clone();
+        move |_| log.borrow_mut().push(action)
+    };
+    // No runtime, render arena or mouse-tracker owner exists yet.
+    let detached = MouseRegion::new(SizedBox::square(20.))
+        .on_enter(track("discarded enter"))
+        .on_hover(track("discarded hover"))
+        .on_exit(track("discarded exit"));
+    let detached = detached
+        .opaque(false)
+        .on_enter(track("new enter"))
+        .on_hover(track("new hover"))
+        .on_exit(track("new exit"));
+    assert!(log.take().is_empty());
+
+    let bottom = MouseRegion::new(SizedBox::square(20.)).on_enter(track("lower enter"));
+    let mut runtime =
+        Runtime::new(Stack::new([top_left(bottom), top_left(detached)]).into()).unwrap();
+    frame(&mut runtime);
+    assert!(log.take().is_empty());
+    connect_mouse(&mut runtime, Offset::new(40., 40.));
+    move_mouse(&mut runtime, 5., 5.);
+    let mut inside = log.take();
+    inside.sort_unstable();
+    assert_eq!(inside, ["lower enter", "new enter", "new hover"]);
+    move_mouse(&mut runtime, 40., 40.);
+    assert_eq!(log.take(), ["new exit"]);
+}
+
+#[test]
+fn mouse_region_preserves_a_childs_independent_repaint_boundary() {
+    use incular_core::Color;
+    use incular_widgets::{ColoredBox, RepaintBoundary};
+    let scene = |boundary| {
+        let child = Widget::from(ColoredBox::new(Color::BLACK, SizedBox::square(20.)));
+        let child = if boundary {
+            Widget::from(RepaintBoundary::new(child))
+        } else {
+            child
+        };
+        top_left(
+            Widget::from(MouseRegion::new(child.with_key("child")).on_enter(|_| {}))
+                .with_key("region"),
+        )
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    frame(&mut runtime);
+    let child_layer = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        tree.render_compositing_layer(tree.element_with_key(&"child".into()).unwrap())
+    };
+    let region = runtime.tree().element_with_key(&"region".into()).unwrap();
+    let region_render = runtime.tree().render_id(region).unwrap();
+    assert_eq!(runtime.tree().render_compositing_layer(region), None);
+    assert!(child_layer(&runtime).is_some());
+    update(&mut runtime, scene(false));
+    assert!(child_layer(&runtime).is_none());
+    assert_eq!(runtime.tree().render_id(region), Some(region_render));
+    assert_eq!(runtime.tree().render_compositing_layer(region), None);
+}
+
+#[test]
+fn changing_a_scaled_empty_regions_hover_callback_never_creates_a_layer_it_owns() {
+    use incular_widgets::Transform;
+    let scene = |with_callback| {
+        let region = MouseRegion::without_child().opaque(false);
+        let region = if with_callback {
+            region.on_hover(|_| {})
+        } else {
+            region
+        };
+        Widget::from(Transform::scale(
+            2.,
+            Widget::from(region).with_key("scaled region"),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    connect_mouse(&mut runtime, Offset::new(400., 300.));
+    frame(&mut runtime);
+    let region_layer = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        tree.render_compositing_layer(tree.element_with_key(&"scaled region".into()).unwrap())
+    };
+    assert_eq!(region_layer(&runtime), None);
+    let before = runtime.tree().compositor_debug_tree();
+    // Incular retains three logical transforms; unlike a Flutter
+    // TransformLayer count, this includes coordinate-space nodes.
+    assert_eq!(before.matches("Transform(local=").count(), 3);
+    update(&mut runtime, scene(true));
+    assert_eq!(region_layer(&runtime), None);
+    assert_eq!(runtime.tree().compositor_debug_tree(), before);
+}
+
+#[test]
+fn default_mouse_region_reports_unlaid_out_geometry_and_no_callbacks() {
+    assert_eq!(
+        MouseRegion::without_child()
+            .render_diagnostics()
+            .properties(),
+        [
+            "parentData: MISSING",
+            "constraints: MISSING",
+            "size: MISSING",
+            "behavior: opaque",
+            "listeners: <none>",
+        ],
+    );
+}
+
+#[test]
+fn region_diagnostics_report_real_handler_flags_cursor_and_geometry() {
+    use incular_widgets::Padding;
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let record = |label| {
+        let seen = seen.clone();
+        move |_| seen.borrow_mut().push(label)
+    };
+    let region = MouseRegion::new(SizedBox::expand())
+        .on_exit(record("exit"))
+        .on_enter(record("enter"))
+        .on_hover(record("hover"))
+        .cursor(MouseCursor::Click);
+    assert_eq!(
+        region.render_diagnostics().properties(),
+        [
+            "parentData: MISSING",
+            "constraints: MISSING",
+            "size: MISSING",
+            "behavior: opaque",
+            "listeners: enter, hover, exit",
+            "cursor: SystemMouseCursor(click)",
+        ],
+    );
+
+    let root = Padding::all(
+        5.,
+        Widget::from(region.clone()).with_key("diagnosed region"),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    frame(&mut runtime);
+    let tree = runtime.tree();
+    let element = tree.element_with_key(&"diagnosed region".into()).unwrap();
+    let diagnostics = tree.mouse_region_diagnostics(element).unwrap();
+    assert_eq!(diagnostics.parent_offset, Some(Offset::new(5., 5.)));
+    assert_eq!(diagnostics.size, Some(Size::new(790., 590.)));
+    assert_eq!(
+        diagnostics.constraints,
+        Some(Constraints::tight(Size::new(790., 590.)))
+    );
+    assert_eq!(diagnostics.listeners, ["enter", "hover", "exit"]);
+    assert_eq!(diagnostics.cursor, MouseCursor::Click);
+    connect_mouse(&mut runtime, Offset::new(20., 20.));
+    move_mouse(&mut runtime, 21., 21.);
+    move_mouse(&mut runtime, 2., 2.);
+    assert_eq!(*seen.borrow(), ["enter", "hover", "exit"]);
+
+    // A live pointer is still over the render object when it retires. The
+    // old identity must not report diagnostics or receive a late exit.
+    move_mouse(&mut runtime, 20., 20.);
+    seen.borrow_mut().clear();
+    update(&mut runtime, Padding::all(5., SizedBox::shrink()).into());
+    assert!(runtime.tree().mouse_region_diagnostics(element).is_none());
+    move_mouse(&mut runtime, 21., 21.);
+    assert!(seen.borrow().is_empty());
+
+    update(
+        &mut runtime,
+        Padding::all(5., Widget::from(region).with_key("diagnosed region")).into(),
+    );
+    let remounted = runtime
+        .tree()
+        .element_with_key(&"diagnosed region".into())
+        .unwrap();
+    assert_ne!(remounted, element);
+    assert!(runtime.tree().mouse_region_diagnostics(remounted).is_some());
+    assert_eq!(*seen.borrow(), ["enter"]);
 }

@@ -80,7 +80,7 @@ fn raw(base: Instant, millis: u64, phase: PointerPhase, x: f32, y: f32) -> RawPo
 
 fn begin(recognizer: &mut LongPressGestureRecognizer, log: &Log, now: Instant) {
     let down = raw(now, 0, PointerPhase::Down, 10., 10.);
-    assert!(recognizer.add_pointer(down.clone()));
+    assert!(recognizer.add_pointer(down));
     assert!(log.borrow().is_empty());
     assert!(recognizer.close_arena(5));
     assert!(log.borrow().is_empty());
@@ -276,14 +276,14 @@ fn filtered_touch_stays_silent_and_a_later_mouse_with_the_same_id_can_hold() {
     let (mut press, log) = setup_for(Some(PointerDeviceKind::Mouse));
     let at = Instant::now();
     let touch = raw(at, 0, PointerPhase::Down, 10., 10.);
-    assert!(!press.add_pointer(touch.clone()));
+    assert!(!press.add_pointer(touch));
     assert!(!press.close_arena(5));
     press.handle_event(touch);
     press.poll(at + Duration::from_secs(2));
     assert!(log.borrow().is_empty());
     let mut mouse = raw(at, 2000, PointerPhase::Down, 10., 10.);
     mouse.kind = PointerDeviceKind::Mouse;
-    assert!(press.add_pointer(mouse.clone()));
+    assert!(press.add_pointer(mouse));
     assert!(press.close_arena(5));
     assert!(log.borrow().is_empty());
     press.handle_event(mouse);
@@ -311,7 +311,7 @@ fn a_post_acceptance_button_change_keeps_current_and_next_hold_working() {
 
     let mut next = raw(at, 1001, PointerPhase::Down, 10., 10.);
     next.pointer = 6;
-    assert!(press.add_pointer(next.clone()));
+    assert!(press.add_pointer(next));
     assert!(press.close_arena(6));
     press.handle_event(next);
     press.poll(at + Duration::from_millis(2001));
@@ -384,10 +384,10 @@ fn disposing_a_pending_hold_defers_the_surviving_horizontal_drag_to_the_boundary
 
     let at = Instant::now();
     let down = raw(at, 0, PointerPhase::Down, 10., 10.);
-    assert!(press.add_pointer(down.clone()));
+    assert!(press.add_pointer(down));
     arena.close(KEY);
     assert!(log.borrow().is_empty());
-    assert!(drag.0.borrow_mut().observe_raw(down.clone()));
+    assert!(drag.0.borrow_mut().observe_raw(down));
     assert!(!drag.0.borrow().wants_acceptance());
     press.handle_event(down);
     assert_eq!(*log.borrow(), [Down]);
@@ -418,7 +418,7 @@ fn each_external_long_press_waits_for_both_the_deadline_and_its_award() {
         });
         let at = Instant::now();
         let down = raw(at, 0, PointerPhase::Down, 10., 10.);
-        assert!(press.add_pointer(down.clone()));
+        assert!(press.add_pointer(down));
         assert!(!press.close_arena(5));
         press.handle_event(down);
         if award_before_deadline {
@@ -461,7 +461,7 @@ fn a_pending_arena_award_does_not_auto_accept_on_move_or_release() {
     });
     let at = Instant::now();
     let down = raw(at, 0, PointerPhase::Down, 10., 10.);
-    assert!(press.add_pointer(down.clone()));
+    assert!(press.add_pointer(down));
     press.handle_event(down);
     press.handle_event(raw(at, 500, PointerPhase::Move, 15., 15.));
     assert_eq!(*log.borrow(), [Down]);

@@ -26,13 +26,23 @@ fn scene(view: impl Into<Widget>) -> Widget {
 
 fn viewport(runtime: &Runtime) -> (impl Copy + Eq + std::fmt::Debug + use<>, Clip) {
     let tree = runtime.tree();
-    let id = tree
-        .render_id(tree.element_with_key(&VIEW).unwrap())
-        .unwrap();
-    let Some(RenderKind::SliverViewport { config }) = tree.render_object_kind(id) else {
-        panic!("not a sliver viewport");
-    };
-    (id, config.clip_behavior())
+    // BoxScrollView may install an inherited padding scope under the
+    // public widget key. Inspect the actual retained viewport beneath it,
+    // not the scope's proxy render object.
+    let mut element = tree.element_with_key(&VIEW).unwrap();
+    loop {
+        let id = tree.render_id(element).unwrap();
+        if let Some(RenderKind::SliverViewport { config }) = tree.render_object_kind(id) {
+            return (id, config.clip_behavior());
+        }
+        let children = tree.children(element).unwrap();
+        assert_eq!(
+            children.len(),
+            1,
+            "expected one transparent path to the viewport"
+        );
+        element = children[0];
+    }
 }
 
 fn clips(paint: &DisplayList) -> Vec<(Rect, ClipCoverage)> {

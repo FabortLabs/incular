@@ -13,7 +13,7 @@ use incular_widgets::{Align, Shadow, Text, Widget};
 fn glyph_runs(list: &DisplayList) -> Vec<(Color, Offset)> {
     let mut transforms = vec![Offset::ZERO];
     let mut runs = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -90,7 +90,8 @@ fn blurred_text_shadows_use_a_drop_shadow_layer() {
         Size::new(300., 100.),
     );
     assert!(
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::PushDropShadow { .. })),
         "a blurred text shadow must be composited through a drop shadow"

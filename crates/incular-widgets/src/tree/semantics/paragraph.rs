@@ -2,7 +2,10 @@
 
 use super::*;
 use incular_semantics::SemanticTextAttributes;
-use incular_text::{InlineSpan, TextLayout, TextSpan, combine_inline_span_semantics};
+use incular_text::{
+    InlineSpan, TextLayout, TextSpan, TextSpanGesture, TextSpanGestureKind,
+    combine_inline_span_semantics,
+};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::tree) enum ParagraphSemanticPart {
@@ -11,24 +14,29 @@ pub(in crate::tree) enum ParagraphSemanticPart {
         label: String,
         identifier: Option<String>,
         attributes: Option<Arc<SemanticTextAttributes>>,
+        gesture: Option<TextSpanGesture>,
     },
     Placeholder(usize),
 }
 
 impl ParagraphSemanticPart {
-    pub(in crate::tree) fn for_spans(span: &TextSpan) -> Option<Arc<[Self]>> {
-        fn has_identifier(span: &TextSpan) -> bool {
+    pub(in crate::tree) fn for_spans(
+        span: &TextSpan,
+        has_placeholders: bool,
+    ) -> Option<(Arc<[Self]>, bool)> {
+        fn needs_own_semantics(span: &TextSpan) -> bool {
             span.semantics_identifier.is_some()
-                || span
-                    .children
-                    .iter()
-                    .any(|child| matches!(child, InlineSpan::Text(span) if has_identifier(span)))
+                || span.gesture.is_some()
+                || span.children.iter().any(
+                    |child| matches!(child, InlineSpan::Text(span) if needs_own_semantics(span)),
+                )
         }
-        if !has_identifier(span) {
+        let merge_inline = !needs_own_semantics(span);
+        if merge_inline && !has_placeholders {
             return None;
         }
         let spans = span.semantics_information();
-        Some({
+        let parts = {
             let mut offset = 0;
             let mut placeholder_index = 0;
             combine_inline_span_semantics(&spans)
@@ -53,6 +61,7 @@ impl ParagraphSemanticPart {
                         bytes: start..offset,
                         label: span.label,
                         identifier: span.identifier.map(str::to_owned),
+                        gesture: span.gesture.cloned(),
                         attributes: (!attributes.is_empty()).then(|| {
                             Arc::new(SemanticTextAttributes {
                                 label: attributes,
@@ -62,11 +71,209 @@ impl ParagraphSemanticPart {
                     })
                 })
                 .collect()
-        })
+        };
+        Some((parts, merge_inline))
+    }
+}
+
+/// Semantics derived from committed editable spans, not from their paint
+/// runs. Only opt-in rich editors allocate these fragment tables.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::tree) struct EditableSpanSemantics {
+    pub(in crate::tree) fragments: Option<Arc<[ParagraphSemanticPart]>>,
+    pub(in crate::tree) spoken: Option<incular_semantics::AttributedString>,
+}
+
+impl EditableSpanSemantics {
+    pub(in crate::tree) fn new(root: &TextSpan, plain: &str) -> Self {
+        let spans = root.semantics_information();
+        let fragments = spans
+            .iter()
+            .any(|span| span.gesture.is_some())
+            .then(|| ParagraphSemanticPart::for_spans(root, false).map(|(parts, _)| parts))
+            .flatten();
+        let mut spoken = None;
+        if spans
+            .iter()
+            .any(|span| span.semantics_label.is_some() || span.spell_out || span.locale.is_some())
+        {
+            let mut text = String::with_capacity(plain.len());
+            let mut attributes = Vec::new();
+            let mut offset = 0;
+            for span in spans {
+                let label = span.semantics_label.unwrap_or(span.text);
+                attributes.extend(span.string_attributes().map(|attribute| {
+                    let attribute =
+                        super::super::descriptors::paragraph_string_attribute(attribute);
+                    let range = attribute.range();
+                    attribute.with_range((range.start + offset)..(range.end + offset))
+                }));
+                text.push_str(label);
+                offset += label.encode_utf16().count();
+            }
+            spoken =
+                incular_semantics::AttributedString::try_with_attributes(text, attributes).ok();
+        }
+        Self { fragments, spoken }
     }
 }
 
 impl WidgetTree {
+    pub(super) fn editable_span_semantics(
+        &self,
+        render: RenderObjectId,
+    ) -> Option<&EditableSpanSemantics> {
+        let node = self.renders.get(render.0)?;
+        let RenderKind::TextField(field) = node.object.kind() else {
+            return None;
+        };
+        let spans = field.literal_spans.as_ref()?;
+        (!field.obscure_text && spans.is_current(&field.controller)).then_some(&spans.semantics)
+    }
+
+    pub(super) fn editable_has_semantic_fragments(&self, render: RenderObjectId) -> bool {
+        let Some(node) = self.renders.get(render.0) else {
+            return false;
+        };
+        self.editable_target_platform != incular_config::TargetPlatform::MacOs
+            && matches!(node.object.kind(), RenderKind::TextField(field) if field.read_only)
+            && self
+                .editable_span_semantics(render)
+                .is_some_and(|spans| spans.fragments.is_some())
+    }
+
+    /// A semantic activation on one span uses that same recognizer's
+    /// callback, not the containing paragraph's activation or focus.
+    #[doc(hidden)]
+    pub fn semantic_paragraph_gesture(
+        &self,
+        node: SemanticNodeId,
+        action: SemanticActionKind,
+    ) -> Option<TextSpanGesture> {
+        let (owner, gesture) = self.paragraph_semantic_targets.get(&node)?;
+        (self.semantics.node(node)?.actions.contains(&action)
+            && !self.pointer_actions_blocked(*owner))
+        .then(|| gesture.clone())
+        .flatten()
+    }
+
+    /// Reveals an independently announced fragment, rather than the
+    /// entire paragraph (which may already extend through the viewport).
+    #[doc(hidden)]
+    pub fn semantic_show_paragraph_fragment_on_screen(&self, node: SemanticNodeId) -> bool {
+        let Some(((owner, _), fragment)) = self
+            .paragraph_semantic_targets
+            .get(&node)
+            .zip(self.semantics.node(node))
+        else {
+            return false;
+        };
+        fragment.state.implicit_show_on_screen
+            && self.reveal_semantic_bounds(*owner, fragment.bounds)
+    }
+
+    fn paragraph_ancestor_paint_clip(&self, paragraph: ElementId) -> Option<Rect> {
+        let mut ancestor = self.parent(paragraph);
+        let mut visible: Option<Rect> = None;
+        while let Some(owner) = ancestor {
+            let entry = self.elements.get(owner.0)?;
+            let render = self.renders.get(entry.render.0)?;
+            let kind = render.object.kind();
+            let clip = match kind {
+                RenderKind::Scroll { clip_behavior, .. } if *clip_behavior != Clip::None => {
+                    Some(Rect::from_origin_size(Offset::ZERO, render.size))
+                }
+                RenderKind::SliverViewport { config } if config.clip_behavior != Clip::None => {
+                    Some(Rect::from_origin_size(Offset::ZERO, render.size))
+                }
+                _ => render
+                    .object
+                    .layers
+                    .approximate_box_paint_clip(kind, render.size),
+            };
+            if let Some(clip) = clip {
+                let world = self.render_world_transform(entry.render);
+                let bounds = world.transform_rect_bbox(clip);
+                visible = Some(visible.map_or(bounds, |outer| {
+                    outer.intersection(bounds).unwrap_or_default()
+                }));
+            }
+            ancestor = entry.parent;
+        }
+        visible
+    }
+
+    fn take_paragraph_semantic_parts(&mut self, paragraph: ElementId) -> Vec<SemanticNodeId> {
+        let parts = self
+            .paragraph_semantic_nodes
+            .remove(&paragraph)
+            .unwrap_or_default();
+        for id in &parts {
+            self.paragraph_semantic_targets.remove(id);
+        }
+        parts
+    }
+    /// RenderParagraph's child-configuration delegate: interleave compatible
+    /// inline labels with the paragraph's own spoken fragments. Keep each
+    /// paragraph's placeholder slots local, including nested paragraphs.
+    pub(super) fn push_ordered_inline_paragraph_labels(
+        &self,
+        element: ElementId,
+        merged: &mut MergedSemanticSummary,
+        push_inline: fn(&WidgetTree, ElementId, &mut MergedSemanticSummary),
+    ) {
+        let entry = self.element_live(element, "semantic inline paragraph remains mounted");
+        let Some(parts) = &entry.widget.semantic_properties().paragraph_parts else {
+            return;
+        };
+        let render = self.render_live(
+            entry.render,
+            "semantic inline paragraph render remains live",
+        );
+        let RenderKind::Text {
+            text_direction,
+            inline,
+            ..
+        } = render.object.kind()
+        else {
+            return;
+        };
+        let direction = Some(*text_direction);
+        let mut placed_children = FastHashMap::default();
+        if let Some((inline, layout)) = inline.as_ref().zip(render.text_layout()) {
+            let placed: FastHashSet<_> =
+                layout.placeholders.iter().map(|item| item.index).collect();
+            for (&slot, &child) in inline.slots.iter().zip(&entry.children) {
+                if placed.contains(&inline.placeholders[slot].index) {
+                    // An empty inline semantics annotation can still supply
+                    // speech in the merged-label path. A truncated placeholder
+                    // has no placement and does not contribute.
+                    placed_children.insert(slot, child);
+                }
+            }
+        }
+        for part in parts.iter() {
+            match part {
+                ParagraphSemanticPart::Text {
+                    label, attributes, ..
+                } => {
+                    merged.add_label(
+                        label,
+                        direction,
+                        attributes
+                            .as_ref()
+                            .map_or(&[], |attributes| attributes.label.as_slice()),
+                    );
+                }
+                ParagraphSemanticPart::Placeholder(slot) => {
+                    if let Some(&child) = placed_children.get(slot) {
+                        push_inline(self, child, merged);
+                    }
+                }
+            }
+        }
+    }
+
     /// Assembles text fragments without adding render boxes or changing layout.
     /// Existing nodes are reused in reading order; losing a trailing fragment
     /// drops its ID instead of retaining it for a later, unrelated fragment.
@@ -79,32 +286,49 @@ impl WidgetTree {
         changes: &mut SyntheticSemanticChanges,
     ) {
         let entry = self.element_live(paragraph, "semantic paragraph remains live");
-        let Some(parts) = entry.widget.semantic_properties().paragraph_parts.clone() else {
+        let properties = entry.widget.semantic_properties();
+        let render = self.render_live(entry.render, "semantic paragraph render remains live");
+        let kind = render.object.shared_kind();
+        let parts = match kind.as_ref() {
+            RenderKind::Text {
+                text,
+                text_direction,
+                inline,
+                ..
+            } => properties
+                .paragraph_parts
+                .as_ref()
+                .filter(|_| !properties.merge_inline_paragraph)
+                .map(|parts| {
+                    (
+                        parts.clone(),
+                        text.as_ref(),
+                        *text_direction,
+                        inline.as_deref(),
+                    )
+                }),
+            RenderKind::TextField(field) if self.editable_has_semantic_fragments(entry.render) => {
+                field.literal_spans.as_ref().and_then(|spans| {
+                    Some((
+                        spans.semantics.fragments.as_ref()?.clone(),
+                        spans.plain.as_str(),
+                        field.text_direction,
+                        field.inline.as_ref(),
+                    ))
+                })
+            }
+            _ => None,
+        };
+        let Some((parts, text, direction, inline)) = parts else {
             // Old IDs are disposed by the detached-child sweep.
-            self.paragraph_semantic_nodes.remove(&paragraph);
+            let _ = self.take_paragraph_semantic_parts(paragraph);
             return;
         };
-        let (direction, inline) = match entry.widget.kind() {
-            WidgetKind::Text { .. } => {
-                let render =
-                    self.render_live(entry.render, "semantic paragraph render remains live");
-                let RenderKind::Text {
-                    text_direction,
-                    inline,
-                    ..
-                } = render.object.kind()
-                else {
-                    return;
-                };
-                (*text_direction, inline.clone())
-            }
-            _ => return,
-        };
-        let render = self.render_live(entry.render, "semantic paragraph render remains live");
+        let editable = matches!(kind.as_ref(), RenderKind::TextField(_));
         let Some(layout) = render.text_layout().cloned() else {
             return;
         };
-        let size = render.size;
+        let constraints = render.constraints.unwrap_or_default();
         let world = self.render_world_transform(entry.render);
         // Inline children may contribute zero, one, or several independent
         // semantics nodes. Allocate the slot map only for a paragraph that
@@ -113,6 +337,7 @@ impl WidgetTree {
             layout
                 .placeholders
                 .iter()
+                .filter(|box_| box_.rect.size.width > 0. && box_.rect.size.height > 0.)
                 .map(|box_| box_.index)
                 .collect::<FastHashSet<_>>()
         });
@@ -147,25 +372,27 @@ impl WidgetTree {
             {
                 children_by_slot.entry(slot).or_default().push(semantic);
             } else {
-                // A truncated placeholder has no exposed widget children.
+                // A truncated or zero-area placeholder exposes no inline
+                // accessibility child, even if the widget remains mounted.
                 changes.dropped.push(semantic);
             }
         }
         child_ids.clear();
-        let mut old = self
-            .paragraph_semantic_nodes
-            .remove(&paragraph)
-            .unwrap_or_default()
-            .into_iter();
+        let mut old = self.take_paragraph_semantic_parts(paragraph).into_iter();
+        let actions_blocked = self.pointer_actions_blocked(paragraph);
+        let paint_clip = self.paragraph_ancestor_paint_clip(paragraph);
+        let implicit_show_on_screen = self.has_scroll_ancestor(paragraph);
         let mut current = Vec::new();
+        let mut current_direction = direction;
         for part in parts.iter() {
-            let (bytes, label, identifier, attributes) = match part {
+            let (bytes, label, identifier, attributes, gesture) = match part {
                 ParagraphSemanticPart::Text {
                     bytes,
                     label,
                     identifier,
                     attributes,
-                } => (bytes, label, identifier, attributes),
+                    gesture,
+                } => (bytes, label, identifier, attributes, gesture),
                 ParagraphSemanticPart::Placeholder(slot) => {
                     if let Some(nodes) = children_by_slot.get(slot) {
                         child_ids.extend(nodes.iter().copied());
@@ -173,23 +400,56 @@ impl WidgetTree {
                     continue;
                 }
             };
-            let Some(bounds) = paragraph_text_bounds(&layout, bytes, size) else {
+            let Some((bounds, trailing_direction)) =
+                paragraph_text_bounds(&layout, text, bytes, constraints, direction)
+            else {
                 continue;
             };
+            // Flutter starts from the paragraph direction then carries the
+            // final visual selection box's direction to the next fragment.
+            let fragment_direction = current_direction;
+            current_direction = trailing_direction;
+            let active_gesture = gesture.as_ref().filter(|gesture| gesture.has_handler());
+            let action = active_gesture.map(|gesture| match gesture.kind {
+                TextSpanGestureKind::LongPress => SemanticActionKind::LongPress,
+                TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap => {
+                    SemanticActionKind::Activate
+                }
+            });
+            let mut blocked_user_actions = incular_semantics::BlockedSemanticActions::default();
+            if actions_blocked && let Some(action) = action {
+                blocked_user_actions.add(action);
+            }
+            let bounds = world.transform_rect_bbox(bounds);
+            let hidden = paint_clip.is_some_and(|clip| !semantic_clip_overlaps(clip, bounds));
             let node = SemanticNode {
                 id: parent,
-                role: SemanticRole::Text,
+                role: if active_gesture.is_some_and(|gesture| {
+                    matches!(
+                        gesture.kind,
+                        TextSpanGestureKind::Tap | TextSpanGestureKind::DoubleTap
+                    )
+                }) {
+                    SemanticRole::Link
+                } else {
+                    SemanticRole::Text
+                },
                 label: Some(label.clone()),
                 value: None,
                 description: None,
-                bounds: world.transform_rect_bbox(bounds),
+                bounds,
                 state: SemanticState {
-                    identifier: identifier.clone(),
+                    hidden,
+                    implicit_show_on_screen,
+                    // RenderEditable doesn't attach a span identifier to
+                    // its generated nodes; RenderParagraph does.
+                    identifier: (!editable).then(|| identifier.clone()).flatten(),
                     text_attributes: attributes.clone(),
-                    text_direction: Some(direction),
+                    text_direction: Some(fragment_direction),
+                    blocked_user_actions,
                     ..SemanticState::default()
                 },
-                actions: Vec::new(),
+                actions: action.filter(|_| !actions_blocked).into_iter().collect(),
                 children: Vec::new(),
             };
             let id = if let Some(id) = old.next() {
@@ -198,6 +458,8 @@ impl WidgetTree {
             } else {
                 self.semantics.insert(node)
             };
+            self.paragraph_semantic_targets
+                .insert(id, (paragraph, active_gesture.cloned()));
             current.push(id);
             child_ids.push(id);
         }
@@ -210,46 +472,115 @@ impl WidgetTree {
 
 fn paragraph_text_bounds(
     layout: &TextLayout,
+    text: &str,
     bytes: &std::ops::Range<usize>,
-    size: Size,
-) -> Option<Rect> {
+    constraints: Constraints,
+    direction: TextDirection,
+) -> Option<(Rect, TextDirection)> {
     let end = bytes.end.min(layout.retained_source_end());
     if bytes.start >= end {
         return None;
     }
-    let first_line = layout.lines.partition_point(|line| line.end <= bytes.start);
+    let rects = layout.tight_selection_boxes(incular_text::TextRange::new(bytes.start, end));
+    let mut last = rects.last().map(|box_| (box_.rect, box_.direction));
     let (mut left, mut top, mut right, mut bottom) = (
         f32::INFINITY,
         f32::INFINITY,
         f32::NEG_INFINITY,
         f32::NEG_INFINITY,
     );
-    for line in &layout.lines[first_line..] {
-        if end <= line.start {
-            break;
-        }
-        for (span_start, span_end) in line.selection_spans(bytes.start, end) {
-            left = left.min(span_start);
-            right = right.max(span_end);
-            top = top.min(line.top);
-            bottom = bottom.max(line.top + line.height);
+    let mut include = |rect: Rect| {
+        left = left.min(rect.origin.x);
+        top = top.min(rect.origin.y);
+        right = right.max(rect.origin.x + rect.size.width);
+        bottom = bottom.max(rect.origin.y + rect.size.height);
+    };
+    for box_ in rects {
+        include(box_.rect);
+    }
+
+    // Flutter gives each selected hard separator a zero-width box at
+    // the end of its own visual line. In particular, a sequence of blank
+    // lines is still announced, but never gains clickable glyph width.
+    if text
+        .get(bytes.start..end)
+        .is_some_and(|source| source.chars().any(is_hard_break))
+    {
+        let first = layout.lines.partition_point(|line| line.end <= bytes.start);
+        for line in layout.lines[first..]
+            .iter()
+            .take_while(|line| line.start < end)
+        {
+            if line.end > end {
+                break;
+            }
+            let suffix = text.get(line.start..line.end)?;
+            let Some(ch) = suffix.chars().next_back().filter(|&ch| is_hard_break(ch)) else {
+                continue;
+            };
+            let break_width = if suffix.ends_with("\r\n") {
+                2
+            } else {
+                ch.len_utf8()
+            };
+            let break_start = line.end - break_width;
+            if break_start < bytes.start {
+                continue;
+            }
+            let x = line.offset
+                + if direction == TextDirection::Ltr {
+                    line.width
+                } else {
+                    0.
+                };
+            let font = layout.font_run_at(break_start).or_else(|| {
+                (break_start > line.start)
+                    .then(|| layout.font_run_at(break_start - 1))
+                    .flatten()
+            });
+            let (y, height) = font.map_or((line.top, line.height), |font| {
+                (line.baseline - font.caret_ascent, font.caret_height)
+            });
+            let gap = Rect::from_origin_size(Offset::new(x, y), Size::new(0., height));
+            include(gap);
+
+            // The rect order is by visual line, then visual horizontal
+            // position. An RTL separator at the leading x of a nonempty
+            // line precedes the nonempty selection boxes on that line.
+            if last.is_none_or(|(rect, _)| {
+                rect.origin.y + rect.size.height <= line.top
+                    || (direction == TextDirection::Ltr
+                        && rect.origin.y < line.top + line.height
+                        && rect.origin.y + rect.size.height > line.top
+                        && rect.origin.x + rect.size.width <= x)
+            }) {
+                last = Some((gap, direction));
+            }
         }
     }
-    if !left.is_finite() {
-        return None;
-    }
+    let trailing_direction = last?.1;
     // Flutter pads the span range on each side for easier accessibility
     // targeting; the padding does not affect glyphs or pointer hit testing.
-    let width = (right - left).min(size.width);
-    let height = (bottom - top).min(size.height);
+    let width = (right - left).min(constraints.max_width());
+    let height = (bottom - top).min(constraints.max_height());
     let left = left.max(0.);
     let top = top.max(0.);
     let rounded_left = left.floor() - 4.;
     let rounded_top = top.floor() - 4.;
     let rounded_right = (left + width).ceil() + 4.;
     let rounded_bottom = (top + height).ceil() + 4.;
-    Some(Rect::from_origin_size(
-        Offset::new(rounded_left, rounded_top),
-        Size::new(rounded_right - rounded_left, rounded_bottom - rounded_top),
+    Some((
+        Rect::from_origin_size(
+            Offset::new(rounded_left, rounded_top),
+            Size::new(rounded_right - rounded_left, rounded_bottom - rounded_top),
+        ),
+        trailing_direction,
     ))
+}
+
+fn is_hard_break(ch: char) -> bool {
+    matches!(
+        ch,
+        '\n' | '\r' | '\u{85}' | '\u{b}' | '\u{c}' | '\u{2028}' | '\u{2029}'
+    )
 }

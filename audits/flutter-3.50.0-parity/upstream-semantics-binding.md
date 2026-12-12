@@ -36,12 +36,21 @@ public key comparison does not globally reorder named groups.
 
 ## Touching traversal grid
 
-Pinned `traversal_order_test.dart:11` and the retained WidgetTree
-agree on the nine labels and their row-major traversal. The Rust
-fixture checks that each 50×50 cell really touches its neighbors
-before reading the published semantic child list. This is partial:
-the TestWidgetsApp shell's semantic grouping and raw numeric IDs
-are not ported to the generational Rust tree.
+Pinned `traversal_order_test.dart:11` passed. The new replay uses
+an actual `WidgetsApp` without an explicit grid semantics container.
+The preserved navigation and route scopes publish all nine separate
+50×50 touching cells. The final AccessKit update contains the host
+root (ID 0), navigation and route scopes (IDs 1 and 2), and the nine
+row-major leaf IDs 3 through 11, as in the original initial tree.
+AccessKit exposes a static text label in its native Label role/value
+rather than in Flutter's field name. The retained graph also checks
+the actual horizontal and vertical contacts between adjacent cells.
+
+The previously unlabeled navigation scope omitted its reading
+direction. It now inherits LTR from the app in this fixture, and the
+inner route remains directionless, matching the original. All 17
+focused mounted navigation and native semantic checks passed. This
+does not assert broader numeric ID reuse policy or spoken output.
 
 ## Positioned sibling traversal
 
@@ -133,10 +142,8 @@ The native tests read actual published semantic nodes. The first
 handle schedules a frame which adds the labeled node. Dropping the
 last handle wakes the UI owner and releases the projected node on
 the next frame. A handle surviving window closure cannot affect a
-new window in the same slot. The owner lifetime original :78 remains
-partial: Flutter creates and destroys a Dart owner synchronously,
-while Incular retains its owner and rebuilds or releases its nodes
-on the frame boundary.
+new window in the same slot. The explicit owner lifetime comparison
+is verified below.
 
 All 21 focused native accessibility activation, owner and restart checks passed.
 
@@ -153,7 +160,7 @@ A real scoped semantics handle emits one creation and one disposal
 with the same non-address identity in the debug allocation registry.
 The test separately observes the window's effective semantics state
 enter and leave. Release builds have no event storage. These changes
-do not change the retained owner/frame timing difference at :78.
+were independent of the owner lifetime work below.
 Seventeen focused native semantics tests passed.
 
 ## Native tree activation handshake
@@ -183,3 +190,43 @@ Mounted traversal uses the same compatibility check when partitioning
 siblings into contiguous runs. It still leaves other types and group
 runs in their original positions. The fourteen direct semantics and
 five mounted traversal tests passed.
+
+## Synchronous owner lifetime and stale actions
+
+Pinned `semantics_binding_test.dart:78` passed. The active
+`Runtime::semantics_owner` is absent without demand and available
+immediately after acquiring the first handle, before pumping a
+frame. It is absent again immediately after dropping the last
+handle. Layout and native projection still populate nodes on a frame.
+
+The previous Runtime accepted a late native activation before its
+scheduled disposal frame. It now rejects that action immediately.
+A drop followed by reacquisition in the same UI turn also retires
+the old generation. The test verifies a fresh native ID after
+collection and observes that only the new node can fire its callback.
+The arena backing memory can be reused; the old semantic nodes
+and action identities are not.
+
+Thirty-seven focused native tests passed. A separate
+accessibility-focus-block test fails at its Focus action inventory
+assertion on the previous published revision too, and was excluded
+from this verification rather than counted as passing.
+
+## The labelled node does not own its child's Focus action
+
+A follow-up pinned Flutter probe uses a real FocusNode with semantics
+included beneath the explicitly labelled semantic container. The label
+describes focus but does not advertise an input Focus action. The
+distinct focus child owns the action; both flags disappear under
+a subtree block without removing real keyboard focus. Flutter still
+includes the child action in its framework data when blocked; Incular
+keeps that action out of the blocked native inventory and rejects
+dispatch. Neither system moves the actual keyboard focus for that
+block.
+
+The old native fixture asserted ownership on the label itself. The
+corrected test now checks both boundaries, dispatches Focus to the
+actual child, verifies Activate on the label, and sends physical
+keys through all three block modes. All 25 focused activation and
+binding tests passed without exclusions. This authored comparison
+does not add original-registration credit.

@@ -1,7 +1,7 @@
 //! Passive window-level subscriptions for the legacy raw-key route.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::{BTreeMap, BTreeSet},
     rc::{Rc, Weak},
 };
@@ -12,10 +12,16 @@ use incular_core::{
 };
 use incular_widgets::{
     RawKeyDelivery, RawKeyEvent, RawKeyPlatformData, RawKeyboardListenerError, RawKeyboardModifier,
-    RawKeyboardSide,
+    RawKeyboardSide, internal::WidgetTree,
 };
 
-type Listener = Rc<dyn Fn(&RawKeyEvent)>;
+struct Registration<F: ?Sized> {
+    order: u64,
+    active: Cell<bool>,
+    callback: F,
+}
+
+type Listener = Rc<Registration<dyn Fn(&RawKeyEvent)>>;
 type List = RefCell<Rc<Vec<Listener>>>;
 
 #[derive(Default)]
@@ -24,10 +30,15 @@ pub(crate) struct RawKeyboardListeners(Option<Rc<List>>);
 impl RawKeyboardListeners {
     pub(crate) fn add(
         &mut self,
+        order: u64,
         listener: impl Fn(&RawKeyEvent) + 'static,
     ) -> RawKeyboardSubscription {
         let listeners = self.0.get_or_insert_with(Rc::default);
-        let listener: Listener = Rc::new(listener);
+        let listener: Listener = Rc::new(Registration {
+            order,
+            active: Cell::new(true),
+            callback: listener,
+        });
         Rc::make_mut(&mut listeners.borrow_mut()).push(listener.clone());
         RawKeyboardSubscription {
             listener,
@@ -37,15 +48,15 @@ impl RawKeyboardListeners {
 
     pub(crate) fn dispatch(
         &self,
+        tree: &WidgetTree,
         event: &KeyboardEvent,
         delivery: RawKeyDelivery<'_>,
         mut report: impl FnMut(RawKeyboardListenerError),
     ) {
-        let Some(registry) = &self.0 else {
-            return;
-        };
-        let listeners = registry.borrow().clone();
-        if listeners.is_empty() {
+        let registry = self.0.as_ref().map(|registry| registry.borrow().clone());
+        let listeners = registry.as_deref().map_or(&[][..], Vec::as_slice);
+        let mounted = tree.hosted_raw_observers();
+        if listeners.is_empty() && mounted.is_empty() {
             return;
         }
         let portable;
@@ -57,8 +68,25 @@ impl RawKeyboardListeners {
                 &portable
             }
         };
-        for listener in listeners.iter() {
-            if let Some(error) = RawKeyboardListenerError::catch(raw, || listener(raw)) {
+        let mut mounted = mounted.iter().peekable();
+        for listener in listeners {
+            while mounted.peek().is_some_and(|entry| entry.0 < listener.order) {
+                let &(_, id) = mounted.next().expect("peeked mounted raw listener");
+                if let Some(error) = tree.notify_hosted_raw_observer(id, raw) {
+                    report(error);
+                }
+            }
+            // A snapshot fixes the order, but a raw listener removed
+            // before its turn must not receive this event.
+            if listener.active.get()
+                && let Some(error) =
+                    RawKeyboardListenerError::catch(raw, || (listener.callback)(raw))
+            {
+                report(error);
+            }
+        }
+        for &(_, id) in mounted {
+            if let Some(error) = tree.notify_hosted_raw_observer(id, raw) {
                 report(error);
             }
         }
@@ -75,6 +103,7 @@ pub struct RawKeyboardSubscription {
 
 impl Drop for RawKeyboardSubscription {
     fn drop(&mut self) {
+        self.listener.active.set(false);
         if let Some(registry) = self.registry.upgrade() {
             Rc::make_mut(&mut registry.borrow_mut())
                 .retain(|listener| !Rc::ptr_eq(listener, &self.listener));
@@ -88,7 +117,40 @@ impl Drop for RawKeyboardSubscription {
 #[derive(Debug, Default)]
 pub struct LegacyRawKeyboardState {
     pressed: BTreeMap<u64, LogicalKeyboardKey>,
-    skipped_windows: BTreeSet<u64>,
+    filter: LegacyRawPacketFilter,
+}
+
+/// A supplied legacy packet contradicted its own reconciled pressed state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LegacyRawKeyboardError {
+    #[error("Attempted to send a key down event when no keys are in keysPressed")]
+    EmptyPressedKeysOnKeyDown,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct LegacyRawPacketFilter {
+    skipped_by_physical: BTreeSet<u64>,
+}
+
+impl LegacyRawPacketFilter {
+    pub(crate) fn admits(&mut self, raw: &RawKeyEvent) -> bool {
+        let (key, should_dispatch_down) = match raw.data() {
+            Some(RawKeyPlatformData::Windows(data)) => (
+                data.flutter_physical_key_id(),
+                data.should_dispatch_key_down(),
+            ),
+            Some(RawKeyPlatformData::Apple(data)) if data.platform.is_macos() => {
+                (data.flutter_physical_key_id(), data.should_dispatch())
+            }
+            _ => return true,
+        };
+        if raw.is_key_down() && !should_dispatch_down {
+            self.skipped_by_physical.insert(key);
+            return false;
+        }
+        let was_skipped = self.skipped_by_physical.remove(&key);
+        raw.is_key_down() || !was_skipped
+    }
 }
 
 impl LegacyRawKeyboardState {
@@ -114,38 +176,41 @@ impl LegacyRawKeyboardState {
     /// Prepares repeat from the previous physical pressed state. Windows
     /// IME-only downs also suppress their matching physical release.
     pub(crate) fn prepare_raw(&mut self, raw: &mut RawKeyEvent) -> bool {
+        if !self.filter.admits(raw) {
+            return false;
+        }
         let key = match raw.data() {
-            Some(RawKeyPlatformData::Windows(data)) => {
-                let key = data.flutter_physical_key_id();
-                if raw.is_key_down() {
-                    if !data.should_dispatch_key_down() {
-                        self.skipped_windows.insert(key);
-                        return false;
-                    }
-                    self.skipped_windows.remove(&key);
-                } else if self.skipped_windows.remove(&key) {
-                    return false;
-                }
-                key
-            }
+            Some(RawKeyPlatformData::Windows(data)) => data.flutter_physical_key_id(),
             Some(RawKeyPlatformData::Android(data)) => data.flutter_physical_key_id(),
+            Some(RawKeyPlatformData::Apple(data)) => data.flutter_physical_key_id(),
+            Some(RawKeyPlatformData::Linux(data)) => data.flutter_physical_key_id(),
             _ => return true,
         };
         raw.set_repeat(raw.is_key_down() && self.pressed.contains_key(&key));
         true
     }
 
-    pub(crate) fn observe(&mut self, event: &RawKeyEvent) {
+    /// Reconciles a platform packet with the pressed state. Returns an error
+    /// if a down leaves no keys pressed; the reconciled state is retained.
+    pub fn observe_checked(&mut self, event: &RawKeyEvent) -> Result<(), LegacyRawKeyboardError> {
         use LogicalKeyboardKey as L;
         use PhysicalKeyboardKey as P;
         use RawKeyboardModifier as M;
         use RawKeyboardSide as S;
-        let Some(data) = event.data() else { return };
+        let Some(data) = event.data() else {
+            return Ok(());
+        };
         let (physical, logical) = match data {
             RawKeyPlatformData::Android(data) => {
                 (data.flutter_physical_key_id(), data.flutter_logical_key())
             }
+            RawKeyPlatformData::Apple(data) => {
+                (data.flutter_physical_key_id(), data.flutter_logical_key())
+            }
             RawKeyPlatformData::Fuchsia(data) => {
+                (data.flutter_physical_key_id(), data.flutter_logical_key())
+            }
+            RawKeyPlatformData::Linux(data) => {
                 (data.flutter_physical_key_id(), data.flutter_logical_key())
             }
             RawKeyPlatformData::Web(data) => {
@@ -154,7 +219,7 @@ impl LegacyRawKeyboardState {
             RawKeyPlatformData::Windows(data) => {
                 (data.flutter_physical_key_id(), data.flutter_logical_key())
             }
-            _ => return,
+            _ => return Ok(()),
         };
         if event.is_key_down() {
             self.pressed.insert(physical, logical);
@@ -196,6 +261,10 @@ impl LegacyRawKeyboardState {
                     self.set_modifier(right, matches!(side, Some(S::Right | S::All)));
                 }
 
+                RawKeyPlatformData::Apple(data) => {
+                    self.set_modifier(left, data.is_modifier_pressed(modifier, S::Left));
+                    self.set_modifier(right, data.is_modifier_pressed(modifier, S::Right));
+                }
                 RawKeyPlatformData::Fuchsia(data) => {
                     self.set_modifier(left, data.is_modifier_pressed(modifier, S::Left));
                     self.set_modifier(right, data.is_modifier_pressed(modifier, S::Right));
@@ -203,6 +272,11 @@ impl LegacyRawKeyboardState {
                 RawKeyPlatformData::Windows(data) => {
                     self.set_modifier(left, data.is_modifier_pressed(modifier, S::Left));
                     self.set_modifier(right, data.is_modifier_pressed(modifier, S::Right));
+                }
+                RawKeyPlatformData::Linux(data) => {
+                    let pressed = data.is_modifier_pressed(modifier, S::Any);
+                    self.set_modifier(left, pressed);
+                    self.set_modifier(right, pressed);
                 }
                 RawKeyPlatformData::Web(data) => {
                     if data.is_modifier_pressed(modifier, S::Any) {
@@ -233,11 +307,25 @@ impl LegacyRawKeyboardState {
                     self.set_modifier((key, default), data.is_modifier_pressed(modifier, S::Any));
                 }
 
+                RawKeyPlatformData::Apple(data) => {
+                    self.set_modifier((key, default), data.is_modifier_pressed(modifier, S::Any));
+                }
                 RawKeyPlatformData::Fuchsia(data) => {
                     self.set_modifier((key, default), data.is_modifier_pressed(modifier, S::Any));
                 }
                 RawKeyPlatformData::Windows(data) => {
                     self.set_modifier((key, default), data.is_modifier_pressed(modifier, S::Any));
+                }
+                RawKeyPlatformData::Linux(data) => {
+                    let pressed = data.is_modifier_pressed(modifier, S::Any);
+                    let remapped_caps = modifier == M::CapsLock
+                        && self
+                            .pressed
+                            .get(&key)
+                            .is_some_and(|logical| *logical != default);
+                    if pressed || !remapped_caps {
+                        self.set_modifier((key, default), pressed);
+                    }
                 }
                 RawKeyPlatformData::Web(data) => {
                     let remapped_caps = modifier == M::CapsLock
@@ -267,10 +355,27 @@ impl LegacyRawKeyboardState {
                     self.pressed.entry(physical).or_insert(default);
                 }
             }
+            RawKeyPlatformData::Apple(data) => {
+                if !data.platform.is_macos() {
+                    self.pressed.remove(&usb(P::FN));
+                    if event.is_key_down()
+                        && let Some(default) = primary_modifier
+                    {
+                        self.pressed.entry(physical).or_insert(default);
+                    }
+                }
+            }
             RawKeyPlatformData::Fuchsia(_) => {}
             _ => {
                 self.pressed.remove(&usb(P::FN));
             }
+        }
+        if matches!(data, RawKeyPlatformData::Linux(_))
+            && event.is_key_down()
+            && physical == usb(P::ALT_RIGHT)
+        {
+            // GTK can press AltRight with an ISO Level3 code and no Alt bit.
+            self.pressed.entry(physical).or_insert(L::ALT_RIGHT);
         }
         if matches!(data, RawKeyPlatformData::Web(_)) {
             // Real AltRight may represent browser AltGraph even if the
@@ -279,6 +384,10 @@ impl LegacyRawKeyboardState {
                 self.pressed.entry(physical).or_insert(logical);
             }
         }
+        if event.is_key_down() && self.pressed.is_empty() {
+            return Err(LegacyRawKeyboardError::EmptyPressedKeysOnKeyDown);
+        }
+        Ok(())
     }
 
     /// Project only known modifiers: unfamiliar legacy physical IDs
@@ -309,6 +418,40 @@ impl LegacyRawKeyboardState {
             }
         }
         corrections
+    }
+
+    /// A supplied raw down can itself be absent from the authoritative
+    /// pressed snapshot. Deliver its down first, then synthesize its up.
+    pub(crate) fn trailing_modifier_release(
+        &self,
+        raw: &RawKeyEvent,
+        main: &KeyboardEvent,
+    ) -> Option<KeyboardEvent> {
+        if !main.state.is_down()
+            || !matches!(
+                raw.data(),
+                Some(
+                    RawKeyPlatformData::Android(_)
+                        | RawKeyPlatformData::Apple(_)
+                        | RawKeyPlatformData::Fuchsia(_)
+                        | RawKeyPlatformData::Linux(_)
+                        | RawKeyPlatformData::Web(_)
+                        | RawKeyPlatformData::Windows(_)
+                )
+            )
+        {
+            return None;
+        }
+        let &(physical, _, _, _) = MODIFIER_PROJECTION
+            .iter()
+            .find(|(_, code, _, _)| *code == main.code)?;
+        if self.pressed.contains_key(&usb(physical)) {
+            return None;
+        }
+        let mut release = main.clone();
+        release.state = KeyState::Up;
+        release.repeat = false;
+        Some(release)
     }
 
     fn set_modifier(&mut self, (physical, logical): (u64, LogicalKeyboardKey), down: bool) {

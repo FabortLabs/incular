@@ -95,6 +95,7 @@ fn a_mounted_file_image_reports_the_empty_error_and_a_later_mount_decodes_the_wr
     let initial = frame(&mut original);
     assert!(
         initial
+            .expanded()
             .commands()
             .iter()
             .all(|c| !matches!(c, PaintCommand::Image { .. }))
@@ -112,21 +113,24 @@ fn a_mounted_file_image_reports_the_empty_error_and_a_later_mount_decodes_the_wr
     fs::write(&path, PNG).unwrap();
     let mut mounted = Runtime::new(ProviderImage::new(provider.clone()).into()).unwrap();
     until(&mut mounted, |list| {
-        list.commands().iter().any(|command| match command {
-            PaintCommand::Image { image, .. } => {
-                assert_eq!(
-                    (
-                        image.decoded().width(),
-                        image.decoded().height(),
-                        image.scale()
-                    ),
-                    (8, 8, 2.)
-                );
-                assert_eq!(image.source(), &ImageSource::FileSystem(path.clone()));
-                true
-            }
-            _ => false,
-        })
+        list.expanded()
+            .commands()
+            .iter()
+            .any(|command| match command {
+                PaintCommand::Image { image, .. } => {
+                    assert_eq!(
+                        (
+                            image.decoded().width(),
+                            image.decoded().height(),
+                            image.scale()
+                        ),
+                        (8, 8, 2.)
+                    );
+                    assert_eq!(image.source(), &ImageSource::FileSystem(path.clone()));
+                    true
+                }
+                _ => false,
+            })
     });
     // The actual hosted widget used the shared async cache, not the legacy
     // headless synchronous fallback.

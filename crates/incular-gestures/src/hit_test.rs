@@ -234,3 +234,78 @@ impl<'a, T> BoxHitTestResult<'a, T> {
         })
     }
 }
+
+/// A sliver view of a hit transaction, with separate logical axis positions
+/// and physical paint transforms.
+#[derive(Debug)]
+pub struct SliverHitTestResult<T> {
+    result: SharedHitTestResult<T>,
+}
+
+impl<T> Default for SliverHitTestResult<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> SliverHitTestResult<T> {
+    #[must_use]
+    pub fn new() -> Self {
+        Self {
+            result: HitTestResult::new().into_shared(),
+        }
+    }
+
+    /// Shares the existing path and active transform stack.
+    #[must_use]
+    pub fn wrap(result: &SharedHitTestResult<T>) -> Self {
+        Self {
+            result: SharedHitTestResult::wrap(result),
+        }
+    }
+
+    #[must_use]
+    pub fn shared_result(&self) -> &SharedHitTestResult<T> {
+        &self.result
+    }
+
+    /// Drop the path borrow before appending any entries.
+    #[must_use]
+    pub fn path(&self) -> Ref<'_, [HitTestEntry<T>]> {
+        self.result.path()
+    }
+
+    pub fn add(&self, target: T) {
+        self.result.add(target);
+    }
+
+    /// Passes child-local logical positions to the delegate and applies the
+    /// inverse paint offset only to entries added inside that branch.
+    pub fn add_with_axis_offset(
+        &self,
+        paint_offset: Option<Offset>,
+        main_axis_offset: f32,
+        cross_axis_offset: f32,
+        main_axis_position: f32,
+        cross_axis_position: f32,
+        hit_test: impl FnOnce(&Self, f32, f32) -> bool,
+    ) -> bool {
+        struct PopTransform<'a, T>(&'a SharedHitTestResult<T>);
+
+        impl<T> Drop for PopTransform<'_, T> {
+            fn drop(&mut self) {
+                self.0.pop_transform();
+            }
+        }
+
+        let _scope = paint_offset.map(|offset| {
+            self.result.push_offset(Offset::ZERO - offset);
+            PopTransform(&self.result)
+        });
+        hit_test(
+            self,
+            main_axis_position - main_axis_offset,
+            cross_axis_position - cross_axis_offset,
+        )
+    }
+}

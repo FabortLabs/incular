@@ -4,7 +4,7 @@ use crate::{
     Animation, Color, Container, ExplicitSemantics, GestureDetector, HitTestBehavior, Widget,
 };
 use incular_animation::{AnimationController, Tween, TweenValue};
-use incular_config::EdgeInsets;
+use incular_config::{EdgeInsets, TargetPlatform};
 use incular_core::ValueNotifier;
 use incular_semantics::{SemanticActionKind, SemanticRole, SemanticState};
 use std::rc::Rc;
@@ -26,10 +26,19 @@ impl OptionalColorAnimation {
         animation: Animation<T>,
         map: impl Fn(T) -> Option<Color> + 'static,
     ) -> Self {
-        let controller = animation.controller();
+        Self::from_sample(animation.controller(), move || map(animation.value()))
+    }
+
+    /// Samples a derived color driven by a known mounted controller.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_sample(
+        controller: AnimationController,
+        sample: impl Fn() -> Option<Color> + 'static,
+    ) -> Self {
         Self {
             controller,
-            sample: Rc::new(move || map(animation.value())),
+            sample: Rc::new(sample),
         }
     }
 
@@ -78,6 +87,7 @@ pub struct ModalBarrier {
     dismissible: bool,
     semantics_label: Option<String>,
     barrier_semantics_dismissible: bool,
+    after_route_content: bool,
     semantics_on_tap_hint: Option<String>,
     clip_details_notifier: Option<Rc<ValueNotifier<EdgeInsets>>>,
     on_dismiss: Option<Rc<dyn Fn()>>,
@@ -99,6 +109,7 @@ impl ModalBarrier {
             dismissible: true,
             semantics_label: None,
             barrier_semantics_dismissible: true,
+            after_route_content: false,
             semantics_on_tap_hint: None,
             clip_details_notifier: None,
             on_dismiss: None,
@@ -229,6 +240,14 @@ impl AnimatedModalBarrier {
         self
     }
 
+    /// Orders the mounted barrier after the route's content when traversing semantics.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn after_route_content(mut self, value: bool) -> Self {
+        self.barrier = self.barrier.after_route_content(value);
+        self
+    }
+
     /// Sets the accessibility label exposed for the modal barrier.
     #[must_use]
     pub fn semantics_label(mut self, label: impl Into<String>) -> Self {
@@ -309,6 +328,14 @@ impl ModalBarrier {
     #[must_use]
     pub fn barrier_semantics_dismissible(mut self, value: bool) -> Self {
         self.barrier_semantics_dismissible = value;
+        self
+    }
+
+    /// Orders the mounted barrier after the route's content when traversing semantics.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn after_route_content(mut self, value: bool) -> Self {
+        self.after_route_content = value;
         self
     }
 
@@ -400,40 +427,46 @@ impl ModalBarrier {
             })
             .into();
 
-        // Retain a supplied label when native semantic dismissal is
-        // disabled. Pointer blocking is independent of semantic policy.
-        let semantic_dismiss = self.dismissible && self.barrier_semantics_dismissible;
-        if self.semantics_label.is_some() || semantic_dismiss {
-            let mut explicit = ExplicitSemantics::new(if semantic_dismiss {
-                SemanticRole::Button
-            } else {
-                SemanticRole::GenericContainer
-            });
+        // Match Flutter's framework semantics gate without changing the
+        // hit target, gesture recognition, or block on preceding siblings.
+        let expose = self.dismissible
+            && self.barrier_semantics_dismissible
+            && matches!(
+                context.runtime_target_platform(),
+                TargetPlatform::Android | TargetPlatform::Ios | TargetPlatform::MacOs
+            );
+        if expose && (self.semantics_label.is_some() || self.semantics_on_tap_hint.is_some()) {
+            let mut explicit = ExplicitSemantics::new(SemanticRole::GenericContainer);
             if let Some(label) = &self.semantics_label {
-                explicit = explicit.label(label.clone());
-                if semantic_dismiss {
-                    explicit = explicit.state(SemanticState {
+                explicit = explicit
+                    .label(label.clone())
+                    .state(SemanticState {
                         text_direction: context.text_direction(),
                         ..Default::default()
-                    });
-                }
-            }
-            if let Some(hint) = &self.semantics_on_tap_hint {
-                explicit = explicit.description(hint.clone());
-            }
-            if semantic_dismiss {
+                    })
+                    .actions([SemanticActionKind::Activate, SemanticActionKind::Dismiss]);
                 let dismiss = dismiss.unwrap_or_else(|| Rc::new(|| {}));
-                explicit =
-                    explicit.actions([SemanticActionKind::Activate, SemanticActionKind::Dismiss]);
                 veil = veil
-                    .semantics(explicit)
                     .with_semantic_callback(SemanticActionKind::Activate, dismiss.clone())
                     .with_semantic_callback(SemanticActionKind::Dismiss, dismiss);
-                if let Some(insets) = &self.clip_details_notifier {
-                    veil = veil.with_semantic_bounds_insets(insets.clone());
-                }
-            } else {
-                veil = veil.semantics(explicit);
+            }
+            veil = veil.semantics(explicit);
+            if let Some(hint) = &self.semantics_on_tap_hint {
+                veil = veil.with_custom_semantic_actions(vec![
+                    crate::semantics::CustomActionBinding {
+                        action: incular_semantics::CustomSemanticsAction::overriding_action(
+                            SemanticActionKind::Activate,
+                            hint.clone(),
+                        ),
+                        callback: None,
+                    },
+                ]);
+            }
+            if let Some(insets) = &self.clip_details_notifier {
+                veil = veil.with_semantic_bounds_insets(insets.clone());
+            }
+            if self.after_route_content {
+                veil = veil.with_navigation_barrier_after_content();
             }
         }
         // Inner block hides a child behind the veil; the outer block on

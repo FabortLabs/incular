@@ -4,13 +4,42 @@ use super::rendering::{
     fitted_transform, resolve_transform, transform_around, transform_around_alignment,
 };
 use super::*;
-use crate::advanced_scrolling::ScrollbarFadeCommand;
+use crate::advanced_scrolling::{
+    ScrollbarFadeCommand, animate_scrollbar_track_page, scrollbar_rect_contains,
+};
 
 /// Flutter `ScrollDragController.momentumRetainStationaryDurationThreshold`.
 const MOMENTUM_RETAIN_STATIONARY_DURATION: std::time::Duration =
     std::time::Duration::from_millis(20);
 /// Flutter `ScrollDragController.momentumRetainVelocityThresholdFactor`.
 const MOMENTUM_RETAIN_VELOCITY_THRESHOLD_FACTOR: f32 = 0.5;
+
+#[derive(Clone, Copy)]
+enum WheelRouting<'a> {
+    /// Incular's low-level scroll command can transfer unused distance.
+    Distance { flip_axes: bool },
+    /// A physical discrete sample belongs to the first resolver claimant.
+    Signal(WheelAxes<'a>),
+}
+
+#[derive(Clone, Copy)]
+enum WheelAxes<'a> {
+    Precomputed(bool),
+    Keyboard {
+        state: &'a incular_core::HardwareKeyboardState,
+        shift_hint: bool,
+    },
+}
+
+/// The scrollable that claims a wheel event: its element, controller,
+/// physics, claimed delta, and the nested controllers along its path.
+type PointerScrollClaim = (
+    ElementId,
+    ScrollController,
+    ScrollPhysics,
+    f32,
+    Option<Vec<ScrollController>>,
+);
 
 impl WidgetTree {
     /// Routes one OS-recognized aggregate trackpad gesture. The native gesture
@@ -292,15 +321,13 @@ impl WidgetTree {
     /// `remainder` for the tree's outward routing; a fully consuming
     /// drive publishes zero. Returns the shared release-velocity cell
     /// alongside the callbacks.
-    fn scroll_drag_callbacks(
-        controller: &ScrollController,
+    pub(super) fn scroll_drag_callbacks(
+        driver: Rc<ScrollDragDriver>,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,
-        remainder: Rc<std::cell::Cell<f32>>,
         carried_velocity: Rc<std::cell::Cell<Option<f32>>>,
-    ) -> (GestureCallbacks, Rc<std::cell::Cell<Option<f32>>>) {
-        let controller = controller.clone();
+    ) -> (GestureCallbacks, Rc<Cell<Option<ScrollDragRelease>>>) {
         // The recognizer reports each update as the movement since the
         // previous event (Flutter `DragUpdateDetails.primaryDelta`), which
         // is exactly the increment to drive.
@@ -309,18 +336,27 @@ impl WidgetTree {
         // `motionStartDistanceThreshold` of a drag from rest (only
         // `BouncingScrollPhysics` has one) and eases into the motion once it
         // is broken; the state below ports `_adjustForScrollStartThreshold`.
-        let threshold = physics.drag_start_distance_motion_threshold();
-        let offset_since_last_stop = Rc::new(std::cell::Cell::new(threshold.map(|_| 0.0f32)));
+        // The nested coordinator constructs its own ScrollDragController;
+        // unlike an ordinary Position, it doesn't pass a start threshold.
+        let threshold = if driver
+            .controller
+            .borrow()
+            .nested_scroll_coordinator()
+            .is_some()
+        {
+            None
+        } else {
+            physics.drag_start_distance_motion_threshold()
+        };
         let last_non_stationary = Rc::new(std::cell::Cell::new(None::<Instant>));
         let start = {
-            let offset_since_last_stop = offset_since_last_stop.clone();
             let last_non_stationary = last_non_stationary.clone();
             Rc::new(move |details: DragStartDetails| {
-                offset_since_last_stop.set(threshold.map(|_| 0.));
                 last_non_stationary.set(details.source_time);
             })
         };
         let carried_for_drive = carried_velocity.clone();
+        let release_driver = Rc::clone(&driver);
         let drive = Rc::new(move |details: DragUpdateDetails| {
             let primary = details.primary_delta.unwrap_or(0.);
             if primary != 0. {
@@ -340,27 +376,33 @@ impl WidgetTree {
             {
                 carried_for_drive.set(None);
             }
-            let step = adjust_for_scroll_start_threshold(
-                primary,
-                details.source_time,
-                threshold,
-                &offset_since_last_stop,
-                &last_non_stationary,
-            );
+            let controller = driver.controller.borrow().clone();
+            let step = controller.adjust_scroll_drag_start(primary, details.source_time, threshold);
             if step == 0. {
-                remainder.set(0.);
+                driver.remainder.set(0.);
                 return;
             }
-            // Content follows the finger.
+            // A reverse-only update keeps the current contact, but the
+            // viewport interprets the next physical sample in its new direction.
+            let reverse = controller
+                .viewport_axis_context()
+                .map_or(reverse, |(_, value)| value);
             let logical = if reverse { step } else { -step };
-            controller.set_drag_position(Some(details.local_position));
+            let sample = ScrollDragDetails::Update {
+                source_time: details.source_time,
+                global_position: details.global_position,
+                local_position: details.local_position,
+                delta: details.delta,
+                primary_delta: details.primary_delta,
+                kind: details.kind,
+            };
             // A drive delegate (NestedScrollView, DraggableScrollableSheet)
             // may take the update over, as Flutter custom positions do.
-            let result = controller.apply_user_drag(physics, logical);
-            controller.set_drag_position(None);
+            let result = controller
+                .with_drag_update_details(sample, || controller.apply_user_drag(physics, logical));
             // Back to finger units: the reversal sign is its own
             // inverse, so this is exactly input minus consumed.
-            remainder.set(if reverse {
+            driver.remainder.set(if reverse {
                 result.unconsumed
             } else {
                 -result.unconsumed
@@ -368,10 +410,15 @@ impl WidgetTree {
         });
         // Release velocity in offset space, recorded for a fling handoff.
         // Same sign convention as the drive above.
-        let end_velocity = Rc::new(std::cell::Cell::new(None));
-        let end_velocity_for_callback = end_velocity.clone();
+        let release = Rc::new(std::cell::Cell::new(None));
+        let release_for_callback = release.clone();
         let record = Rc::new(move |details: DragEndDetails| {
             let main = details.primary_velocity.unwrap_or(0.);
+            let reverse = release_driver
+                .controller
+                .borrow()
+                .viewport_axis_context()
+                .map_or(reverse, |(_, value)| value);
             let mut velocity = if reverse { main } else { -main };
             // Flutter `ScrollDragController.end`: momentum carried from a
             // caught fling joins a release in the same direction, unless that
@@ -384,7 +431,15 @@ impl WidgetTree {
                     velocity += carried;
                 }
             }
-            end_velocity_for_callback.set(Some(velocity));
+            release_for_callback.set(Some(ScrollDragRelease {
+                velocity,
+                details: ScrollDragDetails::End {
+                    global_position: details.global_position,
+                    local_position: details.local_position,
+                    velocity: details.velocity.pixels_per_second,
+                    primary_velocity: details.primary_velocity,
+                },
+            }));
         });
         let callbacks = match axis {
             Axis::Horizontal => GestureCallbacks {
@@ -400,7 +455,103 @@ impl WidgetTree {
                 ..GestureCallbacks::default()
             },
         };
-        (callbacks, end_velocity)
+        (callbacks, release)
+    }
+
+    fn grid_pan_callbacks(
+        pan: Rc<GridPanContact>,
+        horizontal: GestureCallbacks,
+        vertical: GestureCallbacks,
+    ) -> GestureCallbacks {
+        use crate::DiagonalDragBehavior::{Weighted, WeightedContinuous, WeightedEvent};
+        let start = {
+            let pan = pan.clone();
+            Rc::new(move |details: DragStartDetails| {
+                pan.origin.set(Some(details.global_position));
+                pan.locked.set(None);
+                if let Some(start) = &horizontal.on_horizontal_drag_start {
+                    start(details);
+                }
+                if let Some(start) = &vertical.on_vertical_drag_start {
+                    start(details);
+                }
+            })
+        };
+        let update = {
+            let horizontal_update = horizontal.on_horizontal_drag_update.clone();
+            let vertical_update = vertical.on_vertical_drag_update.clone();
+            Rc::new(move |details: DragUpdateDetails| {
+                let mode = pan.mode.get();
+                let uses_axis_lock = matches!(mode, WeightedContinuous | WeightedEvent);
+                if mode == WeightedContinuous
+                    || (mode == WeightedEvent && pan.locked.get().is_none())
+                {
+                    pan.locked
+                        .set(crate::TwoDimensionalScrollable::evaluate_locked_axis(
+                            pan.origin.get(),
+                            details.global_position,
+                        ));
+                }
+                if mode == WeightedContinuous {
+                    pan.origin.set(Some(details.global_position));
+                }
+                let mut step = details.delta;
+                if mode == Weighted {
+                    let total = step.x.abs() + step.y.abs();
+                    if total > f32::EPSILON {
+                        step = Offset::new(
+                            step.x * (0.5 + 0.5 * step.x.abs() / total),
+                            step.y * (0.5 + 0.5 * step.y.abs() / total),
+                        );
+                    }
+                }
+                if (!uses_axis_lock || pan.locked.get() != Some(Axis::Vertical))
+                    && let Some(update) = &horizontal_update
+                {
+                    update(DragUpdateDetails {
+                        delta: Offset::new(step.x, 0.0),
+                        primary_delta: Some(step.x),
+                        ..details
+                    });
+                }
+                if (!uses_axis_lock || pan.locked.get() != Some(Axis::Horizontal))
+                    && let Some(update) = &vertical_update
+                {
+                    update(DragUpdateDetails {
+                        delta: Offset::new(0.0, step.y),
+                        primary_delta: Some(step.y),
+                        ..details
+                    });
+                }
+            })
+        };
+        let end = Rc::new(move |details: DragEndDetails| {
+            let velocity = details.velocity.pixels_per_second;
+            if let Some(end) = &horizontal.on_horizontal_drag_end {
+                end(DragEndDetails {
+                    velocity: incular_gestures::Velocity {
+                        pixels_per_second: Offset::new(velocity.x, 0.0),
+                    },
+                    primary_velocity: Some(velocity.x),
+                    ..details
+                });
+            }
+            if let Some(end) = &vertical.on_vertical_drag_end {
+                end(DragEndDetails {
+                    velocity: incular_gestures::Velocity {
+                        pixels_per_second: Offset::new(0.0, velocity.y),
+                    },
+                    primary_velocity: Some(velocity.y),
+                    ..details
+                });
+            }
+        });
+        GestureCallbacks {
+            on_pan_start: Some(start),
+            on_pan_update: Some(update),
+            on_pan_end: Some(end),
+            ..GestureCallbacks::default()
+        }
     }
 
     /// Scrollable viewports from `element` outward holding the live
@@ -428,7 +579,8 @@ impl WidgetTree {
         match render.object.kind() {
             RenderKind::Scroll { behavior, .. } => *behavior,
             RenderKind::SliverViewport { config } => config.behavior,
-            RenderKind::ListWheelScrollView { .. } => element
+            RenderKind::ListWheelScrollView { .. }
+            | RenderKind::TwoDimensionalScrollView { .. } => element
                 .render_context
                 .read_shared::<crate::ScrollBehavior>()
                 .map_or_else(Default::default, |behavior| behavior.resolve()),
@@ -438,7 +590,35 @@ impl WidgetTree {
 
     pub(super) fn scrollable_viewport_chain(
         &self,
+        element: ElementId,
+    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+        self.scrollable_viewport_chain_matching(element, |_, _, _| false)
+    }
+
+    pub(super) fn keyboard_scrollable_viewport(
+        &self,
+        element: ElementId,
+    ) -> Option<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+        // Flutter's inner horizontal Scrollable is nearest to a grid cell.
+        // ScrollAction resolves ownership first, then checks the intent axis.
+        self.scrollable_viewport_chain_matching(element, |_, _, axis| axis == Axis::Horizontal)
+            .into_iter()
+            .next()
+    }
+
+    fn scrollable_drag_viewport_chain(
+        &self,
+        element: ElementId,
+    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+        self.scrollable_viewport_chain_matching(element, |behavior, innermost, _| {
+            behavior == crate::DiagonalDragBehavior::None || innermost
+        })
+    }
+
+    fn scrollable_viewport_chain_matching(
+        &self,
         mut element: ElementId,
+        include_two_dimensional: impl Fn(crate::DiagonalDragBehavior, bool, Axis) -> bool,
     ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
         let mut chain = Vec::new();
         // Flutter reads the tolerance's device pixel ratio from the metrics.
@@ -487,6 +667,22 @@ impl WidgetTree {
                         ));
                     }
                 }
+                RenderKind::TwoDimensionalScrollView { config } => {
+                    let innermost = chain.is_empty();
+                    for (controller, axis, reverse, physics) in config.scroll_interactions() {
+                        if include_two_dimensional(config.diagonal_drag_behavior, innermost, axis)
+                            && self.viewport_lease_live(element, controller)
+                        {
+                            chain.push((
+                                element,
+                                controller.clone(),
+                                axis,
+                                reverse,
+                                physics.with_device_pixel_ratio(device_pixel_ratio),
+                            ));
+                        }
+                    }
+                }
                 _ => {}
             }
             let Some(parent) = self.parent(element) else {
@@ -497,8 +693,94 @@ impl WidgetTree {
         chain
     }
 
+    /// The innermost live viewport where a read-only selection began.
+    /// Snapping page positions do not consume selection edge drags.
+    #[doc(hidden)]
+    pub fn selection_edge_scroll_owner(
+        &self,
+        anchor: ElementId,
+        down: Offset,
+    ) -> Option<(ElementId, ScrollController)> {
+        self.scrollable_viewport_chain(anchor)
+            .into_iter()
+            .find(|(id, controller, _, _, physics)| {
+                physics.allows_selection_edge_scrolling()
+                    && physics.should_accept_user_offset(
+                        controller.offset(),
+                        controller.min_offset(),
+                        controller.max_offset(),
+                    )
+                    && self
+                        .element_bounds(*id)
+                        .is_some_and(|rect| rect.contains(down))
+            })
+            .map(|(id, controller, ..)| (id, controller))
+    }
+
+    /// Geometry for one selection auto-scroll step. The original pointer
+    /// may be outside both dimensions, so the hit sample is clamped inside
+    /// the viewport independently of the overshoot on its primary axis.
+    #[doc(hidden)]
+    pub fn selection_edge_scroll_geometry(
+        &self,
+        owner: ElementId,
+        controller: &ScrollController,
+        pointer: Offset,
+    ) -> Option<(f32, Offset)> {
+        let (element, live, axis, reverse, physics) =
+            self.scrollable_viewport_chain(owner).into_iter().next()?;
+        if element != owner
+            || &live != controller
+            || !physics.allows_selection_edge_scrolling()
+            || !physics.should_accept_user_offset(
+                controller.offset(),
+                controller.min_offset(),
+                controller.max_offset(),
+            )
+        {
+            return None;
+        }
+        let bounds = self.element_bounds(owner)?;
+        let right = bounds.origin.x + bounds.size.width;
+        let bottom = bounds.origin.y + bounds.size.height;
+        if ![
+            pointer.x,
+            pointer.y,
+            bounds.origin.x,
+            bounds.origin.y,
+            right,
+            bottom,
+        ]
+        .into_iter()
+        .all(f32::is_finite)
+            || right <= bounds.origin.x
+            || bottom <= bounds.origin.y
+        {
+            return None;
+        }
+        let over = match axis {
+            Axis::Horizontal => pointer.x - pointer.x.clamp(bounds.origin.x, right),
+            Axis::Vertical => pointer.y - pointer.y.clamp(bounds.origin.y, bottom),
+        }
+        .clamp(-20., 20.);
+        let over = if reverse { -over } else { over };
+        let current = controller.offset();
+        let delta =
+            (current + over).clamp(controller.min_offset(), controller.max_offset()) - current;
+        if delta.abs() < 1. {
+            return None;
+        }
+        let dx = (bounds.size.width * 0.5).min(0.5);
+        let dy = (bounds.size.height * 0.5).min(0.5);
+        let sample = Offset::new(
+            pointer.x.clamp(bounds.origin.x + dx, right - dx),
+            pointer.y.clamp(bounds.origin.y + dy, bottom - dy),
+        );
+        Some((delta, sample))
+    }
+
     /// The `dragStartBehavior` of a scrollable viewport element.
-    fn viewport_drag_start_behavior(&self, element: ElementId) -> DragStartBehavior {
+    pub(super) fn viewport_drag_start_behavior(&self, element: ElementId) -> DragStartBehavior {
         self.elements
             .get(element.0)
             .and_then(|node| self.renders.get(node.render.0))
@@ -509,6 +791,7 @@ impl WidgetTree {
                         ..
                     } => *drag_start_behavior,
                     RenderKind::SliverViewport { config } => config.drag_start_behavior,
+                    RenderKind::TwoDimensionalScrollView { config } => config.drag_start_behavior,
                     _ => DragStartBehavior::Start,
                 }
             })
@@ -533,23 +816,49 @@ impl WidgetTree {
         })
     }
 
-    /// The controller currently driving `element`'s viewport, if the
-    /// element still renders a scrollable viewport. Press-time nested
-    /// links resolve through this: an unmounted element resolves to
-    /// nothing, a replaced viewport to its new controller — either way
-    /// the stale link drops instead of driving a dead handle.
-    fn viewport_controller(&self, element: ElementId) -> Option<ScrollController> {
-        let render = self.elements.get(element.0)?.render;
-        let controller = match &self.renders.get(render.0)?.object.kind() {
-            RenderKind::Scroll { controller, .. } => Some(controller.clone()),
-            RenderKind::SliverViewport { config } => Some(config.controller.clone()),
-            RenderKind::ListWheelScrollView { config } => {
-                Some(config.scroll_interaction().0.clone())
-            }
+    fn grid_drag_mode(&self, element: ElementId) -> Option<crate::DiagonalDragBehavior> {
+        let render = self.renders.get(self.elements.get(element.0)?.render.0)?;
+        match render.object.kind() {
+            RenderKind::TwoDimensionalScrollView { config } => Some(config.diagonal_drag_behavior),
             _ => None,
-        }?;
-        self.viewport_lease_live(element, &controller)
-            .then_some(controller)
+        }
+    }
+
+    /// Press-time scroll links must still name a controller on the same
+    /// mounted viewport. A grid may hold two independent live leases.
+    fn viewport_scroll_attachment_is_live(
+        &self,
+        element: ElementId,
+        controller: &ScrollController,
+        attachment: u64,
+    ) -> bool {
+        if controller.attachment_id() != Some(attachment)
+            || !self.viewport_lease_live(element, controller)
+        {
+            return false;
+        }
+        let Some(render) = self
+            .elements
+            .get(element.0)
+            .and_then(|node| self.renders.get(node.render.0))
+        else {
+            return false;
+        };
+        match render.object.kind() {
+            RenderKind::Scroll {
+                controller: current,
+                ..
+            } => current == controller,
+            RenderKind::SliverViewport { config } => &config.controller == controller,
+            RenderKind::ListWheelScrollView { config } => {
+                config.scroll_interaction().0 == controller
+            }
+            RenderKind::TwoDimensionalScrollView { config } => config
+                .scroll_interactions()
+                .iter()
+                .any(|(current, ..)| *current == controller),
+            _ => false,
+        }
     }
 
     /// Whether the captured scroll member still names the viewport and
@@ -569,10 +878,123 @@ impl WidgetTree {
         }) else {
             return false;
         };
-        let Some(controller) = self.viewport_controller(candidate.element) else {
+        if !self.viewport_scroll_attachment_is_live(
+            candidate.element,
+            &bracket.controller,
+            bracket.attachment,
+        ) {
+            return false;
+        }
+        let primary_accepts = bracket.controller.accepts_viewport_drag();
+        let grid_mode = self.grid_drag_mode(candidate.element);
+        let Some(parallel) = &bracket.parallel_grid else {
+            return primary_accepts
+                && grid_mode.is_none_or(|mode| mode == crate::DiagonalDragBehavior::None);
+        };
+        // The outer vertical dimension owns the pan recognizer even when
+        // its scroll range is empty. Flutter's inner horizontal position
+        // enables that recognizer if it can scroll. Require both live
+        // attachments but allow either position to accept the gesture.
+        let Some(mode) = grid_mode.filter(|mode| *mode != crate::DiagonalDragBehavior::None) else {
             return false;
         };
-        controller == bracket.controller && controller.attachment_id() == Some(bracket.attachment)
+        parallel.pan.mode.set(mode);
+        bracket.outer.iter().any(|link| {
+            link.attachment == parallel.attachment
+                && self.viewport_scroll_attachment_is_live(
+                    link.element,
+                    &link.controller,
+                    link.attachment,
+                )
+                && (primary_accepts || link.controller.accepts_viewport_drag())
+        })
+    }
+
+    pub(super) fn refresh_grid_pan_contacts(
+        &mut self,
+        horizontal: u64,
+        vertical: u64,
+        mode: crate::DiagonalDragBehavior,
+        retire_shared: bool,
+        dimensions_rearmed_pan: bool,
+    ) {
+        let shared = mode != crate::DiagonalDragBehavior::None;
+        let retired = self
+            .input
+            .scroll_brackets
+            .iter()
+            .filter_map(|(&key, bracket)| {
+                if bracket.attachment != horizontal && bracket.attachment != vertical {
+                    return None;
+                }
+                // Switching recognizer types or withdrawing the shared pan's
+                // policy retires the stream, not just its current activity.
+                if bracket.parallel_grid.is_some() != shared || (shared && retire_shared) {
+                    return Some(key);
+                }
+                if let Some(parallel) = &bracket.parallel_grid {
+                    // Flutter cancels the old scroll hold/drag when it rearms
+                    // the same pan recognizer. A recognizer still competing
+                    // with a child has not started its drag and stays pending.
+                    if dimensions_rearmed_pan
+                        && self.input.gesture_arena.disposition(key, bracket.member)
+                            == Some(GestureDisposition::Accepted)
+                    {
+                        return Some(key);
+                    }
+                    parallel.pan.mode.set(mode);
+                }
+                None
+            })
+            .collect::<Vec<_>>();
+        for key in retired {
+            self.cancel_gesture_stream(key, true);
+        }
+    }
+
+    pub(super) fn refresh_grid_extent_contacts(
+        &mut self,
+        horizontal: u64,
+        vertical: u64,
+        horizontal_accepts: bool,
+        vertical_accepts: bool,
+    ) {
+        if horizontal_accepts && vertical_accepts {
+            return;
+        }
+        let retired = |attachment| {
+            (attachment == horizontal && !horizontal_accepts)
+                || (attachment == vertical && !vertical_accepts)
+        };
+        let mut contacts = Vec::new();
+        for (&key, bracket) in &mut self.input.scroll_brackets {
+            if let Some(pan) = &bracket.parallel_grid {
+                // A shared pan stays registered while its ranges are empty.
+                // A pending contender can still resolve after they return,
+                // but a pan that already won cannot carry its drag across.
+                if retired(bracket.attachment)
+                    && retired(pan.attachment)
+                    && self.input.gesture_arena.disposition(key, bracket.member)
+                        != Some(GestureDisposition::Pending)
+                {
+                    contacts.push(key);
+                }
+            } else {
+                if bracket
+                    .cross
+                    .as_ref()
+                    .is_some_and(|cross| retired(cross.attachment))
+                {
+                    bracket.cross = None;
+                }
+                if retired(bracket.attachment) {
+                    contacts.push(key);
+                }
+            }
+        }
+        for key in contacts {
+            self.retire_scroll_contact_for_extent(key);
+        }
     }
 
     /// Opens the scroll bracket for an accepted motion action on this
@@ -581,7 +1003,12 @@ impl WidgetTree {
     /// its finish stays silent while the newer activity survives. Only
     /// a closed bracket re-opens here: when someone else owns an open
     /// bracket, moves drive under it and this stream takes nothing.
-    fn open_scroll_bracket(&mut self, key: GestureArenaKey, member: GestureArenaMember) {
+    fn open_scroll_bracket(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+        details: Option<ScrollDragDetails>,
+    ) {
         let Some(attachment) = self
             .input
             .scroll_brackets
@@ -600,13 +1027,27 @@ impl WidgetTree {
         }) else {
             return;
         };
-        let strategy = self.viewport_scroll_behavior(viewport).multitouch_drag_strategy;
+        let strategy = self
+            .viewport_scroll_behavior(viewport)
+            .multitouch_drag_strategy;
         self.join_scroll_contact(key, attachment, strategy);
         let bracket = self
             .input
             .scroll_brackets
             .get_mut(&key)
             .expect("live scroll contact");
+        if let Some(parallel) = &bracket.parallel_grid
+            && let Some(link) = bracket
+                .outer
+                .iter_mut()
+                .find(|link| link.attachment == parallel.attachment)
+            && link.controller.current_activity_id().is_none()
+        {
+            link.activity = Some(details.map_or_else(
+                || link.controller.start_owned_activity(ActivityOrigin::Drag),
+                |details| link.controller.start_owned_drag_activity(details),
+            ));
+        }
         let live = bracket
             .activity
             .as_ref()
@@ -614,37 +1055,62 @@ impl WidgetTree {
         if live || bracket.controller.current_activity_id().is_some() {
             return;
         }
-        bracket.activity = Some(
-            bracket
-                .controller
-                .start_owned_activity(ActivityOrigin::Drag),
-        );
+        bracket.nested_header_activity = bracket
+            .controller
+            .nested_scroll_coordinator()
+            .and_then(|scope| scope.outer())
+            .filter(|outer| *outer != bracket.controller && outer.has_clients())
+            .filter(|outer| outer.current_activity_id().is_none())
+            .map(|outer| {
+                let activity = outer.start_owned_activity(ActivityOrigin::Drag);
+                (outer, activity)
+            });
+        if bracket.controller.current_activity_id().is_none() {
+            bracket.activity = Some(details.map_or_else(
+                || {
+                    bracket
+                        .controller
+                        .start_owned_activity(ActivityOrigin::Drag)
+                },
+                |details| bracket.controller.start_owned_drag_activity(details),
+            ));
+        }
     }
 
     /// A scroll member whose drag starts along its bracket's cross axis
     /// drives that viewport from now on: the bracket and the member's
     /// element switch to it, so liveness, remainder routing and the
-    /// release fling all follow the viewport that actually moves.
-    fn adopt_cross_scroll(&mut self, key: GestureArenaKey, member: GestureArenaMember, axis: Axis) {
+    /// release fling all follow the viewport that actually moves. Returns
+    /// false if the recognizer accepted along a retired axis.
+    fn adopt_cross_scroll(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+        axis: Axis,
+    ) -> bool {
         let Some(bracket) = self.input.scroll_brackets.get_mut(&key) else {
-            return;
+            return true;
         };
-        if bracket.member != member
-            || bracket.axis == axis
-            || bracket
-                .cross
-                .as_ref()
-                .is_none_or(|cross| cross.axis != axis)
+        if bracket.member != member || bracket.axis == axis {
+            return true;
+        }
+        if bracket
+            .cross
+            .as_ref()
+            .is_none_or(|cross| cross.axis != axis)
         {
-            return;
+            // A press-time cross axis may still accept in the recognizer
+            // after the old ancestor route has been retired. Never
+            // dispatch its callbacks against either attachment.
+            return false;
         }
         let cross = *bracket.cross.take().expect("checked above");
         bracket.controller = cross.controller;
         bracket.attachment = cross.attachment;
         bracket.physics = cross.physics;
-        bracket.end_velocity = cross.end_velocity;
+        bracket.release = cross.release;
         bracket.axis = cross.axis;
-        bracket.remainder = cross.remainder;
+        bracket.drag_driver = cross.drag_driver;
         bracket.outer = cross.outer;
         if let Some(candidate) = self.input.active_gestures.get_mut(&key).and_then(|active| {
             active
@@ -654,6 +1120,7 @@ impl WidgetTree {
         }) {
             candidate.element = cross.element;
         }
+        true
     }
 
     /// Closes and forgets the scroll bracket for a dying stream. Only a
@@ -663,6 +1130,9 @@ impl WidgetTree {
     /// already.
     pub(super) fn finish_scroll_bracket(&mut self, key: GestureArenaKey) {
         if let Some((bracket, _)) = self.take_scroll_contact(key) {
+            if let Some((_, activity)) = bracket.nested_header_activity {
+                activity.finish();
+            }
             for link in bracket.outer {
                 if let Some(activity) = link.activity {
                     activity.finish();
@@ -673,6 +1143,187 @@ impl WidgetTree {
             }
         }
     }
+
+    /// A vanished range retires only the scroll contender. In particular,
+    /// a press that has not yet resolved can still complete as a tap on a
+    /// retained child. Once scrolling won, never revive the losing tap.
+    pub(super) fn retire_scroll_contact_for_extent(&mut self, key: GestureArenaKey) {
+        let Some(member) = self
+            .input
+            .scroll_brackets
+            .get(&key)
+            .map(|bracket| bracket.member)
+        else {
+            return;
+        };
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Accepted) {
+            self.cancel_gesture_stream(key, true);
+            return;
+        }
+        if self.input.gesture_arena.disposition(key, member) == Some(GestureDisposition::Pending)
+            && self.promote_pending_scroll_ancestor(key, member)
+        {
+            return;
+        }
+        self.finish_scroll_bracket(key);
+        self.input.gesture_arena.reject(key, member);
+        if let Some(active) = self.input.active_gestures.get_mut(&key) {
+            active
+                .members
+                .retain(|candidate| candidate.member != member);
+        }
+    }
+
+    fn promote_pending_scroll_ancestor(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+    ) -> bool {
+        let same_axis = self.input.scroll_brackets.get(&key).and_then(|bracket| {
+            bracket.outer.iter().position(|link| {
+                link.axis == bracket.axis
+                    && self.viewport_scroll_attachment_is_live(
+                        link.element,
+                        &link.controller,
+                        link.attachment,
+                    )
+                    && link.controller.accepts_viewport_drag()
+            })
+        });
+        if let Some(index) = same_axis {
+            let bracket = self
+                .input
+                .scroll_brackets
+                .get_mut(&key)
+                .expect("pending bracket");
+            let link = bracket
+                .outer
+                .drain(..=index)
+                .next_back()
+                .expect("captured ancestor");
+            let driver = ScrollDragDriver::new(&link.controller);
+            let (mut callbacks, release) = Self::scroll_drag_callbacks(
+                driver.clone(),
+                link.axis,
+                link.reverse,
+                link.physics,
+                Rc::new(Cell::new(None)),
+            );
+            // The press could also have registered a perpendicular
+            // contender. Keep it independent of the new same-axis owner.
+            if let Some(cross) = bracket.cross.as_mut() {
+                let reverse = cross
+                    .controller
+                    .viewport_axis_context()
+                    .is_some_and(|(_, reverse)| reverse);
+                let (other, release) = Self::scroll_drag_callbacks(
+                    cross.drag_driver.clone(),
+                    cross.axis,
+                    reverse,
+                    cross.physics,
+                    Rc::new(Cell::new(None)),
+                );
+                cross.release = release;
+                match cross.axis {
+                    Axis::Horizontal => {
+                        callbacks.on_horizontal_drag_start = other.on_horizontal_drag_start;
+                        callbacks.on_horizontal_drag_update = other.on_horizontal_drag_update;
+                        callbacks.on_horizontal_drag_end = other.on_horizontal_drag_end;
+                    }
+                    Axis::Vertical => {
+                        callbacks.on_vertical_drag_start = other.on_vertical_drag_start;
+                        callbacks.on_vertical_drag_update = other.on_vertical_drag_update;
+                        callbacks.on_vertical_drag_end = other.on_vertical_drag_end;
+                    }
+                }
+            }
+            bracket.controller = link.controller;
+            bracket.attachment = link.attachment;
+            bracket.physics = link.physics;
+            bracket.release = release;
+            bracket.drag_driver = driver;
+            self.retarget_pending_scroll_recognizer(
+                key,
+                member,
+                link.element,
+                link.physics,
+                callbacks,
+            );
+            return true;
+        }
+        // An orthogonal ancestor was a separate contender at press time.
+        // Keep its pending route, but withdraw the old axis immediately:
+        // motion on the retired axis must not win this combined member.
+        if let Some(cross) = self
+            .input
+            .scroll_brackets
+            .get(&key)
+            .and_then(|bracket| bracket.cross.as_deref())
+            && self.viewport_scroll_attachment_is_live(
+                cross.element,
+                &cross.controller,
+                cross.attachment,
+            )
+            && cross.controller.accepts_viewport_drag()
+        {
+            let (element, axis, physics) = (cross.element, cross.axis, cross.physics);
+            let reverse = cross
+                .controller
+                .viewport_axis_context()
+                .is_some_and(|(_, reverse)| reverse);
+            let (callbacks, release) = Self::scroll_drag_callbacks(
+                cross.drag_driver.clone(),
+                axis,
+                reverse,
+                physics,
+                Rc::new(Cell::new(None)),
+            );
+            let adopted = self.adopt_cross_scroll(key, member, axis);
+            debug_assert!(adopted);
+            if let Some(bracket) = self.input.scroll_brackets.get_mut(&key) {
+                bracket.release = release;
+                if bracket.grid_axis_resolution == GridAxisResolution::TwoAxes {
+                    bracket.grid_axis_resolution = GridAxisResolution::RemainingAxis;
+                }
+            }
+            self.retarget_pending_scroll_recognizer(key, member, element, physics, callbacks);
+            return true;
+        }
+        false
+    }
+
+    fn retarget_pending_scroll_recognizer(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+        element: ElementId,
+        physics: ScrollPhysics,
+        mut callbacks: GestureCallbacks,
+    ) {
+        callbacks.drag_start_behavior = self.viewport_drag_start_behavior(element);
+        if let Some(active) = self.input.active_gestures.get_mut(&key) {
+            if let Some(candidate) = active
+                .members
+                .iter_mut()
+                .find(|candidate| candidate.member == member)
+            {
+                candidate.element = element;
+                if let Some(recognizer) = candidate.recognizer.as_mut() {
+                    recognizer.set_callbacks(callbacks);
+                    recognizer.set_fling_limits(FlingLimits {
+                        min_velocity: Some(physics.min_fling_velocity()),
+                        max_velocity: Some(physics.max_fling_velocity()),
+                        min_distance: Some(physics.min_fling_distance()),
+                    });
+                }
+            }
+            if active.members.len() == 1 {
+                active.element = element;
+                self.input.pointer_captures.insert(key, element);
+            }
+        }
+    }
+
     /// Dispatches a pointer event through the retained gesture arena for one
     /// window. Every hit-tested gesture ancestor joins the stream pending;
     /// callbacks run only after its recognizer wins (or is explicitly
@@ -726,6 +1377,8 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// [`Self::dispatch_pointer_gesture_in_window`] over a hit test the
@@ -748,6 +1401,8 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// [`Self::dispatch_pointer_gesture_with_hit`] for a press that carries its
@@ -773,6 +1428,8 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// [`Self::dispatch_pointer_gesture_with_hit_buttons`] for an event that
@@ -800,6 +1457,8 @@ impl WidgetTree {
             false,
             hit.target(),
             hit.coincident_gestures(),
+            None,
+            hit.paragraph_gesture(event.phase),
         )
     }
     /// Routes a complete pointer sample to the retained detector arena.
@@ -809,6 +1468,19 @@ impl WidgetTree {
         window: u64,
         raw: crate::raw_input::RawPointerEvent,
         hit: &PointerHitTest,
+    ) -> Option<ElementId> {
+        self.dispatch_pointer_gesture_raw_with_selection_drag(window, raw, hit, None)
+    }
+
+    /// Routes the runtime's second-touch selection candidate alongside an
+    /// ancestor scroll recognizer. The drag still has to win the arena.
+    #[doc(hidden)]
+    pub fn dispatch_pointer_gesture_raw_with_selection_drag(
+        &mut self,
+        window: u64,
+        raw: crate::raw_input::RawPointerEvent,
+        hit: &PointerHitTest,
+        selection: Option<ElementId>,
     ) -> Option<ElementId> {
         self.dispatch_pointer_gesture_with_target(
             window,
@@ -820,7 +1492,65 @@ impl WidgetTree {
             raw.synthesized,
             hit.target(),
             hit.coincident_gestures(),
+            selection,
+            hit.paragraph_gesture(raw.phase),
         )
+    }
+
+    #[doc(hidden)]
+    pub fn selectable_drag_can_update(&self, window: u64, device: u64, pointer: u64) -> bool {
+        let key = GestureArenaKey::pointer_device(window, device, pointer);
+        self.input
+            .active_gestures
+            .get(&key)
+            .and_then(|gesture| gesture.selectable_drag)
+            .is_none_or(|drag| {
+                self.input.gesture_arena.disposition(key, drag.member)
+                    == Some(GestureDisposition::Accepted)
+            })
+    }
+
+    /// A mouse press over an actionable literal span belongs to neither
+    /// activation nor the surrounding region until its arena resolves.
+    #[doc(hidden)]
+    pub fn selectable_drag_defers_press(&self, window: u64, device: u64, pointer: u64) -> bool {
+        let key = GestureArenaKey::pointer_device(window, device, pointer);
+        self.input
+            .active_gestures
+            .get(&key)
+            .and_then(|gesture| gesture.selectable_drag)
+            .is_some_and(|drag| drag.defer_press)
+    }
+
+    fn selectable_drag_member(
+        &mut self,
+        key: GestureArenaKey,
+        element: ElementId,
+        raw: crate::raw_input::RawPointerEvent,
+        horizontal_only: bool,
+    ) -> ActiveGestureMember {
+        let update: Rc<dyn Fn(crate::gestures::DragUpdateDetails)> = Rc::new(|_| {});
+        let mut callbacks = GestureCallbacks {
+            drag_start_behavior: incular_core::DragStartBehavior::Down,
+            ..GestureCallbacks::default()
+        };
+        if horizontal_only {
+            callbacks.on_horizontal_drag_update = Some(update);
+        } else {
+            callbacks.on_pan_update = Some(update);
+        }
+        let mut recognizer = PointerGestureRecognizer::new(callbacks);
+        recognizer.set_gesture_settings(self.gesture_settings_at(element));
+        let _ = recognizer.observe_raw(raw);
+        ActiveGestureMember {
+            element,
+            member: self.input.gesture_arena.add(key, false),
+            kind: RetainedGestureKind::Pointer,
+            recognizer: Some(recognizer),
+            force_press: None,
+            live_tap_buttons: None,
+            on_cancel: None,
+        }
     }
 
     /// Whether a physical pointer has joined the ordinary gesture arena.
@@ -907,6 +1637,8 @@ impl WidgetTree {
         synthesized: bool,
         target: Option<RenderObjectId>,
         coincident_gestures: &[ElementId],
+        selection_drag: Option<ElementId>,
+        paragraph_gesture: Option<super::painting::ParagraphGestureHit>,
     ) -> Option<ElementId> {
         use incular_core::{PointerDeviceKind, PointerPhase};
 
@@ -946,14 +1678,153 @@ impl WidgetTree {
             let mut active = ActiveGesture {
                 element,
                 members: Vec::new(),
+                selectable_drag: None,
+                paragraph_gesture: None,
                 cancelled_elements: FastHashSet::default(),
                 start: event.position,
                 drag_refused: false,
                 quiet_taps: Vec::new(),
                 yields_taps: inner_button.is_some(),
+                projected_secondary_tap: false,
             };
+            if primary && let Some(hit) = paragraph_gesture {
+                use incular_text::TextSpanGestureKind;
+                let gesture = hit.gesture.clone();
+                let invoke: Rc<dyn Fn()> = Rc::new(move || gesture.invoke());
+                let mut callbacks = GestureCallbacks::default();
+                match hit.gesture.kind {
+                    TextSpanGestureKind::Tap => callbacks.on_tap = Some(invoke),
+                    TextSpanGestureKind::LongPress => callbacks.on_long_press = Some(invoke),
+                    TextSpanGestureKind::DoubleTap => callbacks.on_double_tap = Some(invoke),
+                }
+                let mut recognizer = PointerGestureRecognizer::new(callbacks);
+                recognizer.set_gesture_settings(self.gesture_settings_at(hit.owner));
+                if hit.gesture.kind == TextSpanGestureKind::DoubleTap {
+                    let memo = self
+                        .input
+                        .paragraph_tap_memories
+                        .entry(hit.owner)
+                        .or_default()
+                        .entry(hit.span)
+                        .or_insert_with(|| ParagraphTapMemory {
+                            recognizer: hit.gesture.clone(),
+                            memory: Default::default(),
+                        });
+                    if memo.recognizer != hit.gesture {
+                        *memo = ParagraphTapMemory {
+                            recognizer: hit.gesture,
+                            memory: Default::default(),
+                        };
+                    }
+                    recognizer.set_tap_memory(memo.memory.clone());
+                }
+                if let Some(local) = self
+                    .render_id(hit.owner)
+                    .and_then(|render| self.pointer_listener_mapping(render))
+                {
+                    local.configure_recognizer(&mut recognizer);
+                }
+                let _ = recognizer.observe_raw(crate::raw_input::RawPointerEvent {
+                    synthesized,
+                    ..crate::raw_input::RawPointerEvent::new(
+                        event.pointer,
+                        device,
+                        kind,
+                        buttons,
+                        event.position,
+                        event.phase,
+                        event.time,
+                    )
+                });
+                let member = self.input.gesture_arena.add(key, false);
+                active.paragraph_gesture = Some(hit.owner);
+                active.members.push(ActiveGestureMember {
+                    element: hit.owner,
+                    member,
+                    kind: RetainedGestureKind::Pointer,
+                    recognizer: Some(recognizer),
+                    force_press: None,
+                    live_tap_buttons: None,
+                    on_cancel: None,
+                });
+                if kind == PointerDeviceKind::Mouse
+                    && self.selectable_keyboard_region(hit.owner).is_some()
+                {
+                    let member = self.selectable_drag_member(
+                        key,
+                        hit.owner,
+                        crate::raw_input::RawPointerEvent {
+                            synthesized,
+                            ..crate::raw_input::RawPointerEvent::new(
+                                event.pointer,
+                                device,
+                                kind,
+                                buttons,
+                                event.position,
+                                event.phase,
+                                event.time,
+                            )
+                        },
+                        false,
+                    );
+                    active.selectable_drag = Some(RuntimeSelectionDrag {
+                        member: member.member,
+                        defer_press: true,
+                    });
+                    active.members.push(member);
+                }
+            }
             let mut force_press_decisions = Vec::new();
             let mut eager_drags = Vec::new();
+            // Renderer taps are still handled by the runtime. Register the
+            // optional pressure recognizer here so it competes with ordinary
+            // scroll, raw force and application gestures in the same arena.
+            if primary
+                && incular_gestures::ForcePressGestureRecognizer::supports_pressure_sample(sample)
+                && let Some(field) = self.text_field_ancestor(hit)
+                && self.text_field_has_force_selection(field)
+            {
+                let settings = self.gesture_settings_at(field);
+                let notices = self.input.editor_force_selections.get_or_insert_default();
+                let record = |starting| {
+                    let notices = notices.clone();
+                    move |details: incular_gestures::ForcePressDetails| {
+                        notices.borrow_mut().push(EditorForceSelection {
+                            field,
+                            position: details.global_position,
+                            starting,
+                        });
+                    }
+                };
+                let recognizer = incular_gestures::ForcePressGestureRecognizer::new()
+                    .gesture_settings(settings)
+                    .on_start(record(true))
+                    .on_end(record(false));
+                let member = self.input.gesture_arena.add(key, false);
+                let local = self
+                    .render_id(field)
+                    .and_then(|render| self.render_world_transform(render).inverse());
+                let mut force_press = ForcePressMember {
+                    recognizer: incular_gestures::ArenaGestureRecognizer::new(recognizer),
+                    local,
+                    pointer: event.pointer,
+                    editor: true,
+                };
+                let decision = force_press.observe(force_press_event(
+                    event, device, kind, buttons, sample, local,
+                ));
+                force_press_decisions.push((member, decision));
+                active.yields_taps = true;
+                active.members.push(ActiveGestureMember {
+                    element: field,
+                    member,
+                    kind: RetainedGestureKind::ForcePress,
+                    recognizer: None,
+                    force_press: Some(Box::new(force_press)),
+                    live_tap_buttons: None,
+                    on_cancel: None,
+                });
+            }
             for candidate in elements {
                 let Some(callbacks) = self.gesture_callbacks(candidate) else {
                     continue;
@@ -1001,6 +1872,12 @@ impl WidgetTree {
                     callbacks.on_tap_move = None;
                     live_tap_buttons = None;
                 }
+                if callbacks.on_tap_down.is_some()
+                    && buttons == incular_core::SECONDARY_POINTER_BUTTON
+                    && self.projected_secondary_target(candidate).is_some()
+                {
+                    active.projected_secondary_tap = true;
+                }
                 if inner_button.is_some() {
                     callbacks.on_long_press_down = None;
                     callbacks.on_long_press_cancel = None;
@@ -1027,7 +1904,8 @@ impl WidgetTree {
                     let member = self.input.gesture_arena.add(key, false);
                     let raw = raw_for_shared_drag(event, device, kind, buttons, synthesized);
                     let axis = binding.axis;
-                    let drag = self.shared_drag(window, candidate, binding, callbacks.drag_start_behavior);
+                    let drag =
+                        self.shared_drag(window, candidate, binding, callbacks.drag_start_behavior);
                     if drag.observe_raw(raw) && drag.wants_acceptance() {
                         eager_drags.push(member);
                     }
@@ -1046,16 +1924,22 @@ impl WidgetTree {
                     let member = self.input.gesture_arena.add(key, false);
                     let mut recognizer = PointerGestureRecognizer::new(callbacks.clone());
                     recognizer.set_gesture_settings(self.gesture_settings_at(candidate));
+                    if drag_source.is_some() {
+                        recognizer.set_retained_multidrag(true);
+                    }
                     // Flutter's `Draggable` without an affinity uses
                     // `ImmediateMultiDragGestureRecognizer`.
-                    if drag_source.as_ref().is_some_and(|source| source.affinity().is_none())
+                    if drag_source
+                        .as_ref()
+                        .is_some_and(|source| source.affinity().is_none())
                     {
                         recognizer.set_immediate_drag(true);
                     }
                     // Flutter `LongPressDraggable` and the delayed reorder
                     // listener use a `DelayedMultiDragGestureRecognizer`: one
                     // recognizer that starts the drag after the delay.
-                    if let Some(delay) = drag_source.as_ref().and_then(|source| source.start_delay())
+                    if let Some(delay) =
+                        drag_source.as_ref().and_then(|source| source.start_delay())
                     {
                         recognizer.set_delayed_drag(Some(delay));
                     }
@@ -1072,9 +1956,9 @@ impl WidgetTree {
                     // transform of the recognizing widget.
                     if let Some(local) = self
                         .render_id(candidate)
-                        .and_then(|render| self.pointer_world_to_local(render))
+                        .and_then(|render| self.pointer_listener_mapping(render))
                     {
-                        recognizer.set_local_transform(local);
+                        local.configure_recognizer(&mut recognizer);
                     }
                     let _ = recognizer.observe_raw(crate::raw_input::RawPointerEvent {
                         synthesized,
@@ -1165,6 +2049,7 @@ impl WidgetTree {
                         ),
                         local,
                         pointer: event.pointer,
+                        editor: false,
                     };
                     let decision = force_press.observe(force_press_event(
                         event, device, kind, buttons, sample, local,
@@ -1196,13 +2081,61 @@ impl WidgetTree {
             // gesture; each ancestor viewport joins the remainder chain
             // and moves only what the inner viewports could not consume.
             if primary && !self.input.scroll_brackets.contains_key(&key) {
-                let mut chain = self.scrollable_viewport_chain(hit);
-                // Flutter `ScrollBehavior.dragDevices`: a viewport whose
-                // behavior does not drag-scroll for this device kind does
-                // not join the drag (by default the mouse does not).
+                let mut chain = self
+                    .foreground_scroll_surfaces(Some(hit), coincident_gestures)
+                    .find_map(|viewport| {
+                        let chain = self.scrollable_drag_viewport_chain(viewport);
+                        let &(element, ref controller, _, _, physics) = chain.first()?;
+                        (element == viewport
+                            && self.viewport_scroll_behavior(viewport).accepts_drag(kind)
+                            && physics.should_accept_user_offset(
+                                controller.offset(),
+                                controller.min_offset(),
+                                controller.max_offset(),
+                            ))
+                        .then_some(chain)
+                    })
+                    .unwrap_or_else(|| self.scrollable_drag_viewport_chain(hit));
                 chain.retain(|(viewport, ..)| {
                     self.viewport_scroll_behavior(*viewport).accepts_drag(kind)
                 });
+                let never = incular_scroll::Scrollability::Never;
+                // A combined 2D pan is owned by the vertical scrollable,
+                // but either axis can admit the shared recognizer. Once
+                // admitted, it sends actual pan deltas to both positions.
+                // An ordinary independent position must still admit itself.
+                let shared_owner = chain
+                    .iter()
+                    .find(|(_, _, _, _, physics)| physics.scrollability != never)
+                    .and_then(|(viewport, ..)| {
+                        self.grid_drag_mode(*viewport)
+                            .filter(|mode| *mode != crate::DiagonalDragBehavior::None)
+                            .map(|_| *viewport)
+                    });
+                chain.retain(|(viewport, _, _, _, physics)| {
+                    physics.scrollability != never || shared_owner == Some(*viewport)
+                });
+                let pan_mode = chain.first().and_then(|first| {
+                    self.grid_drag_mode(first.0).filter(|&mode| {
+                        mode != crate::DiagonalDragBehavior::None
+                            && chain
+                                .get(1)
+                                .is_some_and(|second| second.0 == first.0 && second.2 != first.2)
+                    })
+                });
+                if pan_mode.is_some() {
+                    if chain[0].2 == Axis::Horizontal {
+                        chain.swap(0, 1);
+                    }
+                    for (_, _, _, _, physics) in &mut chain[..2] {
+                        if physics.scrollability == never {
+                            // Override admission on this captured pan only.
+                            // Keep native axis physics, semantics and wheel
+                            // policy unchanged outside this recognizer.
+                            *physics = physics.always_scrollable();
+                        }
+                    }
+                }
                 // A NestedScrollView body joins its coordinator (Flutter inner
                 // `PrimaryScrollController`).
                 let coordinated = ScrollController::bind_drag_chain(
@@ -1213,9 +2146,19 @@ impl WidgetTree {
                 // the next drag.
                 let mut held_velocity = 0.;
                 for (index, (_, controller, ..)) in chain.iter().enumerate() {
+                    controller.hold_pending_driven_activity();
                     let velocity = self.hold_scroll_flings(controller);
                     if index == 0 {
                         held_velocity = velocity;
+                    }
+                    // The outer ballistic can hide the inner viewport from
+                    // hit testing. Its stop tap still holds the whole pair.
+                    if let Some(scope) = controller.nested_outer_coordinator()
+                        && let Some(inner) = scope.inner()
+                        && !chain.iter().any(|(_, position, ..)| *position == inner)
+                    {
+                        inner.hold_pending_driven_activity();
+                        self.hold_scroll_flings(&inner);
                     }
                 }
                 // The coordinator drives its outer position itself, so the
@@ -1227,16 +2170,47 @@ impl WidgetTree {
                 if let Some((viewport, controller, axis, reverse, physics)) = chain.first() {
                     let (viewport, controller, axis, reverse, physics) =
                         (*viewport, controller.clone(), *axis, *reverse, *physics);
-                    let remainder = Rc::new(std::cell::Cell::new(0.0f32));
-                    let carried = physics.carried_momentum(held_velocity);
+                    if active.members.is_empty()
+                        && let Some(selection) = selection_drag
+                        && self.is_ancestor(viewport, selection)
+                    {
+                        // Child wins a same-axis claim on the second touch.
+                        let member = self.selectable_drag_member(
+                            key,
+                            selection,
+                            crate::raw_input::RawPointerEvent {
+                                synthesized,
+                                ..crate::raw_input::RawPointerEvent::new(
+                                    event.pointer,
+                                    device,
+                                    kind,
+                                    buttons,
+                                    event.position,
+                                    event.phase,
+                                    event.time,
+                                )
+                            },
+                            true,
+                        );
+                        active.selectable_drag = Some(RuntimeSelectionDrag {
+                            member: member.member,
+                            defer_press: false,
+                        });
+                        active.members.push(member);
+                    }
+                    let drag_driver = ScrollDragDriver::new(&controller);
+                    let carried = if controller.nested_scroll_coordinator().is_some() {
+                        0.
+                    } else {
+                        physics.carried_momentum(held_velocity)
+                    };
                     let carried_velocity =
                         Rc::new(std::cell::Cell::new((carried != 0.).then_some(carried)));
-                    let (callbacks, end_velocity) = Self::scroll_drag_callbacks(
-                        &controller,
+                    let (callbacks, release) = Self::scroll_drag_callbacks(
+                        drag_driver.clone(),
                         axis,
                         reverse,
                         physics,
-                        remainder.clone(),
                         carried_velocity,
                     );
                     let mut callbacks = callbacks;
@@ -1263,55 +2237,95 @@ impl WidgetTree {
                     // recognizer: the innermost viewport on the other axis
                     // competes through the same member, and wins when the
                     // drag crosses slop along its axis first.
-                    let cross = chain.iter().position(|link| link.2 != axis).map(|index| {
-                        let (element, controller, cross_axis, reverse, physics) =
-                            chain[index].clone();
-                        let remainder = Rc::new(std::cell::Cell::new(0.0f32));
-                        let (cross_callbacks, end_velocity) = Self::scroll_drag_callbacks(
-                            &controller,
-                            cross_axis,
-                            reverse,
-                            physics,
-                            remainder.clone(),
-                            Rc::new(std::cell::Cell::new(None)),
-                        );
-                        match cross_axis {
-                            Axis::Horizontal => {
-                                callbacks.on_horizontal_drag_start =
-                                    cross_callbacks.on_horizontal_drag_start;
-                                callbacks.on_horizontal_drag_update =
-                                    cross_callbacks.on_horizontal_drag_update;
-                                callbacks.on_horizontal_drag_end =
-                                    cross_callbacks.on_horizontal_drag_end;
-                            }
-                            Axis::Vertical => {
-                                callbacks.on_vertical_drag_start =
-                                    cross_callbacks.on_vertical_drag_start;
-                                callbacks.on_vertical_drag_update =
-                                    cross_callbacks.on_vertical_drag_update;
-                                callbacks.on_vertical_drag_end =
-                                    cross_callbacks.on_vertical_drag_end;
-                            }
-                        }
-                        Box::new(CrossScroll {
-                            element,
-                            attachment: controller
+                    let mut parallel_grid = None;
+                    if let Some(mode) = pan_mode
+                        && let Some((_, horizontal, Axis::Horizontal, reverse, physics)) =
+                            chain.get(1)
+                    {
+                        let (horizontal_callbacks, horizontal_release) =
+                            Self::scroll_drag_callbacks(
+                                ScrollDragDriver::new(horizontal),
+                                Axis::Horizontal,
+                                *reverse,
+                                *physics,
+                                Rc::new(Cell::new(None)),
+                            );
+                        let pan = Rc::new(GridPanContact {
+                            mode: Cell::new(mode),
+                            origin: Cell::new(None),
+                            locked: Cell::new(None),
+                        });
+                        callbacks =
+                            Self::grid_pan_callbacks(pan.clone(), horizontal_callbacks, callbacks);
+                        parallel_grid = Some(ParallelGridDrive {
+                            attachment: horizontal
                                 .attachment_id()
-                                .expect("chain holds live leases"),
-                            controller,
-                            physics,
-                            end_velocity,
-                            axis: cross_axis,
-                            remainder,
-                            outer: nested(&chain[index + 1..]),
-                        })
-                    });
+                                .expect("grid holds a live horizontal lease"),
+                            pan,
+                            release: horizontal_release,
+                        });
+                    }
+                    let cross = parallel_grid
+                        .is_none()
+                        .then(|| chain.iter().position(|link| link.2 != axis))
+                        .flatten()
+                        .map(|index| {
+                            let (element, controller, cross_axis, reverse, physics) =
+                                chain[index].clone();
+                            let drag_driver = ScrollDragDriver::new(&controller);
+                            let (cross_callbacks, release) = Self::scroll_drag_callbacks(
+                                drag_driver.clone(),
+                                cross_axis,
+                                reverse,
+                                physics,
+                                Rc::new(std::cell::Cell::new(None)),
+                            );
+                            match cross_axis {
+                                Axis::Horizontal => {
+                                    callbacks.on_horizontal_drag_start =
+                                        cross_callbacks.on_horizontal_drag_start;
+                                    callbacks.on_horizontal_drag_update =
+                                        cross_callbacks.on_horizontal_drag_update;
+                                    callbacks.on_horizontal_drag_end =
+                                        cross_callbacks.on_horizontal_drag_end;
+                                }
+                                Axis::Vertical => {
+                                    callbacks.on_vertical_drag_start =
+                                        cross_callbacks.on_vertical_drag_start;
+                                    callbacks.on_vertical_drag_update =
+                                        cross_callbacks.on_vertical_drag_update;
+                                    callbacks.on_vertical_drag_end =
+                                        cross_callbacks.on_vertical_drag_end;
+                                }
+                            }
+                            Box::new(CrossScroll {
+                                element,
+                                attachment: controller
+                                    .attachment_id()
+                                    .expect("chain holds live leases"),
+                                controller,
+                                physics,
+                                release,
+                                axis: cross_axis,
+                                drag_driver,
+                                outer: nested(&chain[index + 1..]),
+                            })
+                        });
                     // Flutter's `Scrollable` hands its `dragStartBehavior`
                     // to its drag recognizer.
                     callbacks.drag_start_behavior = self.viewport_drag_start_behavior(viewport);
                     let member = self.input.gesture_arena.add(key, false);
                     let mut recognizer = PointerGestureRecognizer::new(callbacks);
                     recognizer.set_gesture_settings(self.gesture_settings_at(viewport));
+                    // As with an application drag recognizer, scrollable
+                    // callbacks consume its local delta. The recognizer
+                    // still evaluates touch slop in physical screen units.
+                    if let Some(local) = self
+                        .render_id(viewport)
+                        .and_then(|render| self.pointer_listener_mapping(render))
+                    {
+                        local.configure_recognizer(&mut recognizer);
+                    }
                     // Flutter's `Scrollable` hands its physics' fling
                     // thresholds to the drag recognizer.
                     recognizer.set_velocity_tracker(
@@ -1352,12 +2366,25 @@ impl WidgetTree {
                                 .expect("chain holds live leases"),
                             controller,
                             physics,
-                            end_velocity,
+                            release,
                             activity: None,
+                            nested_header_activity: None,
                             axis,
-                            remainder,
+                            drag_driver,
                             outer: nested(&chain[1..]),
+                            grid_axis_resolution: if chain.len() == 2
+                                && self.grid_drag_mode(viewport)
+                                    == Some(crate::DiagonalDragBehavior::None)
+                                && cross
+                                    .as_ref()
+                                    .is_some_and(|cross| cross.element == viewport)
+                            {
+                                GridAxisResolution::TwoAxes
+                            } else {
+                                GridAxisResolution::Contested
+                            },
                             cross,
+                            parallel_grid,
                         },
                     );
                 }
@@ -1374,17 +2401,41 @@ impl WidgetTree {
             // Each ancestor scrollable is its own drag recognizer in
             // Flutter, so a nested scroll stream is never a sole member
             // there: it keeps competing until slop, like any contested drag.
-            let nested_scroll = self
-                .input
-                .scroll_brackets
-                .get(&key)
-                .is_some_and(|bracket| !bracket.outer.is_empty());
+            let nested_scroll = self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
+                bracket.outer.iter().any(|link| {
+                    bracket
+                        .parallel_grid
+                        .as_ref()
+                        .is_none_or(|parallel| link.attachment != parallel.attachment)
+                })
+            });
             // Flutter's primary tap tracks later contacts without delivering
             // tap callbacks for them. Their presence still prevents a drag
             // from winning an uncontested press before it crosses slop.
+            // The editor's tap is routed by the runtime, so it is not in
+            // this retained member list. A scrollable above it is not
+            // uncontested and must wait for motion instead of swallowing
+            // the editor's release before it can place the caret.
+            let selectable_tap_competes =
+                kind == PointerDeviceKind::Touch && self.selectable_text_ancestor(hit).is_some();
+            let runtime_tap_competes = scroll_only
+                && primary
+                && (selectable_tap_competes
+                    || self.text_field_ancestor(hit).is_some_and(|editor| {
+                        self.can_request_focus(editor)
+                            && (!self.text_field_renderer_ignores_pointer(editor)
+                                || self.text_field_has_selection_gesture_builder(editor))
+                    }));
+            if (runtime_tap_competes || !active.quiet_taps.is_empty())
+                && let Some(bracket) = self.input.scroll_brackets.get_mut(&key)
+            {
+                bracket.grid_axis_resolution = GridAxisResolution::Contested;
+            }
+            let runtime_passes_down = scroll_only || active.selectable_drag.is_some();
             let sole_press = active.members.len() == 1
                 && !active.yields_taps
                 && !nested_scroll
+                && !runtime_tap_competes
                 && active.quiet_taps.is_empty();
             self.input.active_gestures.insert(key, active);
             self.input.pointer_captures.insert(key, element);
@@ -1427,8 +2478,8 @@ impl WidgetTree {
             } else if sole_press {
                 self.accept_sole_press(key);
             }
-            if scroll_only {
-                // A pending scroll-only press claims nothing yet: buttons,
+            if runtime_passes_down {
+                // A pending scroll-only or selectable-text press claims nothing yet: buttons,
                 // fields, and hover keep working until the drag actually
                 // accepts and drives. The stream and capture above still
                 // stand, so later moves reach slop evaluation. With
@@ -1453,6 +2504,7 @@ impl WidgetTree {
             self.cancel_gesture_stream(key, true);
             return None;
         }
+        self.refresh_pending_projected_secondary_taps(key);
         let dispositions = self.input.gesture_arena.entries(key);
         // Flutter installs tap and monodrag as separate members. For a
         // single detector that stores both locally, a losing tap can leave
@@ -1522,12 +2574,17 @@ impl WidgetTree {
                     }
                     RetainedGestureKind::SharedDrag(axis) => {
                         if matches!(
-                            disposition, GestureDisposition::Rejected | GestureDisposition::Cancelled
+                            disposition,
+                            GestureDisposition::Rejected | GestureDisposition::Cancelled
                         ) {
                             continue;
                         }
                         let raw = raw_for_shared_drag(event, device, kind, buttons, synthesized);
-                        if let Some(drag) = self.input.shared_drags.get_mut(&(window, candidate.element, axis)) {
+                        if let Some(drag) =
+                            self.input
+                                .shared_drags
+                                .get_mut(&(window, candidate.element, axis))
+                        {
                             if drag.observe_raw(raw) && drag.wants_acceptance() {
                                 accepts.push(PendingAccept::SharedDrag(candidate.member));
                             } else if raw.phase == PointerPhase::Move
@@ -1571,10 +2628,13 @@ impl WidgetTree {
                         // this pending scale member. Do not let its contact
                         // restart a previously won scale before that loss.
                         if disposition == GestureDisposition::Pending
-                            && matches!(accepts.first(), Some(PendingAccept::Pointer(..) | PendingAccept::SharedDrag(..)))
-                            && !dispositions.iter().any(|entry| {
-                                entry.disposition == GestureDisposition::Accepted
-                            })
+                            && matches!(
+                                accepts.first(),
+                                Some(PendingAccept::Pointer(..) | PendingAccept::SharedDrag(..))
+                            )
+                            && !dispositions
+                                .iter()
+                                .any(|entry| entry.disposition == GestureDisposition::Accepted)
                         {
                             continue;
                         }
@@ -1615,8 +2675,12 @@ impl WidgetTree {
         let mut rejected_taps = Vec::new();
         for member in rejects {
             if event.phase == PointerPhase::Move
-                && let Some(candidate) = self.input.active_gestures.get(&key)
-                    .and_then(|active| active.members.iter().find(|candidate| candidate.member == member))
+                && let Some(candidate) = self.input.active_gestures.get(&key).and_then(|active| {
+                    active
+                        .members
+                        .iter()
+                        .find(|candidate| candidate.member == member)
+                })
                 && candidate.kind == RetainedGestureKind::Pointer
             {
                 rejected_taps.push(candidate.element);
@@ -1648,10 +2712,13 @@ impl WidgetTree {
                 }
             }
         }
-        if had_rejections && event.phase == PointerPhase::Move {
-            // Closing/settling an arena with one remaining drag gives it
-            // the default win, after explicit claims from this move. A
-            // pressure recognizer can leave below the drag's distance slop.
+        let grid_axis_uncontested = self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
+            bracket.grid_axis_resolution == GridAxisResolution::RemainingAxis
+        });
+        if (had_rejections || grid_axis_uncontested) && event.phase == PointerPhase::Move {
+            // Settle the remaining drag after explicit claims from this
+            // move. A retired grid axis or a pressure recognizer can
+            // leave the arena before the survivor crosses its usual slop.
             self.accept_remaining_arena_drag(key, &event);
         }
         for owner in rejected_taps {
@@ -1669,9 +2736,35 @@ impl WidgetTree {
         // Scroll-claimed streams consume only while actually driving:
         // a pending press still belongs to buttons and hover, while a
         // live bracket suppresses them like any active gesture.
-        let claimed = match self.input.scroll_brackets.get(&key) {
-            Some(bracket) => self.scroll_contact_is_driving(key, bracket),
-            None => handled,
+        let editor_force_won = self.input.editor_force_selections.is_some()
+            && self.input.active_gestures.get(&key).is_some_and(|active| {
+                active.members.iter().any(|candidate| {
+                    candidate
+                        .force_press
+                        .as_ref()
+                        .is_some_and(|force| force.editor)
+                        && self.input.gesture_arena.disposition(key, candidate.member)
+                            == Some(GestureDisposition::Accepted)
+                })
+            });
+        let claimed = if let Some(drag) = self
+            .input
+            .active_gestures
+            .get(&key)
+            .and_then(|active| active.selectable_drag)
+            .filter(|drag| drag.defer_press)
+        {
+            // Activation or another application's recognizer must suppress the
+            // deferred text press. A selection win instead flows to Runtime.
+            self.input.gesture_arena.entries(key).iter().any(|entry| {
+                entry.member != drag.member && entry.disposition == GestureDisposition::Accepted
+            })
+        } else {
+            editor_force_won
+                || match self.input.scroll_brackets.get(&key) {
+                    Some(bracket) => self.scroll_contact_is_driving(key, bracket),
+                    None => handled,
+                }
         };
         // A stream that yields its taps to a button claims the pointer
         // only once one of its members has won the arena.
@@ -1692,9 +2785,9 @@ impl WidgetTree {
             claimed
         };
         if matches!(event.phase, PointerPhase::Up | PointerPhase::Cancel) {
-            // A cancellation never carries pointer velocity, but Flutter
-            // still starts a zero-velocity ballistic to settle overscroll or
-            // a snapped position (ScrollDragController.cancel).
+            // A physical cancellation of an accepted drag goes through
+            // Monodrag._checkEnd. If there is no end sample, cancellation
+            // can still settle overscroll with zero velocity.
             let cancelled = event.phase == PointerPhase::Cancel;
             self.maybe_begin_fling(key, cancelled, kind != PointerDeviceKind::Trackpad);
             self.finish_drag(key, cancelled);
@@ -1703,6 +2796,48 @@ impl WidgetTree {
             self.remove_scale_recognizers_when_idle();
         }
         claimed.then_some(element)
+    }
+
+    /// Pressure-selection results, delivered after physical gesture routing.
+    #[doc(hidden)]
+    pub fn take_editor_force_selections(&mut self) -> Vec<EditorForceSelection> {
+        self.input
+            .editor_force_selections
+            .as_ref()
+            .map_or_else(Vec::new, |notices| {
+                std::mem::take(&mut *notices.borrow_mut())
+            })
+    }
+
+    /// A held editor press settled as a long press. Pressure can no longer
+    /// steal this same contact after the long-press deadline.
+    #[doc(hidden)]
+    pub fn withdraw_pending_editor_force(&mut self, field: ElementId) {
+        if self.input.editor_force_selections.is_none() {
+            return;
+        }
+        let pending = self
+            .input
+            .active_gestures
+            .iter()
+            .filter_map(|(&key, active)| {
+                active.members.iter().find_map(|candidate| {
+                    (candidate.element == field
+                        && candidate
+                            .force_press
+                            .as_ref()
+                            .is_some_and(|force| force.editor)
+                        && self.input.gesture_arena.disposition(key, candidate.member)
+                            == Some(GestureDisposition::Pending))
+                    .then_some((key, candidate.member))
+                })
+            })
+            .collect::<Vec<_>>();
+        for (key, member) in pending {
+            self.input.gesture_arena.reject(key, member);
+            let entries = self.input.gesture_arena.entries(key);
+            self.apply_arena_entries(key, entries);
+        }
     }
 
     /// Lets the scroll physics decide whether a live drag settles or rests.
@@ -1723,28 +2858,104 @@ impl WidgetTree {
         let Some((bracket, others_remain)) = self.take_scroll_contact(key) else {
             return;
         };
+        let mut header = bracket.nested_header_activity;
+        let finish_header = |header: &mut Option<(ScrollController, OwnedActivity)>| {
+            if let Some((_, activity)) = header.take() {
+                activity.finish();
+            }
+        };
         for link in bracket.outer {
             if let Some(activity) = link.activity {
-                activity.finish();
+                if !others_remain
+                    && let Some(parallel) = &bracket.parallel_grid
+                    && parallel.attachment == link.attachment
+                {
+                    self.release_parallel_grid_axis(
+                        link.controller,
+                        link.physics,
+                        activity,
+                        parallel.release.get(),
+                        cancelled,
+                        ignores_child_pointers,
+                    );
+                } else {
+                    activity.finish();
+                }
             }
         }
         let Some(activity) = bracket.activity else {
+            finish_header(&mut header);
+            // Cancelling a held contact (for example when a child tap
+            // wins) returns to a zero-velocity ballistic. In range this
+            // stays idle; beyond either extent it resumes the rebound.
+            if !others_remain
+                && bracket.controller.attachment_id() == Some(bracket.attachment)
+                && !bracket.controller.is_scrolling()
+                && !bracket.controller.has_pending_animation()
+                && !bracket.controller.has_pending_ballistic()
+                && bracket.controller.metrics().out_of_range()
+            {
+                let controller = bracket.controller;
+                let from = controller.offset();
+                if let Some(simulation) = bracket
+                    .physics
+                    .release_for_metrics(controller.metrics(), 0.)
+                {
+                    let activity = controller.start_owned_activity(ActivityOrigin::Drag);
+                    self.input.scroll_flings.push(ScrollFlingDriver {
+                        _completion: None,
+                        geometry: None,
+                        sample_initial_origin: bracket.physics.has_ballistic_factory(),
+                        overscroll: simulation.may_overscroll(),
+                        ignores_child_pointers: false,
+                        simulation: simulation.into(),
+                        started: None,
+                        simulated: from,
+                        expected_offset: from,
+                        expected_revision: controller.revision(),
+                        elapsed: 0.,
+                        controller,
+                        activity,
+                    });
+                }
+            }
             return;
         };
         if others_remain {
+            finish_header(&mut header);
             activity.finish();
             return;
         }
         if !activity.is_current() {
+            finish_header(&mut header);
             return;
         }
-        let velocity = if cancelled {
-            0.
-        } else if let Some(velocity) = bracket.end_velocity.get() {
-            velocity
-        } else {
+        activity.release_drag_contact();
+        // A listener that requested a driven scroll during the gesture
+        // has already taken over by the time Flutter releases that drag.
+        // Transfer its bracket directly instead of reporting an idle
+        // interval and letting release physics replace the request.
+        if !cancelled
+            && !self.environment.reduced_motion
+            && let Some((request, completion)) = bracket.controller.take_tracked_drive()
+        {
+            finish_header(&mut header);
+            self.start_driven_scroll(bracket.controller, request, completion);
+            return;
+        }
+        let release = bracket.release.get();
+        if release.is_none() && !cancelled {
+            finish_header(&mut header);
             activity.finish();
             return;
+        }
+        let velocity = release.map_or(0., |release| release.velocity);
+        let finish_release = |activity: OwnedActivity| {
+            if let Some(release) = release {
+                activity.finish_with_drag_details(release.details);
+            } else {
+                activity.finish();
+            }
         };
         // A drive delegate replaces the ballistic with its own runs (Flutter
         // `_NestedScrollCoordinator.goBallistic`, the draggable sheet's extent
@@ -1755,20 +2966,29 @@ impl WidgetTree {
         {
             let mut own = Some(activity);
             for (controller, simulation) in runs {
-                let activity = match own.take_if(|_| controller == bracket.controller) {
-                    Some(activity) => activity,
-                    None => {
+                let activity =
+                    if let Some(activity) = own.take_if(|_| controller == bracket.controller) {
+                        activity
+                    } else if let Some((_, activity)) =
+                        header.take_if(|(outer, _)| *outer == controller)
+                    {
+                        activity
+                    } else {
                         self.hold_scroll_flings(&controller);
                         controller.start_owned_activity(ActivityOrigin::Drag)
-                    }
-                };
+                    };
                 let from = controller.offset();
                 let expected_revision = controller.revision();
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
+                    geometry: controller.nested_scroll_coordinator().is_some().then(|| {
+                        ScrollFlingGeometry::Nested(Self::ballistic_geometry(&controller))
+                    }),
+                    sample_initial_origin: controller.attached_physics().has_ballistic_factory(),
                     overscroll: simulation.may_overscroll(),
-                    ignores_child_pointers,
-                    simulation,
+                    ignores_child_pointers: ignores_child_pointers
+                        && !controller.metrics().out_of_range(),
+                    simulation: simulation.into(),
                     started: None,
                     simulated: from,
                     expected_offset: from,
@@ -1778,11 +2998,13 @@ impl WidgetTree {
                     activity,
                 });
             }
+            finish_header(&mut header);
             if let Some(activity) = own {
-                activity.finish();
+                finish_release(activity);
             }
             return;
         }
+        finish_header(&mut header);
         let expected_offset = bracket.controller.offset();
         let expected_revision = bracket.controller.revision();
         // `ScrollPositionWithSingleContext.goBallistic`: the physics decides
@@ -1790,22 +3012,30 @@ impl WidgetTree {
         // `minFlingVelocity`) and the position. A bouncing position beyond an
         // extent springs back even at zero velocity; a clamping one rests
         // when nothing is left to do.
-        let Some(simulation) = bracket.physics.release_simulation(
-            expected_offset,
-            velocity,
-            bracket.controller.min_offset(),
-            bracket.controller.max_offset(),
-            bracket.controller.viewport_extent(),
-        ) else {
-            activity.finish();
+        let Some(simulation) = bracket
+            .physics
+            .release_for_metrics(bracket.controller.metrics(), velocity)
+        else {
+            finish_release(activity);
             return;
         };
         self.input.scroll_flings.push(ScrollFlingDriver {
             _completion: None,
+            geometry: (!bracket.physics.has_ballistic_factory()
+                && matches!(bracket.physics.snap, incular_scroll::SnapPhysics::None)
+                && matches!(
+                    bracket.physics.boundary,
+                    incular_scroll::BoundaryPhysics::Clamping
+                ))
+            .then(|| {
+                ScrollFlingGeometry::OrdinaryClamping(Self::ballistic_geometry(&bracket.controller))
+            }),
+            sample_initial_origin: bracket.physics.has_ballistic_factory(),
+            ignores_child_pointers: ignores_child_pointers
+                && !bracket.controller.metrics().out_of_range(),
             controller: bracket.controller,
-            ignores_child_pointers,
             activity,
-            simulation,
+            simulation: simulation.into(),
             // Only bouncing physics let the position leave the content; the
             // clamping ones keep every ballistic step inside it.
             overscroll: matches!(
@@ -1820,6 +3050,95 @@ impl WidgetTree {
         });
     }
 
+    /// Stops ongoing kinetic motion on the hit scroll path without
+    /// applying a scroll delta. Every ancestor on that path is eligible;
+    /// there is no single-winner pointer-signal resolution for cancellation.
+    #[doc(hidden)]
+    fn release_parallel_grid_axis(
+        &mut self,
+        controller: ScrollController,
+        physics: ScrollPhysics,
+        activity: OwnedActivity,
+        release: Option<ScrollDragRelease>,
+        cancelled: bool,
+        ignores_child_pointers: bool,
+    ) {
+        if !activity.is_current() {
+            return;
+        }
+        activity.release_drag_contact();
+        if !cancelled
+            && !self.environment.reduced_motion
+            && let Some((request, completion)) = controller.take_tracked_drive()
+        {
+            self.start_driven_scroll(controller, request, completion);
+            return;
+        }
+        if release.is_none() && !cancelled {
+            activity.finish();
+            return;
+        }
+        let velocity = release.map_or(0.0, |release| release.velocity);
+        let Some(simulation) = physics.release_for_metrics(controller.metrics(), velocity) else {
+            if let Some(release) = release {
+                activity.finish_with_drag_details(release.details);
+            } else {
+                activity.finish();
+            }
+            return;
+        };
+        let from = controller.offset();
+        self.input.scroll_flings.push(ScrollFlingDriver {
+            _completion: None,
+            geometry: None,
+            sample_initial_origin: physics.has_ballistic_factory(),
+            overscroll: simulation.may_overscroll(),
+            ignores_child_pointers: ignores_child_pointers && !controller.metrics().out_of_range(),
+            simulation: simulation.into(),
+            started: None,
+            simulated: from,
+            expected_offset: from,
+            expected_revision: controller.revision(),
+            elapsed: 0.0,
+            controller,
+            activity,
+        });
+    }
+
+    pub fn cancel_pointer_scroll_inertia_at(&mut self, point: Offset) -> bool {
+        let Some(target) = self
+            .hit_test(point)
+            .and_then(|render| self.element_for_render(render))
+        else {
+            return false;
+        };
+        let mut handled = false;
+        for (_, controller, _, _, physics) in
+            self.scrollable_viewport_chain_matching(target, |_, _, _| true)
+        {
+            let attachment = controller.attachment_id();
+            let kinetic = self
+                .input
+                .scroll_flings
+                .iter()
+                .any(|driver| driver.controller == controller)
+                || controller.has_pending_ballistic();
+            if kinetic {
+                self.hold_scroll_flings(&controller);
+            }
+            let pixels = controller.offset();
+            let beyond = pixels < controller.min_offset() || pixels > controller.max_offset();
+            if (kinetic || beyond)
+                && controller.attachment_id() == attachment
+                && controller.current_activity_id().is_none()
+            {
+                controller.request_ballistic(0., physics);
+            }
+            handled |= kinetic || beyond;
+        }
+        handled
+    }
+
     /// Flutter `ScrollPosition.hold`, which `Scrollable._handleDragDown` calls
     /// when a pointer goes down on a viewport: a flinging viewport stops where
     /// it is and its ballistic bracket closes with `End`. A drag that follows
@@ -1827,7 +3146,7 @@ impl WidgetTree {
     ///
     /// Returns the velocity the held fling had (`ScrollActivity.velocity`),
     /// which the next drag may carry forward.
-    fn hold_scroll_flings(&mut self, controller: &ScrollController) -> f32 {
+    pub(super) fn hold_scroll_flings(&mut self, controller: &ScrollController) -> f32 {
         let mut held_velocity = 0.;
         for driver in self
             .input
@@ -1838,6 +3157,157 @@ impl WidgetTree {
             driver.activity.finish();
         }
         held_velocity
+    }
+
+    pub(super) fn retarget_scroll_drive(
+        input: &mut InputState,
+        previous: &incular_scroll::MetricAttachment,
+        next: &incular_scroll::MetricAttachment,
+        preserve_released_fling: bool,
+    ) {
+        for driver in &mut input.scroll_flings {
+            if &driver.controller != previous.controller() {
+                continue;
+            }
+            let expected = incular_scroll::OwnedDrive {
+                offset: driver.expected_offset,
+                revision: driver.expected_revision,
+            };
+            let driven = if driver.overscroll {
+                None
+            } else {
+                driver.activity.try_retarget_drive(previous, next, expected)
+            };
+            let transferred = driven.or_else(|| {
+                // Both an in-range fling and a spring after pointer-up can
+                // reuse their built-in simulation while the bounds are
+                // unchanged. Nested/recomputed and provider-defined
+                // simulations can still reference the old handle.
+                if !preserve_released_fling
+                    || !matches!(
+                        driver.geometry,
+                        None | Some(ScrollFlingGeometry::OrdinaryClamping(_))
+                    )
+                    || !matches!(driver.simulation, ScrollTickerMotion::BuiltIn(_))
+                {
+                    return None;
+                }
+                driver
+                    .activity
+                    .try_retarget_released_fling(previous, next, expected)
+            });
+            if let Some(committed) = transferred {
+                driver.controller = next.controller().clone();
+                driver.expected_offset = committed.offset;
+                driver.expected_revision = committed.revision;
+                return;
+            }
+        }
+    }
+
+    fn ballistic_geometry(controller: &ScrollController) -> (f32, f32, f32) {
+        (
+            controller.min_offset(),
+            controller.max_offset(),
+            controller.viewport_extent(),
+        )
+    }
+
+    fn refresh_nested_ballistic(&self, driver: &mut ScrollFlingDriver, now: Instant) -> bool {
+        let Some(ScrollFlingGeometry::Nested(previous)) = driver.geometry else {
+            return true;
+        };
+        let controller = &driver.controller;
+        let geometry = Self::ballistic_geometry(controller);
+        if previous == geometry {
+            return true;
+        }
+        let velocity = driver.simulation.dx(driver.elapsed);
+        let physics = controller
+            .attached_physics()
+            .with_device_pixel_ratio(self.environment.scale_factor as f32);
+        let offset = controller.offset();
+        let simulation = controller
+            .delegated_ballistic(physics, velocity)
+            .and_then(|runs| {
+                runs.into_iter().find_map(|(position, simulation)| {
+                    (position == *controller).then_some(simulation)
+                })
+            })
+            .or_else(|| physics.release_for_metrics(controller.metrics(), velocity));
+        let Some(simulation) = simulation else {
+            return false;
+        };
+        driver.geometry = Some(ScrollFlingGeometry::Nested(geometry));
+        driver.overscroll = simulation.may_overscroll();
+        driver.simulated = if driver.sample_initial_origin {
+            offset
+        } else {
+            simulation.x(0.)
+        };
+        driver.simulation = simulation.into();
+        driver.started = Some(now);
+        driver.elapsed = 0.;
+        driver.expected_offset = offset;
+        driver.expected_revision = controller.revision();
+        true
+    }
+
+    fn refresh_local_ballistic(driver: &mut ScrollFlingDriver, now: Instant) -> bool {
+        let (previous, ordinary) = match driver.geometry {
+            Some(ScrollFlingGeometry::OrdinaryClamping(previous)) => (previous, true),
+            Some(ScrollFlingGeometry::Rebound(previous)) => (previous, false),
+            _ => return true,
+        };
+        let controller = &driver.controller;
+        let geometry = Self::ballistic_geometry(controller);
+        if previous == geometry {
+            return true;
+        }
+        if !driver.activity.is_current()
+            || controller.offset() != driver.expected_offset
+            || controller.revision() != driver.expected_revision
+        {
+            // Do not mistake a layout correction or external command for a
+            // range change that preserved the live sample.
+            return false;
+        }
+        let velocity = driver.simulation.dx(driver.elapsed);
+        let (min, max, _) = geometry;
+        let position = controller.offset();
+        let Some(simulation) = controller
+            .attached_physics()
+            .ballistic_simulation(position, velocity, min, max)
+        else {
+            return false;
+        };
+        // applyNewDimensions restarts the ticker on this layout frame.
+        driver.geometry = Some(if ordinary {
+            ScrollFlingGeometry::OrdinaryClamping(geometry)
+        } else {
+            ScrollFlingGeometry::Rebound(geometry)
+        });
+        driver.overscroll = simulation.may_overscroll();
+        driver.simulated = simulation.x(0.);
+        driver.simulation = simulation.into();
+        driver.started = Some(now);
+        driver.elapsed = 0.;
+        driver.activity.set_velocity(velocity);
+        if controller.metrics().out_of_range() {
+            driver.ignores_child_pointers = false;
+        }
+        true
+    }
+
+    fn refresh_local_ballistics(&mut self, now: Instant) {
+        let stopped: Vec<_> = self
+            .input
+            .scroll_flings
+            .extract_if(.., |driver| !Self::refresh_local_ballistic(driver, now))
+            .collect();
+        for driver in stopped {
+            driver.activity.finish();
+        }
     }
 
     /// Pumps live ballistic tenures once per frame. Returns whether any
@@ -1875,6 +3345,12 @@ impl WidgetTree {
             if !driver.activity.is_current() {
                 continue;
             }
+            if !Self::refresh_local_ballistic(&mut driver, now)
+                || !self.refresh_nested_ballistic(&mut driver, now)
+            {
+                driver.activity.finish();
+                continue;
+            }
             if driver.controller.offset() != driver.expected_offset
                 || driver.controller.revision() != driver.expected_revision
             {
@@ -1890,19 +3366,73 @@ impl WidgetTree {
             // The simulation clock starts at the first frame after the
             // release (`AnimationController` starts its ticker there), so
             // that frame only arms it.
-            let Some(started) = driver.started else {
+            let started = if let Some(started) = driver.started {
+                started
+            } else {
                 driver.started = Some(now);
-                driver.activity.set_velocity(driver.simulation.dx(0.));
-                self.input.scroll_flings.push(driver);
-                continue;
+                if !driver.sample_initial_origin {
+                    driver.activity.set_velocity(driver.simulation.dx(0.));
+                    self.input.scroll_flings.push(driver);
+                    continue;
+                }
+                now
             };
             let elapsed = now.saturating_duration_since(started).as_secs_f32();
             driver.elapsed = elapsed;
-            let position = driver.simulation.x(elapsed);
-            let settled = driver.simulation.is_done(elapsed);
-            // The last step lands exactly on the simulation's end instead of on
-            // the sum of rounded per-frame steps.
-            let offset_delta = if settled && !driver.overscroll {
+            let mut position = driver.simulation.x(elapsed);
+            let velocity = driver.simulation.dx(elapsed);
+            let naturally_done = driver.simulation.is_done(elapsed);
+            let mut settled = naturally_done;
+            let absolute_sample = matches!(driver.simulation, ScrollTickerMotion::Custom { .. });
+            if absolute_sample {
+                // Application simulations can run arbitrary code. Their
+                // stale sample must not overwrite a controller edit.
+                if !driver.activity.is_current() {
+                    continue;
+                }
+                if driver.controller.revision() != driver.expected_revision {
+                    driver.activity.finish();
+                    continue;
+                }
+            }
+            if let ScrollTickerMotion::Custom {
+                move_to: Some(move_to),
+                ..
+            } = &driver.simulation
+            {
+                use incular_scroll::{ScrollDriveMove, ScrollDriveSample};
+                let decision = move_to(ScrollDriveSample {
+                    metrics: driver.controller.metrics(),
+                    position,
+                    velocity,
+                });
+                if !driver.activity.is_current() {
+                    continue;
+                }
+                if driver.controller.revision() != driver.expected_revision {
+                    driver.activity.finish();
+                    continue;
+                }
+                match decision {
+                    ScrollDriveMove::Continue(value) => position = value,
+                    ScrollDriveMove::FinishAt(value) => {
+                        position = value;
+                        settled = true;
+                    }
+                    ScrollDriveMove::Stop => {
+                        driver.activity.finish();
+                        continue;
+                    }
+                }
+            }
+            if !position.is_finite() {
+                driver.activity.finish();
+                continue;
+            }
+            // Land on the simulation's end even after an unclamped bounce.
+            // Rounded per-frame increments can leave a spring a fraction of
+            // a pixel from its exact extent after the last frame.
+            let offset_delta = if settled || absolute_sample {
                 position - driver.expected_offset
             } else {
                 position - driver.simulated
@@ -1920,11 +3450,22 @@ impl WidgetTree {
             // `BallisticScrollActivity.velocity` and
             // `DrivenScrollActivity.velocity`, read by
             // `recommendDeferredLoading`.
-            let velocity = driver.simulation.dx(elapsed);
-            driver.activity.set_velocity(velocity);
+            // Flutter's AnimationController is stopped before it reports
+            // the terminal sample. The movement callback still sees the
+            // trajectory derivative; observers see the activity's velocity.
+            let activity_velocity = if absolute_sample && naturally_done {
+                0.
+            } else {
+                velocity
+            };
+            driver.activity.set_velocity(activity_velocity);
             // Bouncing physics and the springs back from an extent own the
             // overscroll, so they drive without clamping to the content.
-            let drive = if driver.overscroll {
+            let drive = if absolute_sample {
+                driver
+                    .activity
+                    .drive_simulation_sample(position, activity_velocity)
+            } else if driver.overscroll {
                 driver.activity.drive_unclamped(step.offset_delta)
             } else {
                 driver
@@ -1960,10 +3501,16 @@ impl WidgetTree {
             // could leave again; demanding another frame would only
             // rediscover the same wall. The final movement and its
             // notification above are preserved.
-            let reached_boundary = !driver.overscroll
-                && ((step.offset_delta > 0. && committed.offset >= driver.controller.max_offset())
-                    || (step.offset_delta < 0.
-                        && committed.offset <= driver.controller.min_offset()));
+            let reached_boundary = if absolute_sample {
+                position > driver.controller.max_offset()
+                    || position < driver.controller.min_offset()
+            } else {
+                !driver.overscroll
+                    && ((step.offset_delta > 0.
+                        && committed.offset >= driver.controller.max_offset())
+                        || (step.offset_delta < 0.
+                            && committed.offset <= driver.controller.min_offset()))
+            };
             if reached_boundary {
                 driver.activity.finish();
                 continue;
@@ -1976,6 +3523,11 @@ impl WidgetTree {
             // revision together.
             driver.expected_offset = committed.offset;
             driver.expected_revision = committed.revision;
+            // Flutter restores child hit testing as soon as a ballistic
+            // position leaves its range, for the rest of that activity.
+            if driver.ignores_child_pointers && driver.controller.metrics().out_of_range() {
+                driver.ignores_child_pointers = false;
+            }
             self.input.scroll_flings.push(driver);
         }
         self.diagnostics.scroll_events += moved;
@@ -2004,9 +3556,11 @@ impl WidgetTree {
             let activity = controller.start_owned_activity(ActivityOrigin::Drag);
             self.input.scroll_flings.push(ScrollFlingDriver {
                 _completion: None,
+                geometry: None,
+                sample_initial_origin: false,
                 overscroll: simulation.may_overscroll(),
                 ignores_child_pointers: true,
-                simulation,
+                simulation: simulation.into(),
                 started: Some(now),
                 simulated: from,
                 expected_offset: from,
@@ -2016,6 +3570,17 @@ impl WidgetTree {
                 activity,
             });
         }
+    }
+
+    /// Whether an animation of the composited scene's slots still runs at
+    /// `now` (see [`incular_painting::LayerTree::animate_transform`]). The
+    /// renderer evaluates it, but every frame of it must still be presented,
+    /// so the runtime keeps demanding frames while one runs.
+    #[must_use]
+    pub fn has_running_slot_animations(&self, now: incular_core::time::Instant) -> bool {
+        self.compositor
+            .slot_animations_end()
+            .is_some_and(|end| end > now)
     }
 
     /// Whether a controller this tree drives has an
@@ -2053,27 +3618,31 @@ impl WidgetTree {
             if controller.has_pending_settle() {
                 // An out-of-range jump or enabling PageView snapping on an
                 // idle position can start Flutter's `goBallistic(0)` motion.
-                let page_snap = controller.has_pending_page_snap();
+                let idle_snap = controller.has_pending_idle_snap();
                 let Some(simulation) = controller.take_pending_settle() else {
                     continue;
                 };
                 if reduced_motion {
-                    let target = if page_snap {
+                    let target = if idle_snap {
                         simulation.final_x()
                     } else {
                         controller
                             .offset()
                             .clamp(controller.min_offset(), controller.max_offset())
                     };
-                    controller.jump_to(target);
+                    controller.jump_to_position(target);
                     continue;
                 }
                 self.hold_scroll_flings(&controller);
                 let from = controller.offset();
+                let geometry = (simulation.may_overscroll() && controller.metrics().out_of_range())
+                    .then(|| ScrollFlingGeometry::Rebound(Self::ballistic_geometry(&controller)));
                 let activity = controller.start_owned_activity(ActivityOrigin::Animation);
                 self.input.scroll_flings.push(ScrollFlingDriver {
                     _completion: None,
-                    simulation,
+                    geometry,
+                    sample_initial_origin: false,
+                    simulation: simulation.into(),
                     overscroll: true,
                     // A programmatic jump begins this settle from idle.
                     ignores_child_pointers: false,
@@ -2087,36 +3656,81 @@ impl WidgetTree {
                 });
                 continue;
             }
-            let Some((request, completion)) = controller.take_tracked_animation() else {
+            let Some((request, completion)) = controller.take_tracked_drive() else {
                 continue;
             };
-            self.hold_scroll_flings(&controller);
             if reduced_motion {
-                // Reduced motion lands on the target without the motion.
-                controller.jump_to(request.target);
+                // Keep the existing Start, but land and close without a ticker.
+                self.hold_scroll_flings(&controller);
+                let activity = controller.start_owned_driven_activity();
+                if let incular_scroll::ScrollDriveRequest::Offset(request) = request {
+                    controller.jump_to_position(request.target);
+                }
+                activity.finish();
                 continue;
             }
-            let from = controller.offset();
-            let activity = controller.start_owned_activity(ActivityOrigin::Animation);
-            self.input.scroll_flings.push(ScrollFlingDriver {
-                _completion: completion,
-                simulation: FlingSimulation::curved(
+            self.start_driven_scroll(controller, request, completion);
+        }
+    }
+
+    fn start_driven_scroll(
+        &mut self,
+        controller: ScrollController,
+        mut request: incular_scroll::ScrollDriveRequest,
+        mut completion: Option<incular_scroll::ScrollAnimationSignal>,
+    ) {
+        let mut from = controller.offset();
+        // A switch from a drag or another drive still scrolls. Transfer
+        // the existing notification bracket before retiring its old driver.
+        let activity = controller.start_owned_driven_activity();
+        self.input
+            .scroll_flings
+            .retain(|driver| driver.controller != controller);
+        // A Start listener can replace this request while its position
+        // is beginning to scroll. Its replacement shares the current
+        // frame's clock rather than restarting it on the next frame.
+        if let Some((next, next_completion)) = controller.take_tracked_drive() {
+            from = controller.offset();
+            request = next;
+            completion = next_completion;
+        }
+        let (simulation, sample_initial_origin) = match request {
+            incular_scroll::ScrollDriveRequest::Offset(request) => (
+                FlingSimulation::curved(
                     from,
                     request.target,
                     request.duration.as_secs_f32(),
                     request.curve,
-                ),
-                overscroll: false,
-                ignores_child_pointers: true,
-                started: None,
-                simulated: from,
-                expected_offset: from,
-                expected_revision: controller.revision(),
-                elapsed: 0.,
-                controller,
-                activity,
-            });
-        }
+                )
+                .into(),
+                false,
+            ),
+            incular_scroll::ScrollDriveRequest::Simulation {
+                simulation,
+                move_to,
+            } => (
+                ScrollTickerMotion::Custom {
+                    simulation,
+                    move_to,
+                },
+                true,
+            ),
+        };
+        self.input.scroll_flings.push(ScrollFlingDriver {
+            _completion: completion,
+            geometry: None,
+            sample_initial_origin,
+            simulation,
+            overscroll: false,
+            ignores_child_pointers: true,
+            started: None,
+            simulated: from,
+            expected_offset: from,
+            expected_revision: controller.revision(),
+            elapsed: 0.,
+            controller,
+            activity,
+        });
     }
 
     /// Fires the deadline-driven gesture callbacks of presses held without
@@ -2126,11 +3740,16 @@ impl WidgetTree {
     /// waits on a deadline, so the runtime keeps requesting frames until
     /// the press ends or the deadline fires.
     pub fn pump_gesture_timers(&mut self, now: Instant) -> bool {
+        let raw_pending = self.pump_raw_gesture_timers(now);
+        self.pump_mounted_pointer_timers(now) || raw_pending
+    }
+
+    pub(super) fn pump_mounted_pointer_timers(&mut self, now: Instant) -> bool {
         self.flush_single_tap_deadlines(now);
         let keys: Vec<GestureArenaKey> = self.input.active_gestures.keys().copied().collect();
-        let mut pending = self.pump_raw_gesture_timers(now)
-            || !self.input.deferred_single_taps.is_empty();
+        let mut pending = !self.input.deferred_single_taps.is_empty();
         for key in keys {
+            self.refresh_pending_projected_secondary_taps(key);
             let dispositions = self.input.gesture_arena.entries(key);
             let mut accepts = Vec::new();
             if let Some(active) = self.input.active_gestures.get_mut(&key) {
@@ -2164,7 +3783,12 @@ impl WidgetTree {
     }
 
     fn reject_deferred_tap_at(&mut self, element: ElementId) {
-        if let Some(index) = self.input.deferred_single_taps.iter().position(|tap| tap.owner == element) {
+        if let Some(index) = self
+            .input
+            .deferred_single_taps
+            .iter()
+            .position(|tap| tap.owner == element)
+        {
             let tap = self.input.deferred_single_taps.remove(index);
             if let Some(details) = tap.details
                 && let Some(callbacks) = self.mounted_tap_callbacks(tap.owner, tap.live_tap_buttons)
@@ -2176,7 +3800,12 @@ impl WidgetTree {
 
     fn interrupt_mounted_double_tap(&mut self, element: ElementId) {
         let empty = incular_gestures::TapMemory::default();
-        if self.input.tap_memories.get(&element).is_some_and(|memory| memory.replace(empty) != empty) {
+        if self
+            .input
+            .tap_memories
+            .get(&element)
+            .is_some_and(|memory| memory.replace(empty) != empty)
+        {
             self.release_deferred_taps(|tap| tap.double_tap_owner == element);
         }
     }
@@ -2223,9 +3852,66 @@ impl WidgetTree {
         }
     }
 
+    fn projected_secondary_target(
+        &self,
+        element: ElementId,
+    ) -> Option<&crate::gestures::SecondaryTapPaintTarget> {
+        let parent = self.elements.get(element.0)?.parent?;
+        self.elements.get(parent.0)?.widget.environment_value()
+    }
+
+    fn refresh_pending_projected_secondary_taps(&mut self, key: GestureArenaKey) {
+        let Some(active) = self.input.active_gestures.get(&key) else {
+            return;
+        };
+        if !active.projected_secondary_tap {
+            return;
+        }
+        let updates: Vec<_> = active
+            .members
+            .iter()
+            .enumerate()
+            .filter_map(|(index, candidate)| {
+                if !candidate.recognizer.as_ref()?.can_accept_tap_on_press() {
+                    return None;
+                }
+                self.projected_secondary_target(candidate.element)?;
+                let callbacks = self
+                    .gesture_callbacks(candidate.element)?
+                    .for_button_mask(incular_core::SECONDARY_POINTER_BUTTON)?;
+                Some((index, callbacks))
+            })
+            .collect();
+        if updates.is_empty() {
+            return;
+        }
+        let active = self.input.active_gestures.get_mut(&key).unwrap();
+        for (index, callbacks) in updates {
+            if let Some(recognizer) = &mut active.members[index].recognizer {
+                // Keep the arena and event coordinates from the original
+                // press, but query the mounted highlight when it is delivered.
+                recognizer.set_callbacks(callbacks);
+            }
+        }
+    }
+
     pub(super) fn gesture_callbacks(&self, element: ElementId) -> Option<GestureCallbacks> {
-        match self.elements.get(element.0)?.widget.kind() {
-            WidgetKind::Gesture { callbacks, .. } => Some((**callbacks).clone()),
+        let node = self.elements.get(element.0)?;
+        match node.widget.kind() {
+            WidgetKind::Gesture { callbacks, .. } => {
+                let mut callbacks = (**callbacks).clone();
+                if callbacks.secondary.on_tap_down.is_some()
+                    && let Some(target) = self.projected_secondary_target(element)
+                {
+                    // The selected bounds follow the paint transform even
+                    // when Transform does not transform its pointer hits.
+                    let transform = self.element_paint_matrix_to(element, None).ok();
+                    let handler = target.0.clone();
+                    callbacks.secondary.on_tap_down =
+                        Some(Rc::new(move |details| handler(details, transform)));
+                }
+                Some(callbacks)
+            }
             WidgetKind::Draggable { source, .. } => {
                 // Flutter `_DraggableState.build`: no recognizer once
                 // `maxSimultaneousDrags` drags are active.
@@ -2258,7 +3944,15 @@ impl WidgetTree {
             let mut ordered = Vec::with_capacity(elements.len() + coincident_gestures.len());
             let mut next_ancestor = 0;
             for &candidate in coincident_gestures {
-                if let Some(relative) = elements[next_ancestor..].iter().position(|&id| id == candidate) {
+                if self.scroll_hit_test_behavior(candidate).is_some() {
+                    // Scroll surfaces use a separate recognizer chain, not
+                    // the ordinary tap and application-gesture callbacks.
+                    continue;
+                }
+                if let Some(relative) = elements[next_ancestor..]
+                    .iter()
+                    .position(|&id| id == candidate)
+                {
                     let next = next_ancestor + relative + 1;
                     ordered.extend_from_slice(&elements[next_ancestor..next]);
                     next_ancestor = next;
@@ -2303,7 +3997,7 @@ impl WidgetTree {
         while let Some(element) = current.and_then(|id| self.elements.get(id.0)) {
             if let Some(environment) = element
                 .environment_override
-                .as_ref()
+                .as_deref()
                 .and_then(|scope| scope.value.downcast_ref::<RuntimeEnvironment>())
             {
                 return environment.gesture_settings;
@@ -2355,7 +4049,11 @@ impl WidgetTree {
         // A newly accepted scale derives its update while entering
         // Started. An already accepted scale had its update computed while
         // observing this event; deliver it after resolving the new contacts.
-        self.input.scale_gestures.get_mut(&element)?.accept().or(observed)
+        self.input
+            .scale_gestures
+            .get_mut(&element)?
+            .accept()
+            .or(observed)
     }
     /// Flutter closes the arena after the hit test, and a sole member wins by
     /// default. An unopposed tap reports its down immediately, and drags
@@ -2410,8 +4108,9 @@ impl WidgetTree {
                     .and_then(|candidate| candidate.recognizer.as_mut())
                     .and_then(|recognizer| {
                         if accept_tap {
-                            if let incular_gestures::GestureArenaSource::Pointer { pointer, .. } =
-                                key.source
+                            if let incular_gestures::GestureArenaSource::Pointer {
+                                pointer, ..
+                            } = key.source
                             {
                                 recognizer.accept_tap_on_arena_close(pointer);
                             }
@@ -2454,7 +4153,11 @@ impl WidgetTree {
             }
         }
     }
-    fn accept_continuing_scroll_contact(&mut self, key: GestureArenaKey, member: GestureArenaMember) {
+    fn accept_continuing_scroll_contact(
+        &mut self,
+        key: GestureArenaKey,
+        member: GestureArenaMember,
+    ) {
         let entries = self.input.gesture_arena.accept(key, member);
         self.apply_arena_entries(key, entries);
         if disposition_for(&self.input.gesture_arena.entries(key), member)
@@ -2562,19 +4265,31 @@ impl WidgetTree {
         }
         if let Some(active) = self.input.active_gestures.get_mut(&key) {
             for entry in entries {
-                let Some(candidate) = active.members.iter_mut()
+                let Some(candidate) = active
+                    .members
+                    .iter_mut()
                     .find(|candidate| candidate.member == entry.member)
-                else { continue; };
+                else {
+                    continue;
+                };
                 if let RetainedGestureKind::SharedDrag(axis) = candidate.kind
-                    && let Some(pan) = self.input.shared_drags.get_mut(&(key.window, candidate.element, axis))
+                    && let Some(pan) =
+                        self.input
+                            .shared_drags
+                            .get_mut(&(key.window, candidate.element, axis))
                 {
                     match entry.disposition {
                         GestureDisposition::Accepted => pan.accept_stream(key),
-                        GestureDisposition::Rejected | GestureDisposition::Cancelled => pan.reject_stream(key),
+                        GestureDisposition::Rejected | GestureDisposition::Cancelled => {
+                            pan.reject_stream(key)
+                        }
                         GestureDisposition::Pending => {}
                     }
                 }
-                if !matches!(entry.disposition, GestureDisposition::Rejected | GestureDisposition::Cancelled) {
+                if !matches!(
+                    entry.disposition,
+                    GestureDisposition::Rejected | GestureDisposition::Cancelled
+                ) {
                     continue;
                 }
                 // Flutter `rejectGesture`: a tap that reported `onTapDown`
@@ -2611,14 +4326,16 @@ impl WidgetTree {
         member: GestureArenaMember,
         action: GestureAction,
     ) {
-        match action {
-            GestureAction::HorizontalDragStart(_) => {
-                self.adopt_cross_scroll(key, member, Axis::Horizontal)
-            }
-            GestureAction::VerticalDragStart(_) => {
-                self.adopt_cross_scroll(key, member, Axis::Vertical)
-            }
-            _ => {}
+        let drag_axis = match action {
+            GestureAction::HorizontalDragStart(_) => Some(Axis::Horizontal),
+            GestureAction::VerticalDragStart(_) => Some(Axis::Vertical),
+            _ => None,
+        };
+        if let Some(axis) = drag_axis
+            && !self.adopt_cross_scroll(key, member, axis)
+        {
+            self.cancel_gesture_stream(key, true);
+            return;
         }
         // A captured recognizer must not drive a replaced viewport's controller,
         // even if that controller has since acquired another live attachment.
@@ -2630,6 +4347,27 @@ impl WidgetTree {
         };
         if expired {
             self.cancel_gesture_stream(key, true);
+            return;
+        }
+        if self.input.scroll_brackets.get(&key).is_some_and(|bracket| {
+            bracket.member == member
+                && (bracket
+                    .activity
+                    .as_ref()
+                    .is_some_and(OwnedActivity::was_contact_interrupted)
+                    || bracket.parallel_grid.as_ref().is_some_and(|parallel| {
+                        bracket.outer.iter().any(|link| {
+                            link.attachment == parallel.attachment
+                                && link
+                                    .activity
+                                    .as_ref()
+                                    .is_some_and(OwnedActivity::was_contact_interrupted)
+                        })
+                    }))
+        }) {
+            // The contact is still down, but a jump or external driver
+            // disposed its drag. Do not arm an activity from its moves.
+            self.cancel_gesture_stream(key, false);
             return;
         }
         self.update_drag_from_action(key, member, action);
@@ -2648,7 +4386,18 @@ impl WidgetTree {
                 | GestureAction::HorizontalDrag(_)
                 | GestureAction::VerticalDrag(_)
         ) {
-            self.open_scroll_bracket(key, member);
+            let details = match action {
+                GestureAction::PanStart(details)
+                | GestureAction::HorizontalDragStart(details)
+                | GestureAction::VerticalDragStart(details) => Some(ScrollDragDetails::Start {
+                    source_time: details.source_time,
+                    global_position: details.global_position,
+                    local_position: details.local_position,
+                    kind: details.kind,
+                }),
+                _ => None,
+            };
+            self.open_scroll_bracket(key, member, details);
         }
         let Some(action) = self.resolve_scroll_contact_motion(key, member, action) else {
             return;
@@ -2762,18 +4511,22 @@ impl WidgetTree {
             reverse: bool,
             physics: ScrollPhysics,
         }
-        let (mut remaining, jobs) = {
+        let (mut remaining, axis, jobs) = {
             let Some(bracket) = self.input.scroll_brackets.get(&key) else {
                 return;
             };
-            let remaining = bracket.remainder.take();
+            let remaining = bracket.drag_driver.remainder.take();
             if remaining == 0. || !remaining.is_finite() || bracket.outer.is_empty() {
                 return;
             }
             let jobs = bracket
                 .outer
                 .iter()
-                .filter(|link| link.axis == bracket.axis)
+                .filter(|link| {
+                    link.axis == bracket.axis
+                        && (bracket.controller.participates_in_nested_scope()
+                            || link.controller.nested_outer_coordinator().is_none())
+                })
                 .map(|link| Job {
                     element: link.element,
                     controller: link.controller.clone(),
@@ -2782,7 +4535,7 @@ impl WidgetTree {
                     physics: link.physics,
                 })
                 .collect::<Vec<_>>();
-            (remaining, jobs)
+            (remaining, bracket.axis, jobs)
         };
         if jobs.is_empty() {
             return;
@@ -2792,12 +4545,22 @@ impl WidgetTree {
                 break;
             }
             // A descriptor alone cannot authorize a drive after a failed claim.
-            if self.viewport_controller(job.element).as_ref() != Some(&job.controller)
-                || job.controller.attachment_id() != Some(job.attachment)
-            {
-                self.drop_nested_link(key, job.element);
+            if !self.viewport_scroll_attachment_is_live(
+                job.element,
+                &job.controller,
+                job.attachment,
+            ) {
+                self.drop_nested_link(key, job.attachment);
                 continue;
             }
+            let reverse = match job.controller.viewport_axis_context() {
+                Some((live_axis, reverse)) if live_axis == axis => reverse,
+                Some(_) => {
+                    self.drop_nested_link(key, job.attachment);
+                    continue;
+                }
+                None => job.reverse,
+            };
             // Ownership, mirroring open_scroll_bracket: drive under a
             // foreign tenure, open only onto an idle controller.
             {
@@ -2807,7 +4570,7 @@ impl WidgetTree {
                 let Some(link) = bracket
                     .outer
                     .iter_mut()
-                    .find(|link| link.element == job.element)
+                    .find(|link| link.attachment == job.attachment)
                 else {
                     // Reentrant teardown dropped the link mid-route.
                     continue;
@@ -2824,9 +4587,11 @@ impl WidgetTree {
                     }
                 }
             }
-            let logical = if job.reverse { remaining } else { -remaining };
-            let result = job.controller.apply_physics(job.physics, logical);
-            remaining -= (if job.reverse { 1. } else { -1. }) * result.consumed;
+            // A direction-only rebuild keeps the route and its activity.
+            // Convert both ways with its current effective scroll direction.
+            let sign = if reverse { 1. } else { -1. };
+            let result = job.controller.apply_physics(job.physics, sign * remaining);
+            remaining -= sign * result.consumed;
         }
     }
 
@@ -2836,7 +4601,7 @@ impl WidgetTree {
     /// is correct because the stream opened that tenure. A stale token
     /// (a takeover closed the bracket elsewhere) finishes silently;
     /// the drop then only forgets the descriptor.
-    fn drop_nested_link(&mut self, key: GestureArenaKey, element: ElementId) {
+    fn drop_nested_link(&mut self, key: GestureArenaKey, attachment: u64) {
         let activity = self
             .input
             .scroll_brackets
@@ -2845,7 +4610,7 @@ impl WidgetTree {
                 bracket
                     .outer
                     .iter()
-                    .position(|link| link.element == element)
+                    .position(|link| link.attachment == attachment)
                     .map(|index| bracket.outer.remove(index).activity)
             })
             .flatten();
@@ -2866,7 +4631,9 @@ impl WidgetTree {
         | GestureAction::HorizontalDragEnd(details)
         | GestureAction::VerticalDragEnd(details) = action
         {
-            if let Some(active) = self.input.active_drags.get_mut(&key) {
+            if let Some(active) = self.input.active_drags.get_mut(&key)
+                && active.member == member
+            {
                 active.velocity = details.velocity;
             }
             return;
@@ -2891,7 +4658,20 @@ impl WidgetTree {
         member: GestureArenaMember,
         position: Offset,
     ) {
-        if self.input.active_gestures.get(&key).is_some_and(|gesture| gesture.drag_refused) {
+        if self
+            .input
+            .active_gestures
+            .get(&key)
+            .is_some_and(|gesture| gesture.drag_refused)
+        {
+            return;
+        }
+        if let Some(active) = self.input.active_drags.get_mut(&key) {
+            if active.member == member
+                && let Some(position) = active.source.update(active.session, position)
+            {
+                self.update_drag_target(key, position);
+            }
             return;
         }
         let Some((source, start, element)) =
@@ -2910,44 +4690,91 @@ impl WidgetTree {
         };
         // Down-time eligibility only decides whether the recognizer can
         // compete. Another pending contact may win first and fill the limit.
-        let starting = !self.input.active_drags.contains_key(&key);
-        if starting && !source.can_start() {
+        if !source.can_start() {
             if let Some(gesture) = self.input.active_gestures.get_mut(&key) {
                 gesture.drag_refused = true;
             }
             return;
         }
-        let origin = self
-            .element_bounds(element)
-            .map_or(start, |bounds| bounds.origin);
-        let active = self.input.active_drags.entry(key).or_insert_with(|| {
-            let session = DragSessionId::next();
-            source.start(session, start, origin);
+        let Some(context) = BuildContext::for_element(self, element) else {
+            return;
+        };
+        let local = self
+            .element_global_to_local(element, start, None)
+            .unwrap_or(Offset::ZERO);
+        let anchor = source.anchor(&context, start, local);
+        let feedback_host = self.drag_feedback_host_for(element, source.root_overlay());
+        let session = DragSessionId::next();
+        source.start(
+            session,
+            start,
+            anchor,
+            feedback_host.as_ref().map(|(_, host)| host.clone()),
+        );
+        self.input.active_drags.insert(
+            key,
             ActiveDrag {
                 session,
                 source: source.clone(),
-                source_element: element,
+                member,
+                source_element: Some(element),
+                feedback_host: feedback_host.map(|(element, _)| element),
                 target: None,
                 entered: Vec::new(),
-                feedback_origin: origin,
+                feedback_origin: start,
                 velocity: crate::gestures::Velocity::ZERO,
-            }
-        });
-        if starting && active.source.haptic_feedback_on_start()
-            && let Some(handler) = &self.haptic_feedback_handler
-        {
-            handler(incular_platform::HapticFeedbackType::SelectionClick);
+            },
+        );
+        if source.haptic_feedback_on_start() {
+            self.emit_haptic_feedback(incular_platform::HapticFeedbackType::SelectionClick);
         }
-        if let Some(position) = active.source.update(active.session, position) {
+        if let Some(position) = source.update(session, position) {
             self.update_drag_target(key, position);
         }
     }
+
+    fn drag_feedback_host_for(
+        &self,
+        source: ElementId,
+        root: bool,
+    ) -> Option<(ElementId, crate::DragFeedbackHost)> {
+        let mut found = None;
+        let mut parent = self.parent(source);
+        while let Some(id) = parent {
+            let ancestor = self.elements.get(id.0)?;
+            if ancestor
+                .widget
+                .environment_value::<crate::ViewData>()
+                .is_some()
+                || ancestor
+                    .widget
+                    .environment_value::<crate::environment::LookupBoundaryScope>()
+                    .is_some()
+            {
+                break;
+            }
+            if let Some(host) = ancestor.widget.drag_feedback_host() {
+                found = Some((id, host.clone()));
+                if !root {
+                    break;
+                }
+            }
+            parent = ancestor.parent;
+        }
+        found
+    }
+
+    #[doc(hidden)]
+    pub fn emit_haptic_feedback(&self, effect: incular_platform::HapticFeedbackType) {
+        self.haptic_feedback.emit(effect);
+    }
+
     #[doc(hidden)]
     pub fn set_haptic_feedback_handler(
         &mut self,
         handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,
     ) {
-        self.haptic_feedback_handler = handler;
+        *self.haptic_feedback.0.borrow_mut() = handler;
     }
     pub(super) fn drag_source(&self, element: ElementId) -> Option<Rc<dyn RetainedDragSource>> {
         match self.elements.get(element.0)?.widget.kind() {
@@ -2963,7 +4790,11 @@ impl WidgetTree {
     }
     pub(super) fn detach_drag_target(&mut self, element: ElementId) {
         for drag in self.input.active_drags.values_mut() {
-            if drag.target.as_ref().is_some_and(|(target, _)| *target == element) {
+            if drag
+                .target
+                .as_ref()
+                .is_some_and(|(target, _)| *target == element)
+            {
                 drag.target = None;
             }
             // A detached DragTarget no longer receives onLeave or updates.
@@ -2981,7 +4812,12 @@ impl WidgetTree {
         key: GestureArenaKey,
         position: crate::drag_drop::DragPosition,
     ) {
-        let Some(source_context) = self.input.active_drags.get(&key).map(|drag| drag.source.context_id()) else {
+        let Some(source_context) = self
+            .input
+            .active_drags
+            .get(&key)
+            .map(|drag| drag.source.context_id())
+        else {
             return;
         };
         let path: Vec<_> = self
@@ -3020,7 +4856,7 @@ impl WidgetTree {
             target.leave(active.session);
         }
         for (element, target) in path {
-            let accepts = target.enter(active.session);
+            let accepts = target.enter(active.session, position.feedback_origin);
             if accepts {
                 active.target = Some((element, target.clone()));
             }
@@ -3051,60 +4887,155 @@ impl WidgetTree {
         if cancelled {
             active.source.cancel(active.session);
         } else {
-            active.source.finish(active.session, accepted, active.velocity);
+            active
+                .source
+                .finish(active.session, accepted, active.velocity);
         }
     }
     pub(super) fn detach_gesture_member(&mut self, element: ElementId) {
         let mut cancel = Vec::new();
-        for (&key, active) in &mut self.input.active_gestures {
+        let mut retarget = Vec::new();
+        let mut detach_sources = Vec::new();
+        for (&key, active) in &self.input.active_gestures {
+            let drag = self.input.active_drags.get(&key);
+            if drag.is_some_and(|drag| drag.feedback_host == Some(element)) {
+                cancel.push(key);
+                continue;
+            }
+            if let Some(drag) = drag
+                && drag.source_element == Some(element)
+                && let Some(host) = drag
+                    .feedback_host
+                    .filter(|host| self.elements.contains(host.0))
+            {
+                detach_sources.push((key, host));
+                continue;
+            }
             let was_member = active
                 .members
                 .iter()
                 .any(|candidate| candidate.element == element);
-            let drag = self.input.active_drags.get(&key);
-            if !was_member && !(drag.is_some() && active.element == element) {
+            if !was_member && active.element != element {
                 continue;
             }
-            if let Some(drag) = drag
-                && drag.source_element != element
-                && self.elements.contains(drag.source_element.0)
-                && active.members.iter().any(|candidate| {
-                    candidate.element == drag.source_element
-                        && self.input.gesture_arena.disposition(key, candidate.member)
-                            == Some(GestureDisposition::Accepted)
-                })
-                && active
-                    .members
-                    .iter()
-                    .filter(|candidate| candidate.element == element)
-                    .all(|candidate| {
-                        matches!(
-                            self.input.gesture_arena.disposition(key, candidate.member),
-                            Some(GestureDisposition::Rejected | GestureDisposition::Cancelled)
-                        )
+            let bracket = self.input.scroll_brackets.get(&key);
+            if !was_member && drag.is_none() && bracket.is_none() {
+                continue;
+            }
+            let accepted = |member| {
+                self.input.gesture_arena.disposition(key, member)
+                    == Some(GestureDisposition::Accepted)
+            };
+            let owner = drag
+                .filter(|drag| {
+                    active.members.iter().any(|candidate| {
+                        candidate.member == drag.member && accepted(candidate.member)
                     })
+                })
+                .and_then(|drag| drag.source_element.or(drag.feedback_host))
+                .or_else(|| {
+                    let bracket = bracket?;
+                    let member = bracket.member;
+                    if !accepted(member)
+                        || !self.captured_scroll_bracket_is_live(key, member, bracket)
+                    {
+                        return None;
+                    }
+                    active
+                        .members
+                        .iter()
+                        .find(|candidate| candidate.member == member)
+                        .map(|candidate| candidate.element)
+                });
+            let retiring_members_already_lost = active
+                .members
+                .iter()
+                .filter(|candidate| candidate.element == element)
+                .all(|candidate| {
+                    matches!(
+                        self.input.gesture_arena.disposition(key, candidate.member),
+                        Some(GestureDisposition::Rejected | GestureDisposition::Cancelled)
+                    )
+                });
+            if let Some(owner) = owner
+                && owner != element
+                && self.elements.contains(owner.0)
+                && retiring_members_already_lost
             {
-                // childWhenDragging may remove the losing tap recognizer
-                // and original hit target. Keep the winning source and its
-                // pointer route alive until release or explicit cancel.
-                active
-                    .members
-                    .retain(|candidate| candidate.element != element);
-                active.quiet_taps.retain(|candidate| *candidate != element);
-                active.cancelled_elements.remove(&element);
-                if active.element == element {
-                    active.element = drag.source_element;
-                }
-                if let Some(capture) = self.input.pointer_captures.get_mut(&key)
-                    && *capture == element
-                {
-                    *capture = drag.source_element;
-                }
+                retarget.push((key, owner));
             } else {
                 cancel.push(key);
             }
         }
+        for (key, host) in detach_sources {
+            let drag = self
+                .input
+                .active_drags
+                .get_mut(&key)
+                .expect("live captured drag");
+            drag.source.source_detached(drag.session);
+            drag.source_element = None;
+            let member = drag.member;
+            let active = self
+                .input
+                .active_gestures
+                .get_mut(&key)
+                .expect("live captured contact");
+            // Capture belongs to the ongoing contact and overlay, not to the
+            // retired widget. The already-won recognizer keeps its samples.
+            active
+                .members
+                .retain(|candidate| candidate.member == member || candidate.element != element);
+            let winner = active
+                .members
+                .iter_mut()
+                .find(|candidate| candidate.member == member)
+                .expect("captured drag has a winning recognizer");
+            winner.element = host;
+            active.quiet_taps.retain(|candidate| *candidate != element);
+            active.cancelled_elements.remove(&element);
+            active.element = host;
+            self.input.pointer_captures.insert(key, host);
+        }
+        for (key, owner) in retarget {
+            // A lazy viewport can recycle the original touched row after
+            // accepting the drag. Like a Draggable whose losing child is
+            // replaced, the surviving recognizer owns the pointer route.
+            let active = self
+                .input
+                .active_gestures
+                .get_mut(&key)
+                .expect("retargeted live stream");
+            active
+                .members
+                .retain(|candidate| candidate.element != element);
+            active.quiet_taps.retain(|candidate| *candidate != element);
+            active.cancelled_elements.remove(&element);
+            if active.element == element {
+                active.element = owner;
+            }
+            if let Some(capture) = self.input.pointer_captures.get_mut(&key)
+                && *capture == element
+            {
+                *capture = owner;
+            }
+        }
         for key in cancel {
+            self.cancel_gesture_stream(key, true);
+        }
+    }
+
+    pub(super) fn forget_paragraph_gestures(&mut self, paragraph: ElementId) {
+        self.input.paragraph_tap_memories.remove(&paragraph);
+        let streams: Vec<_> = self
+            .input
+            .active_gestures
+            .iter()
+            .filter_map(|(&key, active)| {
+                (active.paragraph_gesture == Some(paragraph)).then_some(key)
+            })
+            .collect();
+        for key in streams {
             self.cancel_gesture_stream(key, true);
         }
     }
@@ -3125,11 +5056,22 @@ impl WidgetTree {
         self.remove_scale_recognizers_when_idle();
     }
 
+    /// A recognized selectable-padding long press wins its own contact
+    /// against an ordinary scroll drag, without synthesizing a raw event.
+    #[doc(hidden)]
+    pub fn accept_selectable_padding_long_press(&mut self, window: u64, device: u64, pointer: u64) {
+        self.cancel_gesture_stream(
+            GestureArenaKey::pointer_device(window, device, pointer),
+            true,
+        );
+    }
+
     /// Cancels all gesture and pointer state for window teardown. Notifies
     /// recognizers so no `on_cancel` owner strands across close/dispose.
     pub fn cancel_all_gesture_streams(&mut self) {
         self.input.deferred_single_taps.clear();
         self.input.tap_memories.clear();
+        self.input.paragraph_tap_memories.clear();
         self.input.mounted_tap_contacts.clear();
         let ordinary: Vec<GestureArenaKey> = self.input.active_gestures.keys().copied().collect();
         for key in ordinary {
@@ -3168,22 +5110,35 @@ impl WidgetTree {
     }
     pub(super) fn remove_scale_recognizers_when_idle(&mut self) {
         self.input.scale_gestures.retain(|element, _| {
-            self.input.active_pan_zoom.values().any(|active| active.contains_scale(*element))
+            self.input
+                .active_pan_zoom
+                .values()
+                .any(|active| active.contains_scale(*element))
                 || self.input.active_gestures.values().any(|active| {
-                active.members.iter().any(|candidate| {
-                    candidate.element == *element && candidate.kind == RetainedGestureKind::Scale
+                    active.members.iter().any(|candidate| {
+                        candidate.element == *element
+                            && candidate.kind == RetainedGestureKind::Scale
+                    })
                 })
-            })
         });
     }
     #[must_use]
     pub fn render_size(&self, id: RenderObjectId) -> Option<Size> {
         self.renders.get(id.0).map(|r| r.size)
     }
-    /// Baseline in this render object's local logical coordinate system.
+    /// Alphabetic baseline in this render object's local logical coordinate system.
     #[must_use]
     pub fn baseline(&self, id: RenderObjectId) -> Option<f32> {
         self.renders.get(id.0).and_then(|render| render.baseline)
+    }
+    /// A laid-out baseline for the requested policy, in local logical coordinates.
+    #[must_use]
+    pub fn baseline_for(
+        &self,
+        id: RenderObjectId,
+        policy: incular_text::TextBaseline,
+    ) -> Option<f32> {
+        self.renders.get(id.0)?.selected_baseline(policy)
     }
     #[must_use]
     pub fn text_diagnostics(&self) -> TextDiagnostics {
@@ -3194,6 +5149,36 @@ impl WidgetTree {
     pub fn compositor_layers(&self) -> &incular_painting::LayerTree {
         &self.compositor
     }
+
+    /// The independent compositing layer owned by a retained element. A
+    /// repaint boundary owns a translation layer; effects can own their own
+    /// layers without being repaint boundaries. Internal placement and
+    /// picture recording alone do not make an ordinary box a layer owner.
+    #[must_use]
+    pub fn render_compositing_layer(
+        &self,
+        element: ElementId,
+    ) -> Option<incular_painting::LayerId> {
+        let render = self.renders.get(self.render_id(element)?.0)?;
+        if !render.participates_in_paint() {
+            return None;
+        }
+        super::painting::repaint_boundary_layer(render)
+            .or_else(|| render.object.layers.attachment.primary_layer())
+    }
+
+    /// Resolves the creator of an owned compositing layer to this tree's
+    /// live element. Returns none in release builds.
+    #[must_use]
+    pub fn compositing_layer_creator(
+        &self,
+        layer: incular_rendering::LayerId,
+    ) -> Option<ElementId> {
+        let creator = self.compositor.debug_creator(layer)?;
+        let element = ElementId(creator.element);
+        (creator.tree_id == self.tree_id() && self.element_exists(element)).then_some(element)
+    }
+
     #[must_use]
     pub fn compositor_debug_tree(&self) -> String {
         self.compositor.debug_tree()
@@ -3397,6 +5382,9 @@ impl WidgetTree {
         let busy = self.tracked.compositor_nodes.iter().any(|&element| {
             self.scroll_overscroll_animating(element)
                 || self
+                    .grid_overscroll_indicators(element)
+                    .any(|indicator| indicator.is_animating())
+                || self
                     .elements
                     .get(element.0)
                     .and_then(|element| self.renders.get(element.render.0))
@@ -3421,7 +5409,10 @@ impl WidgetTree {
                         RenderKind::SliverViewport { config } => config.delegate.is_animating(),
                         RenderKind::CustomLayout {
                             delegate: crate::custom_layout::CustomLayoutDelegate::Flow(delegate),
-                        } => delegate.controllers().iter().any(AnimationController::is_active),
+                        } => delegate
+                            .controllers()
+                            .iter()
+                            .any(AnimationController::is_active),
                         _ => false,
                     })
         });
@@ -3472,8 +5463,10 @@ impl WidgetTree {
             }
             // A self-ticking controller follows the `TickerMode` around the
             // node that ticks it, as Flutter's widget ticker providers do.
-            if controller.has_vsync() {
+            let scheduler_owned = controller.has_vsync();
+            if scheduler_owned && !controller.has_external_ticker_policy() {
                 controller.set_ticker_muted(muted);
+                controller.set_ticker_force_frames(self.animation_forces_frames(element));
             }
             if muted {
                 continue;
@@ -3490,7 +5483,7 @@ impl WidgetTree {
             {
                 controller.forward(now);
             }
-            if controller.tick(now) {
+            if !scheduler_owned && controller.tick(now) {
                 changed = true;
                 revision.set(revision.get().checked_add(1).expect("revision exhausted"));
                 self.diagnostics.animation_ticks += 1;
@@ -3502,7 +5495,9 @@ impl WidgetTree {
     fn tick_flow_controllers(&mut self, now: Instant) -> bool {
         let mut ticks = 0;
         for &element in &self.tracked.compositor_nodes {
-            let Some(node) = self.elements.get(element.0)
+            let Some(node) = self
+                .elements
+                .get(element.0)
                 .and_then(|element| self.renders.get(element.render.0))
             else {
                 continue;
@@ -3518,6 +5513,9 @@ impl WidgetTree {
             }
             let muted = self.animation_muted(element);
             for controller in delegate.controllers() {
+                if controller.has_external_ticker_policy() {
+                    continue;
+                }
                 if controller.has_vsync() {
                     controller.set_ticker_muted(muted);
                 }
@@ -3583,6 +5581,40 @@ impl WidgetTree {
             .map(|registration| registration.indicator.clone())
     }
 
+    /// Follows a scroll offset change in a scroll view's own painting: the
+    /// thumb layer moves, and only a view with an overscroll glow or a
+    /// visible scrollbar track repaints. The default track is transparent,
+    /// and a repaint is where scrollbar style changes take effect.
+    fn sync_scroll_overlay(&mut self, render: RenderObjectId) {
+        let repaints = self
+            .element_for_render(render)
+            .and_then(|element| self.scroll_overscroll_indicator(element))
+            .is_some()
+            || self
+                .element_for_render(render)
+                .is_some_and(|element| self.grid_overscroll_indicators(element).next().is_some())
+            || self.scrollbar_track_visible(render);
+        if repaints {
+            self.mark_render_paint(render);
+        } else {
+            self.sync_scrollbar_thumb(render);
+        }
+    }
+
+    /// Grid edge indicators in inner-horizontal, outer-vertical paint order.
+    pub(super) fn grid_overscroll_indicators(
+        &self,
+        element: ElementId,
+    ) -> impl Iterator<Item = &ScrollOverscrollIndicator> {
+        self.elements
+            .get(element.0)
+            .and_then(|element| element.auxiliary_state.as_ref())
+            .and_then(|auxiliary| auxiliary.grid_overscroll_indicators.as_ref())
+            .into_iter()
+            .flat_map(|pair| pair.iter().flatten())
+            .map(|registration| registration.indicator.as_ref())
+    }
+
     /// Whether a scroll element's overscroll indicator is animating.
     fn scroll_overscroll_animating(&self, element: ElementId) -> bool {
         self.elements
@@ -3590,6 +5622,16 @@ impl WidgetTree {
             .and_then(|element| element.auxiliary_state.as_ref())
             .and_then(|auxiliary| auxiliary.overscroll_indicator.as_ref())
             .is_some_and(|registration| registration.indicator.is_animating())
+    }
+
+    /// The ticker policy at an owner, independent of its animated descendants.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn owner_ticker_policy(&self, element: ElementId) -> (bool, bool) {
+        (
+            self.animation_muted(element),
+            self.animation_forces_frames(element),
+        )
     }
 
     pub(super) fn animation_muted(&self, mut id: ElementId) -> bool {
@@ -3608,7 +5650,28 @@ impl WidgetTree {
                 && let Some(mode) = scope
                     .value
                     .downcast_ref::<crate::environment::TickerModeScope>()
-                && !mode.0
+                && !mode.enabled
+            {
+                return true;
+            }
+            let Some(parent) = element.parent else {
+                return false;
+            };
+            id = parent;
+        }
+        false
+    }
+
+    fn animation_forces_frames(&self, mut id: ElementId) -> bool {
+        while let Some(element) = self.elements.get(id.0) {
+            if let WidgetKind::LayoutBuilder {
+                environment: Some(scope),
+                ..
+            } = element.widget.kind()
+                && scope
+                    .value
+                    .downcast_ref::<crate::environment::TickerModeScope>()
+                    .is_some_and(|mode| mode.force_frames)
             {
                 return true;
             }
@@ -3629,6 +5692,7 @@ impl WidgetTree {
             }
         }
         let _transaction = EndTransaction;
+        self.refresh_local_ballistics(now);
         let _phase_guard = self.guard_phase_root(FramePhase::Compositor);
         #[cfg(feature = "devtools")]
         let trace = self
@@ -3675,11 +5739,24 @@ impl WidgetTree {
                 .and_then(|render| render.constraints);
             let _node_guard = self.guard_render(FramePhase::Compositor, _render, constraints);
             let changed_before_node = std::mem::replace(&mut changed, false);
+            let can_stretch = matches!(
+                *kind,
+                RenderKind::Scroll { .. }
+                    | RenderKind::SliverViewport { .. }
+                    | RenderKind::TwoDimensionalScrollView { .. }
+            );
+            let had_matrix_content = can_stretch
+                && self
+                    .renders
+                    .get(_render.0)
+                    .and_then(|node| self.automatic_matrix_content(node))
+                    .is_some();
             // Flutter's Android overscroll indicator, owned by the scroll view
             // itself: advance it, keep its viewport current, and take the
             // paint-only stretch about the pulled edge. Views without one
             // (every non-Android view) skip this with one lookup.
             let mut stretch = None;
+            let mut shader_stretch = None;
             if matches!(
                 *kind,
                 RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
@@ -3695,12 +5772,82 @@ impl WidgetTree {
                 let was_animating = indicator.is_animating();
                 let animating = indicator.tick(now);
                 stretch = indicator.stretch_transform(viewport);
+                shader_stretch = indicator.shader_stretch();
                 active |= animating;
-                if animating || was_animating {
+                if shader_stretch.is_none() && (animating || was_animating) {
                     // The glow lives in the overlay picture.
                     changed = true;
                     self.mark_render_paint(_render);
                 }
+            }
+            if let RenderKind::TwoDimensionalScrollView { ref config } = *kind {
+                use crate::render_object::GridStretchPaint;
+                let viewport = self
+                    .renders
+                    .get(_render.0)
+                    .map_or(Size::ZERO, |node| node.size);
+                let mut samples = [None; 2];
+                let mut repaint_glow = false;
+                if ticking!() {
+                    for indicator in self.grid_overscroll_indicators(element) {
+                        indicator.set_viewport(viewport);
+                        let was_animating = indicator.is_animating();
+                        let animating = indicator.tick(now);
+                        active |= animating;
+                        let (axis, paint) =
+                            if let Some((axis, strength)) = indicator.shader_stretch() {
+                                (
+                                    axis,
+                                    (strength != 0.)
+                                        .then_some(GridStretchPaint::Shader(axis, strength)),
+                                )
+                            } else if let Some(transform) = indicator.stretch_transform(viewport) {
+                                (indicator.axis(), Some(GridStretchPaint::Matrix(transform)))
+                            } else {
+                                repaint_glow |= animating || was_animating;
+                                continue;
+                            };
+                        let index = usize::from(axis == Axis::Vertical);
+                        let clip = if config
+                            .overscroll_media_size
+                            .is_some_and(|media| match axis {
+                                Axis::Horizontal => media.width != viewport.width,
+                                Axis::Vertical => media.height != viewport.height,
+                            }) {
+                            config.decoration_clips[index]
+                        } else {
+                            Clip::None
+                        };
+                        samples[index] = paint.map(|paint| (paint, clip));
+                    }
+                }
+                if repaint_glow {
+                    changed = true;
+                    self.mark_render_paint(_render);
+                }
+                if let Some(node) = self.renders.get_mut(_render.0) {
+                    changed |= node.object.layers.update_grid_stretch(
+                        &mut self.compositor,
+                        viewport,
+                        samples,
+                        matches!(
+                            config.overscroll_styles[0],
+                            crate::scroll_behavior::OverscrollStyle::Glow { .. }
+                        ),
+                    );
+                }
+            }
+            let mut stretch_paint_changed = false;
+            if matches!(
+                *kind,
+                RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
+            ) && let Some(node) = self.renders.get_mut(_render.0)
+            {
+                stretch_paint_changed = node.object.layers.update_scroll_stretch(
+                    &mut self.compositor,
+                    node.size,
+                    shader_stretch,
+                );
             }
             let scroll_transform = |offset: Offset| {
                 let translation = CoreTransform::translation(offset);
@@ -3723,9 +5870,9 @@ impl WidgetTree {
                         changed = true;
                         self.diagnostics.compositor_only_updates += 1;
                         self.diagnostics.scroll_offset_updates += 1;
-                        // Only this viewport's overlay picture changes; the
-                        // retained content subtree remains compositor-only.
-                        self.mark_render_paint(_render);
+                        // The retained content and the scrollbar thumb are
+                        // layers that move; only an overscroll glow paints.
+                        self.sync_scroll_overlay(_render);
                     }
                 }
                 RenderKind::SliverViewport { ref config } => {
@@ -3751,17 +5898,13 @@ impl WidgetTree {
                     if let Some(content) = layers.content()
                         && self.compositor.update_transform(
                             content,
-                            scroll_transform(scroll_translation(
-                                &config.controller,
-                                config.axis,
-                                config.reverse,
-                            )),
+                            scroll_transform(sliver_scroll_translation(config)),
                         )
                     {
                         changed = true;
                         self.diagnostics.compositor_only_updates += 1;
                         self.diagnostics.scroll_offset_updates += 1;
-                        self.mark_render_paint(_render);
+                        self.sync_scroll_overlay(_render);
                         let has_overlay_children = self
                             .element_for_render(_render)
                             .and_then(|element| self.elements.get(element.0))
@@ -3771,6 +5914,7 @@ impl WidgetTree {
                                     .is_some_and(|ids| !ids.is_empty())
                             });
                         if has_overlay_children
+                            || self.viewport_needs_debug_padding(config)
                             || config.delegate.scroll_layout_dependency()
                                 == crate::scrolling::SliverScrollDependency::ScrollOffset
                         {
@@ -3817,6 +5961,9 @@ impl WidgetTree {
                 } => {
                     let enabled = ticking!();
                     for controller in delegate.controllers() {
+                        if controller.has_external_ticker_policy() {
+                            continue;
+                        }
                         if controller.has_vsync() {
                             controller.set_ticker_muted(!enabled);
                         }
@@ -3859,10 +6006,14 @@ impl WidgetTree {
                     ref revision,
                     ..
                 } => {
-                    // After the build: a `TickerMode` change mutes or unmutes a
-                    // self-ticking controller before the next frame ticks it.
-                    if controller.has_vsync() {
+                    // After build, propagate TickerMode without ticking a
+                    // scheduler-owned controller. Unmuting schedules its
+                    // next transient callback, not an extra value callback
+                    // on the frame that performed the unmute.
+                    let scheduler_owned = controller.has_vsync();
+                    if scheduler_owned && !controller.has_external_ticker_policy() {
                         controller.set_ticker_muted(!ticking!());
+                        controller.set_ticker_force_frames(self.animation_forces_frames(element));
                     }
                     if ticking!() {
                         if let Some(reverse) = repeat {
@@ -3878,7 +6029,11 @@ impl WidgetTree {
                             controller.forward(now);
                         }
                     }
-                    if controller.is_active() && ticking!() && controller.tick(now) {
+                    if !scheduler_owned
+                        && controller.is_active()
+                        && ticking!()
+                        && controller.tick(now)
+                    {
                         changed = true;
                         revision.set(revision.get().checked_add(1).expect("revision exhausted"));
                         self.diagnostics.animation_ticks += 1;
@@ -3936,7 +6091,7 @@ impl WidgetTree {
                         }
                         changed |= self.compositor.update_transform_sampling(
                             content,
-                            filter_quality.map(incular_rendering::FilterQuality::sampling),
+                            filter_quality.map(incular_rendering::FilterQuality::matrix_sampling),
                         );
                     }
                 }
@@ -3984,7 +6139,7 @@ impl WidgetTree {
                             content,
                             filter_quality
                                 .filter(|_| controller.is_active())
-                                .map(incular_rendering::FilterQuality::sampling),
+                                .map(incular_rendering::FilterQuality::matrix_sampling),
                         );
                     }
                 }
@@ -4020,7 +6175,7 @@ impl WidgetTree {
                             content,
                             filter_quality
                                 .filter(|_| controller.is_active())
-                                .map(incular_rendering::FilterQuality::sampling),
+                                .map(incular_rendering::FilterQuality::matrix_sampling),
                         );
                     }
                 }
@@ -4051,21 +6206,34 @@ impl WidgetTree {
                     ref controller,
                 } => {
                     if let Some(controller) = controller {
+                        if let Some(fade) = controller.take_gpu_fade() {
+                            // Hand the fade to the compositor once; the
+                            // renderer draws every frame of it.
+                            let layer = self
+                                .render_live(_render, "retained render must remain live")
+                                .object
+                                .layers
+                                .opacity();
+                            let to = incular_rendering::flutter_layer_opacity(fade.to);
+                            if layer.is_some_and(|layer| {
+                                self.compositor.animate_opacity(layer, to, fade.timing)
+                            }) {
+                                controller.set_opacity(fade.to);
+                                changed = true;
+                                self.diagnostics.compositor_only_updates += 1;
+                            } else {
+                                controller.fall_back(fade);
+                            }
+                        }
                         if controller.is_active() && ticking!() && controller.tick(now) {
                             self.diagnostics.animation_ticks += 1;
                         }
                         active |= controller.is_active() && ticking!();
-                        if let Some(opacity) = layers.opacity()
-                            && self
-                                .compositor
-                                .update_opacity(opacity, incular_rendering::flutter_layer_opacity(controller.opacity()))
-                        {
-                            changed = true;
-                            self.diagnostics.compositor_only_updates += 1;
-                        }
-                    } else if let Some(opacity) = layers.opacity()
-                        && self.compositor.update_opacity(opacity, incular_rendering::flutter_layer_opacity(alpha))
-                    {
+                    }
+                    let alpha = controller
+                        .as_ref()
+                        .map_or(alpha, OpacityController::opacity);
+                    if self.update_render_opacity(_render, alpha) {
                         changed = true;
                         self.diagnostics.compositor_only_updates += 1;
                     }
@@ -4074,6 +6242,7 @@ impl WidgetTree {
                     sigma_x,
                     sigma_y,
                     ref controller,
+                    ..
                 } => {
                     let mut sigma_x = sigma_x;
                     let mut sigma_y = sigma_y;
@@ -4099,9 +6268,11 @@ impl WidgetTree {
                     sigma_x,
                     sigma_y,
                     color,
+                    shadow_only,
                     ref controller,
                 } => {
-                    let mut shadow = DropShadowEffect::asymmetric(offset, sigma_x, sigma_y, color);
+                    let mut shadow = DropShadowEffect::asymmetric(offset, sigma_x, sigma_y, color)
+                        .shadow_only(shadow_only);
                     if let Some(controller) = controller {
                         if controller.is_active() && ticking!() && controller.tick(now) {
                             self.diagnostics.animation_ticks += 1;
@@ -4123,6 +6294,7 @@ impl WidgetTree {
                 RenderKind::ColorFiltered {
                     ref filter,
                     ref controller,
+                    ..
                 } => {
                     let mut filter = **filter;
                     if let Some(controller) = controller {
@@ -4177,7 +6349,10 @@ impl WidgetTree {
                 _ => {}
             }
             let node_changed = changed;
-            changed |= changed_before_node;
+            changed |= changed_before_node || stretch_paint_changed;
+            if node_changed {
+                self.resume_geometry_paint(_render, &kind);
+            }
             // Scrolling, transforms and the like move every semantic bound
             // below this node without any layout. Opacity, filters and
             // blends change pixels only: no bound and no semantic value.
@@ -4186,6 +6361,7 @@ impl WidgetTree {
                     *kind,
                     RenderKind::Opacity { .. }
                         | RenderKind::Blur { .. }
+                        | RenderKind::ViewportStretch { .. }
                         | RenderKind::DropShadow { .. }
                         | RenderKind::ColorFiltered { .. }
                         | RenderKind::Blend { .. }
@@ -4196,15 +6372,22 @@ impl WidgetTree {
                 focus_geometry_changed = true;
                 // Retained transform controllers can move an interactive
                 // subtree, including a leader target, without laying it out.
-                hover_geometry_changed |= matches!(
-                    *kind,
-                    RenderKind::Translate { .. }
-                        | RenderKind::Transform { .. }
-                        | RenderKind::Scale { .. }
-                        | RenderKind::Affine { .. }
-                        | RenderKind::Rotation { .. }
-                        | RenderKind::FittedBox { .. }
-                );
+                hover_geometry_changed |= had_matrix_content
+                    || (can_stretch
+                        && self
+                            .renders
+                            .get(_render.0)
+                            .and_then(|node| self.automatic_matrix_content(node))
+                            .is_some())
+                    || matches!(
+                        *kind,
+                        RenderKind::Translate { .. }
+                            | RenderKind::Transform { .. }
+                            | RenderKind::Scale { .. }
+                            | RenderKind::Affine { .. }
+                            | RenderKind::Rotation { .. }
+                            | RenderKind::FittedBox { .. }
+                    );
                 self.mark_render_semantics(
                     _render,
                     SemanticsDirty::Bounds.union(SemanticsDirty::Node),
@@ -4270,7 +6453,7 @@ impl WidgetTree {
     ) -> bool {
         let (claimed, observed) = self.route_pointer_scroll(
             mouse_wheel_event(point, delta),
-            flip_axes,
+            WheelRouting::Distance { flip_axes },
         );
         claimed || observed
     }
@@ -4287,7 +6470,7 @@ impl WidgetTree {
     ) -> bool {
         let (claimed, observed) = self.route_pointer_scroll(
             mouse_wheel_event(point, delta),
-            flip_axes,
+            WheelRouting::Distance { flip_axes },
         );
         if !claimed {
             respond(true);
@@ -4302,13 +6485,64 @@ impl WidgetTree {
         event: crate::raw_input::RawPointerEvent,
         flip_axes: bool,
     ) -> bool {
-        let (claimed, observed) = self.route_pointer_scroll(event, flip_axes);
+        let (claimed, observed) = self.route_pointer_scroll(
+            event,
+            WheelRouting::Signal(WheelAxes::Precomputed(flip_axes)),
+        );
+        claimed || observed
+    }
+
+    /// Routes host input using each candidate viewport's effective
+    /// ScrollBehavior and the live keyboard state.
+    pub fn scroll_signal_with_keyboard(
+        &mut self,
+        event: crate::raw_input::RawPointerEvent,
+        state: &incular_core::HardwareKeyboardState,
+        shift_hint: bool,
+    ) -> bool {
+        self.scroll_signal_with_keyboard_and_response(event, state, shift_hint, |_| {})
+    }
+
+    /// Routes a physical scroll signal and reports whether the host may
+    /// apply its default action. A listener observing it is not a claim.
+    pub fn scroll_signal_with_keyboard_and_response(
+        &mut self,
+        event: crate::raw_input::RawPointerEvent,
+        state: &incular_core::HardwareKeyboardState,
+        shift_hint: bool,
+        respond: impl FnOnce(bool),
+    ) -> bool {
+        let (claimed, observed) = self.route_pointer_scroll(
+            event,
+            WheelRouting::Signal(WheelAxes::Keyboard { state, shift_hint }),
+        );
+        respond(!claimed);
+        claimed || observed
+    }
+
+    /// Like [Self::scroll_signal_at], reporting the resolver's exact
+    /// disposition once. Merely observing a sample does not claim it.
+    pub fn scroll_signal_at_with_platform_response(
+        &mut self,
+        event: crate::raw_input::RawPointerEvent,
+        flip_axes: bool,
+        respond: impl FnOnce(bool),
+    ) -> bool {
+        let (claimed, observed) = self.route_pointer_scroll(
+            event,
+            WheelRouting::Signal(WheelAxes::Precomputed(flip_axes)),
+        );
+        respond(!claimed);
         claimed || observed
     }
 
     /// Delivers a discrete pinch factor at the pointer without synthesizing
     /// scroll, motion, or a pan/zoom stream.
-    pub fn scale_signal_at(&self, mut event: crate::raw_input::RawPointerEvent, scale: f32) -> bool {
+    pub fn scale_signal_at(
+        &self,
+        mut event: crate::raw_input::RawPointerEvent,
+        scale: f32,
+    ) -> bool {
         if !scale.is_finite() || scale <= 0. {
             return false;
         }
@@ -4326,7 +6560,7 @@ impl WidgetTree {
     fn route_pointer_scroll(
         &mut self,
         event: crate::raw_input::RawPointerEvent,
-        flip_axes: bool,
+        routing: WheelRouting<'_>,
     ) -> (bool, bool) {
         let point = event.position;
         let delta = event.scroll_delta;
@@ -4335,7 +6569,12 @@ impl WidgetTree {
         let signal = crate::raw_input::PointerSignalResolver::begin();
         let signaled = self.dispatch_pointer_signal(event);
         let claim = signal.finish();
-        let delta = if flip_axes && event.kind == crate::raw_input::PointerDeviceKind::Mouse {
+        if matches!(routing, WheelRouting::Signal(_))
+            && self.dragging_explicit_scrollbar_covers_wheel(point)
+        {
+            return (true, signaled);
+        }
+        let delta = if matches!(routing, WheelRouting::Distance { flip_axes: true }) {
             Offset::new(delta.y, delta.x)
         } else {
             delta
@@ -4344,8 +6583,15 @@ impl WidgetTree {
         // listeners and scrollables register innermost first. A scroll view
         // that would move for the delta registers in its own turn, so a
         // listener inside it wins over it and one outside it loses.
+        let signal_scroller = match routing {
+            WheelRouting::Signal(axes) => self.pointer_scroll_claim(event, axes),
+            WheelRouting::Distance { .. } => None,
+        };
         if let Some((listener, callback)) = claim {
-            let scroller = self.innermost_wheel_viewport(point, delta);
+            let scroller = match routing {
+                WheelRouting::Signal(_) => signal_scroller.as_ref().map(|(element, ..)| *element),
+                WheelRouting::Distance { .. } => self.innermost_wheel_viewport(point, delta),
+            };
             let listener_wins = match (scroller, listener) {
                 (None, _) => true,
                 (Some(scroller), Some(listener)) => self.is_ancestor(scroller, listener),
@@ -4356,11 +6602,110 @@ impl WidgetTree {
                 return (true, signaled);
             }
         }
-        (self.scroll_viewports_at(point, delta), signaled)
+        match routing {
+            WheelRouting::Distance { .. } => (self.scroll_viewports_at(point, delta), signaled),
+            WheelRouting::Signal(_) => {
+                let Some((_, controller, physics, logical, nested_path)) = signal_scroller else {
+                    return (false, signaled);
+                };
+                if let Some(path) = nested_path {
+                    ScrollController::bind_drag_chain(path.iter());
+                }
+                let moved = controller
+                    .apply_nested_pointer_scroll(logical)
+                    .unwrap_or_else(|| {
+                        controller.apply_pointer_scroll(physics, logical).consumed != 0.
+                    });
+                if moved {
+                    self.diagnostics.scroll_events += 1;
+                }
+                // The resolver claimed the entire sample, even if a custom
+                // position observer superseded the controller's movement.
+                (true, signaled)
+            }
+        }
+    }
+
+    fn pointer_scroll_claim(
+        &self,
+        event: crate::raw_input::RawPointerEvent,
+        axes: WheelAxes<'_>,
+    ) -> Option<PointerScrollClaim> {
+        let element = self
+            .hit_test(event.position)
+            .and_then(|render| self.element_for_render(render))?;
+        let chain = self.scrollable_viewport_chain_matching(element, |_, _, _| true);
+        let nested_path = chain
+            .iter()
+            .any(|(_, controller, ..)| controller.nested_outer_coordinator().is_some())
+            .then(|| self.scrollable_viewport_chain(element))
+            .filter(|single_axis| {
+                single_axis
+                    .iter()
+                    .skip(1)
+                    .any(|(_, controller, ..)| controller.nested_outer_coordinator().is_some())
+            })
+            .map(|single_axis| {
+                single_axis
+                    .into_iter()
+                    .map(|(_, controller, ..)| controller)
+                    .collect()
+            });
+        let candidate =
+            chain
+                .into_iter()
+                .find_map(|(element, controller, axis, reverse, physics)| {
+                    let flip = event.kind == crate::raw_input::PointerDeviceKind::Mouse
+                        && match axes {
+                            WheelAxes::Precomputed(flip) => flip,
+                            WheelAxes::Keyboard { state, shift_hint } => self
+                                .elements
+                                .get(element.0)
+                                .and_then(|node| {
+                                    node.render_context
+                                        .read_shared::<crate::scrolling::ScopedScrollableBehavior>()
+                                        .and_then(|scope| scope.for_controller(&controller))
+                                        .or_else(|| {
+                                            node.render_context
+                                                .read_shared::<crate::ScrollBehavior>()
+                                        })
+                                })
+                                .map_or_else(
+                                    || {
+                                        crate::ScrollBehavior::default()
+                                            .flip_wheel_axes(state, shift_hint)
+                                    },
+                                    |behavior| behavior.flip_wheel_axes(state, shift_hint),
+                                ),
+                        };
+                    let delta = event.scroll_delta;
+                    let physical = if flip {
+                        scroll_delta_for_axis(axis, Offset::new(delta.y, delta.x))
+                    } else {
+                        scroll_delta_for_axis(axis, delta)
+                    };
+                    let logical = if reverse { -physical } else { physical };
+                    let offset = controller.offset();
+                    let min = controller.min_offset();
+                    let max = controller.max_offset();
+                    (logical.is_finite()
+                        && ((logical > 0. && offset < max) || (logical < 0. && offset > min))
+                        && physics.should_accept_user_offset(offset, min, max))
+                    .then_some((element, controller, physics, logical))
+                })?;
+        let nested_path =
+            nested_path.filter(|path: &Vec<ScrollController>| path.contains(&candidate.1));
+        Some((
+            candidate.0,
+            candidate.1,
+            candidate.2,
+            candidate.3,
+            nested_path,
+        ))
     }
 
     /// Whether `ancestor` is a strict ancestor of `element`.
-    fn is_ancestor(&self, ancestor: ElementId, element: ElementId) -> bool {
+    pub(super) fn is_ancestor(&self, ancestor: ElementId, element: ElementId) -> bool {
         let mut current = self.parent(element);
         while let Some(parent) = current {
             if parent == ancestor {
@@ -4369,6 +6714,17 @@ impl WidgetTree {
             current = self.parent(parent);
         }
         false
+    }
+
+    fn foreground_scroll_surfaces<'a>(
+        &'a self,
+        hit: Option<ElementId>,
+        coincident: &'a [ElementId],
+    ) -> impl Iterator<Item = ElementId> + 'a {
+        coincident.iter().copied().filter(move |&candidate| {
+            self.scroll_hit_test_behavior(candidate) == Some(crate::HitTestBehavior::Translucent)
+                && hit.is_none_or(|hit| candidate != hit && !self.is_ancestor(candidate, hit))
+        })
     }
 
     /// The innermost scroll viewport under `point` that a wheel `delta`
@@ -4401,6 +6757,25 @@ impl WidgetTree {
                     config.reverse,
                     config.physics,
                 )),
+                RenderKind::TwoDimensionalScrollView { config } => config
+                    .scroll_interactions()
+                    .into_iter()
+                    .find(|(controller, axis, reverse, physics)| {
+                        let physical = scroll_delta_for_axis(*axis, delta);
+                        let logical = if *reverse { -physical } else { physical };
+                        let offset = controller.offset();
+                        self.viewport_lease_live(element, controller)
+                            && physics.should_accept_user_offset(
+                                offset,
+                                controller.min_offset(),
+                                controller.max_offset(),
+                            )
+                            && ((logical > 0. && offset < controller.max_offset())
+                                || (logical < 0. && offset > controller.min_offset()))
+                    })
+                    .map(|(controller, axis, reverse, physics)| {
+                        (controller.clone(), axis, reverse, physics)
+                    }),
                 _ => None,
             };
             if let Some((controller, axis, reverse, physics)) = viewport {
@@ -4450,6 +6825,19 @@ impl WidgetTree {
                     config.reverse,
                     config.physics,
                 )),
+                RenderKind::TwoDimensionalScrollView { config } => {
+                    viewports.extend(
+                        config
+                            .scroll_interactions()
+                            .into_iter()
+                            .filter(|(controller, ..)| {
+                                self.viewport_lease_live(element, controller)
+                            })
+                            .map(|(controller, axis, reverse, physics)| {
+                                (controller.clone(), axis, reverse, physics)
+                            }),
+                    );
+                }
                 _ => {}
             }
             let Some(parent) = self.parent(element) else {
@@ -4503,9 +6891,14 @@ impl WidgetTree {
             RenderKind::SliverViewport { config } => {
                 (&config.controller, config.axis, config.physics)
             }
+            RenderKind::ListWheelScrollView { config } => {
+                let (controller, _) = config.scroll_interaction();
+                (controller, Axis::Vertical, controller.attached_physics())
+            }
             _ => return false,
         };
         if !self.viewport_lease_live(id, controller)
+            || !controller.has_content_dimensions()
             || !physics.allows_implicit_scrolling()
             || controller.max_offset() <= controller.min_offset()
         {
@@ -4515,7 +6908,7 @@ impl WidgetTree {
             Axis::Horizontal => x,
             Axis::Vertical => y,
         };
-        controller.jump_to(offset as f32)
+        Self::move_accessibility_position(controller, physics, offset as f32)
     }
 
     /// Flutter's accessibility swipe scrolls 80 percent of a viewport in
@@ -4542,6 +6935,15 @@ impl WidgetTree {
                 config.reverse,
                 config.physics,
             ),
+            RenderKind::ListWheelScrollView { config } => {
+                let (controller, _) = config.scroll_interaction();
+                (
+                    controller,
+                    Axis::Vertical,
+                    false,
+                    controller.attached_physics(),
+                )
+            }
             _ => return false,
         };
         let offset = controller.offset();
@@ -4560,11 +6962,115 @@ impl WidgetTree {
         } else {
             return false;
         };
-        let changed = controller.apply_physics(physics, delta).consumed != 0.;
+        let changed = if Self::accessibility_position_snaps(physics) {
+            // A directional action requests the usual 80% increment.
+            // A page or wheel then settles at its configured snap point.
+            let target = (offset + delta).clamp(min, max);
+            Self::move_accessibility_position(controller, physics, target)
+        } else {
+            controller.apply_physics(physics, delta).consumed != 0.
+        };
         if changed {
             self.diagnostics.scroll_events += 1;
         }
         changed
+    }
+
+    fn accessibility_position_snaps(physics: ScrollPhysics) -> bool {
+        matches!(
+            physics.snap,
+            incular_scroll::SnapPhysics::PageViewport
+                | incular_scroll::SnapPhysics::FixedExtent { .. }
+        )
+    }
+
+    fn move_accessibility_position(
+        controller: &ScrollController,
+        physics: ScrollPhysics,
+        target: f32,
+    ) -> bool {
+        if Self::accessibility_position_snaps(physics) {
+            let previous = controller.offset();
+            controller.reveal_at(target);
+            controller.offset() != previous
+        } else {
+            controller.jump_to(target)
+        }
+    }
+
+    /// Routes a grid accessibility action to the position represented by the
+    /// published node, not the main axis or whichever controller last moved.
+    #[doc(hidden)]
+    pub fn semantic_grid_scroll(
+        &mut self,
+        element: ElementId,
+        node: incular_semantics::SemanticNodeId,
+        action: &incular_semantics::SemanticAction,
+    ) -> Option<bool> {
+        use incular_semantics::SemanticAction as Action;
+        if !matches!(
+            action,
+            Action::ScrollToOffset { .. }
+                | Action::ScrollLeft
+                | Action::ScrollRight
+                | Action::ScrollUp
+                | Action::ScrollDown
+                | Action::ScrollForward
+                | Action::ScrollBackward
+        ) {
+            return None;
+        }
+        let render = self.renders.get(self.render_id(element)?.0)?;
+        let RenderKind::TwoDimensionalScrollView { config } = render.object.kind() else {
+            return None;
+        };
+        let position = if self.viewport_semantic_panes.get(&element) == Some(&node) {
+            0
+        } else if self.semantic_ids.get(&element) == Some(&node) {
+            1
+        } else {
+            return Some(false);
+        };
+        let (controller, axis, reverse, physics) = config.scroll_interactions()[position];
+        if config.exclude_from_semantics
+            || !self.viewport_lease_live(element, controller)
+            || !self
+                .semantics
+                .node(node)
+                .is_some_and(|node| node.actions.contains(&action.kind()))
+        {
+            return Some(false);
+        }
+        let changed = match action {
+            Action::ScrollToOffset { x, y } if x.is_finite() && y.is_finite() => controller
+                .jump_to(match axis {
+                    Axis::Horizontal => *x as f32,
+                    Axis::Vertical => *y as f32,
+                }),
+            Action::ScrollToOffset { .. } => false,
+            _ => {
+                let (forward, _) = super::semantics::semantic_scroll_directions(axis, reverse);
+                let offset = controller.offset();
+                let (min, max) = (controller.min_offset(), controller.max_offset());
+                let logical_forward =
+                    matches!(action, Action::ScrollForward) || action.kind() == forward;
+                if !physics.should_accept_user_offset(offset, min, max)
+                    || (logical_forward && offset >= max)
+                    || (!logical_forward && offset <= min)
+                {
+                    return Some(false);
+                }
+                let step = 0.8 * controller.viewport_extent();
+                controller
+                    .apply_physics(physics, if logical_forward { step } else { -step })
+                    .consumed
+                    != 0.
+            }
+        };
+        if changed {
+            self.diagnostics.scroll_events += 1;
+        }
+        Some(changed)
     }
 
     pub fn semantic_scroll(&mut self, id: ElementId, forward: bool) -> bool {
@@ -4584,6 +7090,10 @@ impl WidgetTree {
             } => (controller.clone(), *reverse, *physics),
             RenderKind::SliverViewport { config } => {
                 (config.controller.clone(), config.reverse, config.physics)
+            }
+            RenderKind::ListWheelScrollView { config } => {
+                let (controller, _) = config.scroll_interaction();
+                (controller.clone(), false, controller.attached_physics())
             }
             _ => return false,
         };
@@ -4618,23 +7128,25 @@ impl WidgetTree {
         kind: crate::raw_input::PointerDeviceKind,
     ) -> bool {
         use incular_core::PointerPhase;
+        let hit = if matches!(phase, PointerPhase::Down | PointerPhase::Move)
+            && (!self.tracked.raw_scrollbars.is_empty() || !self.tracked.scroll_views.is_empty())
+        {
+            self.pointer_hit_test(point)
+        } else {
+            PointerHitTest::default()
+        };
         let explicit = if self.tracked.raw_scrollbars.is_empty()
             && self.input.explicit_scrollbar_press.is_none()
             && self.input.explicit_scrollbar_hover.is_none()
         {
             false
         } else {
-            let hit = if matches!(phase, PointerPhase::Down | PointerPhase::Move) {
-                self.pointer_hit_test(point)
-            } else {
-                PointerHitTest::default()
-            };
             self.explicit_scrollbar_pointer_with_hit(phase, point, kind, &hit, true, Instant::now())
         };
         if explicit && phase != PointerPhase::Exit {
             return true;
         }
-        self.automatic_scrollbar_pointer_with_kind(phase, point, kind) || explicit
+        self.automatic_scrollbar_pointer_with_hit(phase, point, kind, &hit) || explicit
     }
 
     /// Handles automatic scroll-view scrollbars after ordinary gesture routing.
@@ -4645,11 +7157,31 @@ impl WidgetTree {
         point: Offset,
         kind: crate::raw_input::PointerDeviceKind,
     ) -> bool {
+        use incular_core::PointerPhase;
+        let hit = if matches!(phase, PointerPhase::Down | PointerPhase::Move)
+            && !self.tracked.scroll_views.is_empty()
+        {
+            self.pointer_hit_test(point)
+        } else {
+            PointerHitTest::default()
+        };
+        self.automatic_scrollbar_pointer_with_hit(phase, point, kind, &hit)
+    }
+
+    /// Handles an automatic scrollbar using the pointer's live paint-order hit.
+    #[doc(hidden)]
+    pub fn automatic_scrollbar_pointer_with_hit(
+        &mut self,
+        phase: incular_core::PointerPhase,
+        point: Offset,
+        kind: crate::raw_input::PointerDeviceKind,
+        hit: &PointerHitTest,
+    ) -> bool {
         use crate::raw_input::PointerDeviceKind;
         match phase {
             incular_core::PointerPhase::Enter => false,
             incular_core::PointerPhase::Down => {
-                let Some(render) = self.scrollbar_at(point, kind, false) else {
+                let Some(render) = self.scrollbar_at(point, kind, false, hit) else {
                     return false;
                 };
                 let (controller, geometry) = self
@@ -4660,13 +7192,15 @@ impl WidgetTree {
                     .expect("invertible scrollbar");
                 let on_thumb = match kind {
                     PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => {
-                        super::painting::scrollbar_min_interactive_rect(
-                            geometry.thumb,
-                            geometry.thumb,
+                        scrollbar_rect_contains(
+                            super::painting::scrollbar_min_interactive_rect(
+                                geometry.thumb,
+                                geometry.thumb,
+                            ),
+                            point,
                         )
-                        .contains(point)
                     }
-                    _ => geometry.thumb.contains(point),
+                    _ => scrollbar_rect_contains(geometry.thumb, point),
                 };
                 let (thumb_start, thumb_extent, along) = geometry.main_axis(point);
                 if on_thumb {
@@ -4679,6 +7213,15 @@ impl WidgetTree {
                         render,
                         activity: controller.start_owned_activity(ActivityOrigin::Scrollbar),
                         grab_offset: grab.clamp(0., thumb_extent),
+                        motion: crate::advanced_scrolling::raw_scrollbar::ThumbDragMotion::new(
+                            along,
+                            controller
+                                .offset()
+                                .clamp(geometry.min_scroll_extent, geometry.max_scroll_extent),
+                            f64::from(geometry.max_scroll_extent)
+                                - f64::from(geometry.min_scroll_extent),
+                            geometry.thumb_travel,
+                        ),
                     });
                     let scroll = self.scroll_state_live_mut(render);
                     scroll.dragging = true;
@@ -4687,54 +7230,95 @@ impl WidgetTree {
                     scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
                     scroll.fade.queue(ScrollbarFadeCommand::Forward);
                 } else {
-                    // Page toward the pointer; a reversed track runs the
-                    // other way.
+                    // The accepted track press drives one page. Like the
+                    // explicit painter, use ScrollAction's 80% animated page.
                     let toward_start = along < thumb_start;
-                    let delta = if toward_start != geometry.reverse {
-                        -controller.viewport_extent()
+                    let direction = if toward_start != geometry.reverse {
+                        -1.
                     } else {
-                        controller.viewport_extent()
+                        1.
                     };
-                    let _ = controller.scroll_by(delta);
+                    animate_scrollbar_track_page(&controller, direction);
                 }
                 self.mark_render_paint(render);
                 true
             }
             incular_core::PointerPhase::Move => {
                 if let Some(drag) = &self.input.scrollbar_drag {
-                    let (controller, geometry) = self
-                        .scrollbar_local_geometry(drag.render)
-                        .expect("live drag");
-                    let point = self
-                        .scrollbar_local_point(drag.render, point)
-                        .expect("invertible scrollbar");
+                    let render = drag.render;
+                    let motion = drag.motion;
+                    // Policy can change between hover/press and a later
+                    // packet, before the next fade tick retires the thumb.
+                    let geometry = self
+                        .scrollbar_local_geometry(render)
+                        .filter(|(_, geometry)| geometry.visible);
+                    let local_point = geometry
+                        .as_ref()
+                        .and_then(|_| self.scrollbar_local_point(render, point));
+                    let (Some((controller, geometry)), Some(point)) = (geometry, local_point)
+                    else {
+                        self.finish_automatic_scrollbar_drag();
+                        return false;
+                    };
                     let (_, _, along) = geometry.main_axis(point);
-                    let offset = geometry.offset_for_thumb_start(along - drag.grab_offset);
-                    let changed = controller.jump_to(offset);
-                    if changed {
+                    let Some(offset) = motion.target(
+                        along,
+                        geometry.reverse,
+                        f64::from(geometry.max_scroll_extent)
+                            - f64::from(geometry.min_scroll_extent),
+                        geometry.thumb_travel,
+                        controller.offset(),
+                    ) else {
+                        return true;
+                    };
+                    let offset =
+                        offset.clamp(geometry.min_scroll_extent, geometry.max_scroll_extent);
+                    if controller.jump_to(offset) {
+                        if let Some(drag) = self.input.scrollbar_drag.as_mut() {
+                            drag.motion.last_pointer = along;
+                        }
                         self.diagnostics.scroll_events += 1;
                     }
-                    self.mark_render_paint(drag.render);
+                    self.mark_render_paint(render);
                     return true;
                 }
-                let hovered = self.scrollbar_at(point, kind, true);
+                let hovered = self.scrollbar_at(point, kind, true, hit);
                 let mut changed = false;
                 for render in self.scroll_view_renders() {
-                    let node = self.render_live_mut(render, "retained render must remain live");
                     let is_hovered = hovered == Some(render);
-                    let Some(scroll) = node.scroll_state_mut() else {
+                    let Some(was_hovered) = self
+                        .renders
+                        .get(render.0)
+                        .and_then(RenderNode::scroll_state)
+                        .map(|scroll| scroll.hovered)
+                    else {
                         continue;
                     };
-                    if scroll.hovered != is_hovered {
-                        scroll.hovered = is_hovered;
-                        // handleHover: a hovered scrollbar is brought back
-                        // into view and held; leaving restarts the fade-out.
-                        if is_hovered {
-                            scroll.fade.queue(ScrollbarFadeCommand::Forward);
-                            scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
-                        } else {
-                            scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
-                        }
+                    if !was_hovered && !is_hovered {
+                        continue;
+                    }
+                    let controller = self
+                        .scrollbar_local_geometry(render)
+                        .map(|(controller, _)| controller);
+                    let scroll = self.scroll_state_live_mut(render);
+                    if let Some(controller) = controller {
+                        // Observe any scroll end that happened before this
+                        // hover, even if no frame separated the two events.
+                        scroll.record_scroll_activity_for_fade(
+                            controller.offset(),
+                            controller.current_activity_id().is_some(),
+                        );
+                    }
+                    scroll.hovered = is_hovered;
+                    if is_hovered {
+                        // A later scroll can arm the timer under a stationary
+                        // cursor. Every genuine hover sample cancels it.
+                        scroll.fade.queue(ScrollbarFadeCommand::Forward);
+                        scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
+                    } else {
+                        scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
+                    }
+                    if was_hovered != is_hovered {
                         self.mark_render_paint(render);
                         changed = true;
                     }
@@ -4742,21 +7326,11 @@ impl WidgetTree {
                 changed || hovered.is_some()
             }
             incular_core::PointerPhase::Up | incular_core::PointerPhase::Cancel => {
-                let Some(drag) = self.input.scrollbar_drag.take() else {
-                    return false;
-                };
-                // Close the press-time bracket, and only it: moves may
-                // have driven a replacement controller since, and a
-                // takeover may have superseded this token — a stale
-                // finish stays silent instead of ending the newer
-                // activity.
-                drag.activity.finish();
-                let scroll = self.scroll_state_live_mut(drag.render);
-                scroll.dragging = false;
-                // handleThumbPressEnd.
-                scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
-                self.mark_render_paint(drag.render);
-                true
+                let visible = self.input.scrollbar_drag.as_ref().is_some_and(|drag| {
+                    self.scrollbar_local_geometry(drag.render)
+                        .is_some_and(|(_, geometry)| geometry.visible)
+                });
+                self.finish_automatic_scrollbar_drag() && visible
             }
             incular_core::PointerPhase::Exit => {
                 let mut changed = false;
@@ -4777,6 +7351,25 @@ impl WidgetTree {
             }
         }
     }
+    fn finish_automatic_scrollbar_drag(&mut self) -> bool {
+        let Some(drag) = self.input.scrollbar_drag.take() else {
+            return false;
+        };
+        // Close only this press's activity. A stale token stays silent
+        // instead of ending a newer activity or a replacement controller.
+        drag.activity.finish();
+        if let Some(scroll) = self
+            .renders
+            .get_mut(drag.render.0)
+            .and_then(RenderNode::scroll_state_mut)
+        {
+            scroll.dragging = false;
+            scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
+            self.mark_render_paint(drag.render);
+        }
+        true
+    }
+
     /// Steps every scroll view's overlay-scrollbar fade to `now`, the way
     /// Flutter's `RawScrollbarState` reacts to scroll notifications: moving
     /// content reveals the scrollbar and holds it, and `timeToFade` after
@@ -4784,9 +7377,22 @@ impl WidgetTree {
     /// always-visible thumb (`thumbVisibility`) fades in and stays.
     ///
     /// Returns whether a fade or timer is still pending, so the runtime
-    /// keeps producing frames until it settles.
+    /// knows work remains even if it cannot schedule a timed wake.
     pub fn pump_scrollbar_fades(&mut self, now: Instant) -> bool {
-        let mut live = false;
+        let (animating, deadline) = self.pump_scrollbar_fade_demand(now);
+        animating || deadline.is_some()
+    }
+
+    /// Advances scrollbar fades and returns immediate frame demand and the
+    /// first timer deadline separately, so an idle host can sleep.
+    #[doc(hidden)]
+    pub fn pump_scrollbar_fade_demand(&mut self, now: Instant) -> (bool, Option<Instant>) {
+        let mut animating = false;
+        let mut deadline = None;
+        let mut merge_demand = |(live, due): (bool, Option<Instant>)| {
+            animating |= live;
+            deadline = deadline.into_iter().chain(due).min();
+        };
         let explicit = self
             .tracked
             .raw_scrollbars
@@ -4800,7 +7406,8 @@ impl WidgetTree {
         for (render, size) in explicit {
             let state = self.raw_scrollbar_state_live_mut(render);
             if let Some(scrollbar) = state.scrollbar.as_mut() {
-                live |= scrollbar.tick(now);
+                scrollbar.tick(now);
+                merge_demand(scrollbar.fade_frame_demand());
                 let geometry = Some(scrollbar.geometry(size));
                 if state.geometry != geometry {
                     state.geometry = geometry;
@@ -4809,9 +7416,23 @@ impl WidgetTree {
             }
         }
         for render in self.scroll_view_renders() {
-            let Some((controller, _)) = self.scrollbar_local_geometry(render) else {
+            if self.renders.get(render.0).is_some_and(|node| node.parked) {
+                continue;
+            }
+            let Some((controller, geometry)) = self.scrollbar_local_geometry(render) else {
                 continue;
             };
+            if !geometry.visible
+                && self
+                    .input
+                    .scrollbar_drag
+                    .as_ref()
+                    .is_some_and(|drag| drag.render == render)
+            {
+                // Hiding a desktop decorator removes its input ownership,
+                // even when the scroll viewport remains mounted.
+                self.finish_automatic_scrollbar_drag();
+            }
             let offset = controller.offset();
             let active = controller.current_activity_id().is_some();
             let scrollable = controller.max_offset() > 0.;
@@ -4820,25 +7441,26 @@ impl WidgetTree {
             let Some(scroll) = node.scroll_state_mut() else {
                 continue;
             };
-            let scrolled = scroll.last_offset.is_some_and(|last| last != offset);
-            scroll.last_offset = Some(offset);
-            if scrolled {
-                // ScrollUpdateNotification: any movement shows the scrollbar.
-                scroll.fade.queue(ScrollbarFadeCommand::Forward);
-                scroll.fade.queue(ScrollbarFadeCommand::CancelTimer);
+            if !geometry.visible {
+                // An opted-out or unusable automatic scrollbar must not
+                // keep the window animating after scrolling has settled.
+                scroll.last_offset = Some(offset);
+                scroll.was_active = false;
+                scroll.hovered = false;
+                if scroll.fade.reset_hidden() {
+                    self.mark_render_paint(render);
+                }
+                continue;
             }
-            if (scrolled || scroll.was_active) && !active && !scroll.dragging {
-                // ScrollEndNotification.
-                scroll.fade.queue(ScrollbarFadeCommand::StartTimer);
-            }
-            scroll.was_active = active;
+            scroll.record_scroll_activity_for_fade(offset, active);
             let before = scroll.fade.opacity();
-            live |= scroll.fade.advance(now, show, scrollable);
+            scroll.fade.advance(now, show, scrollable);
+            merge_demand(scroll.fade.frame_demand());
             if scroll.fade.opacity() != before {
                 self.mark_render_paint(render);
             }
         }
-        live
+        (animating, deadline)
     }
     #[must_use]
     pub fn scrollbar_diagnostics(&self) -> Vec<ScrollbarGeometry> {
@@ -4874,56 +7496,6 @@ impl WidgetTree {
     }
 }
 
-/// Port of `ScrollDragController._adjustForScrollStartThreshold`
-/// (Flutter 3.41 `widgets/scroll_activity.dart`): a drag that starts from rest
-/// on physics with a `motionStartDistanceThreshold` moves nothing until the
-/// accumulated offset exceeds it, then eases in with at most a third of the
-/// threshold — unless the break is a deliberate fling (more than 24 px at
-/// once). A pointer that sits still for over 50 ms re-arms the threshold.
-fn adjust_for_scroll_start_threshold(
-    offset: f32,
-    timestamp: Option<Instant>,
-    threshold: Option<f32>,
-    offset_since_last_stop: &std::cell::Cell<Option<f32>>,
-    last_non_stationary: &std::cell::Cell<Option<Instant>>,
-) -> f32 {
-    /// `ScrollDragController.motionStoppedDurationThreshold`.
-    const MOTION_STOPPED_DURATION: std::time::Duration = std::time::Duration::from_millis(50);
-    /// `ScrollDragController._bigThresholdBreakDistance`.
-    const BIG_THRESHOLD_BREAK_DISTANCE: f32 = 24.;
-    // Without a timestamp thresholds cannot be tracked (proxied drags).
-    let Some(timestamp) = timestamp else {
-        return offset;
-    };
-    if offset == 0. {
-        if threshold.is_some()
-            && offset_since_last_stop.get().is_none()
-            && last_non_stationary.get().is_some_and(|last| {
-                timestamp.saturating_duration_since(last) > MOTION_STOPPED_DURATION
-            })
-        {
-            offset_since_last_stop.set(Some(0.));
-        }
-        return 0.;
-    }
-    let (Some(threshold), Some(since)) = (threshold, offset_since_last_stop.get()) else {
-        // Already in motion, or no threshold behavior as on clamping physics.
-        return offset;
-    };
-    let since = since + offset;
-    if since.abs() > threshold {
-        offset_since_last_stop.set(None);
-        if offset.abs() > BIG_THRESHOLD_BREAK_DISTANCE {
-            offset
-        } else {
-            (threshold / 3.).min(offset.abs()) * offset.signum()
-        }
-    } else {
-        offset_since_last_stop.set(Some(since));
-        0.
-    }
-}
-
 fn raw_for_shared_drag(
     event: PointerEvent,
     device: u64,
@@ -4933,11 +7505,21 @@ fn raw_for_shared_drag(
 ) -> crate::raw_input::RawPointerEvent {
     // The legacy retained ingress does not carry buttons. A zero mask
     // there means an implicit primary contact rather than a chord change.
-    let buttons = if buttons == 0 { incular_core::PRIMARY_POINTER_BUTTON } else { buttons };
+    let buttons = if buttons == 0 {
+        incular_core::PRIMARY_POINTER_BUTTON
+    } else {
+        buttons
+    };
     crate::raw_input::RawPointerEvent {
         synthesized,
         ..crate::raw_input::RawPointerEvent::new(
-            event.pointer, device, kind, buttons, event.position, event.phase, event.time,
+            event.pointer,
+            device,
+            kind,
+            buttons,
+            event.position,
+            event.phase,
+            event.time,
         )
     }
 }

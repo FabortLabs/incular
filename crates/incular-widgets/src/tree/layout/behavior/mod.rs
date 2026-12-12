@@ -36,6 +36,7 @@ impl LayoutFamily {
             | RenderKind::Fractional { .. }
             | RenderKind::Baseline { .. }
             | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::Gesture
             | RenderKind::SelectionArea
@@ -84,13 +85,16 @@ impl LayoutFamily {
 
             RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::FittedBox { .. }
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
+            | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::ShaderMask { .. }

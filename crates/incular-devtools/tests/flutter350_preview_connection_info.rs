@@ -92,3 +92,44 @@ fn non_unicode_root_cannot_overwrite_a_valid_generated_file() {
     ));
     assert_eq!(fs::read_to_string(path).unwrap(), expected);
 }
+
+#[cfg(unix)]
+#[test]
+fn connection_metadata_rejects_linked_generated_path_components() {
+    use incular_devtools::preview_connection_info::PreviewConnectionInfoError;
+    use std::{io::ErrorKind, os::unix::fs::symlink};
+
+    let sandbox = tempfile::tempdir().unwrap();
+    let info = PreviewConnectionInfo {
+        uri: "ws://localhost:1234",
+        service: "preview-service",
+        stream: "preview-stream",
+        project_root: sandbox.path(),
+    };
+    for (number, part) in ["", "src", "src/dtd", PreviewConnectionInfo::RELATIVE_PATH]
+        .into_iter()
+        .enumerate()
+    {
+        let root = sandbox.path().join(format!("scaffold-{number}"));
+        let linked = if part.is_empty() {
+            root.clone()
+        } else {
+            root.join(part)
+        };
+        fs::create_dir_all(linked.parent().unwrap()).unwrap();
+        let absent = sandbox.path().join(format!("absent-{number}"));
+        symlink(&absent, &linked).unwrap();
+        assert!(matches!(
+            info.write(&root),
+            Err(PreviewConnectionInfoError::Io { path, source })
+                if path == linked && source.kind() == ErrorKind::InvalidInput
+        ));
+        assert!(
+            fs::symlink_metadata(&linked)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+        assert!(!absent.exists());
+    }
+}

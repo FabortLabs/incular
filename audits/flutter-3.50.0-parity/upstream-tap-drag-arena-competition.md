@@ -121,3 +121,47 @@ The original exercises standalone recognizers; this pairing does
 not claim that Incular's mounted raw-detector adapter can yet hold
 a terminal contact. The adjacent native managed-arena, double-tap,
 and tap-and-drag targets passed.
+
+### Plain raw taps use the press deadline too
+
+The public TapGestureRecognizer factory previously exposed no timer to the
+retained raw arena. With a competing hold and no pointer movement, the
+mounted tap never reported down at 100 ms. It also failed to report down
+when it was the only recognizer and won immediately.
+
+The pinned authored probe checks both cases. With a competing hold neither
+handler runs at 99 ms; tap-down fires at 100 ms without claiming the arena.
+At 500 ms the hold wins, the prior tap reports cancel, and release ends
+only the hold. An uncontested tap instead reports down on default acceptance
+before the deadline and completes normally on release. The native raw
+adapter now forwards acceptance and the existing tap press timer to the same
+state machine. A tap without a down or cancel callback does not need a new
+timer. No upstream registration was added for these authored tests.
+
+### Raw mouse taps keep button groups separate
+
+The authored mounted Flutter test uses one detector through secondary,
+primary, tertiary and primary clicks. Only the matching group receives
+down/up or down/cancel. A simultaneous primary-plus-secondary press emits
+nothing. The previous native adapter routed the first secondary down to
+the primary callback, despite the installed secondary handlers.
+
+The retained Rust adapter now admits only a single configured button
+group and keeps that group's projection through release or cancellation.
+Its accessibility callback source remains the primary configuration,
+regardless of the last raw mouse button. The ordinary primary-only
+configuration allocates no additional callback storage. The authored
+test is separate from original test registration counts.
+
+### A lost raw tap releases its contact for the next touch
+
+The pinned mounted probe lets a long press defeat the first tap, ends
+that hold, then taps with a different pointer ID. Flutter dispatches the
+second tap normally. Incular previously left the first contact attached
+to the losing recognizer, which stopped receiving events at arena loss;
+the next unrelated touch was rejected.
+
+Raw tap cancellation now clears the retired press rather than waiting
+for an Up that will not be routed. A rejection for a different pointer
+does not cancel the live one. The authored test is not a new upstream
+registration.

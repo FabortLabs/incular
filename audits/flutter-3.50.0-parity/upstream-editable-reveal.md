@@ -101,3 +101,37 @@ Marked partial because Incular exposes this editor-local policy but
 does not bind arbitrary Flutter ScrollPhysics or a ScrollController
 to the editor's private viewport. All 16 focused reveal, read-only
 and scroll-key checks passed.
+
+## Supplied editable scroll controller
+
+The native `flutter350_editable_scroll_controller` fixture now runs
+three more exact comparisons with Flutter
+`ab2912035e160d9cad6306df307576da6128ebdb`.
+
+- `editable_text_test.dart:9802`: the two-line viewport is 28 px high
+  and has 14 px of scrollable overflow. An attached programmatic jump
+  to 20 remains visible on the first frame. Explicit caret reveals
+  then place the viewport at 0 and 14, not beyond its bounds.
+- `:9983`: the 200×200 editor's supplied controller observes the end
+  reveal. Replacing its local scroll physics blocks the implicit
+  reveal while leaving explicit controller jumps available. This
+  closes the controller and physics gap noted above.
+- `:10033`: the retained single-line editor accepts the first
+  controller, switches to a second controller, returns to its
+  internal position, and reattaches the second without remounting.
+
+The authored focused Flutter control also verifies real viewport
+position during a swap. Position 28 survives replacement (even
+though the incoming controller requested initial position 3),
+removal, and reattachment. The native counterpart additionally
+checks that the published offset changes the rendered caret
+geometry and requests paint. A controller rejected by Incular's
+single-live-attachment contract cannot clobber the incumbent.
+
+Automatic reveal publishes after paint, so position listeners do
+not run in the paint phase. Explicit keyboard/page/drag movement
+and caret reveal use the same controller, when supplied. The
+option does not change defaults for an editor with no supplied
+controller. This slice does not assert a global native input
+device's wheel or overscroll animation against Flutter. All 34
+focused native controller, reveal, scroll and keyboard tests passed.

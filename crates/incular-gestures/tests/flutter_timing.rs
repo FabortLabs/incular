@@ -90,6 +90,9 @@ fn tap_down_waits_for_the_press_timeout() {
         decision,
         GestureDecision::Accept(GestureAction::Tap)
     ));
+    // Releasing is not winning: the details wait for the arena's award.
+    assert_eq!(log.borrow().len(), 1);
+    recognizer.dispatch_pending_tap_details();
     assert_eq!(*log.borrow(), ["down", "up"]);
 }
 
@@ -105,6 +108,9 @@ fn quick_tap_reports_tap_down_when_it_is_accepted() {
         decision,
         GestureDecision::Accept(GestureAction::Tap)
     ));
+    // Releasing is not winning: the details wait for the arena's award.
+    assert_eq!(log.borrow().len(), 0);
+    recognizer.dispatch_pending_tap_details();
     assert_eq!(*log.borrow(), ["down", "up"]);
 }
 

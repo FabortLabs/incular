@@ -137,13 +137,16 @@ when its error listener runs, so the explicit eviction reports a
 miss and a retry starts immediately. The callback timing and
 return-value difference is recorded rather than counted as parity.
 
-At :604 and :649, native weak handles show that removing the
-listener and evicting release their ownership without revoking
-the listener's already delivered ImageInfo. Once the final
-ImageInfo drops, the actual pixel resource is released. Flutter's
-originals also count engine image-handle stack traces; Rust Arc
-handles do not expose that instrumentation, so those rows remain
-partial. All 58 focused native cache and image-info tests passed.
+The exact :604 and :649 originals now pair as measured differences.
+Native strong-handle counts start at three after delivery, compared
+with Flutter's two reported engine handles. Removing the listener
+before eviction lowers the native count to two, and eviction leaves
+only the consumer's `ImageInfo`. Evicting while the listener is still
+active instead leaves two until the listener is removed. Both paths
+then release the actual decoded pixels when the final `ImageInfo`
+drops. Native counts are reference ownership, not recorded Dart
+allocation stack traces. Both originals and all 38 focused native
+bundle-cache checks passed.
 
 ## Clearing live tracking while a decode is pending
 
@@ -170,8 +173,23 @@ stream without starting another load. It retains no decoded pixels.
 Before the fix the native listener observed `(false, false)`
 rather than `(true, true)` for pending and eviction. Inline decoder
 errors, low-level callback-only loads, and output-budget rejections
-retain the Rust retry behavior. The exact :291 Flutter registration
-passed, but remains partial: it uses an arbitrary custom provider
-where the native fixture drives the real asset bundle cache.
-All three authored Flutter comparisons and 58 focused native cases
-passed.
+retain the Rust retry behavior. All three authored Flutter comparisons
+and 58 focused native stock-provider cases passed.
+
+### Arbitrary provider keys and deferred errors
+
+The exact :291 Flutter registration passed. Its custom `ImageProvider`
+counterpart now uses an explicit `ProviderImageCache` with the same
+bounded decoded storage and generation checks as stock providers.
+Concurrent requests for key 1 share one pending stream. Its error
+listener sees the key still pending, evicts it successfully, and a
+retry delivers new pixels without retaining the failed result. This is
+a paired difference: Flutter enters the shared cache automatically;
+the Rust custom provider selects its own typed cache.
+
+Additional native tests verify that an evicted loader which finishes
+inline cannot displace its replacement, different keys with the same
+hash stay separate, inline errors remain retryable, dropping an unfinished
+callback reports an error, and an oversized image remains shareable
+while observed without using the retained-byte budget. All five custom
+provider tests and 50 unchanged bundle and file tests passed.

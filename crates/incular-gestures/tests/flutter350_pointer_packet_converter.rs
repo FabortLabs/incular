@@ -256,7 +256,10 @@ fn all_changes_use_their_own_view_ratio_and_keep_their_view_id() {
     for (i, converted) in events.iter().enumerate() {
         assert_eq!(converted.embedder_id, 32);
         let position = match converted.kind {
-            Kind::Contact { event, .. } => event.position,
+            Kind::Contact { event, .. } => {
+                assert_eq!(event.embedder_id, 32);
+                event.position
+            }
             Kind::PanZoom { event, .. } => event.position,
             other => panic!("unexpected change {other:?}"),
         };
@@ -375,23 +378,39 @@ fn trackpad_hover_scroll_and_inertia_do_not_become_contact_sequences() {
     let result: Vec<_> = PointerEventConverter::expand(data, |view| {
         assert_eq!(view, 8);
         Some(RATIO)
-    }).collect();
+    })
+    .collect();
     assert_eq!(
-        result.iter().map(|event| event.embedder_id).collect::<Vec<_>>(),
+        result
+            .iter()
+            .map(|event| event.embedder_id)
+            .collect::<Vec<_>>(),
         [1, 5, 6, 7, 8],
     );
     let (phase, hover) = contact(result[0].kind);
     assert_eq!(phase, Change::Hover);
-    assert_eq!((hover.device, hover.pointer, hover.kind, hover.down), (41, 0, Device::Trackpad, false));
-    let Kind::Scroll(scroll) = result[1].kind else { panic!("missing scroll"); };
+    assert_eq!(
+        (hover.device, hover.pointer, hover.kind, hover.down),
+        (41, 0, Device::Trackpad, false)
+    );
+    let Kind::Scroll(scroll) = result[1].kind else {
+        panic!("missing scroll");
+    };
     assert_eq!(scroll.scroll_delta, Offset::new(0., 8.));
     assert_eq!(scroll.position, Offset::new(10., 10.));
     assert!(!scroll.down);
-    let Kind::ScrollInertiaCancel(cancel) = result[2].kind else { panic!("missing inertia cancellation"); };
+    let Kind::ScrollInertiaCancel(cancel) = result[2].kind else {
+        panic!("missing inertia cancellation");
+    };
     assert_eq!(cancel.kind, Device::Trackpad);
     assert!(!cancel.down);
-    for (entry, phase) in result[3..].iter().zip([PointerPanZoomPhase::Start, PointerPanZoomPhase::End]) {
-        let Kind::PanZoom { event, .. } = entry.kind else { panic!("missing pan zoom"); };
+    for (entry, phase) in result[3..]
+        .iter()
+        .zip([PointerPanZoomPhase::Start, PointerPanZoomPhase::End])
+    {
+        let Kind::PanZoom { event, .. } = entry.kind else {
+            panic!("missing pan zoom");
+        };
         assert_eq!(event.phase, phase);
         assert_eq!((event.device, event.pointer), (41, 7));
     }

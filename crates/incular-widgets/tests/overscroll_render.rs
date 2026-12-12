@@ -12,6 +12,7 @@ const GLOW: Color = Color::rgba(0x21, 0x96, 0xF3, 0xFF);
 
 fn glow_fills(tree: &mut WidgetTree) -> usize {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter(|command| {

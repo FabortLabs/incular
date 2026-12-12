@@ -1,4 +1,8 @@
-use std::fmt;
+use std::{
+    any::Any,
+    fmt,
+    sync::{Arc, Weak},
+};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -241,6 +245,9 @@ impl RestorableRoute {
     }
 
     /// Assigns a stable scope key to this route instance.
+    ///
+    /// If omitted, a bound [`crate::NavigatorRestoration`] assigns a unique
+    /// stable key when the route enters the navigator.
     #[must_use]
     pub fn scope_key(mut self, key: RouteScopeKey) -> Self {
         self.scope_key = Some(key);
@@ -259,6 +266,14 @@ impl RestorableRoute {
 
 fn is_json_null(value: &Value) -> bool {
     value.is_null()
+}
+
+pub(crate) type RebuiltRestorableRoute = (crate::Route, RestorableRoute, Option<PageKey>);
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub(crate) struct PageRestorationGroup {
+    pub(crate) page: RouteScopeKey,
+    pub(crate) routes: Vec<RestorableRoute>,
 }
 
 /// A versioned, serde-compatible navigator persistence payload.
@@ -352,22 +367,145 @@ pub struct NavigationRestoreReport {
 /// Flutter exposes route arguments as an untyped `Object?`. Incular keeps the
 /// persisted representation explicit JSON and lets applications recover a
 /// concrete Rust type at the boundary with [`RouteSettings::arguments`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 pub struct RouteSettings {
-    name: String,
+    #[serde(default)]
+    name: Option<String>,
     #[serde(default, skip_serializing_if = "Value::is_null")]
     arguments: Value,
+    #[serde(skip)]
+    shared_arguments: Option<SharedRouteArguments>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restoration_scope: Option<RouteScopeKey>,
 }
 
+type ErasedRouteObject = dyn Any + Send + Sync;
+
+#[derive(Clone)]
+enum SharedRouteArguments {
+    Owned(Arc<ErasedRouteObject>),
+    Mounted(Weak<ErasedRouteObject>),
+}
+
+impl SharedRouteArguments {
+    fn as_ptr(&self) -> *const ErasedRouteObject {
+        match self {
+            Self::Owned(value) => Arc::as_ptr(value),
+            Self::Mounted(value) => value.as_ptr(),
+        }
+    }
+
+    fn weak(&self) -> Weak<ErasedRouteObject> {
+        match self {
+            Self::Owned(value) => Arc::downgrade(value),
+            Self::Mounted(value) => value.clone(),
+        }
+    }
+
+    fn get(&self) -> Option<Arc<ErasedRouteObject>> {
+        match self {
+            Self::Owned(value) => Some(value.clone()),
+            Self::Mounted(value) => value.upgrade(),
+        }
+    }
+}
+
+impl fmt::Debug for SharedRouteArguments {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("<in-memory argument>")
+    }
+}
+
+impl PartialEq for SharedRouteArguments {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::addr_eq(self.as_ptr(), other.as_ptr())
+    }
+}
+
+impl Serialize for RouteSettings {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if self.shared_arguments.is_some() {
+            return Err(serde::ser::Error::custom(
+                "in-memory route arguments cannot be serialized",
+            ));
+        }
+        // Keep the existing JSON format for all serializable settings.
+        #[derive(Serialize)]
+        #[serde(rename = "RouteSettings")]
+        struct PersistentSettings<'a> {
+            name: Option<&'a str>,
+            #[serde(skip_serializing_if = "Value::is_null")]
+            arguments: &'a Value,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            restoration_scope: Option<&'a RouteScopeKey>,
+        }
+        PersistentSettings {
+            name: self.name.as_deref(),
+            arguments: &self.arguments,
+            restoration_scope: self.restoration_scope.as_ref(),
+        }
+        .serialize(serializer)
+    }
+}
+
+/// Settings comparison for mounted dependency tracking. The observer
+/// must not keep an opaque application object alive after its route ends.
+pub(crate) struct ObservedRouteSettings {
+    name: Option<String>,
+    arguments: Value,
+    shared_arguments: Option<Weak<ErasedRouteObject>>,
+    restoration_scope: Option<RouteScopeKey>,
+}
+
+impl ObservedRouteSettings {
+    pub(crate) fn matches(&self, settings: &RouteSettings) -> bool {
+        self.name == settings.name
+            && self.arguments == settings.arguments
+            && self.restoration_scope == settings.restoration_scope
+            && match (&self.shared_arguments, &settings.shared_arguments) {
+                (Some(stored), Some(live)) => std::ptr::addr_eq(stored.as_ptr(), live.as_ptr()),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
 impl RouteSettings {
+    pub(crate) fn as_mounted_metadata(&mut self) {
+        self.shared_arguments = self
+            .shared_arguments
+            .as_ref()
+            .map(|value| SharedRouteArguments::Mounted(value.weak()));
+    }
+
+    pub(crate) fn take_public_metadata(mut self) -> Self {
+        if let Some(SharedRouteArguments::Mounted(value)) = &self.shared_arguments
+            && let Some(value) = value.upgrade()
+        {
+            self.shared_arguments = Some(SharedRouteArguments::Owned(value));
+        }
+        self
+    }
+
+    pub(crate) fn observe(&self) -> ObservedRouteSettings {
+        ObservedRouteSettings {
+            name: self.name.clone(),
+            arguments: self.arguments.clone(),
+            shared_arguments: self
+                .shared_arguments
+                .as_ref()
+                .map(SharedRouteArguments::weak),
+            restoration_scope: self.restoration_scope.clone(),
+        }
+    }
+
     /// Creates settings with no untyped arguments.
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
-            name: name.into(),
+            name: Some(name.into()),
             arguments: Value::Null,
+            shared_arguments: None,
             restoration_scope: None,
         }
     }
@@ -380,7 +518,24 @@ impl RouteSettings {
         arguments: &T,
     ) -> Result<Self, serde_json::Error> {
         self.arguments = serde_json::to_value(arguments)?;
+        self.shared_arguments = None;
         Ok(self)
+    }
+
+    /// Stores an application object without serializing it. Reading this
+    /// argument yields the same object across clones of these settings.
+    /// Settings with such arguments cannot be serialized or restored.
+    #[must_use]
+    pub fn with_shared_arguments<T: Any + Send + Sync>(mut self, arguments: Arc<T>) -> Self {
+        self.arguments = Value::Null;
+        self.shared_arguments = Some(SharedRouteArguments::Owned(arguments));
+        self
+    }
+
+    /// Reads an in-memory argument of the specified type, preserving identity.
+    #[must_use]
+    pub fn shared_arguments<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
+        self.shared_arguments.as_ref()?.get()?.downcast::<T>().ok()
     }
 
     /// Attaches a stable restoration scope to this route.
@@ -394,14 +549,23 @@ impl RouteSettings {
     /// scope. Keyed reconciliation uses this so a renamed page keeps the
     /// entry's unrelated metadata instead of dropping it.
     pub(crate) fn rename(&mut self, name: impl Into<String>) {
-        self.name = name.into();
+        self.name = Some(name.into());
     }
 
+    /// Returns the route's name, or an empty string for an anonymous route.
     #[must_use]
     pub fn name(&self) -> &str {
-        &self.name
+        self.name.as_deref().unwrap_or_default()
     }
 
+    /// Distinguishes an anonymous route from an explicitly empty route name.
+    #[must_use]
+    pub fn name_option(&self) -> Option<&str> {
+        self.name.as_deref()
+    }
+
+    /// Serialized arguments only. Use [`Self::shared_arguments`] for
+    /// an in-memory object.
     #[must_use]
     pub fn raw_arguments(&self) -> &Value {
         &self.arguments
@@ -415,6 +579,26 @@ impl RouteSettings {
     #[must_use]
     pub fn restoration_scope_key(&self) -> Option<&RouteScopeKey> {
         self.restoration_scope.as_ref()
+    }
+}
+
+impl fmt::Display for RouteSettings {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("RouteSettings(")?;
+        if let Some(name) = self.name_option() {
+            write!(formatter, "\"{name}\"")?;
+        } else {
+            formatter.write_str("none")?;
+        }
+        formatter.write_str(", ")?;
+        if self.shared_arguments.is_some() {
+            formatter.write_str("<in-memory argument>")?;
+        } else if let Value::String(argument) = &self.arguments {
+            formatter.write_str(argument)?;
+        } else {
+            write!(formatter, "{}", self.arguments)?;
+        }
+        formatter.write_str(")")
     }
 }
 

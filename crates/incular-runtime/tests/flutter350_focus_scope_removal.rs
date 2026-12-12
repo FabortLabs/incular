@@ -123,17 +123,16 @@ fn a_global_key_moves_a_focus_node_into_and_out_of_an_inactive_branch() {
             2 => vec![in_scope(moving)],
             _ => unreachable!(),
         };
-        Widget::from(FocusScope::new(Column::new(children)).node(parent.clone()))
+        Widget::from(
+            FocusScope::new(Column::new(children))
+                .node(parent.clone())
+                .autofocus(true),
+        )
     };
     let mut runtime = Runtime::new(branch(0)).unwrap();
     frame(&mut runtime);
     let root = runtime.tree().root().unwrap();
     let retained_leaf = runtime.tree().element_with_key(&key.into()).unwrap();
-    // The Incular convenience on a widget's scope autofocus finds an
-    // eligible descendant. Request the scope itself to match the
-    // pinned fixture's starting focus before moving its leaf.
-    parent.request_scope_focus();
-    frame(&mut runtime);
     assert!(parent.has_primary_focus());
     assert!(!node.has_focus());
     assert!(parent.request_focus(&node));
@@ -141,9 +140,18 @@ fn a_global_key_moves_a_focus_node_into_and_out_of_an_inactive_branch() {
     assert!(node.has_primary_focus());
     assert_eq!(parent.focused_child(), Some(node.clone()));
 
-    runtime.schedule_update(root, branch(1)).unwrap();
-    frame(&mut runtime);
+    runtime.tree_mut().update(root, branch(1)).unwrap();
+    runtime.tree_mut().refresh_hosted_scope_membership();
+    let new_scope = runtime.tree().element_with_key(&scope_key.into()).unwrap();
+    assert_eq!(runtime.tree().element_layout_size(new_scope), None);
+    assert_eq!(
+        child.scope_focus_node().parent(),
+        Some(parent.scope_focus_node())
+    );
     assert!(parent.set_first_focus(&child));
+    assert!(child.is_first_focus());
+    assert!(!child.has_primary_focus());
+    assert!(node.has_primary_focus());
     frame(&mut runtime);
     assert!(child.is_first_focus() && child.has_primary_focus());
     assert!(!node.has_focus());
@@ -170,15 +178,15 @@ fn a_global_key_moves_a_focus_node_into_and_out_of_an_inactive_branch() {
 
 #[test]
 fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
-    use std::{cell::Cell, rc::Rc};
+    use std::{cell::RefCell, rc::Rc};
 
-    let changes = Rc::new(Cell::new(false));
+    let changes = Rc::new(RefCell::new(Vec::new()));
     let focus_key = GlobalKey::new();
     let scope = FocusScopeNode::new();
     let wrapped = {
         let changes = changes.clone();
         Focus::new(Widget::from(SizedBox::square(20.)).with_key(focus_key))
-            .on_focus_change(move |focused| changes.set(focused))
+            .on_focus_change(move |focused| changes.borrow_mut().push(focused))
     };
     let view = FocusScope::new(wrapped).node(scope.clone());
     let mut runtime = Runtime::new(Column::new([Widget::from(view)]).into()).unwrap();
@@ -187,10 +195,11 @@ fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
     let element = runtime.tree().element_with_key(&focus_key.into()).unwrap();
     let node = Focus::of(runtime.tree(), element, false);
     let base = scope.scope_focus_node();
-    assert_eq!(base.descendants(), [node.clone()]);
+    assert_eq!(base.descendants(), std::slice::from_ref(&node));
     node.request_focus();
     frame(&mut runtime);
-    assert!(changes.get() && node.has_primary_focus());
+    assert!(node.has_primary_focus());
+    assert_eq!(*changes.borrow(), [true]);
 
     runtime
         .schedule_update(root, Column::new([Widget::from(SizedBox::shrink())]).into())
@@ -202,4 +211,200 @@ fn removing_all_widget_focuses_clears_primary_focus_and_retained_host_links() {
     assert_eq!(node.parent(), None);
     assert!(base.descendants().is_empty());
     assert_eq!(scope.focused_child(), None);
+    assert!(runtime.tree().focus_traversal_descendants(None).is_empty());
+    assert_eq!(*changes.borrow(), [true]);
+}
+
+#[test]
+fn scope_autofocus_selects_the_scope_itself_when_no_leaf_explicitly_requests_it() {
+    for semantics in [false, true] {
+        let scope = FocusScopeNode::new();
+        let leaf = FocusNode::new();
+        let subtree = FocusScope::new(Focus::new(SizedBox::square(20.)).node(leaf.clone()))
+            .node(scope.clone())
+            .autofocus(true)
+            .include_semantics(semantics);
+        let mut runtime = Runtime::new(subtree.into()).unwrap();
+        frame(&mut runtime);
+        assert!(scope.has_primary_focus());
+        assert_eq!(scope.focused_child(), None);
+        assert!(!leaf.has_focus());
+
+        leaf.request_focus();
+        frame(&mut runtime);
+        assert!(!scope.has_primary_focus());
+        assert!(scope.has_focus());
+        assert!(leaf.has_primary_focus());
+        assert_eq!(scope.focused_child(), Some(leaf));
+    }
+}
+
+#[test]
+fn an_explicit_leaf_autofocus_wins_inside_an_autofocusing_scope() {
+    let scope = FocusScopeNode::new();
+    let first = FocusNode::new();
+    let explicit = FocusNode::new();
+    let subtree = FocusScope::new(Column::new([
+        Focus::new(SizedBox::square(20.)).node(first.clone()),
+        Focus::new(SizedBox::square(20.))
+            .node(explicit.clone())
+            .autofocus(true),
+    ]))
+    .node(scope.clone())
+    .autofocus(true);
+    let mut runtime = Runtime::new(subtree.into()).unwrap();
+    frame(&mut runtime);
+    assert!(!first.has_focus());
+    assert!(explicit.has_primary_focus());
+    assert_eq!(scope.focused_child(), Some(explicit));
+}
+
+#[test]
+fn scope_autofocus_does_not_require_that_its_children_can_focus() {
+    let scope = FocusScopeNode::new();
+    let leaf = FocusNode::new();
+    let subtree = FocusScope::new(
+        Focus::new(SizedBox::square(20.))
+            .node(leaf.clone())
+            .autofocus(true),
+    )
+    .node(scope.clone())
+    .descendants_are_focusable(false)
+    .autofocus(true);
+    let mut runtime = Runtime::new(subtree.into()).unwrap();
+    frame(&mut runtime);
+    assert!(scope.has_primary_focus());
+    assert_eq!(scope.focused_child(), None);
+    assert!(!leaf.has_focus());
+}
+
+#[test]
+fn scope_autofocus_can_be_enabled_after_mount_without_stealing_a_siblings_focus() {
+    for outside_is_focused in [false, true] {
+        let scope = FocusScopeNode::new();
+        let nested = FocusNode::new();
+        let sibling = FocusNode::new();
+        let scene = |autofocus| {
+            Widget::from(Column::new([
+                Widget::from(
+                    FocusScope::new(leaf(&nested, false))
+                        .node(scope.clone())
+                        .autofocus(autofocus),
+                ),
+                Widget::from(leaf(&sibling, false)),
+            ]))
+        };
+        let mut runtime = Runtime::new(scene(false)).unwrap();
+        frame(&mut runtime);
+        if outside_is_focused {
+            sibling.request_focus();
+            frame(&mut runtime);
+            assert!(sibling.has_primary_focus());
+        }
+        assert!(!scope.has_focus());
+        assert!(!nested.has_focus());
+
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, scene(true)).unwrap();
+        frame(&mut runtime);
+        assert_eq!(scope.has_primary_focus(), !outside_is_focused);
+        assert!(!nested.has_focus());
+        assert_eq!(sibling.has_primary_focus(), outside_is_focused);
+
+        if outside_is_focused {
+            sibling.unfocus();
+            frame(&mut runtime);
+            assert!(!sibling.has_primary_focus());
+            runtime.schedule_update(root, scene(false)).unwrap();
+            frame(&mut runtime);
+            runtime.schedule_update(root, scene(true)).unwrap();
+            frame(&mut runtime);
+            assert!(
+                !scope.has_focus(),
+                "a skipped request consumes the one-shot flag"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_previously_skipped_autofocus_is_reconsidered_only_after_a_keyed_move() {
+    for mode in [
+        "empty_destination",
+        "remembered_destination",
+        "unchanged_parent",
+        "autofocus_disabled_during_move",
+    ] {
+        let a = FocusScopeNode::new();
+        let b = FocusScopeNode::new();
+        let a_leaf = FocusNode::new();
+        let b_leaf = FocusNode::new();
+        let moving = FocusNode::new();
+        let key = GlobalKey::new();
+        let scene = |position, autofocus| {
+            let candidate = Widget::from(leaf(&moving, autofocus)).with_key(key);
+            let mut left = vec![Widget::from(leaf(&a_leaf, false))];
+            let mut right = vec![Widget::from(leaf(&b_leaf, false))];
+            match position {
+                1 => left.push(candidate),
+                2 => right.push(candidate),
+                _ => {}
+            }
+            Widget::from(Column::new([
+                FocusScope::new(Column::new(left)).node(a.clone()),
+                FocusScope::new(Column::new(right)).node(b.clone()),
+            ]))
+        };
+
+        let mut runtime = Runtime::new(scene(0, true)).unwrap();
+        frame(&mut runtime);
+        if mode == "remembered_destination" {
+            b_leaf.request_focus();
+            frame(&mut runtime);
+            assert!(b_leaf.has_primary_focus());
+        }
+        a_leaf.request_focus();
+        frame(&mut runtime);
+        assert!(a_leaf.has_primary_focus());
+
+        let root = runtime.tree().root().unwrap();
+        runtime.schedule_update(root, scene(1, true)).unwrap();
+        frame(&mut runtime);
+        let id = runtime.tree().element_with_key(&key.into()).unwrap();
+        assert!(a_leaf.has_primary_focus());
+        assert!(!moving.has_focus());
+
+        if mode == "unchanged_parent" {
+            a_leaf.unfocus();
+            frame(&mut runtime);
+            assert!(a.focused_child().is_none());
+            runtime.schedule_update(root, scene(1, true)).unwrap();
+            frame(&mut runtime);
+            assert_eq!(runtime.tree().element_with_key(&key.into()), Some(id));
+            assert!(!moving.has_focus());
+        } else if mode == "autofocus_disabled_during_move" {
+            runtime.schedule_update(root, scene(2, false)).unwrap();
+            frame(&mut runtime);
+            assert_eq!(runtime.tree().element_with_key(&key.into()), Some(id));
+            assert!(a_leaf.has_primary_focus());
+            assert!(!moving.has_focus());
+            assert!(b.focused_child().is_none());
+            runtime.schedule_update(root, scene(2, true)).unwrap();
+            frame(&mut runtime);
+            assert!(moving.has_primary_focus());
+            assert_eq!(b.focused_child(), Some(moving));
+        } else {
+            runtime.schedule_update(root, scene(2, true)).unwrap();
+            frame(&mut runtime);
+            assert_eq!(runtime.tree().element_with_key(&key.into()), Some(id));
+            assert_eq!(moving.parent(), Some(b.scope_focus_node()));
+            let should_focus = mode == "empty_destination";
+            assert_eq!(moving.has_primary_focus(), should_focus, "{mode}");
+            assert_eq!(
+                b.focused_child(),
+                Some(if should_focus { moving } else { b_leaf })
+            );
+            assert_eq!(a_leaf.has_primary_focus(), !should_focus, "{mode}");
+        }
+    }
 }

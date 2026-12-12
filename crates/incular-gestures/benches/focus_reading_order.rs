@@ -1,3 +1,5 @@
+//! Sorting focusable rectangles into reading order: a dialog with one target
+//! and larger screens of controls.
 use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};

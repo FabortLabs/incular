@@ -78,6 +78,7 @@ impl WgpuRenderer {
                 sample,
                 op,
                 region,
+                ..
             } = batch
             else {
                 continue;
@@ -115,10 +116,18 @@ impl WgpuRenderer {
                 self.hash_backdrop_source(&mut hasher, painted, &source);
             }
             let signature = hasher.finish();
-            let reuse = self.effect_cache.get(layer).is_some_and(|entry| {
-                entry.backdrop_signature == Some(signature)
-                    && entry.device_generation == self.device_generation
+            // Isolated backdrop groups repaint their texture during execution.
+            // A later reader must not reuse a signature computed from its
+            // previous-frame texture revision.
+            let reads_source_group = batches[..end].iter().any(|earlier| {
+                matches!(earlier, DrawBatch::Backdrop { group: Some(group), .. }
+                    if group.bounds.touches(region.input))
             });
+            let reuse = !reads_source_group
+                && self.effect_cache.get(layer).is_some_and(|entry| {
+                    entry.backdrop_signature == Some(signature)
+                        && entry.device_generation == self.device_generation
+                });
             signatures.insert(*layer, signature);
             capturers.push(capturer);
             plans.push(BackdropPlan {
@@ -187,7 +196,9 @@ impl WgpuRenderer {
                 .is_some_and(|scissor| pixel_rects_touch(scissor, region))
         };
         match batch {
-            DrawBatch::Rectangles { clip, instances } if visible(*clip) => {
+            DrawBatch::Rectangles {
+                clip, instances, ..
+            } if visible(*clip) => {
                 let mut header = Header::new(0, *clip);
                 for instance in instances {
                     let rect = instance.rect;
@@ -211,14 +222,17 @@ impl WgpuRenderer {
             DrawBatch::Glyphs {
                 page,
                 clip,
+                clear,
                 instances,
+                ..
             } if visible(*clip) => {
                 let mut header = Header::new(1, *clip);
                 for instance in instances {
-                    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+                    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             page.hash(hasher);
+                            clear.hash(hasher);
                             source.glyph_generations.get(page).hash(hasher);
                         }
                         hasher.write(bytemuck::bytes_of(instance));
@@ -230,14 +244,20 @@ impl WgpuRenderer {
                 sampling,
                 clip,
                 instances,
+                filter,
+                ..
             } if visible(*clip) => {
                 let mut header = Header::new(2, *clip);
                 for instance in instances {
-                    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+                    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             image.hash(hasher);
                             sampling.hash(hasher);
+                            filter.is_some().hash(hasher);
+                            if let Some(filter) = filter {
+                                hasher.write(bytemuck::bytes_of(&filter.params));
+                            }
                         }
                         hasher.write(bytemuck::bytes_of(instance));
                     }
@@ -247,10 +267,11 @@ impl WgpuRenderer {
                 clip,
                 gradient,
                 instances,
+                ..
             } if visible(*clip) => {
                 let mut header = Header::new(3, *clip);
                 for instance in instances {
-                    let bounds = quad_bounds(instance.rect, instance.affine, instance.translation);
+                    let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             gradient.hash(hasher);
@@ -265,11 +286,21 @@ impl WgpuRenderer {
                 key,
                 gradient,
                 instance,
+                more,
+                filter,
+                ..
             } if visible(*clip) => {
                 Header::new(4, *clip).write(hasher);
                 key.hash(hasher);
                 gradient.hash(hasher);
+                filter.is_some().hash(hasher);
+                if let Some(filter) = filter {
+                    filter.coverage_blend.hash(hasher);
+                    filter.alpha_only.hash(hasher);
+                    hasher.write(bytemuck::bytes_of(&filter.params));
+                }
                 hasher.write(bytemuck::bytes_of(instance));
+                hasher.write(bytemuck::cast_slice(more));
             }
             // A mask changes what every draw up to its pop covers.
             DrawBatch::StencilRRect {
@@ -285,12 +316,14 @@ impl WgpuRenderer {
                 clip,
                 key,
                 instance,
+                more,
                 increment,
             } => {
                 Header::new(6, *clip).write(hasher);
                 increment.hash(hasher);
                 key.hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
+                hasher.write(bytemuck::cast_slice(more));
             }
             DrawBatch::Offscreen {
                 clip,
@@ -301,6 +334,19 @@ impl WgpuRenderer {
                 layer.hash(hasher);
                 self.offscreen_cache
                     .get(layer)
+                    .map(|entry| entry.revision)
+                    .hash(hasher);
+                hasher.write(bytemuck::bytes_of(instance));
+            }
+            DrawBatch::RetainedLayerImage {
+                clip,
+                key,
+                instance,
+            } if visible(*clip) && composite_touches(instance, source) => {
+                Header::new(11, *clip).write(hasher);
+                key.hash(hasher);
+                self.retained_layer_images
+                    .get(key)
                     .map(|entry| entry.revision)
                     .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
@@ -351,10 +397,13 @@ impl WgpuRenderer {
                         0_u8,
                         self.offscreen_cache.get(layer).map(|entry| entry.revision),
                     ),
-                    BlendSource::Effect => (
-                        1_u8,
-                        self.effect_cache.get(layer).map(|entry| entry.revision),
-                    ),
+                    BlendSource::Effect => match source.signatures.get(layer) {
+                        Some(signature) => (2_u8, Some(*signature)),
+                        None => (
+                            1_u8,
+                            self.effect_cache.get(layer).map(|entry| entry.revision),
+                        ),
+                    },
                 }
                 .hash(hasher);
                 hasher.write(bytemuck::bytes_of(instance));
@@ -441,40 +490,44 @@ pub(crate) fn bounds_touch(bounds: [f32; 4], region: PixelRect) -> bool {
         || top - BOUNDS_PAD > region.bottom() as f32)
 }
 
-/// Device bounds of the quad the rounded-rectangle, image and text shaders
-/// place: local `rect` through the physical `affine` and `translation`.
-pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: [f32; 4]) -> [f32; 4] {
-    let [x, y, width, height] = rect;
-    let [a, b, c, d] = affine;
-    let mut bounds = [
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    ];
-    let mut unordered = false;
-    for (local_x, local_y) in [
-        (x, y),
-        (x + width, y),
-        (x, y + height),
-        (x + width, y + height),
-    ] {
-        let device_x = a * local_x + c * local_y + translation[0];
-        let device_y = b * local_x + d * local_y + translation[1];
-        unordered |= device_x.is_nan() || device_y.is_nan();
-        bounds[0] = bounds[0].min(device_x);
-        bounds[1] = bounds[1].min(device_y);
-        bounds[2] = bounds[2].max(device_x);
-        bounds[3] = bounds[3].max(device_y);
-    }
-    if unordered { [f32::NAN; 4] } else { bounds }
-}
-
 /// Whether a composite's quad, placed in clip space, reaches the region.
 fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_>) -> bool {
-    let [x, y, width, height] = instance.rect;
     let device_x = |ndc: f32| (ndc + 1.) * 0.5 * source.width as f32;
     let device_y = |ndc: f32| (1. - ndc) * 0.5 * source.height as f32;
+    if instance.options[0] < 0. {
+        let [ux, uy, uw, _] = instance.rect;
+        let [_, vx, vy, vw] = instance.alpha;
+        let [x, y, w, _] = instance.color;
+        let corners = [
+            [x, y, w],
+            [x + ux, y + uy, w + uw],
+            [x + vx, y + vy, w + vw],
+            [x + ux + vx, y + uy + vy, w + uw + vw],
+        ];
+        let mut bounds = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for [x, y, w] in corners {
+            if w <= 0. {
+                // A shape spanning the horizon cannot be bounded by the
+                // four divided points. Include it conservatively.
+                return true;
+            }
+            let (x, y) = (device_x(x / w), device_y(y / w));
+            if !(x.is_finite() && y.is_finite()) {
+                return true;
+            }
+            bounds[0] = bounds[0].min(x);
+            bounds[1] = bounds[1].min(y);
+            bounds[2] = bounds[2].max(x);
+            bounds[3] = bounds[3].max(y);
+        }
+        return bounds_touch(bounds, source.region);
+    }
+    let [x, y, width, height] = instance.rect;
     let (x0, x1) = (device_x(x), device_x(x + width));
     let (y0, y1) = (device_y(y), device_y(y + height));
     if x0.is_nan() || x1.is_nan() || y0.is_nan() || y1.is_nan() {

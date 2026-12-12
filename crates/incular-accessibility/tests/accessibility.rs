@@ -537,11 +537,23 @@ fn native_input_kind_keeps_specific_editable_fields_without_overriding_passwords
     let mut tree = SemanticsTree::new();
     let cases = [
         (SemanticsInputType::Text, false, AccessKitRole::TextInput),
-        (SemanticsInputType::Phone, false, AccessKitRole::PhoneNumberInput),
+        (
+            SemanticsInputType::Phone,
+            false,
+            AccessKitRole::PhoneNumberInput,
+        ),
         (SemanticsInputType::Email, false, AccessKitRole::EmailInput),
         (SemanticsInputType::Url, false, AccessKitRole::UrlInput),
-        (SemanticsInputType::Search, false, AccessKitRole::SearchInput),
-        (SemanticsInputType::Phone, true, AccessKitRole::PasswordInput),
+        (
+            SemanticsInputType::Search,
+            false,
+            AccessKitRole::SearchInput,
+        ),
+        (
+            SemanticsInputType::Phone,
+            true,
+            AccessKitRole::PasswordInput,
+        ),
     ];
     let ids = cases.map(|(input, obscured, _)| {
         let mut field = node(Role::TextField);

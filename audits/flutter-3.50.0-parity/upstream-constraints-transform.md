@@ -11,17 +11,22 @@ invalid transform returns a layout error before measuring the child.
 
 With a 200×200 requested child and a 100×100 viewport, removing only
 the width maximum gives a 200×100 child at (-50,0). Clipping uses the
-chosen coverage only on overflow. Unclipped layout records a debug
-overflow without rewriting paint; :499 is partial because Flutter
-uses its diagnostic error callback and a double.maxFinite fixture.
+chosen coverage only on overflow. The :499 counterpart now paints
+the largest finite native size, as Flutter does in its coordinate
+precision. Its child is finite at f32::MAX × 600 with equal centered
+overflow on the left and right. Default and explicit Clip.none
+report once and draw both diagnostic stripes. Every clipping mode
+clips at the same 800×600 parent bounds without reporting or drawing
+stripes. One pinned original and twenty focused native tests passed.
+The native diagnostic queue is nonfatal rather than a Dart callback.
 
 The same 100-letter, 30px flow case now wraps in a default paragraph
 and stays on one line under the max-width transform. The separate
 [engine comparison](upstream-long-word-wrap.md) verifies the
-unbreakable-word fallback. :563 remains partial because the Flutter
-original also calls the native intrinsic-measurement API. A direct
-painter still runs at zero area; :584 is partial because the original
-uses an empty paragraph's draw call, not a custom painter.
+unbreakable-word fallback. See the later direct [paragraph intrinsic check](#paragraph-intrinsic-flow)
+for the assertion in :563. A direct
+painter still runs at zero area. The original empty-paragraph draw
+boundary is compared separately below.
 
 ## Childless and zero-area constraints proxies
 
@@ -32,6 +37,34 @@ and paint at zero size. In the native retained check the childless
 proxy does not allocate a fake child or invoke its constraint callback;
 mounting and removing a real child keeps the original proxy renderer
 and invokes the callback only while the child is present.
+
+## Constraint transform labels
+
+Pinned `widgets/basic_test.dart:1058` pairs. Built-in presets print the
+actual transform label, alignment and optional explicit text direction.
+The width-unconstrained case also mounts: the 100×100 viewport places
+its 200×100 child at (-100, 0), confirming the diagnostic describes the
+real transform. Custom callbacks can carry an explicit label, and an
+empty label restores the preset name. Formatting does not execute the
+callback; layout invokes it independently. The exact original, 19
+focused native checks, and the default-feature-free public facade build
+passed.
+
+## Empty paragraphs and zero-area clipping
+
+Pinned `rendering/box_test.dart:584` passed unchanged. The authored
+`zero_area_paragraph_clip_test.dart` repeats its empty paragraph in a
+100×100 mounted capture. Flutter records a paragraph draw, and Incular
+does not allocate a glyph run for an empty string. Neither draws ink.
+This is a paired command-level difference, not a visible mismatch.
+
+The authored positive control puts nonempty text at the top-left of the
+same 0×0 box, allowing the paragraph to size itself. Both captures show
+magenta ink outside the box with `Clip.none`, and none with a hard clip.
+The two 100×100 Incular wgpu captures with no visible ink are byte-for-byte
+white. The native recording has glyph commands in the unclipped nonempty
+case. Neither implementation reports overflow at zero area. This tests
+clip policy and visible ink, not cross-renderer glyph-mask equality.
 
 ## Directional overflow placement
 
@@ -62,3 +95,15 @@ All 18 focused constraints and overflow tests passed.
 The pinned ConstraintsTransformBox diagnostic at :1058 ran, but the
 native type erases its callback; it has no stable transform label.
 That diagnostic remains reference-only.
+
+## Paragraph intrinsic flow
+
+The native test now queries the minimum intrinsic height both on the
+actual 100-letter paragraph and on its retained constraints proxy, as
+pinned :563 does. With a 30 px limit the paragraph alone requires at
+least twice the proxy's height. The proxy reports the child's genuine
+unbounded single-line height, leaves the mounted geometry untouched, and
+does not dirty layout. The maximum-height query agrees on the single
+line. Pinned :563 and the neighboring zero-size paint control passed,
+as did all eleven targeted native tests. The latter original still has
+only partial coverage for its empty-paragraph paint assertion.

@@ -11,50 +11,63 @@ use incular_core::{Color, InputEvent, KeyboardEvent, Offset, Rect, Size};
 use std::{fmt, path::PathBuf};
 
 mod application_activation;
+mod application_locale;
 mod application_shell;
 pub mod autofill;
 mod back_gesture;
 mod browser_context_menu;
 #[cfg(target_arch = "wasm32")]
+mod browser_tab_handoff;
+#[cfg(target_arch = "wasm32")]
+#[doc(hidden)]
+pub use browser_tab_handoff::DomTabHandoffGate;
+mod browser_iframe_drag;
+pub use browser_iframe_drag::{BrowserIframeDragGuard, suppress_browser_iframe_pointer_events};
+mod android_text_input;
+#[cfg(target_arch = "wasm32")]
 mod browser_input_action;
 mod capabilities;
+mod channel_buffer_control;
 mod clipboard_channel;
-mod android_text_input;
 mod content_sensitivity;
 mod data_transfer;
+mod deferred_component;
 mod display;
 mod file_dialog;
-mod haptic_feedback;
 mod flutter_app_exit;
-mod deferred_component;
-mod flutter_keyboard_state;
-mod flutter_lifecycle;
-mod flutter_scribble;
 mod flutter_basic_message_channel;
-mod channel_buffer_control;
-mod flutter_inbound_messenger;
+mod flutter_channel_profile;
 mod flutter_event_channel;
 mod flutter_floating_cursor;
-mod flutter_platform_channel;
+mod flutter_inbound_messenger;
+mod flutter_keyboard_state;
+mod flutter_lifecycle;
+mod flutter_lifecycle_listener;
 mod flutter_mock_messenger;
+mod flutter_platform_channel;
+mod flutter_restoration;
+mod flutter_restoration_session;
+mod flutter_scribble;
 mod flutter_text_input_config;
 mod flutter_text_input_controls;
 mod flutter_text_input_style;
 mod flutter_text_selection_actions;
+mod haptic_feedback;
 mod keyboard_inserted_content;
 pub use android_text_input::flutter_android_input_type;
-pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
 pub use flutter_text_input_config::FlutterTextInputConfiguration;
-pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
 pub use flutter_text_input_controls::{
-    FlutterSelectionRect, FlutterTextInputClientEvent, FlutterTextInputControlUpdate,
-    FlutterTextInputControl, FlutterTextInputControls, FlutterTextInputControlsError,
+    FlutterSelectionRect, FlutterTextInputClientEvent, FlutterTextInputControl,
+    FlutterTextInputControlUpdate, FlutterTextInputControls, FlutterTextInputControlsError,
     FlutterTextInputWireCall, FlutterTextInputWireError,
 };
 pub use flutter_text_input_style::{
     FlutterTextInputAlignment, FlutterTextInputStyle, FlutterTextInputStyleSendError,
     FlutterTextInputWeight, InvalidFlutterTextInputStyleNumber,
 };
+pub use flutter_text_selection_actions::{TextSelectionAction, TextSelectionActionRequest};
+pub use keyboard_inserted_content::{KeyboardInsertedContent, KeyboardInsertedContentError};
+mod android_view_motion;
 pub mod message_codecs;
 mod operation;
 mod platform_view;
@@ -62,6 +75,7 @@ mod pointer;
 mod process_text;
 mod scribe;
 mod semantics_messages;
+mod sensitive_content_service;
 mod spell_check;
 mod system_chrome;
 mod system_context_menu;
@@ -72,7 +86,10 @@ mod system_ui_overlay_style;
 mod undo_manager;
 mod window_control;
 
-pub use incular_core::{AppBuildVersion, app_build_version};
+pub use android_view_motion::{
+    AndroidMotionPointer, AndroidPointerCoords, AndroidPointerProperties, AndroidViewMotionEvent,
+    AndroidViewMotionEventConverter, AndroidViewPointerSample,
+};
 pub use application_activation::{
     ApplicationActivation, GlobalShortcutChord, GlobalShortcutChordError, GlobalShortcutError,
     GlobalShortcutId, LaunchActivation, SingleInstancePolicy, SingleInstancePolicyError,
@@ -86,9 +103,9 @@ pub use application_shell::{
 pub use back_gesture::{
     BACK_GESTURE_CHANNEL, BackGestureEvent, BackGestureMessageError, PredictiveBackEvent, SwipeEdge,
 };
-pub use browser_context_menu::BrowserContextMenu;
+pub use browser_context_menu::{BrowserContextMenu, BrowserSelection};
 #[cfg(target_arch = "wasm32")]
-pub use browser_context_menu::{DomContextMenuError, DomContextMenuMessenger};
+pub use browser_context_menu::{DomBrowserSelection, DomContextMenuError, DomContextMenuMessenger};
 #[cfg(target_arch = "wasm32")]
 #[doc(hidden)]
 pub use browser_input_action::update_dom_enter_key_hint;
@@ -97,18 +114,20 @@ pub use capabilities::{
     DataTransferCapabilities, DisplayPlacementCapabilities, NativeMenuCapabilities,
     PlatformCapabilities, TransientSurfaceCapabilities, WindowControlCapabilities,
 };
+pub use channel_buffer_control::FlutterChannelControlError;
 pub use clipboard_channel::{ClipboardChannelError, FlutterClipboardCodec};
 pub use content_sensitivity::{
     ContentSensitivityBackend, ContentSensitivityCapability, ContentSensitivityNoOpReason,
     ContentSensitivityOutcome, MemoryContentSensitivityBackend, NoopContentSensitivityBackend,
 };
 pub use data_transfer::{
-    Clipboard, ClipboardCapabilities, ClipboardError, ClipboardWriteReport, DataTransfer,
-    ExternalDragEvent, ExternalDragPhase, ExternalDragResponse, MediaType, MemoryClipboard,
-    TransferData, TransferDataError, TransferFormat, TransferFormatCapabilities, TransferImage,
-    TransferItem, TransferOperation, TransferOperations, TransferReadRequest,
-    TransferRepresentation,
+    Clipboard, ClipboardCapabilities, ClipboardError, ClipboardTextReadCompletion,
+    ClipboardWriteReport, DataTransfer, ExternalDragEvent, ExternalDragPhase, ExternalDragResponse,
+    MediaType, MemoryClipboard, TransferData, TransferDataError, TransferFormat,
+    TransferFormatCapabilities, TransferImage, TransferItem, TransferOperation, TransferOperations,
+    TransferReadRequest, TransferRepresentation,
 };
+pub use deferred_component::{DeferredComponent, DeferredComponentError};
 pub use display::{
     DisplayId, DisplayPlacementArea, DisplaySnapshot, LogicalDisplayPosition,
     LogicalScreenPosition, LogicalScreenRect, PhysicalDisplayPosition, PhysicalScreenPosition,
@@ -124,66 +143,103 @@ pub use flutter_app_exit::{
     AppExitObserverFailure, AppExitObservers, AppExitResponse, AppExitSubscription, AppExitType,
     FlutterAppExit,
 };
-pub use flutter_keyboard_state::{FlutterKeyboardState, FlutterKeyboardSyncError};
-pub use flutter_lifecycle::{
-    AppLifecycleBinding, AppLifecycleCallback, AppLifecycleError, AppLifecycleState,
-    AppLifecycleStateChange,
-};
 pub use flutter_basic_message_channel::{
-    FlutterBasicMessageChannel, FlutterBasicMessageError, FlutterBasicMessageReply, FlutterMessageCodec,
+    FlutterBasicMessageChannel, FlutterBasicMessageError, FlutterBasicMessageReply,
+    FlutterMessageCodec,
 };
-pub use channel_buffer_control::FlutterChannelControlError;
-pub use flutter_inbound_messenger::{
-    FlutterBinaryPayload, FlutterBinaryReply, FlutterChannelMicrotask, FlutterInboundMessenger,
+pub use flutter_channel_profile::{
+    PlatformChannelProfile, PlatformChannelProfiler, PlatformChannelStats,
+    ProfiledFlutterPlatformMessenger,
 };
-pub use flutter_floating_cursor::{FloatingCursorDragState, FlutterFloatingCursorPoint, FlutterFloatingCursorPointError};
-pub use flutter_scribble::{
-    FlutterMountedScribbleTargets, FlutterScribbleClient, FlutterScribbleError, FlutterScribbleRegistry,
-};
-pub use deferred_component::{DeferredComponent, DeferredComponentError};
 pub use flutter_event_channel::{
     FlutterEventOperation, FlutterEventSubscription, FlutterEventTask, FlutterJsonBroadcast,
     FlutterJsonEventChannel, FlutterJsonStreamEvent,
 };
-pub use flutter_mock_messenger::{FlutterMockHandler, FlutterMockMessenger, FlutterMockNullTransport};
+pub use flutter_floating_cursor::{
+    FloatingCursorDragState, FlutterFloatingCursorPoint, FlutterFloatingCursorPointError,
+};
+pub use flutter_inbound_messenger::{
+    FlutterBinaryPayload, FlutterBinaryReply, FlutterChannelMicrotask, FlutterInboundMessenger,
+};
+pub use flutter_keyboard_state::{FlutterKeyboardState, FlutterKeyboardSyncError};
+pub use flutter_lifecycle::{
+    AppLifecycleBinding, AppLifecycleCallback, AppLifecycleError, AppLifecycleObservers,
+    AppLifecycleState, AppLifecycleStateChange, AppLifecycleSubscription,
+};
+pub use flutter_lifecycle_listener::{
+    AppExitRequestCallback, AppLifecycleListener, AppLifecycleListenerOptions,
+};
+pub use flutter_mock_messenger::{
+    FlutterMockHandler, FlutterMockMessenger, FlutterMockNullTransport,
+};
 pub use flutter_platform_channel::{
     FlutterJsonMethodChannel, FlutterJsonMethodReply, FlutterJsonMethodResult,
     FlutterPlatformChannelError, FlutterPlatformMessenger,
 };
+pub use flutter_restoration::{
+    FlutterRestorationBucket, FlutterRestorationChannel, FlutterRestorationError,
+    FlutterRestorationGet, FlutterRestorationRoot, FlutterRestorationWritableRoot,
+};
+pub use flutter_restoration_session::{
+    FlutterRestorationBucketError, FlutterRestorationBucketHandle, FlutterRestorationDebugOwner,
+    FlutterRestorationSession, debug_is_serializable_for_restoration,
+};
+pub use flutter_scribble::{
+    FlutterMountedScribbleTargets, FlutterScribbleClient, FlutterScribbleError,
+    FlutterScribbleRegistry,
+};
 pub use haptic_feedback::{HapticFeedback, HapticFeedbackError, HapticFeedbackType};
-pub use process_text::{
-    DefaultProcessTextService, ProcessTextAction, ProcessTextError, ProcessTextService,
-};
-pub use scribe::{Scribe, ScribeError};
-pub use semantics_messages::{
-    AccessibilityMessenger, Assertiveness, SemanticsAnnouncement, SemanticsEvent,
-    SemanticsMessageError, SemanticsNodeErrorReport, SemanticsService,
-};
 pub use incular_config::{TransparencyMode, WindowSizePolicy};
+pub use incular_core::{AppBuildVersion, app_build_version};
 pub use operation::{
     NativeOperationCompletion, NativeRequestId, PlatformOperationError, PlatformOperationErrorKind,
     PlatformOperationResult,
 };
+pub use process_text::{
+    DefaultProcessTextService, ProcessTextAction, ProcessTextError, ProcessTextRequest,
+    ProcessTextService,
+};
+pub use scribe::{Scribe, ScribeError};
+pub use semantics_messages::{
+    AccessibilityFocus, AccessibilityFocusMessageError, AccessibilityFocusNotice,
+    AccessibilityMessenger, Assertiveness, CustomSemanticsEvent, SemanticsAnnouncement,
+    SemanticsEvent, SemanticsMessageError, SemanticsNodeErrorReport, SemanticsService,
+};
+mod flutter_android_view_creation;
+pub use flutter_android_view_creation::{
+    AndroidViewCreateRequest, AndroidViewCreation, AndroidViewCreationError,
+    AndroidViewCreationMode, FlutterAndroidViewCreation,
+};
+mod flutter_android_view_gestures;
+pub use application_locale::ApplicationLocale;
+pub use flutter_android_view_gestures::{
+    AndroidGestureRejectionError, AndroidGestureRejectionProtocol, FlutterAndroidViewGestures,
+};
+mod flutter_darwin_view_gestures;
+pub use flutter_darwin_view_gestures::{DarwinViewGestureError, FlutterDarwinViewGestures};
 pub use platform_view::{
-    PlatformViewCommand, PlatformViewCompositing, PlatformViewId, PlatformViewPointerEvent,
-    next_platform_view_id,
+    PlatformViewCommand, PlatformViewCompositing, PlatformViewCreationError,
+    PlatformViewFocusError, PlatformViewFocusOperation, PlatformViewHostEvent, PlatformViewId,
+    PlatformViewPointerEvent, next_platform_view_id,
 };
 pub use pointer::{
     CursorGrabMode, HoverDeviceChange, HoverDeviceEvent, LogicalWindowPosition,
     LogicalWindowPositionError, NativePointerSample, PointerMetadata,
 };
+pub use sensitive_content_service::{SensitiveContentService, SensitiveContentServiceError};
 pub use spell_check::{
     DefaultSpellCheckService, FLUTTER_SPELL_CHECK_CHANNEL, FlutterSpellCheckReply,
     SpellCheckCallback, SpellCheckResults, SpellCheckService, SuggestionSpan,
 };
-pub use system_context_menu::{
-    SystemContextMenuCommand, SystemContextMenuController, SystemContextMenuError,
-    SystemContextMenuItem, SystemContextMenus,
-};
 pub use system_chrome::{
     ApplicationSwitcherDescription, DeviceOrientation, SystemChrome, SystemUiChangeCallback,
     SystemUiChangeMessageError, SystemUiMode, SystemUiOverlay, SystemUiOverlayStyleError,
-    SystemUiOverlayStyleErrorCallback,
+    SystemUiOverlayStyleErrorCallback, SystemUiOverlayTask,
+};
+pub use system_context_menu::{
+    CheckedSystemContextMenuError, SystemContextMenuCommand, SystemContextMenuController,
+    SystemContextMenuError, SystemContextMenuItem, SystemContextMenuItemRequest,
+    SystemContextMenus,
 };
 pub use system_environment::{
     MemorySystemEnvironmentProvider, SystemEnvironmentPreferences, SystemEnvironmentProvider,
@@ -198,7 +254,7 @@ pub use undo_manager::{
 };
 pub use window_control::{
     LogicalSizeLimits, LogicalSizeLimitsError, UserAttentionType, WindowIcon, WindowIconError,
-    WindowLevel, WindowObservedState, WindowRequestedState,
+    WindowKind, WindowLevel, WindowObservedState, WindowRequestedState,
 };
 
 /// Resolves the persistent, local application-data directory through the
@@ -238,9 +294,9 @@ pub fn set_application_data_root(root: PathBuf) -> bool {
 /// Stable identity for an Incular window.
 ///
 /// A [`WindowId`] is deliberately unrelated to a native window handle. Window
-/// registries allocate an index and advance its generation whenever that slot
-/// is reused, so a command retained for a closed window cannot affect the next
-/// window occupying the same slot.
+/// registries allocate a local slot and a process-wide generation. Closing and
+/// then reusing a slot assigns a new generation, so a stale command or an ID
+/// belonging to another live application cannot affect this window.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WindowId {
     index: u32,
@@ -322,6 +378,9 @@ pub struct WindowOptions {
     pub fullscreen: Option<Fullscreen>,
     pub window_level: WindowLevel,
     pub window_icon: Option<WindowIcon>,
+    /// What the window is for. The host styles and focuses each kind
+    /// natively; a [`WindowKind::Tooltip`] never activates.
+    pub kind: WindowKind,
 }
 
 impl Default for WindowOptions {
@@ -342,6 +401,7 @@ impl Default for WindowOptions {
             fullscreen: None,
             window_level: WindowLevel::Normal,
             window_icon: None,
+            kind: WindowKind::Regular,
         }
     }
 }
@@ -354,6 +414,13 @@ impl WindowOptions {
             title: title.into(),
             ..Self::default()
         }
+    }
+
+    /// Sets what the window is for.
+    #[must_use]
+    pub fn with_kind(mut self, kind: WindowKind) -> Self {
+        self.kind = kind;
+        self
     }
 
     /// Checks size constraints before a native adapter attempts window creation.
@@ -768,8 +835,12 @@ impl TextInputType {
     #[must_use]
     pub const fn flutter_html_input_mode(self) -> &'static str {
         match self {
-            Self::Number { decimal: true, .. } | Self::NumberPassword { decimal: true, .. } => "decimal",
-            Self::Number { decimal: false, .. } | Self::NumberPassword { decimal: false, .. } => "numeric",
+            Self::Number { decimal: true, .. } | Self::NumberPassword { decimal: true, .. } => {
+                "decimal"
+            }
+            Self::Number { decimal: false, .. } | Self::NumberPassword { decimal: false, .. } => {
+                "numeric"
+            }
             Self::Phone => "tel",
             Self::Email => "email",
             Self::Url => "url",
@@ -798,9 +869,7 @@ impl TextInputType {
         }
     }
 
-    pub(crate) const fn flutter_number_options(
-        self,
-    ) -> (Option<bool>, Option<bool>, Option<bool>) {
+    pub(crate) const fn flutter_number_options(self) -> (Option<bool>, Option<bool>, Option<bool>) {
         match self {
             Self::Number { signed, decimal } => (Some(signed), Some(decimal), Some(false)),
             Self::NumberPassword { signed, decimal } => (Some(signed), Some(decimal), Some(true)),
@@ -876,7 +945,11 @@ impl TextInputAction {
     #[must_use]
     pub const fn android_ime_action(self) -> i32 {
         match self {
-            Self::Unspecified | Self::ContinueAction | Self::Join | Self::Route | Self::EmergencyCall => 0,
+            Self::Unspecified
+            | Self::ContinueAction
+            | Self::Join
+            | Self::Route
+            | Self::EmergencyCall => 0,
             Self::None | Self::Newline => 1,
             Self::Go => 2,
             Self::Search => 3,
@@ -1022,7 +1095,9 @@ pub struct TextInputConfiguration {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TextInputState {
-    pub text: String,
+    /// Shared, so queuing the state for the platform never copies a long
+    /// document.
+    pub text: std::sync::Arc<str>,
     pub selection_start: usize,
     pub selection_end: usize,
     pub composing: Option<(usize, usize)>,
@@ -1144,18 +1219,35 @@ pub enum PlatformEvent {
     /// physical Enter key, while mobile hosts can forward the IME action
     /// without manufacturing a keyboard event.
     TextInputAction(TextInputAction),
-    /// The whole editing state of the focused field as the platform's input
-    /// method left it (Flutter's `TextInputClient.updateEditingValue`), sent
-    /// by hosts whose IME edits a mirror of the field, such as Android's
-    /// `InputConnection`. Offsets are UTF-8 byte offsets into `text`. The
-    /// runtime applies the difference as a user edit, so input formatters
-    /// run, and sends the field's state back only when they changed it.
+    /// The whole editing state from an input method without a connection ID.
+    /// Offsets are UTF-8 byte offsets into `text`. The runtime applies the
+    /// proposed state as a user edit, so input formatters run. Hosts with
+    /// connection identity should use [Self::TextEditingStateForClient].
     TextEditingState(TextInputState),
+    /// A whole editing state from a host that identifies the input connection.
+    /// The runtime rejects it if that connection has since been retired.
+    TextEditingStateForClient {
+        client: TextInputClientId,
+        state: TextInputState,
+    },
+    /// An IME action from a specific input connection, not a hardware key.
+    TextInputActionForClient {
+        client: TextInputClientId,
+        action: TextInputAction,
+    },
+    /// A keyboard or IME event queued by an identified native text client.
+    /// It is ignored if the connection is no longer the active editable one.
+    TextInputForClient {
+        client: TextInputClientId,
+        input: InputEvent,
+    },
     /// The host lost its editing snapshot and requests the active client's
     /// configuration and latest value again, without reopening the keyboard.
     RequestExistingTextInputState,
     /// The host already closed this exact input attachment.
     TextInputConnectionClosed(TextInputClientId),
+    /// A lifecycle or native focus callback for an embedded view.
+    PlatformView(PlatformViewHostEvent),
     Metrics(WindowMetrics),
     /// Complete normalized environment replacement produced by the native
     /// shell. Runtime dependency tracking decides which consumers invalidate.

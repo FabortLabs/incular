@@ -150,11 +150,12 @@ impl PointerSampleMetadata {
 
     /// Builds the original normalized-pressure and stylus sample.
     #[must_use]
-    pub const fn new(
-        pressure: Option<NormalizedPressure>,
-        stylus: Option<StylusMetadata>,
-    ) -> Self {
-        Self { pressure, stylus, ..Self::EMPTY }
+    pub const fn new(pressure: Option<NormalizedPressure>, stylus: Option<StylusMetadata>) -> Self {
+        Self {
+            pressure,
+            stylus,
+            ..Self::EMPTY
+        }
     }
 
     /// Replaces the source contact metadata without modifying normalized force.
@@ -319,6 +320,16 @@ pub struct DeviceGestureSettings {
     pub touch_slop: Option<f32>,
 }
 
+impl std::hash::Hash for DeviceGestureSettings {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // PartialEq treats positive and negative zero as equal.
+        let bits = self
+            .touch_slop
+            .map(|value| if value == 0. { 0 } else { value.to_bits() });
+        std::hash::Hash::hash(&bits, state);
+    }
+}
+
 impl DeviceGestureSettings {
     /// Settings with the given touch slop.
     #[must_use]
@@ -416,6 +427,13 @@ pub enum ImeEvent {
         selection: Option<(usize, usize)>,
     },
     Commit(String),
+    /// A selection-only update from a browser read-only client. Positions
+    /// are ordered base/extent UTF-16 offsets, not Rust byte indices.
+    ReadOnlySelection {
+        client: u64,
+        base: usize,
+        extent: usize,
+    },
     End,
 }
 

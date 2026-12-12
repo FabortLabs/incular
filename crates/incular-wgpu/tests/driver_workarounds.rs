@@ -34,6 +34,3 @@ fn bootstrap_is_limited_to_reproduced_native_driver_versions() {
         assert!(!driver_workarounds::needs_present_bootstrap(&info));
     }
 }
-#[allow(dead_code)]
-#[path = "../src/built_in_shaders.rs"]
-mod built_in_shaders;

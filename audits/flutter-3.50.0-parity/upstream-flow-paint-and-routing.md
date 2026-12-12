@@ -63,3 +63,71 @@ draw clip and the isolated save layer, use overflowing translated
 content, and confirm these updates do not remeasure the delegate.
 The regular constructor adds child repaint boundaries; unwrapped
 leaves them out. The existing Flow and repaint tests still pass.
+
+### Flow paint errors and retained opacity
+
+The unchanged :117 and :142 originals both passed again. An invalid
+infallible native Flow paint request now fails the whole paint
+transaction without panicking. The draw records from the failing
+delegate are not published. In the mounted two-child regression one
+structured framework error identifies the actual delegate and child
+zero, the prior compatible scene remains unchanged, and a later valid
+delegate paints successfully in the corrected order. Flutter throws
+inside the delegate and reports the failure through the pipeline;
+Incular reports after the delegate returns, so this is a paired
+difference, not a claim about user side effects after the failed call.
+
+The opacity scene still emits exactly one .2 operation and retains
+alpha 51/255. Inspection of its live composition tree shows the
+delegate's translation above the opacity layer; Flutter reports an
+OpacityLayer above its TransformLayer. This is a paired layer-order
+difference, even though the opacity value agrees. No renderer change
+or pixel-equivalence claim is involved. All 12 focused native tests
+passed.
+
+### Same-frame reveal after zero opacity
+
+The authored pinned `flow_opacity_boundary_capture_test.dart` and
+required-backend wgpu trace compare five whole 800 × 600 frames on the
+same mounted delegate. An omitted child takes no taps; a submitted
+child at zero opacity remains tappable, with no opacity effect in the
+published frame. Both reveals draw an exact 20 × 20 green patch in the
+same frame, without another layout or build. Previously the first
+restore left the patch red because the delegate tried to update a layer
+that had just been retired at zero. The paint-time update now uses the
+owned layer lifecycle, and an omitted dirty slot no longer triggers a
+false invariant failure. This is authored coverage; the original
+layer-order difference above remains.
+
+### Accessibility coordinates after painting
+
+The authored pinned `flow_paint_semantics_position_test.dart` uses
+DPR 1 and a 20 × 20 semantic child. Flutter publishes its first
+paint position (10, 20). After a repaint-only move it keeps the old
+semantic bounds until an explicit semantics invalidation, then
+publishes (50, 20) with the same ID.
+
+Incular previously published (0, 0) even on the initial frame,
+because the delegate had not committed its paint transform yet.
+The runtime now drains semantics dirtied by paint before returning
+the frame. The mounted mobile projection sees (10, 20) initially
+and (50, 20) on the move itself, with the same ID, no additional
+layout and no update on an unchanged frame. The immediate
+republication is deliberate; the reference's stale intermediate
+position is not claimed as a match. This is authored coverage.
+
+## Dry and intrinsic size without materializing or painting a child
+
+The authored pinned `flow_dry_layout_test.dart` verifies a Flow with
+preferred size 50 × 40, a dry cap of 32 × 25 and a 50 px maximum
+intrinsic width at a 25 px cross extent. None of the three queries
+lays out or paints a child; only the later real layout visits it.
+
+Incular's optional `FlowDelegate::get_dry_size` now supplies these
+measurements. Cold measurement uses the retained descriptor's policy
+without running its builder or creating paint slots. The normal
+layout and paint callbacks still run independently. Declining the
+optional measurement leaves pure queries unavailable, as for the
+other custom layout delegates. This authored case adds no original
+registration credit.
+The authored pinned case and all 31 focused native checks passed.

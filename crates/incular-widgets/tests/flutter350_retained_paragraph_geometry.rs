@@ -236,8 +236,10 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
     };
     let key = GlobalKey::new();
     let make = |align| {
-        Widget::from(RichText::new(TextSpan::new("A").style(style.clone().font_size(10.))).align(align))
-            .with_key(key)
+        Widget::from(
+            RichText::new(TextSpan::new("A").style(style.clone().font_size(10.))).align(align),
+        )
+        .with_key(key)
     };
     let root = Directionality::new(
         TextDirection::Ltr,
@@ -254,11 +256,18 @@ fn changing_alignment_repositions_selection_and_glyphs_without_box_layout() {
     let render = tree.render_id(field).unwrap();
     let before = tree.diagnostics().layouts;
 
-    for (align, x) in [(TextAlign::Left, 0.), (TextAlign::Right, 90.), (TextAlign::Center, 45.), (TextAlign::Left, 0.)] {
+    for (align, x) in [
+        (TextAlign::Left, 0.),
+        (TextAlign::Right, 90.),
+        (TextAlign::Center, 45.),
+        (TextAlign::Left, 0.),
+    ] {
         tree.update(field, make(align)).unwrap();
         tree.layout(limits).unwrap();
         let painted = tree.paint();
-        let bounds = tree.paragraph_selection_boxes(field, TextRange::new(0, 1)).unwrap();
+        let bounds = tree
+            .paragraph_selection_boxes(field, TextRange::new(0, 1))
+            .unwrap();
         assert_eq!(bounds.len(), 1);
         assert_eq!(edges(bounds[0].rect), [x, 0., x + 10., 10.]);
         let glyph = painted.commands().iter().find_map(|command| match command {
@@ -282,12 +291,25 @@ fn a_live_line_cap_changes_the_height_at_the_same_paragraph_width() {
     let field = tree.element_with_key(&key.into()).unwrap();
     let render = tree.render_id(field).unwrap();
     let constraints = Constraints::tight(Size::new(100., 600.));
-    for (max, height) in [(None, 130.), (Some(1), 10.), (Some(2), 20.), (Some(3), 30.), (None, 130.)] {
-        tree.update(field, Widget::from(RichText::new(span.clone()).max_lines(max)).with_key(key))
-            .unwrap();
+    for (max, height) in [
+        (None, 130.),
+        (Some(1), 10.),
+        (Some(2), 20.),
+        (Some(3), 30.),
+        (None, 130.),
+    ] {
+        tree.update(
+            field,
+            Widget::from(RichText::new(span.clone()).max_lines(max)).with_key(key),
+        )
+        .unwrap();
         tree.layout(constraints).unwrap();
         let layout = tree.text_layout(render).unwrap();
-        assert_eq!(tree.element_bounds(field).unwrap().size.height, height, "cap {max:?}");
+        assert_eq!(
+            tree.element_bounds(field).unwrap().size.height,
+            height,
+            "cap {max:?}"
+        );
         assert_eq!(layout.metrics.size.height, height);
         assert_eq!(layout.overflowed, max.is_some());
     }
@@ -307,12 +329,16 @@ fn laid_out_paragraph_maps_an_exact_glyph_boundary_to_the_next_visual_glyph() {
         let span = TextSpan::new(source).style(style.font_size(14.));
         let paragraph = Widget::from(RichText::new(span)).with_key(key);
         let mut tree = WidgetTree::with_text_engine(engine);
-        tree.mount(Directionality::new(direction, paragraph).into()).unwrap();
-        tree.layout(Constraints::loose(Size::new(800., 600.))).unwrap();
+        tree.mount(Directionality::new(direction, paragraph).into())
+            .unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
         let field = tree.element_with_key(&key.into()).unwrap();
         let start = source.char_indices().nth(3).unwrap().0;
         let end = source.char_indices().nth(4).unwrap().0;
-        let boxes = tree.paragraph_selection_boxes(field, TextRange::new(start, end)).unwrap();
+        let boxes = tree
+            .paragraph_selection_boxes(field, TextRange::new(start, end))
+            .unwrap();
         let [rect] = boxes.as_slice() else {
             panic!("expected a single box for the boundary glyph");
         };
@@ -351,15 +377,22 @@ fn a_mounted_paragraph_defaults_to_manual_and_relayouts_only_when_hyphens_change
         (Hyphens::Manual, 4, true),
     ] {
         let old_layouts = tree.diagnostics().layouts;
-        tree.update(field, Widget::from(initial.clone().hyphens(mode)).with_key(key))
-            .unwrap();
+        tree.update(
+            field,
+            Widget::from(initial.clone().hyphens(mode)).with_key(key),
+        )
+        .unwrap();
         tree.layout(constraints).unwrap();
         assert_eq!(tree.diagnostics().layouts > old_layouts, dirty, "{mode:?}");
         let layout = tree.text_layout(render).unwrap();
         assert_eq!(layout.metrics.size.height, 20.);
         assert_eq!(layout.lines[0].width, 30.);
         assert_eq!(
-            layout.lines[0].glyphs.iter().filter(|g| g.advance > 0.).count(),
+            layout.lines[0]
+                .glyphs
+                .iter()
+                .filter(|g| g.advance > 0.)
+                .count(),
             expected_glyphs,
             "{mode:?}",
         );
@@ -367,9 +400,10 @@ fn a_mounted_paragraph_defaults_to_manual_and_relayouts_only_when_hyphens_change
         let painted = tree.paint();
         for command in painted.commands() {
             if let incular_rendering::PaintCommand::GlyphRun { run, .. } = command {
-                painted_mark |= run.glyphs.iter().any(|g| {
-                    g.cluster == 3 && g.advance > 0. && g.offset.x + run.origin.x == 30.
-                });
+                painted_mark |= run
+                    .glyphs
+                    .iter()
+                    .any(|g| g.cluster == 3 && g.advance > 0. && g.offset.x + run.origin.x == 30.);
             }
         }
         assert_eq!(painted_mark, mode == Hyphens::Manual);
@@ -401,14 +435,19 @@ fn ordinary_and_selectable_text_forward_the_discretionary_hyphen_policy() {
         let root = Directionality::new(TextDirection::Ltr, root);
         let mut tree = WidgetTree::with_text_engine(engine);
         tree.mount(root.into()).unwrap();
-        tree.layout(Constraints::loose(Size::new(90., 100.))).unwrap();
+        tree.layout(Constraints::loose(Size::new(90., 100.)))
+            .unwrap();
         let field = tree.element_with_key(&key.into()).unwrap();
         assert_eq!(tree.is_selectable_text(field), selectable);
         let layout = tree.text_layout(tree.render_id(field).unwrap()).unwrap();
         assert_eq!(layout.lines.len(), 2);
         assert_eq!(layout.lines[0].width, 20.);
         assert_eq!(
-            layout.lines[0].glyphs.iter().filter(|g| g.advance > 0.).count(),
+            layout.lines[0]
+                .glyphs
+                .iter()
+                .filter(|g| g.advance > 0.)
+                .count(),
             glyphs,
             "selectable={selectable}, hyphens={mode:?}",
         );
@@ -481,7 +520,8 @@ fn inline_selection_keeps_adjacent_placeholders_separate_with_tight_or_max_heigh
     let mut tree = WidgetTree::with_text_engine(engine);
     tree.mount(Directionality::new(TextDirection::Ltr, node).into())
         .unwrap();
-    tree.layout(Constraints::loose(Size::new(100., 100.))).unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
     let field = tree.element_with_key(&key.into()).unwrap();
     let range = TextRange::new(0, source_end);
     for (style, text_y) in [(BoxHeightStyle::Tight, 4.), (BoxHeightStyle::Max, 0.)] {
@@ -540,10 +580,18 @@ fn tight_editable_selection_through_a_hard_break_stays_on_the_short_line_without
     assert_eq!(tree.focused_keyboard_element(), None);
     controller.set_selection(TextSelection::new(0, 4));
     tree.layout(constraints).unwrap();
-    let selection: Vec<_> = tree.paint().commands().iter().filter_map(|command| match command {
-        PaintCommand::Rect { rect, color: Color::BLACK } => Some(edges(*rect)),
-        _ => None,
-    }).collect();
+    let selection: Vec<_> = tree
+        .paint()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect {
+                rect,
+                color: Color::BLACK,
+            } => Some(edges(*rect)),
+            _ => None,
+        })
+        .collect();
     assert_eq!(selection, [[0., 0., 30., 10.]]);
     assert_eq!(tree.focused_keyboard_element(), None);
     assert_eq!(tree.root(), Some(field));
@@ -848,7 +896,7 @@ fn paragraph_fade_keeps_selection_outside_and_paints_inline_widgets_inside() {
         .child(WidgetSpan::new(7))
         .child(TextSpan::new("\nB\nC\nD"));
     let marker = Color::rgba(21, 190, 87, 255);
-    let selected = Color::rgba(72, 120, 220, 150);
+    let selected = incular_widgets::DefaultSelectionStyle::DEFAULT_COLOR;
     let key = GlobalKey::new();
     let paragraph = Widget::from(
         RichParagraph::new(
@@ -1033,4 +1081,508 @@ fn inline_selection_keeps_each_of_nine_boxes_across_three_wrapped_lines() {
             close(actual, expected);
         }
     }
+}
+
+#[test]
+fn default_editable_selection_paints_the_two_tight_widths_in_the_original_scene() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_text::{BoxWidthStyle, TextEditingController, TextSelection};
+    use incular_widgets::EditableText;
+
+    const SOURCE: &str = "a b c\na b c d e f g";
+    const HIGHLIGHT: Color = Color::from_argb32(0xffffff00);
+    for segmented in [false, true] {
+        let Some((style, engine)) = flutter_test_style() else {
+            return;
+        };
+        let controller = TextEditingController::with_text(SOURCE);
+        let editable = EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .max_lines(None)
+            .paragraph_layout(segmented)
+            .style(style.font_size(14.).line_height_multiplier(2.))
+            .selection_color(HIGHLIGHT);
+        assert_eq!(
+            editable.configured_selection_width_style(),
+            BoxWidthStyle::Tight
+        );
+        let mut tree = WidgetTree::with_text_engine(engine);
+        tree.mount(editable.into()).unwrap();
+        let constraints = Constraints::tight(Size::new(800., 600.));
+        tree.layout(constraints).unwrap();
+        controller.set_selection(TextSelection::new(0, SOURCE.len()));
+        tree.layout(constraints).unwrap();
+        let highlights: Vec<_> = tree
+            .paint()
+            .commands()
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Rect { rect, color }
+                    if *color == HIGHLIGHT && rect.size.width > 0. =>
+                {
+                    Some(edges(*rect))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            highlights,
+            [[0., 10.5, 70., 33.25], [0., 33.25, 182., 56.]],
+            "segmented={segmented}",
+        );
+        assert_eq!(tree.focused_keyboard_element(), None);
+    }
+}
+
+#[test]
+fn paragraph_overflow_clips_inline_paint_only_when_needed_on_the_retained_render() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_text::TextOverflow;
+    use incular_widgets::{RichParagraph, SizedBox, WidgetSpan};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let paragraph_key = GlobalKey::new();
+    let inline_color = Color::from_argb32(0xff26835f);
+    let build = |height, overflow| {
+        let span = TextSpan::new("A")
+            .style(style.clone().font_size(14.))
+            .child(WidgetSpan::new(7));
+        let rich = RichParagraph::new(RichText::new(span).overflow(overflow))
+            .child(7, Widget::box_(Size::new(20., 20.), inline_color));
+        let paragraph = Widget::from(rich).with_key(paragraph_key);
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Align::new(
+                Alignment::TOP_LEFT,
+                SizedBox::new().height(height).child(paragraph),
+            ),
+        ))
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(40., TextOverflow::Clip)).unwrap();
+    let mut retained_render = None;
+    for (height, overflow, should_clip) in [
+        (40., TextOverflow::Clip, false),
+        (8., TextOverflow::Clip, true),
+        (8., TextOverflow::Ellipsis, true),
+        (8., TextOverflow::Visible, false),
+        (40., TextOverflow::Clip, false),
+    ] {
+        tree.update(root, build(height, overflow)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        let paragraph = tree.element_with_key(&paragraph_key.into()).unwrap();
+        let render = tree.render_id(paragraph).unwrap();
+        assert_eq!(render, *retained_render.get_or_insert(render));
+        let bounds =
+            Rect::from_origin_size(Offset::ZERO, tree.element_layout_size(paragraph).unwrap());
+        let painted = tree.paint();
+        let mut clips = Vec::new();
+        let mut saw_inline = false;
+        let mut saw_glyphs = false;
+        for command in painted.commands() {
+            match command {
+                PaintCommand::PushClip { rect } => clips.push(*rect),
+                PaintCommand::PopClip => {
+                    clips.pop().expect("balanced paragraph clip");
+                }
+                PaintCommand::Rect { color, .. } if *color == inline_color => {
+                    saw_inline = true;
+                    assert_eq!(
+                        clips.as_slice(),
+                        if should_clip {
+                            std::slice::from_ref(&bounds)
+                        } else {
+                            &[]
+                        },
+                        "inline: {overflow:?} at height {height}"
+                    );
+                }
+                PaintCommand::GlyphRun { .. } => {
+                    saw_glyphs = true;
+                    assert_eq!(
+                        clips.as_slice(),
+                        if should_clip {
+                            std::slice::from_ref(&bounds)
+                        } else {
+                            &[]
+                        },
+                        "glyphs: {overflow:?} at height {height}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert!(clips.is_empty());
+        assert!(saw_inline && saw_glyphs, "{overflow:?} at height {height}");
+    }
+}
+
+#[test]
+fn raw_paragraph_selection_leaders_follow_both_glyph_endpoints_after_the_fade() {
+    use incular_core::Color;
+    use incular_rendering::{LayerKind, LayerLink, PaintCommand};
+    use incular_text::TextOverflow;
+    use incular_widgets::{SelectionEvent, Text};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let selection_color = Color::from_argb32(0xaf6694e8);
+    let key = GlobalKey::new();
+    let controller = SelectionAreaController::new();
+    let build = |text, overflow| {
+        let paragraph = Widget::from(
+            Text::new(text)
+                .style(style.clone().font_size(14.))
+                .text_direction(TextDirection::Ltr)
+                .max_lines(Some(3))
+                .selection_color(selection_color)
+                .overflow(overflow),
+        )
+        .with_key(key);
+        Widget::selection_area(controller.clone(), paragraph)
+    };
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build("a\na\na\na", TextOverflow::Fade)).unwrap();
+    let bounds = Constraints::loose(Size::new(100., 600.));
+    tree.layout(bounds).unwrap();
+    let paragraph = tree.element_with_key(&key.into()).unwrap();
+    let start = LayerLink::new();
+    let end = LayerLink::new();
+    assert!(!tree.set_paragraph_fragment_handle_links(paragraph, 1, Some(start.clone()), None));
+    assert!(tree.set_paragraph_fragment_handle_links(
+        paragraph,
+        0,
+        Some(start.clone()),
+        Some(end.clone())
+    ));
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+
+    let painted = tree.paint();
+    let commands = painted.commands();
+    let mask = commands
+        .iter()
+        .position(|op| matches!(op, PaintCommand::PushShaderMask { .. }))
+        .unwrap();
+    let end_mask = mask
+        + commands[mask..]
+            .iter()
+            .position(|op| matches!(op, PaintCommand::PopEffect))
+            .unwrap();
+    assert!(
+        commands[..mask]
+            .iter()
+            .any(|op| matches!(op, PaintCommand::Rect { color, .. } if *color == selection_color))
+    );
+    assert!(
+        !commands[mask..]
+            .iter()
+            .any(|op| matches!(op, PaintCommand::Rect { color, .. } if *color == selection_color))
+    );
+    assert!(
+        commands[mask..end_mask]
+            .iter()
+            .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+    );
+
+    let layers = tree.compositor_layers();
+    let mut pending = vec![layers.root().unwrap()];
+    let mut matching = None;
+    while let Some(id) = pending.pop() {
+        let (_, children) = layers.layer(id).unwrap();
+        let child_kinds = children
+            .iter()
+            .map(|id| layers.layer(*id).unwrap().0)
+            .collect::<Vec<_>>();
+        if child_kinds
+            .iter()
+            .any(|layer| matches!(layer, LayerKind::Leader { .. }))
+        {
+            assert!(matching.replace(child_kinds).is_none());
+        }
+        pending.extend(children);
+    }
+    let kinds = matching.expect("the raw paragraph has actual leader children");
+    let [
+        LayerKind::Picture { .. },
+        LayerKind::ShaderMask { .. },
+        LayerKind::Leader { link: first, .. },
+        LayerKind::Leader { link: last, .. },
+    ] = kinds.as_slice()
+    else {
+        panic!("paragraph children must be highlight, faded glyphs, and then its two leaders");
+    };
+    assert_eq!((first, last), (&start, &end));
+    assert_eq!(
+        layers
+            .leader_placement(&start)
+            .unwrap()
+            .0
+            .transform_point(Offset::ZERO),
+        Offset::new(0., 14.),
+    );
+    assert_eq!(
+        layers
+            .leader_placement(&end)
+            .unwrap()
+            .0
+            .transform_point(Offset::ZERO),
+        Offset::new(14., 42.),
+    );
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::Clear)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(!start.is_linked() && !end.is_linked());
+
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(start.is_linked() && end.is_linked());
+    tree.update(root, build("new source", TextOverflow::Clip))
+        .unwrap();
+    tree.layout(bounds).unwrap();
+    let _ = tree.paint();
+    assert!(
+        !start.is_linked() && !end.is_linked(),
+        "replacing the source retires the old fragment"
+    );
+}
+
+#[test]
+fn paragraph_linking_one_fragment_does_not_publish_an_unselected_sibling() {
+    use incular_rendering::LayerLink;
+    use incular_widgets::{RichParagraph, SelectionEvent, SizedBox, WidgetSpan};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let span = TextSpan::new("AA")
+        .style(style.font_size(14.))
+        .child(WidgetSpan::new(9))
+        .child(TextSpan::new("BB"));
+    let key = GlobalKey::new();
+    let paragraph = Widget::from(
+        RichParagraph::new(RichText::new(span)).child(9, SizedBox::new().width(7.).height(14.)),
+    )
+    .with_key(key);
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Widget::selection_area(SelectionAreaController::new(), paragraph),
+        )
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 600.)))
+        .unwrap();
+    let paragraph = tree.element_with_key(&key.into()).unwrap();
+    assert_eq!(
+        tree.paragraph_selection_fragments(paragraph),
+        Some(vec![TextRange::new(0, 2), TextRange::new(5, 7)]),
+    );
+    let first = LayerLink::new();
+    let second = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(paragraph, 0, Some(first.clone()), None));
+    assert!(tree.set_paragraph_fragment_handle_links(paragraph, 1, None, Some(second.clone())));
+    let _ = tree.paint();
+    assert!(!first.is_linked() && !second.is_linked());
+
+    for (fragment, expected) in [(0, [true, false]), (1, [false, true])] {
+        tree.dispatch_paragraph_fragment_selection_event(
+            paragraph,
+            fragment,
+            SelectionEvent::SelectAll,
+        )
+        .unwrap();
+        let _ = tree.paint();
+        assert_eq!([first.is_linked(), second.is_linked()], expected);
+    }
+    assert!(tree.set_paragraph_fragment_handle_links(paragraph, 1, None, None));
+    let _ = tree.paint();
+    assert!(!first.is_linked() && !second.is_linked());
+}
+
+#[test]
+fn layout_changing_span_replacement_retires_links_even_with_identical_text() {
+    use incular_core::Color;
+    use incular_rendering::LayerLink;
+    use incular_widgets::{SelectionEvent, SizedBox};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let key = GlobalKey::new();
+    let controller = SelectionAreaController::new();
+    let build = |width, font_size, color| {
+        let text = RichText::new(
+            TextSpan::empty()
+                .child(TextSpan::new("abc").style(style.clone().font_size(font_size).color(color))),
+        );
+        let paragraph = Widget::from(text).with_key(key);
+        let body = SizedBox::new().width(width).child(paragraph);
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            Widget::selection_area(controller.clone(), body.into()),
+        ))
+    };
+    let green = Color::from_argb32(0xff448844);
+    let limits = Constraints::loose(Size::new(200., 600.));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(100., 14., Color::BLACK)).unwrap();
+    tree.layout(limits).unwrap();
+    let paragraph = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(paragraph).unwrap();
+    let start = LayerLink::new();
+    let end = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(
+        paragraph,
+        0,
+        Some(start.clone()),
+        Some(end.clone())
+    ));
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(start.is_linked() && end.is_linked());
+
+    for (width, size, expected) in [(100., 14., true), (120., 14., true), (120., 20., false)] {
+        tree.update(root, build(width, size, green)).unwrap();
+        tree.layout(limits).unwrap();
+        assert_eq!(tree.render_id(paragraph), Some(render));
+        assert_eq!(tree.element_layout_size(paragraph).unwrap().width, width);
+        let _ = tree.paint();
+        assert_eq!(
+            start.is_linked(),
+            expected,
+            "start: width {width}, font {size}"
+        );
+        assert_eq!(end.is_linked(), expected, "end: width {width}, font {size}");
+    }
+    tree.dispatch_paragraph_fragment_selection_event(paragraph, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(!start.is_linked() && !end.is_linked());
+}
+
+#[test]
+fn changing_registrar_releases_links_without_remounting_the_paragraph() {
+    use incular_rendering::LayerLink;
+    use incular_widgets::{SelectionEvent, Text};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let key = GlobalKey::new();
+    let first = SelectionAreaController::new();
+    let second = SelectionAreaController::new();
+    let build = |registry: &SelectionAreaController| {
+        let text = Widget::from(
+            Text::new("abc")
+                .style(style.clone())
+                .text_direction(TextDirection::Ltr),
+        )
+        .with_key(key);
+        Widget::selection_area(registry.clone(), text)
+    };
+    let limits = Constraints::loose(Size::new(100., 600.));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(&first)).unwrap();
+    tree.layout(limits).unwrap();
+    let label = tree.element_with_key(&key.into()).unwrap();
+    let render = tree.render_id(label).unwrap();
+    let start = LayerLink::new();
+    let end = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(
+        label,
+        0,
+        Some(start.clone()),
+        Some(end.clone())
+    ));
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(start.is_linked() && end.is_linked());
+
+    tree.update(root, build(&second)).unwrap();
+    tree.layout(limits).unwrap();
+    tree.mark_paint(label).unwrap();
+    let _ = tree.paint();
+    assert_eq!(tree.render_id(label), Some(render));
+    assert!(!start.is_linked() && !end.is_linked());
+    assert_eq!(first.registered_child_count(), 0);
+    assert_eq!(second.registered_child_count(), 1);
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(!start.is_linked() && !end.is_linked());
+}
+
+#[test]
+fn moving_a_keyed_paragraph_to_a_different_region_retires_its_old_links() {
+    use incular_rendering::LayerLink;
+    use incular_widgets::{Column, SelectionEvent, SizedBox, Text};
+
+    let Some((style, engine)) = flutter_test_style() else {
+        return;
+    };
+    let label_key = GlobalKey::new();
+    let left = SelectionAreaController::new();
+    let right = SelectionAreaController::new();
+    let build = |in_left: bool| {
+        let label = || {
+            Widget::from(
+                Text::new("abc")
+                    .style(style.clone())
+                    .text_direction(TextDirection::Ltr),
+            )
+            .with_key(label_key)
+        };
+        let empty = || Widget::from(SizedBox::shrink());
+        Widget::from(Column::new([
+            Widget::selection_area(left.clone(), if in_left { label() } else { empty() })
+                .with_key("left registrar"),
+            Widget::selection_area(right.clone(), if in_left { empty() } else { label() })
+                .with_key("right registrar"),
+        ]))
+    };
+    let limits = Constraints::loose(Size::new(100., 600.));
+    let mut tree = WidgetTree::with_text_engine(engine);
+    let root = tree.mount(build(true)).unwrap();
+    tree.layout(limits).unwrap();
+    let label = tree.element_with_key(&label_key.into()).unwrap();
+    let render = tree.render_id(label).unwrap();
+    let old = LayerLink::new();
+    assert!(tree.set_paragraph_fragment_handle_links(label, 0, Some(old.clone()), None));
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(old.is_linked());
+
+    tree.update(root, build(false)).unwrap();
+    tree.layout(limits).unwrap();
+    let _ = tree.paint();
+    assert_eq!(tree.element_with_key(&label_key.into()), Some(label));
+    assert_eq!(tree.render_id(label), Some(render));
+    assert_eq!(
+        (
+            left.registered_child_count(),
+            right.registered_child_count()
+        ),
+        (0, 1)
+    );
+    assert!(!old.is_linked());
+    tree.dispatch_paragraph_fragment_selection_event(label, 0, SelectionEvent::SelectAll)
+        .unwrap();
+    let _ = tree.paint();
+    assert!(
+        !old.is_linked(),
+        "a new region must not inherit the old handle"
+    );
 }

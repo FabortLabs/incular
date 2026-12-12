@@ -46,9 +46,7 @@ fn checked_clipboard(runtime: &mut Runtime) -> String {
 }
 
 fn action(list: Vec<ContextMenuButtonItem>, kind: ContextMenuButtonType) -> ContextMenuButtonItem {
-    let [button] = <[ContextMenuButtonItem; 1]>::try_from(list)
-        .ok()
-        .expect("one explicit option");
+    let [button] = <[ContextMenuButtonItem; 1]>::try_from(list).expect("one explicit option");
     assert_eq!(button.button_type(), kind);
     button
 }

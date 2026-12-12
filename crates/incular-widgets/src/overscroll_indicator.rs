@@ -13,24 +13,71 @@ use incular_animation::{
     AnimationController, AnimationStatus,
     physics::{SpringDescription, SpringSimulation, Tolerance},
 };
-use incular_config::{Axis, AxisDirection, Clip, TextDirection};
+use incular_config::{Alignment, Axis, AxisDirection, Clip};
 use incular_core::time::Instant;
 use incular_core::{Color, Offset, Rect, Size, Transform as CoreTransform};
-use incular_scroll::{ScrollNotification, ScrollNotificationType};
+use incular_scroll::{ScrollDragDetails, ScrollNotification, ScrollNotificationType};
 
 use crate::scroll_behavior::OverscrollStyle;
 use crate::tree::RetainedState;
-use crate::{Builder, ClipRect, NotificationListener, Stack, Transform, Widget};
+use crate::{ClipRect, NotificationDispatcher, NotificationListener, Stack, Transform, Widget};
+
+/// Confirmation raised when a glow or stretch is about to start.
+#[derive(Debug)]
+pub struct OverscrollIndicatorNotification {
+    pub leading: bool,
+    paint_offset: Cell<f32>,
+    accepted: Cell<bool>,
+}
+
+impl OverscrollIndicatorNotification {
+    #[must_use]
+    pub const fn new(leading: bool) -> Self {
+        Self {
+            leading,
+            paint_offset: Cell::new(0.),
+            accepted: Cell::new(true),
+        }
+    }
+
+    /// How far the glow paints inward from the affected edge.
+    #[must_use]
+    pub fn paint_offset(&self) -> f32 {
+        self.paint_offset.get()
+    }
+
+    /// Offsets a glowing indicator; stretching ignores this value.
+    pub fn set_paint_offset(&self, offset: f32) {
+        self.paint_offset
+            .set(if offset.is_finite() { offset } else { 0. });
+    }
+
+    #[must_use]
+    pub fn accepted(&self) -> bool {
+        self.accepted.get()
+    }
+
+    /// Vetoes this delivery, independently of stopping notification bubbling.
+    pub fn disallow_indicator(&self) {
+        self.accepted.set(false);
+    }
+}
 
 /// Flutter's `StretchEffect`: stretches its child along `axis` by
 /// `stretch_strength` (from -1 to 1), anchored at the edge it is pulled
-/// from. This is Flutter's transform fallback for renderers without its
-/// stretch shader: the child scales by `1 + |strength|` along the axis.
+/// from. Native Android and iOS use the nonlinear paint-only filter.
+/// Other targets default to Flutter's matrix fallback, which scales by
+/// `1 + |strength|` along the axis.
 #[derive(Clone)]
 pub struct StretchEffect {
     stretch_strength: f32,
     axis: Axis,
+    shader_filter: bool,
     child: Widget,
+}
+
+pub(crate) const fn default_stretch_shader() -> bool {
+    cfg!(any(target_os = "android", target_os = "ios"))
 }
 
 impl StretchEffect {
@@ -43,52 +90,63 @@ impl StretchEffect {
                 0.
             },
             axis,
+            shader_filter: default_stretch_shader(),
             child: child.into(),
         }
+    }
+
+    /// Selects the wgpu nonlinear filter or Flutter's matrix fallback.
+    /// The shader affects paint only, leaving the child's hit area in
+    /// its original layout coordinates.
+    #[must_use]
+    pub fn shader_filter(mut self, enabled: bool) -> Self {
+        self.shader_filter = enabled;
+        self
     }
 }
 
 impl From<StretchEffect> for Widget {
     fn from(value: StretchEffect) -> Self {
-        if value.stretch_strength == 0. {
-            return value.child;
+        let strength = value.stretch_strength;
+        if value.shader_filter {
+            // Keep one retained child and layer through the zero-strength
+            // bypass; do not remount content as overscroll starts or ends.
+            return Widget::from_kind(crate::tree::WidgetKind::ViewportStretch {
+                axis: value.axis,
+                strength,
+                child: value.child,
+            });
         }
-        Builder::new(move |context| {
-            let strength = value.stretch_strength;
-            let forward = strength > 0.;
-            let scale = 1. + strength.abs();
-            // `_getAlignment`: the pull edge stays put. Vertically that is
-            // the top for a forward stretch; horizontally the start, which
-            // is the right edge in right-to-left text.
-            let (transform, far_edge) = match value.axis {
-                Axis::Vertical => (CoreTransform::scale_non_uniform(1., scale), !forward),
-                Axis::Horizontal => {
-                    let rtl = context.text_direction() == Some(TextDirection::Rtl);
-                    (CoreTransform::scale_non_uniform(scale, 1.), forward == rtl)
-                }
-            };
-            let scaled = Transform::new(transform, value.child.clone()).origin(Offset::ZERO);
-            if !far_edge {
-                return scaled.into();
-            }
-            // Anchoring at the far (bottom or right) edge: move that edge to
-            // the origin, scale, and move it back.
-            let fraction = match value.axis {
-                Axis::Vertical => Offset::new(0., 1.),
-                Axis::Horizontal => Offset::new(1., 0.),
-            };
-            let inner = Widget::fractional_translation(
-                Offset::new(-fraction.x, -fraction.y),
-                true,
-                value.child.clone(),
-            );
-            Widget::fractional_translation(
-                fraction,
-                true,
-                Transform::new(transform, inner).origin(Offset::ZERO).into(),
-            )
-        })
-        .into()
+        let forward = strength > 0.;
+        let scale = 1. + strength.abs();
+        // Flutter swaps centerStart/centerEnd in RTL, then resolves the
+        // directional alignment. The two reversals cancel: a positive
+        // strength always anchors at the physical top or left.
+        let (transform, pivot) = match value.axis {
+            Axis::Vertical => (
+                CoreTransform::scale_non_uniform(1., scale),
+                if forward {
+                    Alignment::TOP_CENTER
+                } else {
+                    Alignment::BOTTOM_CENTER
+                },
+            ),
+            Axis::Horizontal => (
+                CoreTransform::scale_non_uniform(scale, 1.),
+                if forward {
+                    Alignment::CENTER_LEFT
+                } else {
+                    Alignment::CENTER_RIGHT
+                },
+            ),
+        };
+        // Keep this wrapper even at identity so scroll contents, position,
+        // and gestures stay mounted during the transition.
+        let mut effect = Transform::new(transform, value.child).alignment(pivot);
+        if strength != 0. {
+            effect = effect.filter_quality(incular_rendering::FilterQuality::Medium);
+        }
+        effect.into()
     }
 }
 
@@ -98,6 +156,7 @@ impl From<StretchEffect> for Widget {
 pub struct StretchingOverscrollIndicator {
     axis_direction: AxisDirection,
     clip_behavior: Clip,
+    shader_filter: bool,
     notification_predicate: Rc<dyn Fn(&ScrollNotification) -> bool>,
     child: Widget,
 }
@@ -108,16 +167,30 @@ impl StretchingOverscrollIndicator {
         Self {
             axis_direction,
             clip_behavior: Clip::HardEdge,
+            shader_filter: default_stretch_shader(),
             // `defaultScrollNotificationPredicate`: the nearest scroll view.
             notification_predicate: Rc::new(|notification| notification.depth == 0),
             child: child.into(),
         }
     }
 
+    /// Builds an indicator with Flutter's absent-child layout.
+    #[must_use]
+    pub fn empty(axis_direction: AxisDirection) -> Self {
+        Self::new(axis_direction, crate::SizedBox::shrink())
+    }
+
     /// Defaults to [`Clip::HardEdge`].
     #[must_use]
     pub fn clip_behavior(mut self, clip: Clip) -> Self {
         self.clip_behavior = clip;
+        self
+    }
+
+    /// Selects the nonlinear paint-only path; see [`StretchEffect::shader_filter`].
+    #[must_use]
+    pub fn shader_filter(mut self, enabled: bool) -> Self {
+        self.shader_filter = enabled;
         self
     }
 
@@ -159,6 +232,7 @@ struct StretchState {
     total_overscroll: Cell<f32>,
     viewport_dimension: Cell<Option<f32>>,
     listening: Cell<bool>,
+    accepted: Cell<bool>,
     revision: RefCell<Rc<Cell<u64>>>,
 }
 
@@ -178,6 +252,7 @@ impl StretchState {
             total_overscroll: Cell::new(0.),
             viewport_dimension: Cell::new(None),
             listening: Cell::new(false),
+            accepted: Cell::new(true),
             revision: RefCell::new(revision),
         }
     }
@@ -258,17 +333,35 @@ impl StretchState {
 
     /// `_handleScrollNotification` for a notification already filtered to
     /// this indicator's axis and predicate.
-    fn handle(&self, notification: &ScrollNotification) {
+    fn handle(&self, notification: &ScrollNotification, dispatcher: &NotificationDispatcher) {
+        if notification.kind == ScrollNotificationType::Metrics {
+            return;
+        }
         match notification.kind {
+            ScrollNotificationType::Start => {
+                self.accepted.set(true);
+                self.total_overscroll.set(0.);
+            }
             ScrollNotificationType::Overscroll => {
                 self.viewport_dimension
                     .set(Some(notification.metrics.viewport_dimension));
+                // In the pinned Flutter implementation the guard compares
+                // a runtime Type with an OverscrollNotification instance,
+                // so each delivered overscroll sends a fresh confirmation.
+                let confirmation =
+                    OverscrollIndicatorNotification::new(notification.overscroll < 0.);
+                dispatcher.dispatch(&confirmation);
+                self.accepted.set(confirmation.accepted());
+                if !confirmation.accepted() {
+                    return;
+                }
                 self.total_overscroll
                     .set(self.total_overscroll.get() + notification.overscroll);
                 if notification.velocity != 0. {
                     self.absorb_impact(notification.velocity);
-                } else if notification.overscroll != 0. {
-                    // Clamped to the viewport, the furthest one pointer pulls.
+                } else if notification.overscroll != 0.
+                    && (notification.drag_details.is_some() || notification.drag_position.is_some())
+                {
                     let viewport = notification.metrics.viewport_dimension;
                     let distance = if viewport > 0. {
                         self.total_overscroll.get() / viewport
@@ -278,9 +371,28 @@ impl StretchState {
                     self.pull(distance.clamp(-1., 1.));
                 }
             }
-            ScrollNotificationType::End | ScrollNotificationType::Update => {
-                // Incular's end carries no drag velocity: the content
-                // springs back from rest.
+            ScrollNotificationType::End => {
+                self.total_overscroll.set(0.);
+                if self.accepted.get() {
+                    let mut velocity = match notification.drag_details {
+                        Some(ScrollDragDetails::End { velocity, .. }) => {
+                            match notification.metrics.axis {
+                                Axis::Vertical => velocity.y,
+                                Axis::Horizontal => velocity.x,
+                            }
+                        }
+                        _ => 0.,
+                    };
+                    if matches!(
+                        notification.metrics.axis_direction,
+                        AxisDirection::Up | AxisDirection::Left
+                    ) {
+                        velocity = -velocity;
+                    }
+                    self.scroll_end(velocity);
+                }
+            }
+            ScrollNotificationType::Update => {
                 self.total_overscroll.set(0.);
                 self.scroll_end(0.);
             }
@@ -306,10 +418,13 @@ impl From<StretchingOverscrollIndicator> for Widget {
                 }
                 let stretch = state.overscroll.get();
                 let axis = config.axis();
-                let screen = context.viewport();
+                // Flutter compares the scroll viewport with the enclosing
+                // MediaQuery's axis size, which may override the host view.
                 let main_axis = match axis {
-                    Axis::Horizontal => screen.width,
-                    Axis::Vertical => screen.height,
+                    Axis::Horizontal => crate::MediaQuery::maybe_width_of(context)
+                        .unwrap_or_else(|| context.viewport().width),
+                    Axis::Vertical => crate::MediaQuery::maybe_height_of(context)
+                        .unwrap_or_else(|| context.viewport().height),
                 };
                 let viewport = state.viewport_dimension.get().unwrap_or(main_axis);
                 let mut strength = -stretch;
@@ -326,15 +441,16 @@ impl From<StretchingOverscrollIndicator> for Widget {
                 } else {
                     Clip::None
                 };
-                let content =
-                    ClipRect::new(StretchEffect::new(strength, axis, config.child.clone()))
-                        .clip_behavior(clip);
+                let effect = StretchEffect::new(strength, axis, config.child.clone())
+                    .shader_filter(config.shader_filter);
+                let content = ClipRect::new(effect).clip_behavior(clip);
                 let ticked = Widget::animation_ticker_with_revision(
                     state.controller.clone(),
                     false,
                     state.revision.borrow().clone(),
                     content,
                 );
+                let dispatcher = NotificationDispatcher::of(context);
                 let handler = Rc::downgrade(state);
                 let handler_config = config.clone();
                 NotificationListener::new(ticked)
@@ -343,7 +459,7 @@ impl From<StretchingOverscrollIndicator> for Widget {
                             && (handler_config.notification_predicate)(&notification)
                             && notification.metrics.axis == handler_config.axis()
                         {
-                            state.handle(&notification);
+                            state.handle(&notification, &dispatcher);
                         }
                         false
                     })
@@ -404,6 +520,7 @@ struct GlowController {
     displacement_target: Cell<f32>,
     displacement: Cell<f32>,
     pull_distance: Cell<f32>,
+    paint_offset: Cell<f32>,
     paint_offset_scroll_pixels: Cell<f32>,
 }
 
@@ -422,6 +539,7 @@ impl GlowController {
             displacement_target: Cell::new(0.5),
             displacement: Cell::new(0.5),
             pull_distance: Cell::new(0.0),
+            paint_offset: Cell::new(0.),
             paint_offset_scroll_pixels: Cell::new(0.0),
         }
     }
@@ -474,20 +592,30 @@ impl GlowController {
     }
 
     fn pull(&self, overscroll: f32, extent: f32, cross_axis_offset: f32, cross_extent: f32) {
+        if extent <= 0. || cross_extent <= 0. {
+            return;
+        }
         self.cancel_pull_timer();
         // Flutter's magic factor matching Android.
         self.pull_distance
             .set(self.pull_distance.get() + overscroll / 200.0);
+        // Flutter mutates Tween.begin before reading the tween to choose
+        // Tween.end. During a pull the controller may already be partway
+        // through the tween, so the second read sees the new beginning
+        // and the old end. Reusing the first value makes repeated pulls
+        // too dim and too small.
         let opacity = self.glow_opacity();
+        let rebound_opacity = self.tweened((opacity, self.opacity.get().1));
         self.opacity.set((
             opacity,
-            (opacity + overscroll / extent * PULL_OPACITY_GLOW_FACTOR).min(MAX_OPACITY),
+            (rebound_opacity + overscroll / extent * PULL_OPACITY_GLOW_FACTOR).min(MAX_OPACITY),
         ));
         let height = extent.min(cross_extent * WIDTH_TO_HEIGHT_FACTOR);
         let size = self.glow_size();
+        let rebound_size = self.tweened((size, self.size.get().1));
         self.size.set((
             size,
-            (1.0 - 1.0 / (0.7 * (self.pull_distance.get() * height).sqrt())).max(size),
+            (1.0 - 1.0 / (0.7 * (self.pull_distance.get() * height).sqrt())).max(rebound_size),
         ));
         self.displacement_target
             .set(cross_axis_offset / cross_extent);
@@ -611,7 +739,7 @@ impl GlowController {
         let transform = transform
             .then(CoreTransform::translation(Offset::new(
                 0.0,
-                self.paint_offset_scroll_pixels.get(),
+                self.paint_offset.get() + self.paint_offset_scroll_pixels.get(),
             )))
             .then(CoreTransform::scale_non_uniform(1.0, scale_y));
         canvas.save_transform(transform);
@@ -619,7 +747,7 @@ impl GlowController {
             Offset::ZERO,
             Size::new(size.width, height),
         ));
-        let alpha = (f32::from(color.alpha) * opacity).round().clamp(0.0, 255.0) as u8;
+        let alpha = (255. * opacity).round().clamp(0.0, 255.0) as u8;
         canvas.fill_path(
             Arc::new(circle(center, radius)),
             Color::rgba(color.red, color.green, color.blue, alpha),
@@ -668,6 +796,12 @@ impl GlowingOverscrollIndicator {
             notification_predicate: Rc::new(|notification| notification.depth == 0),
             child: child.into(),
         }
+    }
+
+    /// Builds an indicator without scroll content.
+    #[must_use]
+    pub fn empty(axis_direction: AxisDirection, color: Color) -> Self {
+        Self::new(axis_direction, color, crate::SizedBox::shrink())
     }
 
     /// Whether the leading edge glows. Defaults to true.
@@ -750,25 +884,35 @@ impl GlowIndicatorState {
     }
 
     /// `_handleScrollNotification`.
-    fn handle(&self, notification: &ScrollNotification) {
+    fn handle(&self, notification: &ScrollNotification, dispatcher: &NotificationDispatcher) {
+        if notification.kind == ScrollNotificationType::Metrics {
+            return;
+        }
         let metrics = notification.metrics;
-        // With no `OverscrollIndicatorNotification` listener the paint
-        // offset stays zero.
-        self.leading
-            .paint_offset_scroll_pixels
-            .set(-(metrics.pixels - metrics.min_scroll_extent).min(0.0));
-        self.trailing
-            .paint_offset_scroll_pixels
-            .set(-(metrics.max_scroll_extent - metrics.pixels).min(0.0));
+        self.leading.paint_offset_scroll_pixels.set(
+            -(metrics.pixels - metrics.min_scroll_extent).min(self.leading.paint_offset.get()),
+        );
+        self.trailing.paint_offset_scroll_pixels.set(
+            -(metrics.max_scroll_extent - metrics.pixels).min(self.trailing.paint_offset.get()),
+        );
         match notification.kind {
             ScrollNotificationType::Overscroll => {
-                let controller = if notification.overscroll < 0.0 {
+                let is_leading = notification.overscroll < 0.;
+                let controller = if is_leading {
                     &self.leading
                 } else if notification.overscroll > 0.0 {
                     &self.trailing
                 } else {
                     return;
                 };
+                // Like the stretch path, Flutter dispatches on every
+                // overscroll: its guard examines a runtime Type.
+                let confirmation = OverscrollIndicatorNotification::new(is_leading);
+                dispatcher.dispatch(&confirmation);
+                if !confirmation.accepted() {
+                    return;
+                }
+                controller.paint_offset.set(confirmation.paint_offset());
                 if notification.velocity != 0.0 {
                     controller.absorb_impact(notification.velocity.abs());
                 } else if let Some(position) = notification.drag_position {
@@ -855,7 +999,7 @@ impl From<GlowingOverscrollIndicator> for Widget {
         let config = Rc::new(value);
         Widget::retained_builder(
             GlowIndicatorState::new,
-            move |state, _, constraints| {
+            move |state, context, constraints| {
                 if !state.listening.replace(true) {
                     for (index, controller) in state.controllers().into_iter().enumerate() {
                         let weak = Rc::downgrade(state);
@@ -926,6 +1070,7 @@ impl From<GlowingOverscrollIndicator> for Widget {
                         );
                     }
                 }
+                let dispatcher = NotificationDispatcher::of(context);
                 let handler = Rc::downgrade(state);
                 let handler_config = config.clone();
                 NotificationListener::new(content)
@@ -934,7 +1079,7 @@ impl From<GlowingOverscrollIndicator> for Widget {
                             && (handler_config.notification_predicate)(&notification)
                             && notification.metrics.axis == handler_config.axis()
                         {
-                            state.handle(&notification);
+                            state.handle(&notification, &dispatcher);
                         }
                         false
                     })
@@ -961,7 +1106,11 @@ impl GlowController {
         self.settle_glow();
         self.pull_timer.tick(now);
         self.pull_timer_fired();
-        if self.displacement_ticker.tick(now) {
+        if self.displacement_ticker.is_active() {
+            // Its first tick establishes elapsed zero even when the
+            // controller's value has not changed yet. Without that sample,
+            // the first real displacement interval disappears.
+            self.displacement_ticker.tick(now);
             self.tick_displacement(
                 self.displacement_ticker.value() * DISPLACEMENT_CLOCK.as_secs_f32(),
             );
@@ -983,6 +1132,7 @@ pub(crate) struct ScrollOverscrollIndicator {
     axis_direction: Cell<AxisDirection>,
     stretch: StretchState,
     glow: GlowIndicatorState,
+    dispatcher: RefCell<NotificationDispatcher>,
 }
 
 impl ScrollOverscrollIndicator {
@@ -994,11 +1144,23 @@ impl ScrollOverscrollIndicator {
             axis_direction: Cell::new(axis_direction),
             stretch: StretchState::new(revision.clone()),
             glow: GlowIndicatorState::new(revision),
+            dispatcher: RefCell::new(NotificationDispatcher::default()),
         }
     }
 
-    pub(crate) fn set_style(&self, style: OverscrollStyle) {
+    pub(crate) fn set_dispatcher(&self, dispatcher: NotificationDispatcher) {
+        self.dispatcher.replace(dispatcher);
+    }
+
+    /// Updates paint options on the retained indicator. Switching kind
+    /// instead requires a fresh registration, just like replacing the
+    /// Flutter widget, so old pulls and receding animations are discarded.
+    pub(crate) fn update_style(&self, style: OverscrollStyle) -> bool {
+        if std::mem::discriminant(&self.style.get()) != std::mem::discriminant(&style) {
+            return false;
+        }
         self.style.set(style);
+        true
     }
 
     pub(crate) fn set_axis_direction(&self, axis_direction: AxisDirection) {
@@ -1018,10 +1180,11 @@ impl ScrollOverscrollIndicator {
         if notification.metrics.axis != axis_of(self.axis_direction.get()) {
             return;
         }
+        let dispatcher = self.dispatcher.borrow().clone();
         match self.style.get() {
             OverscrollStyle::None => {}
-            OverscrollStyle::Stretch => self.stretch.handle(notification),
-            OverscrollStyle::Glow { .. } => self.glow.handle(notification),
+            OverscrollStyle::Stretch { .. } => self.stretch.handle(notification, &dispatcher),
+            OverscrollStyle::Glow { .. } => self.glow.handle(notification, &dispatcher),
         }
     }
 
@@ -1044,26 +1207,50 @@ impl ScrollOverscrollIndicator {
             || self.glow.trailing.is_active()
     }
 
-    /// The scale about the pulled edge that stretches the viewport's content
-    /// (Flutter's `StretchEffect`), or `None` when it is not stretching.
-    /// Paint-only: layout and hit testing keep the plain scroll translation.
-    pub(crate) fn stretch_transform(&self, viewport: Size) -> Option<CoreTransform> {
-        if self.style.get() != OverscrollStyle::Stretch {
-            return None;
-        }
-        let stretch = self.stretch.overscroll.get();
-        if stretch == 0. {
-            return None;
-        }
+    pub(crate) fn axis(&self) -> Axis {
+        axis_of(self.axis_direction.get())
+    }
+
+    fn stretch_strength(&self) -> (Axis, f32) {
         let direction = self.axis_direction.get();
-        let mut strength = -stretch;
-        if matches!(direction, AxisDirection::Up | AxisDirection::Left) {
-            strength = -strength;
+        let overscroll = self.stretch.overscroll.get();
+        let strength = if matches!(direction, AxisDirection::Up | AxisDirection::Left) {
+            overscroll
+        } else {
+            -overscroll
+        };
+        (axis_of(direction), strength)
+    }
+
+    pub(crate) fn shader_stretch(&self) -> Option<(Axis, f32)> {
+        matches!(
+            self.style.get(),
+            OverscrollStyle::Stretch {
+                shader_filter: true
+            }
+        )
+        .then(|| self.stretch_strength())
+    }
+
+    /// The affine fallback, anchored at the pulled edge. It does not
+    /// change layout. Once painted, its matrix also places hit targets.
+    pub(crate) fn stretch_transform(&self, viewport: Size) -> Option<CoreTransform> {
+        if !matches!(
+            self.style.get(),
+            OverscrollStyle::Stretch {
+                shader_filter: false
+            }
+        ) {
+            return None;
+        }
+        let (axis, strength) = self.stretch_strength();
+        if strength == 0. {
+            return None;
         }
         let scale = 1. + strength.abs();
         // The pulled edge stays put: the far edge for a backward stretch.
         let far_edge = strength <= 0.;
-        let (scale, anchor) = match axis_of(direction) {
+        let (scale, anchor) = match axis {
             Axis::Vertical => (
                 CoreTransform::scale_non_uniform(1., scale),
                 Offset::new(0., if far_edge { viewport.height } else { 0. }),

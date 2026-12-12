@@ -14,28 +14,34 @@
 //! Every method must be called on the platform main thread. Native callbacks
 //! only queue state here; [`MobileEngine::frame`] runs the runtime.
 
+#[cfg(not(target_arch = "wasm32"))]
+mod delayed_frame_wake;
 mod entry;
 mod environment;
+mod feedback;
 pub mod text_offsets;
 
+pub use delayed_frame_wake::DelayedFrameWake;
 pub use entry::{install_application, take_application};
 pub use environment::MobileEnvironment;
+pub use feedback::MobileFeedback;
 
 use incular_config::Constraints;
 use incular_core::{
-    InputEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata, StylusMetadata,
+    InputEvent, KeyboardEvent, Offset, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
+    StylusMetadata,
     time::{Duration, Instant},
 };
 use incular_host::HostSurface;
 use incular_platform::{
     CapabilitySupport, Clipboard, NativeOperationCompletion, PhysicalSize, PlatformCapabilities,
     PlatformEvent, PlatformLifecycle, PlatformOperationError, SystemUiOverlayStyle,
-    TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle, WindowMetrics,
-    WindowOptions,
+    TextInputClientId, TextInputCommand, WindowCommand, WindowEvent, WindowId, WindowLifecycle,
+    WindowMetrics, WindowOptions,
 };
 use incular_runtime::{Application, NativeWindowCommand, RuntimeWake};
 use incular_wgpu::{SharedGpuContext, WindowSurfaceTarget};
-use std::sync::Arc;
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 /// The capabilities every mobile view honors. Everything else a desktop
 /// window can do (titles, moving, resizing, levels) does not exist on a phone.
@@ -107,6 +113,11 @@ struct BoundWindow {
     surface: Option<HostSurface>,
 }
 
+struct AndroidHandwritingHost {
+    query: Rc<dyn Fn() -> bool>,
+    requested: Rc<std::cell::Cell<bool>>,
+}
+
 /// The mobile engine: one application, its shared GPU device and the native
 /// view its first window is bound to.
 pub struct MobileEngine {
@@ -123,6 +134,10 @@ pub struct MobileEngine {
     force_frame: bool,
     /// The platform clipboard, installed on the window when it arrives.
     clipboard: Option<Box<dyn Clipboard>>,
+    feedback: Rc<RefCell<Vec<MobileFeedback>>>,
+    android_handwriting: Option<AndroidHandwritingHost>,
+    #[cfg(not(target_arch = "wasm32"))]
+    delayed_frame_wake: delayed_frame_wake::DelayedFrameWake,
 }
 
 impl MobileEngine {
@@ -134,7 +149,7 @@ impl MobileEngine {
         let launch =
             incular_platform::ApplicationActivation::Launch(application.launch_activation());
         application.handle_application_activation(launch);
-        application.set_wake_handler(wake);
+        application.set_wake_handler(wake.clone());
         let mut engine = Self {
             application,
             window: None,
@@ -144,6 +159,10 @@ impl MobileEngine {
             metrics: WindowMetrics::new(PhysicalSize::new(0, 0), 1.0),
             force_frame: false,
             clipboard: None,
+            feedback: Rc::default(),
+            android_handwriting: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            delayed_frame_wake: delayed_frame_wake::DelayedFrameWake::new(wake),
         };
         engine.apply_window_commands();
         engine
@@ -165,6 +184,47 @@ impl MobileEngine {
     pub fn process_runtime_work(&mut self) {
         self.application.process_runtime_work();
         self.apply_window_commands();
+    }
+
+    /// Supplies the host's non-reentrant Android capability query. The
+    /// separate start request is drained after text input configuration.
+    pub fn set_android_stylus_handwriting_query(&mut self, query: impl Fn() -> bool + 'static) {
+        self.android_handwriting = Some(AndroidHandwritingHost {
+            query: Rc::new(query),
+            requested: Rc::default(),
+        });
+        if let Some(id) = self.window_id() {
+            self.bind_android_handwriting(id);
+        }
+    }
+
+    /// Whether the current window asked for Android stylus handwriting.
+    pub fn take_android_stylus_handwriting_start(&mut self) -> bool {
+        self.android_handwriting
+            .as_ref()
+            .is_some_and(|host| host.requested.replace(false))
+    }
+
+    fn bind_android_handwriting(&mut self, id: WindowId) {
+        if let Some(host) = &self.android_handwriting {
+            let query = host.query.clone();
+            let requested = Rc::downgrade(&host.requested);
+            self.application
+                .set_window_android_stylus_handwriting_handler(
+                    id,
+                    move || query(),
+                    move || {
+                        if let Some(requested) = requested.upgrade() {
+                            requested.set(true);
+                        }
+                    },
+                );
+        }
+    }
+
+    /// Drains platform sound and haptic requests in their original order.
+    pub fn take_feedback(&mut self) -> Vec<MobileFeedback> {
+        std::mem::take(&mut *self.feedback.borrow_mut())
     }
 
     /// The native surface was created or replaced.
@@ -265,12 +325,44 @@ impl MobileEngine {
         }
     }
 
+    /// Offers a soft keyboard key to its client before the native fallback.
+    pub fn ime_key(&mut self, client: TextInputClientId, event: KeyboardEvent) -> bool {
+        self.window.as_ref().is_none_or(|window| {
+            self.application
+                .handle_window_ime_key(window.id, client, event)
+        })
+    }
+
     /// The system back button. Returns `false` when nothing in the app used
     /// it; the shell then leaves the app, as Flutter's `SystemNavigator.pop`.
     pub fn back_button(&mut self) -> bool {
         self.window
             .as_ref()
             .is_some_and(|window| self.application.handle_window_back_button(window.id))
+    }
+
+    /// Whether an earlier Back waited for a route's decision and now bubbles
+    /// out of the app. The shell owns the fallback, as for an immediate Back.
+    pub fn take_deferred_host_back(&mut self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| self.application.take_window_deferred_host_back(window.id))
+    }
+
+    /// Whether the mounted framework will consume a Back action.
+    #[must_use]
+    pub fn framework_handles_back(&self) -> bool {
+        self.window
+            .as_ref()
+            .is_some_and(|window| self.application.window_framework_handles_back(window.id))
+    }
+
+    /// Sends a single predictive Back stage to the mounted window.
+    pub fn back_gesture(&mut self, event: incular_platform::BackGestureEvent) -> bool {
+        self.window.as_ref().is_some_and(|window| {
+            self.application
+                .handle_window_back_gesture(window.id, event)
+        })
     }
 
     /// Takes the text input commands (show the keyboard for a field, its new
@@ -282,10 +374,45 @@ impl MobileEngine {
     }
 
     /// Takes user-selected dictionary, search, and share commands for the host.
-    pub fn take_text_selection_actions(&mut self) -> Vec<incular_platform::TextSelectionActionRequest> {
+    pub fn take_text_selection_actions(
+        &mut self,
+    ) -> Vec<incular_platform::TextSelectionActionRequest> {
         self.window.as_ref().map_or_else(Vec::new, |window| {
-            self.application.take_window_text_selection_actions(window.id)
+            self.application
+                .take_window_text_selection_actions(window.id)
         })
+    }
+
+    /// Supplies native text-processing actions to the attached surface.
+    pub fn set_process_text_actions(&mut self, actions: Vec<incular_platform::ProcessTextAction>) {
+        if let Some(window) = self.window.as_ref() {
+            self.application
+                .set_window_process_text_actions(window.id, actions);
+        }
+    }
+
+    /// Takes text-processing actions explicitly pressed by the user.
+    pub fn take_process_text_requests(&mut self) -> Vec<incular_platform::ProcessTextRequest> {
+        self.window.as_ref().map_or_else(Vec::new, |window| {
+            self.application
+                .take_window_process_text_requests(window.id)
+        })
+    }
+
+    /// Completes a previously drained request on the current surface.
+    pub fn complete_process_text_request(&mut self, token: u64, succeeded: bool) {
+        if let Some(window) = self.window.as_ref() {
+            self.application
+                .complete_window_process_text_request(window.id, token, succeeded);
+        }
+    }
+
+    /// Delivers a successful result for a text-processing request on this surface.
+    pub fn complete_process_text_result(&mut self, token: u64, text: Option<String>) {
+        if let Some(window) = self.window.as_ref() {
+            self.application
+                .complete_window_process_text_result(window.id, token, text);
+        }
     }
 
     /// Takes the system bar style the app or its annotations asked for since the
@@ -325,7 +452,7 @@ impl MobileEngine {
         self.force_frame = false;
         self.application.note_frame_requested(id);
         if self.application.simulation_capture_pending(id) {
-            surface.renderer_mut().request_capture();
+            surface.request_capture();
         }
         let logical = surface.metrics().logical_size();
         match self
@@ -334,7 +461,7 @@ impl MobileEngine {
         {
             Ok(Some((list, _))) => {
                 if let incular_host::PresentOutcome::Failed(error) =
-                    surface.present(&mut self.application, &list)
+                    surface.present(&mut self.application, list)
                 {
                     tracing::error!("Incular renderer error: {error}");
                 }
@@ -346,10 +473,12 @@ impl MobileEngine {
                     .fail_simulation_frame(id, format!("{error:?}"));
             }
         }
-        if let Some(deadline) = surface.renderer_mut().idle_trim_deadline()
-            && now >= deadline
+        if let Some(mut renderer) = surface.idle_renderer()
+            && renderer
+                .idle_trim_deadline()
+                .is_some_and(|deadline| now >= deadline)
         {
-            surface.renderer_mut().trim_idle();
+            renderer.trim_idle();
         }
         self.application.frame_requested(id) || surface.retry().retry_at().is_some()
     }
@@ -361,6 +490,31 @@ impl MobileEngine {
             window.surface.is_some()
                 && (self.force_frame || self.application.frame_requested(window.id))
         })
+    }
+
+    /// Earliest delayed frame for the currently attached native surface.
+    #[must_use]
+    pub fn frame_deadline(&self) -> Option<Instant> {
+        let window = self.window.as_ref()?;
+        window.surface.as_ref()?;
+        self.application.frame_deadline(window.id)
+    }
+
+    /// Arms the existing main-thread wake for an idle native display driver.
+    /// Hosts with their own timed looper (such as Android) can instead use
+    /// [Self::frame_deadline]. Returns immediate demand for the display
+    /// callback. The host rechecks that demand when the timer wakes it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn sync_delayed_frame_wake(&mut self) -> bool {
+        let wants_frame = self.wants_frame();
+        let deadline = if wants_frame {
+            None
+        } else {
+            self.frame_deadline()
+        };
+        self.delayed_frame_wake
+            .sync(deadline, || self.application.tokio_handle());
+        wants_frame
     }
 
     fn apply_window_commands(&mut self) {
@@ -395,6 +549,22 @@ impl MobileEngine {
             options,
             surface: None,
         });
+        if let Some(sound) = self.application.window_system_sound(id) {
+            let pending = Rc::downgrade(&self.feedback);
+            sound.bind_host(move |effect| {
+                if let Some(pending) = pending.upgrade() {
+                    pending.borrow_mut().push(MobileFeedback::Sound(effect));
+                }
+            });
+        }
+        let pending = Rc::downgrade(&self.feedback);
+        self.application
+            .set_window_haptic_feedback_handler(id, move |effect| {
+                if let Some(pending) = pending.upgrade() {
+                    pending.borrow_mut().push(MobileFeedback::Haptic(effect));
+                }
+            });
+        self.bind_android_handwriting(id);
         if let Some(clipboard) = self.clipboard.take() {
             self.application.set_window_clipboard(id, clipboard);
         }
@@ -453,6 +623,8 @@ impl MobileEngine {
         };
         self.shared_gpu.get_or_insert(shared);
         let metrics = WindowMetrics::new(size, scale);
+        // The embedder presents on the platform's frame callback thread; a
+        // compositor thread is not wired up on mobile yet (ROADMAP.md).
         window.surface = Some(HostSurface::new(window.id, renderer, metrics));
         let id = window.id;
         self.application
@@ -491,6 +663,10 @@ impl MobileEngine {
 
     fn publish_environment(&mut self) {
         if let Some(window) = self.window.as_ref() {
+            self.application.set_window_briefly_show_password(
+                window.id,
+                self.environment.briefly_show_password,
+            );
             let environment = self.environment.snapshot(self.metrics);
             self.application.handle_window_event(WindowEvent::platform(
                 window.id,

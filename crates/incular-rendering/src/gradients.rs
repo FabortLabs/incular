@@ -23,6 +23,7 @@ pub struct GradientStops {
     id: GradientId,
     stops: Arc<[GradientStop]>,
     explicit_positions: bool,
+    repeated_offsets: bool,
 }
 impl PartialEq for GradientStops {
     fn eq(&self, other: &Self) -> bool {
@@ -60,42 +61,12 @@ impl std::fmt::Display for GradientStopsError {
 
 impl std::error::Error for GradientStopsError {}
 
-/// Samples normalized stops using pad spread and premultiplied interpolation
-/// in the encoded-sRGB working space (see [`crate::working_rgba`]). At a duplicate offset the last duplicate wins, allowing a
-/// hard transition without division by zero.
+/// Samples a padded gradient in encoded sRGB. Color and alpha are
+/// interpolated independently before premultiplying the result.
 #[must_use]
 pub fn sample_gradient_stops(stops: &GradientStops, t: f32) -> [f32; 4] {
-    let stops = stops.as_slice();
-    let t = finite_or_zero(t);
-    if t <= stops[0].offset {
-        return premultiplied(stops[0].color);
-    }
-    let last = stops.last().expect("normalized stops are non-empty");
-    if t >= last.offset {
-        return premultiplied(last.color);
-    }
-    let mut left = 0;
-    for index in 1..stops.len() {
-        if stops[index].offset <= t {
-            left = index;
-        } else {
-            let a = stops[left];
-            let b = stops[index];
-            let amount = ((t - a.offset) / (b.offset - a.offset)).clamp(0., 1.);
-            let a = premultiplied(a.color);
-            let b = premultiplied(b.color);
-            return [
-                a[0] + (b[0] - a[0]) * amount,
-                a[1] + (b[1] - a[1]) * amount,
-                a[2] + (b[2] - a[2]) * amount,
-                a[3] + (b[3] - a[3]) * amount,
-            ];
-        }
-    }
-    premultiplied(last.color)
-}
-fn premultiplied(color: Color) -> [f32; 4] {
-    crate::premultiplied_working_rgba(color)
+    let [r, g, b, a] = stops.sample_straight(t);
+    [r * a, g * a, b * a, a]
 }
 /// Pad-spread linear parameter in local logical coordinates. A zero-length
 /// axis deterministically chooses the last stop (`t = 1`).
@@ -143,10 +114,14 @@ impl GradientStops {
                 color: stops[0].color,
             });
         }
+        let repeated_offsets = stops
+            .windows(2)
+            .any(|pair| pair[0].offset == pair[1].offset);
         Self {
             id: next_gradient_id(),
             stops: stops.into(),
             explicit_positions: true,
+            repeated_offsets,
         }
     }
     /// Pairs colors with optional stop positions, rejecting a mismatched list.
@@ -203,6 +178,12 @@ impl GradientStops {
         self.explicit_positions
     }
 
+    /// Repeated positions specify a hard stop, which a filtered LUT would blur.
+    #[must_use]
+    pub const fn has_repeated_offsets(&self) -> bool {
+        self.repeated_offsets
+    }
+
     /// Fades opacity without changing stop positions or RGB.
     #[must_use]
     pub fn scale_opacity(&self, factor: f32) -> Self {
@@ -240,6 +221,7 @@ impl GradientStops {
                 })
                 .collect(),
             explicit_positions: self.explicit_positions,
+            repeated_offsets: self.repeated_offsets,
         }
     }
 
@@ -248,12 +230,7 @@ impl GradientStops {
     /// the renderer's later spatial sampling step.
     #[must_use]
     pub fn interpolate(&self, other: &Self, t: f32) -> Self {
-        if self == other
-            && self
-                .stops
-                .windows(2)
-                .all(|pair| pair[0].offset != pair[1].offset)
-        {
+        if self == other && !self.repeated_offsets {
             return self.clone();
         }
         let (a, b) = (self.as_slice(), other.as_slice());
@@ -284,6 +261,7 @@ impl GradientStops {
         }
         Self {
             id: next_gradient_id(),
+            repeated_offsets: output.len() == 2 && output[0].offset == output[1].offset,
             stops: output.into(),
             explicit_positions: true,
         }
@@ -293,6 +271,28 @@ impl GradientStops {
     pub fn as_slice(&self) -> &[GradientStop] {
         &self.stops
     }
+
+    /// Padded straight encoded-sRGB sample, without dropping the RGB of
+    /// transparent stops. GPU lookup textures filter these channels
+    /// independently before applying coverage and blending.
+    #[must_use]
+    pub fn sample_straight(&self, t: f32) -> [f32; 4] {
+        let t = finite_or_zero(t);
+        let stops = self.as_slice();
+        if t < stops[0].offset {
+            return crate::working_rgba(stops[0].color);
+        }
+        let right = stops.partition_point(|stop| stop.offset <= t);
+        let a = stops[right - 1];
+        let Some(b) = stops.get(right) else {
+            return crate::working_rgba(a.color);
+        };
+        let amount = (t - a.offset) / (b.offset - a.offset);
+        let a = crate::working_rgba(a.color);
+        let b = crate::working_rgba(b.color);
+        std::array::from_fn(|i| a[i] + (b[i] - a[i]) * amount)
+    }
+
     /// Identity is computed when normalized stops are constructed, never while
     /// rendering. Clones intentionally retain the same cached GPU resource.
     #[must_use]
@@ -558,10 +558,9 @@ pub type Shader = Brush;
 
 /// Image filtering policy matching Flutter's public quality vocabulary.
 ///
-/// The current display-list backend exposes nearest-neighbour and linear
-/// sampling. `Low`, `Medium`, and `High` intentionally lower to linear until
-/// a backend grows a more expensive filter; callers still retain a stable,
-/// renderer-independent policy value.
+/// Direct image draws use the existing nearest/linear path. Isolated
+/// matrix filters can also use mipmapped linear and Mitchell cubic
+/// sampling, selected via [Self::matrix_sampling].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FilterQuality {
     None,
@@ -576,7 +575,20 @@ impl FilterQuality {
     pub const fn sampling(self) -> ImageSampling {
         match self {
             Self::None => ImageSampling::Nearest,
-            Self::Low | Self::Medium | Self::High => ImageSampling::Linear,
+            Self::Low => ImageSampling::Linear,
+            Self::Medium => ImageSampling::LinearMipmap,
+            Self::High => ImageSampling::MatrixCubic,
+        }
+    }
+
+    /// Sampling for a transformed, retained raster source. Medium differs
+    /// from Low when an output texel covers several source texels.
+    #[must_use]
+    pub const fn matrix_sampling(self) -> ImageSampling {
+        match self {
+            Self::Medium => ImageSampling::LinearMipmap,
+            Self::High => ImageSampling::MatrixCubic,
+            quality => quality.sampling(),
         }
     }
 }
@@ -587,6 +599,26 @@ impl From<FilterQuality> for ImageSampling {
     }
 }
 impl Brush {
+    /// Expresses shader positions relative to a new coordinate origin.
+    #[must_use]
+    pub fn relative_to(mut self, origin: Offset) -> Self {
+        match &mut self {
+            Self::Solid(_) => {}
+            Self::LinearGradient(gradient) => {
+                gradient.start = gradient.start - origin;
+                gradient.end = gradient.end - origin;
+            }
+            Self::RadialGradient(gradient) => {
+                gradient.center = gradient.center - origin;
+                gradient.focal = gradient.focal.map(|focal| focal - origin);
+            }
+            Self::SweepGradient(gradient) => {
+                gradient.center = gradient.center - origin;
+            }
+        }
+        self
+    }
+
     /// Interpolates shader geometry in absolute coordinates for two brushes
     /// of the same kind, including resampling their merged gradient stops.
     /// Different brush families need a policy from the caller.
@@ -606,22 +638,25 @@ impl Brush {
         let tile = |a, b| if t < 0.5 { a } else { b };
         Some(match (self, other) {
             (Self::Solid(a), Self::Solid(b)) => Self::Solid(a.lerp(b, t)),
-            (Self::LinearGradient(a), Self::LinearGradient(b)) => Self::LinearGradient(LinearGradient {
-                start: point(a.start, b.start),
-                end: point(a.end, b.end),
-                stops: a.stops.interpolate(&b.stops, t),
-                tile_mode: tile(a.tile_mode, b.tile_mode),
-            }),
-            (Self::RadialGradient(a), Self::RadialGradient(b)) => Self::RadialGradient(RadialGradient {
-                center: point(a.center, b.center),
-                radius: mix(a.radius, b.radius).max(0.),
-                stops: a.stops.interpolate(&b.stops, t),
-                tile_mode: tile(a.tile_mode, b.tile_mode),
-                focal: (a.focal.is_some() || b.focal.is_some()).then(|| {
-                    point(a.focal.unwrap_or(a.center), b.focal.unwrap_or(b.center))
-                }),
-                focal_radius: mix(a.focal_radius, b.focal_radius).max(0.),
-            }),
+            (Self::LinearGradient(a), Self::LinearGradient(b)) => {
+                Self::LinearGradient(LinearGradient {
+                    start: point(a.start, b.start),
+                    end: point(a.end, b.end),
+                    stops: a.stops.interpolate(&b.stops, t),
+                    tile_mode: tile(a.tile_mode, b.tile_mode),
+                })
+            }
+            (Self::RadialGradient(a), Self::RadialGradient(b)) => {
+                Self::RadialGradient(RadialGradient {
+                    center: point(a.center, b.center),
+                    radius: mix(a.radius, b.radius).max(0.),
+                    stops: a.stops.interpolate(&b.stops, t),
+                    tile_mode: tile(a.tile_mode, b.tile_mode),
+                    focal: (a.focal.is_some() || b.focal.is_some())
+                        .then(|| point(a.focal.unwrap_or(a.center), b.focal.unwrap_or(b.center))),
+                    focal_radius: mix(a.focal_radius, b.focal_radius).max(0.),
+                })
+            }
             (Self::SweepGradient(a), Self::SweepGradient(b)) => {
                 let (start_angle, end_angle, rotation) = match (a.end_angle, b.end_angle) {
                     (None, None) => (mix(a.start_angle, b.start_angle), None, 0.),
@@ -635,15 +670,20 @@ impl Brush {
                         // exactly equivalent explicit representation starts
                         // at zero with that start in the branch rotation.
                         let sector = |gradient: &SweepGradient| {
-                            gradient.end_angle.map_or(
-                                (0., std::f32::consts::TAU, gradient.start_angle),
-                                |end| (gradient.start_angle, end, gradient.rotation),
-                            )
+                            gradient
+                                .end_angle
+                                .map_or((0., std::f32::consts::TAU, gradient.start_angle), |end| {
+                                    (gradient.start_angle, end, gradient.rotation)
+                                })
                         };
                         let (start_a, end_a, rotation_a) = sector(a);
                         let (start_b, end_b, rotation_b) = sector(b);
                         let start = mix(start_a, start_b).max(0.);
-                        (start, Some(mix(end_a, end_b).max(start)), mix(rotation_a, rotation_b))
+                        (
+                            start,
+                            Some(mix(end_a, end_b).max(start)),
+                            mix(rotation_a, rotation_b),
+                        )
                     }
                 };
                 Self::SweepGradient(SweepGradient {

@@ -52,9 +52,11 @@ direction; other values return a typed missing-direction error.
 
 Ten exact pinned cases pair across equality, interpolation, mixed
 operators, diagnostics, factories, and missing direction. The three
-additional Dart identity cases are partial: Rust preserves the value
-when both endpoints match, but a Copy value has no Dart reference
-identity. The authored retained SliverPadding probe verifies that
+additional originals at :128, :297, and :303 now pair through `lerp_ref`:
+the same input reference is returned unchanged, distinct equal values
+return owned data, and two missing endpoints stay absent. Mixed insets
+still retain their physical and logical sides until LTR or RTL resolution.
+The authored retained SliverPadding probe verifies that
 LTR→RTL→LTR moves the same child across x=16,22,16 with y=22 and
 unchanged 58×50 size. The Rust checks also cover existing sliver
 corrections and implicit animations. All 15 focused configuration and
@@ -163,6 +165,24 @@ does not exclude taps in the clipped corners: its input boundary
 remains the layout box. Clip.none emits no clip. Native compares both
 paint contours and live hit testing, including a miss outside the box.
 The exact original, authored control and 34 focused Rust cases passed.
+
+### Custom superellipse clipper and pointer bounds
+
+The pinned authored `superellipse_custom_pointer_test.dart` distinguishes
+the rounded paint contour, outer rectangle, and layout box. With a custom
+40×30 clip inset to (10,10), the rounded-away corner (10,10) still gets a
+touch; the left exterior and exact right and bottom edges do not. Moving
+the clip to (15,10) via its notifier moves both the painted outline and
+input boundary on the same mounted listener. Turning painted clipping off
+does not widen the custom pointer boundary.
+
+`ClipRSuperellipse` now accepts an existing clip delegate or a concrete
+custom clipper. The mounted native counterpart verifies actual pointer
+delivery, painted-path bounds, no child relayout on notification, and
+no paint clip under `Clip::None`. The default remains layout-box hit
+testing. The pinned probe and all 27 focused native tests passed, including
+typed retained layer and directional corner controls. No original
+registration was added.
 
 ## Superellipse to circle morph keeps three distinct edges
 

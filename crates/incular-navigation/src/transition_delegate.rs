@@ -26,9 +26,9 @@ pub enum PageExiting {
     Pop,
     /// Flutter `markForComplete`: the route leaves at once.
     Complete,
-    /// Flutter `markForRemove`: the route leaves at once. Incular routes
-    /// carry no completion result, so this differs from
-    /// [`Self::Complete`] only in what it records.
+    /// Flutter `markForRemove`: the route leaves at once. Like
+    /// [`Self::Complete`], it completes an awaited route without a
+    /// supplied result; its recorded departure reason is different.
     Remove,
 }
 
@@ -322,6 +322,16 @@ impl PageTransitionDecisions {
     pub(crate) fn record_immediate_removal(&mut self, route: RouteId, previous: Option<RouteId>) {
         self.entering.remove(&route);
         self.exiting.insert(route, (PageExiting::Remove, previous));
+    }
+
+    pub(crate) fn record_immediate_replacement(
+        &mut self,
+        old: RouteId,
+        new: RouteId,
+        previous: Option<RouteId>,
+    ) {
+        self.record_immediate_removal(old, previous);
+        self.entering.insert(new, PageEntering::Add);
     }
 
     /// Merges a later update's decisions over these. Entering decisions of

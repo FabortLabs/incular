@@ -66,14 +66,40 @@ fn mount_tight(
     root
 }
 
+/// These automatic-scrollbar fixtures paint white list rows. The neutral
+/// track and thumb are rectangular, unlike an explicitly rounded overlay.
+/// Rects are in the scene's coordinates: the thumb is a picture at the
+/// origin of its own translated layer.
+fn scrollbar_rect_fills(tree: &mut WidgetTree) -> Vec<(incular_core::Rect, Color)> {
+    let mut offsets = vec![Offset::ZERO];
+    let mut fills = Vec::new();
+    for command in visible(&tree.paint()).commands() {
+        let offset = *offsets.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                offsets.push(offset + transform.translation_offset());
+            }
+            PaintCommand::PopTransform => {
+                offsets.pop();
+            }
+            PaintCommand::Rect { rect, color } if *color != Color::WHITE => fills.push((
+                incular_core::Rect::from_origin_size(rect.origin + offset, rect.size),
+                *color,
+            )),
+            PaintCommand::RRect {
+                brush: incular_rendering::Brush::Solid(color),
+                ..
+            } if *color != Color::WHITE => panic!("automatic scrollbar rounded a neutral fill"),
+            _ => {}
+        }
+    }
+    fills
+}
+
 fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
-    tree.paint()
-        .commands()
-        .iter()
-        .filter_map(|command| match command {
-            PaintCommand::RRect { rrect, .. } => Some(rrect.rect),
-            _ => None,
-        })
+    scrollbar_rect_fills(tree)
+        .into_iter()
+        .map(|(rect, _)| rect)
         .collect()
 }
 
@@ -201,16 +227,22 @@ fn overlay_scrollbar_drag_and_track_share_geometry() {
     assert_eq!(controller.offset(), 100.);
     assert!(tree.scrollbar_pointer(PointerPhase::Up, Offset::new(96., 60.)));
 
-    // A track click below the thumb pages one viewport toward it; a click
+    // A track click below the thumb animates 80% of a viewport; a click
     // above pages back. Both derive from the same painted geometry.
     assert!(controller.jump_to(0.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 90.)));
-    assert_eq!(controller.offset(), 100.);
+    let now = Instant::now();
+    tree.pump_scroll_flings(now, false);
+    tree.pump_scroll_flings(now + std::time::Duration::from_millis(100), false);
+    assert_eq!(controller.offset(), 80.);
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)));
+    let next = now + std::time::Duration::from_millis(120);
+    tree.pump_scroll_flings(next, false);
+    tree.pump_scroll_flings(next + std::time::Duration::from_millis(100), false);
     assert_eq!(controller.offset(), 0.);
 }
 
@@ -517,9 +549,9 @@ fn overlay_scrollbar_cached_paint_updates_hit_geometry() {
 
 #[test]
 fn raw_scrollbar_geometry_covers_orientations() {
-    // Flutter 3.41.7 widgets/scrollbar.dart: `_kScrollbarThickness` is 6.0 and
+    // Flutter 3.50.0 widgets/scrollbar.dart: `_kScrollbarThickness` is 6.0 and
     // the thumb length is max(minLength 18.0, trackExtent * viewport / content).
-    // Vertical track 100: 100 * 100 / 500 = 20. Horizontal track 120: 120 * 100 / 500 = 24.
+    // Each position has content spanning five of its own viewport lengths.
     // The thumb is shown explicitly (thumbVisibility: true) so geometry is visible.
     for (orientation, track_origin, track_size, thumb_size) in [
         (
@@ -547,12 +579,17 @@ fn raw_scrollbar_geometry_covers_orientations() {
             Size::new(24., 6.),
         ),
     ] {
+        let axis = match orientation {
+            RawScrollbarOrientation::Bottom | RawScrollbarOrientation::Top => Axis::Horizontal,
+            _ => Axis::Vertical,
+        };
+        let viewport = axis.main_extent(track_size);
         let controller = ScrollController::new();
         controller
-            .try_set_metrics_context(Axis::Vertical, false)
+            .try_set_metrics_context(axis, false)
             .expect("free controller declares context");
         controller
-            .update_extents(500., 100.)
+            .update_extents(5. * viewport, viewport)
             .expect("free controller publishes");
         let mut bar = RawScrollbar::new(controller);
         bar.set_style(RawScrollbarStyle {
@@ -1243,7 +1280,7 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     };
     let panicking = || {
         TwoDimensionalChildDelegate::new(10, 12, |_| -> Option<Widget> {
-            panic!("application measurement failure")
+            panic!("application child builder failure")
         })
     };
     let view = |delegate: TwoDimensionalChildDelegate<Widget>| -> Widget {
@@ -1262,13 +1299,25 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     assert!(vertical.begin_activity());
     let horizontal_attachment = horizontal.attachment_id().expect("H owned");
     let vertical_attachment = vertical.attachment_id().expect("V owned");
-    // Swapping in the failing delegate clears the child cache, so the
-    // next layout actually measures — straight into the panic.
+    // The mounted child builder itself is contained. Deliberately fail
+    // from the framework's reporter, outside that recovery boundary.
     tree.update(root, view(panicking())).expect("update");
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        tree.layout(Constraints::tight(Size::new(100., 100.)))
+        incular_core::FlutterError::with_error_handler(
+            |details| {
+                assert_eq!(
+                    details.summary().as_str(),
+                    "application child builder failure"
+                );
+                panic!("application error reporter failed");
+            },
+            || tree.layout(Constraints::tight(Size::new(100., 100.))),
+        )
     }));
-    assert!(outcome.is_err(), "measurement panic propagates");
+    assert_eq!(
+        outcome.unwrap_err().downcast_ref::<&str>().copied(),
+        Some("application error reporter failed"),
+    );
     // Pair preserved across the unwind: same owners, same identities,
     // activities still open — nothing torn down, nothing orphaned.
     assert_eq!(horizontal.metric_owner(), Some(tree.tree_id()));
@@ -1871,8 +1920,8 @@ fn raw_press_during_open_activity_takes_over_silently() {
 #[test]
 fn raw_takeover_mid_drag_stays_silent_on_release() {
     // Another bracket taking over mid-drag retires the drag's token: the
-    // stale release emits nothing and the newer activity stays open.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    // stale movement is ignored, release emits nothing, and the newer activity stays open.
+    use incular_scroll::ScrollNotificationType::{End, Start};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1890,11 +1939,16 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(controller.end_activity());
     assert!(controller.begin_activity());
-    assert!(bar.pointer_move(size, Offset::new(116., 50.)));
+    assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
+    assert_eq!(
+        controller.offset(),
+        0.,
+        "the retired press cannot move the new activity"
+    );
     bar.pointer_up();
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, End, Start, Update],
+        &[Start, End, Start],
         "stale release adds no End"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
@@ -1904,9 +1958,9 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
 #[test]
 fn raw_reentrant_start_listener_takes_over_quietly() {
     // A Start listener taking ownership mid-press bumps the generation
-    // without emitting: the press's moves and release still bracket
-    // exactly once around it.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    // without emitting. The retired pointer cannot move or finish that
+    // activity, but the listener's live handle can finish it once.
+    use incular_scroll::ScrollNotificationType::{End, Start};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1933,12 +1987,17 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
     let size = Size::new(120., 100.);
     let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
-    assert!(bar.pointer_move(size, Offset::new(116., 50.)));
+    assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
+    assert_eq!(
+        controller.offset(),
+        0.,
+        "the retired press cannot move the new activity"
+    );
     bar.pointer_up();
     // The press token went stale at takeover, so release stayed silent;
     // the retained takeover token still owns the open bracket. (The
     // subscription stays: it only takes over once, on Start.)
-    assert_eq!(events.borrow().as_slice(), &[Start, Update]);
+    assert_eq!(events.borrow().as_slice(), &[Start]);
     let taken = taken_handle
         .borrow_mut()
         .take()
@@ -1946,7 +2005,7 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
     assert!(!controller.begin_activity());
     assert!(taken.is_current(), "retained takeover is current");
     assert!(taken.finish());
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Start, End]);
 }
 
 #[test]
@@ -2095,20 +2154,12 @@ fn two_dimensional_delegate_and_constraints() {
     );
 }
 
-/// Alpha of the first painted thumb/track rrect, or `None` when nothing is
-/// painted (the scrollbar is fully transparent or not scrollable).
+/// Alpha of the first painted scrollbar fill, or `None` when hidden.
 fn painted_alpha(tree: &mut WidgetTree, now: Instant) -> Option<u8> {
     tree.update_compositor(now).expect("compositor");
-    tree.paint()
-        .commands()
-        .iter()
-        .find_map(|command| match command {
-            PaintCommand::RRect {
-                brush: incular_rendering::Brush::Solid(color),
-                ..
-            } => Some(color.alpha),
-            _ => None,
-        })
+    scrollbar_rect_fills(tree)
+        .first()
+        .map(|(_, color)| color.alpha)
 }
 
 fn ms(millis: u64) -> Duration {

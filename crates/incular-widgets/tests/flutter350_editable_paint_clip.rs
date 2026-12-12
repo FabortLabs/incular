@@ -57,7 +57,7 @@ fn editable_only_clips_overflow_and_applies_the_actual_requested_mode() {
             let mut depth = 0;
             let mut clips = Vec::new();
             let mut max_glyph_x = 0.0_f32;
-            for command in paint.commands() {
+            for command in paint.expanded().commands() {
                 match command {
                     PaintCommand::PushClip { rect } => {
                         clips.push((ClipCoverage::HardEdge, *rect));
@@ -131,7 +131,7 @@ fn isolated_overflow_clip_reuses_layer_and_updates_the_cached_contents() {
         let mut within_clip = false;
         let mut painted_selection = false;
         let mut result = None;
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushClipRRect {
                     isolation: Some(id),
@@ -185,7 +185,7 @@ fn single_line_caret_is_fully_revealed_at_the_horizontal_viewport_edge() {
         tree.layout(Constraints::tight(Size::new(width, 30.)))
             .unwrap();
         tree.update_compositor(now).unwrap();
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let caret = list
             .commands()
             .iter()
@@ -257,6 +257,7 @@ fn fitting_right_aligned_editor_reserves_the_caret_margin_inside_the_box() {
     tree.update_compositor(now).unwrap();
     let caret = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -298,7 +299,7 @@ fn one_pixel_viewport_records_the_requested_clip_without_losing_its_text() {
         let painted = tree.paint();
         let mut counts = Vec::new();
         let mut glyph_count = 0;
-        for command in painted.commands() {
+        for command in painted.expanded().commands() {
             match command {
                 PaintCommand::PushClip { rect } => {
                     counts.push(ClipCoverage::HardEdge);

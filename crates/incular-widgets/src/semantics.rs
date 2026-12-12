@@ -6,7 +6,7 @@ use incular_semantics::{
     SemanticTextAttributes, SemanticsInputType, TextSelection,
 };
 use smart_default::SmartDefault;
-use std::{rc::Rc, sync::Arc};
+use std::{fmt, rc::Rc, sync::Arc};
 use typed_builder::TypedBuilder;
 
 use crate::{
@@ -72,6 +72,8 @@ pub struct Semantics {
     value: Option<AttributedString>,
     #[builder(default, setter(strip_option, into))]
     description: Option<AttributedString>,
+    #[builder(default, setter(skip))]
+    attributed_text_fields: u8,
     #[builder(default)]
     actions: Vec<SemanticAction>,
     #[builder(default, setter(skip))]
@@ -102,8 +104,14 @@ pub struct Semantics {
     on_dismiss: Option<Rc<dyn Fn() + 'static>>,
     #[builder(default)]
     state: SemanticState,
+    /// Explicit container values keep the annotation when switched off.
+    #[builder(default, setter(skip))]
+    container_configured: bool,
     #[builder(default)]
     block_user_actions: bool,
+    /// Explicit true and false keep the same annotation when toggled.
+    #[builder(default, setter(strip_option))]
+    exclude_semantics: Option<bool>,
     #[builder(default, setter(skip))]
     // The outer option keeps the explicit annotation when a caller clears
     // its tag, so handling that update does not remount the subtree.
@@ -111,10 +119,18 @@ pub struct Semantics {
     #[builder(default, setter(strip_option))]
     locale_for_subtree: Option<incular_config::Locale>,
     #[builder(default, setter(strip_option, into))]
+    traversal_parent_identifier: Option<Arc<str>>,
+    #[builder(default, setter(strip_option, into))]
+    traversal_child_identifier: Option<Arc<str>>,
+    #[builder(default, setter(strip_option, into))]
     child: Option<Widget>,
 }
 
 impl Semantics {
+    const TEXT_LABEL: u8 = 1;
+    const TEXT_VALUE: u8 = 2;
+    const TEXT_DESCRIPTION: u8 = 4;
+
     /// Sets the pronunciation locale for this annotation and its descendants.
     #[must_use]
     pub fn locale_for_subtree(mut self, locale: incular_config::Locale) -> Self {
@@ -127,6 +143,14 @@ impl Semantics {
     #[must_use]
     pub fn block_user_actions(mut self, block: bool) -> Self {
         self.block_user_actions = block;
+        self
+    }
+
+    /// Keeps this annotation but includes or excludes its child's semantic
+    /// subtree. This does not disable layout, paint, or ordinary input.
+    #[must_use]
+    pub fn exclude_semantics(mut self, exclude: bool) -> Self {
+        self.exclude_semantics = Some(exclude);
         self
     }
 
@@ -148,6 +172,7 @@ impl Semantics {
             label: None,
             value: None,
             description: None,
+            attributed_text_fields: 0,
             actions: Vec::new(),
             custom_actions: Vec::new(),
             bound_callbacks: Vec::new(),
@@ -163,11 +188,30 @@ impl Semantics {
             on_long_press: None,
             on_dismiss: None,
             state: SemanticState::default(),
+            container_configured: false,
             block_user_actions: false,
+            exclude_semantics: None,
             tag_for_children: None,
             locale_for_subtree: None,
+            traversal_parent_identifier: None,
+            traversal_child_identifier: None,
             child: Some(child.into()),
         }
+    }
+
+    /// Gives this node a unique name that semantic traversal children can target.
+    #[must_use]
+    pub fn traversal_parent_identifier(mut self, identifier: impl Into<Arc<str>>) -> Self {
+        self.traversal_parent_identifier = Some(identifier.into());
+        self
+    }
+
+    /// Places this node under the named traversal parent. If the parent
+    /// is absent, this branch is omitted from accessibility.
+    #[must_use]
+    pub fn traversal_child_identifier(mut self, identifier: impl Into<Arc<str>>) -> Self {
+        self.traversal_child_identifier = Some(identifier.into());
+        self
     }
 
     /// Sets the semantic role (e.g. Button, Header, TextField).
@@ -221,6 +265,7 @@ impl Semantics {
     #[must_use]
     pub fn label(mut self, label: impl Into<String>) -> Self {
         self.label = Some(AttributedString::new(label));
+        self.attributed_text_fields &= !Self::TEXT_LABEL;
         self
     }
 
@@ -236,6 +281,7 @@ impl Semantics {
     #[must_use]
     pub fn value(mut self, value: impl Into<String>) -> Self {
         self.value = Some(AttributedString::new(value));
+        self.attributed_text_fields &= !Self::TEXT_VALUE;
         self
     }
 
@@ -243,6 +289,7 @@ impl Semantics {
     #[must_use]
     pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = Some(AttributedString::new(description));
+        self.attributed_text_fields &= !Self::TEXT_DESCRIPTION;
         self
     }
 
@@ -250,6 +297,7 @@ impl Semantics {
     #[must_use]
     pub fn attributed_label(mut self, label: AttributedString) -> Self {
         self.label = Some(label);
+        self.attributed_text_fields |= Self::TEXT_LABEL;
         self
     }
 
@@ -257,6 +305,7 @@ impl Semantics {
     #[must_use]
     pub fn attributed_value(mut self, value: AttributedString) -> Self {
         self.value = Some(value);
+        self.attributed_text_fields |= Self::TEXT_VALUE;
         self
     }
 
@@ -264,6 +313,7 @@ impl Semantics {
     #[must_use]
     pub fn attributed_hint(mut self, hint: AttributedString) -> Self {
         self.description = Some(hint);
+        self.attributed_text_fields |= Self::TEXT_DESCRIPTION;
         self
     }
 
@@ -423,16 +473,18 @@ impl Semantics {
         self
     }
 
-    /// Flutter's `container`: this annotation is always its own accessibility
-    /// node, even without a label or role.
+    /// Flutter's `container`: when true, this annotation has its own
+    /// accessibility node even without a label or role. Explicitly setting
+    /// either value retains the same widget when the flag changes.
     #[must_use]
     pub fn container(mut self, container: bool) -> Self {
         self.state.container = container;
+        self.container_configured = true;
         self
     }
 
-    /// Flutter's `explicitChildNodes`: when this node merges its descendants
-    /// (see [`crate::MergeSemantics`]), its children stay separate nodes.
+    /// Flutter's `explicitChildNodes`: descendants must create their own
+    /// nodes instead of contributing compatible annotations to this one.
     #[must_use]
     pub fn explicit_child_nodes(mut self, explicit: bool) -> Self {
         self.state.explicit_child_nodes = explicit;
@@ -472,9 +524,12 @@ impl Semantics {
         self
     }
 
-    pub(crate) fn as_custom_painter_region(mut self) -> Self {
-        // Flutter assembles the region directly as a semantic node and
-        // gives this tag to the synthetic node, not to a widget child.
+    pub(crate) fn into_custom_painter_region(mut self) -> Self {
+        // Flutter assembles each declared region as a separate semantic
+        // node, even when the region has only a plain label. Do not let
+        // the generic implicit-text policy merge it into a larger target.
+        self.state.container = true;
+        // The source tag belongs to the synthetic node, not its child.
         if let Some(Some(tag)) = self.tag_for_children.take() {
             self.state.add_tag(tag);
         }
@@ -494,7 +549,10 @@ impl Semantics {
 
     /// Flutter's platform hit-test override for this semantic node.
     #[must_use]
-    pub fn hit_test_behavior(mut self, behavior: incular_semantics::SemanticsHitTestBehavior) -> Self {
+    pub fn hit_test_behavior(
+        mut self,
+        behavior: incular_semantics::SemanticsHitTestBehavior,
+    ) -> Self {
         self.state.hit_test_behavior = behavior;
         self
     }
@@ -580,7 +638,7 @@ impl Semantics {
 
     #[must_use]
     pub fn required(mut self, required: bool) -> Self {
-        self.state.required = required;
+        self.state.set_required_state(Some(required));
         self
     }
 
@@ -609,8 +667,17 @@ impl Semantics {
     #[must_use]
     pub fn min_value(mut self, value: impl Into<String>) -> Self {
         let value = value.into();
-        self.state.numeric_min = value.trim().parse::<f64>().ok().filter(|number| number.is_finite());
-        Arc::make_mut(self.state.value_bounds_text.get_or_insert_with(Arc::default)).min = Some(value);
+        self.state.numeric_min = value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite());
+        Arc::make_mut(
+            self.state
+                .value_bounds_text
+                .get_or_insert_with(Arc::default),
+        )
+        .min = Some(value);
         self
     }
 
@@ -618,8 +685,17 @@ impl Semantics {
     #[must_use]
     pub fn max_value(mut self, value: impl Into<String>) -> Self {
         let value = value.into();
-        self.state.numeric_max = value.trim().parse::<f64>().ok().filter(|number| number.is_finite());
-        Arc::make_mut(self.state.value_bounds_text.get_or_insert_with(Arc::default)).max = Some(value);
+        self.state.numeric_max = value
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .filter(|number| number.is_finite());
+        Arc::make_mut(
+            self.state
+                .value_bounds_text
+                .get_or_insert_with(Arc::default),
+        )
+        .max = Some(value);
         self
     }
 
@@ -648,9 +724,6 @@ impl Semantics {
         self.state
             .annotation_flags
             .set(SemanticAnnotationFlag::Header, is_header);
-        if is_header {
-            self.role = Some(SemanticRole::Heading);
-        }
         self
     }
 
@@ -837,12 +910,11 @@ impl Semantics {
     /// Receives a request to move the accessibility cursor forward by
     /// a character, with the original selection-extension flag.
     #[must_use]
-    pub fn on_move_cursor_forward_by_character(
-        self,
-        callback: impl Fn(bool) + 'static,
-    ) -> Self {
+    pub fn on_move_cursor_forward_by_character(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorForwardByCharacter { extend_selection: false },
+            SemanticAction::MoveCursorForwardByCharacter {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorForwardByCharacter { extend_selection } = action {
                     callback(extend_selection);
@@ -854,12 +926,11 @@ impl Semantics {
     /// Receives a request to move the accessibility cursor backward by
     /// a character, with the original selection-extension flag.
     #[must_use]
-    pub fn on_move_cursor_backward_by_character(
-        self,
-        callback: impl Fn(bool) + 'static,
-    ) -> Self {
+    pub fn on_move_cursor_backward_by_character(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorBackwardByCharacter { extend_selection: false },
+            SemanticAction::MoveCursorBackwardByCharacter {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorBackwardByCharacter { extend_selection } = action {
                     callback(extend_selection);
@@ -873,7 +944,9 @@ impl Semantics {
     #[must_use]
     pub fn on_move_cursor_forward_by_word(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorForwardByWord { extend_selection: false },
+            SemanticAction::MoveCursorForwardByWord {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorForwardByWord { extend_selection } = action {
                     callback(extend_selection);
@@ -887,7 +960,9 @@ impl Semantics {
     #[must_use]
     pub fn on_move_cursor_backward_by_word(self, callback: impl Fn(bool) + 'static) -> Self {
         self.with_bound_callback(
-            SemanticAction::MoveCursorBackwardByWord { extend_selection: false },
+            SemanticAction::MoveCursorBackwardByWord {
+                extend_selection: false,
+            },
             move |action| {
                 if let SemanticAction::MoveCursorBackwardByWord { extend_selection } = action {
                     callback(extend_selection);
@@ -903,16 +978,27 @@ impl Semantics {
         self.with_bound_callback(SemanticAction::Focus, move |_| callback())
     }
 
+    /// Handles a request to reveal this node instead of the default viewport
+    /// behavior. The callback is masked with the other user actions.
+    #[must_use]
+    pub fn on_show_on_screen(self, callback: impl Fn() + 'static) -> Self {
+        self.with_bound_callback(SemanticAction::ShowOnScreen, move |_| callback())
+    }
+
     /// Notifies the handler when assistive technology focuses this node.
     #[must_use]
     pub fn on_did_gain_accessibility_focus(self, callback: impl Fn() + 'static) -> Self {
-        self.with_bound_callback(SemanticAction::DidGainAccessibilityFocus, move |_| callback())
+        self.with_bound_callback(SemanticAction::DidGainAccessibilityFocus, move |_| {
+            callback()
+        })
     }
 
     /// Notifies the handler when assistive technology leaves this node.
     #[must_use]
     pub fn on_did_lose_accessibility_focus(self, callback: impl Fn() + 'static) -> Self {
-        self.with_bound_callback(SemanticAction::DidLoseAccessibilityFocus, move |_| callback())
+        self.with_bound_callback(SemanticAction::DidLoseAccessibilityFocus, move |_| {
+            callback()
+        })
     }
 
     fn with_bound_callback(
@@ -921,8 +1007,7 @@ impl Semantics {
         callback: impl Fn(SemanticAction) + 'static,
     ) -> Self {
         let kind = action.kind();
-        self.bound_callbacks
-            .retain(|binding| binding.kind != kind);
+        self.bound_callbacks.retain(|binding| binding.kind != kind);
         self.bound_callbacks.push(BoundSemanticAction {
             kind,
             callback: Rc::new(callback),
@@ -948,6 +1033,20 @@ impl Semantics {
     pub fn on_decrease(mut self, callback: impl Fn() + 'static) -> Self {
         self.on_decrease = Some(Rc::new(callback));
         self.action(SemanticAction::Decrement)
+    }
+
+    /// Handles a semantic ScrollToOffset action without requiring the
+    /// annotated widget to own a built-in scroll controller.
+    #[must_use]
+    pub fn on_scroll_to_offset(self, callback: impl Fn(f64, f64) + 'static) -> Self {
+        self.with_bound_callback(
+            SemanticAction::ScrollToOffset { x: 0., y: 0. },
+            move |action| {
+                if let SemanticAction::ScrollToOffset { x, y } = action {
+                    callback(x, y);
+                }
+            },
+        )
     }
 
     #[must_use]
@@ -1000,12 +1099,17 @@ impl Semantics {
     #[must_use]
     pub fn explicit(&self) -> Option<crate::ExplicitSemantics> {
         debug_assert!(
-            self.state.annotation_flags.get(SemanticAnnotationFlag::ScopesRoute) != Some(true)
+            self.state
+                .annotation_flags
+                .get(SemanticAnnotationFlag::ScopesRoute)
+                != Some(true)
                 || self.state.explicit_child_nodes,
             "explicit_child_nodes must be true if scopes_route is true",
         );
         let has_metadata = self.role.is_some()
             || self.locale_for_subtree.is_some()
+            || self.traversal_parent_identifier.is_some()
+            || self.traversal_child_identifier.is_some()
             || self.label.is_some()
             || self.value.is_some()
             || self.description.is_some()
@@ -1018,14 +1122,31 @@ impl Semantics {
         if !has_metadata {
             return None;
         }
-        let role = self.role.unwrap_or(SemanticRole::GenericContainer);
+        let role = self.role.unwrap_or_else(|| {
+            if cfg!(all(target_arch = "wasm32", target_os = "unknown"))
+                && self
+                    .state
+                    .annotation_flags
+                    .get(SemanticAnnotationFlag::Header)
+                    == Some(true)
+            {
+                SemanticRole::Heading
+            } else {
+                SemanticRole::GenericContainer
+            }
+        });
         let attributes = |item: &Option<AttributedString>| {
             item.as_ref()
                 .map_or_else(Vec::new, |item| item.attributes().to_vec())
         };
         let mut state = self.state.clone();
-        let mut configured_attributes =
-            state.text_attributes.take().map_or_else(SemanticTextAttributes::default, |data| {
+        if self.traversal_parent_identifier.is_some() || self.traversal_child_identifier.is_some() {
+            state.container = true;
+        }
+        let mut configured_attributes = state
+            .text_attributes
+            .take()
+            .map_or_else(SemanticTextAttributes::default, |data| {
                 Arc::unwrap_or_clone(data)
             });
         configured_attributes.label = attributes(&self.label);
@@ -1049,6 +1170,46 @@ impl Semantics {
     }
 }
 
+impl fmt::Display for Semantics {
+    /// Describes the explicitly configured accessibility annotation.
+    /// This does not include inherited or merged descendant text.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "Semantics(container: {}, properties: SemanticsProperties",
+            self.state.container
+        )?;
+        if let Some(role) = self.role {
+            write!(f, ", role: {role:?}")?;
+        }
+        for (plain, attributed, property, flag) in [
+            ("label", "attributedLabel", &self.label, Self::TEXT_LABEL),
+            ("value", "attributedValue", &self.value, Self::TEXT_VALUE),
+            (
+                "hint",
+                "attributedHint",
+                &self.description,
+                Self::TEXT_DESCRIPTION,
+            ),
+        ] {
+            let Some(property) = property else { continue };
+            let styled =
+                self.attributed_text_fields & flag != 0 || !property.attributes().is_empty();
+            let name = if styled { attributed } else { plain };
+            if !styled || !property.as_str().is_empty() {
+                write!(f, ", {name}: {}", property.diagnostic_value())?;
+            }
+        }
+        f.write_str(")")
+    }
+}
+
+impl fmt::Debug for Semantics {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
 impl From<Semantics> for Widget {
     fn from(value: Semantics) -> Self {
         let explicit = value.explicit();
@@ -1063,14 +1224,37 @@ impl From<Semantics> for Widget {
             .child
             .unwrap_or_else(|| crate::SizedBox::shrink().into());
         let tags_children = value.tag_for_children.is_some();
+        let configures_exclusion = value.exclude_semantics.is_some();
+        if value.exclude_semantics == Some(true) {
+            widget = widget.exclude_semantics();
+        }
+        // An independently bound focus action cannot be placed on the very
+        // node whose own Focus widget also publishes its keyboard action.
+        let conflicts_with_child_focus = value
+            .bound_callbacks
+            .iter()
+            .any(|binding| binding.kind == SemanticActionKind::Focus)
+            && matches!(widget.kind(), WidgetKind::Gesture { callbacks, .. }
+                if callbacks.annotates_focus && callbacks.include_semantics && callbacks.focus_node.is_some());
+        let keeps_container_annotation =
+            value.container_configured && !widget.blocks_preceding_semantic_siblings();
         if tags_children
+            || configures_exclusion
+            || keeps_container_annotation
             || (explicit.is_some()
-                && (value.state.explicit_child_nodes
+                && ((value.state.container && !widget.blocks_preceding_semantic_siblings())
+                    || value.state.explicit_child_nodes
                     || widget.has_explicit_semantics()
-                    || widget.excludes_semantics_subtree()))
+                    || widget.excludes_semantics_subtree()
+                    || conflicts_with_child_focus))
         {
-            // An excluded child does not exclude its parent's annotation.
-            // Preserve that boundary, just as for tags and nested metadata.
+            // Keep an explicit container's identity separate from its
+            // child's type and from changes to explicitChildNodes. A
+            // direct BlockSemantics is already the owning sibling boundary.
+            // An excluded child must not exclude its parent's annotation.
+            // Keep the same owning annotation across explicit exclusion or
+            // container toggles. A fused default annotation need not allocate
+            // a proxy solely for unspecified container behavior.
             widget = Widget::from_kind(WidgetKind::ProxyLayout {
                 mode: ChildLayoutMode::SemanticAnnotation,
                 child: Some(widget),
@@ -1081,6 +1265,12 @@ impl From<Semantics> for Widget {
         }
         if let Some(explicit) = explicit {
             widget = widget.semantics(explicit);
+        }
+        if value.traversal_parent_identifier.is_some() || value.traversal_child_identifier.is_some()
+        {
+            let properties = widget.semantic_properties_mut();
+            properties.traversal_parent = value.traversal_parent_identifier;
+            properties.traversal_child = value.traversal_child_identifier;
         }
         if let Some(Some(tag)) = value.tag_for_children {
             widget = widget.with_semantic_child_tag(tag);

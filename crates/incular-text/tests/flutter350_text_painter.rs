@@ -631,9 +631,7 @@ fn clipping_mixed_line_heights_keeps_the_retained_lines_actual_height() {
     assert!(engine.register_font_bytes_as("Clip Ahem", std::fs::read(path).unwrap()));
     let style = TextStyle::default().font_family("Clip Ahem").font_size(10.);
     let span = TextSpan::new("small\n").children([
-        TextSpan::new("big")
-            .style(style.clone().font_size(30.))
-            .into(),
+        TextSpan::new("big").style(style.clone().font_size(30.)),
         TextSpan::new("\nsmall"),
     ]);
     let shape = engine.layout_rich_with_options(
@@ -1752,7 +1750,7 @@ fn painter_creation_and_disposal_dispatch_the_same_stable_identity() {
 
     let events = events.borrow();
     assert_eq!(events.len(), 4);
-    for pair in events.chunks_exact(2) {
+    for pair in events.as_chunks::<2>().0 {
         assert_eq!(pair[0].library, "painting");
         assert_eq!(pair[1].library, "painting");
         assert_eq!(pair[0].id, pair[1].id);
@@ -1797,7 +1795,6 @@ fn invalid_utf16_replaces_the_entire_run_and_reports_once_without_failing_layout
 }
 
 #[test]
-#[ignore = "Parley wraps non-ASCII Unicode breakable space separators instead of hanging them"]
 fn text_caret_preserves_unicode_trailing_space_policies_at_tight_width() {
     let Some((mut engine, style)) = centered_width_ahem() else {
         return;
@@ -1848,34 +1845,50 @@ fn fixed_width_realignment_matches_fresh_geometry_without_changing_the_source_la
         ("loose end  \nnext word", TextDirection::Ltr),
         ("אבג \u{200c}דה   \nXYZ", TextDirection::Rtl),
     ] {
-        let options = TextLayoutOptions::new(Some(80.), TextAlign::Left)
-            .text_direction(direction);
+        let options = TextLayoutOptions::new(Some(80.), TextAlign::Left).text_direction(direction);
         let original = engine.layout_with_options(source, &style, options);
         let original_offsets: Vec<_> = original.lines.iter().map(|line| line.offset).collect();
         let _ = original.line_caret_positions(0);
         let mut edited = original.clone();
-        for align in [TextAlign::Right, TextAlign::Center, TextAlign::Start, TextAlign::Left] {
-            let fresh = engine.layout_with_options(
-                source,
-                &style,
-                TextLayoutOptions { align, ..options },
-            );
+        for align in [
+            TextAlign::Right,
+            TextAlign::Center,
+            TextAlign::Start,
+            TextAlign::Left,
+        ] {
+            let fresh =
+                engine.layout_with_options(source, &style, TextLayoutOptions { align, ..options });
             TextLayout::realign_fixed_width(&mut edited, 80., align, direction);
             assert_eq!(edited.metrics, fresh.metrics);
             assert_eq!(edited.glyph_count(), fresh.glyph_count());
             assert_eq!(edited.lines.len(), fresh.lines.len());
             let near = |actual: f32, expected: f32| {
-                assert!((actual - expected).abs() < 0.0001,
-                    "{direction:?} {align:?} {source:?}: {actual} != {expected}");
+                assert!(
+                    (actual - expected).abs() < 0.0001,
+                    "{direction:?} {align:?} {source:?}: {actual} != {expected}"
+                );
             };
-            for (index, (actual, expected)) in edited.lines.iter().zip(fresh.lines.iter()).enumerate() {
+            for (index, (actual, expected)) in
+                edited.lines.iter().zip(fresh.lines.iter()).enumerate()
+            {
                 near(actual.offset, expected.offset);
                 assert_eq!(actual.width, expected.width);
                 assert_eq!(actual.glyphs.len(), expected.glyphs.len());
                 let original_glyphs = &original.lines[index].glyphs;
-                for ((a, b), source_glyph) in actual.glyphs.iter().zip(expected.glyphs.iter()).zip(original_glyphs.iter()) {
-                    assert_eq!(a.id, b.id, "{direction:?} {align:?} {source:?}, line {index}");
-                    assert_eq!(a.cluster, source_glyph.cluster, "alignment changes only positions");
+                for ((a, b), source_glyph) in actual
+                    .glyphs
+                    .iter()
+                    .zip(expected.glyphs.iter())
+                    .zip(original_glyphs.iter())
+                {
+                    assert_eq!(
+                        a.id, b.id,
+                        "{direction:?} {align:?} {source:?}, line {index}"
+                    );
+                    assert_eq!(
+                        a.cluster, source_glyph.cluster,
+                        "alignment changes only positions"
+                    );
                     near(a.offset.x, b.offset.x);
                     near(a.offset.y, b.offset.y);
                 }
@@ -1897,7 +1910,13 @@ fn fixed_width_realignment_matches_fresh_geometry_without_changing_the_source_la
                 near(a.rect.size.width, b.rect.size.width);
             }
         }
-        assert!(original.lines.iter().map(|line| line.offset).eq(original_offsets));
+        assert!(
+            original
+                .lines
+                .iter()
+                .map(|line| line.offset)
+                .eq(original_offsets)
+        );
     }
 }
 
@@ -1916,12 +1935,20 @@ fn selection_height_policies_keep_line_leading_distinct_from_strut_ink() {
         (Some(true), 34., 7.5, [2., 32.]),
         (Some(false), 34., 9.5, [2., 32.]),
     ] {
-        let style = if force.is_none() { style.clone().height(Some(2.)) } else { style.clone() };
+        let style = if force.is_none() {
+            style.clone().height(Some(2.))
+        } else {
+            style.clone()
+        };
         let mut p = painter(TextSpan::new("ab\ncd\nef").style(style), TextDirection::Ltr);
         if let Some(force) = force {
             p.set_strut_style(Some(
-                StrutStyle::new().font_family("FlutterTest").font_size(20.)
-                    .height(1.5).leading(0.2).force_strut_height(force),
+                StrutStyle::new()
+                    .font_family("FlutterTest")
+                    .font_size(20.)
+                    .height(1.5)
+                    .leading(0.2)
+                    .force_strut_height(force),
             ));
         }
         p.layout_with_engine(&mut engine, 0., 40.).unwrap();
@@ -1929,23 +1956,45 @@ fn selection_height_policies_keep_line_leading_distinct_from_strut_ink() {
             let origin = line as f32 * line_height;
             for (height, [top, bottom]) in [
                 (H::Max, [0., line_height]),
-                (H::IncludeLineSpacingTop, [if line == 0 { spacing } else { 0. }, line_height]),
-                (H::IncludeLineSpacingMiddle, [
-                    if line == 0 { spacing } else { spacing * 0.5 },
-                    if line == 2 { line_height } else { line_height + spacing * 0.5 },
-                ]),
-                (H::IncludeLineSpacingBottom, [
-                    spacing,
-                    if line == 2 { line_height } else { line_height + spacing },
-                ]),
+                (
+                    H::IncludeLineSpacingTop,
+                    [if line == 0 { spacing } else { 0. }, line_height],
+                ),
+                (
+                    H::IncludeLineSpacingMiddle,
+                    [
+                        if line == 0 { spacing } else { spacing * 0.5 },
+                        if line == 2 {
+                            line_height
+                        } else {
+                            line_height + spacing * 0.5
+                        },
+                    ],
+                ),
+                (
+                    H::IncludeLineSpacingBottom,
+                    [
+                        spacing,
+                        if line == 2 {
+                            line_height
+                        } else {
+                            line_height + spacing
+                        },
+                    ],
+                ),
                 (H::Strut, strut_box),
             ] {
-                let boxes = p.boxes_for_selection(TextRange::new(start, start + 2), height, W::Tight)
+                let boxes = p
+                    .boxes_for_selection(TextRange::new(start, start + 2), height, W::Tight)
                     .unwrap();
                 assert_eq!(boxes.len(), 1);
                 let box_ = boxes[0].rect;
                 assert_eq!(box_.origin.y, origin + top, "{force:?}, {line}, {height:?}");
-                assert_eq!(box_.origin.y + box_.size.height, origin + bottom, "{force:?}, {line}, {height:?}");
+                assert_eq!(
+                    box_.origin.y + box_.size.height,
+                    origin + bottom,
+                    "{force:?}, {line}, {height:?}"
+                );
             }
         }
     }
@@ -1961,16 +2010,464 @@ fn strut_height_style_without_a_strut_uses_each_runs_line_height() {
     let mut engine = TextEngine::with_system_fonts(false);
     assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
     let span = TextSpan::new("a")
-        .style(TextStyle::new().font_family("FlutterTest").font_size(10.).height(Some(2.)))
+        .style(
+            TextStyle::new()
+                .font_family("FlutterTest")
+                .font_size(10.)
+                .height(Some(2.)),
+        )
         .child(TextSpan::new("b").style(TextStyle::new().font_size(20.).height(Some(1.5))))
         .child(TextSpan::new("c").style(TextStyle::new().font_size(8.).height(Some(0.5))));
     let mut p = painter(span, TextDirection::Ltr);
     p.layout_with_engine(&mut engine, 0., 80.).unwrap();
-    let boxes = p.boxes_for_selection(
-        TextRange::new(0, 3), BoxHeightStyle::Strut, BoxWidthStyle::Tight,
-    ).unwrap();
-    let heights: Vec<_> = boxes.iter().map(|b| {
-        (b.rect.origin.y, b.rect.origin.y + b.rect.size.height)
-    }).collect();
+    let boxes = p
+        .boxes_for_selection(
+            TextRange::new(0, 3),
+            BoxHeightStyle::Strut,
+            BoxWidthStyle::Tight,
+        )
+        .unwrap();
+    let heights: Vec<_> = boxes
+        .iter()
+        .map(|b| (b.rect.origin.y, b.rect.origin.y + b.rect.size.height))
+        .collect();
     assert_eq!(heights, [(7.5, 27.5), (0., 30.), (19.5, 23.5)]);
+}
+
+#[test]
+fn breakable_unicode_separators_keep_real_hard_and_soft_line_boundaries() {
+    let Some((mut engine, style)) = centered_width_ahem() else {
+        return;
+    };
+    for space in ['\u{1680}', '\u{2000}', '\u{2009}'] {
+        for (text, expected) in [
+            (format!("A{space}"), vec![(14., true)]),
+            (format!("A{space}\nB"), vec![(14., true), (14., true)]),
+            (format!("A{space}B"), vec![(14., false), (14., true)]),
+        ] {
+            let mut p = painter(
+                TextSpan::new(text.clone()).style(style.clone()),
+                TextDirection::Ltr,
+            );
+            p.layout_with_engine(&mut engine, 0., 14.).unwrap();
+            let actual: Vec<_> = p
+                .line_metrics()
+                .unwrap()
+                .iter()
+                .map(|line| (line.width, line.hard_break))
+                .collect();
+            assert_eq!(actual, expected, "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn min_and_max_intrinsic_widths_use_the_shaped_ahem_breaks() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Intrinsics", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Intrinsics")
+        .font_size(10.);
+    for (source, limit, min, max) in [
+        ("X X X", None, 10., 50.),
+        ("X X X", Some(1), 50., 50.),
+        ("X X XXXX", Some(2), 40., 80.),
+        ("X X XXXX XX", Some(2), 40., 110.),
+        ("XXXXXXXX XXXX XX X", Some(2), 80., 180.),
+        ("X XX XXXX XXXXXXXX", Some(2), 80., 180.),
+        ("XX  ", None, 20., 40.),
+        ("", None, 0., 0.),
+        ("XX\nXXX X", None, 30., 50.),
+    ] {
+        let mut painter = painter(
+            TextSpan::new(source).style(style.clone()),
+            TextDirection::Ltr,
+        );
+        painter.set_max_lines(limit).unwrap();
+        assert_eq!(
+            painter.min_intrinsic_width(),
+            Err(TextPainterError::NeedsLayout)
+        );
+        painter
+            .layout_with_engine(&mut engine, 0., f32::INFINITY)
+            .unwrap();
+        let assert_widths = |painter: &TextPainter| {
+            let got_min = painter.min_intrinsic_width().unwrap();
+            let got_max = painter.max_intrinsic_width().unwrap();
+            assert!(
+                (got_min - min).abs() < 0.001,
+                "{source:?} {limit:?}: min {got_min} != {min}"
+            );
+            assert!(
+                (got_max - max).abs() < 0.001,
+                "{source:?} {limit:?}: max {got_max} != {max}"
+            );
+        };
+        assert_widths(&painter);
+        // Width changes without a new paragraph retain its intrinsic values.
+        if limit != Some(2) {
+            painter.layout_with_engine(&mut engine, 20., 35.).unwrap();
+            assert_widths(&painter);
+        }
+        painter.dispose().unwrap();
+        assert_eq!(
+            painter.min_intrinsic_width(),
+            Err(TextPainterError::Disposed)
+        );
+    }
+}
+
+#[test]
+fn intrinsic_breaks_measure_inline_widget_width_with_the_surrounding_runs() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Inline Intrinsics", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Inline Intrinsics")
+        .font_size(10.);
+    let mut painter = painter(
+        TextSpan::empty().style(style).children([
+            InlineSpan::from(TextSpan::new("X ")),
+            InlineSpan::from(WidgetSpan::sized(1, Size::new(120., 40.))),
+            InlineSpan::from(TextSpan::new(" X")),
+        ]),
+        TextDirection::Ltr,
+    );
+    painter
+        .layout_with_engine(&mut engine, 0., f32::INFINITY)
+        .unwrap();
+    assert!((painter.min_intrinsic_width().unwrap() - 120.).abs() < 0.001);
+    assert!((painter.max_intrinsic_width().unwrap() - 160.).abs() < 0.001);
+}
+
+#[test]
+fn custom_ellipsis_consumes_shaped_advance_but_does_not_extend_selection() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Marker Test", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Marker Test")
+        .font_size(10.);
+    let mut painter = painter(TextSpan::new("XXXXXX").style(style), TextDirection::Ltr);
+    painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+    painter.layout_with_engine(&mut engine, 0., 35.).unwrap();
+    assert!(painter.did_exceed_max_lines().unwrap());
+    assert_eq!(painter.shaped_layout().unwrap().glyph_count(), 3);
+    assert_eq!(painter.shaped_layout().unwrap().retained_source_end(), 1);
+    let line = painter.line_metrics().unwrap()[0];
+    assert_eq!(line.end, 1);
+    assert!((line.width - 10.).abs() < 0.001);
+    assert!((painter.min_intrinsic_width().unwrap() - 60.).abs() < 0.001);
+    assert!((painter.max_intrinsic_width().unwrap() - 60.).abs() < 0.001);
+    assert_eq!(painter.plain_text(), "XXXXXX");
+    assert_eq!(
+        painter
+            .tight_boxes_for_selection(TextRange::new(0, 1))
+            .unwrap()
+            .len(),
+        1
+    );
+    assert!(
+        painter
+            .tight_boxes_for_selection(TextRange::new(1, 2))
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(
+        painter.set_ellipsis(Some(String::new())),
+        Err(TextPainterError::InvalidEllipsis)
+    );
+    assert_eq!(painter.ellipsis(), Some("ee"));
+
+    painter.set_ellipsis(None).unwrap();
+    assert_eq!(
+        painter.min_intrinsic_width(),
+        Err(TextPainterError::NeedsLayout)
+    );
+    painter.layout_with_engine(&mut engine, 0., 35.).unwrap();
+    assert!(!painter.did_exceed_max_lines().unwrap());
+    assert_eq!(painter.line_metrics().unwrap().len(), 2);
+}
+
+#[test]
+fn marker_hits_do_not_escape_the_retained_source_in_either_direction() {
+    use incular_text::TextAffinity::{Downstream, Upstream};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Marker Edges", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Marker Edges")
+        .font_size(10.);
+    for (direction, expected) in [
+        (
+            TextDirection::Ltr,
+            [
+                (0, Downstream),
+                (0, Downstream),
+                (1, Upstream),
+                (1, Downstream),
+                (1, Downstream),
+                (1, Downstream),
+                (1, Downstream),
+            ],
+        ),
+        (
+            TextDirection::Rtl,
+            [
+                (0, Downstream),
+                (0, Downstream),
+                (0, Downstream),
+                (1, Upstream),
+                (1, Upstream),
+                (1, Upstream),
+                (1, Upstream),
+            ],
+        ),
+    ] {
+        let mut painter = painter(TextSpan::new("XXXXXX").style(style.clone()), direction);
+        painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+        painter.layout_with_engine(&mut engine, 0., 35.).unwrap();
+        assert!(painter.line_metrics().unwrap()[0].hard_break);
+        for (x, expected) in [-1., 0., 5., 12., 24., 32., 40.].into_iter().zip(expected) {
+            let pos = painter
+                .position_for_offset(incular_core::Offset::new(x, 5.))
+                .unwrap();
+            assert_eq!(
+                (pos.offset, pos.affinity),
+                expected,
+                "{direction:?} at x={x}"
+            );
+        }
+    }
+    for width in [5., 15.] {
+        let mut painter = painter(
+            TextSpan::new("XXXXXX").style(style.clone()),
+            TextDirection::Ltr,
+        );
+        painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+        painter.layout_with_engine(&mut engine, 0., width).unwrap();
+        assert!(painter.did_exceed_max_lines().unwrap());
+        assert_eq!(painter.line_metrics().unwrap()[0].width, 0.);
+        assert!(!painter.line_metrics().unwrap()[0].hard_break);
+        assert!(
+            painter
+                .tight_boxes_for_selection(TextRange::new(0, 1))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn an_unpaintable_marker_keeps_first_source_cluster_carets() {
+    use incular_text::TextAffinity::{Downstream, Upstream};
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Narrow Marker", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Narrow Marker")
+        .font_size(10.);
+    for (source, max_lines, y, start) in [("XXXXXX", None, 5., 0), ("X\nXXXXXX", Some(2), 15., 2)] {
+        for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+            for width in [5., 15.] {
+                let mut painter = painter(TextSpan::new(source).style(style.clone()), direction);
+                painter.set_max_lines(max_lines).unwrap();
+                painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+                painter.layout_with_engine(&mut engine, 0., width).unwrap();
+                let line = *painter.line_metrics().unwrap().last().unwrap();
+                let left = if direction == TextDirection::Rtl {
+                    width
+                } else {
+                    0.
+                };
+                assert_eq!(
+                    line.left,
+                    left,
+                    "{source:?}, {direction:?}, {width}: {:?}, paint {:?}; raw {:?}",
+                    painter.line_metrics().unwrap(),
+                    painter.paint_offset().unwrap(),
+                    painter
+                        .shaped_layout()
+                        .unwrap()
+                        .lines
+                        .iter()
+                        .map(|line| (
+                            line.start,
+                            line.end,
+                            line.offset,
+                            line.hanging_advance,
+                            line.visible_advance
+                        ))
+                        .collect::<Vec<_>>(),
+                );
+                assert_eq!(line.width, 0.);
+                assert!(!line.hard_break);
+                for (x, expected) in [
+                    (left - 1., (start, Downstream)),
+                    (left + 4., (start, Downstream)),
+                    (left + 5., (start + 1, Upstream)),
+                    (left + 30., (start + 1, Upstream)),
+                ] {
+                    let pos = painter
+                        .position_for_offset(incular_core::Offset::new(x, y))
+                        .unwrap();
+                    assert_eq!(
+                        (pos.offset, pos.affinity),
+                        expected,
+                        "{source:?}, {direction:?}, width {width} at x={x}"
+                    );
+                }
+                assert!(
+                    painter
+                        .tight_boxes_for_selection(TextRange::new(start, start + 1))
+                        .unwrap()
+                        .is_empty()
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn capped_multiline_ellipsis_still_permits_intrinsic_word_breaks() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("Ahem Capped Marker", std::fs::read(path).unwrap()));
+    let style = TextStyle::default()
+        .font_family("Ahem Capped Marker")
+        .font_size(10.);
+    let mut painter = painter(TextSpan::new("X X X X X").style(style), TextDirection::Ltr);
+    painter.set_max_lines(Some(2)).unwrap();
+    painter.set_ellipsis(Some("ee".to_owned())).unwrap();
+    for width in [f32::INFINITY, 35.] {
+        painter.layout_with_engine(&mut engine, 0., width).unwrap();
+        assert!(
+            (painter.min_intrinsic_width().unwrap() - 10.).abs() < 0.001,
+            "width {width}"
+        );
+        assert!((painter.max_intrinsic_width().unwrap() - 90.).abs() < 0.001);
+        assert_eq!(painter.did_exceed_max_lines().unwrap(), width.is_finite());
+    }
+}
+
+#[test]
+fn an_ellipsis_marker_is_a_shaping_boundary_not_a_ligature_suffix() {
+    let Some(path) = std::env::var_os("INCULAR_PARITY_LIGATURE_FONT") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(
+        engine.register_font_bytes_as("TextPainter Marker Serif", std::fs::read(path).unwrap())
+    );
+    let style = TextStyle::default()
+        .font_family("TextPainter Marker Serif")
+        .font_size(40.);
+    let mut shape = |source: &str| {
+        let mut sample = painter(
+            TextSpan::new(source).style(style.clone()),
+            TextDirection::Ltr,
+        );
+        sample
+            .layout_with_engine(&mut engine, 0., f32::INFINITY)
+            .unwrap();
+        sample
+    };
+    let plain = shape("fi");
+    assert_eq!(
+        plain.shaped_layout().unwrap().glyph_count(),
+        1,
+        "fixture font must form fi"
+    );
+    let f = shape("f").width().unwrap();
+    let widths = [
+        ("i", f + shape("i").width().unwrap() + 0.2),
+        ("#", f + shape("#").width().unwrap() + 0.2),
+    ];
+    for (marker, width) in widths {
+        let mut result = painter(
+            TextSpan::new("fWWWW").style(style.clone()),
+            TextDirection::Ltr,
+        );
+        result.set_ellipsis(Some(marker.to_owned())).unwrap();
+        result.layout_with_engine(&mut engine, 0., width).unwrap();
+        assert!(result.did_exceed_max_lines().unwrap());
+        assert_eq!(result.shaped_layout().unwrap().retained_source_end(), 1);
+        let boxes = result
+            .tight_boxes_for_selection(TextRange::new(0, 1))
+            .unwrap();
+        assert_eq!(
+            boxes.len(),
+            1,
+            "marker {marker:?} must not swallow the source f"
+        );
+        assert!((boxes[0].rect.size.width - (width - 0.2)).abs() < 0.02);
+        assert!((result.line_metrics().unwrap()[0].width - f).abs() < 0.02);
+        assert_eq!(result.shaped_layout().unwrap().glyph_count(), 2);
+        assert!(result.shaped_layout().unwrap().placeholders.is_empty());
+        assert!(
+            result
+                .tight_boxes_for_selection(TextRange::new(1, 2))
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn public_strut_line_metrics_separate_run_height_from_layout_boxes() {
+    use incular_text::StrutStyle;
+    let Ok(path) = std::env::var("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let mut engine = TextEngine::new();
+    assert!(engine.register_font_bytes_as("FlutterTest", std::fs::read(path).unwrap()));
+    let span = TextSpan::new("Hello\n")
+        .style(
+            TextStyle::default()
+                .font_family("FlutterTest")
+                .font_size(30.),
+        )
+        .child(TextSpan::new("Second line!\n").style(TextStyle::default().font_size(5.)))
+        .child(TextSpan::new("Third line!\n").style(TextStyle::default().font_size(25.)));
+    let mut p = painter(span, TextDirection::Ltr);
+    for (force, baselines) in [
+        (false, [22.5, 42.45, 65.75, 90.75, 115.75]),
+        (true, [13.15, 30.15, 47.15, 64.15, 81.15]),
+    ] {
+        p.set_strut_style(Some(
+            StrutStyle::new()
+                .font_family("FlutterTest")
+                .font_size(14.)
+                .height(1.1)
+                .leading(0.1)
+                .force_strut_height(force),
+        ));
+        p.layout_with_engine(&mut engine, 0., 200.).unwrap();
+        let lines = p.line_metrics().unwrap();
+        assert_eq!(lines.len(), 5);
+        for (i, (&height, baseline)) in [30., 5., 25., 25., 25.].iter().zip(baselines).enumerate() {
+            let line = &lines[i];
+            assert_eq!(line.height, height);
+            assert!((line.ascent - height * 0.75).abs() < 0.001);
+            assert!((line.descent - height * 0.25).abs() < 0.001);
+            assert!(
+                (line.baseline - baseline).abs() < 0.001,
+                "force={force} line={i}: {:?} expected {baseline}",
+                line
+            );
+        }
+    }
 }

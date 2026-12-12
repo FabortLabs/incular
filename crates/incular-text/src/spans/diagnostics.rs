@@ -111,7 +111,9 @@ impl TextStyle {
         if let Some(value) = &self.locale {
             fields.push(message("locale", value.clone()));
         }
-        if let Some(value) = self.foreground {
+        if let Some(paint) = &self.foreground_paint {
+            fields.push(message("foreground", format!("{paint:?}")));
+        } else if let Some(value) = self.foreground {
             fields.push(color("foreground", value));
         }
         if let Some(value) = self.background {
@@ -173,6 +175,7 @@ impl TextStyle {
 fn cursor_description(cursor: MouseCursor) -> Option<String> {
     let kind = match cursor {
         MouseCursor::Defer => return None,
+        MouseCursor::Uncontrolled => return Some("uncontrolled".to_owned()),
         MouseCursor::Basic => "basic",
         MouseCursor::Click => "click",
         MouseCursor::Text => "text",

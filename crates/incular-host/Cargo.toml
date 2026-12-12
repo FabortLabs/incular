@@ -9,12 +9,13 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-host"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true
@@ -34,3 +35,9 @@ incular-platform = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-wgpu = { workspace = true }
+
+[dev-dependencies]
+# Headless renderers in tests need a native backend; shells pick theirs.
+incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
+incular-widgets = { workspace = true }
+pollster = { workspace = true }

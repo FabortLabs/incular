@@ -53,7 +53,8 @@ fn backdrop_with(
         blur,
         blend_mode,
         enabled,
-        matrix,
+        stage: None,
+        matrix: matrix.map(std::sync::Arc::new),
         image_filter: None,
         backdrop_key: None,
         generation: 1,
@@ -118,19 +119,27 @@ fn src_over_backdrop_filters_execute() {
 }
 
 #[test]
+#[cfg(not(incular_d3d11))]
+fn isolated_backdrop_filters_execute() {
+    for mode in [BlendMode::Src, BlendMode::Multiply, BlendMode::Screen] {
+        assert!(unsupported_effect(&backdrop_command(4., true, mode)).is_none());
+    }
+}
+
+#[test]
 fn active_backdrops_with_another_blend_mode_report_unsupported_effect() {
-    let error = unsupported_effect(&backdrop_command(4., true, BlendMode::Multiply))
-        .expect("a multiply blur must report");
+    let error = unsupported_effect(&backdrop_command(4., true, BlendMode::SoftLight))
+        .expect("a soft-light blur must report");
     assert!(
         matches!(error, RendererError::UnsupportedBackdropFilter),
         "unexpected outcome: {error:?}"
     );
-    assert!(error.to_string().contains("blend mode other than srcOver"));
+    assert!(error.to_string().contains("backdrop filter blend mode"));
     let matrix = backdrop_with(
         GaussianBlur::uniform(0.),
         Some(Transform::scale(2.)),
         true,
-        BlendMode::Screen,
+        BlendMode::Overlay,
     );
     assert!(matches!(
         unsupported_effect(&matrix),
@@ -166,10 +175,9 @@ fn ordinary_commands_have_no_unsupported_outcome() {
 }
 
 #[test]
-fn composed_backdrop_filters_execute_and_morphology_reports_unsupported() {
-    // paint-001: a colour or composed backdrop filter runs as a chain of
-    // blur, matrix and colour passes; dilation and erosion have no backdrop
-    // pass and fail the frame instead of drawing as another filter.
+fn composed_backdrop_filters_accept_morphology_stages() {
+    // A composed backdrop filter may mix color, blur, matrix and real
+    // morphology passes, without falling back to a different filter.
     use incular_rendering::{ColorFilter, ImageFilter};
     let with_filter = |filter: ImageFilter| {
         let PaintCommand::PushBackdropFilter {
@@ -191,6 +199,7 @@ fn composed_backdrop_filters_execute_and_morphology_reports_unsupported() {
             blur,
             blend_mode,
             enabled,
+            stage: None,
             matrix,
             image_filter: Some(filter.into()),
             backdrop_key,
@@ -209,13 +218,13 @@ fn composed_backdrop_filters_execute_and_morphology_reports_unsupported() {
     assert!(
         unsupported_effect(&with_filter(ImageFilter::color(ColorFilter::identity()))).is_none()
     );
-    assert!(matches!(
+    assert!(
         unsupported_effect(&with_filter(ImageFilter::compose(
             ImageFilter::erode(1., 1.),
             ImageFilter::blur(1., 1.),
-        ))),
-        Some(RendererError::UnsupportedBackdropFilter)
-    ));
+        )))
+        .is_none()
+    );
 }
 
 #[test]

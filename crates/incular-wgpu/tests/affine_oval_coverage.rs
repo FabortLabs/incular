@@ -62,6 +62,8 @@ fn affine_oval_edge_has_partial_symmetric_coverage_on_the_gpu() {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let source = concat!(
         include_str!("../src/clip_math.wgsl"),
+        "const CONVEX_SCAN_POINTS = 8u;\n",
+        include_str!("../src/convex_scan_coverage.wgsl"),
         include_str!("../src/soft_clip.wgsl"),
         r#"
         @vertex
@@ -112,11 +114,28 @@ fn affine_oval_edge_has_partial_symmetric_coverage_on_the_gpu() {
     clips[12..16].copy_from_slice(&ellipse.shader_rect(scale).map(f32::to_bits));
     clips[16..20].copy_from_slice(&ellipse.normalized_inverse.map(f32::to_bits));
     clips[21] = 3;
-    let clips = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("soft clip stack"),
-        contents: bytemuck::cast_slice(&clips),
-        usage: wgpu::BufferUsages::STORAGE,
-    });
+    // Two nodes (the empty stack and the oval), three texels each.
+    let clips = device
+        .create_texture_with_data(
+            &queue,
+            &wgpu::TextureDescriptor {
+                label: Some("soft clip stack"),
+                size: wgpu::Extent3d {
+                    width: 6,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba32Uint,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            },
+            wgpu::util::TextureDataOrder::LayerMajor,
+            bytemuck::cast_slice(&clips),
+        )
+        .create_view(&Default::default());
     let index = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("target soft clip index"),
         contents: bytemuck::cast_slice(&[1_u32, 0, 0, 0]),
@@ -133,7 +152,7 @@ fn affine_oval_edge_has_partial_symmetric_coverage_on_the_gpu() {
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: clips.as_entire_binding(),
+                resource: wgpu::BindingResource::TextureView(&clips),
             },
             wgpu::BindGroupEntry {
                 binding: 1,

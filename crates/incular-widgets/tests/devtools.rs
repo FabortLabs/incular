@@ -422,3 +422,251 @@ fn page_view_inspection_keeps_the_cache_extent_value_and_unit() {
         );
     }
 }
+
+#[test]
+fn inspector_displays_unique_keys_without_aliasing_equal_numeric_values() {
+    let key = incular_core::UniqueKey::new();
+    let make = || Widget::box_(Size::new(10., 10.), Color::WHITE);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            incular_widgets::Column::new([make().with_key(key), make().with_key(key.id())]).into(),
+        )
+        .unwrap();
+    let (nodes, _) = tree.devtools_snapshot(root, false);
+    let names: Vec<_> = nodes
+        .iter()
+        .filter_map(|node| node.key.as_deref())
+        .collect();
+    let unique = format!("{key:?}");
+    let numeric = format!("<{}>", key.id());
+    assert_eq!(names, [unique.as_str(), numeric.as_str()]);
+}
+
+#[test]
+fn decorated_box_inspector_only_reports_a_child_when_it_exists() {
+    use incular_widgets::{DecoratedBox, Text, TextDirection};
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(DecoratedBox::empty().into()).unwrap();
+    let view = Constraints::tight(Size::new(100., 50.));
+    let child_property = |tree: &WidgetTree| {
+        tree.devtools_node_details(root, dev_id(tree, root), DevWindowId::new(1, 0))
+            .unwrap()
+            .properties
+            .into_iter()
+            .find(|property| property.name == "child")
+            .map(|property| property.value)
+    };
+    tree.layout(view).unwrap();
+    assert_eq!(child_property(&tree), None);
+
+    tree.update(
+        root,
+        DecoratedBox::new(Text::new("live text").text_direction(TextDirection::Ltr)).into(),
+    )
+    .unwrap();
+    tree.layout(view).unwrap();
+    assert_eq!(
+        child_property(&tree),
+        Some(DebugValue::Str("live text".into()))
+    );
+
+    tree.update(root, DecoratedBox::empty().into()).unwrap();
+    tree.layout(view).unwrap();
+    assert_eq!(child_property(&tree), None);
+}
+
+#[test]
+fn selected_flex_parent_data_uses_the_live_slot_without_leaking_into_inner_boxes() {
+    use incular_devtools_protocol::{FlexParentData, FlexParentFit};
+    use incular_widgets::{Align, Builder, Center, ColoredBox, Row, SizedBox, TextDirection};
+
+    let inner = Widget::from(SizedBox::new().width(14.).height(14.)).with_key("inner-box");
+    let colored =
+        Widget::from(ColoredBox::new(Color::WHITE, inner)).with_key("direct-render-child");
+    let flexible =
+        Widget::from(Flexible::new(colored).flex(1).fit(FlexFit::Loose)).with_key("flexible-slot");
+    let wrapped = Builder::new(move |_| flexible.clone());
+    let fixed = Widget::from(
+        Align::new(
+            incular_config::Alignment::TOP_LEFT,
+            Widget::from(ColoredBox::new(
+                Color::BLACK,
+                SizedBox::new().width(14.).height(14.),
+            ))
+            .with_key("ordinary-box"),
+        )
+        .width_factor(1.)
+        .height_factor(1.),
+    )
+    .with_key("align-slot");
+    let row =
+        Widget::from(Row::new([Widget::from(wrapped), fixed]).text_direction(TextDirection::Ltr))
+            .with_key("row");
+    let mut tree = WidgetTree::new();
+    tree.mount(Center::new(row).into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let details = |name: &str| {
+        let id = tree.element_with_key(&name.into()).unwrap();
+        tree.devtools_node_details(id, dev_id(&tree, id), DevWindowId::new(1, 1))
+            .unwrap()
+            .layout
+            .unwrap()
+    };
+    let row = details("row");
+    assert_eq!(row.resolved_size, [800., 14.]);
+    assert_eq!(row.local_offset, [0., 293.]);
+    assert_eq!(row.parent_flex, None);
+    let LayoutDetails::Flex { children, .. } = row.details else {
+        panic!("row should report flex geometry");
+    };
+    assert_eq!(children[0].flex, Some(1));
+    assert_eq!(children[0].fit.as_deref(), Some("Loose"));
+    assert_eq!(children[0].allocated_main_extent, Some(786.));
+    assert_eq!(children[1].flex, None);
+    for name in ["flexible-slot", "direct-render-child"] {
+        let info = details(name);
+        assert_eq!(info.resolved_size, [14., 14.], "{name}");
+        assert_eq!(
+            info.incoming_constraints,
+            Some(DebugValue::Constraints {
+                min_width: 0.,
+                max_width: 786.,
+                min_height: 0.,
+                max_height: 600.,
+            }),
+            "{name}"
+        );
+        assert_eq!(
+            info.parent_flex,
+            Some(FlexParentData {
+                factor: 1,
+                fit: FlexParentFit::Loose
+            }),
+            "{name}"
+        );
+    }
+    for name in ["inner-box", "align-slot", "ordinary-box"] {
+        assert_eq!(details(name).parent_flex, None, "{name}");
+    }
+}
+
+#[test]
+fn layout_details_for_an_unmounted_generation_return_none_without_aliasing_new_content() {
+    use incular_widgets::SizedBox;
+
+    let old = Widget::from(SizedBox::new().height(14.)).with_key("old-inspected");
+    let root = |child: Widget| incular_widgets::Stack::new([child]).into();
+    let mut tree = WidgetTree::new();
+    let wrapper = tree.mount(root(old)).unwrap();
+    let bounds = Constraints::tight(Size::new(800., 600.));
+    tree.layout(bounds).unwrap();
+    let old = tree.element_with_key(&"old-inspected".into()).unwrap();
+    let old_dev = dev_id(&tree, old);
+    let window = DevWindowId::new(1, 1);
+    assert!(
+        tree.devtools_node_details(old, old_dev, window)
+            .unwrap()
+            .layout
+            .is_some()
+    );
+
+    let replacement = Widget::from(SizedBox::new().height(28.)).with_key("replacement");
+    tree.update(wrapper, root(replacement)).unwrap();
+    tree.layout(bounds).unwrap();
+    assert!(tree.devtools_node_details(old, old_dev, window).is_none());
+    let new = tree.element_with_key(&"replacement".into()).unwrap();
+    assert_ne!(dev_id(&tree, new), old_dev);
+    assert_eq!(
+        tree.devtools_node_details(new, dev_id(&tree, new), window)
+            .unwrap()
+            .layout
+            .unwrap()
+            .resolved_size[1],
+        28.
+    );
+}
+
+#[test]
+fn flex_inspection_counts_spacing_and_treats_zero_factor_as_fixed() {
+    use incular_widgets::{Row, SizedBox, TextDirection};
+    for (width, factor, excess, remainder) in [(100., 1, 0., 35.), (60., 0, 5., 0.)] {
+        let first = Flexible::new(SizedBox::new().width(20.).height(10.)).flex(0);
+        let second = Flexible::new(SizedBox::new().width(30.).height(10.)).flex(factor);
+        let mut tree = WidgetTree::new();
+        let row = tree
+            .mount(
+                Row::new([first, second])
+                    .text_direction(TextDirection::Ltr)
+                    .spacing(15.)
+                    .into(),
+            )
+            .unwrap();
+        tree.layout(Constraints::tight(Size::new(width, 30.)))
+            .unwrap();
+        let details = tree
+            .devtools_node_details(row, dev_id(&tree, row), DevWindowId::new(1, 1))
+            .unwrap()
+            .layout
+            .unwrap();
+        let LayoutDetails::Flex {
+            non_flex_extent,
+            flexible_extent,
+            used_extent,
+            remaining_extent,
+            overflow,
+            children,
+            ..
+        } = details.details
+        else {
+            panic!("expected inspector flex details");
+        };
+        assert_eq!(children[1].offset[0], 35.);
+        assert_eq!(children[0].flex, Some(0), "retain the explicit factor");
+        assert_eq!(children[0].allocated_main_extent, None);
+        assert_eq!(
+            children[1].allocated_main_extent,
+            (factor > 0).then_some(65.)
+        );
+        assert_eq!(non_flex_extent, if factor == 0 { 50. } else { 20. });
+        assert_eq!(flexible_extent, if factor == 0 { 0. } else { 30. });
+        assert_eq!(used_extent, 65.);
+        assert_eq!(remaining_extent, remainder);
+        assert_eq!(overflow, excess);
+    }
+}
+
+#[test]
+fn devtools_align_reports_only_an_existing_child() {
+    let details = |widget: Widget| {
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(
+                incular_widgets::Directionality::new(incular_widgets::TextDirection::Ltr, widget)
+                    .into(),
+            )
+            .expect("mount");
+        tree.layout(Constraints::tight(Size::new(100., 30.)))
+            .expect("layout");
+        let align = tree.children(root).unwrap()[0];
+        let id = dev_id(&tree, align);
+        tree.devtools_node_details(align, id, DevWindowId::new(1, 0))
+            .expect("details")
+            .properties
+    };
+    let empty = details(incular_widgets::Align::builder().build().into());
+    assert!(empty.iter().any(|property| property.name == "alignment"));
+    assert!(!empty.iter().any(|property| property.name == "child"));
+
+    let populated = details(
+        incular_widgets::Align::builder()
+            .child(incular_widgets::Text::new("preview"))
+            .build()
+            .into(),
+    );
+    assert!(populated.iter().any(|property| {
+        property.name == "child" && property.value == DebugValue::Str("preview".into())
+    }));
+}

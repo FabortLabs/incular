@@ -1,7 +1,10 @@
 //! Live editing formatters and selection/composition remapping.
 
 use incular_config::TargetPlatform;
-use incular_text::{TextEditingValue, TextRange, TextSelection, byte_offset_at_utf16_boundary};
+use incular_text::{
+    FlutterTextEditingValue, FlutterTextSelection, TextEditingValue, TextRange, TextSelection,
+    byte_offset_at_utf16_boundary,
+};
 use std::{ops::Range, rc::Rc};
 
 /// A contract for formatting and validating live text edits.
@@ -12,6 +15,16 @@ pub trait TextInputFormatter {
         old_value: &TextEditingValue,
         new_value: &TextEditingValue,
     ) -> TextEditingValue;
+}
+
+impl<T: TextInputFormatter + ?Sized> TextInputFormatter for &T {
+    fn format_edit_update(
+        &self,
+        old_value: &TextEditingValue,
+        new_value: &TextEditingValue,
+    ) -> TextEditingValue {
+        (**self).format_edit_update(old_value, new_value)
+    }
 }
 
 /// Formats user edits through a callback, receiving both unmodified values.
@@ -124,27 +137,12 @@ impl TextInputFormatter for FilteringTextInputFormatter {
         _old_value: &TextEditingValue,
         new_value: &TextEditingValue,
     ) -> TextEditingValue {
-        let source = &new_value.text;
-        match &self.filter {
-            FilterPattern::Scalar(predicate) if self.replacement.is_none() => {
-                self.filter_scalars(new_value, predicate.as_ref())
-            }
-            FilterPattern::Scalar(predicate) => {
-                let matches = source.char_indices().filter_map(|(offset, ch)| {
-                    predicate(ch).then(|| offset..offset + ch.len_utf8())
-                });
-                self.filter_matches(new_value, matches)
-            }
-            FilterPattern::Literal(literal) => self.filter_matches(
-                new_value,
-                source
-                    .match_indices(literal.as_ref())
-                    .map(|(offset, value)| offset..offset + value.len()),
-            ),
-            FilterPattern::Regex(regex) => self.filter_matches(
-                new_value,
-                regex.find_iter(source).map(|found| found.range()),
-            ),
+        if let FilterPattern::Scalar(predicate) = &self.filter
+            && self.replacement.is_none()
+        {
+            self.filter_scalars(new_value, predicate.as_ref())
+        } else {
+            self.filter_matches(new_value)
         }
     }
 }
@@ -199,11 +197,7 @@ impl FilteringTextInputFormatter {
         }
     }
 
-    fn filter_matches(
-        &self,
-        value: &TextEditingValue,
-        matches: impl IntoIterator<Item = Range<usize>>,
-    ) -> TextEditingValue {
+    fn filter_matches(&self, value: &TextEditingValue) -> TextEditingValue {
         let source = &value.text;
         let selection = value.selection.clamp_to(source);
         let composing = value
@@ -220,7 +214,7 @@ impl FilteringTextInputFormatter {
         let mut output = String::with_capacity(source.len());
         let replacement = self.replacement.as_deref().unwrap_or_default();
         let replacement_units = replacement.encode_utf16().count();
-        let mut process = |range: Range<usize>, banned: bool| {
+        let process = |range: Range<usize>, banned: bool| {
             if range.is_empty() {
                 return;
             }
@@ -250,13 +244,7 @@ impl FilteringTextInputFormatter {
                 });
             }
         };
-        let mut end = 0;
-        for range in matches {
-            process(end..range.start, self.allow);
-            end = range.end;
-            process(range, !self.allow);
-        }
-        process(end..source.len(), self.allow);
+        self.visit_filter_regions(source, process);
         let [base, extent, begin, end] = mapped;
         TextEditingValue {
             text: output,
@@ -265,6 +253,122 @@ impl FilteringTextInputFormatter {
                 .zip(end)
                 .map(|(begin, end)| TextRange::new(begin, end))
                 .filter(|range| !range.is_empty()),
+        }
+    }
+
+    fn visit_filter_regions(&self, source: &str, mut visit: impl FnMut(Range<usize>, bool)) {
+        fn regions(
+            matches: impl Iterator<Item = Range<usize>>,
+            source_end: usize,
+            allow: bool,
+            visit: &mut impl FnMut(Range<usize>, bool),
+        ) {
+            let mut end = 0;
+            for range in matches {
+                visit(end..range.start, allow);
+                end = range.end;
+                visit(range, !allow);
+            }
+            visit(end..source_end, allow);
+        }
+        match &self.filter {
+            FilterPattern::Scalar(predicate) => regions(
+                source
+                    .char_indices()
+                    .filter(|&(_, ch)| predicate(ch))
+                    .map(|(offset, ch)| offset..offset + ch.len_utf8()),
+                source.len(),
+                self.allow,
+                &mut visit,
+            ),
+            FilterPattern::Literal(literal) => regions(
+                source
+                    .match_indices(literal.as_ref())
+                    .map(|(offset, value)| offset..offset + value.len()),
+                source.len(),
+                self.allow,
+                &mut visit,
+            ),
+            FilterPattern::Regex(regex) => regions(
+                regex.find_iter(source).map(|found| found.range()),
+                source.len(),
+                self.allow,
+                &mut visit,
+            ),
+        }
+    }
+
+    /// Applies the filter to Flutter editing state without converting its
+    /// UTF-16 offsets to byte indices. In particular, an absent selection
+    /// stays absent, and an equal-length replacement preserves interior
+    /// UTF-16 coordinates even when the UTF-8 representation changes.
+    #[must_use]
+    pub fn format_flutter_edit_update(
+        &self,
+        _old: &FlutterTextEditingValue,
+        new: &FlutterTextEditingValue,
+    ) -> FlutterTextEditingValue {
+        let selection = new.selection.is_valid().then_some(new.selection);
+        let composing = new
+            .composing
+            .filter(|range| range.is_valid() && !range.is_collapsed());
+        let original = [
+            selection.map(|s| s.base_offset),
+            selection.map(|s| s.extent_offset),
+            composing.and_then(|r| i64::try_from(r.start).ok()),
+            composing.and_then(|r| i64::try_from(r.end).ok()),
+        ];
+        let mut mapped = original;
+        let mut output = String::with_capacity(new.text.len());
+        let replacement = self.replacement.as_deref().unwrap_or_default();
+        let replacement_units = replacement.encode_utf16().count() as i64;
+        let mut start = 0i64;
+        self.visit_filter_regions(&new.text, |range, banned| {
+            if range.is_empty() {
+                return;
+            }
+            let source = &new.text[range];
+            let units = if source.is_ascii() {
+                source.len()
+            } else {
+                source.encode_utf16().count()
+            } as i64;
+            let end = start + units;
+            output.push_str(if banned { replacement } else { source });
+            if banned && replacement_units != units {
+                for (original, mapped) in original.into_iter().zip(&mut mapped) {
+                    if let (Some(offset), Some(current)) = (original, mapped) {
+                        let inserted = if offset <= start && offset < end {
+                            0
+                        } else {
+                            replacement_units
+                        };
+                        let removed = offset.clamp(start, end) - start;
+                        *current = current.saturating_add(inserted - removed);
+                    }
+                }
+            }
+            start = end;
+        });
+        let [base, extent, composing_start, composing_end] = mapped;
+        let selection = base.zip(extent).zip(selection).map_or_else(
+            || FlutterTextSelection::new(-1, -1),
+            |((base_offset, extent_offset), selection)| FlutterTextSelection {
+                base_offset,
+                extent_offset,
+                ..selection
+            },
+        );
+        let composing = composing_start
+            .zip(composing_end)
+            .filter(|(start, end)| start != end)
+            .and_then(|(start, end)| {
+                Some(TextRange::new(start.try_into().ok()?, end.try_into().ok()?))
+            });
+        FlutterTextEditingValue {
+            text: output,
+            selection,
+            composing,
         }
     }
 }
@@ -290,6 +394,12 @@ pub enum MaxLengthEnforcement {
 pub struct LengthLimitingTextInputFormatter {
     pub max_length: usize,
     pub max_length_enforcement: MaxLengthEnforcement,
+}
+
+enum LengthDecision {
+    Accept,
+    Reject,
+    Truncate(usize),
 }
 
 impl LengthLimitingTextInputFormatter {
@@ -342,6 +452,89 @@ impl LengthLimitingTextInputFormatter {
         value
     }
 
+    /// Formats Flutter's signed UTF-16 state without snapping a selection
+    /// that lies within a surrogate pair. Text is always truncated at a
+    /// complete grapheme boundary; only the coordinates retain UTF-16.
+    #[must_use]
+    pub fn format_flutter_edit_update(
+        &self,
+        old: &FlutterTextEditingValue,
+        new: &FlutterTextEditingValue,
+    ) -> FlutterTextEditingValue {
+        let composing =
+            |value: &FlutterTextEditingValue| value.composing.is_some_and(|range| range.is_valid());
+        let end = match self.length_decision(
+            &old.text,
+            &new.text,
+            old.selection.base_offset == old.selection.extent_offset,
+            composing(old),
+            composing(new),
+        ) {
+            LengthDecision::Accept => return new.clone(),
+            LengthDecision::Reject => return old.clone(),
+            LengthDecision::Truncate(end) => end,
+        };
+        let text = &new.text[..end];
+        let units = text.encode_utf16().count();
+        let limit = units as i64;
+        let mut selection = new.selection;
+        let (base, extent) = (selection.base_offset, selection.extent_offset);
+        selection.base_offset = base.min(extent).min(limit);
+        selection.extent_offset = base.max(extent).min(limit);
+        let composing = new
+            .composing
+            .filter(|range| range.start < units && range.is_valid() && !range.is_collapsed())
+            .map(|range| TextRange::new(range.start, range.end.min(units)));
+        FlutterTextEditingValue {
+            text: text.to_owned(),
+            selection,
+            composing,
+        }
+    }
+
+    fn length_decision(
+        &self,
+        old_text: &str,
+        new_text: &str,
+        old_selection_is_collapsed: bool,
+        old_composing_is_valid: bool,
+        new_composing_is_valid: bool,
+    ) -> LengthDecision {
+        // A grapheme occupies at least one UTF-8 byte. An at-most-length
+        // byte buffer cannot exceed the grapheme limit.
+        if self.max_length_enforcement == MaxLengthEnforcement::None
+            || new_text.len() <= self.max_length
+        {
+            return LengthDecision::Accept;
+        }
+        let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
+        let end = segmenter
+            .segment_str(new_text)
+            .nth(self.max_length)
+            .unwrap_or(new_text.len());
+        if end == new_text.len() {
+            return LengthDecision::Accept;
+        }
+        let (reject_at_limit, truncate) = match self.max_length_enforcement {
+            MaxLengthEnforcement::None => unreachable!(),
+            MaxLengthEnforcement::Enforced => (old_selection_is_collapsed, true),
+            MaxLengthEnforcement::TruncateAfterCompositionEnds => {
+                (!old_composing_is_valid, !new_composing_is_valid)
+            }
+        };
+        if reject_at_limit
+            && self.max_length != 0
+            && old_text.len() >= self.max_length
+            && segmenter.segment_str(old_text).nth(self.max_length) == Some(old_text.len())
+        {
+            LengthDecision::Reject
+        } else if truncate {
+            LengthDecision::Truncate(end)
+        } else {
+            LengthDecision::Accept
+        }
+    }
+
     #[must_use]
     pub const fn with_enforcement(max_length: usize, enforcement: MaxLengthEnforcement) -> Self {
         Self {
@@ -362,38 +555,16 @@ impl TextInputFormatter for LengthLimitingTextInputFormatter {
             .composing
             .filter(|range| range.is_valid())
             .map(|range| range.clamp_to(&value.text));
-        // Each grapheme cluster is at least one byte, so text no longer than
-        // `max_length` bytes never needs segmenting.
-        if self.max_length_enforcement != MaxLengthEnforcement::None
-            && value.text.len() > self.max_length
-        {
-            let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
-            let end = segmenter
-                .segment_str(&value.text)
-                .nth(self.max_length)
-                .unwrap_or(value.text.len());
-            if end < value.text.len() {
-                let (reject_at_limit, truncate) = match self.max_length_enforcement {
-                    MaxLengthEnforcement::None => (false, false),
-                    MaxLengthEnforcement::Enforced => (old_value.selection.is_collapsed(), true),
-                    MaxLengthEnforcement::TruncateAfterCompositionEnds => {
-                        let was_composing =
-                            old_value.composing.is_some_and(|range| range.is_valid());
-                        (!was_composing, value.composing.is_none())
-                    }
-                };
-                if reject_at_limit
-                    && self.max_length != 0
-                    && old_value.text.len() >= self.max_length
-                    && segmenter.segment_str(&old_value.text).nth(self.max_length)
-                        == Some(old_value.text.len())
-                {
-                    return old_value.clone();
-                }
-                if truncate {
-                    return Self::truncate_at(value, end);
-                }
-            }
+        match self.length_decision(
+            &old_value.text,
+            &value.text,
+            old_value.selection.is_collapsed(),
+            old_value.composing.is_some_and(|range| range.is_valid()),
+            value.composing.is_some(),
+        ) {
+            LengthDecision::Reject => return old_value.clone(),
+            LengthDecision::Truncate(end) => return Self::truncate_at(value, end),
+            LengthDecision::Accept => {}
         }
         value.selection = value.selection.clamp_to(&value.text);
         value

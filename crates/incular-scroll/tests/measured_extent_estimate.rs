@@ -1,0 +1,180 @@
+use incular_scroll::MeasuredExtentIndex;
+
+#[test]
+fn changing_the_provisional_extent_preserves_actual_sizes_and_chunk_lookups() {
+    let index = MeasuredExtentIndex::new(620, 48.);
+    assert!(index.set_measured_extent(0, 0.));
+    assert!(index.set_measured_extent(255, 40.));
+    assert!(index.set_measured_extent(256, 12.));
+    assert!(index.set_measured_extent(501, 7.));
+    let before = index.metrics();
+    assert!(index.set_unmeasured_estimate(300.));
+    assert!(!index.set_unmeasured_estimate(300.));
+    assert!(!index.set_unmeasured_estimate(0.));
+    assert!(!index.set_unmeasured_estimate(f32::INFINITY));
+    assert_eq!(index.metrics(), before);
+
+    let mut expected = vec![300.; 620];
+    for (i, extent) in [(0, 0.), (255, 40.), (256, 12.), (501, 7.)] {
+        assert_eq!(index.measured_extent(i), Some(extent));
+        expected[i] = extent;
+    }
+    let check = |expected: &[f32]| {
+        let mut edge = 0.;
+        for (i, &extent) in expected.iter().enumerate() {
+            assert_eq!(index.offset_for_index(i), edge);
+            if extent > 0. {
+                assert_eq!(index.index_at_offset(edge), Some(i));
+                assert_eq!(index.index_at_offset(edge + extent / 2.), Some(i));
+            }
+            edge += extent;
+        }
+        assert_eq!(index.total_extent(), edge);
+        let edges = index.offsets_for_range(248..264);
+        for (i, edge) in edges.into_iter().enumerate() {
+            assert_eq!(edge, index.offset_for_index(248 + i));
+        }
+    };
+    check(&expected);
+    assert!(index.invalidate_extent(256));
+    expected[256] = 300.;
+    index.insert(507, 17);
+    expected.splice(507..507, [300.; 17]);
+    assert!(index.move_item(256, 259));
+    let moved = expected.remove(256);
+    expected.insert(259, moved);
+    index.remove(14..24);
+    expected.drain(14..24);
+    check(&expected);
+}
+
+#[test]
+fn alternating_estimates_keep_prefixes_and_seeks_exact_after_parity_shifts() {
+    let index = MeasuredExtentIndex::new(620, 48.);
+    let mut actual = vec![None; 620];
+    for (i, extent) in [(0, 5.), (253, 11.), (255, 10.), (256, 17.), (501, 22.)] {
+        assert!(index.set_measured_extent(i, extent));
+        actual[i] = Some(extent);
+    }
+    let metrics = index.metrics();
+    assert!(index.set_alternating_unmeasured_estimate(50., 0.));
+    assert!(!index.set_alternating_unmeasured_estimate(50., 0.));
+    assert!(!index.set_alternating_unmeasured_estimate(0., 0.));
+    assert_eq!(index.metrics(), metrics);
+    assert_eq!(index.alternating_unmeasured_estimate(), Some((50., 0.)));
+
+    let check = |sizes: &[Option<f32>], even, odd| {
+        let mut running = 0.;
+        for (slot, &actual) in sizes.iter().enumerate() {
+            let size = actual.unwrap_or(if slot % 2 == 0 { even } else { odd });
+            assert_eq!(index.offset_for_index(slot), running, "slot {slot}");
+            if size > 0. {
+                assert_eq!(index.index_at_offset(running + size / 2.), Some(slot));
+            }
+            running += size;
+        }
+        assert_eq!(index.total_extent(), running);
+        for (i, extent) in index.offsets_for_range(245..272).into_iter().enumerate() {
+            assert_eq!(extent, index.offset_for_index(245 + i));
+        }
+    };
+    check(&actual, 50., 0.);
+    assert!(index.invalidate_extent(255));
+    actual[255] = None;
+    assert!(index.set_measured_extent(509, 13.));
+    actual[509] = Some(13.);
+    check(&actual, 50., 0.);
+    index.insert(251, 7);
+    actual.splice(251..251, [None; 7]);
+    let from = 508;
+    let to = 262;
+    assert!(index.move_item(from, to));
+    let moved = actual.remove(from);
+    actual.insert(to, moved);
+    index.remove(3..14);
+    actual.drain(3..14);
+    check(&actual, 50., 0.);
+    assert!(index.set_alternating_unmeasured_estimate(0., 23.));
+    check(&actual, 0., 23.);
+    assert!(index.set_unmeasured_estimate(25.));
+    assert_eq!(index.alternating_unmeasured_estimate(), None);
+    check(&actual, 25., 25.);
+}
+
+#[test]
+fn distant_alternating_seek_never_records_unmeasured_rows() {
+    let index = MeasuredExtentIndex::new(100_001, 48.);
+    assert!(index.set_alternating_unmeasured_estimate(50., 0.));
+    assert_eq!(index.measured_count(), 0);
+    assert_eq!(index.offset_for_index(92_000), 2_300_000.);
+    assert_eq!(index.index_at_offset(2_300_013.), Some(92_000));
+    assert_eq!(index.metrics().extent_updates, 0);
+}
+
+#[test]
+fn sparse_index_matches_dense_edits_and_zero_extent_boundaries() {
+    let dense = MeasuredExtentIndex::new(620, 48.);
+    let sparse = MeasuredExtentIndex::new_sparse(620, 48.);
+    let check = || {
+        assert_eq!(dense.len(), sparse.len());
+        assert_eq!(dense.total_extent(), sparse.total_extent());
+        assert_eq!(dense.measured_indices(), sparse.measured_indices());
+        let count = dense.len();
+        assert_eq!(
+            dense.offsets_for_range(0..count),
+            sparse.offsets_for_range(0..count)
+        );
+        for index in 0..count {
+            let pixels = dense.offset_for_index(index);
+            assert_eq!(
+                dense.index_at_offset(pixels),
+                sparse.index_at_offset(pixels)
+            );
+            assert_eq!(
+                dense.index_at_offset(pixels + 1.),
+                sparse.index_at_offset(pixels + 1.)
+            );
+        }
+    };
+    for index in [&dense, &sparse] {
+        index.set_alternating_unmeasured_estimate(50., 0.);
+        for (slot, extent) in [(0, 0.), (255, 14.), (256, 100.), (502, 32.)] {
+            assert!(index.set_measured_extent(slot, extent));
+        }
+    }
+    check();
+    for index in [&dense, &sparse] {
+        assert!(index.invalidate_extent(256));
+        index.insert(250, 7);
+        assert!(index.move_item(262, 517));
+        index.remove(8..43);
+        index.set_len(580);
+    }
+    check();
+    for index in [&dense, &sparse] {
+        assert!(index.set_unmeasured_estimate(27.));
+    }
+    check();
+}
+
+#[test]
+fn a_sparse_four_billion_slot_range_only_enumerates_real_measurements() {
+    let index = MeasuredExtentIndex::new_sparse(4_000_000_000, 50.);
+    assert_eq!(index.len(), 4_000_000_000);
+    assert!(index.total_extent() >= 199_999_900_000.);
+    assert_eq!(index.measured_count(), 0);
+    assert_eq!(index.index_at_offset(100_000_016.), Some(2_000_000));
+    assert!(index.set_measured_extent(2_000_000, 100.));
+    assert_eq!(index.index_at_offset(100_000_080.), Some(2_000_000));
+    assert_eq!(index.measured_indices(), [2_000_000]);
+    assert_eq!(
+        (
+            index.metrics().enumeration_chunks,
+            index.metrics().enumeration_slots
+        ),
+        (0, 1)
+    );
+    index.set_len(100);
+    assert_eq!(index.total_extent(), 5000.);
+    assert_eq!(index.measured_count(), 0);
+}

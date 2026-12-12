@@ -33,3 +33,12 @@ Two separately paired pinned registrations in `widgets/basic_test.dart`
 (:1892 and :1908) both retain a zero-size host with a PositionedDirectional
 or IntrinsicHeight Placeholder child. The authored baseline probe does
 not increment that count.
+
+## Exact FlutterTest font offsets
+
+The two control sites, rendering :83 and widget :1762, are now
+paired. The native retained Flex and public Row use the exact
+FlutterTest face extracted from the pinned engine (not Ahem).
+At sizes 128 and 32 the two measured baselines are 96 and 24,
+and the actual child origins are Y=0 and Y=72. All five focused
+native checks pass with the font enabled.

@@ -50,8 +50,16 @@ fn reassemble_rebuilds_every_window_root_once() {
     application.reassemble();
     assert!(application.frame_requested(primary));
     assert!(application.frame_requested(secondary));
+    assert_eq!(
+        (primary_builds.get(), secondary_builds.get()),
+        (primary_before, secondary_before)
+    );
     frame(&mut application, primary);
+    assert!(!application.frame_requested(primary));
+    assert!(application.frame_requested(secondary));
+    assert_eq!(secondary_builds.get(), secondary_before);
     frame(&mut application, secondary);
+    assert!(!application.frame_requested(secondary));
     assert_eq!(primary_builds.get(), primary_before + 1);
     assert_eq!(secondary_builds.get(), secondary_before + 1);
 
@@ -135,4 +143,131 @@ fn pointer_events_wait_until_the_reassembled_root_is_drawn() {
     assert_eq!(*log.borrow(), ["before", "after", "after"]);
     tap(&mut application);
     assert_eq!(*log.borrow(), ["before", "after", "after", "after"]);
+}
+
+#[test]
+fn reassemble_retries_failed_preview_without_replacing_its_descriptor() {
+    use incular_config::TextDirection;
+    use incular_widgets::{
+        Builder, Directionality, EditableText, Row, SizedBox, TextEditingController,
+        widget_previews::{Preview, PreviewGallery, PreviewGalleryEntry},
+    };
+    let fixed = Rc::new(Cell::new(false));
+    let preview = Builder::new({
+        let fixed = fixed.clone();
+        let text = TextEditingController::with_text("Recovered editor");
+        move |_| {
+            let editor = EditableText::new(text.clone());
+            if fixed.get() {
+                SizedBox::new().width(200.).child(editor).into()
+            } else {
+                Row::new([editor]).into()
+            }
+        }
+    });
+    let gallery = Widget::from(Directionality::new(
+        TextDirection::Ltr,
+        PreviewGallery::new(
+            [PreviewGalleryEntry::new(Preview::default(), preview)],
+            "https://flutter.dev",
+        ),
+    ));
+    let mut application = Application::new(move |_| gallery.clone()).unwrap();
+    let primary = application.primary_window();
+    let secondary_builds = Rc::new(Cell::new(0));
+    let secondary = application
+        .open_window_with(WindowOptions::default(), counting_root(&secondary_builds))
+        .unwrap()
+        .id();
+    application.set_semantics_enabled(primary, true);
+
+    frame(&mut application, primary);
+    assert!(
+        !application
+            .debug_dump_semantics()
+            .contains("unconstrained dimensions")
+    );
+    assert!(application.frame_requested(primary));
+    // A different window's next frame cannot consume the preview's request.
+    frame(&mut application, secondary);
+    assert!(application.frame_requested(primary));
+    frame(&mut application, primary);
+    assert!(
+        application
+            .debug_dump_semantics()
+            .contains("unconstrained dimensions")
+    );
+
+    fixed.set(true);
+    application.reassemble();
+    frame(&mut application, primary);
+    let semantics = application.debug_dump_semantics();
+    assert!(!semantics.contains("unconstrained dimensions"));
+    assert!(semantics.contains("Recovered editor"), "{semantics}");
+}
+
+#[test]
+fn two_reassemblies_leave_a_never_laid_out_overlay_builder_valid() {
+    use incular_navigation::{Overlay, OverlayEntry};
+    use incular_widgets::{
+        Directionality, LayoutBuilder, Placeholder, SizedBox, TextDirection, UnconstrainedBox,
+    };
+
+    let layout_builds = Rc::new(Cell::new(0));
+    let overlay = Overlay::new();
+    let behind = OverlayEntry::new(LayoutBuilder::new({
+        let layout_builds = layout_builds.clone();
+        move |_, _| {
+            layout_builds.set(layout_builds.get() + 1);
+            Placeholder::new().into()
+        }
+    }));
+    behind.set_maintain_state(true);
+    overlay.insert(behind.clone());
+    let cover = OverlayEntry::new(SizedBox::new());
+    cover.set_opaque(true);
+    cover.set_can_size_overlay(true);
+    overlay.insert(cover.clone());
+
+    let roots = Rc::new(Cell::new(0));
+    let mut app = Application::new({
+        let roots = roots.clone();
+        move |_| {
+            roots.set(roots.get() + 1);
+            Directionality::new(TextDirection::Ltr, UnconstrainedBox::new(overlay.host())).into()
+        }
+    })
+    .unwrap();
+    let window = app.primary_window();
+    let pump = |app: &mut Application| {
+        app.run_window_frame_at(
+            window,
+            Constraints::tight(Size::new(800., 600.)),
+            Instant::now(),
+        )
+        .unwrap();
+    };
+    pump(&mut app);
+    assert!(behind.mounted());
+    assert_eq!(layout_builds.get(), 0);
+    let before = roots.get();
+    for round in 1..=2 {
+        app.reassemble();
+        assert!(app.frame_requested(window));
+        pump(&mut app);
+        assert_eq!(roots.get(), before + round);
+        assert!(behind.mounted());
+        assert_eq!(layout_builds.get(), 0);
+    }
+
+    // Positive control: the callback was deferred, not removed from
+    // the tree. Let it size the unbounded overlay once it is visible.
+    behind.set_can_size_overlay(true);
+    cover.try_remove().unwrap();
+    cover.try_dispose().unwrap();
+    pump(&mut app);
+    assert!(behind.mounted());
+    assert_eq!(layout_builds.get(), 1);
+    behind.try_remove().unwrap();
+    behind.try_dispose().unwrap();
 }

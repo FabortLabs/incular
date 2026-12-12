@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+import init, { observation } from "./browser_semantic_header.js";
+let result;
+try {
+  await init();
+  result = "PASS\n" + observation();
+} catch (error) {
+  result = "FAIL\n" + error.stack;
+}
+await fetch("/result", { method: "POST", body: result });
+</script>

@@ -1,10 +1,14 @@
 //! Painting and placeholder layout primitives.
 
-use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 use incular_config::{Clip, StackFit};
-use incular_core::{Color, Offset, Size, finite_non_negative};
-use incular_rendering::{Canvas, DisplayList, Path, Stroke};
+use incular_core::{Color, Offset, Size, ValueKey, finite_non_negative};
+use incular_rendering::{Canvas, DisplayList, Path, PictureCacheHints, Stroke};
 use typed_builder::TypedBuilder;
 
 use super::SizedBox;
@@ -69,6 +73,8 @@ widget_from_kind!(ColoredBox => Colored { color, is_anti_alias, child });
 pub struct RepaintBoundary {
     #[builder(setter(into))]
     child: Widget,
+    #[builder(default, setter(strip_option))]
+    enabled: Option<bool>,
 }
 
 impl RepaintBoundary {
@@ -77,11 +83,29 @@ impl RepaintBoundary {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
+            enabled: None,
         }
+    }
+
+    /// Dynamically controls paint isolation without replacing this widget
+    /// or its child. Ordinary boundaries are always enabled.
+    #[must_use]
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = Some(enabled);
+        self
     }
 }
 
-widget_from_kind!(RepaintBoundary => RepaintBoundary { child });
+impl From<RepaintBoundary> for Widget {
+    fn from(value: RepaintBoundary) -> Self {
+        Widget::repaint_boundary_with(value.child, value.enabled, None)
+    }
+}
+
+/// Cache hints require a background or foreground custom painter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("CustomPaint requires a painter or foreground painter when a raster-cache hint is set.")]
+pub struct CustomPaintCacheHintError;
 
 /// Paints a custom painter or an explicit [`DisplayList`].
 ///
@@ -144,6 +168,23 @@ impl CustomPaint {
         self
     }
 
+    /// Attaches advisory cache flags to the painter's retained picture.
+    /// Neither flag forces rasterization. Configure the painter first;
+    /// any non-default hint without one is invalid.
+    pub fn with_raster_cache_hints(
+        mut self,
+        hints: PictureCacheHints,
+    ) -> Result<Self, CustomPaintCacheHintError> {
+        if hints != PictureCacheHints::NONE
+            && self.painter.is_none()
+            && self.foreground_painter.is_none()
+        {
+            return Err(CustomPaintCacheHintError);
+        }
+        self.display_list.set_picture_cache_hints(hints);
+        Ok(self)
+    }
+
     /// Sets the child widget, which determines the size.
     #[must_use]
     pub fn child(mut self, child: impl Into<Widget>) -> Self {
@@ -166,27 +207,89 @@ impl CustomPaint {
     }
 }
 
+// The child keeps its own key, if any. Private keys keep optional paint
+// and semantics siblings from shifting an unkeyed child's retained slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CustomPaintSlot {
+    Background,
+    BackgroundRegions,
+    Foreground,
+    ForegroundRegions,
+}
+
 impl From<CustomPaint> for Widget {
     fn from(value: CustomPaint) -> Self {
+        let background_semantics = value
+            .painter
+            .as_ref()
+            .filter(|painter| painter.semantics_builder().is_some());
+        let foreground_semantics = value
+            .foreground_painter
+            .as_ref()
+            .filter(|painter| painter.semantics_builder().is_some());
+        let has_regions = background_semantics.is_some() || foreground_semantics.is_some();
+        if let (Some(background), Some(foreground)) = (&value.painter, &value.foreground_painter)
+            && (has_regions || value.child.is_some())
+        {
+            let painters = [background.clone(), foreground.clone()];
+            return Widget::mount_scoped_builder(
+                |_| SharedPainterRegions::default(),
+                move |state, _| {
+                    // Keep the same outer owner when the first or last
+                    // callback changes, with no region slots when empty.
+                    if !has_regions {
+                        state.0.borrow_mut().take();
+                        return value.clone().with_painter_regions(None, None);
+                    }
+                    let [background, foreground] = std::array::from_fn(|slot| {
+                        let state = state.clone();
+                        let painters = painters.clone();
+                        Some(
+                            Positioned::fill(crate::LayoutBuilder::new(
+                                move |context, constraints| {
+                                    state.regions(
+                                        &painters,
+                                        constraints.biggest(),
+                                        slot,
+                                        context.painter_semantics_epoch(),
+                                    )
+                                },
+                            ))
+                            .into(),
+                        )
+                    });
+                    value.clone().with_painter_regions(background, foreground)
+                },
+            );
+        }
+        let background = background_semantics
+            .cloned()
+            .map(|p| semantics_layer(p, false));
+        let foreground = foreground_semantics
+            .cloned()
+            .map(|p| semantics_layer(p, true));
+        value.with_painter_regions(background, foreground)
+    }
+}
+
+impl CustomPaint {
+    fn with_painter_regions(
+        self,
+        background_semantics: Option<Widget>,
+        foreground_semantics: Option<Widget>,
+    ) -> Widget {
         let CustomPaint {
             size,
             display_list,
             painter,
             foreground_painter,
             child,
-        } = value;
-        let background_semantics = painter
-            .as_ref()
-            .filter(|painter| painter.semantics_builder().is_some())
-            .cloned();
-        let foreground_semantics = foreground_painter
-            .as_ref()
-            .filter(|painter| painter.semantics_builder().is_some())
-            .cloned();
+        } = self;
         if child.is_none() && foreground_painter.is_none() && background_semantics.is_none() {
             return Widget::from_kind(WidgetKind::CustomPaint {
                 size,
                 display_list,
+                tight_bounds: None,
                 painter,
                 foreground: false,
             });
@@ -196,14 +299,31 @@ impl From<CustomPaint> for Widget {
         // background regions, child, foreground regions
         // (`RenderCustomPaint.assembleSemanticsNode`).
         // The painter layers fill the stack, which takes the child's size.
-        let layer = |painter: Option<PainterDelegate>, display_list: DisplayList, foreground: bool| -> Widget {
-            Positioned::fill(Widget::from_kind(WidgetKind::CustomPaint {
-                size: None,
-                display_list,
-                painter,
-                foreground,
-            }))
-            .into()
+        let cache_hints = display_list.picture_cache_hints();
+        let layer = |painter: Option<PainterDelegate>,
+                     mut display_list: DisplayList,
+                     foreground: bool|
+         -> Widget {
+            if painter.is_some() {
+                display_list.set_picture_cache_hints(cache_hints);
+            } else {
+                display_list.set_picture_cache_hints(PictureCacheHints::NONE);
+            }
+            let slot = if foreground {
+                CustomPaintSlot::Foreground
+            } else {
+                CustomPaintSlot::Background
+            };
+            Widget::from(Positioned::fill(Widget::from_kind(
+                WidgetKind::CustomPaint {
+                    size: None,
+                    display_list,
+                    tight_bounds: None,
+                    painter,
+                    foreground,
+                },
+            )))
+            .with_key(ValueKey::new(slot))
         };
         let has_child = child.is_some();
         // RenderCustomPaint introduces one accessibility boundary only when
@@ -213,18 +333,37 @@ impl From<CustomPaint> for Widget {
         if painter.is_some() || !display_list.is_empty() {
             children.push(layer(painter, display_list, false));
         }
-        children.extend(background_semantics.map(|painter| semantics_layer(painter, false)));
+        children
+            .extend(background_semantics.map(|regions| {
+                regions.with_key(ValueKey::new(CustomPaintSlot::BackgroundRegions))
+            }));
         children.extend(child);
         if let Some(foreground) = foreground_painter {
             children.push(layer(Some(foreground), DisplayList::default(), true));
         }
-        children.extend(foreground_semantics.map(|painter| semantics_layer(painter, true)));
+        children
+            .extend(foreground_semantics.map(|regions| {
+                regions.with_key(ValueKey::new(CustomPaintSlot::ForegroundRegions))
+            }));
         let stack: Widget = Stack::new(children)
             .fit(StackFit::Passthrough)
             .clip_behavior(Clip::None)
             .into();
         let stack = if has_region_boundary {
-            Widget::from(crate::Semantics::new(stack).container(true)).with_semantic_child_order()
+            use incular_semantics::{SemanticRole, SemanticState};
+            // The retained stack owns the annotation. Adding or removing
+            // the boundary must not wrap or replace the child's element.
+            stack
+                .semantics(
+                    crate::ExplicitSemantics::new(SemanticRole::GenericContainer).state(
+                        SemanticState {
+                            container: true,
+                            explicit_child_nodes: true,
+                            ..Default::default()
+                        },
+                    ),
+                )
+                .with_semantic_child_order()
         } else {
             stack
         };
@@ -371,8 +510,11 @@ impl From<Placeholder> for Widget {
 
 /// Saved separately from the painter's display list. Repainting does
 /// not rebuild semantic regions; a change in size always does.
+/// Revision, size, semantics flag, delegate and child of the last regions.
+type PainterRegions = (u64, Size, bool, PainterDelegate, Widget);
+
 #[derive(Default)]
-struct PainterRegionsState(RefCell<Option<(Size, bool, PainterDelegate, Widget)>>);
+struct PainterRegionsState(RefCell<Option<PainterRegions>>);
 
 impl crate::tree::RetainedState for PainterRegionsState {
     fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
@@ -383,39 +525,108 @@ fn semantics_layer(painter: PainterDelegate, foreground: bool) -> Widget {
     // IgnorePointer would also strip their real semantic callbacks.
     Positioned::fill(Widget::mount_scoped_layout_builder(
         |_| PainterRegionsState::default(),
-        move |state, _, constraints| {
-            let size = constraints.biggest();
+        move |state, context, constraints| {
             let mut cached = state.0.borrow_mut();
-            if let Some((old_size, old_foreground, old, regions)) = cached.as_mut() {
+            let Some(epoch) = context.painter_semantics_epoch() else {
+                cached.take();
+                return SizedBox::shrink().into();
+            };
+            let size = constraints.biggest();
+            if let Some((old_epoch, old_size, old_foreground, old, regions)) = cached.as_mut() {
                 let same_role = *old_foreground == foreground;
-                let refresh = !same_role
-                    || *old != painter && painter.should_rebuild_semantics_over(old);
-                if !refresh && *old_size == size {
+                let refresh =
+                    !same_role || *old != painter && painter.should_rebuild_semantics_over(old);
+                if !refresh && *old_epoch == epoch && *old_size == size {
                     // Flutter compares against the actual replacement next
                     // time, even when it elects to keep the old regions.
                     *old = painter.clone();
                     return regions.clone();
                 }
             }
-            let regions = painter.semantics_builder().into_iter().flat_map(|builder| builder(size))
-                .map(|region| {
-                    let (rect, key, semantics) = region.into_parts();
-                    let node: Widget = Positioned::new(semantics.with_child(SizedBox::new()))
-                        .left(rect.origin.x)
-                        .top(rect.origin.y)
-                        .width(rect.size.width.max(0.))
-                        .height(rect.size.height.max(0.))
-                        .into();
-                    match key {
-                        Some(key) => node.with_key(key),
-                        None => node,
-                    }
-                });
-            let regions: Widget = Stack::new(regions).clip_behavior(Clip::None).into();
-            *cached = Some((size, foreground, painter.clone(), regions.clone()));
+            let regions = build_painter_regions(&painter, size);
+            *cached = Some((epoch, size, foreground, painter.clone(), regions.clone()));
             regions
         },
         true,
     ))
     .into()
+}
+
+/// One layout-size-dependent semantic configuration for both painters.
+/// Both positioned slots consult it, so changing either delegate can
+/// refresh the pair without running either region builder twice.
+#[derive(Default)]
+struct SharedPainterRegions(RefCell<Option<SharedPainterRegionsCache>>);
+
+struct SharedPainterRegionsCache {
+    epoch: u64,
+    size: Size,
+    painters: [PainterDelegate; 2],
+    regions: [Widget; 2],
+}
+
+impl crate::tree::RetainedState for SharedPainterRegions {
+    fn rebind_revision(&self, _: Rc<Cell<u64>>) {}
+}
+
+impl SharedPainterRegions {
+    fn regions(
+        &self,
+        painters: &[PainterDelegate; 2],
+        size: Size,
+        slot: usize,
+        epoch: Option<u64>,
+    ) -> Widget {
+        let mut cache = self.0.borrow_mut();
+        let Some(epoch) = epoch else {
+            cache.take();
+            return SizedBox::shrink().into();
+        };
+        if let Some(cached) = cache.as_mut() {
+            let mut refresh = cached.epoch != epoch || cached.size != size;
+            for (next, previous) in painters.iter().zip(&cached.painters) {
+                if next != previous {
+                    // Ask every changed delegate, even if the other one
+                    // already requested a refresh.
+                    refresh |= next.should_rebuild_semantics_over(previous);
+                }
+            }
+            if !refresh {
+                cached.painters.clone_from(painters);
+                return cached.regions[slot].clone();
+            }
+        }
+        let regions = painters
+            .each_ref()
+            .map(|painter| build_painter_regions(painter, size));
+        let result = regions[slot].clone();
+        *cache = Some(SharedPainterRegionsCache {
+            epoch,
+            size,
+            painters: painters.clone(),
+            regions,
+        });
+        result
+    }
+}
+
+fn build_painter_regions(painter: &PainterDelegate, size: Size) -> Widget {
+    let regions = painter
+        .semantics_builder()
+        .into_iter()
+        .flat_map(|builder| builder(size))
+        .map(|region| {
+            let (rect, key, semantics) = region.into_parts();
+            let node: Widget = Positioned::new(semantics.with_child(SizedBox::new()))
+                .left(rect.origin.x)
+                .top(rect.origin.y)
+                .width(rect.size.width.max(0.))
+                .height(rect.size.height.max(0.))
+                .into();
+            match key {
+                Some(key) => node.with_key(key),
+                None => node,
+            }
+        });
+    Stack::new(regions).clip_behavior(Clip::None).into()
 }

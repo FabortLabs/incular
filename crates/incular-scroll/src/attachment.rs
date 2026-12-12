@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use crate::{
-    controller::ScrollController,
+    controller::{InitialOffset, ScrollController},
     physics::{ExtentPublication, ScrollPhysics},
 };
 
@@ -209,6 +209,20 @@ impl MetricAttachment {
         }
     }
 
+    /// Refreshes physical tolerances without inventing a layout change or
+    /// sending a scroll notification. Stale leases cannot change them.
+    #[doc(hidden)]
+    pub fn set_device_pixel_ratio(&self, ratio: f32) {
+        let mut state = self.controller.state.borrow_mut();
+        if state
+            .metric_attachment
+            .is_some_and(|live| live.id == self.id)
+            && let Some(physics) = &mut state.last_physics
+        {
+            *physics = physics.with_device_pixel_ratio(ratio);
+        }
+    }
+
     /// Publishes one viewport's complete metrics through this
     /// attachment: geometry and axis context commit together. Succeeds
     /// only while this handle is still the live owner; a stale handle
@@ -219,18 +233,134 @@ impl MetricAttachment {
     /// their tree holds.
     #[doc(hidden)]
     pub fn update_extents(&self, update: ViewportMetricsUpdate) -> Result<(), MetricWriteError> {
+        self.publish_extents(update, None)
+    }
+
+    /// Publishes exact logical endpoints for a viewport whose items may
+    /// occupy only negative indices or extend indefinitely in both directions.
+    #[doc(hidden)]
+    pub fn update_extents_with_bounds(
+        &self,
+        update: ViewportMetricsUpdate,
+        bounds: ScrollBounds,
+    ) -> Result<(), MetricWriteError> {
+        self.publish_extents(update, Some(bounds))
+    }
+
+    fn publish_extents(
+        &self,
+        update: ViewportMetricsUpdate,
+        bounds: Option<ScrollBounds>,
+    ) -> Result<(), MetricWriteError> {
         let publication = {
             let mut state = self.controller.state.borrow_mut();
-            match state.metric_attachment.as_mut() {
-                Some(live) if live.id == self.id => {
-                    live.viewport_published = true;
-                    ScrollController::commit_extent_state(&mut state, update)
-                }
-                _ => return Err(MetricWriteError::StaleAttachment),
+            if !state
+                .metric_attachment
+                .is_some_and(|live| live.id == self.id)
+            {
+                return Err(MetricWriteError::StaleAttachment);
             }
+            ScrollController::commit_extent_state_with_bounds(&mut state, update, bounds)
         };
         self.controller.finish_extent_publication(publication);
         Ok(())
+    }
+
+    /// Makes the already measured box position visible to the incoming
+    /// handle's attach callback. Unlike layout publication this is not a
+    /// dimensions change: it sends no event and never touches page geometry.
+    /// The caller still publishes the current layout after the callback.
+    #[doc(hidden)]
+    pub fn inherit_measured_box_position(&self, previous: &Self) -> bool {
+        if self.controller == previous.controller || self.tree != previous.tree {
+            return false;
+        }
+        let old = previous.controller.state.borrow();
+        let mut new = self.controller.state.borrow_mut();
+        if !old.metric_attachment.is_some_and(|live| {
+            live.id == previous.id && live.viewport_published && !live.page_view
+        }) || !new
+            .metric_attachment
+            .is_some_and(|live| live.id == self.id && !live.viewport_published && !live.page_view)
+            || old.open_leading_extent
+            || old.open_trailing_extent
+            || new.pending_restored_offset.is_some()
+            || old.fixed_viewport_offset
+            || new.fixed_viewport_offset
+        {
+            return false;
+        }
+        if old.offset != new.offset {
+            new.offset = old.offset;
+            new.revision += 1;
+        }
+        new.content_extent = old.content_extent;
+        new.viewport_extent = old.viewport_extent;
+        new.min_offset = old.min_offset;
+        new.max_offset = old.max_offset;
+        new.open_leading_extent = false;
+        new.open_trailing_extent = false;
+        new.notification_context = old.notification_context;
+        new.last_physics = old.last_physics;
+        // Initial pixels belong to a newly created position, not this one.
+        new.pending_initial_offset = None;
+        new.pending_jump_offset = None;
+        new.metric_attachment
+            .as_mut()
+            .expect("checked live lease")
+            .viewport_published = true;
+        true
+    }
+
+    /// Continues a retained PageView position while its route skips layout.
+    /// A cold position carries a startup page without exposing dimensions.
+    /// A measured position can keep its dimensions when the fraction matches.
+    #[doc(hidden)]
+    pub fn inherit_covered_page(&self, previous: &ScrollController, fraction: f32) {
+        if self.controller.attachment_id() != Some(self.id) {
+            return;
+        }
+        let measured_page = previous.page_for_handoff();
+        let (startup, measured) = {
+            let state = previous.state.borrow();
+            let startup = match state.pending_initial_offset {
+                Some(InitialOffset::Page { page, .. }) => Some(page),
+                _ => state.cached_zero_page.or(measured_page),
+            };
+            let measured = measured_page.and_then(|page| {
+                let live = state.metric_attachment?;
+                let physics = state.last_physics?;
+                if !live.viewport_published
+                    || live.pending_page_dimensions
+                    || physics.page_geometry_fraction() != Some(fraction)
+                {
+                    return None;
+                }
+                Some(ViewportMetricsUpdate {
+                    content: state.content_extent,
+                    leading: (-state.min_offset).max(0.),
+                    trailing: None,
+                    viewport: state.viewport_extent,
+                    physics,
+                    context: state.notification_context,
+                    fixed_item_extent: None,
+                    open_leading_extent: false,
+                    open_trailing_extent: false,
+                    correct_on_box_resize: false,
+                    position_handoff: Some(ViewportPositionHandoff::Page(page)),
+                })
+            });
+            (startup, measured)
+        };
+        if let Some(measured) = measured {
+            // The new controller already owns this lease. No layout is
+            // performed; publish the position's previous valid geometry.
+            if self.update_extents(measured).is_ok() {
+                self.finish_initial_page_layout();
+            }
+        } else if let Some(page) = startup {
+            self.controller.defer_page(page, fraction);
+        }
     }
 
     /// Notifies the controller only after the widget tree owns this lease.
@@ -262,8 +392,18 @@ impl MetricAttachment {
             let mut state = self.controller.state.borrow_mut();
             match state.metric_attachment {
                 Some(live) if live.id == self.id => {
+                    state.retire_startup_pixels(self.id);
                     state.metric_attachment = None;
-                    state.pending_page_snap = false;
+                    if let Some(scope) = state.nested_body.take()
+                        && state
+                            .drive_delegate
+                            .as_ref()
+                            .and_then(|delegate| delegate.nested_coordinator())
+                            .is_some_and(|coordinator| coordinator == scope)
+                    {
+                        state.drive_delegate = None;
+                    }
+                    state.pending_idle_snap = false;
                     state.cached_zero_page = None;
                     // Do not leave an awaitable request stranded in the
                     // detached position. Legacy untracked requests keep
@@ -287,11 +427,19 @@ impl MetricAttachment {
     /// close another owner's activity. Framework-internal.
     #[doc(hidden)]
     pub fn detach(&self) {
-        if self.announced.replace(false) && self.controller.attachment_id() == Some(self.id) {
-            self.controller.notify_viewport_lifecycle(false);
-        }
+        self.announce_detach();
         if self.release() {
             self.controller.end_activity();
+        }
+    }
+
+    /// Delivers the old handle's lifecycle callback while it can still
+    /// inspect the live position. A retained viewport can then transfer
+    /// its activity before calling `detach` to complete the release.
+    #[doc(hidden)]
+    pub fn announce_detach(&self) {
+        if self.announced.replace(false) && self.controller.attachment_id() == Some(self.id) {
+            self.controller.notify_viewport_lifecycle(false);
         }
     }
 
@@ -336,6 +484,9 @@ pub struct ViewportMetricsUpdate {
     /// `-leading` (Flutter `minScrollExtent`). Zero for a viewport whose
     /// content starts at its leading edge.
     pub leading: f32,
+    /// Measures the forward run independently of the reverse estimate.
+    #[doc(hidden)]
+    pub trailing: Option<f32>,
     /// Viewport extent.
     pub viewport: f32,
     /// Range policy applied to the axis.
@@ -345,8 +496,35 @@ pub struct ViewportMetricsUpdate {
     pub context: Option<(Axis, bool)>,
     /// The fixed size of one item, for a fixed-extent position.
     pub fixed_item_extent: Option<f32>,
+    /// Whether the leading end is not yet known.
+    #[doc(hidden)]
+    pub open_leading_extent: bool,
+    /// Whether the trailing end is not yet known. The finite content value
+    /// still governs indexable geometry and physical controller limits.
+    #[doc(hidden)]
+    pub open_trailing_extent: bool,
+    /// The box viewport corrects its pixels before dimension policy on resize.
+    #[doc(hidden)]
+    pub correct_on_box_resize: bool,
     /// Existing position of a retained viewport that is changing controller.
     pub position_handoff: Option<ViewportPositionHandoff>,
+}
+
+/// Checked logical scroll endpoints, including ranges that do not contain
+/// zero. Infinity is allowed at either open end, not as the only position.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollBounds {
+    pub(crate) min: f32,
+    pub(crate) max: f32,
+}
+
+impl ScrollBounds {
+    #[must_use]
+    pub fn new(min: f32, max: f32) -> Option<Self> {
+        (min <= max && min != f32::INFINITY && max != f32::NEG_INFINITY)
+            .then_some(Self { min, max })
+    }
 }
 
 impl ViewportMetricsUpdate {
@@ -358,10 +536,14 @@ impl ViewportMetricsUpdate {
         Self {
             content,
             leading: 0.,
+            trailing: None,
             viewport,
             physics,
             context: None,
             fixed_item_extent: None,
+            open_leading_extent: false,
+            open_trailing_extent: false,
+            correct_on_box_resize: false,
             position_handoff: None,
         }
     }
@@ -380,10 +562,14 @@ impl ViewportMetricsUpdate {
         Self {
             content,
             leading: 0.,
+            trailing: None,
             viewport,
             physics,
             context: Some((axis, reverse)),
             fixed_item_extent: None,
+            open_leading_extent: false,
+            open_trailing_extent: false,
+            correct_on_box_resize: false,
             position_handoff: None,
         }
     }
@@ -397,11 +583,46 @@ impl ViewportMetricsUpdate {
         self
     }
 
+    /// Publishes an open leading end through metrics without changing
+    /// the finite physical seek bounds.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_open_leading_extent(mut self, open: bool) -> Self {
+        self.open_leading_extent = open;
+        self
+    }
+
+    /// Publishes an open trailing end through metrics without treating
+    /// infinity as a finite index or paint extent.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_open_trailing_extent(mut self, open: bool) -> Self {
+        self.open_trailing_extent = open;
+        self
+    }
+
+    /// Distinguishes the single-child box layout correction from sliver range adjustment.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_box_resize_correction(mut self, owns_box_position: bool) -> Self {
+        self.correct_on_box_resize = owns_box_position;
+        self
+    }
+
     /// Continues a retained position in pixels or pages through a controller replacement.
     #[doc(hidden)]
     #[must_use]
     pub fn with_position_handoff(mut self, handoff: Option<ViewportPositionHandoff>) -> Self {
         self.position_handoff = handoff;
+        self
+    }
+
+    /// Supplies the forward extent without losing precision when a much
+    /// larger reverse estimate already contributes to total content.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: f32) -> Self {
+        self.trailing = Some(trailing);
         self
     }
 
@@ -547,6 +768,10 @@ fn commit_extent_pair(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct StoredAttachment {
     pub(crate) id: u64,
+    /// The mounted position's identity. It starts as the attachment id and
+    /// is renewed when replacement physics recreate the position, while the
+    /// lease, and every gesture keyed by it, carries on.
+    pub(crate) position: u64,
     pub(crate) tree: u64,
     pub(crate) page_view: bool,
     pub(crate) viewport_published: bool,
@@ -555,12 +780,20 @@ pub(crate) struct StoredAttachment {
 
 impl StoredAttachment {
     pub(crate) fn mint(tree: u64, page_position: Option<bool>) -> Self {
+        let id = ATTACHMENT_SEQUENCE.next();
         Self {
-            id: ATTACHMENT_SEQUENCE.next(),
+            id,
+            position: id,
             tree,
             page_view: page_position.is_some(),
             viewport_published: false,
             pending_page_dimensions: page_position.unwrap_or(false),
         }
+    }
+
+    /// Flutter's `Scrollable._updatePosition`: a new position that absorbs
+    /// the old one's pixels, dimensions and activity.
+    pub(crate) fn recreate_position(&mut self) {
+        self.position = ATTACHMENT_SEQUENCE.next();
     }
 }

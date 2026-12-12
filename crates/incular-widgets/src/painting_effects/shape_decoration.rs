@@ -16,15 +16,16 @@ use incular_rendering::{Brush, Canvas, CornerRadii, DisplayList, FillRule, Gradi
 
 use super::box_painter::DecorationPosition;
 use super::decoration::{
-    BorderSide, BorderStyle, BoxDecoration, BoxLinearGradient, BoxRadialGradient, BoxShadow, BoxShape,
-    BoxSweepGradient, DecorationImage, faded_brush, faded_decoration_image,
+    BorderSide, BorderStyle, BoxDecoration, BoxLinearGradient, BoxRadialGradient, BoxShadow,
+    BoxShape, BoxSweepGradient, DecorationImage, faded_brush, faded_decoration_image,
     lerp_raw_brush,
 };
 use super::geometry::BorderRadiusGeometry;
 use super::shape_borders::{CircleBorder, RoundedRectangleBorder, ShapeBorder, lerp_shape_border};
+use crate::layout::ClipDelegate;
 use crate::{
-    Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, IgnorePointer, LayoutBuilder,
-    Positioned, Stack, StackFit, Widget,
+    Builder, ClipPath, ClipShape, CustomClipper, CustomPaint, LayoutBuilder, Positioned, Stack,
+    Widget,
 };
 
 /// A gradient whose coordinates are relative to a shape's paint box.
@@ -62,6 +63,10 @@ impl AlignedShapeGradient {
         }
     }
 
+    #[expect(
+        clippy::wrong_self_convention,
+        reason = "mirrors the gradients' public `from_color`"
+    )]
     fn from_color(&self, color: Color) -> Self {
         match self {
             Self::Linear(g) => Self::Linear(Arc::new(g.from_color(color))),
@@ -101,6 +106,19 @@ pub struct ShapeDecoration {
     /// clipped to the shape's inner path, excluding the border's stroke.
     pub image: Option<DecorationImage>,
     pub shape: Rc<dyn ShapeBorder>,
+}
+
+impl std::fmt::Debug for ShapeDecoration {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("ShapeDecoration")
+            .field("color", &self.color)
+            .field("gradient", &self.gradient)
+            .field("aligned_gradient", &self.aligned_gradient)
+            .field("shadows", &self.shadows)
+            .field("image", &self.image)
+            .finish_non_exhaustive()
+    }
 }
 
 impl PartialEq for ShapeDecoration {
@@ -148,10 +166,15 @@ impl ShapeDecoration {
     pub fn from_box_decoration(source: &BoxDecoration) -> Self {
         let custom = source.custom_border.as_ref();
         let logical = source.directional_border.as_deref();
-        let uniform = custom.map_or_else(|| logical.map_or_else(
-            || source.border.is_none_or(|border| border.is_uniform()),
-            |border| border.is_uniform(),
-        ), |border| border.behavior().is_uniform());
+        let uniform = custom.map_or_else(
+            || {
+                logical.map_or_else(
+                    || source.border.is_none_or(|border| border.is_uniform()),
+                    |border| border.is_uniform(),
+                )
+            },
+            |border| border.behavior().is_uniform(),
+        );
         let side = custom
             .map(|border| border.behavior().top())
             .or_else(|| logical.map(|border| border.top))
@@ -509,8 +532,8 @@ fn lerp_shape_decoration(a: &ShapeDecoration, b: &ShapeDecoration, t: f32) -> Sh
         };
         (gradient, None)
     };
-    let shape = lerp_shape_border(Some(&a.shape), Some(&b.shape), t)
-        .expect("two present shape outlines");
+    let shape =
+        lerp_shape_border(Some(&a.shape), Some(&b.shape), t).expect("two present shape outlines");
     ShapeDecoration {
         color: if gradient.is_none() && aligned_gradient.is_none() {
             OptionalColorTween::new(a.color, b.color).lerp(t)
@@ -611,72 +634,66 @@ impl From<DecoratedShapeBox> for Widget {
                 .aligned_gradient
                 .as_ref()
                 .is_some_and(AlignedShapeGradient::needs_text_direction);
-        let builder = Builder::new(move |context| {
+        let hit = DecorationHitGeometry::Shape {
+            border: decoration.shape.clone(),
+            needs_direction,
+        };
+        // The painter resolves direction in its own slot. Its paint order
+        // and geometry do not change the editor's parent or render identity.
+        let painted = LayoutBuilder::new(move |context, constraints| {
             let direction = context.text_direction();
-            let hit = DecorationHitGeometry::Shape {
-                border: decoration.shape.clone(),
-                direction,
-            };
-            let decoration = decoration.clone();
-            // Fill the stack at the child's final size; paint layers have no
-            // input surface. The outer decoration supplies the shape hit
-            // only when the real child does not accept the point.
-            let painted = LayoutBuilder::new(move |_, constraints| {
-                let size = constraints.biggest();
-                let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
-                layers.extend(decoration.shadows.iter().map(|shadow| {
-                    super::box_shadow_values::styled_shadow(size, shadow, |paint| {
-                        decoration.paint_shadow(size, paint, direction)
-                    })
-                }));
-                layers.push(
-                    CustomPaint::new(size, decoration.paint_fill_with_direction(size, direction))
-                        .into(),
-                );
-                if let Some(image) = &decoration.image {
-                    // The decoration's public clip and hit testing use the
-                    // outer contour. Only its image is clipped inside the
-                    // border, including every layer of a compound stroke.
-                    let clip = Arc::new(decoration.shape.inner_path_with_direction(
-                        Rect::from_origin_size(Offset::ZERO, size),
-                        direction,
-                    ));
-                    let painted = super::box_painter::decoration_image_widget(image);
-                    layers.push(Positioned::fill(ClipPath::new(clip, painted)).into());
-                }
-                layers.push(
-                    CustomPaint::new(
+            let size = constraints.biggest();
+            let disable_shadow_blur = cfg!(debug_assertions)
+                && !decoration.shadows.is_empty()
+                && context
+                    .depend_on::<super::DebugDisableBoxShadowBlur>()
+                    .is_some_and(|setting| setting.0);
+            let mut layers: Vec<Widget> = Vec::with_capacity(decoration.shadows.len() + 3);
+            layers.extend(decoration.shadows.iter().map(|shadow| {
+                if disable_shadow_blur {
+                    return CustomPaint::new(
                         size,
-                        decoration.paint_outline_with_direction(size, direction),
+                        decoration.paint_shadow(size, shadow, direction),
                     )
+                    .into();
+                }
+                super::box_shadow_values::styled_shadow(size, shadow, None, |paint| {
+                    decoration.paint_shadow(size, paint, direction)
+                })
+            }));
+            layers.push(
+                CustomPaint::new(size, decoration.paint_fill_with_direction(size, direction))
                     .into(),
-                );
-                Stack::new(layers).clip_behavior(Clip::None).into()
-            });
-            let layer = Positioned::fill(IgnorePointer::new(painted)).into();
-            let stack = Stack::new(match position {
-                DecorationPosition::Background => [layer, child.clone()],
-                DecorationPosition::Foreground => [child.clone(), layer],
-            })
-            .fit(StackFit::Passthrough)
-            .clip_behavior(Clip::None);
-            Widget::decorated_with_geometry(
-                None,
-                None,
-                None,
-                CornerRadii::ZERO,
-                stack.into(),
-                Some(hit),
-            )
+            );
+            if let Some(image) = &decoration.image {
+                // The decoration's public clip and hit testing use the
+                // outer contour. Only its image is clipped inside the
+                // border, including every layer of a compound stroke.
+                let clip = Arc::new(decoration.shape.inner_path_with_direction(
+                    Rect::from_origin_size(Offset::ZERO, size),
+                    direction,
+                ));
+                let painted = super::box_painter::decoration_image_widget(image);
+                layers.push(Positioned::fill(ClipPath::new(clip, painted)).into());
+            }
+            layers.push(
+                CustomPaint::new(
+                    size,
+                    decoration.paint_outline_with_direction(size, direction),
+                )
+                .into(),
+            );
+            Stack::new(layers).clip_behavior(Clip::None).into()
         });
-        if needs_direction {
-            builder.require_directionality(&crate::tree::DirectionRequirement {
-                widget: "DecoratedShapeBox",
-                reason: "No TextDirection found. A logical shape border or shader requires Directionality",
-            }).into()
-        } else {
-            builder.into()
-        }
+        let widget = Widget::decorated_with_geometry(
+            None,
+            None,
+            None,
+            CornerRadii::ZERO,
+            Some(child),
+            Some(hit),
+        );
+        super::box_painter::attach_decoration_painter(widget, painted.into(), position)
     }
 }
 
@@ -708,8 +725,43 @@ impl CustomClipper for ShapeBorderClipper {
     }
 
     fn should_reclip(&self, old: &Self) -> bool {
-        !Rc::ptr_eq(&self.shape, &old.shape) || self.text_direction != old.text_direction
+        self.text_direction != old.text_direction
+            || (!Rc::ptr_eq(&self.shape, &old.shape) && self.shape.as_ref() != old.shape.as_ref())
     }
+}
+
+/// A Container's clip resolves inherited direction in the current
+/// ClipPath rather than wrapping the application content in a builder.
+struct ContainerShapeClipper(Rc<dyn ShapeBorder>);
+
+impl CustomClipper for ContainerShapeClipper {
+    fn get_clip(&self, size: Size) -> ClipShape {
+        ShapeBorderClipper::new(self.0.clone(), None).get_clip(size)
+    }
+}
+
+pub(crate) fn container_shape_clip(
+    shape: Rc<dyn ShapeBorder>,
+    behavior: Clip,
+    child: Widget,
+) -> Widget {
+    ClipPath::builder()
+        .child(child)
+        .clip_behavior(behavior)
+        .build()
+        .custom_clipper(ContainerShapeClipper(shape))
+        .into()
+}
+
+pub(crate) fn resolve_container_shape_clip(
+    clipper: &ClipDelegate,
+    direction: impl FnOnce() -> Option<TextDirection>,
+) -> Option<ClipDelegate> {
+    let scoped = clipper.downcast_ref::<ContainerShapeClipper>()?;
+    Some(ClipDelegate::new(ShapeBorderClipper::new(
+        scoped.0.clone(),
+        direction(),
+    )))
 }
 
 impl ClipPath {

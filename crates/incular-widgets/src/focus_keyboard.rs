@@ -4,13 +4,13 @@ use std::rc::Rc;
 
 use incular_core::KeyboardEvent;
 pub use incular_gestures::{
-    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase, ActionOutput, ActionResult, Actions,
-    CallbackAction, Command, CommandId,
-    FocusBehavior,
-    FocusManager, FocusNode, FocusOrder, FocusScopeNode, FocusScopeSubscription, UnfocusDisposition,
-    FocusTraversalPolicy, FocusTraversalPolicyKind, Intent, KeyEventResult, LockState,
-    LogicalKeySet, LogicalShortcutKey, OrderedTraversalPolicy, ReadingOrderTraversalPolicy,
-    ScopedActionDispatcher, ShortcutActivator, ShortcutKey, ShortcutTrigger, Shortcuts, SingleActivator,
+    Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase,
+    ActionOutput, ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, Actions,
+    CallbackAction, Command, CommandId, FocusBehavior, FocusManager, FocusNode, FocusOrder,
+    FocusScopeNode, FocusScopeSubscription, FocusTraversalPolicy, FocusTraversalPolicyKind, Intent,
+    KeyEventResult, LockState, LogicalKeySet, LogicalShortcutKey, OrderedTraversalPolicy,
+    ReadingOrderTraversalPolicy, ScopedActionDispatcher, ShortcutActivator, ShortcutKey,
+    ShortcutManager, ShortcutTrigger, Shortcuts, SingleActivator, UnfocusDisposition,
     VoidCallbackAction, VoidCallbackIntent, WidgetOrderTraversalPolicy,
 };
 
@@ -69,7 +69,10 @@ pub struct ActionScope {
 impl ActionScope {
     #[must_use]
     pub fn new<C: CommandId>(actions: Rc<Actions<C>>, child: impl Into<Widget>) -> Self {
-        Self::from_erased(incular_gestures::ErasedActionScope::from_actions(actions), child.into())
+        Self::from_erased(
+            incular_gestures::ErasedActionScope::from_actions(actions),
+            child.into(),
+        )
     }
 
     pub(crate) fn from_erased(
@@ -77,6 +80,12 @@ impl ActionScope {
         child: Widget,
     ) -> Self {
         Self { actions, child }
+    }
+
+    /// Describes the explicit dispatcher and the effective typed action map.
+    #[must_use]
+    pub fn debug_properties(&self) -> Vec<incular_core::DiagnosticsNode> {
+        self.actions.debug_properties()
     }
 
     /// Installs an explicit dispatcher for this scope and descendants with
@@ -108,13 +117,65 @@ pub struct ShortcutScope {
     shortcuts: Rc<incular_gestures::ErasedShortcutScope>,
     include_semantics: bool,
     debug_label: Option<Rc<str>>,
+    #[cfg(debug_assertions)]
+    debug_bindings: Option<Rc<super::shortcut_scope_diagnostics::ReadBindings>>,
     child: Widget,
 }
 
 impl ShortcutScope {
     #[must_use]
     pub fn new<C: CommandId>(shortcuts: Rc<Shortcuts<C>>, child: impl Into<Widget>) -> Self {
-        Self::from_erased(shortcuts.erased_scope(), child.into())
+        let scope = Self::from_erased(shortcuts.erased_scope(), child.into());
+        #[cfg(debug_assertions)]
+        let scope =
+            scope.with_binding_inspector(move || (None, shortcuts.describe_activator_bindings()));
+        scope
+    }
+
+    /// Installs an externally managed mapping. Changing its bindings does
+    /// not remount this focus boundary or its child.
+    #[must_use]
+    pub fn manager<C: CommandId>(manager: ShortcutManager<C>, child: impl Into<Widget>) -> Self {
+        let scope = Self::from_erased(manager.erased_scope(), child.into());
+        #[cfg(debug_assertions)]
+        let scope = scope.with_binding_inspector(move || {
+            let (id, bindings) = manager.describe_bindings();
+            (Some(id), bindings)
+        });
+        scope
+    }
+
+    /// Combines two typed maps without forcing unrelated intents into one
+    /// application enum. The primary map has precedence on matching keys.
+    #[must_use]
+    pub fn combine<A: CommandId, B: CommandId>(
+        primary: Rc<Shortcuts<A>>,
+        fallback: Rc<Shortcuts<B>>,
+        child: impl Into<Widget>,
+    ) -> Self {
+        let scope = Self::from_erased(
+            incular_gestures::ErasedShortcutScope::from_shared_shortcut_sets(
+                primary.clone(),
+                fallback.clone(),
+            ),
+            child.into(),
+        );
+        #[cfg(debug_assertions)]
+        let scope = scope.with_binding_inspector(move || {
+            let mut bindings = primary.describe_activator_bindings();
+            let seen: std::collections::HashSet<_> = bindings
+                .iter()
+                .map(|binding| binding.activator.clone())
+                .collect();
+            bindings.extend(
+                fallback
+                    .describe_activator_bindings()
+                    .into_iter()
+                    .filter(|binding| !seen.contains(&binding.activator)),
+            );
+            (None, bindings)
+        });
+        scope
     }
 
     pub(crate) fn from_erased(
@@ -125,6 +186,8 @@ impl ShortcutScope {
             shortcuts,
             include_semantics: true,
             debug_label: None,
+            #[cfg(debug_assertions)]
+            debug_bindings: None,
             child,
         }
     }
@@ -132,8 +195,33 @@ impl ShortcutScope {
     /// Sets the diagnostic suffix for the passive focus boundary.
     #[must_use]
     pub fn debug_label(mut self, label: impl AsRef<str>) -> Self {
-        self.debug_label = Some(Rc::from(format!("Shortcuts: {}", label.as_ref())));
+        self.debug_label = Some(Rc::from(label.as_ref()));
         self
+    }
+
+    #[cfg(debug_assertions)]
+    fn with_binding_inspector(
+        mut self,
+        inspect: impl Fn() -> super::shortcut_scope_diagnostics::ShortcutInspection + 'static,
+    ) -> Self {
+        self.debug_bindings = Some(Rc::new(inspect));
+        self
+    }
+
+    /// Debug properties of the effective shortcut map and any external manager.
+    #[must_use]
+    pub fn debug_properties(&self) -> Vec<incular_core::DiagnosticsNode> {
+        #[cfg(debug_assertions)]
+        {
+            let snapshot = self
+                .debug_bindings
+                .as_ref()
+                .map(|inspect| inspect())
+                .unwrap_or_default();
+            super::shortcut_scope_diagnostics::properties(self.debug_label.as_deref(), snapshot)
+        }
+        #[cfg(not(debug_assertions))]
+        Vec::new()
     }
 
     /// Controls the passive accessibility annotation, not keyboard routing.
@@ -152,7 +240,10 @@ impl From<ShortcutScope> for Widget {
                 shortcut_scope: Some(scope.shortcuts),
                 ..Default::default()
             },
-            Some(scope.debug_label.unwrap_or_else(|| Rc::from("Shortcuts"))),
+            Some(scope.debug_label.map_or_else(
+                || Rc::from("Shortcuts"),
+                |label| Rc::from(format!("Shortcuts: {label}")),
+            )),
             false,
             scope.include_semantics,
         )
@@ -302,6 +393,40 @@ impl Focus {
         Self::maybe_of(tree, element, scope_ok).expect("no enclosing Focus boundary")
     }
 
+    /// Resolves the nearest enclosing `Focus` or `FocusScope` during a build.
+    ///
+    /// Like Flutter's `Focus.maybeOf`, this stops at the first scope even
+    /// when `scope_ok` is false. A dependent lookup rebuilds this consumer
+    /// when that boundary is replaced or its node reports a focus change.
+    /// A nondependent lookup does not subscribe on its own.
+    #[must_use]
+    pub fn maybe_of_context(
+        context: &crate::BuildContext<'_>,
+        scope_ok: bool,
+        create_dependency: bool,
+    ) -> Option<FocusNode> {
+        use crate::tree::InheritedFocusNode;
+        let boundary: InheritedFocusNode = if create_dependency {
+            context.depend_on()
+        } else {
+            context.find()
+        }?;
+        let node = boundary.0;
+        if create_dependency {
+            // Read under the same reactive scope as the inherited lookup.
+            // Even an excluded scope is the boundary observed by Flutter.
+            let _ = node.has_focus();
+        }
+        (scope_ok || node.scope_owner().is_none()).then_some(node)
+    }
+
+    /// Whether the nearest enclosing `Focus` has focus. Stops at an
+    /// enclosing `FocusScope` and subscribes this build to focus changes.
+    #[must_use]
+    pub fn is_at(context: &crate::BuildContext<'_>) -> bool {
+        Self::maybe_of_context(context, false, true).is_some_and(|node| node.has_focus())
+    }
+
     /// Controls whether focus can be requested by user interaction or programmatic focus.
     #[must_use]
     pub fn can_request_focus(mut self, can_request: bool) -> Self {
@@ -426,7 +551,10 @@ impl Focus {
 
     /// Sets or clears the legacy callback for a regular Focus widget.
     #[must_use]
-    pub fn with_raw_key_handler(mut self, handler: Option<incular_gestures::FocusRawKeyEventHandler>) -> Self {
+    pub fn with_raw_key_handler(
+        mut self,
+        handler: Option<incular_gestures::FocusRawKeyEventHandler>,
+    ) -> Self {
         self.on_raw_key = handler;
         self
     }
@@ -493,6 +621,14 @@ impl From<Focus> for Widget {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ScopeAutofocus {
+    #[default]
+    Off,
+    Scope,
+    FirstDescendant,
+}
+
 /// A widget that establishes a scoped focus tree traversal domain.
 ///
 /// Inherits the surrounding traversal policy, falling back to reading
@@ -508,8 +644,9 @@ pub struct FocusScope {
     descendants_are_focusable: Option<bool>,
     descendants_are_traversable: Option<bool>,
     use_external_properties: bool,
-    autofocus: bool,
+    autofocus: ScopeAutofocus,
     policy: Option<FocusTraversalPolicyKind>,
+    mounted_directional_edge: Option<incular_gestures::TraversalEdgeBehavior>,
     on_focus_change: Option<Rc<dyn Fn(bool)>>,
     child: Option<Widget>,
 }
@@ -524,10 +661,11 @@ impl Default for FocusScope {
             descendants_are_focusable: None,
             descendants_are_traversable: None,
             use_external_properties: false,
-            autofocus: false,
+            autofocus: ScopeAutofocus::Off,
             include_semantics: true,
             debug_label: None,
             policy: None,
+            mounted_directional_edge: None,
             on_focus_change: None,
             child: None,
         }
@@ -575,6 +713,17 @@ impl FocusScope {
             ancestor = tree.parent(id);
         }
         None
+    }
+
+    /// Applies a route's directional edge configuration when this scope mounts.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_mounted_directional_edge(
+        mut self,
+        behavior: incular_gestures::TraversalEdgeBehavior,
+    ) -> Self {
+        self.mounted_directional_edge = Some(behavior);
+        self
     }
 
     /// Binds a scope node and applies any explicitly supplied widget settings.
@@ -696,10 +845,29 @@ impl FocusScope {
         self
     }
 
-    /// Automatically requests focus for its primary descendant on mount.
+    /// Requests primary focus for this scope once, at mount or when
+    /// enabled for the first time. A descendant with its own autofocus
+    /// request can take focus within the scope.
     #[must_use]
     pub fn autofocus(mut self, autofocus: bool) -> Self {
-        self.autofocus = autofocus;
+        self.autofocus = if autofocus {
+            ScopeAutofocus::Scope
+        } else {
+            ScopeAutofocus::Off
+        };
+        self
+    }
+
+    /// Opts into Incular's first-descendant focus policy instead of
+    /// the Flutter scope-node autofocus. The active order is this
+    /// scope's traversal policy.
+    #[must_use]
+    pub fn autofocus_first_descendant(mut self, autofocus: bool) -> Self {
+        self.autofocus = if autofocus {
+            ScopeAutofocus::FirstDescendant
+        } else {
+            ScopeAutofocus::Off
+        };
         self
     }
 
@@ -757,6 +925,7 @@ impl From<FocusScope> for Widget {
             if let WidgetKind::Gesture { callbacks, .. } = widget.kind_mut() {
                 callbacks.focus_scope = Some(node.clone());
                 callbacks.focus_node_widget_properties = properties;
+                callbacks.focus_scope_directional_edge = value.mounted_directional_edge;
                 callbacks.focus_debug_label = value.debug_label;
             }
             widget
@@ -773,15 +942,18 @@ impl From<FocusScope> for Widget {
             if let WidgetKind::Gesture { callbacks, .. } = widget.kind_mut() {
                 callbacks.owns_focus_scope = true;
                 callbacks.focus_node_widget_properties = properties;
+                callbacks.focus_scope_directional_edge = value.mounted_directional_edge;
                 callbacks.focus_debug_label = value.debug_label;
             }
             widget
         };
         let scope = if value.include_semantics {
-            crate::Semantics::new(scope)
-                .explicit_child_nodes(true)
-                .focusable(false)
-                .into()
+            Widget::from(
+                crate::Semantics::new(scope)
+                    .explicit_child_nodes(true)
+                    .focusable(false),
+            )
+            .with_focus_scope_wrapper()
         } else {
             scope
         };
@@ -895,7 +1067,11 @@ impl NextFocusAction {
     }
 
     #[must_use]
-    pub const fn to_key_event_result(self, _intent: &NextFocusIntent, moved: bool) -> KeyEventResult {
+    pub const fn to_key_event_result(
+        self,
+        _intent: &NextFocusIntent,
+        moved: bool,
+    ) -> KeyEventResult {
         sequential_key_result(moved)
     }
 }
@@ -908,18 +1084,30 @@ pub struct PreviousFocusIntent;
 pub struct PreviousFocusAction;
 
 impl PreviousFocusAction {
-    pub fn invoke(self, host: &mut impl SequentialFocusHost, _intent: &PreviousFocusIntent) -> bool {
+    pub fn invoke(
+        self,
+        host: &mut impl SequentialFocusHost,
+        _intent: &PreviousFocusIntent,
+    ) -> bool {
         host.traverse_sequential_focus(true)
     }
 
     #[must_use]
-    pub const fn to_key_event_result(self, _intent: &PreviousFocusIntent, moved: bool) -> KeyEventResult {
+    pub const fn to_key_event_result(
+        self,
+        _intent: &PreviousFocusIntent,
+        moved: bool,
+    ) -> KeyEventResult {
         sequential_key_result(moved)
     }
 }
 
 const fn sequential_key_result(moved: bool) -> KeyEventResult {
-    if moved { KeyEventResult::Handled } else { KeyEventResult::SkipRemainingHandlers }
+    if moved {
+        KeyEventResult::Handled
+    } else {
+        KeyEventResult::SkipRemainingHandlers
+    }
 }
 
 /// Requests spatial keyboard focus traversal.
@@ -932,7 +1120,10 @@ pub struct DirectionalFocusIntent {
 impl DirectionalFocusIntent {
     #[must_use]
     pub const fn new(direction: incular_gestures::TraversalDirection) -> Self {
-        Self { direction, ignore_text_fields: true }
+        Self {
+            direction,
+            ignore_text_fields: true,
+        }
     }
 
     /// Set false to traverse away from an active editable control.
@@ -954,7 +1145,236 @@ pub struct ExtendSelectionByCharacterIntent {
 impl ExtendSelectionByCharacterIntent {
     #[must_use]
     pub const fn new(forward: bool, collapse_selection: bool) -> Self {
-        Self { forward, collapse_selection }
+        Self {
+            forward,
+            collapse_selection,
+        }
+    }
+}
+
+/// Moves the selection extent to the next word boundary in the requested
+/// logical direction, optionally collapsing it there.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToNextWordBoundaryIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionToNextWordBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self {
+            forward,
+            collapse_selection,
+        }
+    }
+}
+
+/// Moves the selection extent to a visual line boundary, optionally
+/// collapsing it there and allowing movement past a soft wrap.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToLineBreakIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+    pub continues_at_wrap: bool,
+}
+
+impl ExtendSelectionToLineBreakIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool, continues_at_wrap: bool) -> Self {
+        Self {
+            forward,
+            collapse_selection,
+            continues_at_wrap,
+        }
+    }
+}
+
+/// Framework default request to move back through the focused history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct UndoTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl UndoTextIntent {
+    pub const KEYBOARD: Self = Self::new(incular_text::SelectionChangedCause::Keyboard);
+
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
+/// Framework default request to move forward through the focused history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RedoTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl RedoTextIntent {
+    pub const KEYBOARD: Self = Self::new(incular_text::SelectionChangedCause::Keyboard);
+
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
+/// Requests selecting all text in the focused action context.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct SelectAllTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl SelectAllTextIntent {
+    pub const KEYBOARD: Self = Self::new(incular_text::SelectionChangedCause::Keyboard);
+
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
+/// Requests copying the current selection, or cutting it after the
+/// clipboard write succeeds.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct CopySelectionTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+    pub collapse_selection: bool,
+}
+
+impl CopySelectionTextIntent {
+    pub const COPY: Self = Self {
+        cause: incular_text::SelectionChangedCause::Keyboard,
+        collapse_selection: false,
+    };
+
+    #[must_use]
+    pub const fn cut(cause: incular_text::SelectionChangedCause) -> Self {
+        Self {
+            cause,
+            collapse_selection: true,
+        }
+    }
+}
+
+/// Requests pasting clipboard text into the current selection.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct PasteTextIntent {
+    pub cause: incular_text::SelectionChangedCause,
+}
+
+impl PasteTextIntent {
+    #[must_use]
+    pub const fn new(cause: incular_text::SelectionChangedCause) -> Self {
+        Self { cause }
+    }
+}
+
+/// Extends or collapses the selection at the requested document edge.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToDocumentBoundaryIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionToDocumentBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self {
+            forward,
+            collapse_selection,
+        }
+    }
+}
+
+/// Expands the selection toward a document edge without shrinking it.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExpandSelectionToDocumentBoundaryIntent {
+    pub forward: bool,
+}
+
+impl ExpandSelectionToDocumentBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool) -> Self {
+        Self { forward }
+    }
+}
+
+/// Moves the selection extent to the adjacent visual line.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionVerticallyToAdjacentLineIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionVerticallyToAdjacentLineIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self {
+            forward,
+            collapse_selection,
+        }
+    }
+}
+
+/// Moves the selection extent by one visible page.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionVerticallyToAdjacentPageIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionVerticallyToAdjacentPageIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self {
+            forward,
+            collapse_selection,
+        }
+    }
+}
+
+/// Moves the selection extent to the next or previous paragraph boundary.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct ExtendSelectionToNextParagraphBoundaryIntent {
+    pub forward: bool,
+    pub collapse_selection: bool,
+}
+
+impl ExtendSelectionToNextParagraphBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool, collapse_selection: bool) -> Self {
+        Self {
+            forward,
+            collapse_selection,
+        }
+    }
+}
+
+/// Deletes the selection or one character in the requested direction.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DeleteCharacterIntent {
+    pub forward: bool,
+}
+
+impl DeleteCharacterIntent {
+    #[must_use]
+    pub const fn new(forward: bool) -> Self {
+        Self { forward }
+    }
+}
+
+/// Deletes the selection or to the next word boundary in the requested direction.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct DeleteToNextWordBoundaryIntent {
+    pub forward: bool,
+}
+
+impl DeleteToNextWordBoundaryIntent {
+    #[must_use]
+    pub const fn new(forward: bool) -> Self {
+        Self { forward }
     }
 }
 
@@ -964,6 +1384,10 @@ impl ExtendSelectionByCharacterIntent {
 pub enum RuntimeKeyIntent {
     DirectionalFocus(DirectionalFocusIntent),
     ExtendSelectionByCharacter(ExtendSelectionByCharacterIntent),
+    ExtendSelectionToLineBreak(ExtendSelectionToLineBreakIntent),
+    ExtendSelectionToNextWordBoundary(ExtendSelectionToNextWordBoundaryIntent),
+    ExtendSelectionToDocumentBoundary(ExtendSelectionToDocumentBoundaryIntent),
+    ExpandSelectionToDocumentBoundary(ExpandSelectionToDocumentBoundaryIntent),
 }
 
 /// A failure reported by a passive raw keyboard listener.
@@ -977,13 +1401,18 @@ impl RawKeyboardListenerError {
     pub fn catch(event: &crate::RawKeyEvent, listener: impl FnOnce()) -> Option<Self> {
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(listener))
             .err()
-            .map(|payload| Self { event: event.clone(), payload })
+            .map(|payload| Self {
+                event: event.clone(),
+                payload,
+            })
     }
 
     /// Returns the panic's text when it was raised with a string payload.
     #[must_use]
     pub fn message(&self) -> &str {
-        self.payload.downcast_ref::<&str>().copied()
+        self.payload
+            .downcast_ref::<&str>()
+            .copied()
             .or_else(|| self.payload.downcast_ref::<String>().map(String::as_str))
             .unwrap_or("non-string panic payload")
     }
@@ -1212,27 +1641,29 @@ impl<C: CommandId> From<ActionListener<C>> for Widget {
                 let observed = action.clone();
                 action.add_action_listener(move || listener(&observed))
             });
-            let invocation = (on_action.is_some() || on_action_start.is_some() || on_action_end.is_some())
-                .then(|| {
-                    let on_action = on_action.clone();
-                    let on_action_start = on_action_start.clone();
-                    let on_action_end = on_action_end.clone();
-                    action.add_invocation_listener(move |phase| match phase {
-                        ActionInvocationPhase::Start => {
-                            if let Some(callback) = &on_action_start {
-                                callback();
-                            }
+            let invocation = (on_action.is_some()
+                || on_action_start.is_some()
+                || on_action_end.is_some())
+            .then(|| {
+                let on_action = on_action.clone();
+                let on_action_start = on_action_start.clone();
+                let on_action_end = on_action_end.clone();
+                action.add_invocation_listener(move |phase| match phase {
+                    ActionInvocationPhase::Start => {
+                        if let Some(callback) = &on_action_start {
+                            callback();
                         }
-                        ActionInvocationPhase::End => {
-                            if let Some(callback) = &on_action {
-                                callback();
-                            }
-                            if let Some(callback) = &on_action_end {
-                                callback();
-                            }
+                    }
+                    ActionInvocationPhase::End => {
+                        if let Some(callback) = &on_action {
+                            callback();
                         }
-                    })
-                });
+                        if let Some(callback) = &on_action_end {
+                            callback();
+                        }
+                    }
+                })
+            });
             (state, invocation)
         });
         Widget::from_kind(WidgetKind::Gesture {
@@ -1383,7 +1814,8 @@ impl FocusableActionDetector {
     /// Whether this detector is skipped in traversal.
     #[must_use]
     pub fn skips_traversal(&self) -> bool {
-        self.skip_traversal.unwrap_or_else(|| self.focus_node.skip_traversal())
+        self.skip_traversal
+            .unwrap_or_else(|| self.focus_node.skip_traversal())
     }
 
     /// Controls whether descendants can receive either explicit or traversal focus.
@@ -1530,7 +1962,10 @@ pub struct RawKeyboardListener {
 impl RawKeyboardListener {
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
-        Self { listener: KeyboardListener::new(child), observer: None }
+        Self {
+            listener: KeyboardListener::new(child),
+            observer: None,
+        }
     }
 
     #[must_use]
@@ -1572,12 +2007,16 @@ impl From<RawKeyboardListener> for Widget {
         callbacks.on_raw_key_observer = value.observer;
         callbacks.annotates_focus = true;
         callbacks.owned_focus_permission = callbacks.focus_node.is_none().then_some(true);
-        let child = value.listener.child.unwrap_or_else(|| crate::SizedBox::shrink().into());
+        let child = value
+            .listener
+            .child
+            .unwrap_or_else(|| crate::SizedBox::shrink().into());
         Widget::from_kind(WidgetKind::Gesture {
             behavior: crate::gestures::HitTestBehavior::DeferToChild,
             callbacks: Box::new(callbacks),
             child,
         })
+        .with_raw_keyboard_listener()
     }
 }
 
@@ -1650,6 +2089,37 @@ impl std::fmt::Debug for CustomFocusRequest {
 impl PartialEq for CustomFocusRequest {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// The policy used by a mounted focus traversal group.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FocusTraversalPolicyData {
+    pub(crate) kind: FocusTraversalPolicyKind,
+    pub(crate) custom: Option<CustomFocusTraversalPolicy>,
+    pub(crate) request: Option<CustomFocusRequest>,
+}
+
+impl Default for FocusTraversalPolicyData {
+    fn default() -> Self {
+        Self {
+            kind: FocusTraversalPolicyKind::ReadingOrder,
+            custom: None,
+            request: None,
+        }
+    }
+}
+
+impl FocusTraversalPolicyData {
+    /// The standard policy, or the base policy when a custom sorter is set.
+    #[must_use]
+    pub fn kind(&self) -> FocusTraversalPolicyKind {
+        self.kind
+    }
+
+    #[must_use]
+    pub fn custom_policy(&self) -> Option<&CustomFocusTraversalPolicy> {
+        self.custom.as_ref()
     }
 }
 
@@ -1747,6 +2217,51 @@ impl FocusTraversalGroup {
         self
     }
 
+    /// Reads the policy of the nearest mounted group in the focus ancestry.
+    /// Like Flutter, this lookup does not create a rebuild dependency.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<FocusTraversalPolicyData> {
+        context.focus_traversal_policy()
+    }
+
+    /// Reads the applicable mounted policy.
+    ///
+    /// # Panics
+    /// Panics if no focus traversal group applies to this context.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> FocusTraversalPolicyData {
+        Self::maybe_of(context).expect("FocusTraversalGroup::of found no mounted traversal policy")
+    }
+
+    /// Establishes a real focus group with the ancestor's policy, or
+    /// Flutter's reading-order default when no group applies.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_inherited_policy(child: impl Into<Widget>) -> Widget {
+        let child = child.into();
+        Self::with_inherited_policy_builder(move |_| child.clone())
+    }
+
+    /// Builds an outlet's content and its inherited traversal group from
+    /// the same mounted context, without a second Builder wrapper.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_inherited_policy_builder(
+        child: impl for<'a> Fn(&crate::BuildContext<'a>) -> Widget + 'static,
+    ) -> Widget {
+        crate::Builder::new(move |ctx| {
+            let policy = Self::maybe_of(ctx).unwrap_or_default();
+            Self {
+                policy: policy.kind,
+                custom_policy: policy.custom,
+                request_focus_callback: policy.request,
+                ..Self::new(child(ctx))
+            }
+            .into()
+        })
+        .into()
+    }
+
     /// Reads the nearest mounted focus group's custom policy. An explicitly
     /// reparented focus subtree uses its focus ancestry, not visual nesting.
     #[must_use]
@@ -1791,7 +2306,9 @@ impl FocusTraversalGroup {
 impl From<FocusTraversalGroup> for Widget {
     fn from(value: FocusTraversalGroup) -> Self {
         let policy = value.policy;
-        let child = value.child.unwrap_or_else(|| crate::SizedBox::shrink().into());
+        let child = value
+            .child
+            .unwrap_or_else(|| crate::SizedBox::shrink().into());
         Widget::from(
             Focus::new(child)
                 .can_request_focus(false)
@@ -1826,6 +2343,23 @@ impl FocusTraversalOrder {
         }
     }
 
+    /// Reads the nearest traversal order without registering a rebuild
+    /// dependency. Reordering focus does not change descendant layout.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<incular_gestures::FocusOrder> {
+        context.find()
+    }
+
+    /// Returns the nearest traversal order.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the context is outside a FocusTraversalOrder.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> incular_gestures::FocusOrder {
+        Self::maybe_of(context).expect("no enclosing FocusTraversalOrder")
+    }
+
     /// Supplies the explicit numeric order used by an ordered traversal
     /// group. Equal orders retain widget order.
     #[must_use]
@@ -1854,10 +2388,13 @@ impl FocusTraversalOrder {
 impl From<FocusTraversalOrder> for Widget {
     fn from(value: FocusTraversalOrder) -> Self {
         let order = value.order;
-        value
+        let child = value
             .child
-            .unwrap_or_else(|| crate::SizedBox::shrink().into())
-            .with_focus_traversal_order(order)
+            .unwrap_or_else(|| crate::SizedBox::shrink().into());
+        match order {
+            Some(order) => Widget::environment_scope_with_notification(order, child, |_, _| false),
+            None => child,
+        }
     }
 }
 

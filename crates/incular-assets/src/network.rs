@@ -148,7 +148,12 @@ impl AssetBundle for NetworkAssetBundle {
 
 impl fmt::Display for NetworkAssetBundle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "NetworkAssetBundle#{:05x}({})", self.identity & 0x000f_ffff, self.base_url)
+        write!(
+            f,
+            "NetworkAssetBundle#{:05x}({})",
+            self.identity & 0x000f_ffff,
+            self.base_url
+        )
     }
 }
 

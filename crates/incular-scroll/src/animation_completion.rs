@@ -10,9 +10,9 @@ use std::{
 
 use crate::controller::ScrollAnimation;
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct State {
-    done: bool,
+    remaining: usize,
     waker: Option<Waker>,
 }
 
@@ -31,11 +31,16 @@ impl ScrollAnimationCompletion {
 
     #[must_use]
     pub fn is_complete(&self) -> bool {
-        self.0.as_ref().is_none_or(|state| state.borrow().done)
+        self.0
+            .as_ref()
+            .is_none_or(|state| state.borrow().remaining == 0)
     }
 
     pub(crate) fn pending() -> (Self, ScrollAnimationSignal) {
-        let state = Rc::new(RefCell::new(State::default()));
+        let state = Rc::new(RefCell::new(State {
+            remaining: 1,
+            waker: None,
+        }));
         (Self(Some(state.clone())), ScrollAnimationSignal(state))
     }
 }
@@ -48,7 +53,7 @@ impl Future for ScrollAnimationCompletion {
             return Poll::Ready(());
         };
         let mut state = state.borrow_mut();
-        if state.done {
+        if state.remaining == 0 {
             return Poll::Ready(());
         }
         if state
@@ -62,17 +67,32 @@ impl Future for ScrollAnimationCompletion {
     }
 }
 
-/// Owned by a pending request and then by exactly its driver. Dropping
-/// either completes the request on normal finish, takeover, or teardown.
+/// Owned by one pending position request and then by its driver. A shared
+/// request finishes once all its position drivers finish or are replaced.
 #[doc(hidden)]
 pub struct ScrollAnimationSignal(Rc<RefCell<State>>);
+
+impl ScrollAnimationSignal {
+    pub(crate) fn fork(&self) -> Self {
+        let mut state = self.0.borrow_mut();
+        state.remaining = state
+            .remaining
+            .checked_add(1)
+            .expect("too many scroll animation drivers");
+        Self(self.0.clone())
+    }
+}
 
 impl Drop for ScrollAnimationSignal {
     fn drop(&mut self) {
         let waker = {
             let mut state = self.0.borrow_mut();
-            state.done = true;
-            state.waker.take()
+            state.remaining -= 1;
+            if state.remaining == 0 {
+                state.waker.take()
+            } else {
+                None
+            }
         };
         if let Some(waker) = waker {
             waker.wake();
@@ -80,7 +100,42 @@ impl Drop for ScrollAnimationSignal {
     }
 }
 
+/// A proposed absolute position from a driven simulation and the live bounds
+/// against which it will be applied.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollDriveSample {
+    /// The mounted metrics just before this sample.
+    pub metrics: crate::ScrollMetrics,
+    /// The simulation's proposed absolute logical pixel offset.
+    pub position: f32,
+    /// The simulation's current velocity in logical pixels per second.
+    pub velocity: f32,
+}
+
+/// How a driven scroll should apply the proposed position.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScrollDriveMove {
+    /// Try this absolute position and continue if the bounds allow it.
+    Continue(f32),
+    /// Try this absolute position, then end the activity.
+    FinishAt(f32),
+    /// End without applying the proposed move.
+    Stop,
+}
+
+pub(crate) type ScrollDriveMoveCallback = Box<dyn Fn(ScrollDriveSample) -> ScrollDriveMove>;
+
+/// A mounted viewport's next programmatic drive.
+#[doc(hidden)]
+pub enum ScrollDriveRequest {
+    Offset(ScrollAnimation),
+    Simulation {
+        simulation: Box<dyn incular_animation::Simulation>,
+        move_to: Option<ScrollDriveMoveCallback>,
+    },
+}
+
 pub(crate) struct PendingScrollAnimation {
-    pub(crate) motion: ScrollAnimation,
+    pub(crate) motion: ScrollDriveRequest,
     pub(crate) completion: Option<ScrollAnimationSignal>,
 }

@@ -550,9 +550,11 @@ fn range_maintaining_adjusts_anchor_for_insertions_before_viewport() {
 
 #[test]
 fn physics_composition_order_is_deterministic() {
+    // An explicit clamping child would own the boundary; the scrollability
+    // wrapper inherits the bouncing ancestor's, as in Flutter.
     let first = ScrollPhysics::clamping()
         .bouncing()
-        .then(ScrollPhysics::clamping().always_scrollable())
+        .then(ScrollPhysics::ALWAYS_SCROLLABLE)
         .range_maintaining();
     let second = ScrollPhysics::clamping()
         .range_maintaining()

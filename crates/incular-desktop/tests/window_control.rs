@@ -122,7 +122,8 @@ fn native_window_control_smoke() {
     run_result.expect("desktop event loop failed");
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var_os("INCULAR_DESKTOP_LIVE_TESTS").is_none() {
         eprintln!(
             "window_control: skipped live native regression; set INCULAR_DESKTOP_LIVE_TESTS=1 to run"

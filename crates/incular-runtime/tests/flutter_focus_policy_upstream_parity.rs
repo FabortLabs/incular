@@ -293,7 +293,10 @@ fn excluding_focus_clears_focused_descendant_without_refocusing_its_sibling() {
     assert!(!second.has_focus());
     assert!(!parent.has_focus());
     assert!(scope.has_primary_focus());
-    assert_eq!(runtime.focused_element(), Some(root));
+    // The scope's focus node lives on the element directly under the
+    // FocusScope root, which keeps primary focus after the exclusion.
+    let scope_element = runtime.tree().children(root).unwrap()[0];
+    assert_eq!(runtime.focused_element(), Some(scope_element));
     assert!(scope.focused_child().is_none());
 }
 

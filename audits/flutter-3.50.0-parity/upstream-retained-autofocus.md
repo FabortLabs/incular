@@ -27,8 +27,8 @@ layout, editor focus, and scope-history suites were also run.
   implicit view/traversal scope ancestry under the FocusManager root.
 - **1105:** Focus lookup excludes the starting element, stops at the nearest
   scope (unless permitted), and is independent of semantics. The retained
-  lookup does not subscribe a BuildContext and is not an assertion of
-  the exact enclosing FocusManager tree depth in Flutter's test harness.
+  BuildContext lookup now also supports subscription (below). The native
+  test does not assert Flutter's implicit enclosing view/traversal depth.
 
 The change does not extend autofocus to every new subtree mounted after
 startup, change the existing initial frame policy, or settle the ordering
@@ -37,3 +37,18 @@ of multiple concurrent autofocus requests in different scopes.
 Native: `flutter350_focus_root_and_autofocus`, `initial_focus`,
 `flutter350_owned_focus_scopes`, and `flutter350_editable_focus_node` in
 `incular-runtime`. Flutter probe: `retained_focus_autofocus_test.dart`.
+
+## Focus lookup while building
+
+`Focus::maybe_of_context` registers a dependency only when requested;
+`Focus::is_at` reports the enclosing node's primary or descendant focus.
+An enclosing scope stops lookup whether it is returned or not. The
+retained scope payload reuses its identity when the mounted node stays
+the same, and it adds no render proxy.
+
+The pinned authored probe and mounted native test verify false, true,
+false across actual focus requests while a non-subscribing sibling
+builds only once. Programmatic focus is visible to the native dependent
+in the first focused frame; the pinned Flutter test needs the next
+pump for that build. The neighboring original :1105 and all 12 focused
+native tests passed. Its implicit tree-depth assertion is still partial.

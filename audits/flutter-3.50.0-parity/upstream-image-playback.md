@@ -108,14 +108,14 @@ last-listener callbacks, explicit removal, and last-good-image
 retention during a later decode failure. All 30 scoped native
 listener/playback tests passed.
 
-The keep-alive original remains partial: both lanes fire the last
-listener callback and keep the decoder without publishing more
-frames. Flutter nevertheless schedules a no-op transient callback
-for a decode already underway; Incular drops its stale completion
-without waking the host. Native deferred initialization, transport,
-and frame errors reach listeners or can be replayed, but the three
-originals testing Flutter's app-global uncaught-error reporter
-remain partial.
+The exact :909 keep-alive original now pairs as a measured difference.
+Both lanes fire the last-listener callback and keep the decoder without
+publishing more frames. Flutter schedules one no-op transient callback
+for a decode already underway; Incular drops its stale completion,
+releases the decoded pixels, and has neither a transient callback nor
+a pending host frame. It requests no third decode. Dropping the final
+keep-alive releases the decoder. The exact Flutter original and 39
+focused native playback and listener cases passed.
 
 Matching live animated memory keys now share one decoder and the same
 image handles across mounts in a window. The active index stores only
@@ -176,3 +176,15 @@ the last playback observer leaves and the playback disposes, it
 unregisters from the provider. The provider can still emit later
 chunks without invoking the disposed playback. The focused native
 progress, playback, and listener targets passed 44 tests.
+
+## Obscured named route
+
+The pinned original `widgets/obscured_animated_image_test.dart:20`
+passed. The native comparison uses the byte-identical looping GIF
+and the actual retained WidgetsApp named-route stack. The image
+presents red, then green at 100 ms. Once another route covers it,
+the same keyed element stays mounted, emits no new image frames,
+requests no animation wake, and contributes no image paint, including
+after the next timed frame. A native back-navigation control reveals
+the same object with its prior image and restores frame delivery.
+All 14 tests in `flutter350_animated_provider_image` passed.

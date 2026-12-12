@@ -91,7 +91,7 @@ fn global_keys_are_checked_across_reused_static_scope_subtrees() {
     let previous = tree.children(root).unwrap().to_vec();
     assert!(matches!(
         tree.update(root, column(vec![shared.clone(), shared])),
-        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found) }) if found == key
+        Err(TreeError::DuplicateGlobalKey { key: Key::Global(found), .. }) if found == key
     ));
     assert_eq!(tree.children(root).unwrap(), previous);
     assert_eq!(tree.diagnostics().rebuilds, before.rebuilds);

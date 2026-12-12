@@ -1,9 +1,9 @@
 //! Flutter's `SliverChildDelegate`s (`widgets/scroll_delegate.dart`): how a
 //! lazy sliver gets its children and what each child is wrapped in.
 
-use std::rc::Rc;
+use std::{cell::OnceCell, collections::HashMap, rc::Rc};
 
-use crate::{IndexedSemantics, RepaintBoundary, Widget};
+use crate::{IndexedSemantics, RepaintBoundary, Widget, tree::Key};
 
 /// Maps a child and its index to its semantic index, or `None` to leave it
 /// out of the semantic indexing (Flutter's `SemanticIndexCallback`).
@@ -18,6 +18,36 @@ pub trait SliverChildDelegate {
     /// Flutter's `estimatedChildCount`: the number of children, which lazy
     /// slivers lay out exactly.
     fn estimated_child_count(&self) -> usize;
+
+    /// A count available without probing the builder, if known.
+    /// Lazy viewports can discover an unknown end during layout.
+    fn estimated_child_count_hint(&self) -> Option<usize> {
+        Some(self.estimated_child_count())
+    }
+
+    /// Reports the inclusive retained child range after a custom ListView
+    /// or PageView finishes layout, including cached and kept-alive children.
+    /// An empty layout reports `(0, 0)`. Provisional layout sweeps do not
+    /// notify the delegate.
+    fn did_finish_layout(&self, _first_index: usize, _last_index: usize) {}
+
+    /// Resolves a retained keyed child to its current slot, when the
+    /// delegate can do so without materializing children.
+    fn find_index_by_key(&self, _key: &Key) -> Option<usize> {
+        None
+    }
+
+    /// Whether this delegate can resolve keys without building children.
+    #[doc(hidden)]
+    fn can_find_index_by_key(&self) -> bool {
+        self.has_explicit_children()
+    }
+
+    /// Whether children come from an already supplied ordered list.
+    #[doc(hidden)]
+    fn has_explicit_children(&self) -> bool {
+        false
+    }
 }
 
 /// The wrapping flags shared by Flutter's builder and list delegates.
@@ -45,8 +75,9 @@ impl Default for ChildWrapping {
 
 impl ChildWrapping {
     /// `SliverChildBuilderDelegate.build`'s wrapping, innermost first:
-    /// repaint boundary, semantic index, automatic keep-alive; the child's
-    /// key stays on the outermost widget.
+    /// repaint boundary, semantic index, automatic keep-alive. A wrapper
+    /// uses a local alias of a global key; only the original keyed child
+    /// participates in global element registration.
     fn wrap(&self, child: Widget, index: usize) -> Widget {
         let key = child.key().cloned();
         let mut child = child;
@@ -58,14 +89,42 @@ impl ChildWrapping {
         {
             child =
                 IndexedSemantics::new(semantic_index + self.semantic_index_offset, child).into();
+        } else {
+            // A delegate's opt-out must survive the viewport's slot-index
+            // fallback. Explicit IndexedSemantics inside the row still wins.
+            child = child.without_sliver_collection_index();
         }
         if self.add_automatic_keep_alives {
             child = child.with_implicit_keep_alive_scope();
         }
-        match key {
-            Some(key) => child.with_key(key),
-            None => child,
-        }
+        retain_delegate_key(child, key)
+    }
+}
+
+/// Gives a delegate wrapper the child's slot identity without registering
+/// the child's global key twice.
+fn retain_delegate_key(child: Widget, key: Option<Key>) -> Widget {
+    match key {
+        Some(key) if child.key() == Some(&key) => child,
+        Some(Key::Global(key)) => child.with_key(Key::SliverDelegateGlobal(key)),
+        Some(Key::GlobalObject(key)) => child.with_key(Key::SliverDelegateGlobalObject(key)),
+        Some(key) => child.with_key(key),
+        None => child,
+    }
+}
+
+pub(super) fn with_row_repaint_boundary(child: Widget) -> Widget {
+    let key = child.key().cloned();
+    retain_delegate_key(RepaintBoundary::new(child).into(), key)
+}
+
+/// Delegate lookups use the original caller-supplied key, not the local
+/// alias attached to a framework wrapper.
+pub(super) fn lookup_child_index(find: &super::FindChildIndex, key: &Key) -> Option<usize> {
+    match key {
+        Key::SliverDelegateGlobal(key) => find(&Key::Global(*key)),
+        Key::SliverDelegateGlobalObject(key) => find(&Key::GlobalObject(key.clone())),
+        key => find(key),
     }
 }
 
@@ -119,6 +178,7 @@ macro_rules! wrapping_setters {
 pub struct SliverChildBuilderDelegate {
     builder: Rc<dyn Fn(usize) -> Option<Widget>>,
     child_count: Option<usize>,
+    find_child_index: Option<super::FindChildIndex>,
     wrapping: ChildWrapping,
 }
 
@@ -130,6 +190,7 @@ impl SliverChildBuilderDelegate {
         Self {
             builder: Rc::new(builder),
             child_count: None,
+            find_child_index: None,
             wrapping: ChildWrapping::default(),
         }
     }
@@ -137,6 +198,17 @@ impl SliverChildBuilderDelegate {
     #[must_use]
     pub fn child_count(mut self, count: usize) -> Self {
         self.child_count = Some(count);
+        self
+    }
+
+    /// Looks up a child's current index by key after the source is reordered.
+    /// Return `None` when the keyed child is no longer in the delegate.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&Key) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
         self
     }
 
@@ -148,7 +220,20 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
         if self.child_count.is_some_and(|count| index >= count) {
             return None;
         }
-        (self.builder)(index).map(|child| self.wrapping.wrap(child, index))
+        super::lazy_builders::recover_child(index, false, || (self.builder)(index), Some)
+            .map(|child| self.wrapping.wrap(child, index))
+    }
+
+    fn can_find_index_by_key(&self) -> bool {
+        self.find_child_index.is_some()
+    }
+
+    fn find_index_by_key(&self, key: &Key) -> Option<usize> {
+        self.find_child_index.as_ref().and_then(|find| find(key))
+    }
+
+    fn estimated_child_count_hint(&self) -> Option<usize> {
+        self.child_count
     }
 
     fn estimated_child_count(&self) -> usize {
@@ -164,6 +249,7 @@ impl SliverChildDelegate for SliverChildBuilderDelegate {
 #[derive(Clone)]
 pub struct SliverChildListDelegate {
     children: Rc<[Widget]>,
+    key_indices: Rc<OnceCell<HashMap<Key, usize>>>,
     wrapping: ChildWrapping,
 }
 
@@ -172,6 +258,7 @@ impl SliverChildListDelegate {
     pub fn new(children: impl IntoIterator<Item = Widget>) -> Self {
         Self {
             children: children.into_iter().collect(),
+            key_indices: Rc::new(OnceCell::new()),
             wrapping: ChildWrapping::default(),
         }
     }
@@ -189,16 +276,41 @@ impl SliverChildDelegate for SliverChildListDelegate {
     fn estimated_child_count(&self) -> usize {
         self.children.len()
     }
+
+    fn find_index_by_key(&self, key: &Key) -> Option<usize> {
+        self.key_indices
+            .get_or_init(|| {
+                self.children
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, child)| Some((child.key()?.clone(), index)))
+                    .collect()
+            })
+            .get(key)
+            .copied()
+    }
+
+    fn has_explicit_children(&self) -> bool {
+        true
+    }
 }
 
-/// A delegate as the count and index builder the lazy slivers take.
-pub(super) fn delegate_builder(
-    delegate: Rc<dyn SliverChildDelegate>,
-) -> (usize, impl Fn(usize) -> Widget + 'static) {
-    let count = delegate.estimated_child_count();
-    (count, move |index| {
-        delegate.build(index).unwrap_or_else(|| {
-            unreachable!("lazy slivers build only indexes below the delegate's child count")
-        })
+/// An explicitly supplied lookup for lazy grid tiles.
+pub(super) fn lazy_grid_key_lookup(
+    delegate: &Rc<dyn SliverChildDelegate>,
+) -> Option<super::FindChildIndex> {
+    (!delegate.has_explicit_children() && delegate.can_find_index_by_key()).then(|| {
+        let delegate = delegate.clone();
+        Rc::new(move |key: &Key| delegate.find_index_by_key(key)) as super::FindChildIndex
     })
+}
+
+/// Keeps an unknown count or missing child visible to the render sliver.
+pub(super) fn lazy_delegate_builder(
+    delegate: Rc<dyn SliverChildDelegate>,
+) -> (Option<usize>, super::LazyBoxBuilder) {
+    let count = delegate.estimated_child_count_hint();
+    let builder = super::LazyBoxBuilder::Nullable(Rc::new(move |index| delegate.build(index)))
+        .recover_child_errors(false);
+    (count, builder)
 }

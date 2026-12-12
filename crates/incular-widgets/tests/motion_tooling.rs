@@ -5,7 +5,6 @@ use std::time::Instant;
 
 use incular_config::Constraints;
 use incular_core::{Color, Size};
-use incular_rendering::LayerKind;
 use incular_widgets::Widget;
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::motion::{MotionExt, Transition, ms, replay_enter_animations};
@@ -19,15 +18,17 @@ fn frame(tree: &mut WidgetTree, now: Instant) {
 }
 
 fn alpha(tree: &WidgetTree) -> Option<f32> {
-    let layers = tree.compositor_layers();
-    let mut stack: Vec<_> = layers.root().into_iter().collect();
+    // Opacity layers vanish at alpha 0 and 1, as in Flutter, so read the
+    // opacity render object directly.
+    let mut stack: Vec<_> = tree.root().into_iter().collect();
     while let Some(id) = stack.pop() {
-        if let Some((kind, children)) = layers.layer(id) {
-            if let LayerKind::Opacity { alpha } = kind {
-                return Some(*alpha);
-            }
-            stack.extend(children.iter().copied());
+        if let Some(alpha) = tree
+            .render_id(id)
+            .and_then(|render| tree.content_opacity(render))
+        {
+            return Some(alpha);
         }
+        stack.extend(tree.children(id).unwrap_or(&[]).iter().rev().copied());
     }
     None
 }

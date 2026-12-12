@@ -243,6 +243,20 @@ impl AnimatedOpacityRenderSliver {
 }
 
 impl RenderSliver for AnimatedOpacityRenderSliver {
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.borrow().has_open_trailing_extent()
+    }
+
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn reveal_child(
         &mut self,
         child: SliverChildId,
@@ -270,6 +284,27 @@ impl RenderSliver for AnimatedOpacityRenderSliver {
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
         self.inner.borrow_mut().set_child_extent(child, extent)
+    }
+
+    fn child_count(&self) -> Option<usize> {
+        self.inner.borrow().child_count()
+    }
+
+    fn reported_cross_axis_extent(&self) -> Option<f32> {
+        self.inner.borrow().reported_cross_axis_extent()
+    }
+
+    fn update_child_retention(
+        &mut self,
+        child: SliverChildId,
+        grid_tile: Option<usize>,
+        source: SliverKeepAliveSource,
+        keep_alive: bool,
+    ) -> bool {
+        // The fade owns opacity, not the wrapped list's child lifetime.
+        self.inner
+            .get_mut()
+            .update_child_retention(child, grid_tile, source, keep_alive)
     }
 
     fn revision(&self) -> u64 {

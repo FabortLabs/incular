@@ -1,6 +1,16 @@
-use super::reorderable;
 use super::*;
-use crate::advanced_slivers::{AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase};
+use super::{
+    layout::{LayoutExtentPrefix, PrototypeExtent},
+    reorderable,
+};
+use crate::advanced_slivers::{
+    AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedRemovedItemBuilder,
+};
+use incular_animation::DoubleAnimation;
+use incular_config::TextDirection;
+use incular_core::Offset;
+use incular_scroll::{ActivityOrigin, FixedExtentSliverMetrics, OwnedActivity};
+use incular_semantics::CustomSemanticsAction;
 
 /// Retained state for a reorderable sliver. The order stores logical item
 /// identities rather than visible slots, so moving an item preserves its
@@ -20,6 +30,15 @@ struct SliverReorderState {
 /// lift and drop (`_DragInfo.startDrag`) and each item's gap move
 /// (`_ReorderableItemState.updateForGap`) run 250 ms.
 const REORDER_ANIMATION: Duration = Duration::from_millis(250);
+pub(super) const DEFAULT_REORDER_AUTO_SCROLL_VELOCITY: f32 = 50.;
+const MAX_REORDER_OVERDRAG: f32 = 20.;
+
+struct ReorderAutoScroll {
+    activity: OwnedActivity,
+    from: f32,
+    to: f32,
+    started: Instant,
+}
 
 /// The callbacks a drag start and release report.
 #[derive(Clone, Default)]
@@ -65,6 +84,71 @@ struct ActiveReorder {
     drop: Option<f32>,
 }
 
+struct ReorderDragBoundary {
+    boundary: crate::RectDragBoundary,
+    view_to_viewport: incular_core::Transform,
+    scroll: ScrollController,
+    axis: Axis,
+    reverse: bool,
+}
+
+fn along_axis(axis: Axis, offset: Offset) -> f32 {
+    match axis {
+        Axis::Vertical => offset.y,
+        Axis::Horizontal => offset.x,
+    }
+}
+
+impl ReorderDragBoundary {
+    fn find(
+        context: &crate::BuildContext<'_>,
+        scroll: ScrollController,
+        axis: Axis,
+        reverse: bool,
+    ) -> Option<Self> {
+        let boundary = crate::DragBoundary::for_rect_maybe_of(context, true)?;
+        let viewport = context.find_ancestor_render_object(|kind| {
+            matches!(kind, crate::tree::RenderKind::SliverViewport { .. })
+        })?;
+        let view_to_viewport = context.render_world_transform(viewport)?.inverse()?;
+        Some(Self {
+            boundary,
+            view_to_viewport,
+            scroll,
+            axis,
+            reverse,
+        })
+    }
+
+    fn clamp_travel(&self, travel: f32, origin: f32, extent: f32, sliver_origin: f32) -> f32 {
+        let Some(bounds) = self.boundary.boundary() else {
+            return travel;
+        };
+        let corners = [
+            bounds.origin,
+            bounds.origin + Offset::new(bounds.size.width, 0.),
+            bounds.origin + Offset::new(0., bounds.size.height),
+            bounds.origin + Offset::new(bounds.size.width, bounds.size.height),
+        ];
+        let (mut low, mut high) = (f32::INFINITY, f32::NEG_INFINITY);
+        for corner in corners {
+            let position = along_axis(self.axis, self.view_to_viewport.transform_point(corner));
+            low = low.min(position);
+            high = high.max(position);
+        }
+        if self.reverse {
+            let viewport = self.scroll.viewport_extent();
+            (low, high) = (viewport - high, viewport - low);
+        }
+        if !low.is_finite() || !high.is_finite() || high - low < extent {
+            return travel;
+        }
+        let scroll_from_sliver = self.scroll.offset() - sliver_origin;
+        let view_origin = origin + travel - scroll_from_sliver;
+        view_origin.clamp(low, high - extent) + scroll_from_sliver - origin
+    }
+}
+
 /// The in-flight reorder: how far its proxy travelled along the list's
 /// content axis, plus the offsets (one past the end) of the items the last
 /// layout built, starting at `first`. Flutter's index rule considers only
@@ -72,6 +156,9 @@ struct ActiveReorder {
 #[derive(Default)]
 struct ReorderDrag {
     travel: f32,
+    raw_travel: f32,
+    sliver_origin: f32,
+    boundary: Option<ReorderDragBoundary>,
     first: usize,
     offsets: Vec<f32>,
     active: Option<ActiveReorder>,
@@ -125,6 +212,7 @@ impl ReorderDrag {
         let proxy = AnimationController::new(REORDER_ANIMATION);
         proxy.forward_on_next_tick();
         self.travel = 0.;
+        self.raw_travel = 0.;
         self.gaps.clear();
         self.active = Some(ActiveReorder {
             item,
@@ -146,10 +234,18 @@ impl ReorderDrag {
     /// entirely. Geometry is in content coordinates, which also covers a
     /// reversed list.
     fn update(&mut self, delta: f32) {
-        self.travel += delta;
         let Some(active) = self.active.as_ref() else {
             return;
         };
+        self.raw_travel += delta;
+        self.travel = self.boundary.as_ref().map_or(self.raw_travel, |boundary| {
+            boundary.clamp_travel(
+                self.raw_travel,
+                active.origin,
+                active.extent,
+                self.sliver_origin,
+            )
+        });
         self.dirty = true;
         if active.drop.is_some() {
             return;
@@ -259,6 +355,8 @@ impl ReorderDrag {
         self.active = None;
         self.gaps.clear();
         self.travel = 0.;
+        self.raw_travel = 0.;
+        self.boundary = None;
         self.dirty = true;
     }
 
@@ -312,17 +410,25 @@ fn track_reorder_drag(
     drag: &Rc<RefCell<ReorderDrag>>,
     axis: Axis,
     reverse: bool,
+    scroll: &ScrollController,
 ) -> Draggable<usize> {
+    let anchor = drag.clone();
+    let scroll = scroll.clone();
     let update = drag.clone();
-    draggable.on_drag_update(move |delta| {
-        let along = match axis {
-            Axis::Vertical => delta.y,
-            Axis::Horizontal => delta.x,
-        };
-        update
-            .borrow_mut()
-            .update(if reverse { -along } else { along });
-    })
+    draggable
+        .drag_anchor_with(move |context, _, local| {
+            anchor.borrow_mut().boundary =
+                ReorderDragBoundary::find(context, scroll.clone(), axis, reverse);
+            local
+        })
+        .on_drag_update(move |delta| {
+            let mut drag = update.borrow_mut();
+            let delta = drag.boundary.as_ref().map_or(delta, |boundary| {
+                boundary.view_to_viewport.transform_vector(delta)
+            });
+            let along = along_axis(axis, delta);
+            drag.update(if reverse { -along } else { along });
+        })
 }
 
 /// Starts the reorder of `item` and reports `onReorderStart(index)`.
@@ -336,7 +442,7 @@ fn begin_reorder(
     let index = controller.position_of(item).unwrap_or(reported);
     drag.borrow_mut().start(item, index);
     if let Some(callback) = &callbacks.on_reorder_start {
-        callback(reported);
+        callback(index);
     }
 }
 
@@ -464,40 +570,75 @@ impl SliverReorderController {
     }
 }
 
-struct ReorderableRenderSliver {
-    index: MeasuredExtentIndex,
+/// Applies a visual decorator to the floating item, with its visual index
+/// and the animation shared by its lift and drop.
+pub type ReorderItemProxyDecorator = dyn Fn(Widget, usize, DoubleAnimation) -> Widget;
+
+enum ReorderExtentIndex {
+    Measured {
+        index: MeasuredExtentIndex,
+        tight: bool,
+    },
+    Fixed(f32),
+    Live(LayoutExtentPrefix),
+    Prototype(PrototypeExtent),
+}
+
+#[derive(Clone)]
+struct ReorderRowIdentity {
+    builder_key: WidgetKey,
+    wrapper_key: incular_core::UniqueKey,
+}
+
+pub(super) struct ReorderableRenderSliver {
+    index: ReorderExtentIndex,
     builder: Rc<dyn Fn(usize) -> Widget>,
     controller: SliverReorderController,
+    scroll: ScrollController,
+    auto_scroll_velocity: f32,
     drag_context: DragDropContext<usize>,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     require_drag_listener: bool,
+    find_child_index: Option<FindChildIndex>,
     delayed_states: Rc<RefCell<HashMap<usize, Rc<Cell<bool>>>>>,
     widgets: HashMap<usize, Widget>,
+    proxy_child_keys: HashMap<usize, crate::GlobalKey>,
+    decorated_proxy: Option<(AnimationController, Widget)>,
+    row_identities: HashMap<usize, ReorderRowIdentity>,
+    materialized: std::ops::Range<usize>,
+    viewport_content_origin: f32,
+    auto_scroll: Option<ReorderAutoScroll>,
     order: Vec<usize>,
     item_positions: HashMap<usize, usize>,
     controller_revision: u64,
     axis: Axis,
     reverse: bool,
+    semantic_direction: TextDirection,
     drag: Rc<RefCell<ReorderDrag>>,
 }
 
 struct ReorderableRenderSliverParams {
     controller: SliverReorderController,
+    scroll: ScrollController,
+    auto_scroll_velocity: f32,
     builder: Rc<dyn Fn(usize) -> Widget>,
     drag_context: DragDropContext<usize>,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     item_extent: Option<f32>,
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     axis: Axis,
     reverse: bool,
     require_drag_listener: bool,
+    find_child_index: Option<FindChildIndex>,
 }
 
 /// Maps each logical item to its first visual position.
@@ -513,8 +654,11 @@ impl ReorderableRenderSliver {
     fn new(params: ReorderableRenderSliverParams) -> Self {
         let ReorderableRenderSliverParams {
             controller,
+            scroll,
+            auto_scroll_velocity,
             builder,
             drag_context,
+            proxy_decorator,
             on_reorder,
             on_reorder_item,
             on_reorder_start,
@@ -525,41 +669,62 @@ impl ReorderableRenderSliver {
             axis,
             reverse,
             require_drag_listener,
+            find_child_index,
         } = params;
         let order = controller.order();
-        let index = if let Some(extent) = item_extent {
-            MeasuredExtentIndex::with_estimates(order.len(), extent, |_| extent)
-        } else if let Some(extent_builder) = item_extent_builder {
-            MeasuredExtentIndex::with_estimates(
-                order.len(),
-                DEFAULT_LAZY_ITEM_EXTENT,
-                move |position| extent_builder(position),
-            )
-        } else if let Some(prototype) = prototype_item {
-            let extent = widget_main_extent_hint(&prototype, axis)
-                .unwrap_or(DEFAULT_LAZY_ITEM_EXTENT)
-                .max(1.);
-            MeasuredExtentIndex::with_estimates(order.len(), extent, |_| extent)
-        } else {
-            MeasuredExtentIndex::new(order.len(), DEFAULT_LAZY_ITEM_EXTENT)
+        let index = match item_extent_builder {
+            Some(ListItemExtentBuilder::WithDimensions(builder)) => {
+                ReorderExtentIndex::Live(LayoutExtentPrefix::new(builder))
+            }
+            Some(ListItemExtentBuilder::Indexed(builder)) => ReorderExtentIndex::Measured {
+                index: MeasuredExtentIndex::with_estimates(
+                    order.len(),
+                    DEFAULT_LAZY_ITEM_EXTENT,
+                    move |position| builder(position),
+                ),
+                tight: true,
+            },
+            None => {
+                if let Some(prototype) = prototype_item {
+                    ReorderExtentIndex::Prototype(PrototypeExtent::new(prototype))
+                } else if let Some(extent) = item_extent {
+                    ReorderExtentIndex::Fixed(extent)
+                } else {
+                    ReorderExtentIndex::Measured {
+                        index: MeasuredExtentIndex::new(order.len(), DEFAULT_LAZY_ITEM_EXTENT),
+                        tight: false,
+                    }
+                }
+            }
         };
         Self {
             index,
             builder,
             controller_revision: controller.revision(),
             controller,
+            scroll,
+            auto_scroll_velocity,
             drag_context,
+            proxy_decorator,
             on_reorder,
             on_reorder_item,
             on_reorder_start,
             on_reorder_end,
             require_drag_listener,
+            find_child_index,
             delayed_states: Rc::new(RefCell::new(HashMap::new())),
             widgets: HashMap::new(),
+            proxy_child_keys: HashMap::new(),
+            decorated_proxy: None,
+            row_identities: HashMap::new(),
+            materialized: 0..0,
+            viewport_content_origin: 0.,
+            auto_scroll: None,
             item_positions: item_position_map(&order),
             order,
             axis,
             reverse,
+            semantic_direction: TextDirection::Ltr,
             drag: Rc::new(RefCell::new(ReorderDrag::default())),
         }
     }
@@ -570,21 +735,25 @@ impl ReorderableRenderSliver {
             return;
         }
         let next_order = self.controller.order();
-        if self.order.len() == next_order.len() {
-            let mut current = self.order.clone();
-            for (destination, item) in next_order.iter().copied().enumerate() {
-                let Some(source) = current.iter().position(|candidate| *candidate == item) else {
-                    continue;
-                };
-                if source != destination {
-                    let moved = self.index.move_item(source, destination);
-                    debug_assert!(moved, "reorder source and destination are in range");
-                    let moved = current.remove(source);
-                    current.insert(destination, moved);
+        match &mut self.index {
+            ReorderExtentIndex::Live(prefix) => prefix.invalidate(),
+            ReorderExtentIndex::Fixed(_) | ReorderExtentIndex::Prototype(_) => {}
+            ReorderExtentIndex::Measured { index, .. } if self.order.len() == next_order.len() => {
+                let mut current = self.order.clone();
+                for (destination, item) in next_order.iter().copied().enumerate() {
+                    let Some(source) = current.iter().position(|candidate| *candidate == item)
+                    else {
+                        continue;
+                    };
+                    if source != destination {
+                        let moved = index.move_item(source, destination);
+                        debug_assert!(moved, "reorder source and destination are in range");
+                        let moved = current.remove(source);
+                        current.insert(destination, moved);
+                    }
                 }
             }
-        } else {
-            self.index.set_len(next_order.len());
+            ReorderExtentIndex::Measured { index, .. } => index.set_len(next_order.len()),
         }
         // A cached target captures its old destination position. Recreate the
         // lightweight drag wrappers after an order mutation while retaining
@@ -595,8 +764,214 @@ impl ReorderableRenderSliver {
         self.item_positions = item_position_map(&next_order);
         self.widgets
             .retain(|item, _| self.item_positions.contains_key(item));
+        self.row_identities
+            .retain(|item, _| self.item_positions.contains_key(item));
+        self.proxy_child_keys
+            .retain(|item, _| self.item_positions.contains_key(item));
         self.order = next_order;
         self.controller_revision = revision;
+    }
+
+    pub(super) fn adopt_keyed_rows(&mut self, retained: &Self) {
+        for slot in retained.materialized.clone() {
+            let Some(row) = retained
+                .order
+                .get(slot)
+                .and_then(|item| retained.row_identities.get(item))
+            else {
+                continue;
+            };
+            let destination = self
+                .find_child_index
+                .as_ref()
+                .and_then(|find| find(&row.builder_key))
+                .unwrap_or(slot);
+            if let Some(&item) = self.order.get(destination) {
+                if destination == slot {
+                    self.row_identities
+                        .entry(item)
+                        .or_insert_with(|| row.clone());
+                } else {
+                    self.row_identities.insert(item, row.clone());
+                }
+            }
+        }
+    }
+
+    fn row_wrapper_key(
+        &mut self,
+        item: usize,
+        key: Option<&WidgetKey>,
+    ) -> Option<incular_core::UniqueKey> {
+        let Some(key) = key.filter(|_| !self.require_drag_listener) else {
+            self.row_identities.remove(&item);
+            return None;
+        };
+        let row = self
+            .row_identities
+            .entry(item)
+            .or_insert_with(|| ReorderRowIdentity {
+                builder_key: key.clone(),
+                wrapper_key: incular_core::UniqueKey::new(),
+            });
+        // A stale/out-of-date callback must not attach state to another row.
+        if row.builder_key != *key {
+            *row = ReorderRowIdentity {
+                builder_key: key.clone(),
+                wrapper_key: incular_core::UniqueKey::new(),
+            };
+        }
+        Some(row.wrapper_key)
+    }
+
+    fn auto_scroll_duration(&self) -> Option<Duration> {
+        let velocity = f64::from(self.auto_scroll_velocity);
+        if !velocity.is_finite() || velocity <= 0. {
+            return None;
+        }
+        let millis = (1000. / velocity).round().max(1.);
+        Duration::try_from_secs_f64(millis / 1000.).ok()
+    }
+
+    fn auto_scroll_target(&self) -> Option<f32> {
+        let drag = self.drag.borrow();
+        let active = drag
+            .active
+            .as_ref()
+            .filter(|active| active.drop.is_none())?;
+        let pixel = self.scroll.offset();
+        let min = self.scroll.min_offset();
+        let max = self.scroll.max_offset();
+        let viewport = self.scroll.viewport_extent();
+        if !self.scroll.has_clients()
+            || viewport <= 0.
+            || active.extent > viewport
+            || !self
+                .scroll
+                .attached_physics()
+                .should_accept_user_offset(pixel, min, max)
+        {
+            return None;
+        }
+        // Offsets are measured from the content's leading edge, even in a
+        // physically reversed viewport. A positive edge spill always means
+        // increasing the logical scroll position.
+        let start = self.viewport_content_origin + active.origin + drag.travel - pixel;
+        let end = start + active.extent;
+        let target = if start < 0. && pixel > min {
+            (pixel - (-start).min(MAX_REORDER_OVERDRAG)).max(min)
+        } else if end > viewport && pixel < max {
+            (pixel + (end - viewport).min(MAX_REORDER_OVERDRAG)).min(max)
+        } else {
+            return None;
+        };
+        ((target - pixel).abs() >= 1.).then_some(target)
+    }
+
+    fn tick_auto_scroll(&mut self, now: Instant) -> bool {
+        let duration = self.auto_scroll_duration();
+        let target = duration.and_then(|_| self.auto_scroll_target());
+        let (Some(duration), Some(target)) = (duration, target) else {
+            if let Some(segment) = self.auto_scroll.take() {
+                segment.activity.finish();
+            }
+            return false;
+        };
+        let offset = self.scroll.offset();
+        let Some(segment) = &mut self.auto_scroll else {
+            let activity = self.scroll.start_owned_activity(ActivityOrigin::Animation);
+            if activity.is_current() {
+                self.auto_scroll = Some(ReorderAutoScroll {
+                    activity,
+                    from: offset,
+                    to: target,
+                    started: now,
+                });
+            }
+            return false;
+        };
+        let elapsed = now.saturating_duration_since(segment.started);
+        let fraction = (elapsed.as_secs_f32() / duration.as_secs_f32()).min(1.);
+        let sample = if fraction == 1. {
+            segment.to
+        } else {
+            segment.from + (segment.to - segment.from) * fraction
+        };
+        let velocity = (segment.to - segment.from) / duration.as_secs_f32();
+        let _ = segment.activity.set_velocity(velocity);
+        let Some(moved) = segment.activity.drive(sample - offset) else {
+            // A programmatic jump or a different driver has taken over.
+            self.auto_scroll = None;
+            return false;
+        };
+        let delta = moved.offset - offset;
+        if delta != 0. {
+            // Keep the floating proxy at the same screen position while the
+            // list moves underneath it. The drop target follows the scroll.
+            self.drag.borrow_mut().update(delta);
+        }
+        if fraction == 1. {
+            if let Some(target) = self.auto_scroll_target() {
+                let segment = self.auto_scroll.as_mut().expect("active scroll segment");
+                segment.started = now;
+                segment.from = moved.offset;
+                segment.to = target;
+            } else if let Some(segment) = self.auto_scroll.take() {
+                segment.activity.finish();
+            }
+        }
+        delta != 0.
+    }
+
+    fn semantics_for_item(
+        &self,
+        child: Widget,
+        position: usize,
+        item: usize,
+        count: usize,
+    ) -> Widget {
+        let mut semantics = crate::Semantics::new(child).container(true);
+        let (before, after) = match (self.axis, self.semantic_direction) {
+            (Axis::Vertical, _) => ("Move up", "Move down"),
+            (Axis::Horizontal, TextDirection::Ltr) => ("Move left", "Move right"),
+            (Axis::Horizontal, TextDirection::Rtl) => ("Move right", "Move left"),
+        };
+        let action = |semantics: crate::Semantics, name, movement| {
+            let controller = self.controller.clone();
+            let legacy = self.on_reorder.clone();
+            let adjusted = self.on_reorder_item.clone();
+            semantics.custom_action(CustomSemanticsAction::new(name), move || {
+                let Some(from) = controller.position_of(item) else {
+                    return;
+                };
+                let count = controller.item_count();
+                // Actions carry the logical item, not a stale visual slot.
+                // Resolve the destination from the order at dispatch time.
+                let insertion = match movement {
+                    SemanticReorder::First if from > 0 => 0,
+                    SemanticReorder::Before if from > 0 => from - 1,
+                    SemanticReorder::After if from + 1 < count => from + 2,
+                    SemanticReorder::Last if from + 1 < count => count,
+                    _ => return,
+                };
+                dispatch_reorder(
+                    &controller,
+                    legacy.as_deref(),
+                    adjusted.as_deref(),
+                    from,
+                    insertion,
+                );
+            })
+        };
+        if position > 0 {
+            semantics = action(semantics, "Move to the start", SemanticReorder::First);
+            semantics = action(semantics, before, SemanticReorder::Before);
+        }
+        if position + 1 < count {
+            semantics = action(semantics, after, SemanticReorder::After);
+            semantics = action(semantics, "Move to the end", SemanticReorder::Last);
+        }
+        semantics.into()
     }
 
     fn callbacks(&self) -> ReorderCallbacks {
@@ -610,11 +985,12 @@ impl ReorderableRenderSliver {
     /// target) owns the reorder: the drag lifts the item into a proxy, the
     /// other items move aside, and the release animates the proxy into its
     /// slot before `onReorder` reports the move.
-    fn child_widget(&mut self, position: usize, item: usize) -> Widget {
+    fn child_widget(&mut self, position: usize, item: usize, count: usize) -> Widget {
         if let Some(widget) = self.widgets.get(&item) {
             return widget.clone();
         }
         let mut child = (self.builder)(item);
+        let wrapper_key = self.row_wrapper_key(item, child.key());
         let context = self.drag_context.clone();
         let controller = self.controller.clone();
         let callbacks = self.callbacks();
@@ -681,7 +1057,7 @@ impl ReorderableRenderSliver {
             } else {
                 draggable
             };
-            track_reorder_drag(draggable, &drag, axis, reverse).into()
+            track_reorder_drag(draggable, &drag, axis, reverse, &self.scroll).into()
         };
         let found_listener = reorderable::install_listener(&mut child, &mut install_source);
         let source_enabled = found_listener.is_some_and(|spec| spec.enabled);
@@ -708,96 +1084,233 @@ impl ReorderableRenderSliver {
                         delayed_states.borrow_mut().remove(&item);
                     }
                 });
-            child = track_reorder_drag(draggable, &drag, axis, reverse).into();
+            child = track_reorder_drag(draggable, &drag, axis, reverse, &self.scroll).into();
         } else if found_listener.is_some() && !source_enabled {
             delayed_states.borrow_mut().remove(&item);
         }
+        let mut child = self.semantics_for_item(child, position, item, count);
+        if self.proxy_decorator.is_some() {
+            // The decorated branch may add arbitrary wrappers. Reparent the
+            // actual child so those transient wrappers cannot reset its state.
+            let transfer_key = *self.proxy_child_keys.entry(item).or_default();
+            child.set_key(Some(WidgetKey::Global(transfer_key)));
+            child = crate::Listener::new(child).into();
+        }
+        // Match the generated semantics row as a sibling without duplicating
+        // the actual user key (which may be a GlobalKey on the built child).
+        child.set_key(wrapper_key.map(WidgetKey::Unique));
         self.widgets.insert(item, child.clone());
         child
+    }
+
+    fn presented_child(
+        &mut self,
+        position: usize,
+        item: usize,
+        count: usize,
+        animation: Option<&AnimationController>,
+    ) -> Widget {
+        let widget = self.child_widget(position, item, count);
+        let (Some(animation), Some(decorator)) = (animation, &self.proxy_decorator) else {
+            return widget;
+        };
+        if let Some((active, decorated)) = &self.decorated_proxy
+            && active == animation
+        {
+            return decorated.clone();
+        }
+        let mut wrapped = widget;
+        let WidgetKind::RawInput { child, .. } = wrapped.kind_mut() else {
+            unreachable!("a decoratable reorder row has a retained wrapper");
+        };
+        let inner = child.take().expect("decoratable reorder row child");
+        *child = Some(decorator(inner, position, animation.clone().into()));
+        self.decorated_proxy = Some((animation.clone(), wrapped.clone()));
+        wrapped
     }
 
     /// Flutter `_dropCompleted`: `onReorder(from, to)` when they differ,
     /// with `to` counted before the dragged item is removed.
     fn complete_reorder(&self, from: usize, to: usize) {
-        if from == to {
-            return;
-        }
-        let destination = if to > from { to - 1 } else { to };
-        let moved = self.controller.move_item(from, destination);
-        if let Some(callback) = &self.on_reorder {
-            callback(from, to);
-        } else if let Some(callback) = &self.on_reorder_item
-            && moved
-        {
-            callback(from, destination);
-        }
+        dispatch_reorder(
+            &self.controller,
+            self.on_reorder.as_deref(),
+            self.on_reorder_item.as_deref(),
+            from,
+            to,
+        );
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SemanticReorder {
+    First,
+    Before,
+    After,
+    Last,
+}
+
+fn dispatch_reorder(
+    controller: &SliverReorderController,
+    legacy: Option<&dyn Fn(usize, usize)>,
+    adjusted: Option<&dyn Fn(usize, usize)>,
+    from: usize,
+    to: usize,
+) {
+    if from == to {
+        return;
+    }
+    let destination = if to > from { to - 1 } else { to };
+    let moved = controller.move_item(from, destination);
+    if let Some(callback) = legacy {
+        callback(from, to);
+    } else if let Some(callback) = adjusted
+        && moved
+    {
+        callback(from, destination);
     }
 }
 
 impl RenderSliver for ReorderableRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         self.sync_controller();
-        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
-        let cache_end = (cache_start + constraints.remaining_cache_extent).max(cache_start);
-        let range =
-            self.index
-                .materialized_range(cache_start, (cache_end - cache_start).max(0.), 0.);
-        // The built items' geometry, for the drop-index rule of a drag.
-        {
-            let mut drag = self.drag.borrow_mut();
-            drag.first = range.start;
-            drag.offsets = self.index.offsets_for_range(range.clone());
+        self.viewport_content_origin = constraints.preceding_scroll_extent;
+        let direction = constraints.text_direction.unwrap_or(TextDirection::Ltr);
+        if self.axis == Axis::Horizontal && self.semantic_direction != direction {
+            self.semantic_direction = direction;
+            self.widgets.clear();
         }
+        let tight = !matches!(
+            self.index,
+            ReorderExtentIndex::Measured { tight: false, .. }
+        );
+        let (range, total, offsets) = match &mut self.index {
+            ReorderExtentIndex::Live(prefix) => {
+                let (range, total) = prefix.resolve(self.order.len(), constraints);
+                let offsets = (range.start..=range.end)
+                    .map(|index| prefix.edge(index))
+                    .collect();
+                (range, total, offsets)
+            }
+            mode @ (ReorderExtentIndex::Fixed(_) | ReorderExtentIndex::Prototype(_)) => {
+                let (extent, measured) = match mode {
+                    ReorderExtentIndex::Fixed(extent) => (*extent, true),
+                    ReorderExtentIndex::Prototype(prototype) => {
+                        (prototype.extent(constraints.axis), prototype.is_measured())
+                    }
+                    _ => unreachable!(),
+                };
+                let metrics = FixedExtentSliverMetrics::new(self.order.len(), f64::from(extent));
+                let range = if measured {
+                    let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+                    metrics
+                        .cache_range_f32(start, start + constraints.remaining_cache_extent.max(0.))
+                } else {
+                    0..0
+                };
+                let offsets = (range.start..=range.end)
+                    .map(|index| metrics.index_to_layout_offset(index) as f32)
+                    .collect();
+                (range, metrics.max_scroll_extent() as f32, offsets)
+            }
+            ReorderExtentIndex::Measured { index, .. } => {
+                let start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+                let range =
+                    index.materialized_range(start, constraints.remaining_cache_extent.max(0.), 0.);
+                let offsets = index.offsets_for_range(range.clone());
+                (range, index.total_extent(), offsets)
+            }
+        };
         self.widgets
             .retain(|item, _| self.item_positions.contains_key(item));
         // Taken so the children can be built with `&mut self`; `child_widget`
         // never reads `order`.
         let order = std::mem::take(&mut self.order);
+        let count = order.len();
         // While a reorder runs, the dragged item is the proxy: it follows the
         // drag (then its drop) and paints above the others, which move aside
         // by their gap translations (Flutter `_DragItemProxy` and
         // `_ReorderableItemState.offset`).
-        let (proxy, gaps): (Option<(usize, f32)>, Vec<f32>) = {
+        let (proxy, animation, gaps) = {
             let drag = self.drag.borrow();
             (
                 drag.active
                     .as_ref()
                     .zip(drag.proxy_offset())
-                    .map(|(active, offset)| (active.index, offset)),
+                    .map(|(active, offset)| (active.item, active.index, offset, active.extent)),
+                drag.active.as_ref().map(|active| active.proxy.clone()),
                 range
                     .clone()
                     .map(|position| drag.gap_offset(position))
-                    .collect(),
+                    .collect::<Vec<_>>(),
             )
         };
+        if animation.is_none() {
+            self.decorated_proxy = None;
+        }
+        let first = range.start;
+        self.materialized = range.clone();
+        let uncached_proxy = proxy.filter(|&(_, position, _, _)| !range.contains(&position));
         let mut children: Vec<SliverChildLayout> = range
             .zip(gaps)
-            .map(|(position, gap)| {
+            .zip(offsets.windows(2))
+            .map(|((position, gap), edges)| {
                 let item = order[position];
-                let slot = self.index.offset_for_index(position);
-                let extent = self.index.offset_for_index(position + 1) - slot;
-                let (offset, placement) = match proxy {
-                    Some((index, offset)) if index == position => {
-                        (offset, crate::scrolling::SliverChildPlacement::Floating)
-                    }
-                    _ => (slot + gap, crate::scrolling::SliverChildPlacement::Flow),
+                let slot = edges[0];
+                let extent = edges[1] - slot;
+                let (offset, placement, animation) = match proxy {
+                    Some((_, index, offset, _)) if index == position => (
+                        offset,
+                        crate::scrolling::SliverChildPlacement::Floating,
+                        animation.as_ref(),
+                    ),
+                    _ => (
+                        slot + gap,
+                        crate::scrolling::SliverChildPlacement::Flow,
+                        None,
+                    ),
                 };
                 SliverChildLayout {
                     id: SliverChildId::list_item(item),
-                    widget: self.child_widget(position, item),
+                    widget: self.presented_child(position, item, count, animation),
                     semantic_index: Some(position),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        Some(extent),
+                        tight.then_some(extent),
                     ),
                     extent,
                     placement,
                 }
             })
             .collect();
+        if let Some((item, position, offset, extent)) = uncached_proxy
+            && self.item_positions.contains_key(&item)
+        {
+            children.push(SliverChildLayout {
+                id: SliverChildId::list_item(item),
+                widget: self.presented_child(position, item, count, animation.as_ref()),
+                semantic_index: Some(position),
+                offset: f64::from(offset),
+                cross_offset: 0.,
+                constraints: sliver_child_constraints(
+                    constraints.axis,
+                    constraints.cross_axis_extent,
+                    tight.then_some(extent),
+                ),
+                extent,
+                placement: crate::scrolling::SliverChildPlacement::Floating,
+            });
+        }
+        // The built items' geometry also drives pointer-to-drop-slot mapping.
+        {
+            let mut drag = self.drag.borrow_mut();
+            drag.first = first;
+            drag.sliver_origin = constraints.preceding_scroll_extent;
+            drag.offsets = offsets;
+        }
         self.order = order;
         // The proxy paints last, above the list.
         if let Some(at) = children
@@ -807,46 +1320,71 @@ impl RenderSliver for ReorderableRenderSliver {
             let proxy = children.remove(at);
             children.push(proxy);
         }
+        if let ReorderExtentIndex::Prototype(prototype) = &self.index {
+            children.push(prototype.child(constraints));
+        }
         SliverLayout {
-            geometry: SliverGeometry::from_scroll_extent(constraints, self.index.total_extent()),
+            geometry: SliverGeometry::from_scroll_extent(constraints, total),
             children,
             absorbed_overlap: 0.,
         }
     }
 
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
-        let Some(item) = child
-            .0
-            .checked_sub(1)
-            .and_then(|id| usize::try_from(id).ok())
-        else {
-            return false;
-        };
-        self.item_positions
-            .get(&item)
-            .copied()
-            .is_some_and(|position| self.index.set_measured_extent(position, extent))
+        match &mut self.index {
+            ReorderExtentIndex::Live(_) | ReorderExtentIndex::Fixed(_) => false,
+            ReorderExtentIndex::Prototype(prototype) => {
+                child == PrototypeExtent::ID && prototype.record(extent)
+            }
+            ReorderExtentIndex::Measured { index, tight } => {
+                !*tight
+                    && child
+                        .item_index()
+                        .and_then(|item| self.item_positions.get(&item))
+                        .is_some_and(|position| index.set_measured_extent(*position, extent))
+            }
+        }
     }
 
     fn revision(&self) -> u64 {
+        let revision = match &self.index {
+            ReorderExtentIndex::Live(_)
+            | ReorderExtentIndex::Fixed(_)
+            | ReorderExtentIndex::Prototype(_) => 0,
+            ReorderExtentIndex::Measured { index, .. } => index.revision(),
+        };
         self.controller
             .revision()
-            .checked_add(self.index.revision())
+            .checked_add(revision)
             .expect("sliver list composite revision exhausted")
+    }
+
+    fn scroll_layout_dependency(&self) -> SliverScrollDependency {
+        match self.index {
+            ReorderExtentIndex::Live(_) => SliverScrollDependency::ScrollOffset,
+            ReorderExtentIndex::Measured { .. }
+            | ReorderExtentIndex::Fixed(_)
+            | ReorderExtentIndex::Prototype(_) => SliverScrollDependency::CacheWindow,
+        }
     }
 
     /// Advances the reorder proxy and gap animations before layout, and
     /// reports a landed drop (`_dropCompleted`).
     fn tick(&mut self, now: Instant) -> bool {
+        let scrolled = self.tick_auto_scroll(now);
         let (changed, completed) = self.drag.borrow_mut().tick(now);
         if let Some((from, to)) = completed {
             self.complete_reorder(from, to);
         }
-        changed
+        changed || scrolled
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn is_animating(&self) -> bool {
-        self.drag.borrow().is_animating()
+        self.auto_scroll.is_some() || self.drag.borrow().is_animating()
     }
 }
 
@@ -857,17 +1395,29 @@ pub struct SliverReorderableList {
     controller: SliverReorderController,
     builder: Rc<dyn Fn(usize) -> Widget>,
     drag_context: DragDropContext<usize>,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     on_reorder: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
     item_extent: Option<f32>,
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     require_drag_listener: bool,
+    auto_scroll_velocity: f32,
+    find_child_index: Option<FindChildIndex>,
 }
 
 impl SliverReorderableList {
+    /// Creates a lazy list with a nonnegative item count.
+    ///
+    /// Convert a signed count with `usize::try_from` before building the list
+    /// so a negative value cannot reach the item factory.
+    ///
+    /// ```compile_fail,E0600
+    /// use incular_widgets::{SizedBox, SliverReorderableList};
+    /// let invalid = SliverReorderableList::new(-1, |_| SizedBox::shrink());
+    /// ```
     #[must_use]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
@@ -877,6 +1427,7 @@ impl SliverReorderableList {
             controller: SliverReorderController::new(item_count),
             builder: Rc::new(move |i| builder(i).into()),
             drag_context: DragDropContext::new(),
+            proxy_decorator: None,
             on_reorder: None,
             on_reorder_item: None,
             on_reorder_start: None,
@@ -885,6 +1436,8 @@ impl SliverReorderableList {
             item_extent_builder: None,
             prototype_item: None,
             require_drag_listener: false,
+            auto_scroll_velocity: DEFAULT_REORDER_AUTO_SCROLL_VELOCITY,
+            find_child_index: None,
         }
     }
 
@@ -898,6 +1451,36 @@ impl SliverReorderableList {
     #[must_use]
     pub fn reorder_controller(&self) -> SliverReorderController {
         self.controller.clone()
+    }
+
+    /// Decorates only the floating drag item. The animation runs from zero
+    /// to one while lifting and back to zero on drop.
+    #[must_use]
+    pub fn proxy_decorator(
+        mut self,
+        decorator: impl Fn(Widget, usize, DoubleAnimation) -> Widget + 'static,
+    ) -> Self {
+        self.proxy_decorator = Some(Rc::new(decorator));
+        self
+    }
+
+    /// Sets scroll speed while a drag proxy extends beyond the viewport.
+    /// The Flutter default is 50; zero disables edge scrolling.
+    #[must_use]
+    pub fn auto_scroller_velocity_scalar(mut self, velocity: f32) -> Self {
+        self.auto_scroll_velocity = incular_core::finite_non_negative(velocity);
+        self
+    }
+
+    /// Finds the new builder index of a retained keyed row when the list is
+    /// rebuilt. Return `None` if the row has no known new index.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
+        self
     }
 
     /// Receives `(old_position, new_position)` after a successful drop.
@@ -924,8 +1507,8 @@ impl SliverReorderableList {
         self
     }
 
-    /// Receives the final visual index when a started drag ends, including a
-    /// drop at its original location.
+    /// Receives the insertion index before the dragged row is removed.
+    /// A drop back at its original location still ends the drag.
     #[must_use]
     pub fn on_reorder_end(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_reorder_end = Some(Rc::new(callback));
@@ -940,7 +1523,7 @@ impl SliverReorderableList {
 
     #[must_use]
     pub fn item_extent(mut self, extent: f32) -> Self {
-        self.item_extent = extent.is_finite().then_some(extent.max(1.));
+        self.item_extent = extent.is_finite().then_some(extent.max(0.));
         self.item_extent_builder = None;
         self.prototype_item = None;
         self
@@ -948,7 +1531,20 @@ impl SliverReorderableList {
 
     #[must_use]
     pub fn item_extent_builder(mut self, builder: impl Fn(usize) -> f32 + 'static) -> Self {
-        self.item_extent_builder = Some(Rc::new(builder));
+        self.item_extent_builder = Some(ListItemExtentBuilder::Indexed(Rc::new(builder)));
+        self.item_extent = None;
+        self.prototype_item = None;
+        self
+    }
+
+    /// Constrains each visual slot using its live sliver layout dimensions.
+    /// Returning `None` ends the list at that slot.
+    #[must_use]
+    pub fn item_extent_builder_with_dimensions(
+        mut self,
+        builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
+    ) -> Self {
+        self.item_extent_builder = Some(ListItemExtentBuilder::WithDimensions(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
         self
@@ -978,15 +1574,18 @@ impl Sliver for SliverReorderableList {
 
     fn create_render_sliver(
         &self,
-        _controller: &ScrollController,
+        scroll: &ScrollController,
         _axis: Axis,
         _reverse: bool,
     ) -> Box<dyn RenderSliver> {
         Box::new(ReorderableRenderSliver::new(
             ReorderableRenderSliverParams {
                 controller: self.controller.clone(),
+                scroll: scroll.clone(),
+                auto_scroll_velocity: self.auto_scroll_velocity,
                 builder: self.builder.clone(),
                 drag_context: self.drag_context.clone(),
+                proxy_decorator: self.proxy_decorator.clone(),
                 on_reorder: self.on_reorder.clone(),
                 on_reorder_item: self.on_reorder_item.clone(),
                 on_reorder_start: self.on_reorder_start.clone(),
@@ -997,6 +1596,7 @@ impl Sliver for SliverReorderableList {
                 axis: _axis,
                 reverse: _reverse,
                 require_drag_listener: self.require_drag_listener,
+                find_child_index: self.find_child_index.clone(),
             },
         ))
     }
@@ -1006,6 +1606,8 @@ struct AnimatedListEntry {
     id: u64,
     animation: AnimationController,
     removing: bool,
+    outgoing_index: usize,
+    removed_builder: Option<AnimatedRemovedItemBuilder>,
 }
 
 #[derive(Clone, Copy)]
@@ -1014,6 +1616,8 @@ struct AnimatedListEntrySnapshot {
     value: f32,
     removing: bool,
     incoming: bool,
+    logical_index: usize,
+    builder_controls_size: bool,
 }
 
 struct SliverAnimatedListState {
@@ -1035,7 +1639,7 @@ pub struct SliverAnimatedListController {
 impl SliverAnimatedListController {
     #[must_use]
     pub fn new(item_count: usize) -> Self {
-        Self::with_duration(item_count, Duration::from_millis(250))
+        Self::with_duration(item_count, Duration::from_millis(300))
     }
 
     #[must_use]
@@ -1048,6 +1652,8 @@ impl SliverAnimatedListController {
                     id: id as u64,
                     animation,
                     removing: false,
+                    outgoing_index: 0,
+                    removed_builder: None,
                 }
             })
             .collect();
@@ -1077,6 +1683,17 @@ impl SliverAnimatedListController {
         self.state.borrow().revision
     }
 
+    /// Number of logical items, excluding retained outgoing slots.
+    #[must_use]
+    pub fn live_item_count(&self) -> usize {
+        self.state
+            .borrow()
+            .entries
+            .iter()
+            .filter(|entry| !entry.removing)
+            .count()
+    }
+
     /// Inserts one logical item and starts its expansion from zero extent.
     pub fn insert(&self, index: usize) -> bool {
         self.insert_at(index, Instant::now())
@@ -1084,30 +1701,52 @@ impl SliverAnimatedListController {
 
     /// Deterministic-clock form of [`Self::insert`], useful for tests.
     pub fn insert_at(&self, index: usize, now: Instant) -> bool {
+        self.insert_all_at(index, 1, now, self.duration()) == 1
+    }
+
+    /// Inserts a consecutive batch on the same frame clock and duration.
+    pub fn insert_all_at(
+        &self,
+        index: usize,
+        count: usize,
+        now: Instant,
+        duration: Duration,
+    ) -> usize {
+        if count == 0 {
+            return 0;
+        }
         let mut state = self.state.borrow_mut();
-        let duration = state.duration;
-        let id = state.next_id;
-        state.next_id = state
-            .next_id
-            .checked_add(1)
+        let position = state
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.removing)
+            .nth(index)
+            .map_or(state.entries.len(), |(position, _)| position);
+        let first_id = state.next_id;
+        state.next_id = first_id
+            .checked_add(u64::try_from(count).expect("animated list batch length"))
             .expect("animated list identity space exhausted");
-        let animation = AnimationController::new(duration);
-        animation.forward(now);
-        let index = index.min(state.entries.len());
-        state.entries.insert(
-            index,
-            AnimatedListEntry {
-                id,
-                animation,
-                removing: false,
-            },
+        state.entries.splice(
+            position..position,
+            (0..count).map(|relative| {
+                let animation = AnimationController::new(duration);
+                animation.forward(now);
+                AnimatedListEntry {
+                    id: first_id + relative as u64,
+                    animation,
+                    removing: false,
+                    outgoing_index: 0,
+                    removed_builder: None,
+                }
+            }),
         );
         state.revision = state.revision.checked_add(1).expect("revision exhausted");
         state.structure_revision = state
             .structure_revision
             .checked_add(1)
             .expect("structure revision exhausted");
-        true
+        count
     }
 
     /// Starts shrinking the item at `index`. It remains in the sliver until
@@ -1119,27 +1758,91 @@ impl SliverAnimatedListController {
 
     /// Deterministic-clock form of [`Self::remove`], useful for tests.
     pub fn remove_at(&self, index: usize, now: Instant) -> bool {
-        let state = self.state.borrow_mut();
-        let Some(entry) = state.entries.get(index) else {
-            return false;
-        };
-        if entry.removing {
-            return false;
-        }
-        entry.animation.reverse(now);
-        drop(state);
-        let mut state = self.state.borrow_mut();
-        if let Some(entry) = state.entries.get_mut(index) {
+        self.begin_removal(index, now, self.duration(), None)
+    }
+
+    /// Replaces the logical item with its outgoing builder until its
+    /// frame-clock animation finishes.
+    pub fn remove_at_with_builder_and_duration<W, F>(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        builder: F,
+    ) -> bool
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        self.begin_removal(
+            index,
+            now,
+            duration,
+            Some(Rc::new(move |item| builder(item).into())),
+        )
+    }
+
+    /// Removes all live items, without modifying existing outgoing slots.
+    pub fn remove_all_at_with_builder_and_duration<W, F>(
+        &self,
+        now: Instant,
+        duration: Duration,
+        builder: F,
+    ) -> usize
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        let builder: AnimatedRemovedItemBuilder = Rc::new(move |item| builder(item).into());
+        (0..self.live_item_count())
+            .rev()
+            .filter(|&index| self.begin_removal(index, now, duration, Some(builder.clone())))
+            .count()
+    }
+
+    fn begin_removal(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        builder: Option<AnimatedRemovedItemBuilder>,
+    ) -> bool {
+        let (animation, already_animating) = {
+            let mut state = self.state.borrow_mut();
+            let Some(entry) = state
+                .entries
+                .iter_mut()
+                .filter(|entry| !entry.removing)
+                .nth(index)
+            else {
+                return false;
+            };
             entry.removing = true;
+            entry.outgoing_index = index;
+            entry.removed_builder = builder;
+            let animation = entry.animation.clone();
+            let already_animating = animation.is_active();
             state.revision = state.revision.checked_add(1).expect("revision exhausted");
             state.structure_revision = state
                 .structure_revision
                 .checked_add(1)
                 .expect("structure revision exhausted");
-            true
-        } else {
-            false
+            (animation, already_animating)
+        };
+        if !already_animating {
+            animation.set_duration(duration);
         }
+        animation.reverse(now);
+        true
+    }
+
+    fn outgoing_builder(&self, id: u64) -> Option<AnimatedRemovedItemBuilder> {
+        self.state
+            .borrow()
+            .entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .and_then(|entry| entry.removed_builder.clone())
     }
 
     /// Advances all active insert/remove transitions and removes entries that
@@ -1182,18 +1885,24 @@ impl SliverAnimatedListController {
 
     fn snapshot_into(&self, out: &mut Vec<AnimatedListEntrySnapshot>) {
         out.clear();
-        out.extend(
-            self.state
-                .borrow()
-                .entries
-                .iter()
-                .map(|entry| AnimatedListEntrySnapshot {
-                    id: entry.id,
-                    value: entry.animation.value().clamp(0., 1.),
-                    removing: entry.removing,
-                    incoming: !entry.removing && entry.animation.is_active(),
-                }),
-        );
+        let mut next_live_index = 0;
+        out.extend(self.state.borrow().entries.iter().map(|entry| {
+            let logical_index = if entry.removing {
+                entry.outgoing_index
+            } else {
+                let index = next_live_index;
+                next_live_index += 1;
+                index
+            };
+            AnimatedListEntrySnapshot {
+                id: entry.id,
+                value: entry.animation.value().clamp(0., 1.),
+                removing: entry.removing,
+                incoming: !entry.removing && entry.animation.is_active(),
+                logical_index,
+                builder_controls_size: entry.removed_builder.is_some(),
+            }
+        }));
     }
 
     /// The animation driving the entry with stable identity `id`.
@@ -1218,8 +1927,11 @@ impl SliverAnimatedListController {
     }
 }
 
-struct AnimatedExtentRenderSliver {
+pub(super) struct AnimatedExtentRenderSliver {
     controller: SliverAnimatedListController,
+    find_child_index: Option<FindChildIndex>,
+    previous_keyed_rows: Vec<(WidgetKey, Option<f32>)>,
+    remapped_positions: Vec<usize>,
     builder: SliverAnimatedItemBuilder,
     index: MeasuredExtentIndex,
     entries: Vec<AnimatedListEntrySnapshot>,
@@ -1237,6 +1949,7 @@ impl AnimatedExtentRenderSliver {
         controller: SliverAnimatedListController,
         builder: SliverAnimatedItemBuilder,
         estimated_extent: f32,
+        find_child_index: Option<FindChildIndex>,
     ) -> Self {
         let mut entries = Vec::new();
         controller.snapshot_into(&mut entries);
@@ -1248,6 +1961,9 @@ impl AnimatedExtentRenderSliver {
                 .map(|(position, entry)| (entry.id, position))
                 .collect(),
             controller,
+            find_child_index,
+            previous_keyed_rows: Vec::new(),
+            remapped_positions: Vec::new(),
             builder,
             entries,
             spare_entries: Vec::new(),
@@ -1259,11 +1975,62 @@ impl AnimatedExtentRenderSliver {
         }
     }
 
+    fn cached_keyed_rows(&self) -> Vec<(WidgetKey, Option<f32>)> {
+        self.positions
+            .iter()
+            .filter_map(|&position| {
+                let entry = self.entries.get(position)?;
+                if entry.removing {
+                    return None;
+                }
+                let key = self.widgets.get(&entry.id)?.1.key()?.clone();
+                Some((key, self.base_extents.get(&entry.id).copied()))
+            })
+            .collect()
+    }
+
+    pub(super) fn adopt_keyed_rows(&mut self, retained: &Self) {
+        if self.find_child_index.is_some() {
+            self.previous_keyed_rows = retained.cached_keyed_rows();
+        }
+    }
+
+    fn remap_keyed_rows(&mut self, next: &[AnimatedListEntrySnapshot]) {
+        let Some(find_index) = self.find_child_index.clone() else {
+            return;
+        };
+        let mut previous = std::mem::take(&mut self.previous_keyed_rows);
+        previous.extend(self.cached_keyed_rows());
+        if previous.is_empty() {
+            return;
+        }
+        let live_slots: Vec<_> = next
+            .iter()
+            .enumerate()
+            .filter(|(_, entry)| !entry.removing)
+            .map(|(position, entry)| (position, entry.id))
+            .collect();
+        for (key, extent) in previous {
+            if let Some((position, id)) =
+                find_index(&key).and_then(|index| live_slots.get(index).copied())
+            {
+                if let Some(extent) = extent {
+                    self.base_extents.insert(id, extent);
+                }
+                self.remapped_positions.push(position);
+            }
+        }
+        // Build the current logical item at each slot. The viewport's existing
+        // keyed reconciliation moves the retained elements, not their snapshots.
+        self.widgets.clear();
+    }
+
     fn sync_entries(&mut self) {
         let mut next = std::mem::take(&mut self.spare_entries);
         self.controller.snapshot_into(&mut next);
         let structure_revision = self.controller.structure_revision();
         if structure_revision != self.structure_revision {
+            self.remap_keyed_rows(&next);
             self.index = MeasuredExtentIndex::new(next.len(), self.estimated_extent);
             let live: std::collections::HashSet<u64> = next.iter().map(|entry| entry.id).collect();
             self.base_extents.retain(|id, _| live.contains(id));
@@ -1275,17 +2042,18 @@ impl AnimatedExtentRenderSliver {
                     .map(|(position, entry)| (entry.id, position)),
             );
             for (position, entry) in next.iter().enumerate() {
-                let base = self
-                    .base_extents
-                    .get(&entry.id)
-                    .copied()
-                    .unwrap_or(self.estimated_extent);
-                let _ = self.index.set_measured_extent(position, base * entry.value);
+                let measured = self.base_extents.get(&entry.id).copied();
+                let extent = if self.builder.animated || entry.builder_controls_size {
+                    measured.unwrap_or(self.estimated_extent * entry.value)
+                } else {
+                    measured.unwrap_or(self.estimated_extent) * entry.value
+                };
+                let _ = self.index.set_measured_extent(position, extent);
             }
             self.structure_revision = structure_revision;
-        } else {
+        } else if !self.builder.animated {
             for (position, (old, next)) in self.entries.iter().zip(&next).enumerate() {
-                if (old.value - next.value).abs() > f32::EPSILON {
+                if !next.builder_controls_size && (old.value - next.value).abs() > f32::EPSILON {
                     let base = self
                         .base_extents
                         .get(&next.id)
@@ -1298,13 +2066,13 @@ impl AnimatedExtentRenderSliver {
         self.spare_entries = std::mem::replace(&mut self.entries, next);
     }
 
-    fn child_widget(&mut self, position: usize, entry: AnimatedListEntrySnapshot) -> Widget {
+    fn child_widget(&mut self, entry: AnimatedListEntrySnapshot) -> Widget {
         // Flutter `AnimatedItemBuilder(context, index, animation)`: an
         // animated builder sees the entry's progress, so it is rebuilt when
         // that changes; an index-only builder is built once per entry.
         let item = AnimatedItem {
             id: entry.id,
-            index: position,
+            index: entry.logical_index,
             value: entry.value,
             phase: if entry.removing {
                 AnimatedItemPhase::Outgoing
@@ -1315,11 +2083,17 @@ impl AnimatedExtentRenderSliver {
             },
         };
         if let Some((built, widget)) = self.widgets.get(&entry.id)
-            && (!self.builder.animated || *built == item)
+            && ((!self.builder.animated && !entry.builder_controls_size) || *built == item)
         {
             return widget.clone();
         }
-        let widget = (self.builder.build)(position, item);
+        let widget = if entry.builder_controls_size {
+            self.controller
+                .outgoing_builder(entry.id)
+                .expect("committed removal builder")(item)
+        } else {
+            (self.builder.build)(entry.logical_index, item)
+        };
         self.widgets.insert(entry.id, (item, widget.clone()));
         widget
     }
@@ -1337,6 +2111,7 @@ impl RenderSliver for AnimatedExtentRenderSliver {
             (cache_end - cache_start).max(0.),
             0.,
         ));
+        positions.append(&mut self.remapped_positions);
         // A freshly inserted zero-size entry does not intersect an offset
         // interval mathematically, but it must still be retained so its size
         // transition can paint on the next frame.
@@ -1358,14 +2133,17 @@ impl RenderSliver for AnimatedExtentRenderSliver {
                 let extent = (self.index.offset_for_index(position + 1) - offset).max(0.);
                 SliverChildLayout {
                     id: SliverChildId::list_item(entry.id as usize),
-                    widget: self.child_widget(position, entry),
+                    widget: self.child_widget(entry),
                     semantic_index: Some(position),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.,
                     constraints: sliver_child_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        Some(extent),
+                        (!self.builder.animated
+                            && !entry.builder_controls_size
+                            && (entry.incoming || entry.removing))
+                            .then_some(extent),
                     ),
                     extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
@@ -1380,6 +2158,10 @@ impl RenderSliver for AnimatedExtentRenderSliver {
         }
     }
 
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
     fn set_child_extent(&mut self, child: SliverChildId, extent: f32) -> bool {
         let Some(id) = child.0.checked_sub(1) else {
             return false;
@@ -1388,10 +2170,19 @@ impl RenderSliver for AnimatedExtentRenderSliver {
             return false;
         };
         let entry = self.entries[position];
-        if entry.value <= f32::EPSILON || !extent.is_finite() || extent < 0. {
+        if !extent.is_finite()
+            || extent < 0.
+            || (!self.builder.animated
+                && !entry.builder_controls_size
+                && entry.value <= f32::EPSILON)
+        {
             return false;
         }
-        let base = (extent / entry.value).max(0.);
+        let base = if self.builder.animated || entry.builder_controls_size {
+            extent
+        } else {
+            (extent / entry.value).max(0.)
+        };
         self.base_extents.insert(id, base);
         self.index.set_measured_extent(position, extent)
     }
@@ -1428,6 +2219,7 @@ struct SliverAnimatedItemBuilder {
 pub struct SliverAnimatedList {
     builder: SliverAnimatedItemBuilder,
     controller: SliverAnimatedListController,
+    find_child_index: Option<FindChildIndex>,
 }
 
 impl SliverAnimatedList {
@@ -1438,6 +2230,7 @@ impl SliverAnimatedList {
     {
         Self {
             controller: SliverAnimatedListController::new(item_count),
+            find_child_index: None,
             builder: SliverAnimatedItemBuilder {
                 build: Rc::new(move |i, _| builder(i).into()),
                 animated: false,
@@ -1461,6 +2254,7 @@ impl SliverAnimatedList {
     {
         Self {
             controller: SliverAnimatedListController::new(item_count),
+            find_child_index: None,
             builder: SliverAnimatedItemBuilder {
                 build: Rc::new(move |i, item| builder(i, item).into()),
                 animated: true,
@@ -1471,6 +2265,17 @@ impl SliverAnimatedList {
     #[must_use]
     pub fn controller(mut self, controller: SliverAnimatedListController) -> Self {
         self.controller = controller;
+        self
+    }
+
+    /// Maps a retained child key to its current logical list index.
+    /// Outgoing animation slots are excluded from this index space.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&WidgetKey) -> Option<usize> + 'static,
+    ) -> Self {
+        self.find_child_index = Some(Rc::new(callback));
         self
     }
 
@@ -1503,6 +2308,7 @@ impl Sliver for SliverAnimatedList {
             self.controller.clone(),
             self.builder.clone(),
             DEFAULT_LAZY_ITEM_EXTENT,
+            self.find_child_index.clone(),
         ))
     }
 }

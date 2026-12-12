@@ -260,7 +260,7 @@ fn crossing_gradient_kinds_fades_to_transparent_and_paints_radial_geometry() {
     .unwrap();
     tree.layout(Constraints::tight(frame)).unwrap();
     let paint = tree.paint();
-    assert!(paint.commands().iter().any(|c| matches!(c, PaintCommand::RRect {brush:Brush::RadialGradient(shader),..} if shader.center==Offset::new(50.,30.) && shader.radius==1200. && shader.stops.as_slice()[0].color.alpha==0)));
+    assert!(paint.expanded().commands().iter().any(|c| matches!(c, PaintCommand::RRect {brush:Brush::RadialGradient(shader),..} if shader.center==Offset::new(50.,30.) && shader.radius==1200. && shader.stops.as_slice()[0].color.alpha==0)));
 }
 
 #[test]

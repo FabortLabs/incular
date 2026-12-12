@@ -41,3 +41,24 @@ Both now pass the exact supplied finite nonnegative width to the paint
 command. Width 0 selects the existing wgpu device-hairline path; this
 comparison checks the emitted command, not new GPU readback. It does
 not count as an original registration.
+
+### Diagonal coverage far from stroke intersections
+
+The authored `placeholder_diagonal_stroke_coverage_test.dart` compares
+the same diagonal in a single path and in the exact compound outline
+used by Placeholder. Across the 49-pixel interior sample the pinned
+engine changes alpha by at most six levels. For example, two partial
+edge texels are 159 and 165 in the full placeholder. On Vulkan the
+original Incular implementation made both fully opaque. An intersection
+vertex inherited interpolated normals from unrelated source contours,
+which moved the core triangles well beyond the affected crossing.
+
+The stroke tessellator now finds the exposed edges of the actual
+nonzero-winding fill and centers the antialiasing fringe on those
+edges. This keeps the old paths for simple meshes and device hairlines.
+The mounted Vulkan regression sees no more than two levels of alpha
+difference between the isolated and crossed shapes in that sample;
+the two selected texels are 153 and 151. Other tested Flutter samples
+also stay within 16 levels. This fixes the remote effect of crossing
+edges; it does not make the linear wgpu fringe identical to Flutter's
+coverage. The authored test adds no original registration credit.

@@ -467,7 +467,7 @@ fn drag_recognizer_reports_start_updates_and_end() {
         Offset::new(40., 0.),
         "the drag starts where it was accepted, not at the pointer down"
     );
-    assert_eq!(starts[0].kind, PointerDeviceKind::Unknown);
+    assert_eq!(starts[0].kind, Some(PointerDeviceKind::Unknown));
     let updates = updates.borrow();
     assert_eq!(updates.len(), 1, "the accepting move is not an update");
     assert_eq!(updates[0].delta, Offset::new(15., 5.));

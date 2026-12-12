@@ -1,0 +1,114 @@
+name: Benchmarks
+
+# Runs every workspace benchmark (`crates/*/benches`) for the pushed commit
+# and for the commit it is compared with, on the same runner in the same
+# job, and reports the difference in the job summary. Comparing two builds
+# measured back to back on one machine cancels most of the noise of shared
+# hosted runners; comparing against numbers stored from other runs would not.
+#
+# Compared with: the previous head of the branch for a push, the base branch
+# for a pull request, or the `base` input for a manual run. The job fails
+# when a timing slowed down beyond the threshold with non-overlapping
+# confidence intervals, or when an allocation count grew. See
+# scripts/bench.py and benchmarks/README.md.
+#
+# Hosted runners have no GPU: the incular-wgpu benchmarks render with Mesa
+# lavapipe, so they track the CPU side of the renderer (recording, packing,
+# uploads), not GPU time.
+
+on:
+  push:
+    branches: [master]
+    paths-ignore: ['docs/**', '**.md', 'harness/**']
+  pull_request:
+    paths-ignore: ['docs/**', '**.md', 'harness/**']
+  workflow_dispatch:
+    inputs:
+      base:
+        description: 'Commit, branch or tag to compare with (default: the parent commit)'
+        required: false
+      filter:
+        description: Only benchmark targets whose <crate>/<target> contains this
+        required: false
+      threshold:
+        description: Percent a timing must change by to be flagged
+        required: false
+        default: '10'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmarks-${{ github.ref }}
+  # Every run compares its own pair of commits, so a newer push does not
+  # make an older run useless; let it finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Both checkouts share one target directory, so the base build reuses
+  # every dependency the head build compiled.
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  benchmarks:
+    name: Benchmarks (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.12'
+      - name: Linux native dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: benchmarks
+      - name: Choose the base commit
+        id: base
+        env:
+          INPUT_BASE: ${{ github.event.inputs.base }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="${INPUT_BASE:-${PR_BASE:-$PUSH_BEFORE}}"
+          if [ -z "$base" ] || [ "$base" = 0000000000000000000000000000000000000000 ] \
+              || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            base=HEAD^
+          fi
+          sha=$(git rev-parse "$base^{commit}")
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Comparing $(git rev-parse --short HEAD) with $(git rev-parse --short "$sha")"
+          git worktree add --detach "$RUNNER_TEMP/base" "$sha"
+      - name: Benchmark the head commit
+        run: python scripts/bench.py run --label head --out bench-results ${FILTER:+--filter "$FILTER"}
+        env:
+          FILTER: ${{ github.event.inputs.filter }}
+      - name: Benchmark the base commit
+        # The base may predate a benchmark or fail to build one; compare
+        # reports what is missing rather than stopping here.
+        continue-on-error: true
+        run: python scripts/bench.py run --label base --out bench-results --root "$RUNNER_TEMP/base" ${FILTER:+--filter "$FILTER"}
+        env:
+          FILTER: ${{ github.event.inputs.filter }}
+      - name: Compare
+        # Slower timings are measured again, base first, before they count:
+        # on a shared runner one pass flags identical code.
+        run: python scripts/bench.py compare bench-results/base.json bench-results/head.json --threshold "${THRESHOLD:-10}" --summary "$GITHUB_STEP_SUMMARY" --confirm-base "$RUNNER_TEMP/base"
+        env:
+          THRESHOLD: ${{ github.event.inputs.threshold }}
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmarks-${{ github.sha }}
+          path: |
+            bench-results/*.json
+            bench-results/confirm/*.json
+          if-no-files-found: ignore

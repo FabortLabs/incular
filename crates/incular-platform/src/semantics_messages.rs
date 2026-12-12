@@ -1,9 +1,14 @@
 //! Typed Flutter accessibility events for embedders with a Flutter-protocol
 //! transport. Native accessibility backends can keep their own delivery APIs.
 
-use std::future::Future;
+mod custom_event;
+
+use std::{fmt, future::Future};
+
+pub use custom_event::CustomSemanticsEvent;
 
 use incular_config::TextDirection;
+use incular_core::{ValueNotifier, reactivity::Subscription};
 
 use crate::message_codecs::{MessageCodecError, MessageValue, StandardMessageCodec};
 
@@ -46,20 +51,48 @@ impl SemanticsAnnouncement {
 }
 
 /// A notification delivered to Flutter-compatible accessibility transports.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SemanticsEvent {
     Announce(SemanticsAnnouncement),
     Tooltip(String),
     Tap,
     LongPress,
     Focus,
+    /// A named event understood by the application embedder.
+    Custom(CustomSemanticsEvent),
+}
+
+impl From<CustomSemanticsEvent> for SemanticsEvent {
+    fn from(event: CustomSemanticsEvent) -> Self {
+        Self::Custom(event)
+    }
+}
+
+impl fmt::Display for SemanticsEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Announce(_) => "AnnounceSemanticsEvent",
+            Self::Tooltip(_) => "TooltipSemanticsEvent",
+            Self::Tap => "TapSemanticEvent",
+            Self::LongPress => "LongPressSemanticsEvent",
+            Self::Focus => "FocusSemanticEvent",
+            Self::Custom(event) => return fmt::Display::fmt(event, f),
+        };
+        let (_, data) = self.clone().into_parts();
+        custom_event::format_event(
+            name,
+            data.iter().filter_map(|(key, value)| match key {
+                MessageValue::String(key) => Some((key.as_str(), value)),
+                _ => None,
+            }),
+            f,
+        )
+    }
 }
 
 impl SemanticsEvent {
-    /// Encodes the standard accessibility envelope. The associated node is
-    /// optional and goes beside the event data, not inside it.
-    pub fn encode(self, node_id: Option<i64>) -> Result<Vec<u8>, MessageCodecError> {
-        use MessageValue::{Int, Map, String};
+    fn into_parts(self) -> (String, Vec<(MessageValue, MessageValue)>) {
+        use MessageValue::{Int, String};
         let kv = |name: &str, value| (String(name.into()), value);
         let (kind, fields) = match self {
             Self::Announce(announcement) => {
@@ -83,13 +116,124 @@ impl SemanticsEvent {
             Self::Tap => ("tap", Vec::new()),
             Self::LongPress => ("longPress", Vec::new()),
             Self::Focus => ("focus", Vec::new()),
+            Self::Custom(event) => return event.into_parts(),
         };
-        let mut envelope = vec![kv("type", String(kind.into())), kv("data", Map(fields))];
+        (kind.to_owned(), fields)
+    }
+
+    /// Returns the message map sent over the accessibility channel.
+    #[must_use]
+    pub fn to_map(&self, node_id: Option<i64>) -> MessageValue {
+        self.clone().into_map(node_id)
+    }
+
+    fn into_map(self, node_id: Option<i64>) -> MessageValue {
+        use MessageValue::{Int, Map, String};
+        let kv = |name: &str, value| (String(name.into()), value);
+        let (kind, data) = self.into_parts();
+        let mut envelope = vec![kv("type", String(kind)), kv("data", Map(data))];
         if let Some(node_id) = node_id {
             envelope.push(kv("nodeId", Int(node_id)));
         }
-        Ok(StandardMessageCodec::encode_message(&Map(envelope))?
-            .expect("a non-null accessibility map always encodes"))
+        Map(envelope)
+    }
+
+    /// Encodes the standard accessibility envelope. The associated node is
+    /// optional and goes beside the event data, not inside it.
+    pub fn encode(self, node_id: Option<i64>) -> Result<Vec<u8>, MessageCodecError> {
+        Ok(
+            StandardMessageCodec::encode_message(&self.into_map(node_id))?
+                .expect("a non-null accessibility map always encodes"),
+        )
+    }
+}
+
+/// An incoming platform notification that assistive technology focused a node.
+///
+/// It is independent of keyboard focus and of the outgoing
+/// [`SemanticsEvent::Focus`] request. The ID belongs to the embedder's
+/// current semantic projection, not a widget, element or input-focus node.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct AccessibilityFocusNotice {
+    pub node_id: i64,
+}
+
+/// Invalid input on the Flutter-compatible accessibility channel.
+#[derive(Debug, thiserror::Error)]
+pub enum AccessibilityFocusMessageError {
+    #[error(transparent)]
+    Codec(#[from] MessageCodecError),
+    #[error("accessibility message must be a map with a string type")]
+    InvalidMessage,
+    #[error("didGainFocus message must have an integer nodeId")]
+    InvalidNodeId,
+}
+
+impl AccessibilityFocusNotice {
+    /// Decodes the `flutter/accessibility` notification. Other well-formed
+    /// message types do not change the recorded assistive-technology focus.
+    pub fn decode(bytes: &[u8]) -> Result<Option<Self>, AccessibilityFocusMessageError> {
+        use MessageValue::{Int, Map, String};
+
+        let Map(fields) = StandardMessageCodec::decode_message(Some(bytes))? else {
+            return Err(AccessibilityFocusMessageError::InvalidMessage);
+        };
+        // StandardMessageCodec's Dart Map assignment makes the last value
+        // win when an incoming payload repeats a field.
+        let lookup = |name: &str| {
+            fields
+                .iter()
+                .rev()
+                .find_map(|(k, v)| matches!(k, String(key) if key == name).then_some(v))
+        };
+        let Some(String(kind)) = lookup("type") else {
+            return Err(AccessibilityFocusMessageError::InvalidMessage);
+        };
+        if kind != "didGainFocus" {
+            return Ok(None);
+        }
+        let Some(Int(node_id)) = lookup("nodeId") else {
+            return Err(AccessibilityFocusMessageError::InvalidNodeId);
+        };
+        Ok(Some(Self { node_id: *node_id }))
+    }
+}
+
+/// The last platform accessibility focus reported to one framework binding.
+/// Keep a distinct instance per binding; a node ID is not process-global.
+#[derive(Clone)]
+pub struct AccessibilityFocus {
+    node_id: ValueNotifier<Option<i64>>,
+}
+
+impl Default for AccessibilityFocus {
+    fn default() -> Self {
+        Self {
+            node_id: ValueNotifier::new(None),
+        }
+    }
+}
+
+impl AccessibilityFocus {
+    #[must_use]
+    pub fn node_id(&self) -> Option<i64> {
+        self.node_id.value()
+    }
+
+    /// Notifies synchronously on a changed ID; identical reports do not
+    /// retrigger route capture.
+    pub fn add_listener(&self, listener: impl Fn() + 'static) -> Subscription {
+        self.node_id.add_listener(listener)
+    }
+
+    pub fn report(&self, notice: AccessibilityFocusNotice) -> bool {
+        self.node_id.set_value(Some(notice.node_id))
+    }
+
+    /// Receives a raw platform message. Returns whether focus changed;
+    /// unrelated messages do not erase the last known node.
+    pub fn handle_message(&self, bytes: &[u8]) -> Result<bool, AccessibilityFocusMessageError> {
+        Ok(AccessibilityFocusNotice::decode(bytes)?.is_some_and(|notice| self.report(notice)))
     }
 }
 
@@ -165,6 +309,15 @@ impl<M: AccessibilityMessenger> SemanticsService<M> {
             .await
     }
 
+    /// Sends the tooltip text without assigning it to a node ID.
+    pub async fn send_tooltip(
+        &mut self,
+        message: impl Into<String>,
+    ) -> Result<(), SemanticsMessageError<M::Error>> {
+        self.send(None, SemanticsEvent::Tooltip(message.into()))
+            .await
+    }
+
     /// Sends an event for an attached node. Detached nodes are ignored
     /// without encoding or invoking the transport.
     pub async fn send_node_event(
@@ -175,6 +328,39 @@ impl<M: AccessibilityMessenger> SemanticsService<M> {
         let Some(node_id) = attached_node_id else {
             return Ok(false);
         };
+        self.send_with_error_context(
+            node_id,
+            event,
+            "semantics library",
+            "while sending accessibility event",
+        )
+        .await
+        .map(|()| true)
+    }
+
+    /// Issues the Navigator's focus request when a covering route has
+    /// disposed. Unlike a widget's own event, the node ID was recorded by
+    /// the host, so the transport validates it against its current view.
+    pub async fn restore_route_focus(
+        &mut self,
+        node_id: i64,
+    ) -> Result<(), SemanticsMessageError<M::Error>> {
+        self.send_with_error_context(
+            node_id,
+            SemanticsEvent::Focus,
+            "widgets library",
+            "while restoring focus in the navigator",
+        )
+        .await
+    }
+
+    async fn send_with_error_context(
+        &mut self,
+        node_id: i64,
+        event: SemanticsEvent,
+        library: &'static str,
+        context: &'static str,
+    ) -> Result<(), SemanticsMessageError<M::Error>> {
         let result = self.send(Some(node_id), event).await;
         if let Err(error) = &result
             && let Some(reporter) = &mut self.node_error_reporter
@@ -182,11 +368,11 @@ impl<M: AccessibilityMessenger> SemanticsService<M> {
             reporter(SemanticsNodeErrorReport {
                 node_id,
                 error,
-                library: "semantics library",
-                context: "while sending accessibility event",
+                library,
+                context,
             });
         }
-        result.map(|()| true)
+        result
     }
 
     async fn send(

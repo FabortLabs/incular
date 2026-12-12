@@ -137,8 +137,10 @@ fn forward_motion_is_linear_but_reverse_motion_uses_its_own_curve() {
     let builds = tooltip.builds.get();
     let mid = tooltip.frame(60);
     close(tooltip.value(), 0.5);
-    assert!(mid.commands().iter().any(|command| {
-        matches!(command, PaintCommand::PushOpacity { alpha, .. } if (*alpha - 0.5).abs() < 0.0001)
+    // Flutter's opacity layer stores an 8-bit alpha: 0.5 paints as 128/255.
+    let half = (0.5_f32 * 255.).round() / 255.;
+    assert!(mid.expanded().commands().iter().any(|command| {
+        matches!(command, PaintCommand::PushOpacity { alpha, .. } if (*alpha - half).abs() < 0.0001)
     }));
     // Flutter's original uses pumpAndSettle before reversing. A
     // frame exactly at 110 ms has value 1 but is not yet completed.

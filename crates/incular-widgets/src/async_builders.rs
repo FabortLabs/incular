@@ -34,13 +34,23 @@ pub enum ConnectionState {
 }
 
 /// Flutter's `AsyncSnapshot`: the latest interaction with a future or
-/// stream. Data and error are exclusive except across a reconnection, where
-/// [`AsyncSnapshot::in_state`] keeps the previous one.
+/// stream. A reconnection changes the connection state while
+/// [`AsyncSnapshot::in_state`] keeps the previous data or error.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AsyncSnapshot<T, E> {
     pub connection_state: ConnectionState,
     pub data: Option<T>,
     pub error: Option<E>,
+    stack_trace: Option<Rc<str>>,
+}
+
+/// Why a snapshot cannot supply data. A computation failure retains the
+/// original error and its trace; a snapshot that has not produced any data
+/// is a separate case.
+#[derive(Debug, PartialEq, Eq)]
+pub enum AsyncSnapshotDataError<'a, E> {
+    Failed { error: &'a E, stack_trace: &'a str },
+    MissingData,
 }
 
 impl<T, E> AsyncSnapshot<T, E> {
@@ -51,6 +61,7 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state: ConnectionState::None,
             data: None,
             error: None,
+            stack_trace: None,
         }
     }
 
@@ -61,6 +72,7 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state: ConnectionState::Waiting,
             data: None,
             error: None,
+            stack_trace: None,
         }
     }
 
@@ -70,6 +82,7 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state,
             data: Some(data),
             error: None,
+            stack_trace: None,
         }
     }
 
@@ -79,6 +92,44 @@ impl<T, E> AsyncSnapshot<T, E> {
             connection_state,
             data: None,
             error: Some(error),
+            stack_trace: None,
+        }
+    }
+
+    /// Records the caller's stack trace without replacing the typed error.
+    #[must_use]
+    pub fn with_error_and_stack_trace(
+        connection_state: ConnectionState,
+        error: E,
+        stack_trace: impl Into<Rc<str>>,
+    ) -> Self {
+        Self {
+            stack_trace: Some(stack_trace.into()),
+            ..Self::with_error(connection_state, error)
+        }
+    }
+
+    /// No trace for a data or empty snapshot; errors without a supplied
+    /// trace have an empty trace, like Flutter's `StackTrace.empty`.
+    #[must_use]
+    pub fn stack_trace(&self) -> Option<&str> {
+        self.error
+            .as_ref()
+            .map(|_| self.stack_trace.as_deref().unwrap_or_default())
+    }
+
+    /// Returns the present data, or reports the original failure and trace
+    /// without replacing either with the caller's stack.
+    pub fn require_data(&self) -> Result<&T, AsyncSnapshotDataError<'_, E>> {
+        if let Some(data) = &self.data {
+            return Ok(data);
+        }
+        match &self.error {
+            Some(error) => Err(AsyncSnapshotDataError::Failed {
+                error,
+                stack_trace: self.stack_trace.as_deref().unwrap_or_default(),
+            }),
+            None => Err(AsyncSnapshotDataError::MissingData),
         }
     }
 
@@ -102,10 +153,16 @@ impl<T, E> AsyncSnapshot<T, E> {
     }
 }
 
-type FutureCallback<T, E> = Box<dyn FnOnce(Result<T, E>)>;
+type FutureCallback<T, E> = Box<dyn FnOnce(FutureCompletion<T, E>)>;
+
+#[derive(Clone)]
+struct FutureCompletion<T, E> {
+    outcome: Result<T, E>,
+    stack_trace: Option<Rc<str>>,
+}
 
 struct FutureCell<T, E> {
-    outcome: RefCell<Option<Result<T, E>>>,
+    completion: RefCell<Option<FutureCompletion<T, E>>>,
     changes: DependencySource,
     callbacks: RefCell<Vec<(u64, FutureCallback<T, E>)>>,
 }
@@ -120,7 +177,10 @@ impl<T, E> Drop for UiFutureSubscription<T, E> {
         if let Some(cell) = self.cell.upgrade() {
             let callback = {
                 let mut entries = cell.callbacks.borrow_mut();
-                entries.iter().position(|(id, _)| *id == self.id).map(|slot| entries.remove(slot))
+                entries
+                    .iter()
+                    .position(|(id, _)| *id == self.id)
+                    .map(|slot| entries.remove(slot))
             };
             drop(callback);
         }
@@ -152,7 +212,7 @@ impl<T, E> fmt::Debug for UiFuture<T, E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter
             .debug_struct("UiFuture")
-            .field("completed", &self.cell.outcome.borrow().is_some())
+            .field("completed", &self.cell.completion.borrow().is_some())
             .finish()
     }
 }
@@ -163,7 +223,7 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
     pub fn pending() -> (Self, UiCompleter<T, E>) {
         let future = Self {
             cell: Rc::new(FutureCell {
-                outcome: RefCell::new(None),
+                completion: RefCell::new(None),
                 changes: DependencySource::default(),
                 callbacks: RefCell::default(),
             }),
@@ -190,12 +250,29 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
         future
     }
 
+    /// An already-failed future carrying the original trace.
+    #[must_use]
+    pub fn error_with_stack_trace(error: E, stack_trace: impl Into<Rc<str>>) -> Self {
+        let (future, completer) = Self::pending();
+        completer.complete_error_with_stack_trace(error, stack_trace);
+        future
+    }
+
     /// The outcome, if the future completed. Reading it inside a build
     /// makes that build depend on the completion.
     #[must_use]
     pub fn outcome(&self) -> Option<Result<T, E>> {
         self.cell.changes.track();
-        self.cell.outcome.borrow().clone()
+        self.cell
+            .completion
+            .borrow()
+            .as_ref()
+            .map(|completion| completion.outcome.clone())
+    }
+
+    fn completion(&self) -> Option<FutureCompletion<T, E>> {
+        self.cell.changes.track();
+        self.cell.completion.borrow().clone()
     }
 
     /// UI-thread completion for mounted effects that must not run in build.
@@ -204,20 +281,90 @@ impl<T: Clone, E: Clone> UiFuture<T, E> {
         &self,
         callback: impl FnOnce(Result<T, E>) + 'static,
     ) -> Option<UiFutureSubscription<T, E>> {
-        let existing = self.cell.outcome.borrow().clone();
+        self.listen_once_completion(move |completion| callback(completion.outcome))
+    }
+
+    fn listen_once_completion(
+        &self,
+        callback: impl FnOnce(FutureCompletion<T, E>) + 'static,
+    ) -> Option<UiFutureSubscription<T, E>> {
+        let existing = self.cell.completion.borrow().clone();
         if let Some(outcome) = existing {
             callback(outcome);
             return None;
         }
         static NEXT_SUBSCRIPTION: incular_core::IdGenerator = incular_core::IdGenerator::new();
         let id = NEXT_SUBSCRIPTION.next();
-        self.cell.callbacks.borrow_mut().push((id, Box::new(callback)));
-        Some(UiFutureSubscription { cell: Rc::downgrade(&self.cell), id })
+        self.cell
+            .callbacks
+            .borrow_mut()
+            .push((id, Box::new(callback)));
+        Some(UiFutureSubscription {
+            cell: Rc::downgrade(&self.cell),
+            id,
+        })
     }
 
     #[must_use]
     pub fn is_completed(&self) -> bool {
-        self.cell.outcome.borrow().is_some()
+        self.cell.completion.borrow().is_some()
+    }
+
+    /// Delivers this future's value or traced error, then Done, through a
+    /// new single-subscription stream. Completion before the first
+    /// subscription is held until that listener arrives.
+    #[must_use]
+    pub fn as_stream(&self) -> UiStream<T, E>
+    where
+        T: 'static,
+        E: 'static,
+    {
+        let stream = UiStream {
+            cell: Rc::new(StreamCell {
+                listeners: RefCell::new(Vec::new()),
+                closed: Cell::new(false),
+                dispatching: Cell::new(false),
+                from_future: Some(FutureStream {
+                    source: RefCell::new(Some(self.clone())),
+                    forwarding: RefCell::new(None),
+                    listened: Cell::new(false),
+                    buffered: RefCell::new(None),
+                }),
+            }),
+        };
+        let weak = Rc::downgrade(&stream.cell);
+        let forwarding = self.listen_once_completion(move |completion| {
+            let Some(cell) = weak.upgrade() else {
+                return;
+            };
+            let event = match (completion.outcome, completion.stack_trace) {
+                (Ok(data), _) => StreamEvent::Data(data),
+                (Err(error), None) => StreamEvent::Error(error),
+                (Err(error), Some(stack_trace)) => {
+                    StreamEvent::ErrorWithStackTrace { error, stack_trace }
+                }
+            };
+            let source = cell.from_future.as_ref().expect("future-backed stream");
+            let controller = UiStreamController {
+                stream: UiStream { cell: cell.clone() },
+            };
+            if source.listened.get() {
+                controller.dispatch(&event);
+            } else {
+                *source.buffered.borrow_mut() = Some(event);
+            }
+            controller.close();
+            source.forwarding.take();
+            source.source.take();
+        });
+        *stream
+            .cell
+            .from_future
+            .as_ref()
+            .unwrap()
+            .forwarding
+            .borrow_mut() = forwarding;
+        stream
     }
 }
 
@@ -235,22 +382,36 @@ impl<T: Clone, E: Clone> UiCompleter<T, E> {
 
     /// Returns false when the future had already completed.
     pub fn complete(&self, value: T) -> bool {
-        self.finish(Ok(value))
+        self.finish(Ok(value), None)
     }
 
     /// Returns false when the future had already completed.
     pub fn complete_error(&self, error: E) -> bool {
-        self.finish(Err(error))
+        self.finish(Err(error), None)
     }
 
-    fn finish(&self, outcome: Result<T, E>) -> bool {
+    /// Completes once with the original error and trace; a second completion
+    /// does not replace either.
+    pub fn complete_error_with_stack_trace(
+        &self,
+        error: E,
+        stack_trace: impl Into<Rc<str>>,
+    ) -> bool {
+        self.finish(Err(error), Some(stack_trace.into()))
+    }
+
+    fn finish(&self, outcome: Result<T, E>, stack_trace: Option<Rc<str>>) -> bool {
         let cell = &self.future.cell;
-        if cell.outcome.borrow().is_some() {
+        if cell.completion.borrow().is_some() {
             return false;
         }
         let callbacks = cell.callbacks.take();
-        let value = if callbacks.is_empty() { None } else { Some(outcome.clone()) };
-        *cell.outcome.borrow_mut() = Some(outcome);
+        let completion = FutureCompletion {
+            outcome,
+            stack_trace,
+        };
+        let value = (!callbacks.is_empty()).then(|| completion.clone());
+        *cell.completion.borrow_mut() = Some(completion);
         cell.changes.notify();
         if let Some(value) = value {
             for (_, callback) in callbacks {
@@ -272,7 +433,12 @@ pub struct FutureBuilder<T, E> {
     future: Option<UiFuture<T, E>>,
     initial_data: Option<T>,
     builder: AsyncWidgetBuilder<T, E>,
+    #[cfg(debug_assertions)]
+    debug_error: Option<Rc<FutureErrorObserver<E>>>,
 }
+
+#[cfg(debug_assertions)]
+type FutureErrorObserver<E> = dyn Fn(&E, &str);
 
 /// Builds a widget from the latest [`AsyncSnapshot`].
 pub type AsyncWidgetBuilder<T, E> =
@@ -287,7 +453,32 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilder<T, E> {
         Self {
             future,
             initial_data: None,
+            #[cfg(debug_assertions)]
+            debug_error: None,
             builder: Rc::new(move |context, snapshot| builder(context, snapshot).into()),
+        }
+    }
+
+    /// In debug builds, observes the original error and trace from the
+    /// current future without consuming its error snapshot.
+    ///
+    /// Pending futures report at completion; completed futures report on
+    /// attachment. Replacing the future or unmounting cancels a pending
+    /// observation. This is a typed per-builder hook, unlike Flutter's
+    /// global rethrow switch. Release builds ignore the observer.
+    #[must_use]
+    pub fn on_debug_error(self, observer: impl Fn(&E, &str) + 'static) -> Self {
+        #[cfg(debug_assertions)]
+        {
+            Self {
+                debug_error: Some(Rc::new(observer)),
+                ..self
+            }
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            drop(observer);
+            self
         }
     }
 
@@ -303,13 +494,92 @@ struct FutureBuilderState<T, E> {
     /// The future the snapshot follows, Flutter's `_activeCallbackIdentity`.
     future: RefCell<Option<UiFuture<T, E>>>,
     snapshot: RefCell<Option<Rc<AsyncSnapshot<T, E>>>>,
+    #[cfg(debug_assertions)]
+    debug_binding: RefCell<Option<DebugFutureBinding<T, E>>>,
+}
+
+#[cfg(debug_assertions)]
+struct DebugFutureBinding<T, E> {
+    future: UiFuture<T, E>,
+    observer: Rc<RefCell<Rc<FutureErrorObserver<E>>>>,
+    subscription: Option<UiFutureSubscription<T, E>>,
 }
 
 impl<T: 'static, E: 'static> RetainedState for FutureBuilderState<T, E> {
+    #[cfg(debug_assertions)]
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    #[cfg(debug_assertions)]
+    fn dispose(&self) {
+        let binding = self.debug_binding.borrow_mut().take();
+        drop(binding);
+    }
+
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
 impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
+    #[cfg(debug_assertions)]
+    fn bind_debug_error(&self, config: &FutureBuilder<T, E>) {
+        use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        let (Some(future), Some(observer)) = (&config.future, &config.debug_error) else {
+            self.dispose();
+            return;
+        };
+        let existing = self
+            .debug_binding
+            .borrow()
+            .as_ref()
+            .filter(|binding| &binding.future == future)
+            .map(|binding| binding.observer.clone());
+        if let Some(existing) = existing {
+            let previous = existing.replace(observer.clone());
+            drop(previous);
+            return;
+        }
+
+        let observer = Rc::new(RefCell::new(observer.clone()));
+        let weak = Rc::downgrade(&observer);
+        let previous = self.debug_binding.borrow_mut().replace(DebugFutureBinding {
+            future: future.clone(),
+            observer,
+            subscription: None,
+        });
+        drop(previous);
+        let observed = weak.clone();
+        let subscription = future.listen_once_completion(move |completion| {
+            // A different completion listener can remove this observer even
+            // after the future takes ownership of the dispatch list.
+            let (Err(error), Some(observer)) = (completion.outcome, weak.upgrade()) else {
+                return;
+            };
+            let callback = observer.borrow().clone();
+            drop(observer);
+            let trace = completion.stack_trace.as_deref().unwrap_or_default();
+            if let Err(payload) = catch_unwind(AssertUnwindSafe(|| callback(&error, trace))) {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("FutureBuilder debug error observer panicked");
+                FlutterError::report_error(
+                    &FlutterErrorDetails::new(message)
+                        .library("widgets library")
+                        .context(ErrorDescription::new(
+                            "while dispatching a FutureBuilder debug error",
+                        )),
+                );
+            }
+        });
+        if let Some(binding) = self.debug_binding.borrow_mut().as_mut()
+            && observed.as_ptr() == Rc::as_ptr(&binding.observer)
+        {
+            binding.subscription = subscription;
+        }
+    }
+
     fn snapshot(&self, config: &FutureBuilder<T, E>) -> Rc<AsyncSnapshot<T, E>> {
         let mut snapshot = self.snapshot.borrow_mut();
         let current = snapshot.take().map_or_else(
@@ -346,10 +616,20 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
         if let Some(future) = &config.future
             && current.connection_state == ConnectionState::Waiting
         {
-            match future.outcome() {
-                Some(Ok(data)) => current = AsyncSnapshot::with_data(ConnectionState::Done, data),
-                Some(Err(error)) => {
-                    current = AsyncSnapshot::with_error(ConnectionState::Done, error);
+            match future.completion() {
+                Some(FutureCompletion {
+                    outcome: Ok(data), ..
+                }) => {
+                    current = AsyncSnapshot::with_data(ConnectionState::Done, data);
+                }
+                Some(FutureCompletion {
+                    outcome: Err(error),
+                    stack_trace,
+                }) => {
+                    current = AsyncSnapshot {
+                        stack_trace,
+                        ..AsyncSnapshot::with_error(ConnectionState::Done, error)
+                    };
                 }
                 None => {}
             }
@@ -363,16 +643,19 @@ impl<T: Clone + 'static, E: Clone + 'static> FutureBuilderState<T, E> {
 impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widget {
     fn from(value: FutureBuilder<T, E>) -> Self {
         let config = Rc::new(value);
-        Widget::retained_builder(
+        Widget::mount_scoped_builder(
             |_| FutureBuilderState::<T, E> {
                 future: RefCell::new(None),
                 snapshot: RefCell::new(None),
+                #[cfg(debug_assertions)]
+                debug_binding: RefCell::new(None),
             },
-            move |state, context, _| {
+            move |state, context| {
                 let snapshot = state.snapshot(&config);
+                #[cfg(debug_assertions)]
+                state.bind_debug_error(&config);
                 (config.builder)(context, &snapshot)
             },
-            false,
         )
     }
 }
@@ -382,18 +665,33 @@ impl<T: Clone + 'static, E: Clone + 'static> From<FutureBuilder<T, E>> for Widge
 pub enum StreamEvent<T, E> {
     Data(T),
     Error(E),
+    ErrorWithStackTrace { error: E, stack_trace: Rc<str> },
     Done,
 }
 
-type StreamListener<T, E> = dyn Fn(&StreamEvent<T, E>);
+type StreamCallback<T, E> = Box<dyn Fn(&StreamEvent<T, E>)>;
+
+struct StreamListener<T, E> {
+    active: Cell<bool>,
+    callback: StreamCallback<T, E>,
+}
 
 struct StreamCell<T, E> {
     listeners: RefCell<Vec<Weak<StreamListener<T, E>>>>,
     closed: Cell<bool>,
+    dispatching: Cell<bool>,
+    from_future: Option<FutureStream<T, E>>,
 }
 
-/// A sequence of UI-thread events, like a Dart broadcast `Stream`: events go
-/// to the listeners present when they are added and are not buffered.
+struct FutureStream<T, E> {
+    source: RefCell<Option<UiFuture<T, E>>>,
+    forwarding: RefCell<Option<UiFutureSubscription<T, E>>>,
+    listened: Cell<bool>,
+    buffered: RefCell<Option<StreamEvent<T, E>>>,
+}
+
+/// A sequence of UI-thread events. A controller's stream broadcasts to
+/// active listeners; a stream obtained from a future permits one listener.
 pub struct UiStream<T, E> {
     cell: Rc<StreamCell<T, E>>,
 }
@@ -425,28 +723,67 @@ impl<T, E> fmt::Debug for UiStream<T, E> {
 /// `StreamSubscription.cancel` on drop.
 #[must_use = "dropping the subscription stops listening"]
 pub struct UiStreamSubscription<T, E> {
-    _listener: Rc<StreamListener<T, E>>,
+    listener: Rc<StreamListener<T, E>>,
+    // The forwarder is weak and the cell only holds weak listeners, so
+    // retaining the source while subscribed does not create a cycle.
+    _future_stream: Option<Rc<StreamCell<T, E>>>,
+}
+
+/// Returned when listening twice to the same single-subscription stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("a future-backed stream permits only one subscription")]
+pub struct StreamAlreadyListened;
+
+impl<T, E> Drop for UiStreamSubscription<T, E> {
+    fn drop(&mut self) {
+        self.listener.active.set(false);
+    }
 }
 
 impl<T, E> UiStream<T, E> {
     /// Listens until the subscription is dropped. A closed stream delivers
-    /// [`StreamEvent::Done`] at once.
+    /// [`StreamEvent::Done`] at once, after any buffered future result.
+    ///
+    /// # Panics
+    /// Panics on a second subscription to a future-backed stream. Use
+    /// [`Self::try_listen`] to handle that mistake explicitly.
     pub fn listen(
         &self,
         listener: impl Fn(&StreamEvent<T, E>) + 'static,
     ) -> UiStreamSubscription<T, E> {
-        let listener: Rc<StreamListener<T, E>> = Rc::new(listener);
+        self.try_listen(listener)
+            .expect("a future-backed stream can be subscribed to once")
+    }
+
+    /// Listens, checking the single-subscription contract for future streams.
+    pub fn try_listen(
+        &self,
+        listener: impl Fn(&StreamEvent<T, E>) + 'static,
+    ) -> Result<UiStreamSubscription<T, E>, StreamAlreadyListened> {
+        let buffered = match &self.cell.from_future {
+            Some(source) if source.listened.replace(true) => return Err(StreamAlreadyListened),
+            Some(source) => source.buffered.borrow_mut().take(),
+            None => None,
+        };
+        let listener = Rc::new(StreamListener {
+            active: Cell::new(true),
+            callback: Box::new(listener),
+        });
         if self.cell.closed.get() {
-            listener(&StreamEvent::Done);
+            if let Some(event) = buffered {
+                (listener.callback)(&event);
+            }
+            (listener.callback)(&StreamEvent::Done);
         } else {
             self.cell
                 .listeners
                 .borrow_mut()
                 .push(Rc::downgrade(&listener));
         }
-        UiStreamSubscription {
-            _listener: listener,
-        }
+        Ok(UiStreamSubscription {
+            listener,
+            _future_stream: self.cell.from_future.as_ref().map(|_| self.cell.clone()),
+        })
     }
 
     #[must_use]
@@ -455,7 +792,9 @@ impl<T, E> UiStream<T, E> {
     }
 }
 
-/// Adds events to a [`UiStream`], like Dart's `StreamController.broadcast`.
+/// Adds events synchronously to a broadcast [`UiStream`]. A reentrant
+/// send on this controller or a send after close is ignored: it cannot
+/// overtake the event being delivered or appear after Done.
 pub struct UiStreamController<T, E> {
     stream: UiStream<T, E>,
 }
@@ -474,6 +813,8 @@ impl<T, E> UiStreamController<T, E> {
                 cell: Rc::new(StreamCell {
                     listeners: RefCell::new(Vec::new()),
                     closed: Cell::new(false),
+                    dispatching: Cell::new(false),
+                    from_future: None,
                 }),
             },
         }
@@ -492,25 +833,58 @@ impl<T, E> UiStreamController<T, E> {
         self.dispatch(&StreamEvent::Error(error));
     }
 
+    /// Delivers an error with its original trace to listeners and builders.
+    pub fn add_error_with_stack_trace(&self, error: E, stack_trace: impl Into<Rc<str>>) {
+        self.dispatch(&StreamEvent::ErrorWithStackTrace {
+            error,
+            stack_trace: stack_trace.into(),
+        });
+    }
+
     /// Delivers [`StreamEvent::Done`] and drops every listener. Later events
     /// are ignored.
     pub fn close(&self) {
-        self.dispatch(&StreamEvent::Done);
-        self.stream.cell.closed.set(true);
-        self.stream.cell.listeners.borrow_mut().clear();
+        let cell = &self.stream.cell;
+        if cell.dispatching.get() || cell.closed.replace(true) {
+            return;
+        }
+        self.dispatch_event(&StreamEvent::Done);
     }
 
     fn dispatch(&self, event: &StreamEvent<T, E>) {
         if self.stream.cell.closed.get() {
             return;
         }
+        self.dispatch_event(event);
+    }
+
+    fn dispatch_event(&self, event: &StreamEvent<T, E>) {
+        let cell = &self.stream.cell;
+        // Synchronous broadcasts cannot start a second event while notifying
+        // the current listener list. Recover the guard if a callback panics.
+        if cell.dispatching.replace(true) {
+            return;
+        }
+        struct DispatchGuard<'a>(&'a Cell<bool>);
+        impl Drop for DispatchGuard<'_> {
+            fn drop(&mut self) {
+                self.0.set(false);
+            }
+        }
+        let _guard = DispatchGuard(&cell.dispatching);
         let listeners: Vec<_> = {
-            let mut listeners = self.stream.cell.listeners.borrow_mut();
+            let mut listeners = cell.listeners.borrow_mut();
             listeners.retain(|listener| listener.strong_count() > 0);
-            listeners.iter().filter_map(Weak::upgrade).collect()
+            let live = listeners.iter().filter_map(Weak::upgrade).collect();
+            if cell.closed.get() {
+                listeners.clear();
+            }
+            live
         };
         for listener in listeners {
-            listener(event);
+            if listener.active.get() {
+                (listener.callback)(event);
+            }
         }
     }
 }
@@ -540,6 +914,17 @@ pub trait StreamBuilderBase: Sized + 'static {
 
     fn after_error(&self, current: Self::Summary, _error: Self::Error) -> Self::Summary {
         current
+    }
+
+    /// A stream error with a supplied trace. Existing folds that do not
+    /// inspect traces continue to receive the error through `after_error`.
+    fn after_error_with_stack_trace(
+        &self,
+        current: Self::Summary,
+        error: Self::Error,
+        _stack_trace: Rc<str>,
+    ) -> Self::Summary {
+        self.after_error(current, error)
     }
 
     /// The stream closed.
@@ -623,6 +1008,15 @@ where
                     }
                     StreamEvent::Error(error) => {
                         state.fold(|config, current| config.after_error(current, error.clone()));
+                    }
+                    StreamEvent::ErrorWithStackTrace { error, stack_trace } => {
+                        state.fold(|config, current| {
+                            config.after_error_with_stack_trace(
+                                current,
+                                error.clone(),
+                                stack_trace.clone(),
+                            )
+                        });
                     }
                     StreamEvent::Done => state.fold(B::after_done),
                 }
@@ -713,6 +1107,15 @@ impl<T: Clone + 'static, E: Clone + 'static> StreamBuilderBase for StreamBuilder
 
     fn after_error(&self, _: AsyncSnapshot<T, E>, error: E) -> AsyncSnapshot<T, E> {
         AsyncSnapshot::with_error(ConnectionState::Active, error)
+    }
+
+    fn after_error_with_stack_trace(
+        &self,
+        _: AsyncSnapshot<T, E>,
+        error: E,
+        stack_trace: Rc<str>,
+    ) -> AsyncSnapshot<T, E> {
+        AsyncSnapshot::with_error_and_stack_trace(ConnectionState::Active, error, stack_trace)
     }
 
     fn after_done(&self, current: AsyncSnapshot<T, E>) -> AsyncSnapshot<T, E> {

@@ -156,10 +156,85 @@ fn stack_accessibility_clip_tracks_layout_overflow_and_retained_clip_modes() {
                 expected_clip.then_some(Rect::from_origin_size(Offset::ZERO, size)),
                 "indexed={indexed}, {mode:?}, x={x}",
             );
-            let actual = tree.semantics().iter()
+            let actual = tree
+                .semantics()
+                .iter()
                 .find(|(_, node)| node.label.as_deref() == Some("stack child"))
                 .map(|(_, node)| node.bounds.size.width);
             assert_eq!(actual, expected_width, "indexed={indexed}, {mode:?}, x={x}");
+        }
+    }
+}
+
+#[test]
+fn a_clip_inside_perspective_trims_the_semantic_node_in_its_projected_space() {
+    use incular_config::Alignment;
+    use incular_core::Matrix4;
+    use incular_widgets::{Align, Semantics, Transform};
+
+    #[derive(Clone, Copy)]
+    struct Crop;
+    impl CustomClipper for Crop {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            ClipShape::Rect(self.get_approximate_clip_rect(size))
+        }
+
+        fn get_approximate_clip_rect(&self, _: Size) -> Rect {
+            Rect::from_origin_size(Offset::new(10., 20.), Size::new(50., 40.))
+        }
+    }
+
+    let target = Widget::from(
+        Semantics::new(SizedBox::square(100.))
+            .container(true)
+            .label("clipped projected control")
+            .on_tap(|| {}),
+    )
+    .with_key("clipped projected control");
+    let scene = |clipping| {
+        let child = ClipRect::new(target.clone())
+            .clip_behavior(clipping)
+            .custom_clipper(Crop);
+        let mut matrix = *Matrix4::IDENTITY.columns();
+        matrix[7] = 0.01;
+        let transform = Transform::from_matrix4(Matrix4::from_columns(matrix), child).unwrap();
+        Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+    };
+
+    let mut runtime = Runtime::new(scene(Clip::None)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut retained = None;
+    for (clip, expected) in [
+        (Clip::None, [0., 0., 100., 50.]),
+        (Clip::HardEdge, [4.6875, 20. / 1.2, 80. / 1.2, 37.5]),
+        (Clip::None, [0., 0., 100., 50.]),
+    ] {
+        runtime.schedule_update(root, scene(clip)).unwrap();
+        runtime.run_frame(view).unwrap();
+        let tree = runtime.tree();
+        let cell = tree
+            .element_with_key(&"clipped projected control".into())
+            .unwrap();
+        assert_eq!(tree.element_layout_size(cell), Some(Size::new(100., 100.)));
+        let (id, node) = tree
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some("clipped projected control"))
+            .unwrap();
+        assert_eq!(id, *retained.get_or_insert(id));
+        let bounds = node.bounds;
+        let actual = [
+            bounds.origin.x,
+            bounds.origin.y,
+            bounds.origin.x + bounds.size.width,
+            bounds.origin.y + bounds.size.height,
+        ];
+        for (actual, expected) in actual.into_iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 0.001,
+                "{clip:?}: {actual} != {expected}"
+            );
         }
     }
 }

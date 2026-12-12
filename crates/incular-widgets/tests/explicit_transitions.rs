@@ -36,7 +36,8 @@ fn layout(tree: &mut WidgetTree) {
 
 /// Solid colors in paint order.
 fn painted_colors(list: &DisplayList) -> Vec<Color> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { color, .. } => Some(*color),
@@ -379,17 +380,24 @@ fn decorated_box_transition_interpolates_the_fill_of_mixed_decoration_kinds() {
     ));
     controller.set_value(0.25);
     layout(&mut tree);
-    assert_eq!(painted_colors(&tree.paint()), vec![Color::rgba(50, 25, 0, 255)]);
+    assert_eq!(
+        painted_colors(&tree.paint()),
+        vec![Color::rgba(50, 25, 0, 255)]
+    );
 
     controller.set_value(0.75);
     layout(&mut tree);
-    assert_eq!(painted_colors(&tree.paint()), vec![Color::rgba(150, 75, 0, 255)]);
+    assert_eq!(
+        painted_colors(&tree.paint()),
+        vec![Color::rgba(150, 75, 0, 255)]
+    );
 }
 
 /// The sampling of every matrix filter stage in paint order
 /// (transitions-003).
 fn matrix_filter_samplings(list: &DisplayList) -> Vec<incular_rendering::ImageSampling> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushMatrixFilter { sampling, .. } => Some(*sampling),
@@ -478,7 +486,7 @@ fn scale_transition_filter_quality_applies_only_while_the_scale_animates() {
         .expect("compositor update");
     assert_eq!(
         matrix_filter_samplings(&tree.paint()),
-        [ImageSampling::Linear]
+        [ImageSampling::LinearMipmap]
     );
     for step in 1..=4 {
         let _ = tree

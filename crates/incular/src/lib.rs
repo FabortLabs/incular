@@ -10,6 +10,15 @@ pub use incular_core as core;
 pub use incular_core::licenses;
 /// Clocks that work on every target; identical to `std::time` natively.
 pub use incular_core::time;
+pub use incular_core::{ComputeError, ComputeOptions, ComputeTask, IS_WEB, compute};
+/// Framework diagnostics and documentation metadata.
+pub mod foundation {
+    pub use incular_core::{
+        Category, DebugPrintBuffer, DocumentationIcon, ErrorDescription, ErrorDiagnostic,
+        FlutterError, FlutterErrorConsole, FlutterErrorDetails, FlutterStructuredErrorReporter,
+        MalformedFlutterError, MalformedFlutterErrorKind, Summary, debug_print_current_stack,
+    };
+}
 pub use incular_gestures as gestures;
 pub use incular_image as image;
 pub use incular_layout as layout;
@@ -30,17 +39,18 @@ pub use incular_widgets::widget_previews;
 /// are implementation details of the widget/runtime boundary and are kept
 /// out of the application facade.
 pub mod scroll {
-    pub use incular_widgets::{
-        PersistentHeaderShowOnScreenConfiguration, RevealedOffset, ScrollIncrementCalculator,
-        ScrollIncrementDetails, ScrollIncrementType, ScrollIntent,
-        ShowOnScreen,
-    };
     pub use incular_scroll::{
-        BoundaryPhysics, ClampingScrollPhysics, DragStartBehavior, PageMetrics, PageMetricsUpdate,
-        ScrollAnimation, ScrollAnimationCompletion,
-        ScrollController, ScrollMetrics, ScrollNotification, ScrollNotificationSubscription,
+        BoundaryPhysics, ClampingScrollPhysics, DragStartBehavior, FixedExtentSliverMetrics,
+        PageMetrics, PageMetricsUpdate, RedundantBoundaryRequest, ScrollAnimation,
+        ScrollAnimationCompletion, ScrollController, ScrollControllerError, ScrollDecelerationRate,
+        ScrollDeferredLoadingHeuristic, ScrollDriveMove, ScrollDriveSample, ScrollMetrics,
+        ScrollNotification, ScrollNotificationContext, ScrollNotificationSubscription,
         ScrollNotificationType, ScrollPhysics, ScrollViewKeyboardDismissBehavior, Scrollability,
         SliverGeometryValidationError, SnapPhysics, apply_growth_direction_to_axis_direction,
+    };
+    pub use incular_widgets::{
+        PersistentHeaderShowOnScreenConfiguration, RevealedOffset, ScrollIncrementCalculator,
+        ScrollIncrementDetails, ScrollIncrementType, ScrollIntent, ShowOnScreen,
     };
 }
 
@@ -50,6 +60,31 @@ pub mod scroll {
 pub mod reactive {
     pub use incular_runtime::{
         Action, ActionDispatchError, ActionError, ActionState, Effect, Memo,
+    };
+}
+
+/// Opts a public, zero-argument widget factory into native preview discovery.
+///
+/// Place this at module scope in a Cargo library's public module tree.
+/// Supply an optional display title before the factory. The declaration
+/// expands to a normal Rust function and does not run at startup.
+///
+/// ```
+/// incular::widget_preview! {
+///     "Greeting";
+///     pub fn greeting() {
+///         incular::widgets::Text::new("Hello").into()
+///     }
+/// }
+/// ```
+#[macro_export]
+macro_rules! widget_preview {
+    ($title:literal; pub fn $name:ident() $body:block) => {
+        const _: &str = $title;
+        $crate::widget_preview! { pub fn $name() $body }
+    };
+    (pub fn $name:ident() $body:block) => {
+        pub fn $name() -> $crate::widgets::Widget $body
     };
 }
 
@@ -64,6 +99,25 @@ pub mod devtools {
 /// injecting OS input or capturing the desktop.
 pub mod testing {
     pub use incular_runtime::{PointSpace, Screenshot, Simulation, SimulationError};
+
+    /// Evaluates the mounted view without asking the caller to supply pixels.
+    /// Text contrast uses an offscreen WGPU capture of the last painted
+    /// retained application frame. Semantic-only requests do not read the GPU.
+    #[cfg(all(not(target_arch = "wasm32"), feature = "desktop-host"))]
+    pub fn flutter_accessibility_evaluations(
+        runtime: &mut incular_runtime::Runtime,
+        renderer: &mut incular_wgpu::WgpuRenderer,
+        parameters: &std::collections::HashMap<String, String>,
+    ) -> Result<
+        incular_runtime::FlutterAccessibilityEvaluationResult,
+        incular_runtime::FlutterAccessibilityEvaluationError,
+    > {
+        runtime.flutter_accessibility_evaluations_from_current_frame(parameters, |scene| {
+            let frame = renderer.capture_layer_image(scene)?;
+            Screenshot::from_rgba8(frame.width, frame.height, frame.rgba8)
+                .map_err(|error| error.to_string())
+        })
+    }
 }
 
 /// Motion: `.motion()` states, presence, layout and shared elements; `.transition()`;
@@ -80,9 +134,9 @@ pub mod prelude {
     // Motion: the extension traits and the functions every app reaches for.
     pub use incular_animation::{
         AnimationController, AnimationStatus, BoundedFrictionSimulation, ClampedSimulation, Curve,
-        CurveBlend, CurveChain, Curves, FrictionSimulation, GravitySimulation, ScrollSpringSimulation,
-        Simulation, SpringDescription, SpringSimulation, SpringType, Tolerance, Tween,
-        TweenSegment, TweenSequence, TweenValue,
+        CurveBlend, CurveChain, Curves, FrictionSimulation, GravitySimulation,
+        ScrollSpringSimulation, Simulation, SpringDescription, SpringSimulation, SpringType,
+        Tolerance, Tween, TweenSegment, TweenSequence, TweenValue,
     };
     pub use incular_widgets::TransitionExt;
     pub use incular_widgets::motion::{
@@ -103,56 +157,68 @@ pub mod prelude {
     pub use incular_animation::{ColorTween, IntTween, Matrix4Tween, RectTween, SizeTween};
     // Route observation, focus order, application-wide shortcuts, inherited
     // notifiers, text context menus and typed restorable values.
+    pub use incular_config::MediaQueryEdges;
     pub use incular_config::{
-        Alignment, AlignmentDirectional, ApplicationDefaults, Axis, AxisDirection, Brightness,
-        Constraints, ContentSensitivity, CrossAxisAlignment, DisplayFeature, DisplayFeatureState,
-        DisplayFeatureType, EdgeInsets, EdgeInsetsDirectional, FlexFit, FractionalOffset,
-        InputCapabilities, Locale, LocaleResolver, LocalizationCatalog, LocalizationError,
-        LocalizedMessage, MainAxisAlignment, MainAxisSize, PluralCategory, PluralForms,
-        RuntimeEnvironment, TextDirection, TransientPresentation, TransientRole, TransparencyMode,
-        VerticalDirection, ViewConstraints, WidgetDefaults, WindowSizePolicy, WrapAlignment,
-        WrapCrossAlignment,
+        Alignment, AlignmentDirectional, ApplicationDefaults, Axis, AxisDirection,
+        BoxConstraintValidationError, Brightness, Constraints, ContentSensitivity,
+        CrossAxisAlignment, DisplayFeature, DisplayFeatureState, DisplayFeatureType, EdgeInsets,
+        EdgeInsetsDirectional, FlexFit, FractionalOffset, InputCapabilities, Locale,
+        LocaleResolver, LocalizationCatalog, LocalizationError, LocalizedMessage,
+        MainAxisAlignment, MainAxisSize, PluralCategory, PluralForms, RuntimeEnvironment,
+        TextDirection, TransientPresentation, TransientRole, TransparencyMode, VerticalDirection,
+        ViewConstraints, WidgetDefaults, WindowSizePolicy, WrapAlignment, WrapCrossAlignment,
     };
     pub use incular_core::{
-        BACK_POINTER_BUTTON, BitField, ChangeImpact, ChangeNotifier, ChangeNotifierSubscription, Code, Color, ColorSpace, ColorSwatch,
-        DebugPrintBuffer, DiagnosticCallback, DiagnosticEnum, DiagnosticFailure, DiagnosticLevel, DiagnosticValue, DiagnosticsProperty,
-        DiagnosticsTreeStyle, DirtyFlags, FORWARD_POINTER_BUTTON, FloatColor, HslColor, HsvColor, ImeEvent, InputEvent,
-        Invalidation, Key, KeyState, KeyboardEvent, KeyboardKey, Lerp, LocalKey, Location,
-        Modifiers, NamedKey,
-        NormalizedPressure, Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase,
-        PointerContactMetadata, PointerSampleMetadata, Rect, RestorationKey, RestorationKeyError,
-        RestorationScope,
+        BACK_POINTER_BUTTON, BitField, ChangeImpact, ChangeNotifier, ChangeNotifierSubscription,
+        Code, Color, ColorSpace, ColorSwatch, DebugPrintBuffer, DiagnosticCallback, DiagnosticEnum,
+        DiagnosticFailure, DiagnosticLevel, DiagnosticValue, DiagnosticsProperty,
+        DiagnosticsTreeStyle, DirtyFlags, FORWARD_POINTER_BUTTON, FloatColor, HslColor, HsvColor,
+        ImeEvent, InputEvent, Invalidation, Key, KeyState, KeyboardEvent, KeyboardKey, Lerp,
+        LocalKey, Location, Modifiers, NamedKey, NormalizedPressure, ObjectKey, Offset,
+        PRIMARY_POINTER_BUTTON, PointerContactMetadata, PointerDeviceKind, PointerPhase,
+        PointerSampleMetadata, Rect, RestorationKey, RestorationKeyError, RestorationScope,
         SECONDARY_POINTER_BUTTON, Size, StylusMetadata, StylusOrientation, TERTIARY_POINTER_BUTTON,
         TrackpadGesture, TrackpadGestureKind, TrackpadGesturePhase, Transform as AffineTransform,
         UniqueKey, ValueKey, ValueNotifier, WindowResizeDirection, additional_pointer_button_mask,
         debug_double_precision, debug_format_double, debug_print_synchronously, debug_word_wrap,
-        describe_enum, describe_legacy_enum,
-        set_debug_double_precision,
+        describe_enum, describe_legacy_enum, set_debug_double_precision,
     };
     pub use incular_gestures::{
-        FocusExtent, FocusRect, PointerRouteError, PointerRouteErrorHandler, PointerRouteId, PointerRouter,
-        RoutedPointerEvent, WeakPointerRouter,
+        FocusExtent, FocusRect, PointerRouteError, PointerRouteErrorHandler, PointerRouteId,
+        PointerRouter, RoutedPointerEvent, WeakPointerRouter,
     };
     pub use incular_image::{
         AnimatedWebpDecoder, AnyImageProvider, AssetBundleImageKey, AssetImage, DecodedImage,
-        DecodedImageFrame,
-        ExactAssetImage, FileImage, ImageAssetBundle, ImageCache, ImageCacheDiagnostics,
-        ImageChunkEvent, ImageChunkListener, ImageChunkSubscription, ImageConfiguration,
-        ImageDecodeCompletion, ImageError, ImageErrorListener, ImageFrameCodec, ImageFrameDemand,
-        ImageHandle, ImageId, ImageInfo, ImageListener, ImageLoadState, ImagePlayback,
-        ImagePlaybackIdleSubscription, ImagePlaybackKeepAlive, ImagePlaybackSubscription, ImageProvider, ImageResizeOptions,
-        ImageSource, ImageStream, ImageStreamCompleter, ImageStreamListener, ImageStreamSubscription,
-        MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy, WeakImagePlayback,
+        DecodedImageFrame, EncodedImageDecoder, ExactAssetImage, FileImage, ImageAssetBundle,
+        ImageCache, ImageCacheDiagnostics, ImageChunkEvent, ImageChunkListener,
+        ImageChunkSubscription, ImageConfiguration, ImageDecodeCompletion, ImageError,
+        ImageErrorListener, ImageFrameCodec, ImageFrameDemand, ImageHandle, ImageId, ImageInfo,
+        ImageListener, ImageLoadState, ImagePlayback, ImagePlaybackIdleSubscription,
+        ImagePlaybackKeepAlive, ImagePlaybackSubscription, ImageProvider, ImageResizeOptions,
+        ImageSource, ImageStream, ImageStreamCompleter, ImageStreamListener,
+        ImageStreamSubscription, MemoryImage, ResizeImage, ResizeImageKey, ResizeImagePolicy,
+        WeakImagePlayback, decode_image_from_list,
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    pub use incular_image::{
+        NetworkImage, NetworkImageHttpClient, NetworkImageJob, NetworkImageLoader,
+        NetworkImageRequest, NetworkImageResponse,
     };
     pub use incular_navigation::{
-        BackDispatchReport, BackDispatcher, BottomSheet, Dialog, HeroController, ModalBarrier,
-        NAVIGATOR_SNAPSHOT_FORMAT_VERSION, NavigationEvent, NavigationRestoreReport, Navigator,
-        NavigatorObserver, NavigatorSnapshot, Overlay, OverlayEntry, Page, PageRouteBuilder,
-        PopDecision, PopResult, RestorableNavigationError, RestorableRoute,
-        RestorableRouteBuildError, RestorableRouteId, RestorableRouteIdError,
-        RestorableRouteRegistrationError, Route, RouteLifetime, RouteLifetimeSubscription,
-        RoutePresentation, RouteRegistry, RouteResult, RouteScopeKey, RouteScopeKeyError,
-        RouteSettings, RouteTransition,
+        BackDispatchReport, BackDispatcher, BottomSheet, DeclarativePagesError,
+        DelegatedTransition, Dialog, GeneralDialog, GeneralDialogError, HeroController,
+        HeroControllerScope, InitialRouteError, InitialRouteErrorKind, InitialRouteReport,
+        InitialRouteWarning, LocalHistoryEntry, ModalBarrier, NAVIGATOR_SNAPSHOT_FORMAT_VERSION,
+        NavigationEvent, NavigationRestoreReport, Navigator, NavigatorObserver,
+        NavigatorObserverCallbacks, NavigatorPopResultError, NavigatorRestoration,
+        NavigatorSnapshot, Overlay, OverlayEntry, OverlayEntryLifecycleError, OverlayInsertError,
+        OverlayInsertPosition, Page, PageRouteBuilder, PendingRoute, PopDecision, PopResult,
+        RawDialogRoute, RestorableNavigationError, RestorableRoute, RestorableRouteBuildError,
+        RestorableRouteFuture, RestorableRouteFutureError, RestorableRouteId,
+        RestorableRouteIdError, RestorableRouteRegistrationError, Route, RouteBarrierBuilder,
+        RouteBarrierDetails, RouteLifecycle, RouteLifetime, RouteLifetimeSubscription,
+        RoutePresentation, RouteRegistry, RouteRestorationId, RouteResult, RouteScopeKey,
+        RouteScopeKeyError, RouteSettings, RouteTransition,
     };
     pub use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
     #[cfg(any(
@@ -192,16 +258,20 @@ pub mod prelude {
         WindowRequestedState,
     };
     pub use incular_rendering::{
-        BackdropKey, BlendMode, Border as RenderBorder, Brush, Canvas, ColorFilter, ColorMatrix,
-        CornerRadii, Decoration, DisplayList, DropShadowEffect, Effect, EffectChain, FillRule,
-        FilterQuality, GaussianBlur, GradientId, GradientStop, GradientStops, GradientStopsError,
-        ImageSampling, LineCap, LineJoin, LinearGradient, Paint, PaintStyle, Path, PathBuilder,
-        PathId, RRect, RadialGradient, Shader, Shadow, Stroke, SweepGradient, blend_premultiplied,
+        ArcToPointOptions, AtlasSprite, BackdropKey, BlendMode, Border as RenderBorder, Brush,
+        Canvas, CanvasImagePaint, CanvasLayerPaint, ClipOp, ColorFilter, ColorMatrix, CornerRadii,
+        Decoration, DisplayList, DropShadowEffect, Effect, EffectChain, FillRule, FilterQuality,
+        GaussianBlur, GradientId, GradientStop, GradientStops, GradientStopsError, ImageSampling,
+        LineCap, LineJoin, LinearGradient, Paint, PaintStyle, Path, PathBuilder, PathId, PointMode,
+        RRect, RSTransform, RadialGradient, RawAtlasError, Shader, Shadow, Stroke, SweepGradient,
+        blend_premultiplied,
     };
+    pub use incular_rendering::{PathBooleanError, PathOperation};
+    pub use incular_rendering::{PathMetric, PathMetrics, PathTangent};
+    pub use incular_rendering::{VertexMode, Vertices, VerticesError};
     /// `localStorage` persistence, the browser default for restoration.
     #[cfg(target_arch = "wasm32")]
     pub use incular_runtime::BrowserRestorationStore;
-    pub use incular_runtime::FocusKeySubscription;
     /// Browser targets have no Tokio runtime.
     #[cfg(not(target_arch = "wasm32"))]
     pub use incular_runtime::TokioHandle;
@@ -209,18 +279,19 @@ pub mod prelude {
         AccessibilityDiagnostics, Application, ApplicationDiagnostics, ApplicationLifecycle,
         AsyncState, AsyncValue, BudgetStatistics, BuildContext, ClaimedRestorationScope,
         EditingDiagnostics, FileRestorationStore, FocusDiagnostics, FrameHistory, FrameRecord,
-        FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore,
-        KeyMessage, KeyMessageHandlerError, LastWindowPolicy, Memo,
-        NativeOperationCompletionStatus, NativeOperationRequest, NativeWindowCommand,
-        OutletAttachError, OutletError, OutletId, OutletPlacement, PendingRestorationScope, PerformanceHub,
-        PerformanceSnapshot, ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory,
-        RestorationConfig, RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
-        RestorationStore, RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet,
+        FrameStatistics, GpuSample, HardwareKeyHandlerError, InMemoryRestorationStore, KeyMessage,
+        KeyMessageHandlerError, LastWindowPolicy, Memo, NativeOperationCompletionStatus,
+        NativeOperationRequest, NativeWindowCommand, OutletAttachError, OutletError, OutletId,
+        OutletPlacement, PendingRestorationScope, PerformanceHub, PerformanceSnapshot,
+        ProfilerMode, RenderFrameMetrics, Restorable, RestorableWindowFactory, RestorationConfig,
+        RestorationDiagnostics, RestorationHandle, RestorationHandoffError, RestorationMigration,
+        RestorationOwnershipConflict, RestorationRelocationError, RestorationStore,
+        RestorationStoreError, RouteFocusOwner, RouteFocusState, RouteOutlet, RouteOutletObservers,
         RouteTaskBinding, Runtime, RuntimeDiagnostics, RuntimeErrorReport, SchedulerCounters,
         Signal, Task, TaskFailure, TaskHandle, TaskScope, UiDispatcher, UndoHistoryController,
         UndoHistoryState, WindowCommandEnqueueError, WindowDiagnostics, WindowError,
-        WindowFocusSubscription, WindowHandle,
-        WindowOpener, WindowPlacementError, WindowRestorationId,
+        WindowFocusSubscription, WindowHandle, WindowOpener, WindowPlacementError,
+        WindowRestorationId,
     };
     #[cfg(any(
         feature = "desktop-host",
@@ -233,49 +304,68 @@ pub mod prelude {
         GlobalShortcutRegistrationRequest, GlobalShortcutService,
         GlobalShortcutUnregistrationRequest, NotificationHandle, TrayItemHandle,
     };
+    pub use incular_runtime::{FirstFrameController, FocusKeySubscription};
     pub use incular_runtime::{
-        RestorableBool, RestorableBoolN, RestorableDouble, RestorableDoubleN, RestorableInt,
-        RestorableIntN, RestorableString, RestorableStringN,
+        RestorableBool, RestorableBoolN, RestorableDateTime, RestorableDateTimeN, RestorableDouble,
+        RestorableDoubleN, RestorableEnum, RestorableEnumError, RestorableEnumN, RestorableInt,
+        RestorableIntN, RestorablePropertyDisposed, RestorableString, RestorableStringN,
+        RestorableTextEditingController, RestorableValueAccessError, RestorationDateOutOfRange,
+        RestorationDateTime, RestorationPropertyRegistry, RestorationRegistrationError,
     };
     pub use incular_semantics::{
         AccessibilityFocusBlockType, CustomSemanticsSortKey, OrdinalSortKey, Role as SemanticRole,
-        SemanticAction, SemanticActionKind, SemanticNodeId, SemanticState, SemanticValidationResult,
-        SemanticsDiagnostics, SemanticsInputType, SemanticsTree,
+        SemanticAction, SemanticActionKind, SemanticNodeId, SemanticState,
+        SemanticValidationResult, SemanticsDiagnostics, SemanticsInputType, SemanticsTree,
     };
     pub use incular_text::{
         EditableText as TextEditingModel, FontFamily, FontFeature, FontStyle, FontVariation,
-        FontWeight, IconData, LineHeight, RichText, SelectionChangedCause, StrutStyle, TextAffinity,
-        TextAlign,
-        TextBaseline, TextCaretPosition, TextDecoration, TextDecorationStyle,
-        TextEditingController, TextEditingValue, TextHeightBehavior, TextLayoutOptions,
-        TextLeadingDistribution, TextMetricAdjustment, TextOverflow, TextRange, TextScaler,
-        TextSelection, TextShadow, TextSpan, TextStyle, TextStyleApply, TextWidthBasis, WidgetSpan,
-        lerp_font_variations,
+        FontWeight, IconData, LineHeight, RichText, SelectionChangedCause, StrutStyle,
+        TextAffinity, TextAlign, TextBaseline, TextCaretPosition, TextDecoration,
+        TextDecorationStyle, TextEditingController, TextEditingValue, TextHeightBehavior,
+        TextLayoutOptions, TextLeadingDistribution, TextMetricAdjustment, TextOverflow, TextRange,
+        TextScaler, TextSelection, TextShadow, TextSpan, TextStyle, TextStyleApply, TextWidthBasis,
+        WidgetSpan, lerp_font_variations,
     };
-    pub use incular_config::MediaQueryEdges;
-    pub use incular_widgets::{StateSetter, StatefulBuilder, SystemSound, SystemSoundType};
-    pub use incular_widgets::{
-        BoxRadialGradient, BoxSweepGradient, CircularNotchedRectangle, NotchedShape,
-    };
-    pub use incular_widgets::extensions::ExternalDropTarget;
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
-    pub use incular_widgets::{LayoutChildError, LayoutRelayout, OverflowBarAlignment, OverflowBoxFit};
+    pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
+    pub use incular_widgets::extensions::ExternalDropTarget;
     pub use incular_widgets::{
-        BorderRadiusGeometry, BorderRadiusResolutionError, EllipticalRoundedRect, FittedSizes, apply_box_fit,
-        position_dependent_box,
+        AlignmentDirectionalTween, AlignmentTween, BorderRadiusTween, BorderTween,
+        BoxConstraintsTween, CapturedThemes, CharacterActivator, ContextMenuButtonItem,
+        ContextMenuButtonItemUpdate, ContextMenuButtonKind, ContextMenuButtonType,
+        ContextMenuController, DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween,
+        EditableTextContextMenuBuilder, FocusOrder, InheritedNotifier, LerpTween, LogicalKeySet,
+        PrioritizedIntents, RegistryActivator, ShortcutBinding, ShortcutRegistrar,
+        ShortcutRegistry, ShortcutRegistryEntry, ShortcutRegistryError, TextContextMenu,
+        TextSelectionToolbarAnchors, TextStyleTween,
+    };
+    pub use incular_widgets::{
+        AutomaticNotchedShape, BoxRadialGradient, BoxSweepGradient, CircularNotchedRectangle,
+        NotchedShape,
+    };
+    pub use incular_widgets::{
+        BorderRadiusGeometry, BorderRadiusResolutionError, EllipticalRoundedRect, FittedSizes,
+        apply_box_fit, position_dependent_box,
+    };
+    pub use incular_widgets::{
+        DefaultWidgetsLocalizations, WidgetsLocalizations, debug_check_has_media_query,
+        debug_check_has_table, debug_check_has_widgets_localizations,
+        debug_children_have_duplicate_keys, debug_items_have_duplicate_keys,
+        debug_widget_builder_value,
+    };
+    pub use incular_widgets::{DisposableBuildContext, DisposableBuildContextError};
+    pub use incular_widgets::{
+        GlobalObjectKey, MountedState, StateSetter, StateSetterError, StatefulBuilder, SystemSound,
+        SystemSoundType, UniqueWidget,
     };
     pub use incular_widgets::{
         KeyEventResult, OptionalBorderRadiusTween, OptionalBorderTween, UnfocusDisposition,
     };
     pub use incular_widgets::{
-        AlignmentDirectionalTween, AlignmentTween, BorderRadiusTween, BorderTween,
-        BoxConstraintsTween, CapturedThemes, CharacterActivator, ContextMenuButtonItem,
-        ContextMenuButtonItemUpdate, ContextMenuButtonKind, ContextMenuButtonType, ContextMenuController,
-        DecorationTween, EdgeInsetsDirectionalTween, EdgeInsetsTween,
-        EditableTextContextMenuBuilder, FocusOrder, InheritedNotifier, LerpTween, LogicalKeySet,
-        RegistryActivator, ShortcutRegistrar, ShortcutRegistry, ShortcutRegistryEntry,
-        TextContextMenu, TextSelectionToolbarAnchors, TextStyleTween,
+        LayoutChildError, LayoutRelayout, OverflowBarAlignment, OverflowBoxFit,
     };
+    pub use incular_widgets::{RadioClient, RadioGroupRegistry, RawRadioState};
+    pub use incular_widgets::{RedoTextIntent, SelectAllTextIntent, UndoTextIntent};
     // Developer-experience layers: chainable modifiers, effect chains and
     // responsive breakpoints.
     pub use incular_widgets::extensions::{
@@ -286,91 +376,107 @@ pub mod prelude {
     // Explicit animation builders, the transition controllers and Flutter's
     // `RelativeRect`.
     pub use incular_widgets::{
-        AbsorbPointer, Action, ActionContext, ActionDispatchInvocation, ActionDispatcher, ActionInvocationPhase,
-        ActionListener, ActionLookupError, ActionOutput, ActionResult, ActionScope, Actions, ActivateIntent, ButtonActivateIntent, Align,
-        AlignTransition, AnimatedAlign, AnimatedContainer, AnimatedCrossFade,
-        AnimatedDefaultTextStyle, AnimatedFractionallySizedBox, AnimatedGrid,
+        AbsorbPointer, Action, ActionContext, ActionDispatchInvocation, ActionDispatcher,
+        ActionInvocationPhase, ActionListener, ActionLookupError, ActionOutput,
+        ActionOverrideIntentError, ActionOverrideInvocation, ActionResult, ActionScope, Actions,
+        ActivateIntent, Align, AlignTransition, AnimatedAlign, AnimatedContainer,
+        AnimatedCrossFade, AnimatedDefaultTextStyle, AnimatedFractionallySizedBox, AnimatedGrid,
         AnimatedGridController, AnimatedItem, AnimatedItemBuilder, AnimatedItemPhase, AnimatedList,
         AnimatedListController, AnimatedModalBarrier, AnimatedOpacity, AnimatedPadding,
         AnimatedPhysicalModel, AnimatedPositioned, AnimatedPositionedDirectional,
         AnimatedRemovedItemBuilder, AnimatedRotation, AnimatedScale, AnimatedSize, AnimatedSlide,
         AnimatedSwitcher, AnimatedTransitionBuilder, AnnotatedRegion, ApplicationBootstrapHost,
         ApplicationBootstrapOptions, ApplicationBootstrapSpec, AspectRatio, AsyncSnapshot,
-        AsyncWidgetBuilder, AutocompleteHighlightedOption, AutofillContextAction, AutofillGroup,
-        AutomaticKeepAlive, AutomaticKeepAliveClient, AutomaticKeepAliveClientController,
-        AutovalidateMode, AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost,
-        AuxiliaryViewOutcome, AuxiliaryViewRequest, BackButtonDispatcher, BackButtonListener,
-        BackCallbackSubscription, BackHandlerResult, BackRegistration, Banner, BannerLocation,
-        Baseline, BasicRouterDelegate, Border, BorderComposition, BorderDirectional, BorderRadius,
-        BorderRadiusDirectional, BorderSide, BorderStyle, BoxBorder, BoxBorderLayer, BoxBorderOutline,
-        BoxBorderStack, BoxDecoration, BoxFit,
-        BoxLinearGradient, BoxShadow, BoxShape, Builder, CacheExtentStyle, CallbackAction, CallbackShortcuts,
-        Center, ChangeReportingBehavior, CheckedModeBanner, ChildBackButtonDispatcher,
-        ChildVicinity, ClipOval, ClipPath, ClipRRect, ClipRSuperellipse, ClipRect, ClipShape,
-        ClosureRouteInformationParser, ColorFiltered, ColoredBox, Column, Command, CommandId,
-        ConnectionState, ConstrainedBox, ConstraintsTransformBox, Container, CreateRectTween,
-        CrossFadeState, CustomClipper, CustomFocusTraversalPolicy, CustomMultiChildLayout, CustomPaint, CustomPainter,
-        CustomPainterSemantics, CustomScrollView, CustomSingleChildLayout, DecoratedBox,
-        DecoratedBoxTransition, DecoratedShapeBox, DecoratedSliver, DecorationImage, DecorationImageErrorHandler, DecorationImageSource,
-        DecorationPosition, DefaultAssetBundle, DefaultSelectionStyle, DefaultTextHeightBehavior,
-        DefaultTextStyle, DefaultTextStyleTransition, DiagonalDragBehavior, Directionality,
-        DirectionalFocusIntent, DismissDirection, DismissIntent, DismissMenuAction, DismissUpdateDetails, Dismissible, DisplayFeatureSubScreen,
-        DragAnchorStrategy, DragBoundary, DragBoundaryDelegate, DragDropContext, DragEndDetails,
-        DragStartDetails, DragTarget, DragUpdateDetails, Draggable, DraggableAnimationStep,
+        AsyncSnapshotDataError, AsyncWidgetBuilder, AutocompleteAsyncOptionsBuilder,
+        AutocompleteHighlightedOption, AutocompleteSubmitController, AutofillContextAction,
+        AutofillGroup, AutomaticKeepAlive, AutomaticKeepAliveClient,
+        AutomaticKeepAliveClientController, AutovalidateMode, AuxiliaryViewError,
+        AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewOutcome, AuxiliaryViewRequest,
+        BackButtonDispatcher, BackButtonListener, BackCallbackSubscription, BackHandlerResult,
+        BackRegistration, Banner, BannerLocation, Baseline, BasicRouterDelegate, Border,
+        BorderComposition, BorderDirectional, BorderRadius, BorderRadiusDirectional, BorderSide,
+        BorderStyle, BoxBorder, BoxBorderLayer, BoxBorderOutline, BoxBorderStack, BoxDecoration,
+        BoxFit, BoxLinearGradient, BoxShadow, BoxShape, Builder, ButtonActivateIntent,
+        CacheExtentStyle, CallbackAction, CallbackShortcuts, Center, ChangeReportingBehavior,
+        CheckedModeBanner, ChildBackButtonDispatcher, ChildVicinity, ClipOval, ClipPath, ClipRRect,
+        ClipRSuperellipse, ClipRect, ClipShape, ClosureRouteInformationParser, ColorFiltered,
+        ColoredBox, Column, Command, CommandId, ConnectionState, ConstrainedBox,
+        ConstraintsTransformBox, ConstraintsTransformPreset, Container, CreateRectTween,
+        CrossFadeState, CustomClipper, CustomFocusTraversalPolicy, CustomMultiChildLayout,
+        CustomPaint, CustomPaintCacheHintError, CustomPainter, CustomPainterSemantics,
+        CustomScrollView, CustomSingleChildLayout, DecoratedBox, DecoratedBoxTransition,
+        DecoratedShapeBox, DecoratedSliver, DecorationImage, DecorationImageErrorHandler,
+        DecorationImageSource, DecorationPosition, DefaultAssetBundle, DefaultSelectionStyle,
+        DefaultTextHeightBehavior, DefaultTextParagraph, DefaultTextStyle,
+        DefaultTextStyleTransition, DeviceOrientationBuilder, DiagonalDragBehavior,
+        DirectionalFocusIntent, Directionality, DismissDirection, DismissIntent, DismissMenuAction,
+        DismissUpdateDetails, Dismissible, DisplayFeatureSubScreen, DragAnchorStrategy,
+        DragBoundary, DragBoundaryDelegate, DragDropContext, DragEndDetails, DragStartDetails,
+        DragTarget, DragTargetDetails, DragUpdateDetails, Draggable, DraggableAnimationStep,
         DraggableDetails, DraggableNotificationSubscription, DraggableScrollableActuator,
         DraggableScrollableController, DraggableScrollableNotification, DraggableScrollableSheet,
         DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
         DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget, DualTransitionBuilder,
-        EditableText, ErrorWidget, ExcludeFocus, ExcludeFocusTraversal, Expanded, Expansible,
-        FadeInImage, FadeTransition, FittedBox, Flex, Flexible, Flow, FlowDelegate,
-        FlowPaintingContext, FlutterLogo, FlutterLogoLayout, FlutterLogoStyle, Focus, FocusManager,
-        FocusNode, FocusScope, FocusScopeNode, FocusTraversalCandidate, FocusTraversalGroup, FocusTraversalOrder,
-        FocusTraversalPolicy, FocusTraversalRequest, FocusableActionDetector, Form, FormController, FormField,
-        FormFieldState, FormState, FractionalTranslation, FractionallySizedBox, FutureBuilder,
-        GestureDetector, GestureRecognizer, GestureRecognizerFactory,
-        GestureRecognizerFactoryError, GestureRecognizerFactoryWithHandlers,
-        GlowingOverscrollIndicator, GridPaper, GridView, Hero, HeroFlightDirection,
+        EditableText, EditableTextController, ErrorWidget, ExcludeFocus, ExcludeFocusTraversal,
+        Expanded, Expansible, ExpansibleController, FadeInImage, FadeInImageTransition,
+        FadeTransition, FittedBox, Flex, Flexible, Flow, FlowDelegate, FlowPaintingContext,
+        FlutterLogo, FlutterLogoDecoration, FlutterLogoLayout, FlutterLogoStyle, Focus,
+        FocusManager, FocusNode, FocusScope, FocusScopeNode, FocusTraversalCandidate,
+        FocusTraversalGroup, FocusTraversalOrder, FocusTraversalPolicy, FocusTraversalRequest,
+        FocusableActionDetector, Form, FormController, FormField, FormFieldState, FormState,
+        FractionalTranslation, FractionallySizedBox, FutureBuilder, GestureDetector,
+        GestureRecognizer, GestureRecognizerFactory, GestureRecognizerFactoryError,
+        GestureRecognizerFactoryWithHandlers, GlowingOverscrollIndicator, GridPaper, GridView,
+        Hero, HeroAnimatedShuttleBuilder, HeroAnimatedShuttleContext, HeroFlightDirection,
         HeroFlightShuttleBuilder, HeroMode, HeroPlaceholderBuilder, HeroRectTween,
         HeroShuttleContext, HeroTag, Icon, IconTheme, IgnoreBaseline, IgnorePointer, Image,
         ImageErrorBuilder, ImageFiltered, ImageFrameBuilder, ImageIcon, ImageLoadingBuilder,
-        ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer, InteractiveViewerViewport,
-        KeepAlive, KeepAliveHandle, KeepAliveNotification, KeepAliveRegistry, KeyboardListener,
-        KeyedSubtree, LayoutBuilder, LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
+        ImageRepeat, IndexedStack, InheritedModel, InheritedModelData, Intent, InteractiveViewer,
+        InteractiveViewerViewport, InvalidChildVicinity, KeepAlive, KeepAliveHandle,
+        KeepAliveNotification, KeepAliveRegistry, KeyboardListener, KeyedSubtree, LayoutBuilder,
+        LayoutChangedNotification, LayoutChildId, LayoutId, LimitedBox, ListBody, ListView,
         ListWheelScrollView, ListWheelViewport, Listener, ListenerCallbacks, Localizations,
         LogicalShortcutKey, LongPressDraggable, LookupBoundary, MatrixTransition, MediaQuery,
-        MediaQueryData, MemoryRouteInformationProvider, MetaData, MouseCursor, MouseRegion,
+        MediaQueryData, MemoryRouteInformationProvider, MenuController, MenuControllerClose,
+        MenuControllerDelegate, MenuControllerOpen, MetaData, MouseCursor, MouseRegion,
         MouseRegionCallbacks, MultiChildLayoutContext, MultiChildLayoutDelegate,
         NavigationBackButtonDispatcher, NavigationNotification, NavigationNotificationKind,
         NavigationNotificationListener, NavigationNotificationSubscription, NavigationToolbar,
         NavigatorPopHandler, NavigatorPopHandlerController, NestedScrollView,
-        NoopAuxiliaryViewHost, NoopWindowChromeSink, NotificationDispatcher, NotificationListener,
-        Offstage, Opacity, OrderedTraversalPolicy, Orientation, OrientationBuilder, OverflowBar,
-        OverflowBox, OverlayPortal, Padding, PageController, PageMetrics, PageMetricsUpdate, PageStorage,
-        PageStorageBucket,
-        PageStorageIdentifier, PageStorageKey, PageView, PanAxis, PathView, PerformanceOverlay,
-        PersistentHeaderShowOnScreenConfiguration, PhysicalModel, PhysicalShape, PinnedHeaderSliver,
-        Placeholder, PointerSignalResolver, RawKeyboardListener,
-        PopAttempt, PopScope, PopScopeController, Positioned, PositionedDirectional,
-        PositionedTransition, PreferredSize, PrimaryScrollController, ProviderImage, RadioGroup,
-        Radius, RawAutocomplete, RawGestureDetector, RawImage, RawMenuAnchor, RawMenuAnchorGroup,
-        RawMenuOverlayInfo, RawPointerEvent, RawRadio, RawScrollbar, RawScrollbarGeometry,
-        RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState, RawTooltip, RawTooltipBuilder,
-        RawTooltipController, RawTooltipDurations, RawTooltipTriggerMode, RawTooltipVisibility,
-        ReadingOrderTraversalPolicy, RectDragBoundary, RelativePositionedTransition, RemovePadding,
-        ReorderableDelayedDragStartListener, ReorderableDragStartListener, ReorderableList,
-        RepaintBoundary, RepeatMode, RepeatingAnimationBuilder, RepeatingAnimationWidgetBuilder,
-        RootBackButtonDispatcher, RootRestorationScope, RotatedBox, RotationTransition,
-        RoundedCircleOutline, RoundedRectangleBorder, RoundedSuperellipseBorder, RouteInformation,
+        NoopAuxiliaryViewHost, NoopWindowChromeSink, Notification, NotificationDispatcher,
+        NotificationListener, Offstage, Opacity, OptionsViewOpenDirection, OrderedTraversalPolicy,
+        Orientation, OrientationBuilder, OutlinedBorder, OutlinedBorderLerpError, OverflowBar,
+        OverflowBox, OverlayHost, OverlayPortal, OverlayPortalController, Padding, PageController,
+        PageControllerError, PageMetrics, PageMetricsUpdate, PageReadError, PageStorage,
+        PageStorageBucket, PageStorageIdentifier, PageStorageKey, PageView, PanAxis, PathView,
+        PerformanceOverlay, PerformanceOverlayOption, PersistentHeaderShowOnScreenConfiguration,
+        PhysicalModel, PhysicalShape, PinnedHeaderSliver, Placeholder,
+        PlatformRouteInformationProvider, PointerSignalResolver, PopAttempt, PopScope,
+        PopScopeController, Positioned, PositionedDirectional, PositionedTransition, PreferredSize,
+        PrimaryScrollController, ProviderImage, RadioGroup, Radius, RawAutocomplete,
+        RawGestureDetector, RawGestureDetectorDiagnostics, RawImage, RawMenuAnchor,
+        RawMenuAnchorGroup, RawMenuOverlayInfo, RawPointerEvent, RawRadio, RawScrollbar,
+        RawScrollbarGeometry, RawScrollbarOrientation, RawScrollbarStyle, RawTooltip,
+        RawTooltipBuilder, RawTooltipController, RawTooltipDurations, RawTooltipTriggerMode,
+        RawTooltipVisibility, ReadingOrderTraversalPolicy, RectDragBoundary,
+        RelativePositionedTransition, RemovePadding, ReorderableDelayedDragStartListener,
+        ReorderableDragStartListener, ReorderableList, RepaintBoundary, RepeatMode,
+        RepeatingAnimationBuilder, RepeatingAnimationWidgetBuilder, RootBackButtonDispatcher,
+        RootRestorationScope, RotatedBox, RotationTransition, RoundedCircleOutline,
+        RoundedRectangleBorder, RoundedSuperellipseBorder, RouteHistoryTask, RouteInformation,
         RouteInformationListener, RouteInformationParser, RouteInformationProvider,
-        RouteInformationReportingType, RouteInformationSubscription, Router, RouterConfig,
-        RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
-        RouterError, Row, SafeArea, ScaleTransition, ScrollAwareContext, ScrollAwareImageProvider,
-        ScopedActionDispatcher, ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController, ScrollMetrics,
-        ScrollNotification,
+        RouteInformationReportingType, RouteInformationSubscription, RouteWork, Router,
+        RouterConfig, RouterData, RouterDelegate, RouterDelegateListener,
+        RouterDelegateSubscription, RouterError, RouterHistory, Row, SafeArea, ScaleTransition,
+        ScopedActionDispatcher, ScrollAwareContext, ScrollAwareImageProvider, ScrollAxisModifier,
+        ScrollBehavior, ScrollCacheExtent, ScrollConfiguration, ScrollController,
+        ScrollControllerError, ScrollMetrics, ScrollNotification, ScrollNotificationContext,
         ScrollNotificationObserver, ScrollNotificationSubscription, ScrollNotificationType,
-        ScrollPhysics, ScrollViewKeyboardDismissBehavior, SelectableRegion, Semantics,
-        SensitiveContent, SensitiveContentHost, ShapeBorder, ShapeDecoration, SharedAppData,
-        SharedAppDataKey, SharedAppDataStore, ShortcutActivator, ShortcutKey, ShortcutScope, ShortcutTrigger,
+        ScrollPhysics, ScrollViewKeyboardDismissBehavior, ScrollbarCursorState,
+        ScrollbarPaintError, ScrollbarPainter, ScrollbarPainterStyle, SelectableRegion, Semantics,
+        SemanticsAnnouncementError, SemanticsAnnouncementHost, SensitiveContent,
+        SensitiveContentHost, ShapeBorder, ShapeDecoration, SharedAppData, SharedAppDataKey,
+        SharedAppDataStore, ShortcutActivator, ShortcutKey, ShortcutScope, ShortcutTrigger,
         Shortcuts, ShrinkWrappingViewport, SingleActivator, SingleChildLayoutDelegate,
         SingleChildScrollView, SizeChangedLayoutNotification, SizeChangedLayoutNotifier,
         SizeTransition, SizedBox, SizedOverflowBox, SlideTransition, Sliver, SliverAnimatedGrid,
@@ -379,41 +485,45 @@ pub mod prelude {
         SliverChildListDelegate, SliverConstrainedCrossAxis, SliverConstraints,
         SliverCrossAxisExpanded, SliverCrossAxisGroup, SliverEnsureSemantics, SliverFadeTransition,
         SliverFillRemaining, SliverFillViewport, SliverFixedExtentList, SliverFloatingHeader,
-        SliverGrowthDirection,
-        SliverGrid, SliverGridDelegate, SliverGridGeometry, SliverGridRegularTileLayout,
-        SliverLayout, SliverLayoutBuilder, SliverList,
-        SliverMainAxisGroup, SliverOffstage, SliverOpacity, SliverOverlapAbsorber,
+        SliverGrid, SliverGridDelegate, SliverGridGeometry, SliverGridLayout,
+        SliverGridRegularTileLayout, SliverGrowthDirection, SliverLayout, SliverLayoutBuilder,
+        SliverList, SliverMainAxisGroup, SliverOffstage, SliverOpacity, SliverOverlapAbsorber,
         SliverOverlapHandle, SliverOverlapInjector, SliverPadding, SliverPersistentHeader,
         SliverPrototypeExtentList, SliverReorderController, SliverReorderableList,
         SliverResizingHeader, SliverSafeArea, SliverSemantics, SliverToBoxAdapter,
-        SliverVariedExtentList, SliverVisibility, SnapshotWidget, Spacer, Stack, StadiumBorder,
-        StarBorder, StarBorderError, StarBorderUpdate, StreamBuilder, StreamBuilderBase, StreamEvent, StretchEffect,
-        StretchingOverscrollIndicator, StringRouteInformationParser, Table, TableCell,
-        TableBorder, TableCellVerticalAlignment, TableColumnWidth, TableRow, TableRowLengthError,
-        TapRegion, TapRegionCallbacks,
+        SliverUserScrollDirection, SliverVariedExtentList, SliverVisibility, SnapshotController,
+        SnapshotMode, SnapshotPainter, SnapshotPainterHandle, SnapshotWidget, Spacer,
+        SparseTableError, Stack, StadiumBorder, StarBorder, StarBorderError, StarBorderUpdate,
+        StatusTransitionWidget, StreamAlreadyListened, StreamBuilder, StreamBuilderBase,
+        StreamEvent, StretchEffect, StretchingOverscrollIndicator, StringRouteInformationParser,
+        SystemContextMenu, Table, TableBorder, TableCell, TableCellVerticalAlignment,
+        TableColumnWidth, TableRow, TableRowLengthError, TapRegion, TapRegionCallbacks,
         TapRegionGroupId, TapRegionSurface, Text, TextFieldTapRegion, TextInputActionHint,
-        TextInputTypeHint, TickerMode, TileMode, Title, TitleController, TitleData, TitleError,
-        ToolbarOptions, TooltipAnimationBuilder, TooltipComponentBuilder, TooltipDurations, TooltipPositionContext,
-        TooltipPositionDelegate, TooltipTriggerMode,
-        TooltipVisibility, Transform, TransformationController, TraversalDirection, TraversalEdgeBehavior, TreeRowAnimation, TreeSliver,
+        TextInputTypeHint, Texture, TextureAlreadyRegistered, TextureRegistration, TextureRegistry,
+        TickerMode, TickerModeData, TickerModeEnabledNotifier, TickerModeValuesNotifier, TileMode,
+        Title, TitleController, TitleData, TitleError, ToolbarOptions, TooltipAnimationBuilder,
+        TooltipComponentBuilder, TooltipDurations, TooltipPositionContext, TooltipPositionDelegate,
+        TooltipTriggerMode, TooltipVisibility, Transform, TransformationController,
+        TraversalDirection, TraversalEdgeBehavior, TreeRowAnimation, TreeSliver,
         TreeSliverController, TreeSliverIndentation, TreeSliverNode, TreeSliverNodeId,
         TweenAnimation, TweenAnimationBuilder, TweenAnimationWidgetBuilder,
         TwoDimensionalChildDelegate, TwoDimensionalChildLayout, TwoDimensionalConstraints,
         TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
-        TwoDimensionalViewport, TwoDimensionalViewportLayout, UiCompleter, UiFuture, UiStream,
-        UiStreamController, UiStreamSubscription, UnconstrainedBox, UndoHistory,
+        TwoDimensionalViewport, TwoDimensionalViewportLayout, TwoDimensionalViewportParentData,
+        UiCompleter, UiFuture, UiStream, UiStreamController, UiStreamSubscription,
+        UnconstrainedBox, UndoHistory, UndoHistoryOptions, UndoHistoryValue,
         UnmanagedRestorationScope, View, ViewAnchor, ViewAnchorController, ViewAnchorData,
-        ViewAnchorSubscription, ViewController, ViewData, ViewEvent, ViewId, ViewLifecycle,
-        ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction, VoidCallbackIntent,
-        WheelChildDelegate, WheelChildLayout,
-        WheelLayout, WheelMatrix, WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp,
-        WidgetsAppController, WidgetsAppData, WindowChromeSink, WindowDragRegion,
-        WindowResizeRegion, Wrap, normalize_route_location,
+        ViewAnchorSubscription, ViewCollection, ViewController, ViewData, ViewEvent, ViewId,
+        ViewLifecycle, ViewMetrics, ViewSubscription, Viewport, Visibility, VoidCallbackAction,
+        VoidCallbackIntent, WheelChildDelegate, WheelChildLayout, WheelLayout, WheelMatrix,
+        WheelProjection, Widget, WidgetOrderTraversalPolicy, WidgetsApp, WidgetsAppController,
+        WidgetsAppData, WidgetsAppRouterOptions, WillPopScope, WindowChromeSink, WindowDragRegion,
+        WindowResizeRegion, Wrap, lerp_outlined_border, normalize_route_location,
     };
     pub use incular_widgets::{
         AnimatedBuilder, Listenable, ListenableBuilder, OpacityController, RelativeRect,
-        ValueListenable, ValueListenableBuilder,
         RotationController, ScaleController, TransitionBuilder, TranslationController,
+        ValueListenable, ValueListenableBuilder,
     };
 }
 
@@ -434,13 +544,13 @@ pub mod material_prelude {
     pub use incular_material::prelude::*;
 }
 
+pub use incular_core::app_build_version;
 #[cfg(any(
     feature = "desktop-host",
     feature = "web-host",
     feature = "mobile-host"
 ))]
 pub use incular_platform as platform;
-pub use incular_core::app_build_version;
 
 #[cfg(any(
     feature = "desktop-host",

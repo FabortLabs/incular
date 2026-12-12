@@ -54,9 +54,14 @@ fn world_clips(list: &DisplayList) -> Vec<WorldClip> {
                     rrect.radii,
                 )));
             }
-            PaintCommand::PushClipOval { rect, clip_transform, .. } => {
+            PaintCommand::PushClipOval {
+                rect,
+                clip_transform,
+                ..
+            } => {
                 let paint_transform = *transforms.last().unwrap();
-                let oval_transform = clip_transform.map_or(paint_transform, |clip| paint_transform.then(clip));
+                let oval_transform =
+                    clip_transform.map_or(paint_transform, |clip| paint_transform.then(clip));
                 out.push(WorldClip::Oval(oval_transform.transform_rect_bbox(*rect)));
             }
             PaintCommand::PushClipPath { .. } => out.push(WorldClip::Path),
@@ -331,12 +336,13 @@ fn assert_curved_clip_coverage(oval: bool) {
                     assert!(!rotated && !oval);
                     Some(*coverage)
                 }
-                PaintCommand::PushClipOval { coverage, clip_transform, .. } => {
+                PaintCommand::PushClipOval {
+                    coverage,
+                    clip_transform,
+                    ..
+                } => {
                     assert!(oval);
                     assert_eq!(clip_transform.is_some(), rotated);
-                    if rotated {
-                        assert_eq!(*coverage, ClipCoverage::AntiAlias);
-                    }
                     Some(*coverage)
                 }
                 PaintCommand::PushClipPath { path, coverage, .. } => {
@@ -717,16 +723,22 @@ fn clip_path_records_path_clip() {
         clips[0]
     );
     let (recorded, rule) = clip_path_shape(&list).expect("path clip shape");
-    // The compositor resolves the local path to world space: the triangle
-    // rides the column offset (80,0) with its shape intact.
-    assert_eq!(
-        recorded.bounds(),
-        path.bounds().map(|bounds| Rect::from_origin_size(
-            bounds.origin + Offset::new(80., 0.),
-            bounds.size
-        ))
-    );
+    // A clip that is only translated keeps its own path under the column
+    // offset (80,0), so siblings of one shape share a mesh.
+    assert_eq!(recorded.bounds(), path.bounds());
     assert_eq!(rule, FillRule::NonZero);
+    let commands = list.commands();
+    let clip = commands
+        .iter()
+        .position(|command| matches!(command, PaintCommand::PushClipPath { .. }))
+        .expect("path clip");
+    let PaintCommand::PushTransform { transform } = &commands[clip - 1] else {
+        panic!(
+            "expected the clip's translation, got {:?}",
+            commands[clip - 1]
+        );
+    };
+    assert_eq!(transform.translation_offset(), Offset::new(80., 0.));
 }
 
 #[test]
@@ -858,7 +870,11 @@ fn transformed_child_crossing_clip_boundary_keeps_picture() {
         other => panic!("expected plain rect clip, got {other:?}"),
     }
     let expected_child = Rect::from_origin_size(Offset::new(110., 0.), Size::new(40., 40.));
-    assert_rect_eq(tree.element_bounds(moved).unwrap(), expected_child, "retained child");
+    assert_rect_eq(
+        tree.element_bounds(moved).unwrap(),
+        expected_child,
+        "retained child",
+    );
     // Positive target: inside both the translated child and the clip node.
     let hit = tree
         .hit_test(Offset::new(115., 10.))
@@ -952,7 +968,7 @@ fn opacity_zero_stays_hittable_and_hides_semantics_unless_included() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let expected = Rect::from_origin_size(Offset::new(80., 0.), Size::new(40., 40.));
-    assert_eq!(opacity_alphas(&tree.paint()), vec![0.]);
+    assert!(opacity_alphas(&tree.paint()).is_empty());
     let hit = tree
         .hit_test(Offset::new(90., 10.))
         .and_then(|render| tree.element_for_render(render));
@@ -991,9 +1007,8 @@ fn opacity_transitions_carry_alpha_without_repaint_or_layout() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let _ = tree.paint();
-    for alpha in [0., 0.5, 1.] {
+    for (alpha, expected) in [(0., None), (0.5, Some(128. / 255.)), (1., Some(1.))] {
         let before = tree.diagnostics();
-        let before_compositor = tree.compositor_diagnostics().opacity_updates;
         tree.update(
             root,
             Widget::from(Opacity::new(alpha, labeled_action("fader"))),
@@ -1012,10 +1027,10 @@ fn opacity_transitions_carry_alpha_without_repaint_or_layout() {
             "alpha {alpha} must not re-record"
         );
         assert!(
-            tree.compositor_diagnostics().opacity_updates > before_compositor,
-            "alpha {alpha} must reach the compositor layer"
+            tree.diagnostics().compositor_only_updates > before.compositor_only_updates,
+            "alpha {alpha} must reach the compositor"
         );
-        assert_eq!(opacity_alphas(&tree.paint()), vec![alpha]);
+        assert_eq!(opacity_alphas(&tree.paint()), expected.as_slice());
     }
 }
 

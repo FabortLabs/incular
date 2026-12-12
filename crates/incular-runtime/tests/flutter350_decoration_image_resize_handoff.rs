@@ -64,7 +64,8 @@ fn draws(runtime: &mut Runtime) -> Vec<(ImageId, Size)> {
         .run_frame(Constraints::tight(Size::new(200., 100.)))
         .unwrap()
         .0;
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Image {

@@ -348,3 +348,338 @@ fn immediate_undo_after_first_insertion_restores_the_focused_value_without_a_sta
         assert!(focus.has_primary_focus());
     }
 }
+
+fn empty_editing_history(
+    platform: TextShortcutPlatform,
+    autofocus: bool,
+) -> (Editor, incular_widgets::FocusNode) {
+    if !autofocus {
+        let (mut editor, focus) = unfocused_history_editor("", platform);
+        focus.request_focus();
+        assert!(editor.controller.selection_if_set().is_none());
+        editor.advance(0);
+        return (editor, focus);
+    }
+    let controller = TextEditingController::new();
+    let focus = incular_widgets::FocusNode::new();
+    let widget = EditableText::new(controller.clone())
+        .focus_node(focus.clone())
+        .autofocus(true)
+        .text_direction(TextDirection::Ltr);
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    runtime.set_text_shortcut_platform(platform);
+    let mut editor = Editor {
+        runtime,
+        controller,
+        now: Instant::now(),
+    };
+    editor.advance(0);
+    (editor, focus)
+}
+
+fn replace_from_platform(editor: &mut Editor, text: &str) {
+    use incular_platform::{PlatformEvent, TextInputState};
+
+    let end = text.len(); // These pinned fixtures use ASCII.
+    let _ = editor
+        .runtime
+        .handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
+            text: text.into(),
+            selection_start: end,
+            selection_end: end,
+            composing: None,
+        }));
+    assert_history_value(editor, text);
+}
+
+fn assert_history_value(editor: &Editor, expected: &str) {
+    editor.controller.with_value(|value| {
+        assert_eq!(value.text, expected);
+        assert_eq!(value.selection, TextSelection::collapsed(expected.len()));
+        assert!(value.composing.is_none());
+    });
+}
+
+fn shortcut_expect(
+    editor: &mut Editor,
+    platform: TextShortcutPlatform,
+    operations: &[(bool, &str)],
+) {
+    for &(redo, expected) in operations {
+        history_shortcut(editor, platform, redo);
+        assert_history_value(editor, expected);
+    }
+}
+
+#[test]
+fn autofocused_first_frame_seeds_exactly_one_undo_step() {
+    for platform in HISTORY_PLATFORMS {
+        let (mut editor, focus) = empty_editing_history(platform, true);
+        assert!(focus.has_primary_focus());
+        assert_history_value(&editor, "");
+        editor.advance(0);
+        assert_history_value(&editor, "");
+        editor.advance(500);
+        replace_from_platform(&mut editor, "1");
+        editor.advance(500);
+        shortcut_expect(
+            &mut editor,
+            platform,
+            &[(false, ""), (false, ""), (true, "1"), (true, "1")],
+        );
+        assert!(focus.has_primary_focus());
+    }
+}
+
+#[test]
+fn values_that_return_to_the_same_editing_state_do_not_duplicate_history() {
+    for platform in HISTORY_PLATFORMS {
+        let (mut editor, _) = empty_editing_history(platform, false);
+        assert_history_value(&editor, "");
+        editor.advance(500);
+        replace_from_platform(&mut editor, "1");
+        editor.advance(500);
+        shortcut_expect(&mut editor, platform, &[(false, ""), (true, "1")]);
+
+        replace_from_platform(&mut editor, "12");
+        replace_from_platform(&mut editor, "1");
+        editor.advance(500);
+        assert_history_value(&editor, "1");
+        shortcut_expect(
+            &mut editor,
+            platform,
+            &[
+                (true, "1"),
+                (false, ""),
+                (false, ""),
+                (true, "1"),
+                (true, "1"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn single_and_multiple_separate_insertions_have_exact_undo_redo_boundaries() {
+    for platform in HISTORY_PLATFORMS {
+        for multiple in [false, true] {
+            let (mut editor, _) = empty_editing_history(platform, false);
+            assert_history_value(&editor, "");
+            editor.advance(500);
+            replace_from_platform(&mut editor, "A");
+            editor.advance(500);
+            if multiple {
+                replace_from_platform(&mut editor, "AB");
+                editor.advance(500);
+                shortcut_expect(
+                    &mut editor,
+                    platform,
+                    &[(false, "A"), (false, ""), (true, "A"), (true, "AB")],
+                );
+            } else {
+                shortcut_expect(
+                    &mut editor,
+                    platform,
+                    &[
+                        (true, "A"),
+                        (false, ""),
+                        (false, ""),
+                        (true, "A"),
+                        (true, "A"),
+                    ],
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_new_insertion_from_inside_history_replaces_only_the_redo_branch() {
+    for platform in HISTORY_PLATFORMS {
+        let (mut editor, _) = empty_editing_history(platform, false);
+        assert_history_value(&editor, "");
+        editor.advance(500);
+        replace_from_platform(&mut editor, "A");
+        editor.advance(500);
+        replace_from_platform(&mut editor, "AC");
+        editor.advance(500);
+        shortcut_expect(&mut editor, platform, &[(false, "A")]);
+        replace_from_platform(&mut editor, "AB");
+        editor.advance(500);
+        shortcut_expect(
+            &mut editor,
+            platform,
+            &[
+                (true, "AB"),
+                (true, "AB"),
+                (false, "A"),
+                (false, ""),
+                (true, "A"),
+                (true, "AB"),
+            ],
+        );
+    }
+}
+
+fn replace_with_composition(editor: &mut Editor, text: &str, composing: Option<(usize, usize)>) {
+    use incular_platform::{PlatformEvent, TextInputState};
+    use incular_text::TextRange;
+
+    let _ = editor
+        .runtime
+        .handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
+            text: text.into(),
+            selection_start: text.len(),
+            selection_end: text.len(),
+            composing,
+        }));
+    editor.controller.with_value(|value| {
+        assert_eq!(value.text, text);
+        assert_eq!(value.selection, TextSelection::collapsed(text.len()));
+        assert_eq!(
+            value.composing,
+            composing.map(|(start, end)| TextRange::new(start, end))
+        );
+    });
+}
+
+const EDITING_TARGETS: [incular_config::TargetPlatform; 6] = {
+    use incular_config::TargetPlatform::*;
+    [Android, Fuchsia, Ios, Linux, MacOs, Windows]
+};
+
+fn editor_for_composition(
+    target: incular_config::TargetPlatform,
+) -> (Editor, TextShortcutPlatform) {
+    use incular_config::TargetPlatform;
+
+    let (mut editor, _) = empty_editing_history(TextShortcutPlatform::Linux, false);
+    // Change the target on a live editor before its first history sample.
+    // The shortcut and history policies must both reach this existing field.
+    editor.runtime.set_text_target_platform(target);
+    let shortcuts = editor.runtime.text_shortcut_platform();
+    if target == TargetPlatform::Fuchsia {
+        assert_eq!(shortcuts, TextShortcutPlatform::Android);
+    }
+    editor.advance(500);
+    (editor, shortcuts)
+}
+
+#[test]
+fn android_records_composing_text_but_undo_and_redo_return_without_composing_spans() {
+    use incular_config::TargetPlatform;
+
+    let (mut editor, shortcuts) = editor_for_composition(TargetPlatform::Android);
+    replace_with_composition(&mut editor, "1 ", None);
+    editor.advance(500);
+    replace_with_composition(&mut editor, "1 ni", Some((2, 4)));
+    editor.advance(500);
+    replace_with_composition(&mut editor, "1 nihao", Some((2, 7)));
+    editor.advance(500);
+    replace_with_composition(&mut editor, "1 你好", None);
+    editor.advance(500);
+    shortcut_expect(
+        &mut editor,
+        shortcuts,
+        &[
+            (false, "1 nihao"),
+            (false, "1 ni"),
+            (false, "1 "),
+            (true, "1 ni"),
+            (true, "1 nihao"),
+            (true, "1 你好"),
+            (true, "1 你好"),
+            (false, "1 nihao"),
+            (false, "1 ni"),
+            (false, "1 "),
+            (false, ""),
+            (false, ""),
+            (true, "1 "),
+            (true, "1 ni"),
+            (true, "1 nihao"),
+            (true, "1 你好"),
+        ],
+    );
+}
+
+#[test]
+fn a_delay_between_android_composition_undos_does_not_create_an_entry() {
+    let (mut editor, shortcuts) = editor_for_composition(incular_config::TargetPlatform::Android);
+    replace_with_composition(&mut editor, "1 ni", Some((2, 4)));
+    editor.advance(500);
+    replace_with_composition(&mut editor, "1 nihao", Some((2, 7)));
+    editor.advance(500);
+    replace_with_composition(&mut editor, "1 你好", None);
+    editor.advance(500);
+    shortcut_expect(&mut editor, shortcuts, &[(false, "1 nihao")]);
+    editor.advance(500);
+    shortcut_expect(&mut editor, shortcuts, &[(false, "1 ni")]);
+}
+
+#[test]
+fn non_android_and_fuchsia_skip_composition_while_retaining_the_commit() {
+    use incular_config::TargetPlatform;
+
+    for target in EDITING_TARGETS
+        .into_iter()
+        .filter(|target| *target != TargetPlatform::Android)
+    {
+        let (mut editor, shortcuts) = editor_for_composition(target);
+        replace_with_composition(&mut editor, "1 ", None);
+        editor.advance(500);
+        replace_with_composition(&mut editor, "1 ni", Some((2, 4)));
+        editor.advance(500);
+        replace_with_composition(&mut editor, "1 nihao", Some((2, 7)));
+        editor.advance(500);
+        replace_with_composition(&mut editor, "1 你好", None);
+        editor.advance(500);
+        shortcut_expect(
+            &mut editor,
+            shortcuts,
+            &[
+                (false, "1 "),
+                (true, "1 你好"),
+                (true, "1 你好"),
+                (false, "1 "),
+                (false, ""),
+                (false, ""),
+                (true, "1 "),
+                (true, "1 你好"),
+            ],
+        );
+    }
+}
+
+#[test]
+fn a_pending_plain_edit_before_composition_is_not_lost_on_non_android_targets() {
+    use incular_config::TargetPlatform;
+
+    for target in EDITING_TARGETS {
+        let (mut editor, shortcuts) = editor_for_composition(target);
+        replace_with_composition(&mut editor, "1 ", None);
+        editor.advance(500);
+        replace_with_composition(&mut editor, "1 2 ", None);
+        replace_with_composition(&mut editor, "1 2 ni", Some((4, 6)));
+        editor.advance(500);
+        replace_with_composition(&mut editor, "1 2 你", None);
+        editor.advance(500);
+        let intermediate = if target == TargetPlatform::Android {
+            "1 2 ni"
+        } else {
+            "1 2 "
+        };
+        shortcut_expect(
+            &mut editor,
+            shortcuts,
+            &[
+                (false, intermediate),
+                (false, "1 "),
+                (false, ""),
+                (false, ""),
+                (true, "1 "),
+                (true, intermediate),
+                (true, "1 2 你"),
+            ],
+        );
+    }
+}

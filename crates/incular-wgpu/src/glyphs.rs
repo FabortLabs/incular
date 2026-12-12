@@ -1,6 +1,11 @@
 use super::prelude::*;
 use super::*;
-use crate::fast_hash::FastHashMap;
+use crate::cache_budget::AdaptiveBudget;
+use incular_core::fast_hash::FastHashMap;
+
+/// Frames whose glyphs count as in use: evicting a page one of them drew
+/// grows the budget instead.
+const THRASH_WINDOW_FRAMES: usize = 4;
 use incular_assets::FontLocation;
 
 /// Raster key for a font face at its default axis location.
@@ -254,6 +259,20 @@ impl AtlasEntry {
         ]
     }
 }
+/// What [`GlyphAtlas::prefetch_request`] did with one glyph.
+#[derive(Debug)]
+pub enum GlyphPrefetch {
+    /// The mask was already resident.
+    Cached,
+    /// The mask was rasterized into free space; its bitmap still has to be
+    /// uploaded like any fresh placement.
+    Rasterized(RasterizedGlyph),
+    /// The atlas had no free space; nothing was rasterized.
+    Refused,
+    /// The glyph has no mask: unsupported, unparsable or too large.
+    Unavailable,
+}
+
 #[derive(Clone, Debug)]
 pub struct RasterizedGlyph {
     pub entry: AtlasEntry,
@@ -355,7 +374,7 @@ pub struct GlyphAtlas {
     /// atlas — refreshes the requested font's recency, but a hit never
     /// parses merely to serve an already-cached glyph. The bound counts
     /// entries, not bytes (see `DEFAULT_MAX_PARSED_FONTS`).
-    fonts: crate::fast_hash::FastHashMap<FontId, ParsedFont>,
+    fonts: incular_core::fast_hash::FastHashMap<FontId, ParsedFont>,
     /// The font whose recency stamp is the newest. Glyphs of one run share a
     /// font, so a hit for this font again leaves the recency order as it is
     /// and skips the font map altogether.
@@ -365,13 +384,26 @@ pub struct GlyphAtlas {
     /// so supported text still renders while every miss re-parses.
     max_fonts: usize,
     counters: GpuCounters,
-    /// Device-owned page budget over *live* pages. Lowering the budget
-    /// retires excess unprotected pages eagerly (see
-    /// [`Self::set_max_pages`]); protected excess stays pending and
-    /// enforces at explicit frame-protection release (and defensively on
-    /// resolve), without waiting for another allocation. Every retirement funnels through the
+    /// Device-owned page budget over *live* pages. Its base is the
+    /// configured limit ([`Self::set_max_pages`]); it grows while frames
+    /// evict pages they just used and decays back after a calm. Lowering
+    /// the budget retires excess unprotected pages eagerly; protected
+    /// excess stays pending (`over_budget`) and enforces at explicit
+    /// frame-protection release (and defensively on resolve), without
+    /// waiting for another allocation. Every retirement funnels through the
     /// drained placement/identity path instead of stranding identities.
-    max_pages: usize,
+    budget: AdaptiveBudget,
+    /// Live residency exceeds the budget: tightening left protected excess.
+    over_budget: bool,
+    /// Resolving for [`Self::prefetch_request`]: placements take free space
+    /// only, never growing the budget or evicting a page.
+    prefetching: bool,
+    /// Frames released through [`Self::release_frame_protection`].
+    frame: u64,
+    /// The atlas tick at each of the last [`THRASH_WINDOW_FRAMES`] frame
+    /// releases, by `frame % THRASH_WINDOW_FRAMES`. A page used after the
+    /// oldest one was used by one of those frames.
+    frame_ticks: [u64; THRASH_WINDOW_FRAMES],
     tick: u64,
     eviction_revision: u64,
     /// Placement keys retired by eviction since the last drain. Drained by
@@ -409,7 +441,11 @@ impl GlyphAtlas {
                 glyph_atlas_pages: u64::from(max_pages != 0),
                 ..GpuCounters::default()
             },
-            max_pages,
+            budget: AdaptiveBudget::new(max_pages as u64),
+            over_budget: false,
+            prefetching: false,
+            frame: 0,
+            frame_ticks: [0; THRASH_WINDOW_FRAMES],
             max_fonts: DEFAULT_MAX_PARSED_FONTS,
             tick: 0,
             eviction_revision: 0,
@@ -471,8 +507,9 @@ impl GlyphAtlas {
         Font::new(run.font.bytes().clone(), run.font.face_index())
     }
 
-    /// Replaces the page budget and immediately retires resident
-    /// unprotected pages down to it, least-recently-used first. Protected
+    /// Replaces the page budget, as the base it grows from and decays back
+    /// to, and immediately retires resident unprotected pages down to it,
+    /// least-recently-used first. Protected
     /// pages may temporarily exceed the limit; the excess stays pending
     /// and enforces when [`Self::release_frame_protection`] is called after
     /// submission, even if no further text is resolved. Retired
@@ -483,7 +520,7 @@ impl GlyphAtlas {
     /// renderer bindings. A zero budget retires everything unprotected
     /// and admits no new placements.
     pub fn set_max_pages(&mut self, max_pages: usize, protected: &std::collections::HashSet<u16>) {
-        self.max_pages = max_pages;
+        self.budget.rebase(max_pages as u64);
         self.enforce_budget(protected);
     }
 
@@ -491,13 +528,27 @@ impl GlyphAtlas {
     /// Call after submission, even when no further text will be resolved.
     /// Shared owners must drain retired identities and release vacant GPU
     /// slots before publishing the resulting eviction revision.
+    ///
+    /// Also ends the frame for the adaptive budget: after a long run of
+    /// frames that evicted no page they had just used, and while recent
+    /// frames drew fewer pages than it allows, the budget steps back toward
+    /// its configured base and the least-recently-used excess retires.
     pub fn release_frame_protection(&mut self) {
-        self.enforce_budget(&std::collections::HashSet::new());
+        self.frame_ticks[(self.frame % THRASH_WINDOW_FRAMES as u64) as usize] = self.tick;
+        self.frame += 1;
+        if self.recently_drawn_pages() < self.max_pages() && self.budget.decay(self.frame) {
+            self.over_budget = true;
+        }
+        if self.over_budget {
+            self.enforce_budget(&std::collections::HashSet::new());
+        }
     }
 
+    /// The current page budget: the configured base, grown while frames
+    /// thrash.
     #[must_use]
     pub const fn max_pages(&self) -> usize {
-        self.max_pages
+        self.budget.value() as usize
     }
 
     /// Live content generation of `page`, if the slot is resident.
@@ -510,6 +561,26 @@ impl GlyphAtlas {
             .get(usize::from(page))
             .filter(|slot| slot.resident)
             .map(|slot| slot.generation)
+    }
+
+    /// Marks `pages` used, as a resolve that hit each would, when every
+    /// one still holds the content generation it names. Returns false,
+    /// touching nothing, when any was retired or reused since: placements
+    /// resolved into it no longer name the glyphs they did.
+    pub(crate) fn touch_pages(&mut self, pages: &[(u16, u64)]) -> bool {
+        if pages
+            .iter()
+            .any(|&(page, generation)| self.page_generation(page) != Some(generation))
+        {
+            return false;
+        }
+        self.tick = self.tick.saturating_add(1);
+        for &(page, _) in pages {
+            if let Some(slot) = self.pages.get_mut(usize::from(page)) {
+                slot.last_use = self.tick;
+            }
+        }
+        true
     }
 
     /// Eviction revision: advances once per retired page. Hosts compare
@@ -542,7 +613,10 @@ impl GlyphAtlas {
     }
     #[must_use]
     pub const fn counters(&self) -> GpuCounters {
-        self.counters
+        GpuCounters {
+            glyph_page_budget: self.budget.value(),
+            ..self.counters
+        }
     }
     /// Allocated page slots, resident or vacant. Slot capacity, not live
     /// residency: indices stay stable across tightening, so this only
@@ -623,6 +697,66 @@ impl GlyphAtlas {
         )
     }
 
+    /// [`Self::lookup_or_rasterize_request`] for a glyph that is not on
+    /// screen yet but likely will be soon. A miss is rasterized only into
+    /// free atlas space: prefetching never grows the page budget and never
+    /// evicts a page, so it cannot push out a glyph a frame draws. When the
+    /// atlas has no room it refuses before rasterizing.
+    ///
+    /// Prefetch work is counted only in `glyphs_prefetched` and
+    /// `glyph_prefetch_refusals`, so the frame counters keep describing
+    /// frames. `protected` still guards pages a pending budget tightening
+    /// would otherwise retire.
+    pub fn prefetch_request(
+        &mut self,
+        run: &GlyphRun,
+        request: GlyphRasterRequest,
+        glyph: u16,
+        phase: [u8; 2],
+        protected: &std::collections::HashSet<u16>,
+    ) -> GlyphPrefetch {
+        if self.over_budget {
+            self.enforce_budget(protected);
+        }
+        let frame_counters = self.counters;
+        self.prefetching = true;
+        let raster = self.lookup_or_rasterize_request(run, request, glyph, phase, protected);
+        self.prefetching = false;
+        let refused =
+            self.counters.glyph_prefetch_refusals != frame_counters.glyph_prefetch_refusals;
+        let rasterized = self.counters.glyphs_rasterized != frame_counters.glyphs_rasterized;
+        let outcome = match raster {
+            _ if refused => GlyphPrefetch::Refused,
+            None => GlyphPrefetch::Unavailable,
+            Some(raster) if rasterized => GlyphPrefetch::Rasterized(raster),
+            Some(_) => GlyphPrefetch::Cached,
+        };
+        self.counters = GpuCounters {
+            // Pages a prefetch opened exist; the counter is cumulative.
+            glyph_atlas_pages: self.counters.glyph_atlas_pages,
+            glyphs_prefetched: frame_counters.glyphs_prefetched
+                + u64::from(matches!(outcome, GlyphPrefetch::Rasterized(_))),
+            glyph_prefetch_refusals: frame_counters.glyph_prefetch_refusals + u64::from(refused),
+            ..frame_counters
+        };
+        outcome
+    }
+
+    /// Whether a prefetched glyph could be placed without evicting: a live
+    /// page slot is free under the budget, or the newest normal page still
+    /// has rows left.
+    fn prefetch_room(&self) -> bool {
+        self.live_page_count() < self.max_pages()
+            || self
+                .pages
+                .iter()
+                .rposition(|page| page.resident && page.class == GlyphAtlasClass::Normal)
+                .is_some_and(|index| {
+                    let page = &self.pages[index];
+                    page.next_y.saturating_add(page.row_height) < ATLAS_PAGE_SIZE
+                })
+    }
+
     /// [`Self::lookup_or_rasterize_at`] with the raster request already
     /// computed. A run's glyphs share one font size and scale, so a caller
     /// resolving a whole run builds `request` once
@@ -640,10 +774,10 @@ impl GlyphAtlas {
         // excess residency without waiting for an unrelated allocation.
         // Skipped while slot capacity fits the budget, which implies live
         // residency fits too.
-        if self.pages.len() > self.max_pages {
+        if self.over_budget {
             self.enforce_budget(protected);
         }
-        if self.max_pages == 0 {
+        if self.max_pages() == 0 {
             self.counters.glyph_pressure_skips += 1;
             return None;
         }
@@ -688,6 +822,10 @@ impl GlyphAtlas {
             }
             self.entries.remove(&key);
             self.counters.glyph_stale_refreshes += 1;
+        }
+        if self.prefetching && !self.prefetch_room() {
+            self.counters.glyph_prefetch_refusals += 1;
+            return None;
         }
         self.counters.glyph_cache_misses += 1;
         // A zero retention limit parses transiently for this request
@@ -827,7 +965,7 @@ impl GlyphAtlas {
         bearing_y: i16,
         protected: &std::collections::HashSet<u16>,
     ) -> Option<AtlasEntry> {
-        if self.max_pages == 0 {
+        if self.max_pages() == 0 {
             self.counters.glyph_pressure_skips += 1;
             return None;
         }
@@ -946,22 +1084,22 @@ impl GlyphAtlas {
         oversize: bool,
         protected: &std::collections::HashSet<u16>,
     ) -> Option<usize> {
-        if self.live_page_count() < self.max_pages {
-            if let Some(vacant) = self.pages.iter().position(|page| !page.resident) {
-                if let Some(page) = self.pages.get_mut(vacant) {
-                    page.resident = true;
-                }
-                return Some(vacant);
+        if self.prefetching {
+            let slot = self.free_slot(oversize);
+            if slot.is_none() {
+                self.counters.glyph_prefetch_refusals += 1;
             }
-            if self.pages.len() < self.max_pages {
-                self.pages.push(if oversize {
-                    AtlasPage::oversize()
-                } else {
-                    AtlasPage::normal()
-                });
-                self.counters.glyph_atlas_pages += 1;
-                return Some(self.pages.len() - 1);
+            return slot;
+        }
+        if self.live_page_count() >= self.max_pages() && self.thrashing(protected) {
+            // Evicting would drop glyphs a recent frame drew, which that
+            // frame's next draw would rasterize again: grow instead.
+            if self.budget.grow(self.frame) {
+                self.counters.glyph_budget_growths += 1;
             }
+        }
+        if let Some(slot) = self.free_slot(oversize) {
+            return Some(slot);
         }
         let victim = self.evict_victim(protected);
         if victim.is_none() {
@@ -970,12 +1108,37 @@ impl GlyphAtlas {
         victim
     }
 
+    /// A page slot under the budget without evicting: a vacant slot reused
+    /// first, then a fresh one while slot capacity allows.
+    fn free_slot(&mut self, oversize: bool) -> Option<usize> {
+        if self.live_page_count() >= self.max_pages() {
+            return None;
+        }
+        if let Some(vacant) = self.pages.iter().position(|page| !page.resident) {
+            if let Some(page) = self.pages.get_mut(vacant) {
+                page.resident = true;
+            }
+            return Some(vacant);
+        }
+        if self.pages.len() < self.max_pages() {
+            self.pages.push(if oversize {
+                AtlasPage::oversize()
+            } else {
+                AtlasPage::normal()
+            });
+            self.counters.glyph_atlas_pages += 1;
+            return Some(self.pages.len() - 1);
+        }
+        None
+    }
+
     /// Retires resident unprotected pages while live residency exceeds the
     /// budget, least-recently-used first. Retired slots go vacant in place
     /// (see [`Self::retire_page`]); fully protected excess stays pending
     /// for a later call with a narrower protection set.
     fn enforce_budget(&mut self, protected: &std::collections::HashSet<u16>) {
-        while self.live_page_count() > self.max_pages {
+        self.over_budget = false;
+        while self.live_page_count() > self.max_pages() {
             let victim = self
                 .pages
                 .iter()
@@ -992,6 +1155,7 @@ impl GlyphAtlas {
                 .min_by(|a, b| a.1.last_use.cmp(&b.1.last_use).then_with(|| a.0.cmp(&b.0)))
                 .map(|(index, _)| index);
             let Some(victim) = victim else {
+                self.over_budget = true;
                 break;
             };
             self.retire_page(victim);
@@ -1035,6 +1199,39 @@ impl GlyphAtlas {
             page.content_area = 0;
             page.allocated_area = 0;
         }
+    }
+
+    /// The tick before the oldest frame that still counts as recent.
+    fn window_start(&self) -> u64 {
+        self.frame_ticks[(self.frame % THRASH_WINDOW_FRAMES as u64) as usize]
+    }
+
+    /// Resident pages one of the last few frames drew.
+    fn recently_drawn_pages(&self) -> usize {
+        let window_start = self.window_start();
+        self.pages
+            .iter()
+            .filter(|page| page.resident && page.last_use > window_start)
+            .count()
+    }
+
+    /// Whether the page eviction would take next was used within the last
+    /// few frames, or no page can be evicted at all: the frames' glyphs no
+    /// longer fit the budget.
+    fn thrashing(&self, protected: &std::collections::HashSet<u16>) -> bool {
+        let window_start = self.window_start();
+        self.pages
+            .iter()
+            .enumerate()
+            .filter(|(index, page)| {
+                page.resident
+                    && u16::try_from(*index)
+                        .ok()
+                        .is_none_or(|slot| !protected.contains(&slot))
+            })
+            .map(|(_, page)| page.last_use)
+            .min()
+            .is_none_or(|last_use| last_use > window_start)
     }
 
     /// Retires the least-recently-used unprotected page: drops its

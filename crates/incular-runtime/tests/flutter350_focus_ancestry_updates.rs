@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_runtime::Runtime;
@@ -31,7 +33,7 @@ fn adding_mounted_focus_children_preserves_order_and_both_parent_links() {
     let [parent, first, second] = std::array::from_fn(|_| FocusNode::new());
     let mut runtime = Runtime::new(parent_tree(&parent, vec![leaf(&first, "first")])).unwrap();
     frame(&mut runtime);
-    assert_eq!(parent.children(), [first.clone()]);
+    assert_eq!(parent.children(), std::slice::from_ref(&first));
     assert_eq!(first.parent(), Some(parent.clone()));
     update(
         &mut runtime,
@@ -61,7 +63,7 @@ fn removing_focus_children_clears_links_without_disturbing_the_surviving_sibling
         parent_tree(&parent, vec![leaf(&second, "second")]),
     );
     assert_eq!(first.parent(), None);
-    assert_eq!(parent.children(), [second.clone()]);
+    assert_eq!(parent.children(), std::slice::from_ref(&second));
     assert_eq!(second.parent(), Some(parent.clone()));
     assert_eq!(
         runtime.tree().element_with_key(&"second".into()),
@@ -93,7 +95,22 @@ fn removing_a_focused_leaf_clears_scope_memory_without_focusing_its_sibling() {
     frame(&mut runtime);
     assert!(first.has_primary_focus() && scope.has_focus());
     assert_eq!(scope.focused_child(), Some(first.clone()));
-    update(&mut runtime, scene(false));
+    let observed_ancestors = Rc::new(Cell::new(None));
+    let _observer = first.observe({
+        let (scope, parent, observed) = (scope.clone(), parent.clone(), observed_ancestors.clone());
+        move || observed.set(Some((scope.has_focus(), parent.has_focus())))
+    });
+    let root = runtime.tree().root().unwrap();
+    runtime.tree_mut().update(root, scene(false)).unwrap();
+    // Observe the real retained detachment before runtime focus settles.
+    assert!(!first.has_focus() && !second.has_focus());
+    assert_eq!(first.parent(), None);
+    assert_eq!(parent.children(), std::slice::from_ref(&second));
+    assert_eq!(scope.focused_child(), None);
+    assert!(!scope.has_focus() && !parent.has_focus());
+    assert_eq!(observed_ancestors.get(), Some((false, false)));
+
+    frame(&mut runtime);
     assert!(!first.has_focus() && !second.has_focus());
     // Flutter clears its primary leaf at raw detachment, then requests the
     // scope itself when the next frame settles an empty focus history.
@@ -112,7 +129,10 @@ fn focus_through_an_ordinary_parent_updates_the_scope_to_the_active_leaf() {
     .node(scope.clone());
     let mut runtime = Runtime::new(root.into()).unwrap();
     frame(&mut runtime);
-    assert_eq!(scope.scope_focus_node().children(), [parent.clone()]);
+    assert_eq!(
+        scope.scope_focus_node().children(),
+        std::slice::from_ref(&parent)
+    );
     assert_eq!(parent.parent(), Some(scope.scope_focus_node()));
     assert_eq!(parent.children(), [first.clone(), second.clone()]);
     for (active, inactive) in [(&first, &second), (&second, &first)] {

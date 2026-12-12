@@ -18,18 +18,25 @@ use crate::window_commands::{
 };
 use incular_accessibility::AccessibilityDiagnostics;
 use incular_config::{Constraints, ContentSensitivity, RuntimeEnvironment, WindowSizePolicy};
-use incular_core::{RestorationKey, RestorationScope, Size};
+use incular_core::{IdGenerator, RestorationKey, RestorationScope, Size};
 use incular_platform::{
     PlatformCapabilities, PlatformEvent, PlatformOperationError, WindowId, WindowLifecycle,
     WindowMetrics, WindowObservedState, WindowOptions, WindowRequestedState,
 };
-use incular_widgets::Widget;
+use incular_widgets::{SizedBox, Widget};
 use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     rc::{Rc, Weak},
     sync::{Arc, RwLock},
 };
+
+/// The registered application builder is owned by a stable root slot, not
+/// by the widget it returns. Replacing app content must reconcile that
+/// slot's child without replacing the builder, its dependencies or window.
+fn declarative_window_content(content: Widget) -> Widget {
+    SizedBox::new().child(content).into()
+}
 
 /// Debug-facing, native-free state of one retained application window.
 #[derive(Clone, Debug, PartialEq)]
@@ -86,6 +93,15 @@ pub struct ApplicationDiagnostics {
     pub pending_file_dialog_requests: usize,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct PendingContentSensitivity {
+    pub(crate) id: incular_platform::NativeRequestId,
+    pub(crate) policy: ContentSensitivity,
+    /// A successful explicit request outside any mounted override sets
+    /// the default restored after widget scopes eventually disappear.
+    pub(crate) sets_fallback: bool,
+}
+
 pub(crate) struct WindowRecord {
     pub(crate) runtime: Runtime,
     pub(crate) scope: TaskScope,
@@ -96,6 +112,9 @@ pub(crate) struct WindowRecord {
     pub(crate) lifecycle: WindowLifecycle,
     pub(crate) metrics: WindowMetrics,
     pub(crate) native_focused: bool,
+    pub(crate) observed_content_size: Size,
+    pub(crate) auxiliary_parent: Option<WindowId>,
+    pub(crate) auxiliary_placement: Option<crate::NativeAuxiliaryPlacement>,
     pub(crate) requested_frames: u64,
     pub(crate) frame_scheduled: bool,
     pub(crate) warm_up_requested: bool,
@@ -106,7 +125,10 @@ pub(crate) struct WindowRecord {
     pub(crate) surface_generation: u64,
     pub(crate) accessibility: AccessibilityDiagnostics,
     pub(crate) fallback_content_sensitivity: ContentSensitivity,
-    pub(crate) last_content_sensitivity: Option<ContentSensitivity>,
+    pub(crate) unknown_native_content_sensitivity: bool,
+    pub(crate) requested_content_sensitivity: Option<ContentSensitivity>,
+    pub(crate) applied_content_sensitivity: Option<ContentSensitivity>,
+    pub(crate) pending_content_sensitivity: Option<PendingContentSensitivity>,
     pub(crate) content_sizing: ContentSizeCoordinator,
     pub(crate) restoration: Option<RestorableWindowMetadata>,
     pub(crate) _restoration_scope_lease: Option<restoration::ScopeLease>,
@@ -115,6 +137,93 @@ pub(crate) struct WindowRecord {
     pub(crate) requested_state: WindowRequestedState,
     pub(crate) observed_state: Arc<RwLock<WindowObservedState>>,
     pub(crate) transient_presentations: Arc<RwLock<Vec<TransientPresentationResolution>>>,
+}
+
+impl WindowRecord {
+    pub(crate) fn publish_capabilities(
+        &mut self,
+        capabilities: PlatformCapabilities,
+    ) -> Option<PendingContentSensitivity> {
+        let previous_managed = {
+            let mut snapshot = self
+                .capabilities
+                .write()
+                .expect("window capability snapshot lock");
+            let previous = snapshot.window.content_sensitivity.is_supported();
+            *snapshot = capabilities;
+            previous
+        };
+        if previous_managed != capabilities.window.content_sensitivity.is_supported() {
+            // A new host capability does not certify any earlier operation.
+            self.applied_content_sensitivity = None;
+            let retired = self.pending_content_sensitivity.take();
+            self.requested_content_sensitivity = None;
+            self.update_content_sensitivity_delivery();
+            return retired;
+        }
+        None
+    }
+
+    pub(crate) fn manages_content_sensitivity(&self) -> bool {
+        self.capabilities
+            .read()
+            .expect("window capability snapshot lock")
+            .window
+            .content_sensitivity
+            .is_supported()
+    }
+
+    pub(crate) fn update_content_sensitivity_delivery(&mut self) {
+        use incular_widgets::internal::ContentSensitivityDelivery;
+        let delivery = if self.manages_content_sensitivity() {
+            ContentSensitivityDelivery::Managed {
+                applied: self.applied_content_sensitivity,
+                pending: self
+                    .pending_content_sensitivity
+                    .map(|pending| pending.policy),
+            }
+        } else {
+            ContentSensitivityDelivery::Unmanaged
+        };
+        if self
+            .runtime
+            .tree_mut()
+            .set_content_sensitivity_delivery(delivery)
+        {
+            self.runtime.request_frame();
+        }
+    }
+
+    pub(crate) fn publish_native_activation(&mut self, id: WindowId, focused: bool) {
+        self.native_focused = focused;
+        self.refresh_window_scope(id);
+        if !focused {
+            self.runtime
+                .dismiss_transients(incular_widgets::TransientDismissReason::ParentDeactivated);
+        }
+        let mut environment = self.runtime.environment();
+        environment.window_focused = focused;
+        self.runtime.set_environment(environment);
+    }
+
+    pub(crate) fn refresh_window_scope(&mut self, id: WindowId) {
+        let observed = *self
+            .observed_state
+            .read()
+            .expect("window observed-state snapshot lock");
+        self.runtime
+            .publish_window_scope(incular_widgets::WindowScopeData {
+                id,
+                kind: self.options.kind,
+                title: self.options.title.as_str().into(),
+                content_size: self.observed_content_size,
+                is_activated: self.native_focused && self.options.kind.can_activate(),
+                is_minimized: observed.minimized.unwrap_or(false),
+                is_maximized: observed.maximized.unwrap_or(false),
+                is_fullscreen: observed.fullscreen.unwrap_or(false),
+                is_destroyed: self.lifecycle == WindowLifecycle::Closed,
+            });
+    }
 }
 
 /// Window-local negotiation state for content-driven native sizing.
@@ -228,10 +337,14 @@ fn equivalent_logical_size(left: Size, right: Size, scale_factor: f64) -> bool {
     (left.width - right.width).abs() <= tolerance && (left.height - right.height).abs() <= tolerance
 }
 
+// The slot index is registry-local; a process-wide generation prevents
+// two live applications with the same slot index from accepting each
+// other's native events and close requests.
+static NEXT_WINDOW_GENERATION: IdGenerator = IdGenerator::starting_at(0);
+
 pub(crate) struct WindowSlot {
     pub(crate) generation: u32,
     pub(crate) reserved: bool,
-    pub(crate) retired: bool,
     pub(crate) record: Option<WindowRecord>,
 }
 
@@ -245,13 +358,16 @@ pub(crate) struct WindowRegistry {
 
 impl WindowRegistry {
     pub(crate) fn reserve(&mut self) -> WindowId {
+        let generation = u32::try_from(NEXT_WINDOW_GENERATION.next())
+            .expect("window generation space exhausted");
         if let Some((index, slot)) = self
             .slots
             .iter_mut()
             .enumerate()
-            .find(|(_, slot)| !slot.retired && !slot.reserved && slot.record.is_none())
+            .find(|(_, slot)| !slot.reserved && slot.record.is_none())
         {
             slot.reserved = true;
+            slot.generation = generation;
             return WindowId::from_parts(
                 u32::try_from(index).expect("window index was validated on insertion"),
                 slot.generation,
@@ -259,12 +375,11 @@ impl WindowRegistry {
         }
         let index = u32::try_from(self.slots.len()).expect("window identity space exhausted");
         self.slots.push(WindowSlot {
-            generation: 0,
+            generation,
             reserved: true,
-            retired: false,
             record: None,
         });
-        WindowId::from_parts(index, 0)
+        WindowId::from_parts(index, generation)
     }
 
     pub(crate) fn insert(&mut self, id: WindowId, record: WindowRecord) {
@@ -296,11 +411,6 @@ impl WindowRegistry {
             .filter(|slot| slot.reserved && slot.generation == id.generation())?;
         let record = slot.record.take()?;
         slot.reserved = false;
-        if let Some(next_generation) = slot.generation.checked_add(1) {
-            slot.generation = next_generation;
-        } else {
-            slot.retired = true;
-        }
         self.windows_closed += 1;
         Some(record)
     }
@@ -334,6 +444,14 @@ impl WindowRegistry {
             .as_ref()
     }
 
+    pub(crate) fn get_mut(&mut self, id: WindowId) -> Option<&mut WindowRecord> {
+        self.slots
+            .get_mut(id.index() as usize)
+            .filter(|slot| slot.reserved && slot.generation == id.generation())?
+            .record
+            .as_mut()
+    }
+
     pub(crate) fn visible_count(&self) -> usize {
         self.slots
             .iter()
@@ -357,6 +475,8 @@ pub(crate) struct WindowManager {
     pub(crate) displays: Arc<RwLock<DisplayCatalog>>,
     pub(crate) application_lifecycle: Rc<Cell<ApplicationLifecycle>>,
     pub(crate) global_semantics: Rc<GlobalSemanticsActivation>,
+    pub(crate) pending_platform_menu_intents: crate::frame::PendingPlatformMenuIntents,
+    pub(crate) performance_overlay: incular_widgets::internal::HostPerformanceOverlay,
 }
 
 impl WindowManager {
@@ -384,14 +504,14 @@ impl WindowManager {
         let id = registry.borrow_mut().reserve();
         let scope = tasks::TaskScheduler::spawner(&self.scheduler).scope();
         scope.bind_window(id);
-        let mut runtime = Runtime::with_window(
+        let runtime = Runtime::with_window(
             root,
             self.scheduler.clone(),
             Some(id),
             scope,
             Some(self.clone()),
+            initial_window_environment(initial_metrics(&options)),
         )?;
-        runtime.update_window_metrics(initial_metrics(&options));
         Ok(self.install_window(id, runtime, options, restoration, restoration_lease))
     }
 
@@ -437,20 +557,17 @@ impl WindowManager {
         window_scope.bind_window(id);
         let root_scope = window_scope.child();
         let metrics = initial_metrics(&options);
-        let initial_environment = RuntimeEnvironment {
-            viewport: metrics.logical_size(),
-            physical_width: metrics.physical_size.width,
-            physical_height: metrics.physical_size.height,
-            scale_factor: metrics.scale_factor,
-            ..RuntimeEnvironment::default()
-        };
-        let environment = Rc::new(RefCell::new(initial_environment));
+        let initial_environment = initial_window_environment(metrics);
+        let environment = Rc::new(RefCell::new(initial_environment.clone()));
         let environment_dependencies = Rc::new(Cell::new(EnvironmentFields::empty()));
         let build = Rc::new(RefCell::new(build));
         let reactive = ReactiveQueue::new();
         let initial_dependencies = Rc::new(RefCell::new(InitialBuildDependencies::default()));
+        let first_frame =
+            crate::FirstFrameController::new(self.scheduler.borrow().visual_update_notifier());
         let mut build_context = BuildContext::new(
             spawner.clone(),
+            first_frame.clone(),
             root_scope.clone(),
             environment.clone(),
             environment_dependencies.clone(),
@@ -469,12 +586,14 @@ impl WindowManager {
             incular_core::hot_reload::call_with(&mut *build.borrow_mut(), &mut build_context)
         };
         let mut runtime = Runtime::with_window_and_reactive(
-            initial,
+            declarative_window_content(initial),
             self.scheduler.clone(),
             Some(id),
             window_scope.clone(),
             Some(self.clone()),
             reactive,
+            first_frame.clone(),
+            initial_environment,
         )?;
         runtime.environment = environment;
         runtime.environment_dependencies = environment_dependencies;
@@ -490,6 +609,7 @@ impl WindowManager {
         runtime.register_builder_without_rebuild(root, move || {
             let mut context = BuildContext::new(
                 builder_spawner.clone(),
+                first_frame.clone(),
                 builder_scope.clone(),
                 builder_environment.clone(),
                 builder_dependencies.clone(),
@@ -498,7 +618,10 @@ impl WindowManager {
             );
             // The retained root builder is the hot-patch entry point: every
             // rebuild resolves the application's newest build function.
-            incular_core::hot_reload::call_with(&mut *closure.borrow_mut(), &mut context)
+            declarative_window_content(incular_core::hot_reload::call_with(
+                &mut *closure.borrow_mut(),
+                &mut context,
+            ))
         })?;
         runtime.application_root = Some(root);
         runtime.owner_scopes.insert(root, root_scope);
@@ -513,12 +636,15 @@ impl WindowManager {
         let id = registry.borrow_mut().reserve();
         runtime.window_id = Some(id);
         runtime.window_manager = Some(self.clone());
+        runtime.rebind_semantics_dispatcher();
+        runtime.refresh_default_auxiliary_view_host();
         runtime.window_scope.bind_window(id);
         for scope in runtime.owner_scopes.values() {
             scope.bind_window(id);
         }
-        self.install_window(id, runtime, WindowOptions::default(), None, None)
-            .id()
+        let options = WindowOptions::default();
+        runtime.update_window_metrics(initial_metrics(&options));
+        self.install_window(id, runtime, options, None, None).id()
     }
 
     fn install_window(
@@ -533,9 +659,29 @@ impl WindowManager {
             .registry
             .upgrade()
             .expect("application owns its registry");
+        runtime
+            .tree()
+            .install_host_performance_overlay(self.performance_overlay.clone());
         if self.global_semantics.is_tracking() {
             runtime.register_global_semantics(&self.global_semantics);
         }
+        let lifecycle = if options.visible {
+            WindowLifecycle::Visible
+        } else {
+            WindowLifecycle::Hidden
+        };
+        runtime.set_host_view_lifecycle(lifecycle);
+        runtime.publish_window_scope(incular_widgets::WindowScopeData {
+            id,
+            kind: options.kind,
+            title: options.title.as_str().into(),
+            content_size: Size::ZERO,
+            is_activated: false,
+            is_minimized: false,
+            is_maximized: false,
+            is_fullscreen: false,
+            is_destroyed: false,
+        });
         let window_scope = runtime.window_scope.clone();
         let metrics = initial_metrics(&options);
         let capabilities = Arc::new(RwLock::new(
@@ -557,14 +703,13 @@ impl WindowManager {
                 last_frame: FrameRecord::default(),
                 render_metrics: RenderFrameMetrics::default(),
                 gpu_sample: None,
-                lifecycle: if options.visible {
-                    WindowLifecycle::Visible
-                } else {
-                    WindowLifecycle::Hidden
-                },
+                lifecycle,
                 metrics,
                 options: options.clone(),
                 native_focused: false,
+                observed_content_size: Size::ZERO,
+                auxiliary_parent: None,
+                auxiliary_placement: None,
                 requested_frames: 0,
                 frame_scheduled: false,
                 warm_up_requested: false,
@@ -575,7 +720,10 @@ impl WindowManager {
                 surface_generation: 1,
                 accessibility: AccessibilityDiagnostics::default(),
                 fallback_content_sensitivity: ContentSensitivity::default(),
-                last_content_sensitivity: None,
+                unknown_native_content_sensitivity: false,
+                requested_content_sensitivity: None,
+                applied_content_sensitivity: None,
+                pending_content_sensitivity: None,
                 content_sizing: ContentSizeCoordinator::default(),
                 restoration,
                 _restoration_scope_lease: restoration_lease,
@@ -778,6 +926,16 @@ impl WindowManager {
             active_windows
         };
         manager.replace_windows(windows);
+    }
+}
+
+fn initial_window_environment(metrics: WindowMetrics) -> RuntimeEnvironment {
+    RuntimeEnvironment {
+        viewport: metrics.logical_size(),
+        physical_width: metrics.physical_size.width,
+        physical_height: metrics.physical_size.height,
+        scale_factor: metrics.scale_factor,
+        ..RuntimeEnvironment::default()
     }
 }
 

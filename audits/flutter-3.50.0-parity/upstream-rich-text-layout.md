@@ -237,3 +237,29 @@ metrics that cannot be recovered from its rounded line boxes.
 Two authored Flutter cases and 73 focused native cases passed; the
 existing Unicode-space ignore remains. No original registration count
 was added here.
+
+## Retained accessibility identity after live ellipsis
+
+The pinned authored `live_inline_ellipsis_semantics_test.dart` verifies
+that an inline control stays mounted through a 500 → 90 → 500 pixel
+width change. Its label is absent, and neither its old position nor
+the paragraph origin receives its tap while truncated. The same render,
+screen position, and semantics ID return when the control fits again.
+
+Incular already suppressed the unplaced child's paint and hits, but
+republishing its label allocated a fresh generational ID for the same
+mounted child. The retained graph now releases the unpublished node
+data while reserving the live inline element's ID. A parked ID is not
+enumerated, focusable, or available for action lookup. On placement
+the fresh label, flags, and geometry return under the same framework ID.
+Turning off semantics or disposing the element releases its reservation.
+The native tests separately exercise the graph's removal/change
+reporting and the mounted paragraph's paint, hits, and node identity.
+The framework result does not claim stable remapped OS accessibility
+IDs or new upstream registration credit.
+
+The pinned probe and 39 focused Rust checks passed. An additional
+widget semantics fixture, `first_semantics_pass_wires_parent_child_edges`,
+fails with the merged label `parent\nchild`; it reproduced unchanged on
+the previous master with this fix removed. That fixture is separate from
+live inline placement.

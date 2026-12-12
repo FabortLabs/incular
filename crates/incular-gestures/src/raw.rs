@@ -2,7 +2,49 @@
 
 use std::{any::Any, any::TypeId, rc::Rc};
 
-use crate::{GestureAction, GestureDecision, PointerEvent, RawPointerEvent};
+use crate::{GestureAction, GestureCallbacks, GestureDecision, PointerEvent, RawPointerEvent};
+
+/// Semantic capabilities explicitly associated with an installed recognizer.
+/// A dedicated recognizer participates even when its user callbacks are empty.
+pub enum GestureRecognizerSemantics<'a> {
+    Tap(&'a GestureCallbacks),
+    LongPress(&'a GestureCallbacks),
+    Drag(crate::DragAxis, &'a GestureCallbacks),
+}
+
+/// Inverse input mapping captured when a pointer establishes its route.
+#[doc(hidden)]
+#[derive(Clone)]
+pub enum PointerLocalTransform {
+    Affine(incular_core::Transform),
+    Projective(Rc<incular_core::Matrix4>),
+}
+
+impl PointerLocalTransform {
+    #[must_use]
+    pub fn map_point(&self, world: incular_core::Offset) -> Option<incular_core::Offset> {
+        let local = match self {
+            Self::Affine(transform) => transform.transform_point(world),
+            Self::Projective(inverse) => {
+                let point = inverse.transform_point(incular_core::Point64::new(
+                    f64::from(world.x),
+                    f64::from(world.y),
+                ));
+                incular_core::Offset::new(point.x as f32, point.y as f32)
+            }
+        };
+        (local.x.is_finite() && local.y.is_finite()).then_some(local)
+    }
+
+    pub fn configure_recognizer(self, recognizer: &mut crate::PointerGestureRecognizer) {
+        match self {
+            Self::Affine(transform) => recognizer.set_local_transform(transform),
+            Self::Projective(matrix) => {
+                let _ = recognizer.set_local_projection(*matrix);
+            }
+        }
+    }
+}
 
 /// A stateful recognizer owned by one mounted raw gesture detector.
 ///
@@ -21,8 +63,42 @@ pub trait GestureRecognizer: Any {
         self.observe(event.legacy())
     }
 
+    /// Whether to sample the retained global-to-local map on pointer down.
+    #[doc(hidden)]
+    fn uses_raw_hit_transform(&self) -> bool {
+        false
+    }
+
+    /// Supplies the mapping for the hit entry that owns this press.
+    #[doc(hidden)]
+    fn set_raw_hit_transform(&mut self, _pointer: u64, _mapping: Option<PointerLocalTransform>) {}
+
     /// Dispatches an action after arena arbitration accepts this recognizer.
     fn dispatch(&mut self, action: GestureAction);
+
+    /// Returns callbacks for the default RawGestureDetector semantics delegate.
+    /// This does not observe a pointer or change arena state.
+    fn gesture_semantics(&self) -> Option<GestureRecognizerSemantics<'_>> {
+        None
+    }
+
+    /// The name shown for this live recognizer in detector diagnostics.
+    fn debug_description(&self) -> &'static str {
+        use crate::DragAxis;
+        match self.gesture_semantics() {
+            Some(GestureRecognizerSemantics::Tap(_)) => "tap",
+            Some(GestureRecognizerSemantics::LongPress(_)) => "long press",
+            Some(GestureRecognizerSemantics::Drag(DragAxis::Horizontal, _)) => "horizontal drag",
+            Some(GestureRecognizerSemantics::Drag(DragAxis::Vertical, _)) => "vertical drag",
+            Some(GestureRecognizerSemantics::Drag(DragAxis::Pan, _)) => "pan",
+            None => std::any::type_name::<Self>(),
+        }
+    }
+
+    /// Enables the implicit primary callback for recognizers that require
+    /// one to join an embedded platform view's arena team.
+    #[doc(hidden)]
+    fn enable_platform_view_claims(&mut self) {}
 
     /// Next observable timer for one tracked raw pointer.
     #[doc(hidden)]
@@ -32,11 +108,7 @@ pub trait GestureRecognizer: Any {
 
     /// Delivers raw timer work without manufacturing a movement event.
     #[doc(hidden)]
-    fn poll_raw(
-        &mut self,
-        _pointer: u64,
-        _now: incular_core::time::Instant,
-    ) -> GestureDecision {
+    fn poll_raw(&mut self, _pointer: u64, _now: incular_core::time::Instant) -> GestureDecision {
         GestureDecision::Pending
     }
 

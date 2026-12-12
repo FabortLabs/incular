@@ -68,9 +68,9 @@ fn opaque_outside_or_inside_mask_cannot_read_the_parent_destination() {
     for shape in [false, true] {
         for (style, expected_mask) in [
             (BlurStyle::Outer, BlendMode::DstOut),
-            (BlurStyle::Inner, BlendMode::DstIn),
+            (BlurStyle::Inner, BlendMode::SrcIn),
         ] {
-            let display = scene(shape, style, 4., 255);
+            let display = scene(shape, style, 4., 255).expanded();
             let commands = display.commands();
             let backdrop = commands
                 .iter()
@@ -95,7 +95,12 @@ fn opaque_outside_or_inside_mask_cannot_read_the_parent_destination() {
                 .position(|cmd| matches!(cmd, PaintCommand::PushBlur { .. }))
                 .unwrap();
             let mask = commands.iter().position(|cmd| matches!(cmd, PaintCommand::PushBlend { mode, .. } if *mode == expected_mask)).unwrap();
-            assert!(backdrop < isolate && isolate < blur && blur < mask);
+            assert!(backdrop < isolate && isolate < blur && isolate < mask);
+            if style == BlurStyle::Outer {
+                assert!(blur < mask);
+            } else {
+                assert!(mask < blur);
+            }
             assert_eq!(red_alphas(commands), [255, 255]);
         }
     }
@@ -105,7 +110,7 @@ fn opaque_outside_or_inside_mask_cannot_read_the_parent_destination() {
 fn translucent_masks_apply_alpha_once_after_combining_the_source_and_blur() {
     for shape in [false, true] {
         for style in [BlurStyle::Solid, BlurStyle::Outer, BlurStyle::Inner] {
-            let display = scene(shape, style, 4., 128);
+            let display = scene(shape, style, 4., 128).expanded();
             let commands = display.commands();
             let alpha = commands.iter().position(|cmd| matches!(cmd, PaintCommand::PushOpacity { alpha, .. } if *alpha == 128. / 255.)).unwrap();
             let blur = commands
@@ -116,9 +121,10 @@ fn translucent_masks_apply_alpha_once_after_combining_the_source_and_blur() {
             assert_eq!(red_alphas(commands), [255, 255]);
         }
         let normal = scene(shape, BlurStyle::Normal, 4., 128);
-        assert_eq!(red_alphas(normal.commands()), [128]);
+        assert_eq!(red_alphas(normal.expanded().commands()), [128]);
         assert!(
             !normal
+                .expanded()
                 .commands()
                 .iter()
                 .any(|cmd| matches!(cmd, PaintCommand::PushOpacity { .. }))
@@ -135,7 +141,7 @@ fn radius_zero_draws_the_original_shadow_once_regardless_of_mask_style() {
             BlurStyle::Outer,
             BlurStyle::Inner,
         ] {
-            let display = scene(shape, style, 0., 128);
+            let display = scene(shape, style, 0., 128).expanded();
             assert_eq!(red_alphas(display.commands()), [128]);
             assert!(!display.commands().iter().any(|cmd| matches!(
                 cmd,
@@ -159,7 +165,7 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         (BlurStyle::Normal, None),
         (BlurStyle::Solid, None),
         (BlurStyle::Outer, Some(BlendMode::DstOut)),
-        (BlurStyle::Inner, Some(BlendMode::DstIn)),
+        (BlurStyle::Inner, Some(BlendMode::SrcIn)),
     ] {
         let box_face = DecoratedBox::new(SizedBox::expand()).decoration(
             BoxDecoration::new()
@@ -189,7 +195,8 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         let mut fills = Vec::new();
         let mut modes = Vec::new();
         let mut sigmas = Vec::new();
-        for command in display.commands() {
+        let mut blur_extent = None;
+        for command in display.expanded().commands() {
             let transform = *transforms.last().unwrap();
             match command {
                 PaintCommand::PushTransform { transform: next } => {
@@ -206,7 +213,15 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
                     brush: Brush::Solid(color),
                 } => fills.push((transform.transform_rect_bbox(rrect.rect), *color)),
                 PaintCommand::PushBlend { mode, .. } => modes.push(*mode),
-                PaintCommand::PushBlur { blur, .. } => sigmas.push((blur.sigma_x, blur.sigma_y)),
+                PaintCommand::PushBlur {
+                    blur,
+                    profile,
+                    bounds,
+                    ..
+                } => {
+                    sigmas.push((blur.sigma_x, blur.sigma_y));
+                    blur_extent = Some((*bounds, *profile));
+                }
                 PaintCommand::Border { .. } | PaintCommand::StrokePath { .. } => {
                     panic!("a shadow must not paint a border: {style:?}, {command:?}")
                 }
@@ -230,6 +245,17 @@ fn wide_offset_shadow_moves_its_mask_without_adding_a_border_or_moving_the_box_f
         let expected = 16. * 0.57735 + 0.5;
         assert!((sigmas[0].0 - expected).abs() < 0.00001);
         assert_eq!(sigmas[0].0, sigmas[0].1);
+        let profile = match style {
+            BlurStyle::Inner | BlurStyle::Outer => {
+                incular_rendering::BlurProfile::RectangleCoverageMask
+            }
+            _ => incular_rendering::BlurProfile::RectangleMask,
+        };
+        assert_eq!(
+            blur_extent,
+            Some((form(34., 34., 68., 68.), profile)),
+            "the filter samples the shifted mask, not its unshifted layout",
+        );
         if let Some(mask) = mask {
             assert_eq!(modes, [BlendMode::SrcOver, mask]);
         } else {

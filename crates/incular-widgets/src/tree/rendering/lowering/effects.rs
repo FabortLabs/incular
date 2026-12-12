@@ -1,4 +1,5 @@
 use super::super::super::*;
+use super::super::environment_text_scaler;
 
 pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
@@ -7,6 +8,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
         },
         WidgetKind::Transform {
             transform,
+            source_matrix,
             origin,
             alignment,
             fraction,
@@ -16,6 +18,16 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             ..
         } => RenderKind::Transform {
             transform: *transform,
+            projection: source_matrix
+                .as_ref()
+                .filter(|matrix| crate::tree::has_planar_perspective(matrix))
+                .cloned(),
+            // RenderTransform skips unfiltered paint on a fully singular
+            // source matrix. Pointer hits invert just its XY projection.
+            collapse_source_paint: filter_quality.is_none()
+                && source_matrix
+                    .as_ref()
+                    .is_some_and(|matrix| matrix.inverse().is_none()),
             origin: *origin,
             alignment: *alignment,
             fraction: *fraction,
@@ -23,6 +35,20 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             slot: slot.clone(),
             filter_quality: *filter_quality,
         },
+        WidgetKind::InlineScale {
+            font_size, scaler, ..
+        } => {
+            let scaler = scaler.unwrap_or_else(|| environment_text_scaler(context));
+            let font_size = font_size
+                .or_else(|| context.depend_shared::<TextStyle>().map(|style| style.size))
+                .unwrap_or_else(|| TextStyle::default().size);
+            let scale = if font_size > 0. {
+                scaler.scale(font_size) / font_size
+            } else {
+                0.
+            };
+            RenderKind::InlineScale { scale }
+        }
         WidgetKind::Affine { controller, .. } => RenderKind::Affine {
             controller: controller.clone(),
         },
@@ -75,17 +101,28 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x,
             sigma_y,
             controller,
+            profile,
+            tile_mode,
+            sample_bounds,
             ..
         } => RenderKind::Blur {
             sigma_x: *sigma_x,
             sigma_y: *sigma_y,
             controller: controller.clone(),
+            profile: *profile,
+            tile_mode: *tile_mode,
+            sample_bounds: *sample_bounds,
+        },
+        WidgetKind::ViewportStretch { axis, strength, .. } => RenderKind::ViewportStretch {
+            axis: *axis,
+            strength: *strength,
         },
         WidgetKind::DropShadow {
             offset,
             sigma_x,
             sigma_y,
             color,
+            shadow_only,
             controller,
             ..
         } => RenderKind::DropShadow {
@@ -93,17 +130,30 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             sigma_x: *sigma_x,
             sigma_y: *sigma_y,
             color: *color,
+            shadow_only: *shadow_only,
             controller: controller.clone(),
         },
+        WidgetKind::ImageFilterChain {
+            stages, enabled, ..
+        } => RenderKind::ImageFilterChain {
+            stages: stages.clone(),
+            enabled: *enabled,
+        },
         WidgetKind::ColorFiltered {
-            filter, controller, ..
+            filter,
+            controller,
+            source_bounded,
+            ..
         } => RenderKind::ColorFiltered {
             filter: filter.clone(),
+            source_bounded: *source_bounded,
             controller: controller.clone(),
         },
         WidgetKind::Blend { mode, .. } => RenderKind::Blend { mode: *mode },
         WidgetKind::ShaderMask {
-            shader, blend_mode, child,
+            shader,
+            blend_mode,
+            child,
         } => RenderKind::ShaderMask {
             shader: shader.clone(),
             blend_mode: *blend_mode,
@@ -116,6 +166,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             matrix,
             filter_config,
             backdrop_key,
+            grouped,
             ..
         } => RenderKind::BackdropFilter {
             blur: *blur,
@@ -123,7 +174,13 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             enabled: *enabled,
             matrix: *matrix,
             filter_config: filter_config.clone(),
-            backdrop_key: *backdrop_key,
+            backdrop_key: if *grouped {
+                context
+                    .depend::<crate::compositing::GroupKey>()
+                    .map(|key| key.0)
+            } else {
+                *backdrop_key
+            },
         },
         WidgetKind::AnnotatedRegion {
             annotation, sized, ..

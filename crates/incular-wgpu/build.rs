@@ -1,3 +1,16 @@
+#[allow(
+    dead_code,
+    unexpected_cfgs,
+    reason = "the renderer reads more of these tables, and sets `incular_d3d11` only for itself"
+)]
+#[path = "src/bind_layouts.rs"]
+mod bind_layouts;
+#[cfg(feature = "dx12")]
+mod dxil;
+#[cfg(feature = "metal")]
+mod metallib;
+#[cfg(any(feature = "dx12", feature = "metal"))]
+mod precompile;
 mod shader_source;
 
 use std::fmt::Write as _;
@@ -5,6 +18,8 @@ use std::{env, fs, path::PathBuf};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(incular_d3d11)");
+    println!("cargo:rustc-check-cfg=cfg(incular_precompiled)");
+    let web = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let native = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
         && env::var_os("CARGO_FEATURE_D3D11").is_some()
         && ["DX12", "VULKAN", "GL", "GPU_PROFILING"]
@@ -13,12 +28,41 @@ fn main() {
     if native {
         println!("cargo:rustc-cfg=incular_d3d11");
     }
+    // wgpu's DX12 backend runs on Windows unless native Direct3D 11 replaces it.
+    #[cfg(feature = "dx12")]
+    let mut dx12 = (env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") && !native)
+        .then(dxil::Precompiler::new);
+    // wgpu's Metal backend runs on Apple platforms.
+    #[cfg(feature = "metal")]
+    let mut metal = (env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("apple"))
+        .then(metallib::Precompiler::new);
+    // The renderer looks precompiled pipelines up when a backend has them.
+    #[cfg(feature = "dx12")]
+    let precompiled = dx12.is_some();
+    #[cfg(not(feature = "dx12"))]
+    let precompiled = false;
+    #[cfg(feature = "metal")]
+    let precompiled = precompiled || metal.is_some();
+    if precompiled {
+        println!("cargo:rustc-cfg=incular_precompiled");
+    }
+    // Read by dependents as `DEP_INCULAR_WGPU_D3D11` and `DEP_INCULAR_WGPU_OUT_DIR`.
+    println!("cargo::metadata=d3d11={}", u8::from(native));
     let source_dir = PathBuf::from("src/shaders");
     println!("cargo:rerun-if-changed={}", source_dir.display());
     println!("cargo:rerun-if-changed=src/soft_clip.wgsl");
+    println!("cargo:rerun-if-changed=src/slot_table.wgsl");
     println!("cargo:rerun-if-changed=src/clip_math.wgsl");
     println!("cargo:rerun-if-changed=src/artistic_blend.wgsl");
+    println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
+    println!("cargo:rerun-if-changed=src/image_sampling.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_sample.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_geometry.wgsl");
+    println!("cargo:rerun-if-changed=src/gradient_dither.wgsl");
+    println!("cargo:rerun-if-changed=src/convex_scan_coverage.wgsl");
+    println!("cargo:rerun-if-changed=src/color_filter_math.wgsl");
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo provides OUT_DIR"));
+    println!("cargo::metadata=out_dir={}", output.display());
     let mut paths: Vec<_> = fs::read_dir(&source_dir)
         .expect("built-in shader directory")
         .map(|entry| entry.expect("shader directory entry").path())
@@ -31,6 +75,9 @@ fn main() {
     let mut bindings = String::new();
     #[cfg(feature = "d3d11")]
     let mut native_bindings = String::new();
+    // Every entry point's FXC bytecode, so apps skip runtime compiles.
+    #[cfg(feature = "d3d11")]
+    let mut precompiled = String::new();
     for path in paths {
         let base = fs::read_to_string(&path).expect("read built-in shader");
         let name = path
@@ -38,23 +85,38 @@ fn main() {
             .expect("shader stem")
             .to_str()
             .expect("UTF-8 shader name");
-        let base = shader_source::with_shared_functions(name, base);
+        let base = shader_source::with_slots(
+            name,
+            shader_source::with_shared_functions(name, base),
+            native,
+        );
         #[cfg(feature = "d3d11")]
-        if native && name != "bootstrap_shader" {
-            fs::write(output.join(format!("{name}.hlsl")), direct3d_shader(&base))
-                .expect("write D3D11 shader");
+        if native && !matches!(name, "bootstrap_shader" | "raw_image_mip_shader") {
+            let (hlsl, entries) = direct3d_shader(&base);
+            fs::write(output.join(format!("{name}.hlsl")), &hlsl).expect("write D3D11 shader");
             writeln!(native_bindings,r#"pub(crate) const {}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl"));"#,name.to_ascii_uppercase()).expect("write to String");
+            precompile(&output, name, &hlsl, &entries, &mut precompiled);
         }
-        let source = shader_source::with_soft_clip(name, base, native);
+        let source = shader_source::with_soft_clip(name, base, native, web);
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
             panic!("{}: {}", path.display(), error.emit_to_string(&source))
         });
-        naga::valid::Validator::new(
+        let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
         .validate(&module)
         .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        #[cfg(feature = "dx12")]
+        if let Some(dx12) = &mut dx12 {
+            dx12.add(&output, name, &module, &info);
+        }
+        #[cfg(feature = "metal")]
+        if let Some(metal) = &mut metal {
+            metal.add(&output, name, &module, &info);
+        }
+        #[cfg(not(any(feature = "dx12", feature = "metal")))]
+        let _ = info;
         let bytes = postcard::to_allocvec(&module).expect("serialize built-in shader");
         fs::write(output.join(format!("{name}.naga")), bytes).expect("write shader IR");
         writeln!(
@@ -66,14 +128,31 @@ fn main() {
     }
     #[cfg(feature = "d3d11")]
     if native {
+        writeln!(
+            native_bindings,
+            "/// FXC bytecode compiled at build time, by HLSL source and entry point.
+pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
+{precompiled}];"
+        )
+        .expect("write to String");
         fs::write(output.join("d3d11_shaders.rs"), native_bindings)
             .expect("write D3D11 shader bindings");
+    }
+    #[cfg(feature = "dx12")]
+    if let Some(dx12) = dx12 {
+        dx12.finish(&output);
+    }
+    #[cfg(feature = "metal")]
+    if let Some(metal) = metal {
+        metal.finish(&output);
     }
     fs::write(output.join("built_in_shaders.rs"), bindings).expect("write shader bindings");
 }
 
+/// The Shader Model 5 HLSL of `source`, and each entry point with whether
+/// it is a vertex stage.
 #[cfg(feature = "d3d11")]
-fn direct3d_shader(source: &str) -> String {
+fn direct3d_shader(source: &str) -> (String, Vec<(String, bool)>) {
     use naga_d3d11::{
         back::hlsl,
         front::wgsl,
@@ -98,5 +177,128 @@ fn direct3d_shader(source: &str) -> String {
             "stable shader entry point"
         );
     }
-    output
+    let entries = module
+        .entry_points
+        .iter()
+        .map(|entry| {
+            (
+                entry.name.clone(),
+                entry.stage == naga_d3d11::ShaderStage::Vertex,
+            )
+        })
+        .collect();
+    (output, entries)
+}
+
+/// Compiles every entry point of `hlsl` with FXC, exactly as the renderer
+/// would at runtime (same profiles and flags, so the bytecode and pixels are
+/// identical), and lists the results in `table`. FXC ships only with
+/// Windows: on other build hosts nothing is listed and the renderer
+/// compiles at runtime as before.
+#[cfg(feature = "d3d11")]
+fn precompile(
+    output: &std::path::Path,
+    name: &str,
+    hlsl: &str,
+    entries: &[(String, bool)],
+    table: &mut String,
+) {
+    #[cfg(windows)]
+    for (entry, vertex) in entries {
+        let profile = if *vertex { c"vs_5_0" } else { c"ps_5_0" };
+        let entry_name = std::ffi::CString::new(entry.as_str()).expect("entry point name");
+        let code = fxc::compile(hlsl.as_bytes(), &entry_name, profile)
+            .unwrap_or_else(|error| panic!("{name}::{entry}: {error}"));
+        let file = format!("{name}.{entry}.dxbc");
+        fs::write(output.join(&file), code).expect("write D3D11 bytecode");
+        writeln!(
+            table,
+            r#"    ({}, "{entry}", include_bytes!(concat!(env!("OUT_DIR"), "/{file}"))),"#,
+            name.to_ascii_uppercase()
+        )
+        .expect("write to String");
+    }
+    #[cfg(not(windows))]
+    let _ = (output, name, hlsl, entries, table);
+}
+
+/// A minimal binding to the system FXC (`d3dcompiler_47.dll`), the same
+/// compiler the renderer calls at runtime.
+#[cfg(all(windows, feature = "d3d11"))]
+mod fxc {
+    use std::ffi::{CStr, c_void};
+
+    #[repr(C)]
+    struct BlobVtbl {
+        _query_interface: usize,
+        _add_ref: usize,
+        release: unsafe extern "system" fn(*mut Blob) -> u32,
+        buffer_pointer: unsafe extern "system" fn(*mut Blob) -> *mut c_void,
+        buffer_size: unsafe extern "system" fn(*mut Blob) -> usize,
+    }
+    #[repr(C)]
+    struct Blob {
+        vtbl: *const BlobVtbl,
+    }
+
+    #[link(name = "d3dcompiler")]
+    unsafe extern "system" {
+        #[allow(clippy::too_many_arguments)]
+        fn D3DCompile(
+            source: *const c_void,
+            source_len: usize,
+            source_name: *const i8,
+            defines: *const c_void,
+            include: *mut c_void,
+            entry: *const i8,
+            target: *const i8,
+            flags1: u32,
+            flags2: u32,
+            code: *mut *mut Blob,
+            errors: *mut *mut Blob,
+        ) -> i32;
+    }
+
+    /// Copies a blob's bytes and releases it.
+    fn take(blob: *mut Blob) -> Vec<u8> {
+        // SAFETY: `blob` is a live ID3DBlob returned by D3DCompile; its
+        // buffer stays valid until the Release below.
+        unsafe {
+            let vtbl = &*(*blob).vtbl;
+            let data = (vtbl.buffer_pointer)(blob).cast::<u8>();
+            let bytes = std::slice::from_raw_parts(data, (vtbl.buffer_size)(blob)).to_vec();
+            (vtbl.release)(blob);
+            bytes
+        }
+    }
+
+    pub(crate) fn compile(source: &[u8], entry: &CStr, profile: &CStr) -> Result<Vec<u8>, String> {
+        let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
+        // SAFETY: the source slice and C strings outlive the call, and the
+        // out pointers are valid. Flags are 0, as in the renderer.
+        let result = unsafe {
+            D3DCompile(
+                source.as_ptr().cast(),
+                source.len(),
+                std::ptr::null(),
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                entry.as_ptr(),
+                profile.as_ptr(),
+                0,
+                0,
+                &mut code,
+                &mut errors,
+            )
+        };
+        let messages = (!errors.is_null()).then(|| take(errors));
+        if result < 0 || code.is_null() {
+            let text = messages.map(|m| String::from_utf8_lossy(&m).into_owned());
+            return Err(format!(
+                "D3DCompile failed ({result:#x}): {}",
+                text.unwrap_or_default()
+            ));
+        }
+        Ok(take(code))
+    }
 }

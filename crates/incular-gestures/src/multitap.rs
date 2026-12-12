@@ -135,7 +135,9 @@ impl MultiTapGestureRecognizer {
         self.link.add(event.pointer);
         let long_tap = (self.long_tap_delay > Duration::ZERO).then(|| {
             let order = self.next_timer_order;
-            self.next_timer_order = order.checked_add(1).expect("long tap timer order exhausted");
+            self.next_timer_order = order
+                .checked_add(1)
+                .expect("long tap timer order exhausted");
             (event.time + self.long_tap_delay, order)
         });
         self.gestures.insert(
@@ -218,14 +220,21 @@ impl MultiTapGestureRecognizer {
     pub fn poll(&mut self, now: Instant) {
         // Dart's timers run by deadline, using registration order for ties.
         // Pointer IDs do not determine which held contact fires first.
-        let mut due: Vec<_> = self.gestures.iter().filter_map(|(&pointer, gesture)| {
-            let (deadline, order) = gesture.long_tap?;
-            (deadline <= now).then_some((deadline, order, pointer))
-        }).collect();
+        let mut due: Vec<_> = self
+            .gestures
+            .iter()
+            .filter_map(|(&pointer, gesture)| {
+                let (deadline, order) = gesture.long_tap?;
+                (deadline <= now).then_some((deadline, order, pointer))
+            })
+            .collect();
         due.sort_unstable();
 
         for (_, _, pointer) in due {
-            let gesture = self.gestures.get_mut(&pointer).expect("due long tap is tracked");
+            let gesture = self
+                .gestures
+                .get_mut(&pointer)
+                .expect("due long tap is tracked");
             gesture.long_tap = None;
             let details = TapDownDetails {
                 global_position: gesture.last.0,
@@ -309,8 +318,20 @@ pub struct SerialTapCancelDetails {
 pub struct SerialTapUpDetails {
     pub global_position: Offset,
     pub local_position: Offset,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub count: u32,
+}
+
+impl Default for SerialTapUpDetails {
+    fn default() -> Self {
+        Self {
+            global_position: Offset::ZERO,
+            local_position: Offset::ZERO,
+            kind: None,
+            count: 1,
+        }
+    }
 }
 
 /// Flutter `_TapTracker`.
@@ -495,7 +516,10 @@ impl SerialTapGestureRecognizer {
                     self.reset();
                 }
             }
-            PointerPhase::Cancel | PointerPhase::Down | PointerPhase::Enter | PointerPhase::Exit => {}
+            PointerPhase::Cancel
+            | PointerPhase::Down
+            | PointerPhase::Enter
+            | PointerPhase::Exit => {}
         }
     }
 
@@ -513,7 +537,10 @@ impl SerialTapGestureRecognizer {
 
     /// Flutter `rejectGesture`.
     pub fn reject_gesture(&mut self, pointer: u64) {
-        if self.pending_tap.is_some_and(|pending| pending.tracker.pointer == pointer) {
+        if self
+            .pending_tap
+            .is_some_and(|pending| pending.tracker.pointer == pointer)
+        {
             // The arena has already decided. Don't resolve a second time.
             self.cancel_pending_tap(false);
             self.reset();
@@ -569,7 +596,7 @@ impl SerialTapGestureRecognizer {
             callback(SerialTapUpDetails {
                 global_position: event.position,
                 local_position: event.local_position,
-                kind: tracker.kind,
+                kind: Some(tracker.kind),
                 count: self.count(),
             });
         }

@@ -70,7 +70,7 @@ fn duplicate_key_is_rejected_before_retaking_a_skipped_descendant(reuse_wrapper:
     };
     assert!(matches!(
         *source,
-        TreeError::DuplicateGlobalKey { key: Key::Global(found) } if found == key
+        TreeError::DuplicateGlobalKey { key: Key::Global(found), .. } if found == key
     ));
     assert_eq!(
         tree.children(root).expect("retained children"),

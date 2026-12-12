@@ -142,18 +142,14 @@ fn alignment_lerp_extrapolated(h: &mut FrameHarness) {
 
 fn hsv_lerp_hue_wrap(h: &mut FrameHarness) {
     h.value("hue", || {
-        f64::from(
-            HsvColor::new(300., 1., 1., 1.)
-                .lerp(&HsvColor::new(360., 1., 1., 1.), 0.5)
-                .hue,
-        )
+        HsvColor::new(300., 1., 1., 1.)
+            .lerp(&HsvColor::new(360., 1., 1., 1.), 0.5)
+            .hue
     });
     h.value("saturation", || {
-        f64::from(
-            HsvColor::new(300., 1., 1., 1.)
-                .lerp(&HsvColor::new(360., 0.5, 1., 1.), 0.5)
-                .saturation,
-        )
+        HsvColor::new(300., 1., 1., 1.)
+            .lerp(&HsvColor::new(360., 0.5, 1., 1.), 0.5)
+            .saturation
     });
     h.mount(|_| {
         Center::new(probe(

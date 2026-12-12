@@ -1,11 +1,39 @@
 //! One presented window: renderer, layout metrics and retry pacing.
 
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::compositor::{Completion, Compositor, CompositorLink};
 use crate::{PresentationRetry, render_metrics};
 use incular_core::time::Instant;
 use incular_platform::{PhysicalSize, WindowId, WindowMetrics};
 use incular_rendering::DisplayList;
 use incular_runtime::{Application, GpuSample, Screenshot};
-use incular_wgpu::{FrameOutcome, RenderStats, RendererError, WgpuRenderer};
+use incular_wgpu::{
+    CapturedFrame, DrawSource, FrameOutcome, GpuFrameTimings, RenderStats, RendererError,
+    WgpuRenderer,
+};
+
+/// One window's renderer, shared between the UI thread and the compositor
+/// thread.
+///
+/// `None` once the owning surface dropped: queued frames find it empty and
+/// are discarded, so the renderer never drops on the worker.
+pub(crate) type RendererSlot = Arc<Mutex<Option<WgpuRenderer>>>;
+
+/// Locks `slot`. A poisoned lock means a render panicked on the compositor
+/// thread, which re-raises that panic when the shell drains completions.
+pub(crate) fn lock(slot: &RendererSlot) -> MutexGuard<'_, Option<WgpuRenderer>> {
+    slot.lock()
+        .expect("renderer lock poisoned by a panic on the compositor thread")
+}
+
+/// Frames a threaded surface may have queued or presenting at once: one on
+/// screen's way and one waiting behind it, as in Flutter's raster pipeline.
+/// The UI thread builds no further frame until one of them settles, so
+/// presentation still paces the application.
+const PIPELINE_DEPTH: u8 = 2;
 
 /// The renderer of one runtime window together with the metrics its content
 /// was laid out for and the pacing of skipped presentations.
@@ -13,11 +41,22 @@ use incular_wgpu::{FrameOutcome, RenderStats, RendererError, WgpuRenderer};
 /// Keeping the three together lets [`Self::resize`] keep the surface size and
 /// the reported metrics consistent, and lets [`Self::present`] settle pacing
 /// and runtime bookkeeping in one place for every shell.
+///
+/// A surface presents either inline, blocking the caller until the frame is
+/// on screen, or through a [`Compositor`] thread
+/// ([`Self::threaded`]); there [`Self::present`] only queues the frame and
+/// [`Self::settle`] completes the bookkeeping once it finished.
 pub struct HostSurface {
     id: WindowId,
-    renderer: WgpuRenderer,
+    renderer: RendererSlot,
     retry: PresentationRetry,
     metrics: WindowMetrics,
+    #[cfg(not(target_arch = "wasm32"))]
+    compositor: Option<CompositorLink>,
+    requests: FrameRequests,
+    /// Copied into every frame's requests: see `set_draw_attribution`.
+    draw_attribution: bool,
+    in_flight: u8,
 }
 
 /// What [`HostSurface::resize`] changed.
@@ -30,28 +69,151 @@ pub struct ResizeOutcome {
     pub redraw: bool,
 }
 
-/// The settled result of one [`HostSurface::present`] call.
+/// The settled result of one presented frame.
 #[derive(Debug)]
 pub enum PresentOutcome {
     /// The frame reached the screen.
-    Presented(RenderStats),
+    Presented {
+        /// What the renderer did for the frame.
+        stats: RenderStats,
+        /// The latest resolved GPU timing sample, when supported.
+        gpu: Option<GpuFrameTimings>,
+        /// The pictures that started the most draws, most first, while
+        /// [`HostSurface::set_draw_attribution`] is on; empty otherwise.
+        sources: Vec<DrawSource>,
+    },
+    /// The screen already showed this frame's scene; nothing was drawn.
+    Unchanged,
     /// The renderer skipped the frame; pacing decides when to retry.
     Skipped,
     /// The renderer failed. The runtime simulation waiters were failed with
     /// the error and no automatic retry is armed.
     Failed(RendererError),
+    /// The frame was handed to the compositor thread. Its outcome arrives
+    /// later through [`HostSurface::settle`].
+    Queued,
+}
+
+/// Exclusive access to a surface's renderer. On a threaded surface, holding
+/// it keeps the compositor thread from rendering this window.
+pub struct RendererGuard<'a>(MutexGuard<'a, Option<WgpuRenderer>>);
+
+impl Deref for RendererGuard<'_> {
+    type Target = WgpuRenderer;
+
+    fn deref(&self) -> &WgpuRenderer {
+        self.0.as_ref().expect("a live surface keeps its renderer")
+    }
+}
+
+impl DerefMut for RendererGuard<'_> {
+    fn deref_mut(&mut self) -> &mut WgpuRenderer {
+        self.0.as_mut().expect("a live surface keeps its renderer")
+    }
+}
+
+/// A frame the renderer finished, with what must be read from the renderer
+/// right after it (on whichever thread rendered it).
+#[derive(Debug)]
+pub(crate) struct Rendered {
+    result: Result<FrameOutcome, RendererError>,
+    gpu: Option<GpuFrameTimings>,
+    capture: Option<Result<CapturedFrame, String>>,
+    sources: Vec<DrawSource>,
+}
+
+/// What the shell asked of the next frame, applied by whichever thread
+/// renders it so the UI thread never waits on the renderer for them.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct FrameRequests {
+    capture: bool,
+    present_unchanged: bool,
+    draw_attribution: bool,
+}
+
+/// Renders one frame, honoring what was requested for it.
+pub(crate) fn render_frame(
+    renderer: &mut WgpuRenderer,
+    list: &DisplayList,
+    scale_factor: f64,
+    requests: FrameRequests,
+) -> Rendered {
+    if requests.capture {
+        renderer.request_capture();
+    }
+    if requests.present_unchanged {
+        renderer.forget_presented_scene();
+    }
+    renderer.set_draw_attribution(requests.draw_attribution);
+    let result = renderer.render(list, scale_factor);
+    let presented = matches!(result, Ok(FrameOutcome::Presented(_)));
+    Rendered {
+        sources: if presented && requests.draw_attribution {
+            top_draw_sources(renderer.draw_sources())
+        } else {
+            Vec::new()
+        },
+        gpu: presented.then(|| renderer.gpu_frame_timings()).flatten(),
+        // Only a frame asked for a capture answers capture waiters: one already
+        // in flight when the request came must leave them pending.
+        capture: (presented && requests.capture).then(|| {
+            renderer
+                .take_capture()
+                .unwrap_or_else(|| Err("the renderer did not return a capture".into()))
+        }),
+        result,
+    }
+}
+
+/// The most draw sources a frame reports.
+const TOP_DRAW_SOURCES: usize = 8;
+
+/// `sources` summed per picture, the [`TOP_DRAW_SOURCES`] that started
+/// the most batches first.
+fn top_draw_sources(sources: &[DrawSource]) -> Vec<DrawSource> {
+    let mut top: Vec<DrawSource> = Vec::new();
+    for source in sources {
+        match top.iter_mut().find(|kept| kept.picture == source.picture) {
+            Some(kept) => kept.batches = kept.batches.saturating_add(source.batches),
+            None => top.push(*source),
+        }
+    }
+    top.sort_unstable_by_key(|source| std::cmp::Reverse(source.batches));
+    top.truncate(TOP_DRAW_SOURCES);
+    top
 }
 
 impl HostSurface {
-    /// Wraps a renderer created for `id` at `metrics`.
+    /// Wraps a renderer created for `id` at `metrics` that presents inline,
+    /// on the thread that calls [`Self::present`].
     #[must_use]
     pub fn new(id: WindowId, renderer: WgpuRenderer, metrics: WindowMetrics) -> Self {
         Self {
             id,
-            renderer,
+            renderer: Arc::new(Mutex::new(Some(renderer))),
             retry: PresentationRetry::new(),
             metrics,
+            #[cfg(not(target_arch = "wasm32"))]
+            compositor: None,
+            requests: FrameRequests::default(),
+            draw_attribution: false,
+            in_flight: 0,
         }
+    }
+
+    /// Wraps a renderer created for `id` at `metrics` that presents on
+    /// `compositor`'s thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn threaded(
+        id: WindowId,
+        renderer: WgpuRenderer,
+        metrics: WindowMetrics,
+        compositor: &Compositor,
+    ) -> Self {
+        let mut surface = Self::new(id, renderer, metrics);
+        surface.compositor = Some(compositor.link());
+        surface
     }
 
     /// The runtime window this surface presents.
@@ -66,15 +228,26 @@ impl HostSurface {
         self.metrics
     }
 
-    /// The renderer, for capability and diagnostics queries.
+    /// Locks the renderer. On a threaded surface this waits for a frame the
+    /// compositor thread is rendering for this window, so keep per-frame
+    /// paths on [`Self::idle_renderer`].
     #[must_use]
-    pub const fn renderer(&self) -> &WgpuRenderer {
-        &self.renderer
+    pub fn renderer(&self) -> RendererGuard<'_> {
+        RendererGuard(lock(&self.renderer))
     }
 
-    /// The renderer, for captures, idle trimming and texture reclamation.
-    pub const fn renderer_mut(&mut self) -> &mut WgpuRenderer {
-        &mut self.renderer
+    /// The renderer when no frame of this window is queued or presenting, so
+    /// locking it never waits. Idle maintenance such as trimming uses this:
+    /// a window with frames in flight is not idle.
+    #[must_use]
+    pub fn idle_renderer(&self) -> Option<RendererGuard<'_>> {
+        (self.in_flight == 0).then(|| self.renderer())
+    }
+
+    /// Frames queued on the compositor thread or presenting there.
+    #[must_use]
+    pub const fn frames_in_flight(&self) -> u8 {
+        self.in_flight
     }
 
     /// The presentation retry pacing.
@@ -88,18 +261,46 @@ impl HostSurface {
         &mut self.retry
     }
 
+    /// Reads back the next presented frame for a pending simulation capture.
+    pub const fn request_capture(&mut self) {
+        self.requests.capture = true;
+    }
+
+    /// Presents the next frame even if the screen should already show its
+    /// scene, for when the platform may have dropped the window's pixels.
+    pub const fn forget_presented_scene(&mut self) {
+        self.requests.present_unchanged = true;
+    }
+
+    /// Reports, with each presented frame, which pictures started the most
+    /// draws ([`PresentOutcome::Presented`]'s `sources`). Diagnostics turn
+    /// it on; it costs a little bookkeeping per picture while on.
+    pub const fn set_draw_attribution(&mut self, enabled: bool) {
+        self.draw_attribution = enabled;
+    }
+
+    /// Whether the shell may build a frame now. A threaded surface with a
+    /// full pipeline answers `false`: the shell keeps the demand and asks
+    /// again after [`Self::settle`].
+    #[must_use]
+    pub const fn ready_for_frame(&self) -> bool {
+        self.in_flight < PIPELINE_DEPTH
+    }
+
     /// Applies a new native surface size and scale factor.
     pub fn resize(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
         let metrics = WindowMetrics::new(size, scale_factor);
         let metrics_changed = self.metrics != metrics;
-        let surface_size_changed = self.renderer.physical_size() != size;
+        let mut renderer = self.renderer();
+        let surface_size_changed = renderer.physical_size() != size;
         if !metrics_changed && !surface_size_changed {
             return ResizeOutcome::default();
         }
-        self.metrics = metrics;
         if surface_size_changed {
-            self.renderer.resize(size);
+            renderer.resize(size);
         }
+        drop(renderer);
+        self.metrics = metrics;
         let redraw = !size.is_zero();
         if redraw {
             // A usable size makes attempts useful again: clear any backoff
@@ -112,11 +313,66 @@ impl HostSurface {
         }
     }
 
-    /// Renders `list` and settles pacing, presentation, render metrics and
-    /// simulation captures with the runtime.
-    pub fn present(&mut self, application: &mut Application, list: &DisplayList) -> PresentOutcome {
+    /// Presents `list`. An inline surface renders it now and settles pacing,
+    /// presentation, render metrics and simulation captures with the
+    /// runtime; a threaded surface queues it and answers
+    /// [`PresentOutcome::Queued`], leaving that to [`Self::settle`].
+    pub fn present(&mut self, application: &mut Application, list: DisplayList) -> PresentOutcome {
+        let mut requests = std::mem::take(&mut self.requests);
+        requests.draw_attribution = self.draw_attribution;
+        #[cfg(not(target_arch = "wasm32"))]
+        let list = match &self.compositor {
+            Some(compositor) => match compositor.submit(
+                self.id,
+                &self.renderer,
+                list,
+                self.metrics.scale_factor,
+                requests,
+            ) {
+                Ok(()) => {
+                    self.in_flight += 1;
+                    return PresentOutcome::Queued;
+                }
+                // The worker is gone; it re-raises its panic when the shell
+                // drains completions. Present this frame inline meanwhile.
+                Err(list) => list,
+            },
+            None => list,
+        };
+        let rendered = render_frame(
+            &mut self.renderer(),
+            &list,
+            self.metrics.scale_factor,
+            requests,
+        );
+        self.settle_rendered(application, rendered)
+    }
+
+    /// Settles a frame the compositor thread finished for this surface. The
+    /// pipeline has room again, so the shell should request a frame if the
+    /// application still wants one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn settle(
+        &mut self,
+        application: &mut Application,
+        completion: Completion,
+    ) -> PresentOutcome {
+        debug_assert_eq!(
+            completion.window(),
+            self.id,
+            "completion for another window"
+        );
+        self.in_flight = self.in_flight.saturating_sub(1);
+        self.settle_rendered(application, completion.into_rendered())
+    }
+
+    fn settle_rendered(
+        &mut self,
+        application: &mut Application,
+        rendered: Rendered,
+    ) -> PresentOutcome {
         let id = self.id;
-        match self.renderer.render(list, self.metrics.scale_factor) {
+        match rendered.result {
             Ok(outcome) => {
                 // Settle pacing first: skips arm a deadline (or park dormant)
                 // instead of requesting an immediate redraw, so no path can
@@ -124,6 +380,14 @@ impl HostSurface {
                 self.retry.note_outcome(&outcome, Instant::now());
                 let stats = match outcome {
                     FrameOutcome::Presented(stats) => stats,
+                    FrameOutcome::Unchanged => {
+                        // The window shows the requested scene: settle the
+                        // frame as presented, with no render work to report.
+                        application.note_presented(id, true);
+                        application.note_render_metrics(id, Default::default(), None);
+                        application.complete_simulation_frame(id, true, None);
+                        return PresentOutcome::Unchanged;
+                    }
                     FrameOutcome::Skipped(_) => {
                         // Skipped attempts record no presentation and an empty
                         // metrics sample; simulator waiters stay pending for
@@ -135,13 +399,14 @@ impl HostSurface {
                     }
                 };
                 application.note_presented(id, true);
-                let gpu = self.renderer.gpu_frame_timings().map(|timing| GpuSample {
+                let gpu = rendered.gpu;
+                let sample = gpu.map(|timing| GpuSample {
                     supported: true,
                     frame: timing.frame,
                     main_pass_us: timing.main_pass_us,
                 });
-                application.note_render_metrics(id, render_metrics(&stats), gpu);
-                let capture = self.renderer.take_capture().map(|result| {
+                application.note_render_metrics(id, render_metrics(&stats), sample);
+                let capture = rendered.capture.map(|result| {
                     result.and_then(|frame| {
                         Screenshot::from_rgba8(frame.width, frame.height, frame.rgba8)
                             .map_err(|error| error.to_string())
@@ -150,7 +415,11 @@ impl HostSurface {
                 application.complete_simulation_frame(id, true, capture);
                 // Presented frames never re-request: the next frame comes from
                 // normal application demand.
-                PresentOutcome::Presented(stats)
+                PresentOutcome::Presented {
+                    stats,
+                    gpu,
+                    sources: rendered.sources,
+                }
             }
             Err(error) => {
                 if matches!(error, RendererError::OutOfMemory) {
@@ -165,5 +434,26 @@ impl HostSurface {
                 PresentOutcome::Failed(error)
             }
         }
+    }
+}
+
+impl Drop for HostSurface {
+    fn drop(&mut self) {
+        // Drop the renderer here, on the owning thread, after any frame the
+        // compositor is rendering for it; frames still queued find the slot
+        // empty and are discarded.
+        let renderer = match self.renderer.lock() {
+            Ok(mut slot) => slot.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        drop(renderer);
+    }
+}
+
+impl incular_wgpu::ReclaimStaleTextures for HostSurface {
+    /// Reclaims through the renderer lock, so the maintenance pass that
+    /// visits every surface still runs on the owning thread.
+    fn reclaim_stale_textures(&mut self) -> usize {
+        self.renderer().reclaim_stale_textures()
     }
 }

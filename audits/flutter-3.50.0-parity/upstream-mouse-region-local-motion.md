@@ -148,3 +148,33 @@ device's saved hit stays inline. Physical pointer motion continues to
 deliver its enter, exit and hover callbacks immediately.
 
 Three direct native fixtures and 60 adjacent pointer, cursor and input checks passed.
+
+## Compositing and diagnostics
+
+The four relevant `widgets/mouse_region_test.dart` originals pass
+unchanged on the pinned Linux tester. Native data comes from the retained
+compositor and actual callback configuration, not a separate fixture model.
+
+| Registration | Evidence and remaining difference |
+| --- | --- |
+| :767 child compositing | Paired mismatch. Flutter changes its propagated `needsCompositing` flag. Incular keeps the exact MouseRegion render ID and no owned layer in both cases. The real child boundary owns an independent layer and removing the boundary removes that layer. |
+| :855 inert region compositing | Paired mismatch. Flutter retains one root TransformLayer; Incular retains three logical transform nodes, including coordinate spaces, not three additional offscreen passes. The scaled childless region owns no layer and the entire native compositor tree stays identical when the connected pointer's region gains a hover callback. |
+| :1915 default diagnostics | Exact ordered opaque behavior, no listeners and missing parent data, constraints and size before layout. Deferred cursor and default opacity are omitted. |
+| :1937 configured diagnostics | Paired mismatch. The callback order and click cursor label agree before layout; mounted diagnostics use real geometry and physical moves call all three callbacks. Flutter can still inspect the retired object and report `invalid for MouseTracker`. Incular rejects diagnostics on the retired generation. An authored comparison holds a pointer inside during removal: no stale exit is sent and a new region gets exactly one enter on remount. |
+
+The diagnostics read only the existing widget/render data and do not
+refresh hover hits or schedule a frame. Native hit-behavior defaults and
+the independent `opaque`/blocks-siblings flag remain distinct.
+All 15 focused native MouseRegion tests, the three exact originals and
+the authored detached-region Flutter control passed.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/mouse_region_test.dart \
+  'needsCompositing set when parent class needsCompositing is set' \
+  'needsCompositing is always false' \
+  "RenderMouseRegion's debugFillProperties when default" \
+  "RenderMouseRegion's debugFillProperties when full"
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_mouse_region_parity --test flutter350_pointer_listener_diagnostics \
+  -- --test-threads=1
+```

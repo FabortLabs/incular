@@ -423,3 +423,252 @@ fn a_child_without_any_layout_id_is_rejected() {
             if reason == "child at position 0 has no LayoutId"
     ));
 }
+
+#[test]
+fn one_delegate_reenters_for_nested_layouts_without_replacing_the_outer_slots() {
+    let log = Rc::new(RefCell::new(Observations::default()));
+    let delegate = Rc::new(Delegate {
+        id: 42,
+        relayout: false,
+        mode: Mode::Regular,
+        log: log.clone(),
+    });
+    let fixed = |name, width, height| {
+        Widget::from(SizedBox::new().width(width).height(height)).with_key(name)
+    };
+    let inner = Widget::from(CustomMultiChildLayout::with_shared_delegate(
+        delegate.clone(),
+        [
+            LayoutId::new(0usize, fixed("inner zero", 150., 100.)),
+            LayoutId::new(1usize, fixed("inner one", 100., 200.)),
+        ],
+    ))
+    .with_key("nested layout");
+    let outer = Widget::from(CustomMultiChildLayout::with_shared_delegate(
+        delegate.clone(),
+        [
+            LayoutId::new(0usize, inner),
+            LayoutId::new(1usize, fixed("outer one", 100., 200.)),
+        ],
+    ))
+    .with_key("outer layout");
+    let descriptor: Widget = Center::new(outer).into();
+
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(descriptor.clone()).unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    let observed = log.borrow();
+    assert_eq!(
+        observed.constraints,
+        [Constraints::loose(VIEW), Constraints::loose(PARENT)]
+    );
+    assert_eq!(
+        observed.laid_out,
+        [
+            (
+                42,
+                PARENT,
+                vec![Size::new(150., 100.), Size::new(100., 200.)],
+                false
+            ),
+            (42, PARENT, vec![PARENT, Size::new(100., 200.)], false),
+        ]
+    );
+    assert!(observed.asked.is_empty());
+    drop(observed);
+    let size = |name: &str| {
+        let element = tree.element_with_key(&Key::from(name)).unwrap();
+        tree.element_layout_size(element).unwrap()
+    };
+    assert_eq!(size("nested layout"), PARENT);
+    assert_eq!(size("outer layout"), PARENT);
+    assert_eq!(size("inner zero"), Size::new(150., 100.));
+    assert_eq!(size("inner one"), Size::new(100., 200.));
+    assert_eq!(size("outer one"), Size::new(100., 200.));
+
+    tree.update(root, descriptor).unwrap();
+    tree.layout(Constraints::tight(VIEW)).unwrap();
+    assert_eq!(log.borrow().laid_out.len(), 2);
+    assert!(log.borrow().asked.is_empty());
+    tree.verify_invariants().unwrap();
+}
+
+struct RecoverableLayout(IdCheck);
+
+impl MultiChildLayoutDelegate for RecoverableLayout {
+    fn get_size(&self, _: Constraints) -> Size {
+        PARENT
+    }
+
+    fn should_relayout(&self, _: &Self) -> bool {
+        true
+    }
+
+    fn perform_layout(&self, _: Size, ctx: &mut MultiChildLayoutContext<'_>) {
+        use incular_core::Offset;
+        use incular_widgets::MissingLayoutChild;
+
+        let bounds = Constraints::tight(Size::new(73., 42.));
+        assert!(ctx.has_child(0usize));
+        assert!(!ctx.has_child(1usize));
+        match self.0 {
+            IdCheck::Layout => assert_eq!(
+                ctx.try_layout_child(1usize, bounds),
+                Err(LayoutChildError::Missing(MissingLayoutChild(1usize.into())))
+            ),
+            IdCheck::Position => assert_eq!(
+                ctx.try_position_child(1usize, Offset::new(711., -349.)),
+                Err(MissingLayoutChild(1usize.into()))
+            ),
+            IdCheck::BadConstraints => {
+                assert_eq!(
+                    Constraints::try_new(-1., -2., -3., -4.),
+                    Err(incular_config::ConstraintError::Invalid)
+                );
+            }
+        }
+        assert_eq!(
+            ctx.try_layout_child(0usize, bounds),
+            Ok(Size::new(73., 42.))
+        );
+        ctx.try_position_child(0usize, Offset::new(13., 19.))
+            .unwrap();
+    }
+}
+
+#[test]
+fn invalid_slot_and_constraint_requests_leave_the_real_child_unmodified() {
+    use incular_core::{Offset, Rect};
+
+    for case in [IdCheck::Layout, IdCheck::Position, IdCheck::BadConstraints] {
+        let child =
+            Widget::from(LayoutId::new(0usize, SizedBox::square(1.))).with_key("valid child");
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Center::new(CustomMultiChildLayout::new(
+                RecoverableLayout(case),
+                [child],
+            ))
+            .into(),
+        )
+        .unwrap();
+        tree.layout(Constraints::tight(VIEW)).unwrap();
+        let child = tree.element_with_key(&"valid child".into()).unwrap();
+        assert_eq!(
+            tree.element_bounds(child),
+            Some(Rect::from_origin_size(
+                Offset::new(313., 169.),
+                Size::new(73., 42.)
+            ))
+        );
+        tree.verify_invariants().unwrap();
+    }
+}
+
+struct RelayoutAfterError {
+    stage: Rc<std::cell::Cell<u8>>,
+    relayout: LayoutRelayout,
+}
+
+impl MultiChildLayoutDelegate for RelayoutAfterError {
+    fn relayout(&self) -> Option<LayoutRelayout> {
+        Some(self.relayout.clone())
+    }
+
+    fn get_size(&self, _: Constraints) -> Size {
+        PARENT
+    }
+
+    fn should_relayout(&self, _: &Self) -> bool {
+        false
+    }
+
+    fn perform_layout(&self, _: Size, ctx: &mut MultiChildLayoutContext<'_>) {
+        use incular_core::Offset;
+
+        match self.stage.get() {
+            0 => {
+                ctx.layout_child(0usize, Constraints::tight(Size::new(100., 40.)));
+                ctx.position_child(0usize, Offset::new(5., 7.));
+            }
+            1 => {
+                ctx.layout_child(0usize, Constraints::tight(Size::new(135., 55.)));
+                ctx.position_child(1usize, Offset::new(77., 93.));
+            }
+            2 => {
+                ctx.layout_child(0usize, Constraints::tight(Size::new(73., 42.)));
+                ctx.position_child(0usize, Offset::new(13., 19.));
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn a_corrected_relayout_recovers_the_same_child_after_a_real_layout_failure() {
+    use incular_core::{Color, Offset, Rect};
+    use incular_rendering::PaintCommand;
+
+    let stage = Rc::new(std::cell::Cell::new(0));
+    let signal = LayoutRelayout::default();
+    let child = Widget::from(LayoutId::new(
+        0usize,
+        Widget::box_(Size::new(1., 1.), Color::WHITE),
+    ))
+    .with_key("recovering child");
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Center::new(CustomMultiChildLayout::new(
+            RelayoutAfterError {
+                stage: stage.clone(),
+                relayout: signal.clone(),
+            },
+            [child],
+        ))
+        .into(),
+    )
+    .unwrap();
+    let constraints = Constraints::tight(VIEW);
+    tree.layout(constraints).unwrap();
+    let _ = tree.paint();
+    let child = tree.element_with_key(&"recovering child".into()).unwrap();
+    let render = tree.render_id(child).unwrap();
+    assert_eq!(
+        tree.element_bounds(child),
+        Some(Rect::from_origin_size(
+            Offset::new(305., 157.),
+            Size::new(100., 40.)
+        ))
+    );
+
+    stage.set(1);
+    signal.notify();
+    let error = std::panic::catch_unwind(AssertUnwindSafe(|| tree.layout(constraints)))
+        .expect_err("invalid position request must abort the layout pass");
+    assert!(
+        error
+            .downcast_ref::<String>()
+            .unwrap()
+            .contains("MissingLayoutChild")
+    );
+
+    stage.set(2);
+    signal.notify();
+    tree.layout(constraints).unwrap();
+    assert_eq!(
+        tree.element_with_key(&"recovering child".into()),
+        Some(child)
+    );
+    assert_eq!(tree.render_id(child), Some(render));
+    assert_eq!(
+        tree.element_bounds(child),
+        Some(Rect::from_origin_size(
+            Offset::new(313., 169.),
+            Size::new(73., 42.)
+        ))
+    );
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
+        command, PaintCommand::Rect { rect, color } if rect.size == Size::new(73., 42.) && *color == Color::WHITE
+    )));
+    tree.verify_invariants().unwrap();
+}

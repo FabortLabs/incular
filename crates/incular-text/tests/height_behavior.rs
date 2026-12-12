@@ -132,7 +132,7 @@ fn inter_engine() -> TextEngine {
     let mut engine = TextEngine::new();
     engine.register_font_bytes(
         std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-text"),
             "/../incular-web/fonts/Inter-Regular.ttf"
         ))
         .expect("read Inter-Regular.ttf"),

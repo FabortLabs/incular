@@ -23,6 +23,7 @@ fn frame(runtime: &mut Runtime, size: Size) -> DisplayList {
 
 fn rectangles(picture: &DisplayList) -> Vec<(Rect, Color, bool)> {
     picture
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match *command {
@@ -137,6 +138,7 @@ fn transparent_color_still_emits_its_fill_with_no_border() {
     assert_eq!(rectangles(&list), [(AREA, Color::TRANSPARENT, true)]);
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::Border { .. }))

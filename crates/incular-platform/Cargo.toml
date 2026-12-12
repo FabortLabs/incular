@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-platform"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -32,7 +34,10 @@ url = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = { workspace = true }
-web-sys = { workspace = true, features = ["Element", "Event", "EventTarget", "Navigator", "Window"] }
+web-sys = { workspace = true, features = [
+    "CssStyleDeclaration", "Document", "DomRect", "Element", "Event", "EventInit", "EventTarget",
+    "HtmlElement", "KeyboardEvent", "Navigator", "Node", "NodeList", "Range", "Selection", "Window",
+] }
 
 [package.metadata.docs.rs]
 all-features = true

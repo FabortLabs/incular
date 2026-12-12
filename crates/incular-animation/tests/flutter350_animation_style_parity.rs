@@ -175,12 +175,23 @@ fn curve_blends_keep_nested_outputs_and_release_owned_storage() {
 
 #[test]
 fn an_unset_animation_style_omits_all_normal_diagnostic_properties() {
-    assert!(AnimationStyle::default().diagnostic_properties().next().is_none());
+    assert!(
+        AnimationStyle::default()
+            .diagnostic_properties()
+            .next()
+            .is_none()
+    );
     let actual = AnimationStyle::NO_ANIMATION
         .diagnostic_properties()
         .map(|property| property.to_string())
         .collect::<Vec<_>>();
-    assert_eq!(actual, ["duration: 0:00:00.000000", "reverseDuration: 0:00:00.000000"]);
+    assert_eq!(
+        actual,
+        [
+            "duration: 0:00:00.000000",
+            "reverseDuration: 0:00:00.000000"
+        ]
+    );
 }
 
 #[test]
@@ -227,10 +238,12 @@ fn an_empty_style_copy_compares_equal_and_hashes_identically() {
     assert_eq!(copy, original);
     assert_eq!(hash(&copy), hash(&original));
 
-    let style = |zero| AnimationStyle::new()
-        .curve(Curve::cubic_bezier(zero, 0.25, 0.5, 1.))
-        .reverse_curve(Curve::blend(Curve::EaseOut, Curve::Linear, 0.25))
-        .duration(Duration::from_secs(1));
+    let style = |zero| {
+        AnimationStyle::new()
+            .curve(Curve::cubic_bezier(zero, 0.25, 0.5, 1.))
+            .reverse_curve(Curve::blend(Curve::EaseOut, Curve::Linear, 0.25))
+            .duration(Duration::from_secs(1))
+    };
     let positive = style(0.);
     let negative = style(-0.);
     assert_eq!(positive, negative);
@@ -246,9 +259,14 @@ fn a_shared_style_is_borrowed_and_absent_styles_stay_absent() {
     use std::time::Duration;
 
     assert!(AnimationStyle::lerp_ref(None, None, 0.).is_none());
-    for style in [AnimationStyle::new(), AnimationStyle::new().duration(Duration::from_secs(1))] {
+    for style in [
+        AnimationStyle::new(),
+        AnimationStyle::new().duration(Duration::from_secs(1)),
+    ] {
         let result = AnimationStyle::lerp_ref(Some(&style), Some(&style), 0.5).unwrap();
-        let Cow::Borrowed(same) = result else { panic!("an identical style must not clone") };
+        let Cow::Borrowed(same) = result else {
+            panic!("an identical style must not clone")
+        };
         assert!(std::ptr::eq(same, &style));
     }
 

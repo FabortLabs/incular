@@ -93,13 +93,26 @@ impl Harness {
     }
 
     fn opacity(&self) -> f32 {
-        self.layers()
-            .into_iter()
-            .find_map(|kind| match kind {
-                LayerKind::Opacity { alpha } => Some(alpha),
-                _ => None,
-            })
-            .unwrap_or(1.)
+        self.opacities().first().copied().unwrap_or(1.)
+    }
+
+    fn opacities(&self) -> Vec<f32> {
+        // Opacity layers vanish at alpha 0 and 1, as in Flutter, so read
+        // the opacity render objects directly, in paint order.
+        let mut stack = self.tree.root().into_iter().collect::<Vec<_>>();
+        let mut out = Vec::new();
+        while let Some(id) = stack.pop() {
+            if let Some(alpha) = self
+                .tree
+                .render_id(id)
+                .and_then(|render| self.tree.content_opacity(render))
+            {
+                out.push(alpha);
+            }
+            let children = self.tree.children(id).unwrap_or(&[]);
+            stack.extend(children.iter().rev().copied());
+        }
+        out
     }
 }
 
@@ -122,8 +135,13 @@ fn chains_play_on_mount_without_rebuilding() {
     );
     assert!(h.opacity() < 0.01, "starts at the begin values");
     assert!(near(h.translation().y, 20., 0.01));
+    // Leaving alpha 0 paints the child for the first time, as Flutter's
+    // RenderAnimatedOpacity repaints once on reveal. Later frames are
+    // compositor-only.
+    h.run(ms(16));
+    assert!(h.opacity() > 0.);
     let before = h.tree.diagnostics();
-    h.run(ms(112));
+    h.run(ms(96));
     let y = h.translation().y;
     assert!(y > 5. && y < 15., "halfway: {y}");
     h.run(ms(200));

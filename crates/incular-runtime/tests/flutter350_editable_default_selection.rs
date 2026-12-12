@@ -17,7 +17,8 @@ fn frame(runtime: &mut Runtime) -> DisplayList {
 }
 
 fn color_rectangles(list: &DisplayList, tint: Color) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == tint))
         .count()
@@ -61,6 +62,7 @@ fn raw_editable_neither_invents_a_highlight_nor_inherits_the_selection_style() {
     assert_eq!(color_rectangles(&initial, PREVIOUS_DEFAULT), 0);
     assert!(
         !initial
+            .expanded()
             .commands()
             .iter()
             .any(|command| { matches!(command, PaintCommand::Border { .. }) })

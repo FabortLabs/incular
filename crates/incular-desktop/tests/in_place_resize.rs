@@ -338,7 +338,8 @@ fn programmatic_and_content_resizes_update_capture_surfaces_in_place() {
     assert_report(&content_report);
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var_os("INCULAR_DESKTOP_LIVE_TESTS").is_none() {
         eprintln!(
             "in_place_resize: skipped live native regression; set INCULAR_DESKTOP_LIVE_TESTS=1 to run"

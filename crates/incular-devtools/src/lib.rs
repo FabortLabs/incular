@@ -9,18 +9,37 @@
 
 pub mod commands;
 pub mod discovery;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_browser;
 pub mod preview_changes;
 pub mod preview_codegen;
 pub mod preview_connection_info;
 pub mod preview_dependencies;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_discovery;
 pub mod preview_execution;
 pub mod preview_gitignore;
+pub mod preview_host_control;
 pub mod preview_ide;
 pub mod preview_manifest;
+pub mod preview_preferences;
+pub mod preview_preferences_service;
+pub mod preview_project;
 pub mod preview_reload;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_source_scaffold;
 #[cfg(feature = "preview-watch")]
 pub mod preview_watcher;
+pub mod preview_web_build;
+pub mod preview_web_bundle;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_web_host;
+pub mod preview_web_server;
+#[cfg(feature = "preview-watch")]
+pub mod preview_workspace_topology;
 pub mod session;
+
+pub use preview_preferences::PreviewPreferences;
 
 use incular_devtools_protocol::{
     ErrorCode, Hello, Message, PROTOCOL_VERSION, ResponsePayload, TargetEvent, TargetInfo,

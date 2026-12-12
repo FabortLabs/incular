@@ -4,7 +4,7 @@ use incular_image::{
 };
 
 const FILE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-image"),
     "/../../audits/flutter-3.50.0-parity/reference-probes/fixtures/decode_cache_8x8.png"
 );
 const IMAGE: &[u8] = include_bytes!(

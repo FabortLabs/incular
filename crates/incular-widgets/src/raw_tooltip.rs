@@ -18,8 +18,8 @@
 //! Use [`RawTooltip::with_animated_builder`] to receive Flutter's show/hide
 //! animation for the tooltip content. The ordinary Rust component builder
 //! retains its immediate, unanimated presentation unless a style is set.
-//! Acoustic and haptic effects belong to a platform adapter and are not
-//! emitted by this crate.
+//! Touch gestures request platform feedback through the window's optional
+//! sound and haptic sinks. Desktop conventions produce no feedback.
 
 use incular_animation::{
     AnimationController, AnimationSource, AnimationStatus, AnimationStyle, Curve, CurvedAnimation,
@@ -33,9 +33,10 @@ use std::fmt;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use incular_config::{Alignment, Constraints, TransientPresentation};
+use incular_config::{Alignment, Constraints, TargetPlatform, TransientPresentation};
 use incular_core::{Offset, Size};
 use incular_gestures::{PointerDeviceKind, RawPointerEvent};
+use incular_platform::SemanticsEvent;
 use incular_rendering::LayerLink;
 use incular_text::RichText;
 use smart_default::SmartDefault;
@@ -210,9 +211,9 @@ impl TooltipPresentation {
             // Flutter reverses from the last value actually sampled. Do not
             // advance the old direction on the frame applying a new request.
             if visible {
-                let _ = self.timeline.forward(now);
+                self.timeline.forward(now);
             } else {
-                let _ = self.timeline.reverse(now);
+                self.timeline.reverse(now);
             }
         } else {
             self.timeline.tick(now);
@@ -226,6 +227,35 @@ impl Drop for TooltipPresentation {
     fn drop(&mut self) {
         self.timeline.dispose();
         self.curved.dispose();
+    }
+}
+
+struct TooltipGestureFeedback {
+    platform: TargetPlatform,
+    sound: Option<incular_platform::SystemSound>,
+    haptics: Option<crate::tree::HapticFeedbackSink>,
+}
+
+impl TooltipGestureFeedback {
+    fn of(context: &crate::BuildContext<'_>) -> Self {
+        Self {
+            platform: context.depend_on::<TargetPlatform>().unwrap_or_default(),
+            sound: context.system_sound(),
+            haptics: context.haptic_feedback(),
+        }
+    }
+
+    fn play(&self, controller: &RawTooltipController, long_press: bool) {
+        if controller.state.borrow().detached || controller.is_presenting() {
+            return;
+        }
+        controller.queue_gesture_semantics(long_press);
+        crate::feedback::play_platform_feedback(
+            self.platform,
+            self.sound.as_ref(),
+            self.haptics.as_ref(),
+            long_press,
+        );
     }
 }
 
@@ -244,6 +274,8 @@ struct ControllerState {
     pending: Option<PendingTransition>,
     durations: RawTooltipDurations,
     on_triggered: Option<Rc<dyn Fn()>>,
+    accessibility: Option<(crate::tree::SemanticEventSink, String)>,
+    pending_semantics: Vec<SemanticsEvent>,
     revision: Rc<Cell<u64>>,
 }
 
@@ -302,6 +334,8 @@ impl RawTooltipController {
                 pending: None,
                 durations: RawTooltipDurations::default(),
                 on_triggered: None,
+                accessibility: None,
+                pending_semantics: Vec::new(),
                 revision: Rc::new(Cell::new(0)),
             })),
         }
@@ -312,6 +346,25 @@ impl RawTooltipController {
         let controller = Self::new();
         controller.set_durations(durations);
         controller
+    }
+
+    fn queue_gesture_semantics(&self, long_press: bool) {
+        let mut state = self.state.borrow_mut();
+        if state
+            .accessibility
+            .as_ref()
+            .is_some_and(|(sink, _)| sink.is_bound())
+        {
+            state.pending_semantics.push(if long_press {
+                SemanticsEvent::LongPress
+            } else {
+                SemanticsEvent::Tap
+            });
+        }
+    }
+
+    pub(crate) fn take_semantics_events(&self) -> Vec<SemanticsEvent> {
+        std::mem::take(&mut self.state.borrow_mut().pending_semantics)
     }
 
     /// Returns the retained invalidation cell used by `RawTooltip`.
@@ -483,16 +536,15 @@ impl RawTooltipController {
                     state.pending = None;
                 }
                 false
-            } else if handoff
-                || reopening
-                || same_packet
-                || state.durations.wait_duration.is_zero()
+            } else if handoff || reopening || same_packet || state.durations.wait_duration.is_zero()
             {
                 state.pending = None;
                 set_visible(&mut state, true)
             } else {
-                let wait_duration = state.durations.wait_duration;
-                schedule_show(&mut state, deadline(now, wait_duration));
+                // Every new pointer enter restarts the cold hover wait.
+                state.pending = Some(PendingTransition::Show {
+                    at: deadline(now, state.durations.wait_duration),
+                });
                 false
             }
         };
@@ -510,7 +562,11 @@ impl RawTooltipController {
     pub fn mouse_exit_at(&self, device: u64, now: Instant) -> bool {
         {
             let mut state = self.state.borrow_mut();
-            if !state.hovering.remove(&device) || state.manual || state.focused {
+            if !state.hovering.remove(&device)
+                || !state.hovering.is_empty()
+                || state.manual
+                || state.focused
+            {
                 false
             } else if !state.visible {
                 if matches!(state.pending, Some(PendingTransition::Show { .. })) {
@@ -600,8 +656,8 @@ impl RawTooltipController {
             // The anchor Listener ran first. Leave this down for its tap or
             // long-press recognizer; unrelated downs dismiss pending or open
             // content even when there is no TapRegionSurface.
-            let starts_trigger = state.anchor_trigger_down.take()
-                == Some((event.device, event.pointer, event.time));
+            let starts_trigger =
+                state.anchor_trigger_down.take() == Some((event.device, event.pointer, event.time));
             !starts_trigger && (state.visible || state.pending.is_some())
         };
         if dismiss {
@@ -784,6 +840,8 @@ impl RawTooltipController {
             let mut state = self.state.borrow_mut();
             state.visible = false;
             state.detached = true;
+            state.accessibility = None;
+            state.pending_semantics.clear();
             state.hovering.clear();
             state.last_hover_dismissal = None;
             state.anchor_trigger_down = None;
@@ -907,6 +965,18 @@ fn set_visible(state: &mut ControllerState, visible: bool) -> bool {
     if state.visible == visible {
         return false;
     }
+    if visible
+        && !state
+            .presentation
+            .as_ref()
+            .is_some_and(|presentation| presentation.mounted.get())
+        && let Some((sink, message)) = &state.accessibility
+        && sink.is_bound()
+    {
+        state
+            .pending_semantics
+            .push(SemanticsEvent::Tooltip(message.clone()));
+    }
     state.visible = visible;
     if state.animation_style.is_some() {
         // Animation values drive paint; rebuild the overlay only at its
@@ -920,15 +990,6 @@ fn set_visible(state: &mut ControllerState, visible: bool) -> bool {
 
 fn bump_revision(revision: &Cell<u64>) {
     revision.set(revision.get().checked_add(1).expect("revision exhausted"));
-}
-
-fn schedule_show(state: &mut ControllerState, at: Instant) {
-    state.pending = Some(match state.pending {
-        Some(PendingTransition::Show { at: previous }) => PendingTransition::Show {
-            at: previous.min(at),
-        },
-        _ => PendingTransition::Show { at },
-    });
 }
 
 fn schedule_hide(state: &mut ControllerState, at: Instant, force: bool) {
@@ -1071,7 +1132,14 @@ impl crate::SingleChildLayoutDelegate for ViewportTooltipLayout {
                 vertical_offset: self.vertical_offset,
             })
         } else {
-            crate::position_dependent_box(size, child, self.target, self.prefer_below, self.vertical_offset, 10.0)
+            crate::position_dependent_box(
+                size,
+                child,
+                self.target,
+                self.prefer_below,
+                self.vertical_offset,
+                10.0,
+            )
         }
     }
 
@@ -1436,6 +1504,9 @@ impl RawTooltip {
         self
     }
 
+    /// Supplies the accessible tooltip text. An explicitly empty value
+    /// disables the visual tooltip; use [Self::clear_semantics_tooltip]
+    /// to keep the visual content without an annotation.
     #[must_use]
     pub fn semantics_tooltip(mut self, tooltip: impl Into<String>) -> Self {
         self.semantics_tooltip = SemanticsOverride::Set(tooltip.into());
@@ -1474,7 +1545,10 @@ impl RawTooltip {
     /// Overrides the default, viewport-constrained tooltip placement.
     /// A position delegate takes precedence over Incular's anchor options.
     #[must_use]
-    pub fn position_delegate(mut self, delegate: impl Fn(TooltipPositionContext) -> Offset + 'static) -> Self {
+    pub fn position_delegate(
+        mut self,
+        delegate: impl Fn(TooltipPositionContext) -> Offset + 'static,
+    ) -> Self {
         self.position_delegate = Some(Rc::new(delegate));
         self
     }
@@ -1523,6 +1597,9 @@ impl RawTooltip {
     }
 
     fn has_overlay_content(&self) -> bool {
+        if matches!(&self.semantics_tooltip, SemanticsOverride::Set(text) if text.is_empty()) {
+            return false;
+        }
         self.animated_builder.is_some()
             || self.tooltip_builder.is_some()
             || self
@@ -1575,16 +1652,15 @@ impl RawTooltip {
         }
     }
 
-    fn build(&self) -> Widget {
+    fn build(&self, context: &crate::BuildContext<'_>) -> Widget {
+        if !self.enabled || !self.has_overlay_content() {
+            return self.child.clone();
+        }
+
         if self.trigger_mode == TooltipTriggerMode::Focus {
             let _ = self
                 .controller
                 .focus_changed_at(self.focus_node.has_focus(), Instant::now());
-        }
-
-        let active = self.enabled && self.has_overlay_content();
-        if !active {
-            return self.child.clone();
         }
 
         let controller = self.controller.clone();
@@ -1601,6 +1677,7 @@ impl RawTooltip {
         let hover_controller = controller.clone();
         let exit_controller = controller.clone();
         anchor = MouseRegion::new(anchor)
+            .tooltip_exclusive()
             .on_enter(move |event| {
                 let _ = hover_controller.mouse_enter_at(event.device, event.time);
             })
@@ -1624,7 +1701,9 @@ impl RawTooltip {
                 down_time.set(event.time);
                 if dismissible
                     && is_trigger_pointer(mode, event.kind)
-                    && event.button.is_none_or(|button| button == incular_core::PRIMARY_POINTER_BUTTON)
+                    && event
+                        .button
+                        .is_none_or(|button| button == incular_core::PRIMARY_POINTER_BUTTON)
                 {
                     down_controller.note_anchor_trigger_down(event);
                 }
@@ -1662,9 +1741,15 @@ impl RawTooltip {
                         let _ = cancel.dismiss_by_pointer_at(cancel_time.get());
                     }
                 };
+                let feedback = self
+                    .enable_feedback
+                    .then(|| TooltipGestureFeedback::of(context));
                 if self.trigger_mode == TooltipTriggerMode::Tap {
                     gestures = gestures
                         .on_tap(move || {
+                            if let Some(feedback) = &feedback {
+                                feedback.play(&trigger, false);
+                            }
                             let _ = trigger.trigger_tap_at(trigger_time.get());
                         })
                         .on_tap_cancel(dismiss_canceled);
@@ -1672,6 +1757,9 @@ impl RawTooltip {
                     let release = controller.clone();
                     gestures = gestures
                         .on_long_press(move || {
+                            if let Some(feedback) = &feedback {
+                                feedback.play(&trigger, true);
+                            }
                             let _ = trigger.trigger_touch_at(trigger_time.get(), true);
                         })
                         .on_long_press_up(move || release.release_touch_at(last_event_time.get()))
@@ -1702,6 +1790,7 @@ impl RawTooltip {
         let popup_hover_controller = controller.clone();
         let popup_exit_controller = controller.clone();
         popup = MouseRegion::new(popup)
+            .tooltip_exclusive()
             .on_enter(move |event| {
                 let _ = popup_hover_controller.mouse_enter_at(event.device, event.time);
             })
@@ -1712,6 +1801,19 @@ impl RawTooltip {
         popup = IgnorePointer::new(popup)
             .ignoring(self.ignore_pointer)
             .into();
+        if presented && self.animated_builder.is_some() {
+            // Keep an unlabeled semantic container for the visible portal
+            // even at opacity zero. The fade still controls whether the
+            // content contributes its own label. A measured overlay grafts
+            // this branch under the anchor without merging the two labels.
+            popup = popup.semantics(
+                crate::ExplicitSemantics::new(incular_semantics::SemanticRole::GenericContainer)
+                    .state(incular_semantics::SemanticState {
+                        container: true,
+                        ..Default::default()
+                    }),
+            );
+        }
 
         let dismiss_controller = controller.clone();
         let portal = OverlayPortal::new(anchor)
@@ -1748,7 +1850,7 @@ impl RawTooltip {
                         ViewportTooltipLayout {
                             overlay_size: available,
                             target: geometry.anchor_center,
-                            target_size: geometry.anchor_size,
+                            target_size: geometry.info.child_size,
                             prefer_below,
                             vertical_offset,
                             custom: custom.clone(),
@@ -1810,33 +1912,47 @@ impl From<RawTooltip> for Widget {
             move |_| TooltipMount {
                 controller: RefCell::new(initial_controller.clone()),
             },
-            move |mount, _| {
+            move |mount, context| {
                 if *mount.controller.borrow() != value.controller {
                     mount
                         .controller
                         .replace(value.controller.clone())
                         .dispose_mount();
                 }
-                {
-                    let mut state = value.controller.state.borrow_mut();
-                    state.detached = false;
-                    state.tap_to_dismiss = value.enable_tap_to_dismiss;
+                if value.enabled {
+                    {
+                        let mut state = value.controller.state.borrow_mut();
+                        state.detached = false;
+                        state.tap_to_dismiss = value.enable_tap_to_dismiss;
+                        state.accessibility = if value.has_overlay_content() {
+                            context
+                                .find::<crate::tree::SemanticEventSink>()
+                                .map(|sink| (sink, value.semantic_value().unwrap_or_default()))
+                        } else {
+                            state.pending_semantics.clear();
+                            None
+                        };
+                    }
+                    value.controller.set_durations(value.durations);
+                    value
+                        .controller
+                        .set_triggered_callback(value.on_triggered.clone());
+                    value
+                        .controller
+                        .configure_animation(value.animation_style.clone().or_else(|| {
+                            value
+                                .animated_builder
+                                .is_some()
+                                .then(AnimationStyle::default)
+                        }));
+                } else if !value.controller.state.borrow().detached {
+                    // A disabled descriptor must not register a phantom
+                    // open tooltip or waive another tooltip's hover delay.
+                    value.controller.dispose_mount();
                 }
-                value.controller.set_durations(value.durations);
-                value
-                    .controller
-                    .set_triggered_callback(value.on_triggered.clone());
-                value
-                    .controller
-                    .configure_animation(value.animation_style.clone().or_else(|| {
-                        value
-                            .animated_builder
-                            .is_some()
-                            .then(AnimationStyle::default)
-                    }));
                 let revision = value.controller.revision_cell();
                 let value = value.clone();
-                Widget::stateful_builder(revision, move |_| value.build())
+                Widget::stateful_builder(revision, move |context| value.build(context))
             },
         )
     }

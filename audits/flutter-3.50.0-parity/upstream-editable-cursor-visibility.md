@@ -91,3 +91,100 @@ Focus is retained and the controller preserves the full `گیگ `
 value. The test compares direction of motion, not particular
 glyph advances across renderers. Sixteen channel tests and two
 native caret geometry checks with the pinned Ahem font passed.
+
+## Painted caret width at bidi boundaries
+
+The [pinned mixed-direction probe](reference-probes/test/editor_painted_rtl_caret_test.dart)
+uses both paragraph directions, cursor widths 1, 2, and 5, and both
+affinities at the same Latin/Hebrew boundary. The same logical offset
+can belong to either writing run. Flutter places the full caret to the
+left of an RTL run's insertion edge, rather than placing its left side
+at that edge as it does for an LTR run.
+
+The native baseline was one pixel too far right with a width-one
+cursor. The painted caret, local editor query, and downstream IME
+rectangle now match the pinned width and origin. The one-pixel
+position/selection marker remains on the logical edge; changing the
+cursor width must not move the text or its selection point. The
+previous single-line handwriting mismatch at x=727 now matches
+Flutter at x=725, both before inserting the box and during handwriting.
+The adjacent RTL overflow, Persian input, Scribble, and floating
+caret tests passed (76 native cases overall). The fixture compares
+laid-out geometry and the painted command, not a GPU pixel capture.
+No new upstream registration is counted.
+
+### End of a mixed-direction paragraph
+
+In the same pinned fixture, a downstream caret after `ABCאבג` belongs
+at x=84, the paragraph's visual end, not at x=42 between its two
+writing runs. An upstream caret at that exact byte still attaches to
+the last glyph's trailing edge at x=40. In an RTL paragraph ending
+with Latin text those positions are x=711 and x=755. The reference's
+RTL trailing-space cases account for the hanging glyph too.
+
+The native baseline painted the first downstream case at x=42. It
+now uses the paragraph's visual end only for the physical downstream
+caret, preserving upstream affinity and logical selection geometry.
+Both pinned cases and 77 focused native caret, editor, keyboard and
+handwriting checks passed. This authored case adds no registration.
+
+The [pinned pixel probe](reference-probes/test/editor_bidi_cursor_raster_test.dart)
+then switched the same focused caret downstream, upstream, and
+downstream in both writing directions. Text is transparent to isolate
+the caret. Every actual pixel in all six 120 × 20 captures matched on
+Flutter and Incular's required Vulkan WGPU path: only the expected
+2 × 16 red rectangle appeared, with no residual pixels at its previous
+position. The adjacent clipboard caret raster test also passed. This
+does not claim matched glyph-edge rasterization.
+
+### Revealing the caret in a narrow right-to-left editor
+
+The [pinned narrow-editor probe](reference-probes/test/editor_narrow_rtl_caret_reveal_test.dart)
+moves the focused caret to the two logical ends through host edits and
+resizes from 60 px to 41 px. Its attached controller reports
+108 → 0 → 0 → 127 px. The local caret left edges are 58 → 0 → 0 →
+39 px, wholly visible in both widths.
+
+Incular left that controller at zero and reported caret x=−113 after
+moving to the logical end. It had aligned wide RTL glyphs at negative
+content coordinates, while the attached controller could only scroll
+through positive offsets. The controlled single-line editor now
+aligns overflowing text within its natural extent and reveals the
+entire physical caret rectangle. The local query, painted caret and
+controller positions match all four reference samples. Focus, retained
+editor and text client survive the resize; no widget or input client
+is replaced. The narrow regression plus 36 nearby native cases passed.
+Fixed-offset and controller-free fields are outside this comparison.
+
+The follow-up runs the same four positions without supplying an
+app-owned controller. That baseline clipped the whole caret at x=−2
+at the logical end. The default and explicitly controlled editors now
+share the same horizontal coordinate origin. Both match the four
+pinned caret rectangles. A manual jump to 100 px still holds, even
+when it puts the caret outside the viewport; explicitly bringing the
+caret into view then restores 127 px and x=39 without changing focus
+or reopening text input. Both pinned variants and 68 focused native
+checks passed. Explicit fixed offsets retain their separate behavior.
+
+At the manual 100 px scroll position, both fixtures replace the
+controller with one whose initial offset is 17 px, remove it, and
+reattach the first. The live 100 px position and caret x=66 are kept
+rather than reapplied from the new configuration. No retired
+controller remains attached, and the same editor and text client
+survive. Both pinned variants and 11 focused native caret and
+controller checks passed without another production change.
+
+### Automatic reveal when the cursor is hidden
+
+A real host text edit in the pinned narrow editor moves its selection
+to the start without calling the explicit reveal method. Flutter
+scrolls to 122 px whether the caret is shown or hidden. Incular used
+to scroll to 124 px when it hid the caret, treating the right-hand
+insertion edge as though it were the left side of the caret.
+
+Horizontal reveal now uses the physical cursor bounds independently
+of whether it paints them. The retained editor scrolls to 122 px and
+reports caret x=58 in both modes. The hidden mode emits no cursor
+paint; the visible mode paints the exact reported rectangle. Focus
+and the existing keyboard client survive. Three pinned authored
+cases and 37 focused native checks passed.

@@ -372,7 +372,10 @@ fn generic_form_field_connects_retained_state_to_builder_and_validation() {
     tree.mount(build(state.clone()).into()).unwrap();
     tree.layout(constraints).unwrap();
     assert_eq!(rendered.borrow().as_slice(), [None]);
-    assert!(!form.validate(), "the mounted field installed the validator");
+    assert!(
+        !form.validate(),
+        "the mounted field installed the validator"
+    );
     assert_eq!(state.error_text().as_deref(), Some("required"));
 
     state.did_change("Ada".to_owned());
@@ -487,7 +490,11 @@ fn a_retained_widget_can_override_and_release_its_controllers_edit_policy() {
     let build = |mode| {
         let mut field = GenericFormField::new(|_: Option<&String>| SizedBox::shrink())
             .state(state.clone())
-            .validator(|value| value.is_none_or(String::is_empty).then(|| "Required".to_owned()));
+            .validator(|value| {
+                value
+                    .is_none_or(String::is_empty)
+                    .then(|| "Required".to_owned())
+            });
         if let Some(mode) = mode {
             field = field.autovalidate_mode(mode);
         }
@@ -495,7 +502,9 @@ fn a_retained_widget_can_override_and_release_its_controllers_edit_policy() {
     };
     let size = Constraints::tight(Size::new(100., 100.));
     let mut tree = WidgetTree::new();
-    let root = tree.mount(build(Some(AutovalidateMode::OnUserInteractionIfError))).unwrap();
+    let root = tree
+        .mount(build(Some(AutovalidateMode::OnUserInteractionIfError)))
+        .unwrap();
     tree.layout(size).unwrap();
     state.did_change(String::new());
     assert_eq!(state.error_text(), None);
@@ -503,7 +512,8 @@ fn a_retained_widget_can_override_and_release_its_controllers_edit_policy() {
     state.did_change("ok".into());
     assert_eq!(state.error_text(), None);
 
-    tree.update(root, build(Some(AutovalidateMode::Disabled))).unwrap();
+    tree.update(root, build(Some(AutovalidateMode::Disabled)))
+        .unwrap();
     tree.layout(size).unwrap();
     state.did_change(String::new());
     assert_eq!(state.error_text(), None);

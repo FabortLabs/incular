@@ -95,6 +95,16 @@ for window in windows {
         "window \(window[kCGWindowNumber as String]!) layer \(layer) \(size) alpha \(alpha)\n"
             .data(using: .utf8)!)
 }
+// The session state, which hides every window: a locked screen, a screen
+// saver or a sleeping display.
+let session = CGSessionCopyCurrentDictionary() as? [String: Any] ?? [:]
+let locked = session["CGSSessionScreenIsLocked"] as? Bool ?? false
+let console = session[kCGSessionOnConsoleKey as String] as? Bool ?? false
+let saver = (CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as! [[String: Any]])
+    .contains { ($0[kCGWindowOwnerName as String] as? String) == "ScreenSaverEngine" }
+FileHandle.standardError.write(
+    "session locked \(locked) console \(console) saver \(saver) asleep \(CGDisplayIsAsleep(CGMainDisplayID()) != 0)\n"
+        .data(using: .utf8)!)
 guard let window = windows.first(where: { ($0[kCGWindowLayer as String] as? Int) == 0 })
 else { exit(1) }
 print(window[kCGWindowNumber as String]!)
@@ -252,6 +262,19 @@ def capture_window(platform: str, pid: int, png: Path) -> tuple[bool, str]:
     return bool(window) and subprocess.call(command) == 0, ""
 
 
+def blank_forensics(pid: int, screenshot: Path, wait: float, output) -> None:
+    """Records why a macOS window is still blank: every thread's stack, from
+    `sample`, and a second capture after another `wait`, which tells a slow
+    first frame from one that never comes."""
+    stacks = screenshot.with_suffix(".sample.txt")
+    subprocess.call(["sample", str(pid), "2", "-file", str(stacks)], stdout=subprocess.DEVNULL)
+    time.sleep(wait)
+    late = screenshot.with_suffix(".late.png")
+    captured, _ = capture_window("macos", pid, late)
+    colors = png_content_colors(late) if captured and late.is_file() else -1
+    output.write(f"\n{RUNNER_NOTE} blank capture; {colors} colors {wait:.0f} s later\n".encode())
+
+
 def run_desktop(
     platform: str, binary: Path, screenshot: Path, log: Path, wait: float
 ) -> int:
@@ -267,6 +290,8 @@ def run_desktop(
             captured, windows = capture_window(platform, process.pid, screenshot)
         if windows:
             output.write(f"\n{WINDOW_NOTE} {windows}\n".encode())
+        if captured and platform == "macos" and png_content_colors(screenshot) == 1:
+            blank_forensics(process.pid, screenshot, wait, output)
         process.kill()
         process.wait()
         if not running:
@@ -343,6 +368,11 @@ def main() -> int:
             if status != 0 or colors != 1:
                 break
             outcome = "blank"
+            # Keep the first blank attempt's files, which the retry would
+            # overwrite, as <name>.blank.*.
+            for path in (log, screenshot, *out.glob(f"{name}.sample.txt"), *out.glob(f"{name}.late.png")):
+                if attempt == 0 and path.is_file():
+                    path.replace(path.with_name(f"{name}.blank{path.name[len(name):]}"))
         problem = first_problem(log) or ""
         if outcome == "blank" and log.is_file():
             # A blank capture says nothing about the window it came from.

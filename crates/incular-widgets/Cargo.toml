@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-widgets"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -22,6 +24,8 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+futures-channel = { workspace = true }
+tracing = { workspace = true }
 bitflags = { workspace = true }
 thiserror = { workspace = true }
 typed-builder = { workspace = true }
@@ -42,7 +46,12 @@ incular-image = { workspace = true }
 incular-platform = { workspace = true }
 regex = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
 stacker = { workspace = true }
+
+[target.'cfg(any(target_os = "android", target_vendor = "apple"))'.dependencies]
+libc = { workspace = true }
 
 [features]
 default = []
@@ -106,4 +115,8 @@ harness = false
 
 [[bench]]
 name = "idle_motion"
+harness = false
+
+[[bench]]
+name = "relayout_boundary"
 harness = false

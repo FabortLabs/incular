@@ -3,12 +3,16 @@
 use crate::{TextGeometry, TextStyle};
 use icu_segmenter::GraphemeClusterSegmenter;
 use incular_core::time::Instant;
-use incular_core::{RestorationKey, RestorationScope};
+use incular_core::{
+    ErrorDescription, FlutterError, FlutterErrorDetails, RestorationKey, RestorationScope,
+    reactivity::DependencySource,
+};
 use std::{
     cell::RefCell,
     fmt,
     hash::{Hash, Hasher},
     ops::Range,
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::{Rc, Weak},
 };
 
@@ -19,6 +23,28 @@ pub enum TextAffinity {
     #[default]
     Downstream,
     Upstream,
+}
+
+fn notify_editing_observers(source: &DependencySource) {
+    for failure in source.notify_collecting_panics() {
+        report_editing_observer_failure(failure.as_ref());
+    }
+}
+
+#[cold]
+fn report_editing_observer_failure(failure: &(dyn std::any::Any + Send)) {
+    let message = failure
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| failure.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string text editing listener panic");
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("foundation library")
+            .context(ErrorDescription::new(
+                "while dispatching notifications for TextEditingController",
+            )),
+    );
 }
 
 /// Flutter's signed UTF-16 selection coordinates. The retained editor
@@ -80,6 +106,35 @@ impl Eq for FlutterTextSelection {}
 impl Hash for FlutterTextSelection {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.identity().hash(state);
+    }
+}
+
+/// Text editing data at Flutter's UTF-16 boundary. Its selection can point
+/// between the two code units of one scalar; it must not be used to index
+/// a Rust string directly. The retained editor instead uses [TextEditingValue].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FlutterTextEditingValue {
+    pub text: String,
+    pub selection: FlutterTextSelection,
+    /// Half-open UTF-16 code-unit range, not a Rust byte range. `None`
+    /// represents Flutter's invalid/empty composing sentinel.
+    pub composing: Option<TextRange>,
+}
+
+impl FlutterTextEditingValue {
+    #[must_use]
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            selection: FlutterTextSelection::new(-1, -1),
+            composing: None,
+        }
+    }
+}
+
+impl Default for FlutterTextEditingValue {
+    fn default() -> Self {
+        Self::new(String::new())
     }
 }
 
@@ -172,6 +227,32 @@ impl TextSelection {
     #[must_use]
     pub const fn collapsed(offset: usize) -> Self {
         Self::new(offset, offset)
+    }
+
+    /// A range's base belongs to the visual side toward its extent. A
+    /// collapsed caret uses its explicitly supplied affinity.
+    #[must_use]
+    pub const fn base_affinity(self, caret: TextAffinity) -> TextAffinity {
+        if self.base == self.extent {
+            caret
+        } else if self.base < self.extent {
+            TextAffinity::Downstream
+        } else {
+            TextAffinity::Upstream
+        }
+    }
+
+    /// The extent's visual affinity follows the range's direction, even
+    /// when the viewport stores a different affinity for a collapsed caret.
+    #[must_use]
+    pub const fn extent_affinity(self, caret: TextAffinity) -> TextAffinity {
+        if self.base == self.extent {
+            caret
+        } else if self.base < self.extent {
+            TextAffinity::Upstream
+        } else {
+            TextAffinity::Downstream
+        }
     }
 
     #[must_use]
@@ -324,6 +405,101 @@ pub fn byte_offset_at_utf16_boundary(text: &str, units: usize) -> usize {
     text.len()
 }
 
+/// Projects a collapsed UTF-16 caret to a valid byte offset. If it is
+/// between the two code units of a scalar, also returns that scalar's
+/// byte range. An offset past the end of the text is invalid.
+#[doc(hidden)]
+#[must_use]
+pub fn project_flutter_caret(
+    text: &str,
+    units: usize,
+    affinity: TextAffinity,
+) -> Option<(usize, Option<TextRange>)> {
+    let mut position = 0;
+    for (byte, scalar) in text.char_indices() {
+        if units == position {
+            return Some((byte, None));
+        }
+        position += scalar.len_utf16();
+        if units < position {
+            let range = TextRange::new(byte, byte + scalar.len_utf8());
+            let edge = match affinity {
+                TextAffinity::Downstream => range.end,
+                TextAffinity::Upstream => range.start,
+            };
+            return Some((edge, Some(range)));
+        }
+    }
+    (units == position).then_some((text.len(), None))
+}
+
+/// Extra UTF-16 coordinates for a selection that is not representable
+/// directly as a UTF-8 byte range. Native editing always uses the safe
+/// projection, while the Flutter boundary can return the original values.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FlutterSelectionProjection {
+    Caret { units: usize, scalar: TextRange },
+    Range { base: usize, extent: usize },
+}
+
+impl FlutterSelectionProjection {
+    fn offsets(self) -> (usize, usize) {
+        match self {
+            Self::Caret { units, .. } => (units, units),
+            Self::Range { base, extent } => (base, extent),
+        }
+    }
+}
+
+/// Projects Flutter selection endpoints to scalar-safe byte offsets.
+/// A caret uses its affinity; a noncollapsed range covers every selected
+/// scalar, including any scalar cut by an endpoint. The boolean is true
+/// if either original UTF-16 offset needed projection.
+#[doc(hidden)]
+#[must_use]
+pub fn project_flutter_selection(
+    text: &str,
+    base: usize,
+    extent: usize,
+    affinity: TextAffinity,
+) -> Option<(TextSelection, bool)> {
+    if base == extent {
+        let (byte, scalar) = project_flutter_caret(text, base, affinity)?;
+        return Some((TextSelection::collapsed(byte), scalar.is_some()));
+    }
+    let (start, leading) = project_flutter_caret(text, base.min(extent), TextAffinity::Upstream)?;
+    let (end, trailing) = project_flutter_caret(text, base.max(extent), TextAffinity::Downstream)?;
+    let selection = if base < extent {
+        TextSelection::new(start, end)
+    } else {
+        TextSelection::new(end, start)
+    };
+    Some((selection, leading.is_some() || trailing.is_some()))
+}
+
+fn flutter_selection_projection(
+    text: &str,
+    base: usize,
+    extent: usize,
+    affinity: TextAffinity,
+) -> Option<(TextSelection, Option<FlutterSelectionProjection>)> {
+    if base == extent {
+        let (byte, scalar) = project_flutter_caret(text, base, affinity)?;
+        return Some((
+            TextSelection::collapsed(byte),
+            scalar.map(|scalar| FlutterSelectionProjection::Caret {
+                units: base,
+                scalar,
+            }),
+        ));
+    }
+    let (selection, split) = project_flutter_selection(text, base, extent, affinity)?;
+    Some((
+        selection,
+        split.then_some(FlutterSelectionProjection::Range { base, extent }),
+    ))
+}
+
 impl Default for TextEditingValue {
     fn default() -> Self {
         Self::empty()
@@ -460,20 +636,34 @@ pub enum SelectionChangedCause {
     Programmatic,
 }
 
+/// Stores `value` in `slot`, in place when no reader holds the old one.
+fn set_value(slot: &mut Rc<TextEditingValue>, value: TextEditingValue) {
+    match Rc::get_mut(slot) {
+        Some(current) => *current = value,
+        None => *slot = Rc::new(value),
+    }
+}
+
 type Listener = Rc<dyn Fn(&TextEditingValue)>;
 type EditTransform = Rc<dyn Fn(&TextEditingValue, &TextEditingValue) -> TextEditingValue>;
 
 #[derive(Default)]
 struct ControllerState {
-    value: TextEditingValue,
+    /// Shared so listeners and observers read it without copying the text;
+    /// edits write through [`set_value`] or [`Rc::make_mut`], which copy
+    /// only while a reader still holds the previous value.
+    value: Rc<TextEditingValue>,
     listeners: Vec<(usize, Listener)>,
     next_listener: usize,
     content_revision: u64,
     visual_revision: u64,
+    editing_revision: u64,
     caret_reset: Option<Instant>,
     preferred_caret_x: Option<f32>,
     caret_affinity: TextAffinity,
     selection_is_directional: bool,
+    // Keep exact wire selection separate from safe native byte slicing.
+    flutter_selection_projection: Option<FlutterSelectionProjection>,
     preedit: Option<String>,
     preedit_selection: Option<TextRange>,
     restoration: Option<TextRestoration>,
@@ -520,13 +710,16 @@ impl Drop for UserEditNotificationBatch {
             let mut state = self.controller.inner.borrow_mut();
             state.user_edit_notification_depth -= 1;
             if state.user_edit_notification_depth == 0 {
-                state.original_user_edit_text.take().is_some_and(|text| text != state.value.text)
+                state
+                    .original_user_edit_text
+                    .take()
+                    .is_some_and(|text| text != state.value.text)
             } else {
                 false
             }
         };
         if changed && !std::thread::panicking() {
-            self.controller.user_edits.notify();
+            notify_editing_observers(&self.controller.user_edits);
         }
     }
 }
@@ -548,7 +741,15 @@ pub struct FocusedSelectionLease {
 impl FocusedSelectionLease {
     #[must_use]
     pub fn matches(&self, controller: &TextEditingController, select_all: bool) -> bool {
-        self.select_all == select_all && self.owner.as_ptr() == Rc::as_ptr(&controller.inner)
+        self.select_all == select_all && self.belongs_to(controller)
+    }
+
+    /// Whether the lease still names this editing model independently of
+    /// the selection-on-focus policy.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn belongs_to(&self, controller: &TextEditingController) -> bool {
+        self.owner.as_ptr() == Rc::as_ptr(&controller.inner)
     }
 }
 
@@ -581,17 +782,23 @@ impl fmt::Debug for TextEditingController {
 #[derive(Clone, Copy)]
 enum RangeSelectionChange {
     Preserve,
-    Set(TextAffinity),
+    Set {
+        affinity: TextAffinity,
+        projection: Option<FlutterSelectionProjection>,
+        directional: Option<bool>,
+    },
     Clear,
 }
 
 enum CommitSelection {
     Set,
     Reset,
+    FocusedPlatformUnset,
     Explicit {
         is_set: bool,
         affinity: TextAffinity,
         is_directional: bool,
+        raw_utf16_selection: Option<(usize, usize)>,
     },
 }
 
@@ -630,10 +837,11 @@ impl TextEditingController {
         let restored = scope.get_json(&key).and_then(value_from_json);
         let mut state = self.inner.borrow_mut();
         let changed = restored.as_ref().is_some_and(|restored| {
-            state.value != restored.value
+            *state.value != restored.value
                 || state.selection_unset != restored.selection_unset
                 || state.caret_affinity != restored.affinity
                 || state.selection_is_directional != restored.is_directional
+                || state.flutter_selection_projection.is_some()
                 || state.preedit.is_some()
         });
         state.restoration = Some(TextRestoration { scope, key });
@@ -644,8 +852,9 @@ impl TextEditingController {
             .checked_add(1)
             .expect("text restoration generation exhausted");
         if let Some(restored) = restored {
-            state.value = restored.value;
+            set_value(&mut state.value, restored.value);
             state.selection_unset = restored.selection_unset;
+            state.flutter_selection_projection = None;
             state.content_revision = state
                 .content_revision
                 .checked_add(1)
@@ -658,6 +867,10 @@ impl TextEditingController {
             state.preedit_selection = None;
             state.caret_reset = None;
             state.preferred_caret_x = None;
+            state.editing_revision = state
+                .editing_revision
+                .checked_add(1)
+                .expect("editing revision exhausted");
             state.caret_affinity = restored.affinity;
             state.selection_is_directional = restored.is_directional;
         }
@@ -674,12 +887,16 @@ impl TextEditingController {
 
     #[must_use]
     pub fn from_value(value: TextEditingValue) -> Self {
+        debug_assert!(
+            value.composing.is_none() || value.is_composing_range_valid(),
+            "invalid composing range for the editing text"
+        );
         Self {
             changes: incular_core::reactivity::DependencySource::default(),
             user_edits: incular_core::reactivity::DependencySource::default(),
             transforms: incular_core::reactivity::DependencySource::default(),
             inner: Rc::new(RefCell::new(ControllerState {
-                value,
+                value: Rc::new(value),
                 ..ControllerState::default()
             })),
         }
@@ -688,7 +905,7 @@ impl TextEditingController {
     #[must_use]
     pub fn value(&self) -> TextEditingValue {
         self.changes.track();
-        self.inner.borrow().value.clone()
+        TextEditingValue::clone(&self.inner.borrow().value)
     }
 
     /// Runs `f` against the current value without cloning it. Dependency
@@ -723,6 +940,98 @@ impl TextEditingController {
         (!state.selection_unset).then_some(state.value.selection)
     }
 
+    /// Returns exact Flutter UTF-16 coordinates, including an invalid
+    /// selection or a caret between the halves of a surrogate pair.
+    #[must_use]
+    pub fn flutter_selection(&self) -> FlutterTextSelection {
+        self.changes.track();
+        let state = self.inner.borrow();
+        let (base_offset, extent_offset) = if state.selection_unset {
+            (-1, -1)
+        } else if let Some(projection) = state.flutter_selection_projection {
+            let (base, extent) = projection.offsets();
+            (base as i64, extent as i64)
+        } else {
+            let text = &state.value.text;
+            let offsets = state.value.selection;
+            let units = |byte| text.get(..byte).unwrap_or(text).encode_utf16().count() as i64;
+            (units(offsets.base), units(offsets.extent))
+        };
+        FlutterTextSelection {
+            base_offset,
+            extent_offset,
+            affinity: state.caret_affinity,
+            is_directional: state.selection_is_directional,
+        }
+    }
+
+    /// Current UTF-16-only caret and the full byte range of its scalar.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn interior_flutter_caret(&self) -> Option<(usize, TextRange)> {
+        match self.inner.borrow().flutter_selection_projection {
+            Some(FlutterSelectionProjection::Caret { units, scalar }) => Some((units, scalar)),
+            _ => None,
+        }
+    }
+
+    /// Exact oriented wire coordinates when the native range was projected.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn projected_flutter_selection(&self) -> Option<(usize, usize)> {
+        self.inner
+            .borrow()
+            .flutter_selection_projection
+            .map(FlutterSelectionProjection::offsets)
+    }
+
+    /// Sets the exact Flutter selection, including endpoints inside UTF-16
+    /// surrogate pairs. Native ranges cover entire scalars so edits never
+    /// materialize invalid UTF-8. Returns false for out-of-bounds offsets.
+    pub fn set_flutter_selection_utf16(&self, selection: FlutterTextSelection) -> bool {
+        if (selection.base_offset, selection.extent_offset) == (-1, -1) {
+            self.clear_selection();
+            return true;
+        }
+        let Ok(base) = usize::try_from(selection.base_offset) else {
+            return false;
+        };
+        let Ok(extent) = usize::try_from(selection.extent_offset) else {
+            return false;
+        };
+        let Some((native, projection)) = self.with_value(|value| {
+            flutter_selection_projection(&value.text, base, extent, selection.affinity)
+        }) else {
+            return false;
+        };
+        self.update_ranges(
+            RangeSelectionChange::Set {
+                affinity: selection.affinity,
+                projection,
+                directional: Some(selection.is_directional),
+            },
+            |value| value.selection = native,
+        );
+        true
+    }
+
+    /// Sets a collapsed Flutter caret without introducing invalid UTF-8.
+    /// An interior UTF-16 boundary is preserved separately while native
+    /// byte-range consumers see the nearest edge for the chosen affinity.
+    pub fn set_flutter_caret_utf16(&self, units: usize, affinity: TextAffinity) {
+        let (byte, range) = self.with_value(|value| {
+            project_flutter_caret(&value.text, units, affinity).unwrap_or((value.text.len(), None))
+        });
+        self.update_ranges(
+            RangeSelectionChange::Set {
+                affinity,
+                projection: range.map(|scalar| FlutterSelectionProjection::Caret { units, scalar }),
+                directional: None,
+            },
+            |value| value.selection = TextSelection::collapsed(byte),
+        );
+    }
+
     /// Whether the last platform selection explicitly distinguished
     /// anchor and extent instead of allowing platform direction inference.
     #[must_use]
@@ -750,6 +1059,10 @@ impl TextEditingController {
     /// Edit transforms and user-edit observers do not run; only [`Self::observe`]
     /// listeners are notified.
     pub fn set_value(&self, value: TextEditingValue) {
+        debug_assert!(
+            value.composing.is_none() || value.is_composing_range_valid(),
+            "invalid composing range for the editing text"
+        );
         self.commit_with_selection(
             value,
             true,
@@ -759,6 +1072,7 @@ impl TextEditingController {
                 is_set: true,
                 affinity: TextAffinity::Downstream,
                 is_directional: false,
+                raw_utf16_selection: None,
             },
         );
     }
@@ -798,7 +1112,14 @@ impl TextEditingController {
     /// Sets a selection while preserving which visual edge of a bidi run owns
     /// a collapsed caret. Native hit testing should use this overload.
     pub fn set_selection_with_affinity(&self, selection: TextSelection, affinity: TextAffinity) {
-        self.update_ranges(RangeSelectionChange::Set(affinity), |value| value.selection = selection);
+        self.update_ranges(
+            RangeSelectionChange::Set {
+                affinity,
+                projection: None,
+                directional: None,
+            },
+            |value| value.selection = selection,
+        );
     }
 
     /// Makes the selection unavailable until the next selection or edit.
@@ -810,7 +1131,9 @@ impl TextEditingController {
     }
 
     pub fn set_composing(&self, composing: Option<ComposingRange>) {
-        self.update_ranges(RangeSelectionChange::Preserve, |value| value.composing = composing);
+        self.update_ranges(RangeSelectionChange::Preserve, |value| {
+            value.composing = composing
+        });
     }
 
     /// Clears the input method's composing range without moving the caret
@@ -848,7 +1171,7 @@ impl TextEditingController {
         TextEditingSubscription {
             _subscription: source.subscribe((), move || {
                 if let Some(state) = state.upgrade() {
-                    let value = state.borrow().value.clone();
+                    let value = Rc::clone(&state.borrow().value);
                     listener(&value);
                 }
             }),
@@ -896,7 +1219,9 @@ impl TextEditingController {
                 .checked_add(1)
                 .expect("user edit notification nesting exhausted");
         }
-        UserEditNotificationBatch { controller: self.clone() }
+        UserEditNotificationBatch {
+            controller: self.clone(),
+        }
     }
 
     /// Applies a user (IME or platform) delta. Input formatters run only
@@ -941,9 +1266,48 @@ impl TextEditingController {
         affinity: TextAffinity,
         selection_is_directional: bool,
     ) {
-        let text_or_composing_changed = self.with_value(|old| {
-            old.text != value.text || old.composing != value.composing
-        });
+        self.apply_platform_editing_value_with_interior_caret(
+            value,
+            selection_is_set,
+            affinity,
+            selection_is_directional,
+            None,
+        );
+    }
+
+    /// Applies one platform value while retaining an optional collapsed
+    /// caret between the two UTF-16 code units of a scalar.
+    #[doc(hidden)]
+    pub fn apply_platform_editing_value_with_interior_caret(
+        &self,
+        value: TextEditingValue,
+        selection_is_set: bool,
+        affinity: TextAffinity,
+        selection_is_directional: bool,
+        interior_units: Option<usize>,
+    ) {
+        self.apply_platform_editing_value_with_utf16_selection(
+            value,
+            selection_is_set,
+            affinity,
+            selection_is_directional,
+            interior_units.map(|units| (units, units)),
+        );
+    }
+
+    /// Applies a validated platform value, keeping an exact UTF-16
+    /// selection alongside its safe native byte projection.
+    #[doc(hidden)]
+    pub fn apply_platform_editing_value_with_utf16_selection(
+        &self,
+        value: TextEditingValue,
+        selection_is_set: bool,
+        affinity: TextAffinity,
+        selection_is_directional: bool,
+        raw_utf16_selection: Option<(usize, usize)>,
+    ) {
+        let text_or_composing_changed =
+            self.with_value(|old| old.text != value.text || old.composing != value.composing);
         self.commit_with_selection(
             value,
             text_or_composing_changed,
@@ -953,7 +1317,24 @@ impl TextEditingController {
                 is_set: selection_is_set,
                 affinity,
                 is_directional: selection_is_directional,
+                raw_utf16_selection,
             },
+        );
+    }
+
+    /// Applies an active Flutter client value whose UTF-16 selection is
+    /// unset. The incoming caret is projected to the end of its text;
+    /// normalization of the composing range follows input formatting.
+    #[doc(hidden)]
+    pub fn apply_focused_platform_value_with_unset_selection(&self, value: TextEditingValue) {
+        let changed =
+            self.with_value(|old| old.text != value.text || old.composing != value.composing);
+        self.commit_with_selection(
+            value,
+            changed,
+            true,
+            changed,
+            CommitSelection::FocusedPlatformUnset,
         );
     }
 
@@ -1007,9 +1388,9 @@ impl TextEditingController {
                 return Ok(false);
             }
             let mut next = if content_changed {
-                value.clone().replace(range, replacement)
+                TextEditingValue::clone(value).replace(range, replacement)
             } else {
-                value.clone()
+                TextEditingValue::clone(value)
             };
             let selection = if collapse {
                 next.selection = TextSelection::collapsed(range.start + replacement.len());
@@ -1017,6 +1398,7 @@ impl TextEditingController {
                     is_set: true,
                     affinity: TextAffinity::Downstream,
                     is_directional: false,
+                    raw_utf16_selection: None,
                 }
             } else {
                 let same_length =
@@ -1029,6 +1411,7 @@ impl TextEditingController {
                         TextAffinity::Downstream
                     },
                     is_directional: same_length && state.selection_is_directional,
+                    raw_utf16_selection: None,
                 }
             };
             (next, selection, content_changed)
@@ -1142,6 +1525,28 @@ impl TextEditingController {
         self.with_value(|value| value.text[value.selection.range().as_range()].to_owned())
     }
 
+    /// The exact selected UTF-16 code units. A Flutter selection endpoint
+    /// may divide a surrogate pair, so the result need not be a valid
+    /// Unicode string. Use `selected_text` for the native byte projection.
+    #[must_use]
+    pub fn selected_text_utf16(&self) -> Vec<u16> {
+        self.changes.track();
+        let state = self.inner.borrow();
+        let value = &state.value;
+        let range = value.selection.range();
+        let units = value.text[range.as_range()].encode_utf16();
+        match state.flutter_selection_projection {
+            Some(FlutterSelectionProjection::Range { base, extent }) => {
+                let prefix = value.text[..range.start].encode_utf16().count();
+                units
+                    .skip(base.min(extent) - prefix)
+                    .take(base.abs_diff(extent))
+                    .collect()
+            }
+            _ => units.collect(),
+        }
+    }
+
     /// Sets transient IME preedit text without changing committed content.
     pub fn set_preedit(&self, text: impl Into<String>, selection: Option<TextRange>) {
         incular_core::reactivity::assert_mutation_allowed();
@@ -1192,6 +1597,20 @@ impl TextEditingController {
     pub fn revisions(&self) -> (u64, u64) {
         let state = self.inner.borrow();
         (state.content_revision, state.visual_revision)
+    }
+
+    /// Identity of the editing state shared by this controller and its clones.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editing_identity(&self) -> u64 {
+        self.changes.id()
+    }
+
+    /// Committed editing and selection changes, independent of cursor blink.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn editing_revision(&self) -> u64 {
+        self.inner.borrow().editing_revision
     }
 
     /// Restoration baseline generation; history rebaselines when observed.
@@ -1257,7 +1676,10 @@ impl TextEditingController {
         let Some(start) = self.inner.borrow().caret_reset else {
             return (0.0, None);
         };
-        let elapsed = now.checked_duration_since(start).unwrap_or_default().as_micros();
+        let elapsed = now
+            .checked_duration_since(start)
+            .unwrap_or_default()
+            .as_micros();
         let (opacity, next) = if animates {
             let phase = elapsed % PERIOD;
             let next = IOS_PHASES.partition_point(|(at, _)| *at <= phase);
@@ -1266,7 +1688,11 @@ impl TextEditingController {
             (opacity, elapsed - phase + boundary)
         } else {
             let half_cycle = elapsed / HALF_PERIOD;
-            let opacity = if half_cycle.is_multiple_of(2) { 1.0 } else { 0.0 };
+            let opacity = if half_cycle.is_multiple_of(2) {
+                1.0
+            } else {
+                0.0
+            };
             (opacity, (half_cycle + 1) * HALF_PERIOD)
         };
         let deadline = u64::try_from(next)
@@ -1319,7 +1745,14 @@ impl TextEditingController {
         } else {
             TextSelection::collapsed(target)
         };
-        self.update_ranges(RangeSelectionChange::Set(affinity), |value| value.selection = selection);
+        self.update_ranges(
+            RangeSelectionChange::Set {
+                affinity,
+                projection: None,
+                directional: None,
+            },
+            |value| value.selection = selection,
+        );
         self.inner.borrow_mut().preferred_caret_x = preferred_x;
     }
 
@@ -1425,34 +1858,54 @@ impl TextEditingController {
         let listeners = {
             let mut state = self.inner.borrow_mut();
             let was_unset = state.selection_unset;
+            let previous_projection = state.flutter_selection_projection;
+            let was_directional = state.selection_is_directional;
             let selection_affinity = match selection_change {
                 RangeSelectionChange::Preserve => None,
-                RangeSelectionChange::Set(affinity) => {
+                RangeSelectionChange::Set {
+                    affinity,
+                    projection,
+                    directional,
+                } => {
                     state.selection_unset = false;
+                    state.flutter_selection_projection = projection;
+                    if let Some(directional) = directional {
+                        state.selection_is_directional = directional;
+                    }
                     Some(affinity)
                 }
                 RangeSelectionChange::Clear => {
                     state.selection_unset = true;
                     state.selection_is_directional = false;
+                    state.flutter_selection_projection = None;
                     None
                 }
             };
+            let projection_changed = previous_projection != state.flutter_selection_projection;
+            let kind_changed = was_directional != state.selection_is_directional;
             let sets_selection = selection_affinity.is_some();
             let old_affinity = state.caret_affinity;
             let validity_changed = was_unset != state.selection_unset;
-            let value = &mut state.value;
+            let value = Rc::make_mut(&mut state.value);
             let before = (value.selection, value.composing);
             apply(value);
             value.selection = value.selection.clamp_to(&value.text);
             value.composing = value.composing.map(|range| range.clamp_to(&value.text));
-            if sets_selection && value.composing.is_some_and(|range| {
-                value.selection.start() < range.start || value.selection.end() > range.end
-            }) {
+            if sets_selection
+                && value.composing.is_some_and(|range| {
+                    value.selection.start() < range.start || value.selection.end() > range.end
+                })
+            {
                 value.composing = None;
             }
             let moved_caret_edge = value.selection.is_collapsed()
                 && selection_affinity.is_some_and(|affinity| affinity != old_affinity);
-            if (value.selection, value.composing) == before && !validity_changed && !moved_caret_edge {
+            if (value.selection, value.composing) == before
+                && !validity_changed
+                && !moved_caret_edge
+                && !projection_changed
+                && !kind_changed
+            {
                 return;
             }
             if let Some(affinity) = selection_affinity {
@@ -1465,6 +1918,10 @@ impl TextEditingController {
             state.preedit = None;
             state.preedit_selection = None;
             state.preferred_caret_x = None;
+            state.editing_revision = state
+                .editing_revision
+                .checked_add(1)
+                .expect("editing revision exhausted");
             state
                 .listeners
                 .iter()
@@ -1473,7 +1930,7 @@ impl TextEditingController {
         };
         self.notify_value(listeners);
         self.persist_restoration();
-        self.changes.notify();
+        notify_editing_observers(&self.changes);
     }
 
     /// Hands the current value to `listeners`. Listeners may edit the
@@ -1482,9 +1939,11 @@ impl TextEditingController {
         if listeners.is_empty() {
             return;
         }
-        let value = self.inner.borrow().value.clone();
+        let value = Rc::clone(&self.inner.borrow().value);
         for listener in listeners {
-            listener(&value);
+            if let Err(failure) = catch_unwind(AssertUnwindSafe(|| listener(&value))) {
+                report_editing_observer_failure(failure.as_ref());
+            }
         }
     }
 
@@ -1499,8 +1958,15 @@ impl TextEditingController {
         reset_selection: bool,
     ) {
         self.commit_with_selection(
-            value, content_changed, end_preedit, user,
-            if reset_selection { CommitSelection::Reset } else { CommitSelection::Set },
+            value,
+            content_changed,
+            end_preedit,
+            user,
+            if reset_selection {
+                CommitSelection::Reset
+            } else {
+                CommitSelection::Set
+            },
         );
     }
 
@@ -1513,6 +1979,14 @@ impl TextEditingController {
         selection: CommitSelection,
     ) {
         incular_core::reactivity::assert_mutation_allowed();
+        let mut raw_utf16_selection = match selection {
+            CommitSelection::Explicit {
+                is_set: true,
+                raw_utf16_selection,
+                ..
+            } => raw_utf16_selection,
+            _ => None,
+        };
         let mut value = {
             let transforms = if user {
                 self.transforms.subscribers::<EditTransform>()
@@ -1521,11 +1995,16 @@ impl TextEditingController {
             };
             let mut next = value;
             if !transforms.is_empty() {
+                // Raw caret metadata belongs to the incoming string and
+                // selection, not to whatever a formatter returns.
+                let original = raw_utf16_selection.map(|_| (next.text.clone(), next.selection));
                 // Only a transform needs the value being replaced.
                 let (old, revision) = {
                     let state = self.inner.borrow();
-                    (state.value.clone(), state.visual_revision)
+                    (Rc::clone(&state.value), state.visual_revision)
                 };
+                let incoming_differs =
+                    matches!(selection, CommitSelection::FocusedPlatformUnset) && next != *old;
                 for transform in transforms {
                     let _guard = incular_core::reactivity::ReadOnlyGuard::enter();
                     next = transform(&old, &next);
@@ -1533,27 +2012,71 @@ impl TextEditingController {
                         return;
                     }
                 }
+                if incoming_differs && next == *old {
+                    // Returning the old value is a formatter rejection, not
+                    // an accepted incoming missing selection. Keep the old
+                    // range, affinity and any UTF-16-only caret untouched.
+                    return;
+                }
+                if original.is_some_and(|(text, selection)| {
+                    text != next.text || selection != next.selection
+                }) {
+                    raw_utf16_selection = None;
+                }
             }
             next.selection = next.selection.clamp_to(&next.text);
             next.composing = next.composing.map(|range| range.clamp_to(&next.text));
+            if matches!(selection, CommitSelection::FocusedPlatformUnset)
+                && next.selection == TextSelection::collapsed(next.text.len())
+            {
+                // EditableText fixes the invalid caret after formatting.
+                // Its desktop or explicit select-all policy also applies here.
+                if self
+                    .inner
+                    .borrow()
+                    .focused_selection_policies
+                    .last()
+                    .is_some_and(|(_, select_all)| *select_all)
+                {
+                    next.selection = TextSelection::new(0, next.text.len());
+                }
+                next.composing = next.composing.filter(|range| {
+                    range.start <= next.selection.start() && next.selection.end() <= range.end
+                });
+            }
             next
         };
         let (listeners, text_changed) = {
             let mut state = self.inner.borrow_mut();
             let (selection_unset, affinity, is_directional) = match selection {
                 CommitSelection::Reset => {
-                    if state.focused_selection_policies.last().is_some_and(|(_, all)| *all) {
+                    if state
+                        .focused_selection_policies
+                        .last()
+                        .is_some_and(|(_, all)| *all)
+                    {
                         value.selection = TextSelection::new(0, value.text.len());
                     }
-                    (state.focused_selection_policies.is_empty(), TextAffinity::Downstream, false)
+                    (
+                        state.focused_selection_policies.is_empty(),
+                        TextAffinity::Downstream,
+                        false,
+                    )
                 }
                 CommitSelection::Set => (false, state.caret_affinity, false),
+                CommitSelection::FocusedPlatformUnset => (false, TextAffinity::Downstream, false),
                 CommitSelection::Explicit {
                     is_set,
                     affinity,
                     is_directional,
+                    ..
                 } => (!is_set, affinity, is_directional),
             };
+            let projection = raw_utf16_selection.and_then(|(base, extent)| {
+                let (native, projection) =
+                    flutter_selection_projection(&value.text, base, extent, affinity)?;
+                (value.selection == native).then_some(projection).flatten()
+            });
             let selection_equal = if state.selection_unset || selection_unset {
                 state.selection_unset && selection_unset
             } else {
@@ -1564,11 +2087,13 @@ impl TextEditingController {
             if state.value.text == value.text
                 && state.value.composing == value.composing
                 && !(end_preedit && state.preedit.is_some())
+                && state.flutter_selection_projection == projection
                 && selection_equal
             {
                 return;
             }
             state.selection_unset = selection_unset;
+            state.flutter_selection_projection = projection;
             state.caret_affinity = affinity;
             state.selection_is_directional = is_directional;
             let text_changed = user && state.value.text != value.text;
@@ -1576,10 +2101,13 @@ impl TextEditingController {
             if defer_notification && state.original_user_edit_text.is_none() {
                 // Move the old string out, rather than copying a potentially
                 // large document just to compare after selection callbacks.
-                let original = std::mem::replace(&mut state.value, value);
-                state.original_user_edit_text = Some(original.text);
+                let original = std::mem::replace(&mut state.value, Rc::new(value));
+                state.original_user_edit_text = Some(
+                    Rc::try_unwrap(original)
+                        .map_or_else(|shared| shared.text.clone(), |old| old.text),
+                );
             } else {
-                state.value = value;
+                set_value(&mut state.value, value);
             }
             if content_changed {
                 state.content_revision = state
@@ -1594,6 +2122,10 @@ impl TextEditingController {
             state.preedit = None;
             state.preedit_selection = None;
             state.preferred_caret_x = None;
+            state.editing_revision = state
+                .editing_revision
+                .checked_add(1)
+                .expect("editing revision exhausted");
             let listeners = state
                 .listeners
                 .iter()
@@ -1603,9 +2135,9 @@ impl TextEditingController {
         };
         self.notify_value(listeners);
         self.persist_restoration();
-        self.changes.notify();
+        notify_editing_observers(&self.changes);
         if text_changed {
-            self.user_edits.notify();
+            notify_editing_observers(&self.user_edits);
         }
     }
 
@@ -1618,7 +2150,7 @@ impl TextEditingController {
             .map(|(_, listener)| listener.clone())
             .collect::<Vec<_>>();
         self.notify_value(listeners);
-        self.changes.notify();
+        notify_editing_observers(&self.changes);
     }
 
     fn persist_restoration(&self) {
@@ -1784,6 +2316,17 @@ fn nearest_char_boundary(text: &str, offset: usize) -> usize {
         boundary -= 1;
     }
     boundary
+}
+
+/// Counts extended grapheme clusters, using the same segmentation as
+/// editor caret movement. An emoji sequence joined by zero-width joiners,
+/// for example, counts as one user-perceived character.
+#[must_use]
+pub fn grapheme_count(text: &str) -> usize {
+    GraphemeClusterSegmenter::new()
+        .segment_str(text)
+        .count()
+        .saturating_sub(1)
 }
 
 fn previous_grapheme_boundary(text: &str, offset: usize) -> Option<usize> {

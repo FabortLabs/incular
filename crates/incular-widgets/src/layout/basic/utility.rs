@@ -1,9 +1,9 @@
 //! Specialized utility widgets built from the basic layout primitives.
 
-use incular_config::{MainAxisAlignment, TextDirection, VerticalDirection};
+use incular_config::{Constraints, MainAxisAlignment, TextDirection, VerticalDirection};
+use incular_core::{Offset, Size};
 use typed_builder::TypedBuilder;
 
-use super::Center;
 use crate::Widget;
 
 /// Wraps a child subtree with an explicit retained key.
@@ -32,13 +32,9 @@ impl From<KeyedSubtree> for Widget {
             child.set_key(Some(value.key));
             return child;
         }
-        // Flutter's `KeyedSubtree` keeps the child's own key and adds the
-        // wrapper key on an outer element. A transparent builder carries the
-        // outer key, so the child's key is never overwritten.
-        let inner = child;
-        let mut wrapper: Widget = crate::Builder::new(move |_| inner.clone()).into();
-        wrapper.set_key(Some(value.key));
-        wrapper
+        // Keep both keys without a dynamic builder: this child's descriptor
+        // is already known before layout.
+        Widget::with_separate_identity(child).with_key(value.key)
     }
 }
 
@@ -256,25 +252,90 @@ impl NavigationToolbar {
 
 impl From<NavigationToolbar> for Widget {
     fn from(value: NavigationToolbar) -> Self {
-        let mut row_children = Vec::new();
-        if let Some(leading) = value.leading {
-            row_children.push(leading);
+        crate::Builder::new(move |context| {
+            let delegate = ToolbarLayout {
+                center_middle: value.center_middle,
+                middle_spacing: value.middle_spacing,
+                text_direction: context.text_direction().unwrap_or(TextDirection::Ltr),
+            };
+            let children = [
+                (ToolbarLayout::LEADING, &value.leading),
+                (ToolbarLayout::MIDDLE, &value.middle),
+                (ToolbarLayout::TRAILING, &value.trailing),
+            ]
+            .into_iter()
+            .filter_map(|(id, child)| Some(crate::LayoutId::new(id, child.clone()?)));
+            crate::CustomMultiChildLayout::new(delegate, children).into()
+        })
+        .into()
+    }
+}
+
+/// Flutter's `_ToolbarLayout`: leading fills the bar's height at the start
+/// edge, trailing is centered vertically at the end edge, and the middle is
+/// centered in the bar (or follows leading) without overlapping either.
+#[derive(PartialEq)]
+struct ToolbarLayout {
+    center_middle: bool,
+    middle_spacing: f32,
+    text_direction: TextDirection,
+}
+
+impl ToolbarLayout {
+    const LEADING: &str = "leading";
+    const MIDDLE: &str = "middle";
+    const TRAILING: &str = "trailing";
+}
+
+impl crate::MultiChildLayoutDelegate for ToolbarLayout {
+    fn perform_layout(&self, size: Size, children: &mut crate::MultiChildLayoutContext<'_>) {
+        let rtl = self.text_direction == TextDirection::Rtl;
+        let loose = Constraints::loose(size);
+        let mut leading_width = 0.0;
+        let mut trailing_width = 0.0;
+        if children.has_child(Self::LEADING) {
+            let constraints = Constraints::new(0.0, size.width, size.height, size.height);
+            leading_width = children.layout_child(Self::LEADING, constraints).width;
+            let x = if rtl { size.width - leading_width } else { 0.0 };
+            children.position_child(Self::LEADING, Offset::new(x, 0.0));
         }
-        if let Some(middle) = value.middle {
-            if value.center_middle {
-                row_children.push(crate::layout::Expanded::new(Center::new(middle)).into());
+        if children.has_child(Self::TRAILING) {
+            let trailing = children.layout_child(Self::TRAILING, loose);
+            trailing_width = trailing.width;
+            let x = if rtl {
+                0.0
             } else {
-                row_children.push(middle);
+                size.width - trailing_width
+            };
+            let y = (size.height - trailing.height) / 2.0;
+            children.position_child(Self::TRAILING, Offset::new(x, y));
+        }
+        if children.has_child(Self::MIDDLE) {
+            let spacing = self.middle_spacing;
+            let max_width = (size.width - leading_width - trailing_width - spacing * 2.0).max(0.0);
+            let constraints = Constraints::new(0.0, max_width, 0.0, size.height);
+            let middle = children.layout_child(Self::MIDDLE, constraints);
+            let start_margin = leading_width + spacing;
+            let mut start = start_margin;
+            if self.center_middle {
+                start = (size.width - middle.width) / 2.0;
+                if start + middle.width > size.width - trailing_width {
+                    start = size.width - trailing_width - middle.width - spacing;
+                } else if start < start_margin {
+                    start = start_margin;
+                }
             }
-        } else if value.center_middle {
-            row_children.push(crate::layout::Spacer::new().into());
+            let x = if rtl {
+                size.width - middle.width - start
+            } else {
+                start
+            };
+            let y = (size.height - middle.height) / 2.0;
+            children.position_child(Self::MIDDLE, Offset::new(x, y));
         }
-        if let Some(trailing) = value.trailing {
-            row_children.push(trailing);
-        }
-        crate::layout::Row::new(row_children)
-            .main_axis_alignment(incular_config::MainAxisAlignment::SpaceBetween)
-            .cross_axis_alignment(incular_config::CrossAxisAlignment::Center)
-            .into()
+    }
+
+    fn should_relayout(&self, old: &Self) -> bool {
+        self != old
     }
 }

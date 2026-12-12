@@ -45,7 +45,7 @@ fn overlay_sibling_is_not_painted_under_the_previous_rect_clip() {
     let mut clips = Vec::new();
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut draws = Vec::new();
-    for op in display.commands() {
+    for op in display.expanded().commands() {
         match op {
             PaintCommand::PushClip { rect } => clips.push(*rect),
             PaintCommand::PopClip => {
@@ -101,7 +101,7 @@ fn rotated_frame(wrap: impl FnOnce(Widget) -> Widget) -> DisplayList {
     let display = tree.try_paint().unwrap();
     let mut depth = 0;
     let mut draws = Vec::new();
-    for op in display.commands() {
+    for op in display.expanded().commands() {
         match op {
             PaintCommand::PushClipPath { .. } | PaintCommand::PushClipOval { .. } => depth += 1,
             PaintCommand::PopClip => depth -= 1,
@@ -130,11 +130,13 @@ fn assert_rotated_path(
     expected_coverage: ClipCoverage,
     samples: &[(f32, f32, bool)],
 ) {
+    let display = display.expanded();
     let Some((path, rule, coverage)) = display.commands().iter().find_map(|op| match op {
         PaintCommand::PushClipPath {
             path,
             fill_rule,
             coverage,
+            ..
         } => Some((path, *fill_rule, *coverage)),
         _ => None,
     }) else {
@@ -188,6 +190,7 @@ fn rotated_rect_keeps_hard_coverage_and_does_not_expand_to_its_bounding_box() {
 fn a_rotated_oval_does_not_show_the_square_child_at_its_corners() {
     let display = rotated_frame(|content| ClipOval::new(content).into());
     let (bounds, paint_transform) = display
+        .expanded()
         .commands()
         .iter()
         .find_map(|op| match op {
@@ -268,6 +271,7 @@ fn changing_only_vertical_radii_switches_the_existing_clip_representation() {
     tree.update(root, rounded(Clip::AntiAlias)).unwrap();
     let ellipse = frame(&mut tree);
     let found = ellipse
+        .expanded()
         .commands()
         .iter()
         .find_map(|op| match op {
@@ -283,13 +287,13 @@ fn changing_only_vertical_radii_switches_the_existing_clip_representation() {
 
     tree.update(root, rounded(Clip::HardEdge)).unwrap();
     let hard = frame(&mut tree);
-    assert!(hard.commands().iter().any(|op| matches!(op,
+    assert!(hard.expanded().commands().iter().any(|op| matches!(op,
         PaintCommand::PushClipPath { path, coverage: ClipCoverage::HardEdge, .. } if path.id() == found)));
     assert_eq!(retained_clip(&tree), clip);
 
     tree.update(root, circular(Clip::AntiAlias)).unwrap();
     let restored = frame(&mut tree);
-    assert!(restored.commands().iter().any(|op| matches!(
+    assert!(restored.expanded().commands().iter().any(|op| matches!(
         op,
         PaintCommand::PushClipRRect {
             coverage: ClipCoverage::AntiAlias,
@@ -323,7 +327,7 @@ fn direction_change_moves_both_axes_of_each_retained_corner() {
         tree.update(root, scene(direction)).unwrap();
         tree.layout(Constraints::tight(Size::new(100., 100.)))
             .unwrap();
-        let list = tree.try_paint().unwrap();
+        let list = tree.try_paint().unwrap().expanded();
         let (path, rule) = list
             .commands()
             .iter()
@@ -338,5 +342,38 @@ fn direction_change_moves_both_axes_of_each_retained_corner() {
         assert_eq!(path.contains(Offset::new(97., 3.), rule), !inside_left);
         let current = retained_clip(&tree);
         assert_eq!(current, *layer.get_or_insert(current));
+    }
+}
+
+#[test]
+fn a_rotated_oval_retains_its_hard_or_isolated_coverage_mode() {
+    for (clip, coverage, save_layer) in [
+        (Clip::HardEdge, ClipCoverage::HardEdge, false),
+        (
+            Clip::AntiAliasWithSaveLayer,
+            ClipCoverage::AntiAliasWithSaveLayer,
+            true,
+        ),
+    ] {
+        let display = rotated_frame(|content| ClipOval::new(content).clip_behavior(clip).into());
+        let (bounds, placement, isolation) = display
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::PushClipOval {
+                    rect,
+                    coverage: actual,
+                    clip_transform: Some(transform),
+                    isolation,
+                } if *actual == coverage => Some((*rect, *transform, *isolation)),
+                _ => None,
+            })
+            .expect("retain the transformed oval and its requested coverage");
+        assert_eq!(bounds, rect(0., 0., 100., 100.));
+        assert_eq!(
+            placement.transform_point(Offset::new(50., 50.)),
+            Offset::new(400., 300.)
+        );
+        assert_eq!(isolation.is_some(), save_layer);
     }
 }

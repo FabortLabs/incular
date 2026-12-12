@@ -31,7 +31,7 @@ fn commands_in(image: DecorationImage, size: Size) -> Vec<PaintCommand> {
     tree.layout(Constraints::tight(size)).unwrap();
     tree.update_compositor(incular_core::time::Instant::now())
         .unwrap();
-    tree.paint().commands().to_vec()
+    tree.paint().expanded().commands().to_vec()
 }
 
 fn sample_center(commands: &[PaintCommand]) -> [u8; 4] {
@@ -39,21 +39,25 @@ fn sample_center(commands: &[PaintCommand]) -> [u8; 4] {
     let mut rgb = None;
     for command in commands {
         match command {
-            PaintCommand::PushColorFilter { filter, .. } => scopes.push((*filter, 1.0)),
+            PaintCommand::PushImageColorFilter { filter } => scopes.push((*filter, 1.0)),
             PaintCommand::PushOpacity { alpha, .. } => {
                 scopes.push((ColorFilter::identity(), *alpha))
             }
             PaintCommand::PopEffect | PaintCommand::PopOpacity => {
                 scopes.pop().unwrap();
             }
-            PaintCommand::Image { image, .. } => {
+            PaintCommand::Image {
+                image,
+                opacity: draw_opacity,
+                ..
+            } => {
                 let pixel = image.decoded().pixels();
                 let scale = |value| f32::from(value) / 255.;
                 let mut sample = [
                     scale(pixel[0]),
                     scale(pixel[1]),
                     scale(pixel[2]),
-                    scale(pixel[3]),
+                    scale(pixel[3]) * draw_opacity,
                 ];
                 for (filter, opacity) in scopes.iter().rev() {
                     sample = filter.apply(sample);
@@ -83,7 +87,7 @@ fn decoration_image_inversion_applies_after_its_color_filter() {
 }
 
 #[test]
-fn decoration_opacity_multiplies_the_filtered_alpha_once() {
+fn decoration_opacity_modulates_source_in_alpha_once() {
     let mut filtered = red().color_filter(ColorFilter::blend(
         Color::rgba(0, 255, 0, 128),
         BlendMode::SrcIn,
@@ -97,7 +101,7 @@ fn an_inverted_decoration_does_not_filter_its_background() {
     let list = commands(red().invert_colors(true), true);
     let filter = list
         .iter()
-        .position(|item| matches!(item, PaintCommand::PushColorFilter { .. }))
+        .position(|item| matches!(item, PaintCommand::PushImageColorFilter { .. }))
         .unwrap();
     assert!(
         list[..filter]
@@ -114,15 +118,32 @@ fn a_filter_that_affects_transparent_pixels_is_bounded_to_the_image_draw() {
         BlendMode::Src,
     ));
     let list = commands(filtered, false);
-    let bounds = list
+    assert!(
+        !list
+            .iter()
+            .any(|item| matches!(item, PaintCommand::PushColorFilter { .. }))
+    );
+    let begin = list
         .iter()
-        .find_map(|item| match item {
-            PaintCommand::PushColorFilter { bounds, .. } => Some(*bounds),
-            _ => None,
-        })
+        .position(|item| matches!(item, PaintCommand::PushImageColorFilter { .. }))
         .unwrap();
+    let end = list
+        .iter()
+        .position(|item| matches!(item, PaintCommand::PopEffect))
+        .unwrap();
+    let [
+        PaintCommand::PushTransform { transform },
+        PaintCommand::Image { destination, .. },
+        PaintCommand::PopTransform,
+    ] = &list[begin + 1..end]
+    else {
+        panic!(
+            "filter must cover only the fitted image draw: {:?}",
+            &list[begin + 1..end]
+        );
+    };
     assert_eq!(
-        bounds,
+        transform.transform_rect_bbox(*destination),
         Rect::from_origin_size(Offset::new(7.5, 7.5), Size::new(1., 1.))
     );
 }
@@ -158,7 +179,7 @@ fn retained_nine_slice_keeps_geometry_filter_and_opacity_together() {
                 ..
             } => {
                 assert_eq!(image.id(), bitmap.id());
-                assert_eq!(*sampling, ImageSampling::Linear);
+                assert_eq!(*sampling, ImageSampling::LinearClamped);
                 Some((*source, *destination))
             }
             _ => None,
@@ -171,5 +192,34 @@ fn retained_nine_slice_keeps_geometry_filter_and_opacity_together() {
     );
     assert_eq!(tiles[0].1.origin, Offset::ZERO);
     assert_eq!(tiles[8].1, tuple(40., 60., 60., 40.));
-    assert_eq!(sample_center(&commands), [128, 0, 255, 255]);
+    assert_eq!(sample_center(&commands), [255, 0, 255, 255]);
+}
+
+#[test]
+fn nine_slice_selects_nearest_only_for_the_explicit_no_filter_policy() {
+    use incular_rendering::{FilterQuality, ImageSampling};
+
+    let bitmap = ImageHandle::from_rgba8(4, 4, [255, 255, 255, 255].repeat(16)).unwrap();
+    for (quality, expected) in [
+        (FilterQuality::None, ImageSampling::Nearest),
+        (FilterQuality::Low, ImageSampling::LinearClamped),
+        (FilterQuality::Medium, ImageSampling::LinearClamped),
+        (FilterQuality::High, ImageSampling::LinearClamped),
+    ] {
+        let mut image = DecorationImage::new(bitmap.clone());
+        image.center_slice = Some(Rect::from_origin_size(
+            Offset::new(2., 2.),
+            Size::new(1., 1.),
+        ));
+        image.filter_quality = quality;
+        let commands = commands_in(image, Size::new(20., 20.));
+        let draws: Vec<_> = commands
+            .iter()
+            .filter_map(|command| match command {
+                PaintCommand::Image { sampling, .. } => Some(*sampling),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(draws, [expected; 9], "{quality:?}");
+    }
 }

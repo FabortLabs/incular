@@ -8,7 +8,6 @@ description = "Builds, installs and screenshots Incular apps on Android and iOS"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 include = ["src/**", "README.md", "LICENSE"]
 

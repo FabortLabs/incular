@@ -23,3 +23,11 @@ logical pixels for rounding in its double coordinates. The Rust
 positions at these same samples are checked exactly. The separate strict
 frame harness and its tolerance are unchanged. Thirty-nine focused
 Rust tests and the two authored Dart cases pass.
+
+The two remaining original AnimatedAlign registrations also pass against
+the pinned Flutter SDK and the native mounted test. The native diagnostic
+exposes alignment, configured factors, duration and curve using Rust Debug
+formatting; the childless widget mounts at zero area without a crash.
+`AnimatedAlign::without_child` is additive: the existing child-taking
+constructor remains unchanged. The focused `flutter350_animated_positioned`
+target (13 passed) covers both assertions.

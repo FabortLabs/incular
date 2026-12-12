@@ -380,7 +380,7 @@ fn mounted_keyboard_wire(
         .unwrap();
     assert!(runtime.take_text_input_commands().iter().any(|command| matches!(
         command,
-        TextInputCommand::Update { client, state } if *client == config.client && state.text == "test"
+        TextInputCommand::Update { client, state } if *client == config.client && &*state.text == "test"
     )));
     FlutterTextInputConfiguration::from_native_editor(config, None).to_json()
 }
@@ -555,7 +555,7 @@ fn max_lines_and_explicit_type_choose_the_keyboard_after_a_real_editable_tap() {
             .unwrap();
         assert!(runtime.take_text_input_commands().iter().any(|command| matches!(
             command,
-            TextInputCommand::Update { client, state } if *client == config.client && state.text == "test"
+            TextInputCommand::Update { client, state } if *client == config.client && &*state.text == "test"
         )));
     }
 }

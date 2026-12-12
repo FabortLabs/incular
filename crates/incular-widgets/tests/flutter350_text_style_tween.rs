@@ -39,6 +39,7 @@ fn animated_default_text_style_changes_painted_glyphs_without_inventing_metric_v
         tree.layout(Constraints::loose(Size::new(240., 80.)))
             .unwrap();
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {

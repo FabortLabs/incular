@@ -447,7 +447,11 @@ impl ClampingMotion {
         let ratio = time / self.duration;
         // Flutter clampDouble places NaN at the upper bound, including
         // time zero for a simulation that began at rest.
-        if ratio.is_nan() { 1.0 } else { ratio.clamp(0., 1.) }
+        if ratio.is_nan() {
+            1.0
+        } else {
+            ratio.clamp(0., 1.)
+        }
     }
 
     fn x(&self, time: f64) -> f64 {
@@ -476,16 +480,21 @@ impl ClampingScrollSimulation {
     /// Starts at logical `position` with `velocity` in pixels per second.
     #[must_use]
     pub fn new(position: f64, velocity: f64) -> Self {
-        Self { motion: ClampingMotion::new(position, velocity), friction: CLAMPING_FRICTION }
+        Self {
+            motion: ClampingMotion::new(position, velocity),
+            friction: CLAMPING_FRICTION,
+        }
     }
 
     /// Changes the fling friction, recalculating its duration and distance.
     #[must_use]
     pub fn with_friction(mut self, friction: f64) -> Self {
-        debug_assert!(friction.is_finite() && friction > 0.0, "fling friction must be positive");
-        self.motion = ClampingMotion::with_friction(
-            self.motion.position, self.motion.velocity, friction,
+        debug_assert!(
+            friction.is_finite() && friction > 0.0,
+            "fling friction must be positive"
         );
+        self.motion =
+            ClampingMotion::with_friction(self.motion.position, self.motion.velocity, friction);
         self.friction = friction;
         self
     }
@@ -595,15 +604,20 @@ impl CurvedMotion {
     }
 }
 
-impl FlingSimulation {
-    pub(crate) fn clamping(position: f32, velocity: f32) -> Self {
+impl From<ClampingScrollSimulation> for FlingSimulation {
+    /// Drives a scroll position with an explicitly configured clamping
+    /// trajectory, preserving its friction and double-precision motion.
+    fn from(simulation: ClampingScrollSimulation) -> Self {
         Self {
             map: None,
-            model: FlingModel::Clamping(ClampingMotion::new(
-                f64::from(position),
-                f64::from(velocity),
-            )),
+            model: FlingModel::Clamping(simulation.motion),
         }
+    }
+}
+
+impl FlingSimulation {
+    pub(crate) fn clamping(position: f32, velocity: f32) -> Self {
+        ClampingScrollSimulation::new(f64::from(position), f64::from(velocity)).into()
     }
 
     /// Flutter's `BouncingScrollSimulation` with an explicit spring,
@@ -646,7 +660,7 @@ impl FlingSimulation {
     }
 
     /// Flutter `ScrollSpringSimulation`.
-    pub(crate) fn scroll_spring(
+    pub fn scroll_spring(
         spring: ScrollSpring,
         start: f32,
         end: f32,
@@ -823,7 +837,14 @@ impl FlingSimulation {
     /// scroll extents (bouncing physics and the springs back from them).
     #[must_use]
     pub fn may_overscroll(&self) -> bool {
-        self.map.is_none() && matches!(self.model, FlingModel::Bouncing(_) | FlingModel::Spring(_))
+        matches!(self.model, FlingModel::Bouncing(_) | FlingModel::Spring(_))
+            && matches!(
+                self.map,
+                None | Some(NestedMap::Inner {
+                    allow_overscroll: true,
+                    ..
+                })
+            )
     }
 }
 
@@ -845,13 +866,14 @@ pub(crate) enum NestedMap {
         direction: f32,
     },
     /// Flutter `_NestedScrollCoordinator.nestOffset` followed by the inner
-    /// position's clamping `setPixels`: the inner position takes what lies
-    /// beyond the outer extents, within its own extents.
+    /// position's own boundary conditions. Bouncing positions can retain
+    /// displacement beyond their extent until their simulation settles.
     Inner {
         outer_min: f32,
         outer_max: f32,
         inner_min: f32,
         inner_max: f32,
+        allow_overscroll: bool,
         direction: f32,
     },
 }
@@ -885,6 +907,7 @@ impl NestedMap {
                 outer_max,
                 inner_min,
                 inner_max,
+                allow_overscroll,
                 ..
             } => {
                 let nested = if raw < outer_min {
@@ -894,7 +917,11 @@ impl NestedMap {
                 } else {
                     inner_min
                 };
-                nested.clamp(inner_min, inner_max.max(inner_min))
+                if allow_overscroll {
+                    nested
+                } else {
+                    nested.clamp(inner_min, inner_max.max(inner_min))
+                }
             }
         }
     }
@@ -914,8 +941,12 @@ impl NestedMap {
                 outer_max,
                 inner_min,
                 inner_max,
+                allow_overscroll,
                 direction,
             } => {
+                if allow_overscroll {
+                    return false;
+                }
                 let nested = if raw < outer_min {
                     raw - outer_min + inner_min
                 } else if raw > outer_max {

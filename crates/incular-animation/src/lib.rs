@@ -26,8 +26,9 @@ pub use animations::{
     animation_min,
 };
 pub use controller::{
-    AnimationBehavior, AnimationController, AnimationControllerDisposeError, AnimationListenerChannel,
-    AnimationListenerError, AnimationStatus, RepeatOptions, disable_animations, set_disable_animations,
+    AnimationBehavior, AnimationController, AnimationControllerDisposeError,
+    AnimationListenerChannel, AnimationListenerError, AnimationStatus, RepeatOptions,
+    disable_animations, set_disable_animations,
 };
 pub use curve2d::{
     CatmullRomCurve, CatmullRomSpline, CatmullRomSplineError, Curve2D, Curve2DSample,
@@ -45,15 +46,17 @@ pub use physics::{
     ScrollSpringSimulation, Simulation, SpringDescription, SpringSimulation, SpringType, Tolerance,
 };
 pub use scheduler::{
-    ActiveTimeDilation, FrameCallbackId, InvalidTimeDilation, PerformanceMode,
-    PerformanceModeRequestHandle, Priority, Ticker, TickerCanceled, TickerFuture, TickerOrCancel,
-    TickerStartDiagnostic, TickerStartError,
-    add_persistent_frame_callback, add_post_frame_callback, cancel_frame_callback,
-    current_frame_time, current_system_frame_time,
+    ActiveTimeDilation, FrameCallbackId, FrameCallbackOptions, InvalidTimeDilation,
+    PerformanceMode, PerformanceModeRequestHandle, Priority, Ticker, TickerAbsorbError,
+    TickerCanceled, TickerFuture, TickerOrCancel, TickerProvider, TickerProviderError,
+    TickerProviderErrorKind, TickerStartDiagnostic, TickerStartError, TickerStream,
+    add_debug_time_dilation_listener, add_persistent_frame_callback, add_post_frame_callback,
+    cancel_frame_callback, current_frame_time, current_system_frame_time,
     debug_assert_no_pending_performance_mode_requests, debug_assert_no_time_dilation,
-    debug_requested_performance_mode, request_performance_mode, schedule_forced_frame,
-    schedule_frame, schedule_frame_callback, schedule_frame_callback_with_request,
-    schedule_frame_microtask, set_time_dilation, time_dilation, try_assert_no_time_dilation,
+    debug_requested_performance_mode, debug_time_dilation, request_performance_mode,
+    schedule_forced_frame, schedule_frame, schedule_frame_callback,
+    schedule_frame_callback_with_request, schedule_frame_microtask, set_time_dilation,
+    time_dilation, try_assert_no_time_dilation, try_schedule_frame_callback_with_options,
     try_set_time_dilation,
 };
 pub use style::{AnimationStyle, AnimationStyleProperty};

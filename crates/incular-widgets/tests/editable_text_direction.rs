@@ -31,7 +31,7 @@ fn glyph_bounds(list: &incular_rendering::DisplayList) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -100,10 +100,14 @@ fn assert_right_at(bounds: (f32, f32), edge: f32, message: &str) {
 }
 
 fn caret_edges(list: &incular_rendering::DisplayList, color: incular_core::Color) -> (f32, f32) {
-    let rect = list.commands().iter().find_map(|command| match command {
-        PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
-        _ => None,
-    });
+    let rect = list
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
+            _ => None,
+        });
     let rect = rect.expect("focused EditableText must paint its caret");
     (rect.origin.x, rect.origin.x + rect.size.width)
 }
@@ -115,7 +119,7 @@ fn glyph_cluster_bounds(
 ) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut bounds: Option<(f32, f32)> = None;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -146,7 +150,8 @@ fn glyph_cluster_bounds(
 }
 
 fn colored_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<incular_core::Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
@@ -333,7 +338,9 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
             left >= LEFT_EDGE && right <= WIDTH,
             "Flutter 3.41.7 packages/flutter/lib/src/rendering/editable.dart:1817-1829 keeps the RTL caret for neutral punctuation inside the field: offset {offset}, rect {left}..{right}"
         );
-        caret_x.push((offset, left));
+        // Flutter draws an RTL caret at `caretEnd - width`: its right edge
+        // is the text position.
+        caret_x.push((offset, right));
     }
 
     assert_ne!(
@@ -344,7 +351,7 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
         assert!(
             tree.text_field_set_caret(
                 root,
-                Offset::new(x + 0.25, HEIGHT / 2.0),
+                Offset::new(x - 0.25, HEIGHT / 2.0),
                 false,
                 Instant::now(),
             ),
@@ -489,12 +496,12 @@ fn rtl_caret_pointer_and_native_input_share_the_painted_geometry() {
     let glyph = glyph_bounds(&painted);
     let caret = caret_edges(&painted, cursor);
     assert!(
-        (caret.0 - glyph.1).abs() < TOLERANCE,
-        "Flutter 3.41.7 packages/flutter/lib/src/rendering/editable.dart:1817-1829 places the logical-start RTL caret at the painted right edge: caret {caret:?}, glyph {glyph:?}"
+        (caret.1 - glyph.1).abs() < TOLERANCE,
+        "Flutter 3.50.0 places the full width of the RTL caret before the logical right edge: caret {caret:?}, glyph {glyph:?}"
     );
 
     let snapshot = tree
-        .text_field_input_snapshot(root)
+        .text_field_ime_snapshot(root, true)
         .expect("native text input snapshot");
     assert!(
         (snapshot.caret_rect.origin.x - caret.0).abs() < TOLERANCE,

@@ -7,10 +7,10 @@
 //! dependency cycle on `incular-runtime`.
 
 use super::Widget;
-use crate::BuildContext;
-use crate::Visibility;
+use crate::{BuildContext, GlobalObjectKey, Visibility};
 use incular_config::RuntimeEnvironment;
-use incular_core::{Rect, Size};
+use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails, Rect, Size};
+use incular_platform::WindowFocusDirection;
 use std::{
     cell::{Cell, RefCell},
     fmt,
@@ -92,8 +92,8 @@ impl ViewMetrics {
     #[must_use]
     pub fn logical_size(self) -> Size {
         Size::new(
-            self.physical_width as f32 / self.scale_factor as f32,
-            self.physical_height as f32 / self.scale_factor as f32,
+            (f64::from(self.physical_width) / self.scale_factor) as f32,
+            (f64::from(self.physical_height) / self.scale_factor) as f32,
         )
     }
 
@@ -132,6 +132,9 @@ impl ViewLifecycle {
         matches!(self, Self::Visible | Self::Focused | Self::Unfocused)
     }
 }
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct HostViewScope(pub Option<(ViewId, ViewLifecycle)>);
 
 /// The complete widget-facing state of one view.
 #[derive(Clone, Debug, PartialEq)]
@@ -183,6 +186,12 @@ pub enum ViewEvent {
         current: ViewLifecycle,
     },
     FocusChanged(bool),
+    /// A widget in this view took primary focus; the platform should
+    /// activate this view if it is not already the focused one.
+    FocusRequested {
+        view_id: ViewId,
+        direction: WindowFocusDirection,
+    },
     Disposed(ViewId),
 }
 
@@ -204,6 +213,10 @@ struct ViewState {
     revision: Rc<Cell<u64>>,
     listeners: Vec<Weak<dyn Fn(ViewEvent)>>,
 }
+
+// Keep the framework-owned claim separate from an application's own
+// GlobalObjectKey for the same controller allocation.
+struct ExplicitViewKey;
 
 /// Retained metrics/lifecycle ownership for one view.
 #[derive(Clone)]
@@ -244,6 +257,28 @@ impl ViewController {
     #[must_use]
     pub fn id(&self) -> ViewId {
         self.state.borrow().data.id
+    }
+
+    #[doc(hidden)]
+    pub fn same_view(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.state, &other.state)
+    }
+
+    /// Requests platform focus without claiming that the host granted it.
+    /// A host reports the actual result separately with `set_focused`.
+    pub fn request_focus(&self) -> bool {
+        let view_id = {
+            let state = self.state.borrow();
+            if state.data.focused || state.data.is_closed() {
+                return false;
+            }
+            state.data.id
+        };
+        self.notify(ViewEvent::FocusRequested {
+            view_id,
+            direction: WindowFocusDirection::Forward,
+        });
+        true
     }
 
     #[must_use]
@@ -443,6 +478,7 @@ impl ViewController {
 pub struct View {
     controller: ViewController,
     child: Widget,
+    provide_media_query: bool,
 }
 
 impl fmt::Debug for View {
@@ -471,13 +507,24 @@ impl View {
         Self::new(ViewId::PRIMARY, child)
     }
 
-    /// Uses an existing metrics/lifecycle owner.
+    /// Uses an existing metrics/lifecycle owner. A widget tree can mount a
+    /// controller in at most one explicit view at a time.
     #[must_use]
     pub fn with_controller(controller: ViewController, child: impl Into<Widget>) -> Self {
         Self {
             controller,
             child: child.into(),
+            provide_media_query: true,
         }
+    }
+
+    /// Installs view identity and metrics without synthesizing MediaQuery
+    /// data, as Flutter's RawView does. An existing ancestor MediaQuery
+    /// remains available. An ordinary View provides its own by default.
+    #[must_use]
+    pub fn without_media_query(mut self) -> Self {
+        self.provide_media_query = false;
+        self
     }
 
     #[must_use]
@@ -495,12 +542,30 @@ impl View {
         self.controller.data()
     }
 
-    /// Flutter's `View.maybeOf`: the view of the nearest enclosing [`View`],
-    /// and a rebuild when it changes. Window content is not wrapped in a
-    /// `View` by the runtime, so outside one this is `None`.
+    /// Flutter's `View.maybeOf`: the nearest explicit or host view. The
+    /// dependency invalidates when the view's metrics or lifecycle changes.
     #[must_use]
     pub fn maybe_of(context: &BuildContext<'_>) -> Option<ViewData> {
-        context.depend_on::<ViewData>()
+        crate::LookupBoundary::depend_on::<ViewData>(context).or_else(|| {
+            let HostViewScope(Some((id, lifecycle))) =
+                crate::LookupBoundary::depend_on::<HostViewScope>(context)?
+            else {
+                return None;
+            };
+            let environment = context.host_view_environment();
+            let mut data = ViewData::new(
+                id,
+                ViewMetrics::new(
+                    environment.physical_width,
+                    environment.physical_height,
+                    environment.scale_factor,
+                ),
+                environment,
+            );
+            data.lifecycle = lifecycle;
+            data.focused = lifecycle == ViewLifecycle::Focused;
+            Some(data)
+        })
     }
 
     /// Flutter's `View.of`.
@@ -509,8 +574,15 @@ impl View {
     /// Panics without an enclosing [`View`], where Flutter throws.
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> ViewData {
-        Self::maybe_of(context)
-            .expect("View::of was called with a context that has no View ancestor")
+        Self::maybe_of(context).unwrap_or_else(|| {
+            assert!(
+                !crate::LookupBoundary::debug_is_hiding_provider::<ViewData>(context)
+                    && !(context.find::<HostViewScope>().is_some_and(|scope| scope.0.is_some())
+                        && crate::LookupBoundary::debug_is_hiding_provider::<HostViewScope>(context)),
+                "The context provided to View::of() does have a View widget ancestor, but it is hidden by a LookupBoundary."
+            );
+            panic!("View::of was called with a context that has no View ancestor");
+        })
     }
 
     /// Builds a retained environment scope that disappears when the view is
@@ -519,18 +591,27 @@ impl View {
     pub fn into_widget(self) -> Widget {
         let controller = self.controller;
         let child = self.child;
+        let provide_media_query = self.provide_media_query;
         let revision = controller.revision_cell();
-        let retained_controller = controller.clone();
-        Widget::stateful_builder(revision, move |_| {
-            let data = retained_controller.data();
+        let owner = controller.clone();
+        let claim = GlobalObjectKey::for_class::<ExplicitViewKey>(owner.state.clone());
+        let view = Widget::stateful_builder(revision, move |_| {
+            let data = controller.data();
             let child: Widget = Visibility::new(child.clone())
                 .visible(!data.is_closed())
                 .into();
-            Widget::environment_scope(
-                data.environment.clone(),
-                Widget::environment_scope(data, child),
-            )
+            let media = provide_media_query.then(|| data.environment.clone());
+            let child = Widget::environment_scope(data, child);
+            if let Some(environment) = media {
+                Widget::environment_scope(environment, child)
+            } else {
+                child
+            }
         })
+        .with_key(claim);
+        // The external widget can have its own key without overriding the
+        // controller claim, just as View owns an internally keyed RawView.
+        Widget::environment_scope(owner, view)
     }
 
     /// Alias for [`Self::into_widget`].
@@ -546,6 +627,162 @@ impl From<View> for Widget {
     }
 }
 
+struct CollectionMemberKey;
+
+#[derive(Default)]
+struct ViewCollectionSnapshot(RefCell<Option<Widget>>);
+
+impl ViewCollectionSnapshot {
+    fn build_or_hold(&self, error: Option<&str>, build: impl FnOnce() -> Widget) -> Widget {
+        if let Some(message) = error {
+            // Copy the prior descriptor before reporting so a report handler
+            // cannot re-enter a borrow of the retained snapshot.
+            let previous = self.0.borrow().clone();
+            let details = FlutterErrorDetails::new(message)
+                .library("widgets library")
+                .context(ErrorDescription::new("while updating a ViewCollection"));
+            FlutterError::report_error(&details);
+            return previous
+                .unwrap_or_else(|| crate::ErrorWidget::from_build_error(&details, message));
+        }
+        let next = build();
+        let _ = self.0.replace(Some(next.clone()));
+        next
+    }
+}
+
+#[derive(Default)]
+struct AnchoredCollectionSnapshot(ViewCollectionSnapshot);
+
+/// A root-level collection of independently owned views.
+///
+/// The primary view, if present, uses the application's existing host window.
+/// Other views use the same native host and lifetime rules as [`ViewAnchor`].
+/// An empty collection does not request a window or paint any content; the
+/// application still owns its primary host window.
+#[derive(Clone, Debug, Default)]
+pub struct ViewCollection {
+    views: Vec<View>,
+    groups: Vec<ViewCollection>,
+}
+
+impl ViewCollection {
+    /// Collects an ordered snapshot of view descriptors.
+    ///
+    /// An ordinary render widget cannot occupy a view slot:
+    ///
+    /// ```compile_fail
+    /// use incular_widgets::{Color, ColoredBox, ViewCollection};
+    /// let _ = ViewCollection::new([ColoredBox::empty(Color::WHITE)]);
+    /// ```
+    #[must_use]
+    pub fn new(views: impl IntoIterator<Item = View>) -> Self {
+        Self {
+            views: views.into_iter().collect(),
+            groups: Vec::new(),
+        }
+    }
+
+    /// The collection's direct view descriptors in their declared order.
+    #[must_use]
+    pub fn views(&self) -> &[View] {
+        &self.views
+    }
+
+    /// Adds a nested group after the direct views and any previous groups.
+    #[must_use]
+    pub fn with_group(mut self, group: Self) -> Self {
+        self.groups.push(group);
+        self
+    }
+
+    /// Nested groups in declaration order.
+    #[must_use]
+    pub fn groups(&self) -> &[Self] {
+        &self.groups
+    }
+
+    fn find_view_id(&self, predicate: &mut impl FnMut(ViewId) -> bool) -> Option<ViewId> {
+        self.views
+            .iter()
+            .map(View::id)
+            .find(|id| predicate(*id))
+            .or_else(|| {
+                self.groups
+                    .iter()
+                    .find_map(|group| group.find_view_id(predicate))
+            })
+    }
+
+    fn duplicate_id(&self) -> Option<ViewId> {
+        let mut ids = std::collections::HashSet::new();
+        self.find_view_id(&mut |id| !ids.insert(id))
+    }
+
+    fn widgets(&self, inline_primary: bool) -> impl Iterator<Item = Widget> + '_ {
+        self.views
+            .iter()
+            .cloned()
+            .map(move |view| {
+                let inline = inline_primary && view.id() == ViewId::PRIMARY;
+                Self::member(view, inline)
+            })
+            .chain(
+                self.groups
+                    .iter()
+                    .map(move |group| group.branch(inline_primary)),
+            )
+    }
+
+    fn branch(&self, inline_primary: bool) -> Widget {
+        let fit = if inline_primary {
+            incular_config::StackFit::Expand
+        } else {
+            incular_config::StackFit::Passthrough
+        };
+        let stack = crate::Stack::new(self.widgets(inline_primary)).fit(fit);
+        if inline_primary {
+            stack.into()
+        } else {
+            stack.clip_behavior(incular_config::Clip::None).into()
+        }
+    }
+
+    fn member(view: View, inline: bool) -> Widget {
+        let key = GlobalObjectKey::for_class::<CollectionMemberKey>(view.controller.state.clone());
+        let child = if inline {
+            view.into_widget()
+        } else {
+            ViewAnchor::with_view(view, crate::SizedBox::shrink()).into_widget()
+        };
+        child.with_key(key)
+    }
+
+    /// Mounts the collection. An explicit [`View`] ancestor or a repeated
+    /// ID reports a framework build error before a new member is attached.
+    /// A duplicate-ID update leaves an already mounted valid snapshot in place.
+    /// Use [`ViewAnchor::with_view_collection`] for side views.
+    #[must_use]
+    pub fn into_widget(self) -> Widget {
+        let error = self
+            .duplicate_id()
+            .map(|id| format!("ViewCollection contains view {} more than once", id.get()));
+        Widget::with_mounted_value(ViewCollectionSnapshot::default, move |snapshot, context| {
+            assert!(
+                context.find::<ViewController>().is_none(),
+                "ViewCollection cannot be mounted within an explicit View",
+            );
+            snapshot.build_or_hold(error.as_deref(), || self.branch(true))
+        })
+    }
+}
+
+impl From<ViewCollection> for Widget {
+    fn from(value: ViewCollection) -> Self {
+        value.into_widget()
+    }
+}
+
 /// Request sent to an auxiliary-view host for a view anchor.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuxiliaryViewRequest {
@@ -554,6 +791,9 @@ pub struct AuxiliaryViewRequest {
     pub metrics: ViewMetrics,
     pub environment: RuntimeEnvironment,
     pub anchor: Rect,
+    /// Optional work-area geometry policy for hosts that can place native
+    /// top-level windows. The anchor is in the owner's logical coordinates.
+    pub positioner: Option<crate::WindowPositioner>,
     pub title: Option<String>,
 }
 
@@ -592,6 +832,38 @@ pub trait AuxiliaryViewHost: 'static {
     ) -> Result<(), AuxiliaryViewError>;
 
     fn dispose(&self, handle: AuxiliaryViewHandle);
+
+    /// An optional host hook for a mounted View's actual controller.
+    fn create_attached(
+        &self,
+        request: AuxiliaryViewRequest,
+        _controller: &ViewController,
+    ) -> Result<AuxiliaryViewHandle, AuxiliaryViewError> {
+        self.create(request)
+    }
+
+    /// Updates the side view through the same real controller, when supported.
+    fn update_attached(
+        &self,
+        handle: AuxiliaryViewHandle,
+        request: AuxiliaryViewRequest,
+        _controller: &ViewController,
+    ) -> Result<(), AuxiliaryViewError> {
+        self.update(handle, request)
+    }
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct HostAuxiliaryViews(pub Option<Rc<dyn AuxiliaryViewHost>>);
+
+impl PartialEq for HostAuxiliaryViews {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.0.as_ref(), other.0.as_ref()) {
+            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
 }
 
 /// Deterministic no-op host used when the platform has no auxiliary-view
@@ -621,6 +893,7 @@ impl AuxiliaryViewHost for NoopAuxiliaryViewHost {
 struct ViewAnchorState {
     data: ViewAnchorData,
     active: Option<AuxiliaryViewHandle>,
+    mount_owner: Weak<()>,
     last_request: Option<AuxiliaryViewRequest>,
     last_error: Option<AuxiliaryViewError>,
     revision: Rc<Cell<u64>>,
@@ -638,13 +911,20 @@ pub struct ViewAnchorData {
 
 struct ViewAnchorInner {
     host: Rc<dyn AuxiliaryViewHost>,
+    inherited_host: RefCell<HostAuxiliaryViews>,
     state: RefCell<ViewAnchorState>,
 }
 
 impl Drop for ViewAnchorInner {
     fn drop(&mut self) {
         if let Some(handle) = self.state.get_mut().active.take() {
-            self.host.dispose(handle);
+            let host = self
+                .inherited_host
+                .get_mut()
+                .0
+                .as_ref()
+                .unwrap_or(&self.host);
+            host.dispose(handle);
         }
     }
 }
@@ -678,9 +958,11 @@ impl ViewAnchorController {
         Self {
             inner: Rc::new(ViewAnchorInner {
                 host,
+                inherited_host: RefCell::new(HostAuxiliaryViews::default()),
                 state: RefCell::new(ViewAnchorState {
                     data: ViewAnchorData::default(),
                     active: None,
+                    mount_owner: Weak::new(),
                     last_request: None,
                     last_error: None,
                     revision: Rc::new(Cell::new(0)),
@@ -728,25 +1010,46 @@ impl ViewAnchorController {
         &self,
         request: AuxiliaryViewRequest,
     ) -> Result<AuxiliaryViewOutcome, AuxiliaryViewError> {
+        self.sync_with_view(request, None)
+    }
+
+    fn sync_with_view(
+        &self,
+        request: AuxiliaryViewRequest,
+        controller: Option<&ViewController>,
+    ) -> Result<AuxiliaryViewOutcome, AuxiliaryViewError> {
         if request.environment.window_focused && request.metrics.scale_factor() <= 0.0 {
             return self.fail(AuxiliaryViewError::Invalid(
                 "focused auxiliary views require a valid scale factor".into(),
             ));
         }
-        let existing = {
+        let mut existing = {
             let state = self.inner.state.borrow();
             if state.last_request.as_ref() == Some(&request) && state.active.is_some() {
                 return Ok(AuxiliaryViewOutcome::Unchanged(state.active));
             }
             state.active
         };
+        if existing.is_some_and(|handle| handle.view_id != request.view_id) {
+            self.detach();
+            existing = None;
+        }
+        let host = self.host();
         let outcome = if let Some(handle) = existing {
-            match self.inner.host.update(handle, request.clone()) {
+            let result = match controller {
+                Some(controller) => host.update_attached(handle, request.clone(), controller),
+                None => host.update(handle, request.clone()),
+            };
+            match result {
                 Ok(()) => AuxiliaryViewOutcome::Updated(handle),
                 Err(error) => return self.fail(error),
             }
         } else {
-            match self.inner.host.create(request.clone()) {
+            let result = match controller {
+                Some(controller) => host.create_attached(request.clone(), controller),
+                None => host.create(request.clone()),
+            };
+            match result {
                 Ok(handle) => AuxiliaryViewOutcome::Created(handle),
                 Err(error) => return self.fail(error),
             }
@@ -814,15 +1117,65 @@ impl ViewAnchorController {
             handle
         };
         if let Some(handle) = handle {
-            self.inner.host.dispose(handle);
+            self.host().dispose(handle);
         }
         self.notify();
         true
     }
 
+    fn host(&self) -> Rc<dyn AuxiliaryViewHost> {
+        self.inner
+            .inherited_host
+            .borrow()
+            .0
+            .as_ref()
+            .unwrap_or(&self.inner.host)
+            .clone()
+    }
+
+    fn set_inherited_host(&self, host: HostAuxiliaryViews) {
+        let unchanged = *self.inner.inherited_host.borrow() == host;
+        if !unchanged {
+            self.detach();
+            self.inner.inherited_host.replace(host);
+        }
+    }
+
+    fn claim_mount(&self, owner: &Rc<()>) -> bool {
+        let mut state = self.inner.state.borrow_mut();
+        if state
+            .mount_owner
+            .upgrade()
+            .is_some_and(|active| !Rc::ptr_eq(&active, owner))
+        {
+            return false;
+        }
+        state.mount_owner = Rc::downgrade(owner);
+        true
+    }
+
+    fn release_mount(&self, owner: &Rc<()>) {
+        let owned = {
+            let mut state = self.inner.state.borrow_mut();
+            let owned = Weak::ptr_eq(&state.mount_owner, &Rc::downgrade(owner));
+            if owned {
+                state.mount_owner = Weak::new();
+            }
+            owned
+        };
+        if owned {
+            self.detach();
+        }
+    }
+
     fn fail(&self, error: AuxiliaryViewError) -> Result<AuxiliaryViewOutcome, AuxiliaryViewError> {
         {
             let mut state = self.inner.state.borrow_mut();
+            if state.last_error.as_ref() == Some(&error)
+                && state.data.attached == state.active.is_some()
+            {
+                return Err(error);
+            }
             state.last_error = Some(error.clone());
             state.data.last_error = Some(error.to_string());
             state.data.attached = state.active.is_some();
@@ -892,7 +1245,9 @@ pub struct ViewAnchor {
     view: Option<View>,
     child: Widget,
     controller: ViewAnchorController,
+    use_inherited_host: bool,
     anchor: Rect,
+    positioner: Option<crate::WindowPositioner>,
     title: Option<String>,
 }
 
@@ -903,6 +1258,7 @@ impl fmt::Debug for ViewAnchor {
             .field("view", &self.view)
             .field("controller", &self.controller)
             .field("anchor", &self.anchor)
+            .field("positioner", &self.positioner)
             .field("title", &self.title)
             .finish()
     }
@@ -917,7 +1273,9 @@ impl ViewAnchor {
             view: None,
             child: child.into(),
             controller: ViewAnchorController::default(),
+            use_inherited_host: true,
             anchor: Rect::default(),
+            positioner: None,
             title: None,
         }
     }
@@ -929,15 +1287,48 @@ impl ViewAnchor {
             view: Some(view),
             child: child.into(),
             controller: ViewAnchorController::default(),
+            use_inherited_host: true,
             anchor: Rect::default(),
+            positioner: None,
             title: None,
         }
+    }
+
+    /// Keeps one ordinary child in the surrounding view while presenting all
+    /// members of a collection as independent auxiliary views.
+    ///
+    /// Each side view retains its own anchor and window lifetime. The
+    /// result is a widget rather than a single-window anchor controller.
+    #[must_use]
+    pub fn with_view_collection(collection: ViewCollection, child: impl Into<Widget>) -> Widget {
+        let child = child.into();
+        let error = collection
+            .duplicate_id()
+            .map(|id| format!("ViewCollection contains view {} more than once", id.get()))
+            .or_else(|| {
+                collection
+                    .find_view_id(&mut |id| id == ViewId::PRIMARY)
+                    .map(|_| {
+                        String::from(
+                            "ViewCollection cannot attach the primary view as an auxiliary view",
+                        )
+                    })
+            });
+        Widget::with_mounted_value(AnchoredCollectionSnapshot::default, move |snapshot, _| {
+            snapshot.0.build_or_hold(error.as_deref(), || {
+                crate::Stack::new(std::iter::once(child.clone()).chain(collection.widgets(false)))
+                    .fit(incular_config::StackFit::Passthrough)
+                    .clip_behavior(incular_config::Clip::None)
+                    .into()
+            })
+        })
     }
 
     /// Reuses an existing retained anchor owner.
     #[must_use]
     pub fn with_controller(mut self, controller: ViewAnchorController) -> Self {
         self.controller = controller;
+        self.use_inherited_host = false;
         self
     }
 
@@ -951,6 +1342,14 @@ impl ViewAnchor {
     #[must_use]
     pub fn anchor(mut self, anchor: Rect) -> Self {
         self.anchor = anchor;
+        self
+    }
+
+    /// Opts the side view into parent-relative placement on native hosts
+    /// that expose top-level positioning and monitor work areas.
+    #[must_use]
+    pub fn positioner(mut self, positioner: crate::WindowPositioner) -> Self {
+        self.positioner = Some(positioner);
         self
     }
 
@@ -978,26 +1377,55 @@ impl ViewAnchor {
         let view = self.view;
         let child = self.child;
         let controller = self.controller;
+        let use_inherited_host = self.use_inherited_host;
         let anchor = self.anchor;
+        let positioner = self.positioner;
         let title = self.title;
-        let revision = controller.inner.state.borrow().revision.clone();
-        let retained_controller = controller.clone();
-        Widget::stateful_builder(revision, move |_| {
-            if let Some(view) = view.as_ref() {
-                let data = view.data();
+        Widget::mount_scoped_builder(ViewAnchorMount::new, move |mounted, context| {
+            let retained_controller;
+            let controller = if use_inherited_host {
+                retained_controller = mounted.default_controller(&controller);
+                retained_controller.set_inherited_host(
+                    context
+                        .depend_on::<HostAuxiliaryViews>()
+                        .unwrap_or_default(),
+                );
+                &retained_controller
+            } else {
+                &controller
+            };
+            if !mounted.bind(controller, view.as_ref(), use_inherited_host) {
+                // A controller can own at most one side view. A second
+                // mount must neither mutate nor release the first one.
+                return Widget::environment_scope(
+                    ViewAnchorData {
+                        last_error: Some(
+                            "ViewAnchorController already belongs to another mounted anchor".into(),
+                        ),
+                        ..ViewAnchorData::default()
+                    },
+                    child.clone(),
+                );
+            }
+            if let Some((view, data)) = view
+                .as_ref()
+                .map(|view| (view, view.data()))
+                .filter(|(_, data)| !data.is_closed())
+            {
                 let request = AuxiliaryViewRequest {
                     view_id: data.id,
                     child: view.child.clone(),
                     metrics: data.metrics,
                     environment: data.environment.clone(),
                     anchor,
+                    positioner,
                     title: title.clone(),
                 };
-                let _ = retained_controller.sync(request);
+                let _ = controller.sync_with_view(request, Some(&view.controller));
             } else {
-                retained_controller.detach();
+                controller.detach();
             }
-            Widget::environment_scope(retained_controller.data(), child.clone())
+            Widget::environment_scope(controller.data(), child.clone())
         })
     }
 
@@ -1005,6 +1433,109 @@ impl ViewAnchor {
     #[must_use]
     pub fn widget(self) -> Widget {
         self.into_widget()
+    }
+}
+
+struct ViewAnchorMount {
+    owner: Rc<()>,
+    revision: Rc<RefCell<Rc<Cell<u64>>>>,
+    anchor: RefCell<Option<(ViewAnchorController, ViewAnchorSubscription, bool)>>,
+    view: RefCell<Option<(ViewController, ViewSubscription)>>,
+}
+
+impl ViewAnchorMount {
+    fn new(revision: Rc<Cell<u64>>) -> Self {
+        Self {
+            owner: Rc::new(()),
+            revision: Rc::new(RefCell::new(revision)),
+            anchor: RefCell::new(None),
+            view: RefCell::new(None),
+        }
+    }
+
+    fn invalidate(revision: &RefCell<Rc<Cell<u64>>>) {
+        let revision = revision.borrow();
+        revision.set(revision.get().checked_add(1).expect("revision exhausted"));
+    }
+
+    fn default_controller(&self, initial: &ViewAnchorController) -> ViewAnchorController {
+        self.anchor
+            .borrow()
+            .as_ref()
+            .filter(|(_, _, default)| *default)
+            .map_or_else(|| initial.clone(), |(controller, _, _)| controller.clone())
+    }
+
+    fn bind(&self, controller: &ViewAnchorController, view: Option<&View>, default: bool) -> bool {
+        let same_controller =
+            self.anchor
+                .borrow()
+                .as_ref()
+                .is_some_and(|(current, _, current_default)| {
+                    *current_default == default && Rc::ptr_eq(&current.inner, &controller.inner)
+                });
+        if !same_controller {
+            self.release_anchor();
+            if !controller.claim_mount(&self.owner) {
+                return false;
+            }
+            let revision = self.revision.clone();
+            let subscription = controller.subscribe(move |_| Self::invalidate(&revision));
+            self.anchor
+                .replace(Some((controller.clone(), subscription, default)));
+        }
+
+        let same_view = match (&*self.view.borrow(), view) {
+            (None, None) => true,
+            (Some((current, _)), Some(view)) => current.same_view(&view.controller),
+            _ => false,
+        };
+        if !same_view {
+            let binding = view.map(|view| {
+                let controller = view.controller();
+                let revision = self.revision.clone();
+                let subscription = controller.subscribe(move |event| {
+                    if matches!(
+                        event,
+                        ViewEvent::MetricsChanged(_)
+                            | ViewEvent::EnvironmentChanged(_)
+                            | ViewEvent::Disposed(_)
+                    ) {
+                        Self::invalidate(&revision);
+                    }
+                });
+                (controller, subscription)
+            });
+            self.view.replace(binding);
+        }
+        true
+    }
+
+    fn release_anchor(&self) {
+        let current = self.anchor.borrow_mut().take();
+        if let Some((controller, subscription, _)) = current {
+            drop(subscription);
+            controller.release_mount(&self.owner);
+        }
+        self.view.replace(None);
+    }
+}
+
+impl Drop for ViewAnchorMount {
+    fn drop(&mut self) {
+        self.release_anchor();
+    }
+}
+
+impl crate::tree::RetainedState for ViewAnchorMount {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.release_anchor();
+    }
+
+    fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
+        self.revision.replace(revision);
     }
 }
 

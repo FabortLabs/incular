@@ -79,9 +79,8 @@ background. Additional native tests verify that painting, the follower
 link, scene bounds and cached clip culling all consume a changed leader
 offset in the same coordinate system.
 
-The perspective case at 319 is reference-only. The retained layer
-transform here is affine; replacing it with a 2D approximation would
-not preserve the reference's projective inside/outside tests.
+The perspective case at :319 now pairs; see Perspective annotation
+lookup below.
 
 ### AnnotatedRegion widget lowering
 
@@ -106,14 +105,18 @@ and the nested front-to-back result `[3, 1, 2, 0]`. The tests assert both
 first and all matches where Flutter does, with controls checking adjacent
 stripes, trailing edges, and rounded corners.
 
-Four cases stay partial. Flutter can search an annotated layer directly
-while it remains mounted under another container (114, 325), and observe
-a new transform immediately after mutating that layer (144, 368). The
-native fixture verifies child-before-parent order when the queried layer
-is the published root, and a singular transform hides the annotation
-until the next flatten after resetting it. Incular's scene queries
-intentionally use the published frame; these tests do not prove an
-equivalent direct live subtree query.
+The four direct-layer originals (114, 144, 325, 368) pass with Incular's
+live subtree queries. The selected annotation still belongs to another
+container; hits visit its children before its own value without seeing
+neighboring subtrees. A singular transform produces no hit and a repaired
+transform becomes visible immediately, even before another flatten.
+The world-space scene queries still report the last published frame.
+Both paths use the same geometry and typed opacity rules.
+
+An authored control mounts a linked follower under a translated subtree.
+The live query converts published leader placement into the selected
+layer's parent coordinates and reports the exact local point within the
+annotation. All 40 focused native annotation tests passed.
 
 ### Reflected annotation boundaries
 
@@ -129,3 +132,22 @@ decide. Checks immediately to either side and at the trailing corner
 still return no hit. This adjusts annotation lookup, not painting,
 clipping coverage, or renderer culling. Authored cases are not counted
 as original registrations.
+
+## Perspective annotation lookup
+
+The pinned :319 and :399 cases passed. Both the live subtree query and
+the published scene query match the eight original inside/outside
+corner probes and local coordinates within the original 0.5% tolerance.
+Public AnnotatedRegion reports coordinates relative to its own offset;
+the original test-only layer reports the incoming point before that
+offset is removed. A change to a singular layer affects the live
+query immediately and the published query after flattening.
+
+Separate native controls verify successive XY unprojections through
+nested projection layers and a projected clip crossing the camera
+horizon. A miss outside the clip, a point at the horizon, and a
+behind-camera point do not absorb the opaque background result.
+Projection steps share reused scene storage; ordinary affine
+queries do not allocate per placement. Cross-plane links still
+publish affine positions and are not asserted here. All 35 focused
+annotation and retained invalidation checks passed.

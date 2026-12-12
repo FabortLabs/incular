@@ -21,6 +21,10 @@ corrupt, or incompatible snapshots fall back to defaults and count as stale.
 
 One [`RestorationKey`](/docs/api/application/restoration) is one path segment (`/` is content, not a separator).
 
+Use `RestorationScope::take_json(&key)` to remove a value and retrieve what was
+stored. An absent key returns `None` without scheduling a save. A stored JSON
+null returns `Some(Value::Null)`.
+
 A restorable counter — close and relaunch to see the value survive. Copy,
 paste, and run:
 
@@ -67,6 +71,8 @@ fn main() {
 `remove()` drops the entry, `signal()` exposes the underlying
 [`Signal`](/docs/api/state/signal) (always write through `set`/`update` so
 persistence fires) — all exercised in the runnable program above.
+After `Restorable::remove()`, existing clones remain editable but no longer
+read or write the saved entry.
 
 `TextEditingController::restored(scope, key)` and
 `Form::register_with_restoration(controller, scope, key)` bind editors and
@@ -90,6 +96,12 @@ Inside a build, `cx.restoration()` returns an optional handle; `handle.reset()`,
 `handle.diagnostics()`, and `handle.path()` manage scopes and diagnostics.
 
 [`ClaimedRestorationScope`](/docs/api/application/restoration) is an RAII lease; dropping releases the path.
+
+Use `handle.relocate_scope(&from, &to)` to move saved values and nested
+scopes to an unused address under the same application or window root.
+Release claims on the moved subtree before relocating it. Afterward, use
+the destination scope to read or write the moved values; existing handles
+are not retargeted. A rejected move leaves both addresses unchanged.
 
 [`RestorationStore`](/docs/api/application/restoration) trait (`load` / `save` / `remove`, optional `location`;
 [`RestorationStoreError`](/docs/api/application/restoration) carries diagnostics and must leave prior snapshots

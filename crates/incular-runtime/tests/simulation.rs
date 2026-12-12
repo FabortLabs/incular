@@ -6,8 +6,8 @@ use incular_runtime::{
 };
 use incular_widgets::internal::{ActionSurface, TextEditingController};
 use incular_widgets::{
-    EditableText, FocusNode, GestureDetector, KeyboardListener, OverlayPortal, Positioned, Text,
-    TransientRole, Widget,
+    EditableText, FocusNode, GestureDetector, KeyboardListener, OverlayPortal, Text, TransientRole,
+    Widget,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -74,12 +74,9 @@ fn reactive_transient_closes_after_simulated_anchor_activation() {
                     let _ = toggle.set(!toggle.get());
                 })
                 .into();
-        let popup: Widget = Positioned::new(Widget::box_(Size::new(80.0, 120.0), Color::WHITE))
-            .left(10.0)
-            .top(80.0)
-            .width(80.0)
-            .height(120.0)
-            .into();
+        // A role-placed popup is positioned by the transient placement
+        // pass; its own Positioned would compete for the stack parent data.
+        let popup = Widget::box_(Size::new(80.0, 120.0), Color::WHITE);
         OverlayPortal::new(anchor)
             .overlay_child(popup)
             .role(TransientRole::Menu)
@@ -222,6 +219,11 @@ fn frame_wait_and_capture_complete_only_when_the_adapter_reports_presentation() 
         }
         std::thread::park_timeout(Duration::from_millis(1));
     }
+    assert!(application.simulation_capture_pending(window));
+    assert!(!capture_worker.is_finished());
+    // A frame already in flight when the capture enlisted carries none and
+    // must leave the capture pending.
+    application.complete_simulation_frame(window, true, None);
     assert!(application.simulation_capture_pending(window));
     assert!(!capture_worker.is_finished());
     application.complete_simulation_frame(window, true, Some(Ok(screenshot.clone())));

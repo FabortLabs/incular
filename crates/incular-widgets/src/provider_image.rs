@@ -11,18 +11,17 @@ use std::{
     sync::Arc,
 };
 
-use incular_core::Size;
+use incular_core::{Size, reactivity::DependencySource};
 use incular_image::{
-    AnyImageProvider, ImageChunkEvent, ImageConfiguration, ImageError, ImageHandle, ImageInfo,
-    ImageLoadState, ImagePlayback, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
-    ImageProvider, ImageResizeOptions, ImageStream, ResizeImage,
+    AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageConfiguration, ImageError,
+    ImageHandle, ImageInfo, ImageLoadState, ImagePlayback, ImagePlaybackKeepAlive,
+    ImagePlaybackSubscription, ImageProvider, ImageResizeOptions, ImageStream, ImageStreamLiveUse,
+    ResizeImage,
 };
 
 use crate::scroll_aware_image_provider::{ScrollAwareContext, ScrollAwareImageProvider};
 use crate::tree::{ImageOptions, RetainedState, image_option_setters};
-use crate::{
-    BuildContext, DefaultAssetBundle, ExcludeSemantics, Image, Semantics, SizedBox, Widget,
-};
+use crate::{BuildContext, DefaultAssetBundle, ExcludeSemantics, Image, Semantics, Widget};
 
 /// Flutter's `ImageFrameBuilder`: wraps the image once per frame. `frame` is
 /// `None` until the first frame is ready, then counts delivered frames
@@ -48,8 +47,9 @@ pub type ImageErrorBuilder = Rc<dyn for<'a> Fn(&BuildContext<'a>, &ImageError) -
 ///   `createLocalImageConfiguration`). It resolves again when the provider
 ///   or that configuration changes; an equal provider keeps its stream.
 /// - While the image loads, the widget is an empty box of the explicit size.
-/// - A failure shows the error builder's widget, or the empty box without
-///   one.
+/// - A failure shows the error builder's widget. Without a builder,
+///   debug builds report the failure and show a diagnostic; release
+///   preserves the last gapless image or the empty box.
 /// - With [`Self::gapless_playback`], a new provider keeps showing the
 ///   previous image until the new one is ready; otherwise the box empties at
 ///   once.
@@ -109,6 +109,19 @@ impl ProviderImage {
         Self::new_erased(AnyImageProvider::new(provider))
     }
 
+    /// The configured provider before any cache-resize wrapper.
+    /// Direct playback has no provider.
+    #[must_use]
+    pub fn image_provider(&self) -> Option<&AnyImageProvider> {
+        match &self.source {
+            ImageWidgetSource::Provider(provider)
+            | ImageWidgetSource::AnimatedMemory {
+                fallback: provider, ..
+            } => Some(provider),
+            ImageWidgetSource::Playback(_) => None,
+        }
+    }
+
     /// An image over an already erased provider with the given options.
     pub(crate) fn from_erased(provider: AnyImageProvider, options: ImageOptions) -> Self {
         Self {
@@ -127,7 +140,7 @@ impl ProviderImage {
     }
 
     fn new_erased(provider: AnyImageProvider) -> Self {
-        let source = match provider.animated_memory_webp() {
+        let source = match provider.animated_memory_bytes() {
             Some(bytes) => ImageWidgetSource::AnimatedMemory {
                 bytes,
                 fallback: provider,
@@ -250,10 +263,18 @@ impl ProviderImage {
 
     /// The image, or an empty box of the explicit size while there is none
     /// (Flutter's `RawImage` with a null image).
-    fn raw(&self, image: Option<ImageHandle>, scale_override: Option<f64>) -> Widget {
+    fn raw(
+        &self,
+        image: Option<ImageHandle>,
+        scale_override: Option<f64>,
+        debug_label: Option<Arc<str>>,
+    ) -> Widget {
         match image {
             Some(image) => {
                 let mut options = self.options.clone();
+                if options.debug_image_label.is_none() {
+                    options.debug_image_label = debug_label;
+                }
                 // The provider's scale maps decoded pixels to logical pixels.
                 // The widget builder's scale remains an additional explicit
                 // multiplier, preserving existing custom providers.
@@ -265,16 +286,9 @@ impl ProviderImage {
                 };
                 Image::with_options(image, options).into()
             }
-            None => {
-                let mut empty = SizedBox::new();
-                if let Some(width) = self.options.width {
-                    empty = empty.width(width);
-                }
-                if let Some(height) = self.options.height {
-                    empty = empty.height(height);
-                }
-                empty.into()
-            }
+            // Keep the same RawImage render object and semantic identity
+            // when the provider changes from pending to decoded.
+            None => Widget::image(None, self.options.clone()),
         }
     }
     fn decorate(
@@ -325,15 +339,40 @@ pub(crate) fn local_image_configuration(
     configuration.normalized()
 }
 
+#[derive(Default)]
+struct ChunkProgress {
+    latest: Cell<Option<ImageChunkEvent>>,
+    changed: DependencySource,
+}
+
+struct ChunkBinding {
+    progress: Rc<ChunkProgress>,
+    _subscription: ImageChunkSubscription,
+}
+
+/// Keep the label with its own decoded frame across gapless source swaps.
+#[derive(Clone, PartialEq)]
+struct DisplayedProviderFrame {
+    image: ImageHandle,
+    debug_label: Option<Arc<str>>,
+}
+
 /// `_ImageState`.
 #[derive(Default)]
 struct ProviderImageState {
     /// The provider and configuration of the current stream.
     resolved: RefCell<Option<(AnyImageProvider, ImageConfiguration, ImageResizeOptions)>>,
     stream: RefCell<Option<ImageStream>>,
+    chunk_binding: RefCell<Option<ChunkBinding>>,
+    live: RefCell<Option<ImageStreamLiveUse>>,
+    error: RefCell<Option<ImageError>>,
+    #[cfg(debug_assertions)]
+    debug_reported: Rc<RefCell<Option<ImageError>>>,
+    #[cfg(debug_assertions)]
+    debug_error_observer: RefCell<Option<incular_image::ImageFrameSubscription>>,
     /// `_imageInfo`: the image last shown, kept across providers when the
     /// playback is gapless.
-    image: RefCell<Option<ImageHandle>>,
+    image: RefCell<Option<DisplayedProviderFrame>>,
     /// `_frameNumber`.
     frame: Cell<Option<u32>>,
     /// `_wasSynchronouslyLoaded`.
@@ -341,6 +380,7 @@ struct ProviderImageState {
     /// The stream was complete when this state subscribed to it (Flutter's
     /// `synchronousCall`).
     complete_on_subscribe: Cell<bool>,
+    last_frames_seen: Cell<u64>,
     /// `_scrollAwareContext` of the current resolution.
     scroll_context: RefCell<Option<ScrollAwareContext>>,
 }
@@ -349,17 +389,33 @@ impl Drop for ProviderImageState {
     /// `_ImageState.dispose` disposes `_scrollAwareContext`, so a deferred
     /// resolution never starts.
     fn drop(&mut self) {
-        if let Some(context) = self.scroll_context.get_mut() {
-            context.dispose();
-        }
+        self.dispose_mount();
     }
 }
 
 impl RetainedState for ProviderImageState {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.dispose_mount();
+    }
+
     fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }
 
 impl ProviderImageState {
+    fn dispose_mount(&self) {
+        self.live.borrow_mut().take();
+        #[cfg(debug_assertions)]
+        self.debug_error_observer.borrow_mut().take();
+        self.stop_observing_chunks();
+        self.stream.borrow_mut().take();
+        self.image.borrow_mut().take();
+        if let Some(context) = self.scroll_context.borrow_mut().take() {
+            context.dispose();
+        }
+    }
+
     /// `_resolveImage` and `_updateSourceStream`: a new stream when the
     /// provider or configuration changed.
     fn stream(
@@ -374,8 +430,10 @@ impl ProviderImageState {
         if let (Some((provider, current, resize)), Some(stream)) =
             (resolved.as_ref(), stream.as_ref())
             && provider == requested_provider
-            && *current == configuration
             && *resize == config.cache_resize
+            && requested_provider.configuration_key_eq(current, &configuration)
+            && (!resize.use_logical_size
+                || resize.physical(current) == resize.physical(&configuration))
         {
             return stream.clone();
         }
@@ -391,6 +449,14 @@ impl ProviderImageState {
         }
         self.frame.set(None);
         self.synchronous.set(false);
+        self.error.borrow_mut().take();
+        #[cfg(debug_assertions)]
+        {
+            self.debug_reported.borrow_mut().take();
+            self.debug_error_observer.borrow_mut().take();
+        }
+        self.live.borrow_mut().take();
+        self.stop_observing_chunks();
         // `_resolveImage` wraps the provider in a `ScrollAwareImageProvider`.
         // A new resolution disposes the previous context, so a deferred
         // resolution of a replaced provider never starts.
@@ -412,10 +478,40 @@ impl ProviderImageState {
                 requested_provider.clone()
             };
         let next = ScrollAwareImageProvider::new(scroll_context, provider).resolve(&key.1);
-        self.complete_on_subscribe.set(next.is_completed());
+        let synchronous = next.has_ready_frame();
+        self.complete_on_subscribe.set(synchronous);
+        self.last_frames_seen.set(
+            next.frames_published()
+                .saturating_sub(u64::from(synchronous)),
+        );
         *resolved = Some(key);
         *stream = Some(next.clone());
         next
+    }
+
+    fn stop_observing_chunks(&self) {
+        let binding = self.chunk_binding.borrow_mut().take();
+        drop(binding);
+    }
+
+    fn loading_progress(&self, stream: &ImageStream) -> Option<ImageChunkEvent> {
+        let mut binding = self.chunk_binding.borrow_mut();
+        let active = binding.get_or_insert_with(|| {
+            let progress = Rc::new(ChunkProgress::default());
+            let subscription = stream.listen_chunks({
+                let progress = progress.clone();
+                move |event| {
+                    progress.latest.set(Some(event));
+                    progress.changed.notify();
+                }
+            });
+            ChunkBinding {
+                progress,
+                _subscription: subscription,
+            }
+        });
+        active.progress.changed.track();
+        active.progress.latest.get()
     }
 
     fn build(
@@ -428,32 +524,174 @@ impl ProviderImageState {
         if config.error_builder.is_some() {
             stream.suppress_unhandled_errors();
         }
-        let (progress, error) = match stream.state() {
-            ImageLoadState::Loading(progress) => (progress, None),
-            ImageLoadState::Ready(image) => {
-                // `_handleImageFrame`.
-                let first =
-                    self.frame.get().is_none() || self.image.borrow().as_ref() != Some(&image);
-                if first {
-                    *self.image.borrow_mut() = Some(image);
-                    self.frame.set(Some(0));
-                    self.synchronous.set(self.complete_on_subscribe.get());
+        let paused = playback_paused(context);
+        let has_frame = self.frame.get().is_some();
+        let active = self.live.borrow().is_some();
+        let resuming = !paused && !active && has_frame;
+        let frozen = paused && has_frame;
+        let mut progress = None;
+        #[cfg(debug_assertions)]
+        if frozen || config.error_builder.is_some() {
+            self.debug_error_observer.borrow_mut().take();
+        } else if self.debug_error_observer.borrow().is_none() {
+            // Asset errors in debug are reported as soon as the stream
+            // delivers them, before the layout which paints the fallback.
+            let reported = self.debug_reported.clone();
+            let observer = stream.listen_frame_with_error_handler(true, move |result, _| {
+                if let Err(error) = result
+                    && note_debug_report(&reported, &error)
+                {
+                    report_debug_image_failure(&error.to_string());
                 }
-                (None, None)
-            }
-            ImageLoadState::Failed(error) => (None, Some(error)),
-        };
-        if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
-            return builder(context, error);
+            });
+            self.debug_error_observer.replace(Some(observer));
         }
+        if frozen {
+            // Retain the stream and displayed pixels, but stop listening.
+            self.live.borrow_mut().take();
+            self.stop_observing_chunks();
+        } else {
+            if !active {
+                self.live.replace(Some(stream.retain_listener_group()));
+            }
+            // A muted image still needs its first frame. If it is already
+            // here, don't track another future frame just to accept this one.
+            let state = if paused && stream.has_ready_frame() {
+                stream.untracked_state()
+            } else {
+                stream.frame_state()
+            };
+            match state {
+                ImageLoadState::Loading(_) => {
+                    if config.loading_builder.is_some() {
+                        progress = self.loading_progress(&stream);
+                    } else {
+                        self.stop_observing_chunks();
+                    }
+                }
+                ImageLoadState::Ready(image) => {
+                    self.stop_observing_chunks();
+                    self.error.borrow_mut().take();
+                    #[cfg(debug_assertions)]
+                    self.debug_reported.borrow_mut().take();
+                    if paused {
+                        self.live.borrow_mut().take();
+                    }
+                    let total = stream.frames_published();
+                    let delta = if resuming {
+                        // Reattaching to a warm stream replays its most recent
+                        // frame, not every event emitted while muted.
+                        1
+                    } else {
+                        total.saturating_sub(self.last_frames_seen.get())
+                    };
+                    self.last_frames_seen.set(total);
+                    let index = self.frame.get().map_or_else(
+                        || delta.saturating_sub(1),
+                        |previous| u64::from(previous).saturating_add(delta),
+                    );
+                    self.frame
+                        .set(Some(u32::try_from(index).unwrap_or(u32::MAX)));
+                    self.synchronous.set(
+                        self.synchronous.get() || self.complete_on_subscribe.get() || resuming,
+                    );
+                    let displayed = DisplayedProviderFrame {
+                        image,
+                        debug_label: stream.debug_label(),
+                    };
+                    if self.image.borrow().as_ref() != Some(&displayed) {
+                        self.image.replace(Some(displayed));
+                    }
+                }
+                ImageLoadState::Failed(error) => {
+                    self.stop_observing_chunks();
+                    self.error.replace(Some(error));
+                }
+            }
+        }
+        let error = self.error.borrow().clone();
+        if let Some(error) = &error {
+            if let Some(builder) = &config.error_builder {
+                return builder(context, error);
+            }
+            #[cfg(debug_assertions)]
+            return debug_image_failure(error, note_debug_report(&self.debug_reported, error));
+        }
+        let raw = {
+            let displayed = self.image.borrow();
+            config.raw(
+                displayed.as_ref().map(|frame| frame.image.clone()),
+                None,
+                displayed
+                    .as_ref()
+                    .and_then(|frame| frame.debug_label.clone()),
+            )
+        };
         config.decorate(
             context,
-            config.raw(self.image.borrow().clone(), None),
+            raw,
             self.frame.get(),
             self.synchronous.get(),
             progress,
         )
     }
+}
+
+fn playback_paused(context: &BuildContext<'_>) -> bool {
+    !context.ticker_mode_enabled()
+        || context
+            .media_query_disable_animations()
+            .unwrap_or_else(|| context.disable_animations())
+}
+
+#[cfg(debug_assertions)]
+fn note_debug_report(reported: &RefCell<Option<ImageError>>, error: &ImageError) -> bool {
+    let mut reported = reported.borrow_mut();
+    if reported.as_ref() == Some(error) {
+        false
+    } else {
+        reported.replace(error.clone());
+        true
+    }
+}
+
+#[cfg(debug_assertions)]
+fn report_debug_image_failure(message: &str) {
+    use incular_core::{ErrorDescription, FlutterError, FlutterErrorDetails};
+
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("image resource service")
+            .context(ErrorDescription::new("resolving an image stream")),
+    );
+}
+
+#[cfg(debug_assertions)]
+fn debug_image_failure(error: &ImageError, report: bool) -> Widget {
+    use incular_core::{Color, Offset};
+    use incular_rendering::Shadow;
+    use incular_text::{TextAlign, TextStyle};
+
+    use crate::{
+        Alignment, FittedBox, Padding, Placeholder, Positioned, Stack, Text, TextDirection,
+    };
+
+    let message = error.to_string();
+    if report {
+        report_debug_image_failure(&message);
+    }
+    let watermark = Text::new(message)
+        .text_direction(TextDirection::Ltr)
+        .align(TextAlign::Center)
+        .style(TextStyle::default().shadow(Shadow::new(Color::BLACK, Offset::ZERO, 1.)));
+    Stack::new([
+        Widget::from(Positioned::fill(
+            Placeholder::new().color(Color::rgba(141, 2, 31, 207)),
+        )),
+        Widget::from(Padding::all(4., FittedBox::new(watermark))),
+    ])
+    .alignment(Alignment::CENTER)
+    .into()
 }
 
 #[derive(Default)]
@@ -462,6 +700,8 @@ struct PlaybackFrame {
     frame: Option<u32>,
     synchronous: bool,
     error: Option<ImageError>,
+    #[cfg(debug_assertions)]
+    debug_reported: bool,
 }
 
 struct PlaybackImageState {
@@ -476,6 +716,8 @@ struct PlaybackImageState {
 }
 
 impl RetainedState for PlaybackImageState {
+    const REBUILD_BEFORE_LAYOUT: bool = true;
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         *self.revision.borrow_mut() = revision;
     }
@@ -503,6 +745,10 @@ impl PlaybackImageState {
     fn on_frame(&self, result: Result<ImageInfo, ImageError>, synchronous: bool) {
         let displayed_frame = {
             let mut displayed = self.displayed.borrow_mut();
+            #[cfg(debug_assertions)]
+            {
+                displayed.debug_reported = false;
+            }
             match result {
                 Ok(image) => {
                     displayed.image = Some(image);
@@ -552,12 +798,7 @@ impl PlaybackImageState {
                 ..PlaybackFrame::default()
             };
         }
-        self.paused.set(
-            !context.ticker_mode_enabled()
-                || context
-                    .media_query_disable_animations()
-                    .unwrap_or_else(|| context.disable_animations()),
-        );
+        self.paused.set(playback_paused(context));
         if self.paused.get() && self.displayed.borrow().frame.is_some() {
             self.unlisten();
         } else if self.subscription.borrow().is_none() {
@@ -586,11 +827,20 @@ impl PlaybackImageState {
                 displayed.error.clone(),
             )
         };
-        if let (Some(error), Some(builder)) = (&error, &config.error_builder) {
-            return builder(context, error);
+        if let Some(error) = &error {
+            if let Some(builder) = &config.error_builder {
+                return builder(context, error);
+            }
+            #[cfg(debug_assertions)]
+            {
+                let report =
+                    !std::mem::replace(&mut self.displayed.borrow_mut().debug_reported, true);
+                return debug_image_failure(error, report);
+            }
         }
         let scale = image.as_ref().map(|info| info.scale() * provider_density);
-        let raw = config.raw(image.map(ImageInfo::into_image), scale);
+        let debug_label = image.as_ref().and_then(ImageInfo::shared_debug_label);
+        let raw = config.raw(image.map(ImageInfo::into_image), scale, debug_label);
         config.decorate(context, raw, frame, synchronous, None)
     }
 }
@@ -644,7 +894,7 @@ impl ImagePlaybackLoader {
         {
             let mut active = self.active.borrow_mut();
             active.reads = active.reads.wrapping_add(1);
-            if active.reads % 32 == 0 {
+            if active.reads.is_multiple_of(32) {
                 active.entries.retain(|_, bucket| {
                     bucket.retain(|entry| entry.strong_count() != 0);
                     !bucket.is_empty()
@@ -683,6 +933,8 @@ struct AnimatedMemoryState {
 }
 
 impl RetainedState for AnimatedMemoryState {
+    const REBUILD_BEFORE_LAYOUT: bool = true;
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         self.playback.rebind_revision(revision);
     }
@@ -731,16 +983,30 @@ impl AnimatedMemoryState {
     }
 }
 
+/// Retain only the observer from an outgoing mount until incoming image
+/// builders resolve. Chunk callbacks and deferred load contexts still
+/// detach when the old widget is destroyed.
+pub(crate) fn take_retiring_image_stream(
+    slot: &crate::tree::RetainedSlot,
+) -> Option<ImageStreamLiveUse> {
+    if let Some(state) = slot.mounted::<ProviderImageState>() {
+        state.live.borrow_mut().take()
+    } else if let Some(state) = slot.mounted::<AnimatedMemoryState>() {
+        state.fallback.live.borrow_mut().take()
+    } else {
+        None
+    }
+}
+
 impl From<ProviderImage> for Widget {
     fn from(value: ProviderImage) -> Self {
         let config = Rc::new(value);
         match &config.source {
             ImageWidgetSource::Provider(provider) => {
                 let provider = provider.clone();
-                Widget::retained_builder(
+                Widget::mount_scoped_builder(
                     |_| ProviderImageState::default(),
-                    move |state, context, _| state.build(&config, &provider, context),
-                    false,
+                    move |state, context| state.build(&config, &provider, context),
                 )
             }
             ImageWidgetSource::AnimatedMemory { bytes, fallback } => {

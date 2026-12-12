@@ -13,12 +13,11 @@ use std::{
 use incular_animation::{
     AnimationController, AnimationStatus, Channel, Curve, MotionValue, Transition,
 };
-use incular_config::{
-    Alignment, Clip, Constraints, EdgeInsets, TextDirection,
-};
+use incular_config::{Alignment, Clip, Constraints, EdgeInsets, TextDirection};
 use incular_core::{Color, Lerp, Offset, Rect, Size, Transform as CoreTransform};
 use incular_text::{TextAlign, TextHeightBehavior, TextOverflow, TextStyle};
 
+use crate::Decoration;
 use crate::dx::motion::config::{MotionConfig, reduce};
 use crate::environment::DefaultTextParagraph;
 use crate::painting_effects::{BoxShape, PhysicalModel};
@@ -390,15 +389,15 @@ fn implicitly_animated_with_direction_requirement<W: ImplicitlyAnimated>(
 
 /// Flutter's `AnimatedContainer`: a [`Container`] whose alignment, padding,
 /// decoration, foreground decoration, constraints, margin and transform
-/// animate. Decorations interpolate with Flutter's `BoxDecoration.lerp`.
+/// animate. Decorations interpolate with Flutter's neutral decoration values.
 #[derive(Clone)]
 pub struct AnimatedContainer {
     child: Option<Widget>,
     alignment: Option<AlignmentGeometry>,
     padding: Option<EdgeInsetsGeometry>,
     color: Option<Color>,
-    decoration: Option<BoxDecoration>,
-    foreground_decoration: Option<BoxDecoration>,
+    decoration: Option<Decoration>,
+    foreground_decoration: Option<Decoration>,
     width: Option<f32>,
     height: Option<f32>,
     constraints: Option<Constraints>,
@@ -460,15 +459,15 @@ impl AnimatedContainer {
     }
 
     #[must_use]
-    pub fn decoration(mut self, decoration: BoxDecoration) -> Self {
-        self.decoration = Some(decoration);
+    pub fn decoration(mut self, decoration: impl Into<Decoration>) -> Self {
+        self.decoration = Some(decoration.into());
         self
     }
 
     /// Flutter `foregroundDecoration`: painted in front of the child.
     #[must_use]
-    pub fn foreground_decoration(mut self, decoration: BoxDecoration) -> Self {
-        self.foreground_decoration = Some(decoration);
+    pub fn foreground_decoration(mut self, decoration: impl Into<Decoration>) -> Self {
+        self.foreground_decoration = Some(decoration.into());
         self
     }
 
@@ -520,10 +519,10 @@ impl AnimatedContainer {
     implicit_timing_options!();
 
     /// The constructor's `decoration ?? BoxDecoration(color: color)`.
-    fn effective_decoration(&self) -> Option<Cow<'_, BoxDecoration>> {
+    fn effective_decoration(&self) -> Option<Cow<'_, Decoration>> {
         match (&self.decoration, self.color) {
             (Some(decoration), _) => Some(Cow::Borrowed(decoration)),
-            (None, Some(color)) => Some(Cow::Owned(BoxDecoration::new().color(color))),
+            (None, Some(color)) => Some(Cow::Owned(BoxDecoration::new().color(color).into())),
             (None, None) => None,
         }
     }
@@ -563,8 +562,8 @@ impl fmt::Debug for AnimatedContainer {
 pub(crate) struct ContainerTweens {
     alignment: Option<PropertyTween<AlignmentGeometry>>,
     padding: Option<PropertyTween<EdgeInsetsGeometry>>,
-    decoration: Option<PropertyTween<BoxDecoration>>,
-    foreground_decoration: Option<PropertyTween<BoxDecoration>>,
+    decoration: Option<PropertyTween<Decoration>>,
+    foreground_decoration: Option<PropertyTween<Decoration>>,
     constraints: Option<PropertyTween<Constraints>>,
     margin: Option<PropertyTween<EdgeInsetsGeometry>>,
     transform: Option<PropertyTween<CoreTransform>>,
@@ -611,8 +610,8 @@ impl ImplicitlyAnimated for AnimatedContainer {
             child: self.child.clone(),
             alignment: evaluate(&tweens.alignment, t)
                 .map(|geometry| resolve_animated_alignment(geometry, context)),
-            padding: evaluate(&tweens.padding, t).map(resolve),
-            margin: evaluate(&tweens.margin, t).map(resolve),
+            padding: evaluate(&tweens.padding, t).map(|value| resolve(value).into()),
+            margin: evaluate(&tweens.margin, t).map(|value| resolve(value).into()),
             constraints: evaluate(&tweens.constraints, t),
             clip_behavior: self.clip_behavior,
             ..Container::default()
@@ -682,7 +681,11 @@ impl AnimatedPadding {
     #[must_use]
     pub fn without_child(padding: impl Into<EdgeInsetsGeometry>, duration: Duration) -> Self {
         let padding = padding.into();
-        debug_assert_eq!(padding, padding.non_negative(), "padding must be non-negative");
+        debug_assert_eq!(
+            padding,
+            padding.non_negative(),
+            "padding must be non-negative"
+        );
         Self {
             padding,
             child: None,
@@ -751,6 +754,18 @@ pub struct AnimatedAlign {
     timing: ImplicitTiming,
 }
 
+impl std::fmt::Debug for AnimatedAlign {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AnimatedAlign")
+            .field("alignment", &self.alignment)
+            .field("width_factor", &self.width_factor)
+            .field("height_factor", &self.height_factor)
+            .field("duration", &self.timing.duration)
+            .field("curve", &self.timing.curve)
+            .finish()
+    }
+}
+
 impl AnimatedAlign {
     /// Accepts an [`Alignment`] or an [`incular_config::AlignmentDirectional`], which follows
     /// the text direction.
@@ -765,6 +780,18 @@ impl AnimatedAlign {
             width_factor: None,
             height_factor: None,
             child: Some(child.into()),
+            timing: ImplicitTiming::new(duration),
+        }
+    }
+
+    /// Creates the Flutter default of an alignment widget with no child.
+    #[must_use]
+    pub fn without_child(alignment: impl Into<AlignmentGeometry>, duration: Duration) -> Self {
+        Self {
+            alignment: alignment.into(),
+            width_factor: None,
+            height_factor: None,
+            child: None,
             timing: ImplicitTiming::new(duration),
         }
     }
@@ -1510,6 +1537,13 @@ impl AnimatedDefaultTextStyle {
         self
     }
 
+    /// Updates the paragraph width basis immediately, without interpolation.
+    #[must_use]
+    pub fn text_width_basis(mut self, basis: incular_text::TextWidthBasis) -> Self {
+        self.paragraph.width_basis = Some(basis);
+        self
+    }
+
     /// Updates paragraph height behavior immediately, without interpolation.
     #[must_use]
     pub fn text_height_behavior(mut self, behavior: TextHeightBehavior) -> Self {
@@ -1557,7 +1591,7 @@ pub struct AnimatedPhysicalModel {
     clip_behavior: Clip,
     animate_color: bool,
     animate_shadow_color: bool,
-    child: Widget,
+    child: Option<Widget>,
     timing: ImplicitTiming,
 }
 
@@ -1579,7 +1613,7 @@ impl AnimatedPhysicalModel {
             clip_behavior: Clip::None,
             animate_color: true,
             animate_shadow_color: true,
-            child: child.into(),
+            child: Some(child.into()),
             timing: ImplicitTiming::new(duration),
         }
     }
@@ -1656,7 +1690,7 @@ impl ImplicitlyAnimated for AnimatedPhysicalModel {
             self.shadow_color
         };
         let border_radius = evaluate(&tweens.border_radius, t).unwrap_or(self.border_radius);
-        PhysicalModel::new(color, self.child.clone())
+        PhysicalModel::with_optional_child(color, self.child.clone())
             .shape(self.shape)
             .shadow_color(shadow_color)
             .elevation(evaluate(&tweens.elevation, t).unwrap_or(self.elevation))
@@ -1781,7 +1815,7 @@ impl crate::dx::transition::Transitionable for Container {
             || self.border.is_some()
             || !self.radius.is_zero();
         let decoration = match self.decoration {
-            Some(mut decoration) => {
+            Some(Decoration::Box(mut decoration)) => {
                 if let Some(color) = self.color {
                     decoration.color = Some(color);
                 }
@@ -1791,8 +1825,9 @@ impl crate::dx::transition::Transitionable for Container {
                 if decoration.border_radius.is_none() && !self.radius.is_zero() {
                     decoration.border_radius = Some(border_radius(self.radius));
                 }
-                Some(decoration)
+                Some(Decoration::Box(decoration))
             }
+            Some(other) => Some(other),
             None if has_paint => {
                 let mut decoration = BoxDecoration::new();
                 decoration.color = self.color;
@@ -1803,21 +1838,21 @@ impl crate::dx::transition::Transitionable for Container {
                 if !self.radius.is_zero() {
                     decoration.border_radius = Some(border_radius(self.radius));
                 }
-                Some(decoration)
+                Some(Decoration::Box(decoration))
             }
             None => None,
         };
         AnimatedContainer {
             child: self.child,
             alignment: self.alignment.map(Into::into),
-            padding: self.padding.map(Into::into),
+            padding: self.padding,
             color: None,
             decoration,
             foreground_decoration: self.foreground_decoration,
             width: self.width,
             height: self.height,
             constraints: self.constraints,
-            margin: self.margin.map(Into::into),
+            margin: self.margin,
             transform: self.transform,
             transform_alignment: None,
             clip_behavior: self.clip_behavior,
@@ -1830,8 +1865,8 @@ impl crate::dx::transition::Transitionable for Container {
 impl crate::dx::transition::Transitionable for Padding {
     fn into_transitioning(self, transition: Transition) -> Widget {
         AnimatedPadding {
-            padding: self.padding.into(),
-            child: Some(self.child),
+            padding: self.padding,
+            child: self.child,
             timing: ImplicitTiming::from_transition(transition, Channel::Geometry),
         }
         .into()
@@ -1841,7 +1876,7 @@ impl crate::dx::transition::Transitionable for Padding {
 impl crate::dx::transition::Transitionable for Align {
     fn into_transitioning(self, transition: Transition) -> Widget {
         AnimatedAlign {
-            alignment: self.alignment.into(),
+            alignment: self.alignment,
             width_factor: self.width_factor,
             height_factor: self.height_factor,
             child: self.child,

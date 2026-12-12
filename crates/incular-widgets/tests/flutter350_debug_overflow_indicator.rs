@@ -62,7 +62,8 @@ fn marker(rect: Rect) -> (Offset, Size) {
 }
 
 fn markers(list: &DisplayList) -> Vec<(Offset, Size)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| {
             if let PaintCommand::RRect {
@@ -70,8 +71,10 @@ fn markers(list: &DisplayList) -> Vec<(Offset, Size)> {
                 brush: Brush::LinearGradient(gradient),
             } = command
             {
-                assert_eq!(gradient.start, Offset::ZERO);
-                assert_eq!(gradient.end, Offset::new(10., 10.));
+                assert_eq!(gradient.start.x, gradient.start.y);
+                let direction = gradient.end - gradient.start;
+                assert!((direction.x - 10.).abs() < 0.0001);
+                assert!((direction.y - 10.).abs() < 0.0001);
                 assert_eq!(gradient.tile_mode, TileMode::Repeated);
                 assert_eq!(
                     gradient
@@ -169,7 +172,7 @@ fn flex_indicators_appear_only_for_nonzero_overflowing_boxes() {
 #[test]
 fn constraint_indicators_are_above_children_and_disappear_when_clipped() {
     let mut host = Host::new(scene(false, Some(100.), Clip::None, true));
-    let list = host.paint();
+    let list = host.paint().expanded();
     let commands = list.commands();
     let child = commands
         .iter()
@@ -252,5 +255,308 @@ fn unconstrained_square_warns_only_for_the_default_and_explicit_none() {
         } else {
             assert!(reports.is_empty(), "setting {setting:?}");
         }
+    }
+}
+
+#[test]
+fn flex_reports_and_paints_exact_overflow_for_every_clip_mode() {
+    use incular_rendering::ClipCoverage;
+
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.));
+    for (mode, expected_clip) in [
+        (None, None),
+        (Some(Clip::None), None),
+        (Some(Clip::HardEdge), Some((ClipCoverage::HardEdge, false))),
+        (
+            Some(Clip::AntiAlias),
+            Some((ClipCoverage::AntiAlias, false)),
+        ),
+        (
+            Some(Clip::AntiAliasWithSaveLayer),
+            Some((ClipCoverage::AntiAliasWithSaveLayer, true)),
+        ),
+    ] {
+        let child = Widget::box_(Size::new(200., 200.), CHILD_COLOR);
+        let flex = Column::new([child]);
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(if let Some(mode) = mode {
+                flex.clip_behavior(mode).into()
+            } else {
+                flex.into()
+            })
+            .unwrap();
+        tree.layout(Constraints::at_most(100., 100.)).unwrap();
+        let list = tree.try_paint().unwrap().expanded();
+
+        assert_eq!(tree.element_bounds(root), Some(bounds));
+        assert_eq!(
+            markers(&list),
+            [(Offset::new(0., 90.), Size::new(100., 10.))]
+        );
+        let reports = tree.take_flex_overflow_diagnostics();
+        let [report] = reports.as_slice() else {
+            panic!("one report even when clipped: {mode:?}")
+        };
+        assert_eq!(report.render, tree.render_id(root).unwrap());
+        assert_eq!(
+            report.to_string(),
+            "A RenderFlex overflowed by 100 pixels on the bottom."
+        );
+        assert!(tree.take_flex_overflow_diagnostics().is_empty());
+
+        let ops = list.commands();
+        let child = ops
+            .iter()
+            .position(|op| {
+                matches!(
+                    op, PaintCommand::Rect {color, ..} if *color == CHILD_COLOR
+                )
+            })
+            .unwrap();
+        let stripe = ops
+            .iter()
+            .position(|op| {
+                matches!(
+                    op,
+                    PaintCommand::RRect {
+                        brush: Brush::LinearGradient(_),
+                        ..
+                    }
+                )
+            })
+            .unwrap();
+        assert!(child < stripe);
+        assert!(
+            ops[stripe..]
+                .iter()
+                .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
+        );
+        let clips: Vec<_> = ops
+            .iter()
+            .enumerate()
+            .filter_map(|(index, op)| match op {
+                PaintCommand::PushClip { rect } => {
+                    Some((index, *rect, (ClipCoverage::HardEdge, false)))
+                }
+                PaintCommand::PushClipRRect {
+                    rrect,
+                    coverage,
+                    isolation,
+                } => Some((index, rrect.rect, (*coverage, isolation.is_some()))),
+                _ => None,
+            })
+            .collect();
+        if let Some(expected) = expected_clip {
+            let [(before, clip_rect, coverage)] = clips.as_slice() else {
+                panic!("one child clip")
+            };
+            let after = ops
+                .iter()
+                .position(|op| matches!(op, PaintCommand::PopClip))
+                .unwrap();
+            assert_eq!((*clip_rect, *coverage), (bounds, expected));
+            assert!(*before < child && child < after && after < stripe);
+        } else {
+            assert!(clips.is_empty());
+        }
+    }
+}
+
+#[test]
+fn constraints_transform_reports_max_finite_overflow_only_without_a_clip() {
+    use incular_rendering::ClipCoverage;
+    use incular_widgets::ConstraintsTransformBox;
+
+    let view = Constraints::at_most(800., 600.);
+    for (mode, coverage) in [
+        (None, None),
+        (Some(Clip::None), None),
+        (Some(Clip::HardEdge), Some(ClipCoverage::HardEdge)),
+        (Some(Clip::AntiAlias), Some(ClipCoverage::AntiAlias)),
+        (
+            Some(Clip::AntiAliasWithSaveLayer),
+            Some(ClipCoverage::AntiAliasWithSaveLayer),
+        ),
+    ] {
+        // Use the largest finite value the native layout accepts, as the
+        // Flutter fixture does in its own coordinate precision.
+        let child = Widget::box_(Size::new(f32::MAX, f32::MAX), CHILD_COLOR);
+        let proxy =
+            ConstraintsTransformBox::new(ConstraintsTransformBox::width_unconstrained, child);
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(match mode {
+                Some(mode) => proxy.clip_behavior(mode).into(),
+                None => proxy.into(),
+            })
+            .unwrap();
+        tree.layout(view).unwrap();
+        let [child] = tree.children(root).unwrap() else {
+            panic!("constraint child must remain mounted")
+        };
+        let child = tree.element_bounds(*child).unwrap();
+        assert_eq!(child.origin, Offset::new(-f32::MAX / 2., 0.));
+        assert_eq!(child.size, Size::new(f32::MAX, 600.));
+        let bounds = tree.element_bounds(root).unwrap();
+        assert_eq!(
+            bounds,
+            Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.))
+        );
+
+        let painted = tree.try_paint().unwrap();
+        let actual_clips: Vec<_> = painted
+            .expanded()
+            .commands()
+            .iter()
+            .filter_map(|op| match op {
+                PaintCommand::PushClip { rect } => Some((*rect, ClipCoverage::HardEdge)),
+                PaintCommand::PushClipRRect {
+                    rrect, coverage, ..
+                } => Some((rrect.rect, *coverage)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            actual_clips,
+            coverage
+                .map(|coverage| (bounds, coverage))
+                .into_iter()
+                .collect::<Vec<_>>()
+        );
+        let reports = tree.take_constraint_overflow_diagnostics();
+        if coverage.is_none() {
+            let [report] = reports.as_slice() else {
+                panic!("unclipped maximum should report {mode:?}")
+            };
+            assert_eq!(report.left, f64::from(f32::MAX) / 2.);
+            assert_eq!(report.right, f64::from(f32::MAX) / 2.);
+            assert_eq!([report.top, report.bottom], [0., 0.]);
+            assert_eq!(markers(&painted).len(), 2);
+        } else {
+            assert!(reports.is_empty());
+            assert!(markers(&painted).is_empty());
+        }
+    }
+}
+
+#[test]
+fn every_label_rotates_around_its_own_marker_anchor() {
+    let mut host = Host::new(
+        Center::new(SizedBox::square(200.).child(UnconstrainedBox::new(SizedBox::square(400.))))
+            .into(),
+    );
+    let scene = host.paint();
+    let transforms: Vec<_> = scene
+        .expanded()
+        .commands()
+        .windows(3)
+        .filter_map(|ops| match ops {
+            [
+                PaintCommand::RRect {
+                    brush: Brush::LinearGradient(_),
+                    ..
+                },
+                PaintCommand::PushTransform { transform },
+                PaintCommand::Rect {
+                    rect,
+                    color: Color::WHITE,
+                },
+            ] => Some((*transform, *rect)),
+            _ => None,
+        })
+        .collect();
+    let anchors = [
+        (Offset::new(8.5, 100.), Offset::new(-1., 0.)),
+        (Offset::new(191.5, 100.), Offset::new(1., 0.)),
+        (Offset::new(100., 1.), Offset::new(0., 1.)),
+        (Offset::new(100., 191.5), Offset::new(0., 1.)),
+    ];
+    assert_eq!(transforms.len(), anchors.len());
+    for ((transform, rect), (anchor, local_down)) in transforms.into_iter().zip(anchors) {
+        assert!(rect.size.width > 0.);
+        let top_center = Offset::new(rect.size.width * 0.5, 0.);
+        let transformed = transform.transform_point(top_center);
+        assert!((transformed.x - anchor.x).abs() < 0.0001, "{transformed:?}");
+        assert!((transformed.y - anchor.y).abs() < 0.0001, "{transformed:?}");
+        let down = transform.transform_point(top_center + Offset::new(0., 1.)) - transformed;
+        assert!((down.x - local_down.x).abs() < 0.0001);
+        assert!((down.y - local_down.y).abs() < 0.0001);
+    }
+}
+
+#[test]
+fn rejecting_a_missing_direction_cannot_leave_a_stale_overflow_indicator() {
+    let mut host = Host::new(
+        incular_widgets::Row::new([Widget::box_(Size::new(925., 50.), CHILD_COLOR)])
+            .text_direction(incular_config::TextDirection::Ltr)
+            .into(),
+    );
+    let original = host.tree.root().unwrap();
+    let render = host.tree.render_id(original).unwrap();
+    let painted = host.paint();
+    assert_eq!(
+        markers(&painted),
+        [(Offset::new(720., 0.), Size::new(80., 600.))]
+    );
+    let warnings = host.tree.take_flex_overflow_diagnostics();
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(
+        warnings[0].to_string(),
+        "A RenderFlex overflowed by 125 pixels on the right."
+    );
+
+    let no_direction = incular_widgets::Row::new(std::iter::empty::<Widget>()).into();
+    assert!(matches!(
+        host.tree.update(original, no_direction),
+        Err(incular_widgets::internal::TreeError::MissingDirectionality { widget: "Flex", .. })
+    ));
+    // A rejected descriptor must not partially remove the old child,
+    // clear its retained placement, or fabricate a second error.
+    assert_eq!(host.tree.render_id(original), Some(render));
+    assert_eq!(markers(&host.paint()), markers(&painted));
+    assert!(host.tree.take_flex_overflow_diagnostics().is_empty());
+
+    host.update(
+        incular_widgets::Row::new(std::iter::empty::<Widget>())
+            .text_direction(incular_config::TextDirection::Ltr)
+            .into(),
+    );
+    for _ in 0..2 {
+        let display = host.paint();
+        assert!(markers(&display).is_empty());
+        assert!(display.commands().iter().all(|command| !matches!(
+            command,
+            PaintCommand::Rect { color, .. } if *color == CHILD_COLOR
+        )));
+        assert!(host.tree.take_flex_overflow_diagnostics().is_empty());
+        assert_eq!(host.tree.render_id(original), Some(render));
+    }
+}
+
+/// Flutter's `RenderFlex` overflow message picks its precision from the
+/// size of the overflow (`debug_overflow_indicator.dart`).
+#[test]
+fn overflow_summary_uses_flutter_precision_thresholds() {
+    for (pixels, expected) in [
+        (125., "125"),
+        (12.5, "13"),
+        (10., "10.0"),
+        (1.125, "1.1"),
+        (1., "1.00"),
+        (0.5, "0.500"),
+        (0.3125, "0.313"),
+    ] {
+        // A render object reports only its first overflow.
+        let mut host = Host::new(scene(true, Some(200. - pixels), Clip::None, false));
+        host.paint();
+        let reports = host.tree.take_flex_overflow_diagnostics();
+        assert_eq!(
+            reports.iter().map(ToString::to_string).collect::<Vec<_>>(),
+            [format!(
+                "A RenderFlex overflowed by {expected} pixels on the bottom."
+            )],
+            "{pixels} px"
+        );
     }
 }

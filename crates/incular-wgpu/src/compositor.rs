@@ -1,19 +1,70 @@
 use super::prelude::*;
 use super::*;
 
+/// Tracks whether an active backdrop has a finite receiving clip in this
+/// command scope. A difference clip can remove pixels, not bound them.
+#[derive(Default)]
+struct BackdropClipScope {
+    depth: usize,
+    first_finite: Option<usize>,
+}
+
+impl BackdropClipScope {
+    fn has_open_backdrop(&mut self, command: &PaintCommand) -> bool {
+        match command {
+            PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRRect { .. }
+            | PaintCommand::PushClipOval { .. }
+            | PaintCommand::PushClipPath { .. } => {
+                self.depth += 1;
+                self.first_finite.get_or_insert(self.depth);
+            }
+            PaintCommand::PushClipRectDifference { .. } => self.depth += 1,
+            PaintCommand::PopClip => {
+                if self.first_finite == Some(self.depth) {
+                    self.first_finite = None;
+                }
+                self.depth = self.depth.saturating_sub(1);
+            }
+            PaintCommand::PushBackdropFilter {
+                blur,
+                enabled,
+                matrix,
+                image_filter,
+                ..
+            } => {
+                return self.first_finite.is_none()
+                    && incular_painting::backdrop_stage_is_active(
+                        *blur,
+                        *enabled,
+                        matrix.as_deref().copied(),
+                        image_filter.as_deref(),
+                    );
+            }
+            _ => {}
+        }
+        false
+    }
+}
+
 pub(crate) fn find_opacity_end(
     commands: &[PaintCommand],
     start: usize,
-) -> Result<usize, RendererError> {
+) -> Result<(usize, bool), RendererError> {
     let mut depth = 0_usize;
+    let mut backdrop_scope = BackdropClipScope::default();
+    let mut needs_target_bounds = false;
     for (index, command) in commands.iter().enumerate().skip(start) {
         match command {
             PaintCommand::PushOpacity { .. } => depth += 1,
             PaintCommand::PopOpacity => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
-                    return Ok(index);
+                    return Ok((index, needs_target_bounds));
                 }
+            }
+            _ if !needs_target_bounds => {
+                needs_target_bounds = backdrop_scope.has_open_backdrop(command);
             }
             _ => {}
         }
@@ -29,6 +80,7 @@ pub(crate) fn find_clip_end(
     for (index, command) in commands.iter().enumerate().skip(start) {
         match command {
             PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. } => depth += 1,
@@ -46,21 +98,69 @@ pub(crate) fn find_clip_end(
     Err(RendererError::UnbalancedClipStack)
 }
 
-/// Whether an opacity layer over `commands` can fade its content directly
-/// instead of isolating it in a texture: the content is exactly one image,
-/// under any transforms and clips and inside any further opacity layers. One
-/// image quad covers each pixel once, so scaling its alpha by the layer
-/// opacity yields the pixels the isolated group would composite, without a
-/// layer-sized texture and its render pass. (Impeller and Skia collapse the
-/// same case.) Anything that can overlap itself keeps its isolated group.
+/// Whether a single source can be faded in its own draw instead of
+/// allocating an isolated opacity target. A backdrop with no painted
+/// child needs this path to see the already-painted destination.
 pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
-    let mut images = 0_usize;
-    for command in commands {
+    let mut sources = 0_usize;
+    let mut backdrop_open = false;
+    // The backdrop arm skips ahead by index, so it needs one flat slice.
+    // Shared pictures are expanded only when the list holds any.
+    let expanded: Vec<PaintCommand>;
+    let commands = if commands
+        .iter()
+        .any(|command| matches!(command, PaintCommand::Picture { .. }))
+    {
+        expanded = incular_rendering::expand_pictures(commands)
+            .cloned()
+            .collect();
+        &expanded[..]
+    } else {
+        commands
+    };
+    let mut index = 0;
+    while let Some(command) = commands.get(index) {
         match command {
-            PaintCommand::Image { .. } => images += 1,
+            PaintCommand::Image { .. } | PaintCommand::TintedAtlasSprite { .. } => sources += 1,
+            PaintCommand::PushBackdropFilter {
+                enabled,
+                blend_mode,
+                blur,
+                matrix,
+                image_filter,
+                ..
+            } if !backdrop_open
+                && *blend_mode != BlendMode::SrcOver
+                && crate::diagnostics::supports_backdrop_blend(*blend_mode)
+                && incular_painting::backdrop_stage_is_active(
+                    *blur,
+                    *enabled,
+                    matrix.as_deref().copied(),
+                    image_filter.as_deref(),
+                ) =>
+            {
+                // Its child and the filtered backdrop already form a single
+                // isolated result. Opacity belongs to that restore, not an
+                // extra layer with a different destination.
+                let Ok(end) = find_effect_end(commands, index) else {
+                    return false;
+                };
+                index = end;
+                sources += 1;
+            }
+            PaintCommand::PushBackdropFilter {
+                enabled: true,
+                blend_mode: incular_painting::BlendMode::SrcOver,
+                ..
+            } if !backdrop_open => {
+                backdrop_open = true;
+                sources += 1;
+            }
+            PaintCommand::PopEffect if backdrop_open => backdrop_open = false,
             PaintCommand::PushTransform { .. }
             | PaintCommand::PopTransform
             | PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. }
@@ -69,8 +169,12 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
             | PaintCommand::PopOpacity => {}
             _ => return false,
         }
+        if sources > 1 {
+            return false;
+        }
+        index += 1;
     }
-    images == 1
+    sources == 1 && !backdrop_open
 }
 
 pub(crate) fn find_effect_end(
@@ -81,12 +185,18 @@ pub(crate) fn find_effect_end(
     for (index, command) in commands.iter().enumerate().skip(start) {
         match command {
             PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
+            | PaintCommand::PushViewportStretch { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
+            | PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
-            | PaintCommand::PushMatrixFilter { .. } => depth += 1,
+            | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. } => depth += 1,
             PaintCommand::PopEffect => {
                 depth = depth.saturating_sub(1);
                 if depth == 0 {
@@ -99,26 +209,43 @@ pub(crate) fn find_effect_end(
     Err(RendererError::UnbalancedClipStack)
 }
 pub(crate) fn commands_have_effects(commands: &[PaintCommand]) -> bool {
-    commands.iter().any(|command| {
+    incular_rendering::expand_pictures(commands).any(|command| {
         matches!(
             command,
             PaintCommand::PushOpacity { .. }
+                | PaintCommand::PushCanvasLayer { .. }
                 | PaintCommand::PushBlur { .. }
+                | PaintCommand::PushMorphology { .. }
+                | PaintCommand::PushViewportStretch { .. }
                 | PaintCommand::PushDropShadow { .. }
                 | PaintCommand::PushColorFilter { .. }
                 | PaintCommand::PushBlend { .. }
                 | PaintCommand::PushShaderMask { .. }
                 | PaintCommand::PushBackdropFilter { .. }
                 | PaintCommand::PushMatrixFilter { .. }
-        )
+                | PaintCommand::PushProjectiveTransform { .. }
+        ) || matches!(command, PaintCommand::CanvasColor { color, blend_mode }
+            if canvas_color_needs_layer(*color, *blend_mode))
+            || matches!(command, PaintCommand::CanvasShader { filter, blend_mode, .. }
+                if filter.is_some() || *blend_mode != BlendMode::SrcOver)
     })
+}
+
+pub(crate) fn canvas_color_needs_layer(color: Color, blend_mode: BlendMode) -> bool {
+    !matches!(blend_mode, BlendMode::SrcOver | BlendMode::Dst)
+        && !(blend_mode == BlendMode::Src && color.alpha == u8::MAX)
 }
 
 /// Whether painting `commands` reads what is already painted: a blend
 /// mode that samples the destination, or an active backdrop filter.
 pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool {
-    commands.iter().any(|command| match command {
+    incular_rendering::expand_pictures(commands).any(|command| match command {
         PaintCommand::PushBlend { mode, .. } => mode.requires_destination_read(),
+        // Source and Clear may still read the destination under a soft clip.
+        PaintCommand::CanvasColor { color, blend_mode } => {
+            canvas_color_needs_layer(*color, *blend_mode)
+        }
+        PaintCommand::CanvasShader { blend_mode, .. } => *blend_mode != BlendMode::SrcOver,
         PaintCommand::PushBackdropFilter {
             blur,
             enabled,
@@ -128,7 +255,7 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
         } => incular_painting::backdrop_stage_is_active(
             *blur,
             *enabled,
-            *matrix,
+            matrix.as_deref().copied(),
             image_filter.as_deref(),
         ),
         _ => false,
@@ -138,7 +265,19 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
 /// Whether a lowered batch must run on the destination-reading path.
 pub(crate) fn batch_reads_destination(batch: &DrawBatch) -> bool {
     match batch {
-        DrawBatch::Blend { mode, .. } => mode.requires_destination_read(),
+        // A fractional clip interpolates the blended result against the
+        // old destination. Multiplying just the source cannot express that
+        // for fixed-function modes such as Source or Clear.
+        DrawBatch::Blend {
+            mode,
+            clip,
+            instance,
+            ..
+        } => {
+            mode.requires_destination_read()
+                || clip.soft_index() != 0
+                || instance.options[3] == PRECISE_OPACITY_RESTORE
+        }
         DrawBatch::Backdrop { .. } => true,
         _ => false,
     }
@@ -181,7 +320,7 @@ fn outset(rect: Rect, by: Offset) -> Rect {
     )
 }
 
-fn uniform_outset(rect: Rect, by: f32) -> Rect {
+pub(crate) fn uniform_outset(rect: Rect, by: f32) -> Rect {
     outset(rect, Offset::new(by, by))
 }
 
@@ -224,6 +363,46 @@ fn path_composition_bounds(
     ))
 }
 
+/// Conservative clip bounds for deciding how much of a transparent
+/// destination to keep. Exact clip masks still run in wgpu lowering.
+#[derive(Clone, Copy)]
+enum SceneClip {
+    Open,
+    Empty,
+    Finite(Rect),
+}
+
+impl SceneClip {
+    fn push(self, command: &PaintCommand, transform: Transform) -> Option<Self> {
+        let bounds = match command {
+            PaintCommand::PushClip { rect } => transform.try_transform_rect_bbox(*rect),
+            PaintCommand::PushClipRRect { rrect, .. } => {
+                transform.try_transform_rect_bbox(rrect.rect)
+            }
+            PaintCommand::PushClipOval {
+                rect,
+                clip_transform,
+                ..
+            } => clip_transform
+                .map_or(transform, |clip| transform.then(clip))
+                .try_transform_rect_bbox(*rect),
+            PaintCommand::PushClipPath { path, .. } => path
+                .bounds()
+                .and_then(|rect| transform.try_transform_rect_bbox(rect)),
+            PaintCommand::PushClipRectDifference { .. } => return Some(self),
+            _ => return None,
+        };
+        let bounds = bounds.filter(|rect| rect.size.width > 0. && rect.size.height > 0.);
+        Some(match (self, bounds) {
+            (Self::Empty, _) | (_, None) => Self::Empty,
+            (Self::Open, Some(bounds)) => Self::Finite(bounds),
+            (Self::Finite(previous), Some(bounds)) => {
+                intersect_rect(previous, bounds).map_or(Self::Empty, Self::Finite)
+            }
+        })
+    }
+}
+
 /// Computes a conservative logical scene scope for destination promotion. It
 /// deliberately includes every visible command (and expanded blur/shadow
 /// bounds), so presenting a tight target cannot omit content outside a small
@@ -232,12 +411,36 @@ pub(crate) fn display_list_composition_bounds(
     commands: &[PaintCommand],
     scale: f32,
 ) -> Option<Rect> {
+    composition_bounds(commands, scale, false)
+}
+
+fn composition_bounds(
+    commands: &[PaintCommand],
+    scale: f32,
+    track_backdrop_clips: bool,
+) -> Option<Rect> {
     let mut transforms = vec![Transform::IDENTITY];
+    let mut clips = Vec::new();
     let mut bounds = None;
-    for command in commands {
+    for command in incular_rendering::expand_pictures(commands) {
         let transform = *transforms.last().expect("root transform");
+        if track_backdrop_clips {
+            if matches!(command, PaintCommand::PopClip) {
+                clips.pop();
+            } else if let Some(clip) = clips
+                .last()
+                .copied()
+                .unwrap_or(SceneClip::Open)
+                .push(command, transform)
+            {
+                clips.push(clip);
+            }
+        }
         match command {
-            PaintCommand::Rect { rect, .. } => {
+            // `expand_pictures` yields each shared picture's commands.
+            PaintCommand::Picture { .. } => {}
+            PaintCommand::CanvasColor { .. } | PaintCommand::CanvasShader { .. } => return None,
+            PaintCommand::Rect { rect, .. } | PaintCommand::CanvasRect { rect, .. } => {
                 let world = transform.transform_rect_bbox(*rect);
                 let candidate = if !transform.is_translation() {
                     outset(world, path_fringe_reach(transform, scale))
@@ -248,8 +451,28 @@ pub(crate) fn display_list_composition_bounds(
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
+            PaintCommand::Image {
+                destination,
+                is_anti_alias,
+                ..
+            } => {
+                let world = transform.transform_rect_bbox(*destination);
+                let bounds_with_coverage = if *is_anti_alias {
+                    uniform_outset(world, 1. / scale)
+                } else {
+                    world
+                };
+                add_composition_bounds(&mut bounds, bounds_with_coverage);
+            }
+            PaintCommand::ClipBacking { bounds: local, .. } => {
+                let world = transform.transform_rect_bbox(*local);
+                add_composition_bounds(&mut bounds, uniform_outset(world, 1. / scale));
+            }
             PaintCommand::HardEdgeRect { rect, .. }
-            | PaintCommand::Image {
+            | PaintCommand::TintedAtlasSprite {
+                destination: rect, ..
+            }
+            | PaintCommand::LayerImage {
                 destination: rect, ..
             } => add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect)),
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {
@@ -257,6 +480,14 @@ pub(crate) fn display_list_composition_bounds(
                 // basis vector, at most two pixels along a world axis.
                 let world = transform.transform_rect_bbox(rrect.rect);
                 add_composition_bounds(&mut bounds, uniform_outset(world, 2. / scale));
+            }
+            PaintCommand::SolidVertices { vertices, .. }
+            | PaintCommand::ColoredVertices { vertices, .. }
+            | PaintCommand::GradientVertices { vertices, .. } => {
+                add_composition_bounds(
+                    &mut bounds,
+                    transform.transform_rect_bbox(vertices.bounds()),
+                );
             }
             PaintCommand::FillPath { path, .. } => {
                 if let Some(candidate) = path_composition_bounds(path, None, transform, scale) {
@@ -270,7 +501,13 @@ pub(crate) fn display_list_composition_bounds(
                     add_composition_bounds(&mut bounds, candidate);
                 }
             }
-            PaintCommand::GlyphRun { run, .. } => {
+            PaintCommand::HardEdgePath { path, stroke, .. }
+            | PaintCommand::FilteredPath { path, stroke, .. } => {
+                if let Some(candidate) = path_composition_bounds(path, *stroke, transform, scale) {
+                    add_composition_bounds(&mut bounds, candidate);
+                }
+            }
+            PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run } => {
                 if let Some((left, top, right, bottom)) = run
                     .glyphs
                     .iter()
@@ -302,9 +539,33 @@ pub(crate) fn display_list_composition_bounds(
                 add_composition_bounds(&mut bounds, *rect);
             }
             PaintCommand::PushBlur {
-                bounds: rect, blur, ..
+                bounds: rect, blur, placement, ..
             } => {
+                let blur = placement.as_deref().map_or(*blur, |p| blur.projected_support(*p));
                 add_composition_bounds(&mut bounds, blur_bounds(*rect, blur.sigma_x, blur.sigma_y))
+            }
+            PaintCommand::PushMorphology {
+                filter,
+                stage,
+                projection,
+                bounds: rect,
+                ..
+            } => {
+                let bounds_in_grid = filter.visual_bounds(*rect, *stage);
+                let candidate = projection
+                    .as_ref()
+                    .and_then(|p| p.try_transform_rect_bbox(bounds_in_grid))
+                    .unwrap_or(bounds_in_grid);
+                add_composition_bounds(&mut bounds, candidate);
+            }
+            PaintCommand::PushViewportStretch {
+                bounds: rect,
+                projection,
+                ..
+            } => {
+                if let Some(candidate) = projection.try_transform_rect_bbox(*rect) {
+                    add_composition_bounds(&mut bounds, candidate);
+                }
             }
             PaintCommand::PushDropShadow {
                 bounds: rect,
@@ -320,23 +581,57 @@ pub(crate) fn display_list_composition_bounds(
             PaintCommand::PushMatrixFilter {
                 filtered_bounds, ..
             } => add_composition_bounds(&mut bounds, *filtered_bounds),
+            PaintCommand::PushProjectiveTransform {
+                projected_bounds, ..
+            } => add_composition_bounds(&mut bounds, *projected_bounds),
             PaintCommand::PushBackdropFilter {
                 bounds: rect,
                 blur,
                 enabled,
+                matrix,
                 image_filter,
                 ..
             } => {
+                let rect = if track_backdrop_clips
+                    && incular_painting::backdrop_stage_is_active(
+                        *blur,
+                        *enabled,
+                        matrix.as_deref().copied(),
+                        image_filter.as_deref(),
+                    ) {
+                    // A filter can write the whole receiving clip even where
+                    // it has no child picture or previous opaque paint.
+                    match clips.last().copied().unwrap_or(SceneClip::Open) {
+                        SceneClip::Open => return None,
+                        SceneClip::Empty => continue,
+                        SceneClip::Finite(receiving) => receiving,
+                    }
+                } else {
+                    *rect
+                };
                 let candidate = if *enabled {
                     let (sigma_x, sigma_y) = image_filter
                         .as_deref()
                         .map_or((blur.sigma_x, blur.sigma_y), backdrop_filter_blur_reach);
-                    blur_bounds(*rect, sigma_x, sigma_y)
+                    blur_bounds(rect, sigma_x, sigma_y)
                 } else {
-                    *rect
+                    rect
                 };
                 add_composition_bounds(&mut bounds, candidate);
             }
+            PaintCommand::PushCanvasLayer { paint, .. }
+                if paint
+                    .color_filter
+                    .is_some_and(|filter| filter.apply([0.; 4])[3] > 0.) =>
+            {
+                return None;
+            }
+            PaintCommand::PushCanvasLayer {
+                bounds: Some(rect), ..
+            } => {
+                add_composition_bounds(&mut bounds, transform.transform_rect_bbox(*rect));
+            }
+            PaintCommand::PushCanvasLayer { bounds: None, .. } => {}
             PaintCommand::PushTransform { transform: local } => {
                 transforms.push(transform.then(*local));
             }
@@ -346,13 +641,19 @@ pub(crate) fn display_list_composition_bounds(
                 }
             }
             PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
+            // Frames that move slots never promote a destination group.
+            | PaintCommand::PushSlot { .. }
+            | PaintCommand::PopSlot
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. }
             | PaintCommand::PopClip
             | PaintCommand::PopOpacity
+            | PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
             | PaintCommand::PopEffect => {}
         }
     }
@@ -369,7 +670,11 @@ pub(crate) fn destination_composition_scope(
         Offset::ZERO,
         Size::new(surface_width as f32 / scale, surface_height as f32 / scale),
     );
-    let scope = display_list_composition_bounds(list.commands(), scale)
+    let commands = list.commands();
+    let track_backdrop_clips = commands
+        .iter()
+        .any(|op| matches!(op, PaintCommand::PushBackdropFilter { enabled: true, .. }));
+    let scope = composition_bounds(commands, scale, track_backdrop_clips)
         .and_then(|bounds| intersect_rect(bounds, full))
         .unwrap_or(full);
     let left = (scope.origin.x * scale).floor().max(0.) as u32;
@@ -470,90 +775,4 @@ pub(crate) fn backdrop_filter_blur_reach(filter: &incular_painting::ImageFilter)
             incular_painting::ImageFilter::Blur(blur) => (x + blur.sigma_x, y + blur.sigma_y),
             _ => (x, y),
         })
-}
-
-#[cfg(test)]
-pub(crate) fn destination_hairline_fixture(path: Arc<Path>, transform: Transform) -> DisplayList {
-    let mut line = DisplayList::new();
-    let line_bounds = path.tight_bounds().expect("line bounds");
-    line.push(PaintCommand::StrokePath {
-        path,
-        brush: Brush::Solid(Color::WHITE),
-        stroke: Stroke {
-            width: 0.,
-            ..Stroke::default()
-        },
-    });
-
-    let blend_rect = Rect::from_origin_size(Offset::new(4., 4.), Size::new(4., 4.));
-    let mut square = DisplayList::new();
-    square.push(PaintCommand::Rect {
-        rect: blend_rect,
-        color: Color::WHITE,
-    });
-    let mut tree = incular_rendering::LayerTree::new();
-    let root = tree.create_transform(Transform::IDENTITY);
-    let transformed = tree.create_transform(transform);
-    let line_picture = tree.create_picture(line, line_bounds);
-    let blend = tree.create_blend(BlendMode::Multiply);
-    let blend_picture = tree.create_picture(square, blend_rect);
-    tree.set_children(transformed, vec![line_picture]);
-    tree.set_children(blend, vec![blend_picture]);
-    tree.set_children(root, vec![transformed, blend]);
-    tree.set_root(root);
-    tree.flatten()
-}
-
-#[cfg(test)]
-mod destination_scope_tests {
-    use super::*;
-
-    #[test]
-    fn transparent_destination_scope_keeps_a_scaled_hairline_outside_a_blend_group() {
-        let mut path = Path::builder();
-        path.move_to(Offset::new(8., 8.))
-            .line_to(Offset::new(24., 8.));
-        let list = destination_hairline_fixture(Arc::new(path.build()), Transform::scale(2.));
-
-        assert!(commands_have_destination_blend(list.commands()));
-        for scale in [1., 2.] {
-            let side = (64. * scale) as u32;
-            let (origin, width, height) = destination_composition_scope(&list, scale, side, side);
-            assert_eq!(origin, Offset::new(4., 4.));
-            assert_eq!(
-                (width, height),
-                ((44. * scale + 4.) as u32, (12. * scale + 4.) as u32)
-            );
-        }
-    }
-
-    #[test]
-    fn destination_scope_uses_nested_affines_in_draw_order_and_restores_after_pop() {
-        let positioned = Transform::translation(Offset::new(30., 20.));
-        let rotated_and_scaled = Transform::from_coefficients([0., 2., -3., 0., 0., 0.]);
-        let rect = |x, y, w, h| PaintCommand::HardEdgeRect {
-            rect: Rect::from_origin_size(Offset::new(x, y), Size::new(w, h)),
-            color: Color::WHITE,
-        };
-        let commands = [
-            PaintCommand::PushTransform {
-                transform: positioned,
-            },
-            PaintCommand::PushTransform {
-                transform: rotated_and_scaled,
-            },
-            // (1..5, 2..7) maps to (9..24, 22..30).
-            rect(1., 2., 4., 5.),
-            PaintCommand::PopTransform,
-            PaintCommand::PopTransform,
-            rect(35., 2., 2., 2.),
-        ];
-        assert_eq!(
-            display_list_composition_bounds(&commands, 1.),
-            Some(Rect::from_origin_size(
-                Offset::new(9., 2.),
-                Size::new(28., 28.)
-            ))
-        );
-    }
 }

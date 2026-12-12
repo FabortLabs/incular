@@ -11,10 +11,9 @@ use incular_core::{
     StylusOrientation, TERTIARY_POINTER_BUTTON,
     time::{Duration, Instant},
 };
-use incular_mobile::{MobileEngine, MobileEnvironment, ScrollSample, TouchSample};
+use incular_mobile::{MobileEngine, MobileEnvironment, MobileFeedback, ScrollSample, TouchSample};
 use incular_platform::{
-    PhysicalSize, PlatformLifecycle, SystemUiOverlayStyle, TextInputCommand,
-    canonicalize_system_locales,
+    PhysicalSize, SystemUiOverlayStyle, TextInputCommand, canonicalize_system_locales,
 };
 use incular_runtime::RuntimeWake;
 use jni_sys::{
@@ -34,6 +33,9 @@ use std::{
     sync::Arc,
 };
 
+use crate::back_bridge::{self, BackOwnership};
+
+mod feedback;
 mod java;
 mod system_chrome;
 mod text_input;
@@ -55,6 +57,7 @@ struct AndroidShell {
     /// the activity reports them before the surface reports the density.
     physical_insets: [jint; 5],
     environment: MobileEnvironment,
+    back_ownership: BackOwnership,
 }
 
 impl AndroidShell {
@@ -81,29 +84,71 @@ impl AndroidShell {
 thread_local! {
     static SHELL: RefCell<Option<AndroidShell>> = const { RefCell::new(None) };
     static FRAME_POSTED: Cell<bool> = const { Cell::new(false) };
+    static FRAME_WAKE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
-/// The platform requests a shell drains after running the engine: text input
-/// commands and the system bar style.
+/// Forwards Android 14+ predictive Back stages on the main thread.
+extern "system" fn native_back_gesture(
+    _env: *mut JNIEnv,
+    _class: jclass,
+    phase: jint,
+    x: jfloat,
+    y: jfloat,
+    progress: jfloat,
+    edge: jint,
+) -> jboolean {
+    let mut handled = false;
+    with_shell(|shell| {
+        let Some(event) = back_bridge::gesture(phase, x, y, progress, edge, shell.density) else {
+            return;
+        };
+        handled = shell.engine.back_gesture(event);
+    });
+    jboolean::from(handled)
+}
+
+/// The platform requests a shell drains after running the engine.
 #[derive(Default)]
 struct PlatformRequests {
     text_input: Vec<TextInputCommand>,
+    feedback: Vec<MobileFeedback>,
+    start_stylus_handwriting: bool,
     system_ui_overlay_style: Option<SystemUiOverlayStyle>,
+    back_ownership: Option<bool>,
+    deferred_host_back: bool,
 }
 
 impl PlatformRequests {
     fn take(shell: &mut AndroidShell) -> Self {
         Self {
             text_input: shell.engine.take_text_input_commands(),
+            feedback: shell.engine.take_feedback(),
+            start_stylus_handwriting: shell.engine.take_android_stylus_handwriting_start(),
             system_ui_overlay_style: shell.engine.take_system_ui_overlay_style(),
+            back_ownership: None,
+            deferred_host_back: shell.engine.take_deferred_host_back(),
         }
     }
 
     /// Applies them outside the engine borrow: Kotlin may call back in.
     fn apply(self) {
         text_input::apply(self.text_input);
+        if self.start_stylus_handwriting {
+            java::call_void(c"startScribe", c"()V", &[]);
+        }
+        feedback::apply(self.feedback);
         if let Some(style) = self.system_ui_overlay_style {
             system_chrome::apply(style);
+        }
+        if let Some(handles) = self.back_ownership {
+            java::call_void(
+                c"setFrameworkHandlesBack",
+                c"(Z)V",
+                &[java::Arg::Bool(handles)],
+            );
+        }
+        if self.deferred_host_back {
+            java::call_void(c"finishAfterDeferredBack", c"()V", &[]);
         }
     }
 }
@@ -150,15 +195,33 @@ impl HasDisplayHandle for AndroidSurface {
 }
 
 fn schedule_frame_if_needed() {
-    let wanted = SHELL.with(|shell| {
-        shell
-            .borrow()
-            .as_ref()
-            .is_some_and(|shell| shell.engine.wants_frame())
+    let (wanted, wake) = SHELL.with(|shell| {
+        shell.borrow().as_ref().map_or((false, None), |shell| {
+            let wanted = shell.engine.wants_frame();
+            (
+                wanted,
+                (!wanted).then(|| shell.engine.frame_deadline()).flatten(),
+            )
+        })
     });
+    if FRAME_WAKE.replace(wake) != wake {
+        // A Handler can cancel the previous deadline when a preference,
+        // focus, or frame changes. Round up so a sub-ms remainder cannot
+        // reschedule itself repeatedly before the deadline.
+        let millis = wake.map_or(-1, |at| {
+            (at.saturating_duration_since(Instant::now()).as_millis() + 1).min(i32::MAX as u128)
+                as i32
+        });
+        java::call_void(c"setFrameWakeDelay", c"(I)V", &[java::Arg::Int(millis)]);
+    }
     if wanted {
         post_frame();
     }
+}
+
+extern "system" fn native_wake_frame(_env: *mut JNIEnv, _class: jclass) {
+    FRAME_WAKE.set(None);
+    schedule_frame_if_needed();
 }
 
 fn post_frame() {
@@ -189,13 +252,21 @@ unsafe extern "C" fn on_frame(_frame_time_nanos: c_long, _data: *mut c_void) {
             || (false, PlatformRequests::default()),
             |shell| {
                 let again = shell.engine.frame(Instant::now());
-                (again, PlatformRequests::take(shell))
+                let mut requests = PlatformRequests::take(shell);
+                // Back availability reads the committed retained tree.
+                // Only sample after frame work, not on every pointer or JNI call.
+                requests.back_ownership = shell
+                    .back_ownership
+                    .update(shell.engine.framework_handles_back());
+                (again, requests)
             },
         )
     });
     requests.apply();
     if again {
         post_frame();
+    } else {
+        schedule_frame_if_needed();
     }
 }
 
@@ -324,8 +395,18 @@ extern "system" fn native_create(
         // `Once` keeps the process-wide registration to one call.
         unsafe { publish_android_context(env, context) };
     });
-    if SHELL.with(|shell| shell.borrow().is_some()) {
-        // The activity was recreated; keep the running engine.
+    let reattached = SHELL.with(|shell| {
+        let mut shell = shell.borrow_mut();
+        if let Some(shell) = shell.as_mut() {
+            // Keep the running engine, but replay ownership to the new
+            // Activity: the old instance unregistered its callback.
+            shell.back_ownership.await_activity_lifecycle();
+            true
+        } else {
+            false
+        }
+    });
+    if reattached {
         return 1;
     }
     // SAFETY: JNI passes a valid env and a local `String` reference.
@@ -364,6 +445,9 @@ extern "system" fn native_create(
     }
     let mut engine = MobileEngine::new(application, Arc::new(LooperWake(wake_writer)));
     engine.set_clipboard(Box::new(text_input::AndroidClipboard));
+    engine.set_android_stylus_handwriting_query(|| {
+        java::call_bool(c"isScribeAvailable", c"()Z", &[])
+    });
     SHELL.with(|shell| {
         *shell.borrow_mut() = Some(AndroidShell {
             engine,
@@ -371,6 +455,7 @@ extern "system" fn native_create(
             density: 1.0,
             physical_insets: [0; 5],
             environment: MobileEnvironment::default(),
+            back_ownership: BackOwnership::default(),
         });
     });
     1
@@ -545,6 +630,7 @@ extern "system" fn native_settings(
     text_scale: jfloat,
     bold_text: jboolean,
     reduced_motion: jboolean,
+    briefly_show_password: jboolean,
     locales: jstring,
 ) {
     // SAFETY: JNI passes this thread's environment and a valid String reference.
@@ -560,22 +646,26 @@ extern "system" fn native_settings(
         environment.text_scale = Some(text_scale);
         environment.bold_text = Some(bold_text != 0);
         environment.reduced_motion = Some(reduced_motion != 0);
+        environment.briefly_show_password = briefly_show_password != 0;
         environment.locales = (!locales.is_empty()).then_some(locales);
         shell.environment.clone_from(&environment);
         shell.engine.set_environment(environment);
     });
 }
 
-/// `state`: 0 resumed, 1 paused, 2 stopped. Like Flutter, the app is active
-/// from `onResume` only; `onStart` sends nothing. Unknown values are ignored.
+/// `state`: 0 resumed, 1 paused, 2 stopped, 3 Activity detached. An
+/// inactive Activity can still claim Back. Detachment resets only native
+/// Back ownership so a retained engine can be attached to a new Activity.
 extern "system" fn native_lifecycle(_env: *mut JNIEnv, _class: jclass, state: jint) {
-    let lifecycle = match state {
-        0 => PlatformLifecycle::Active,
-        1 => PlatformLifecycle::Inactive,
-        2 => PlatformLifecycle::Suspended,
-        _ => return,
-    };
-    with_shell(|shell| shell.engine.lifecycle(lifecycle));
+    let lifecycle = SHELL.with(|shell| {
+        shell
+            .borrow_mut()
+            .as_mut()
+            .and_then(|shell| shell.back_ownership.on_activity_lifecycle(state))
+    });
+    if let Some(lifecycle) = lifecycle {
+        with_shell(|shell| shell.engine.lifecycle(lifecycle));
+    }
 }
 
 /// Registers the natives of `dev.incular.IncularNative` when the activity
@@ -629,18 +719,19 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
         method(c"nativeInsets", c"(IIIII)V", native_insets as *mut c_void),
         method(
             c"nativeSettings",
-            c"(ZFZZLjava/lang/String;)V",
+            c"(ZFZZZLjava/lang/String;)V",
             native_settings as *mut c_void,
         ),
+        method(c"nativeWakeFrame", c"()V", native_wake_frame as *mut c_void),
         method(c"nativeLifecycle", c"(I)V", native_lifecycle as *mut c_void),
         method(
             c"nativeEditingState",
-            c"(Ljava/lang/String;IIII)V",
+            c"(JLjava/lang/String;IIII)V",
             text_input::native_editing_state as *mut c_void,
         ),
         method(
             c"nativeEditorAction",
-            c"(I)V",
+            c"(JI)V",
             text_input::native_editor_action as *mut c_void,
         ),
         method(
@@ -649,9 +740,19 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             text_input::native_key as *mut c_void,
         ),
         method(
+            c"nativeImeHorizontalKey",
+            c"(JZZIZ)Z",
+            text_input::native_ime_horizontal_key as *mut c_void,
+        ),
+        method(
             c"nativeBack",
             c"()Z",
             text_input::native_back as *mut c_void,
+        ),
+        method(
+            c"nativeBackGesture",
+            c"(IFFFI)Z",
+            native_back_gesture as *mut c_void,
         ),
     ];
     // SAFETY: `vm` is valid for the duration of the call; every pointer

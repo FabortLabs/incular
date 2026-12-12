@@ -5,31 +5,47 @@ use crate::{
 };
 
 mod app;
+mod platform_route_provider;
+mod route_uri;
 mod router;
 mod title;
 mod view;
+pub(crate) use view::{HostAuxiliaryViews, HostViewScope};
 mod window_chrome;
+mod window_positioner;
+pub(crate) mod window_scope;
 
 pub use app::{
-    ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec, WidgetsApp,
-    WidgetsAppController, WidgetsAppData,
+    ApplicationBootstrapHost, ApplicationBootstrapOptions, ApplicationBootstrapSpec,
+    InitialRouteWarning, WidgetsApp, WidgetsAppController, WidgetsAppData, WidgetsAppRouterOptions,
 };
+pub use platform_route_provider::{PlatformRouteInformationProvider, RouteHistoryTask};
+pub(crate) use router::RouterScope;
 pub use router::{
     BackButtonDispatcher, BackCallbackSubscription, BasicRouterDelegate, ChildBackButtonDispatcher,
     ClosureRouteInformationParser, MemoryRouteInformationProvider, NavigationNotification,
     NavigationNotificationKind, NavigationNotificationListener, NavigationNotificationSubscription,
     RootBackButtonDispatcher, RouteInformation, RouteInformationListener, RouteInformationParser,
-    RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription, Router,
-    RouterConfig, RouterData, RouterDelegate, RouterDelegateListener, RouterDelegateSubscription,
-    RouterError, StringRouteInformationParser, normalize_route_location,
+    RouteInformationProvider, RouteInformationReportingType, RouteInformationSubscription,
+    RouteWork, Router, RouterConfig, RouterData, RouterDelegate, RouterDelegateListener,
+    RouterDelegateSubscription, RouterError, RouterHistory, StringRouteInformationParser,
+    normalize_route_location,
 };
+pub(crate) use title::MountedTitle;
 pub use title::{
-    NoopWindowChromeSink, Title, TitleController, TitleData, TitleError, WindowChromeSink,
+    MissingApplicationTitle, NoopWindowChromeSink, Title, TitleController, TitleData, TitleError,
+    WindowChromeSink,
 };
 pub use view::{
     AuxiliaryViewError, AuxiliaryViewHandle, AuxiliaryViewHost, AuxiliaryViewOutcome,
     AuxiliaryViewRequest, NoopAuxiliaryViewHost, View, ViewAnchor, ViewAnchorController,
-    ViewAnchorData, ViewAnchorSubscription, ViewController, ViewData, ViewEvent, ViewId,
-    ViewLifecycle, ViewMetrics, ViewSubscription,
+    ViewAnchorData, ViewAnchorSubscription, ViewCollection, ViewController, ViewData, ViewEvent,
+    ViewId, ViewLifecycle, ViewMetrics, ViewSubscription,
 };
 pub use window_chrome::{WindowDragRegion, WindowResizeRegion};
+
+pub use window_scope::{WindowScope, WindowScopeData};
+
+pub use window_positioner::{
+    WindowPositioner, WindowPositionerAnchor, WindowPositionerConstraintAdjustment,
+};

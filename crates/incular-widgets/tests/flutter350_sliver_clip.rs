@@ -62,6 +62,7 @@ fn hit(tree: &WidgetTree, key: GlobalKey, at: Offset) -> bool {
 
 fn rect(tree: &mut WidgetTree) -> Vec<Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -181,7 +182,7 @@ fn rounded_clips_reject_corner_hits_and_share_one_isolation_across_list_rows() {
     .unwrap();
     layout(&mut tree);
     let mut identities = Vec::new();
-    for c in tree.paint().commands() {
+    for c in tree.paint().expanded().commands() {
         if let PaintCommand::PushClipRRect {
             rrect,
             coverage,
@@ -235,6 +236,7 @@ fn rounded_preserve_shape_uses_the_straight_span_and_physical_axis() {
         layout(&mut tree);
         let paint = tree.paint();
         let actual: Vec<_> = paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {
@@ -528,6 +530,7 @@ fn approximate_clip_controls_accessibility_bounds_and_membership_independently()
 
 fn clipped_paint(tree: &mut WidgetTree, rounded: bool) -> Vec<Rect> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -678,6 +681,7 @@ fn directional_corners_recompute_when_the_radius_or_ambient_direction_changes() 
         layout(&mut tree);
         let paint = tree.paint();
         let command = paint
+            .expanded()
             .commands()
             .iter()
             .find_map(|command| match command {
@@ -882,6 +886,7 @@ fn nested_sliver_clips_share_layers_and_both_gate_pointer_hits() {
     let active_clips = |tree: &mut WidgetTree| {
         let paint = tree.paint();
         paint
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -926,6 +931,7 @@ fn both_default_sliver_clip_shapes_paint_their_text_child() {
         assert!(tree.element_bounds(element).unwrap().size.height > 0.);
         assert!(
             tree.paint()
+                .expanded()
                 .commands()
                 .iter()
                 .any(|op| matches!(op, PaintCommand::GlyphRun { .. }))
@@ -1050,6 +1056,7 @@ fn rounded_follow_edge_subtracts_overlap_on_the_correct_side() {
         let origin = tree.element_bounds(child).unwrap().origin;
         let commands = tree.paint();
         let rrect = commands
+            .expanded()
             .commands()
             .iter()
             .find_map(|cmd| match cmd {
@@ -1124,12 +1131,14 @@ fn rounded_clip_none_removes_clip_commands_but_not_child_paint_or_identity() {
     let list = tree.paint();
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::PushClipRRect { .. }))
     );
     assert!(
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|c| matches!(c, PaintCommand::Rect { color, .. } if *color == FILL))
     );
@@ -1186,7 +1195,7 @@ fn sliver_clip_rrect_reconfigures_coverage_radius_and_overlap_in_place() {
     assert!(controller.jump_to(50.));
     layout(&mut tree);
     let assert_clip = |tree: &mut WidgetTree, coverage: ClipCoverage, y, h, radius| {
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let found = list
             .commands()
             .iter()
@@ -1213,4 +1222,120 @@ fn sliver_clip_rrect_reconfigures_coverage_radius_and_overlap_in_place() {
     layout(&mut tree);
     assert_clip(&mut tree, ClipCoverage::HardEdge, 50., 100., 20.);
     assert_eq!(tree.element_with_key(&key.into()), Some(child));
+}
+
+#[test]
+fn uncounted_list_custom_clipper_uses_live_cache_and_excludes_hits() {
+    use incular_widgets::SliverList;
+    use std::{cell::RefCell, rc::Rc};
+
+    struct CacheClipper(Rc<RefCell<Vec<Size>>>);
+    impl CustomClipper for CacheClipper {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            self.0.borrow_mut().push(size);
+            ClipShape::Rect(Rect::from_origin_size(
+                Offset::ZERO,
+                Size::new(size.width, (size.height - 300.).max(0.)),
+            ))
+        }
+    }
+
+    let size = Size::new(300., 100.);
+    let keys: [GlobalKey; 3] = std::array::from_fn(|_| GlobalKey::new());
+    let sizes = Rc::new(RefCell::new(Vec::new()));
+    let scroll = ScrollController::new();
+    let sliver = SliverClipRect::new(SliverList::builder_unbounded(move |index| {
+        let row = Widget::box_(Size::new(300., 100.), FILL);
+        match keys.get(index) {
+            Some(&key) => row.with_key(key),
+            None => row,
+        }
+    }))
+    .clip_overlap(ClipOverlapBehavior::None)
+    .clipper(CacheClipper(sizes.clone()));
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+            .clip_behavior(Clip::None)
+            .controller(scroll.clone()),
+    );
+    let mut tree = WidgetTree::new();
+    tree.mount(scene.into()).unwrap();
+    for (offset, expected_height, expected_row) in [(0., 350., 0), (200., 550., 2)] {
+        if offset != 0. {
+            assert!(scroll.jump_to(offset));
+        }
+        tree.layout(Constraints::tight(size)).unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _ = tree.paint();
+        assert_eq!(
+            sizes.borrow().last(),
+            Some(&Size::new(300., expected_height))
+        );
+        assert!(hit(&tree, keys[expected_row], Offset::new(150., 25.)));
+        assert!(!hit(&tree, keys[expected_row], Offset::new(150., 75.)));
+    }
+}
+
+#[test]
+fn elliptical_sliver_clip_preserves_both_axes_and_live_shape_changes() {
+    use incular_widgets::{BorderRadius, Radius};
+
+    let controller = ScrollController::new();
+    let key = GlobalKey::new();
+    let build = |radius| {
+        let border = BorderRadius {
+            top_left: radius,
+            ..BorderRadius::ZERO
+        };
+        let sliver = SliverClipRRect::new(SliverToBoxAdapter::new(
+            Widget::box_(Size::new(300., 100.), FILL).with_key(key),
+        ))
+        .border_radius(border);
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new([Box::new(sliver) as Box<dyn Sliver>])
+                .clip_behavior(Clip::None)
+                .controller(controller.clone()),
+        )
+        .into()
+    };
+
+    let mut tree = WidgetTree::new();
+    let mut root = None;
+    let mut original = None;
+    for (radius, elliptical) in [
+        (Radius::elliptical(80., 20.), true),
+        (Radius::circular(80.), false),
+        (Radius::elliptical(80., 20.), true),
+    ] {
+        if let Some(root) = root {
+            tree.update(root, build(radius)).unwrap();
+        } else {
+            root = Some(tree.mount(build(radius)).unwrap());
+        }
+        tree.layout(Constraints::tight(Size::new(300., 100.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        assert_eq!(hit(&tree, key, Offset::new(15., 10.)), elliptical);
+        assert!(!hit(&tree, key, Offset::new(5., 3.)));
+        let child = tree.element_with_key(&key.into()).unwrap();
+        assert_eq!(child, *original.get_or_insert(child));
+        let draws = tree.paint().expanded();
+        let relevant = draws
+            .commands()
+            .iter()
+            .filter(|cmd| {
+                matches!(
+                    cmd,
+                    PaintCommand::PushClipPath { .. } | PaintCommand::PushClipRRect { .. }
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(relevant.len(), 1);
+        assert_eq!(
+            matches!(relevant[0], PaintCommand::PushClipPath { .. }),
+            elliptical
+        );
+    }
 }

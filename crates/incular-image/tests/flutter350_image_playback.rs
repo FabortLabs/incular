@@ -620,7 +620,7 @@ fn a_chunk_transport_error_does_not_block_later_download_progress() {
 
 #[test]
 fn a_keep_alive_is_passive_but_last_active_listener_callbacks_run() {
-    use incular_animation::scheduler::transient_callback_count;
+    use incular_animation::scheduler::{has_scheduled_frame, transient_callback_count};
 
     let source = ImagePlayback::scheduled();
     let driver = Rc::new(Driver::default());
@@ -633,6 +633,7 @@ fn a_keep_alive_is_passive_but_last_active_listener_callbacks_run() {
     driver.attach(&source, 2, None);
     assert!(!last_removed.get());
     assert_eq!(transient_callback_count(), 0);
+    assert!(!has_scheduled_frame());
     assert_eq!(driver.asked.get(), 0);
     let t0 = Instant::now();
     app_frame(t0);
@@ -649,12 +650,19 @@ fn a_keep_alive_is_passive_but_last_active_listener_callbacks_run() {
     assert!(last_removed.get());
     assert_eq!(driver.asked.get(), 2);
     assert!(!driver.disposed.get());
-    driver.complete(&image(20, 10), 0);
+    let stale_frame = image(20, 10);
+    let stale_pixels = stale_frame.image().downgrade();
+    driver.complete(&stale_frame, 0);
+    drop(stale_frame);
     // Unlike Flutter, cancel the stale completion rather than schedule
     // a useless transient frame. Neither implementation publishes it.
     assert_eq!(transient_callback_count(), 0);
+    assert!(!has_scheduled_frame());
+    assert!(stale_pixels.is_dropped());
     app_frame(t0);
     assert_eq!(recorded.borrow().len(), 1);
+    assert_eq!(driver.asked.get(), 2);
+    assert!(driver.pending.borrow().is_empty());
     drop(keep_alive);
     assert!(driver.disposed.get());
 }

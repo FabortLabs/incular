@@ -6,10 +6,8 @@ Pinned Flutter 3.50.0 `ab2912035e`. Four exact originals passed.
   tight 200×200 FractionallySizedBox. Width factor 2 and height factor 0.5
   lay its child out at 400×100 without growing the box. All three sizes
   match through retained layout.
-- `rendering/constraints_test.dart:34`: Incular's fallible constructor
-  rejects all three original NaN combinations. This is partial: Flutter
-  admits the values until validation and identifies each offending bound
-  in a debug diagnostic. Rust prevents their construction instead.
+- `rendering/constraints_test.dart:34` pairs the raw-bound validation;
+  see [the exact NaN diagnostics](#raw-constraint-validation-reports-every-nan-bound).
 - `rendering/offstage_test.dart:13`: the 10×10 preferred child lays out at
   800×10 under the enclosing tight width, but its painter never runs.
   Showing the same retained child then calls the painter once, without
@@ -42,9 +40,16 @@ crosses zero. The native control also verifies the effective 8-bit
 threshold at 0.001 and 0.003. At :41, a real animation controller starts
 at zero, changes before mounting, and contributes its current value
 on first layout. Repeated crossings update the same mounted subtree
-without replacing its widget. That second original remains partial:
-the native test checks the empty unmounted tree, not direct visits to
-a detached render object that still owns its child.
+without replacing its widget. A separate pinned raw render probe
+detaches the same opacity object: the detached object still visits
+its child using the last alpha until reattachment refreshes that
+value. Incular's actual unmount retires the render instead. The
+native test verifies the old child is gone, a controller mutation
+does not expose a detached child, and remount creates a new render
+that reads the current value before any further assignment. This is
+a paired attachment-model difference, not a change to the matching
+mounted selection of semantic children. Both original Flutter tests,
+the authored detach probe and eight focused native checks passed.
 
 All 13 targeted box edge, opacity, and proxy widget tests passed.
 
@@ -58,3 +63,21 @@ and unpainted. Layout measures the constrained child at 800×10;
 updating the isolated compositor does not invoke the painter, and
 the explicit paint phase does. This verifies pipeline isolation, not
 a native window or framebuffer.
+
+
+## Raw constraint validation reports every NaN bound
+
+The exact pinned `rendering/constraints_test.dart:34` passed. Incular
+keeps the validated `Constraints` type separate from raw
+`ViewConstraints`. Like the Flutter fixture, the native test constructs
+each raw value first, then validates it. All three complete diagnostic
+strings match, including the ordered field names, punctuation, Infinity
+spelling and NOT NORMALIZED suffix. The fallible layout constructor
+continues to reject invalid bounds; the panicking constructor now also
+prints the cause.
+
+Authored controls distinguish NaN precedence, negative minima, inverted
+ranges, and tight infinity that is valid raw input but cannot be applied
+to a box. Unbounded maximums are still allowed. The three focused Rust
+targets `constraints`, `flutter350_constraints_diagnostics`, and
+`flutter350_constraints_normalization` passed 15 checks in total.

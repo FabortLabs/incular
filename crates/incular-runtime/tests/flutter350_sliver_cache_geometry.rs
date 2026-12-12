@@ -494,7 +494,7 @@ fn zero_height_fill_can_have_paint_budget_without_painting_area_or_exposing_the_
             let tree = rt.tree();
             let fill = tree.element_with_key(&"zero fill".into()).unwrap();
             assert_eq!(tree.element_bounds(fill).unwrap().size, Size::new(800., 0.));
-            assert!(!display.commands().iter().any(|cmd| matches!(
+            assert!(!display.expanded().commands().iter().any(|cmd| matches!(
                 cmd,
                 PaintCommand::Rect { color, rect } if *color == fill_color && rect.size.height > 0.
             )));
@@ -552,5 +552,154 @@ fn zero_height_fill_can_have_paint_budget_without_painting_area_or_exposing_the_
             }
         }
         assert!(settled, "released spring must settle");
+    }
+}
+
+fn verify_adapter_visible_bounds(axis: Axis) {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::Semantics;
+
+    const PAINT: Color = Color::rgba(11, 152, 203, 255);
+    let (requested, expected) = match axis {
+        Axis::Vertical => (Size::new(400., 150.), Size::new(800., 150.)),
+        Axis::Horizontal => (Size::new(150., 400.), Size::new(150., 600.)),
+    };
+    let body = Semantics::new(Widget::box_(requested, PAINT))
+        .container(true)
+        .label("sliver body");
+    let (adapter, sample) = Record::new(SliverToBoxAdapter::new(body));
+    let viewport =
+        CustomScrollView::new([Box::new(adapter) as Box<dyn Sliver>]).scroll_direction(axis);
+    let mut rt = Runtime::new(Directionality::new(TextDirection::Ltr, viewport).into()).unwrap();
+    rt.set_platform_semantics_enabled(true);
+    let (display, _) = rt
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+
+    let (constraints, geometry, _) = sample.get().unwrap();
+    assert_eq!(constraints.axis, axis);
+    assert_eq!(geometry.paint_extent, 150.);
+    assert!(geometry.visible);
+    let expected = Rect::from_origin_size(Offset::ZERO, expected);
+    let paints = display
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            PaintCommand::Rect { rect, color } if *color == PAINT => Some(*rect),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(paints, [expected]);
+    let semantics = rt
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("sliver body"))
+        .unwrap()
+        .1;
+    assert_eq!(semantics.bounds, expected);
+    assert!(!semantics.state.hidden);
+}
+
+#[test]
+fn vertical_adapter_paint_and_semantics_share_the_cross_axis_bounds() {
+    verify_adapter_visible_bounds(Axis::Vertical);
+}
+
+#[test]
+fn horizontal_adapter_paint_and_semantics_share_the_cross_axis_bounds() {
+    verify_adapter_visible_bounds(Axis::Horizontal);
+}
+
+#[test]
+fn sliver_fill_jump_compares_the_same_geometry_that_controls_flutter_onstage_lookup() {
+    use incular_core::time::Instant;
+    use incular_widgets::internal::Key;
+    use std::time::Duration;
+
+    for (has_scroll_body, expected_offset, preceding_visible) in
+        [(true, 150., false), (false, 0., true)]
+    {
+        let controller = ScrollController::new();
+        let leading_box = Widget::box_(Size::new(150., 150.), Color::WHITE).with_key(41u64);
+        let fill_box = Widget::box_(Size::ZERO, Color::BLACK).with_key(42u64);
+        let (leading, leading_geometry) = Record::new(SliverToBoxAdapter::new(leading_box));
+        let (fill, fill_geometry) =
+            Record::new(SliverFillRemaining::new(fill_box).has_scroll_body(has_scroll_body));
+        let mut runtime = mount(vec![Box::new(leading), Box::new(fill)], &controller);
+        let view = Constraints::tight(Size::new(800., 600.));
+        let base = Instant::now();
+        runtime.run_frame_at(view, base).unwrap();
+
+        let visible = || {
+            (
+                leading_geometry.get().unwrap().1.visible,
+                fill_geometry.get().unwrap().1.visible,
+            )
+        };
+        let leading_id = runtime.tree().element_with_key(&Key::Value(41)).unwrap();
+        let fill_id = runtime.tree().element_with_key(&Key::Value(42)).unwrap();
+        assert_eq!(controller.offset(), 0.);
+        assert_eq!(visible(), (true, true));
+
+        let _ = controller.jump_to(150.);
+        for step in 1..=120 {
+            runtime
+                .run_frame_at(view, base + Duration::from_millis(step * 16))
+                .unwrap();
+        }
+        assert_eq!(controller.offset(), expected_offset);
+        assert_eq!(visible(), (preceding_visible, true));
+        assert_eq!(
+            runtime.tree().element_with_key(&Key::Value(41)),
+            Some(leading_id)
+        );
+        assert_eq!(
+            runtime.tree().element_with_key(&Key::Value(42)),
+            Some(fill_id)
+        );
+        let lead = leading_geometry.get().unwrap().1;
+        assert_eq!(lead.paint_extent, if preceding_visible { 150. } else { 0. });
+        if !preceding_visible {
+            assert!(
+                lead.cache_extent > 0.,
+                "the scrolled out box is cached, not onstage"
+            );
+        }
+    }
+}
+
+#[test]
+fn fixed_and_prototype_extent_lists_clip_at_the_exact_viewport_edge() {
+    use incular_core::{Offset, Rect};
+    use incular_rendering::PaintCommand;
+    use incular_widgets::SliverPrototypeExtentList;
+
+    let view = Size::new(800., 600.);
+    let viewport = Rect::from_origin_size(Offset::ZERO, view);
+    for prototype in [false, true] {
+        for (count, should_clip) in [(0, false), (3, false), (4, true), (5, true)] {
+            let row = |_| Widget::box_(Size::new(800., 150.), Color::WHITE);
+            let sliver: Box<dyn Sliver> = if prototype {
+                Box::new(SliverPrototypeExtentList::new(
+                    count,
+                    Widget::box_(Size::new(800., 150.), Color::WHITE),
+                    row,
+                ))
+            } else {
+                Box::new(SliverFixedExtentList::new(count, 150., row))
+            };
+            let mut runtime = mount(vec![sliver], &ScrollController::new());
+            let (list, _) = runtime.run_frame(Constraints::tight(view)).unwrap();
+            assert_eq!(
+                list.expanded().commands().iter().any(|command| matches!(
+                    command, PaintCommand::PushClip { rect } if *rect == viewport
+                )),
+                should_clip,
+                "prototype={prototype}, children={count}",
+            );
+        }
     }
 }

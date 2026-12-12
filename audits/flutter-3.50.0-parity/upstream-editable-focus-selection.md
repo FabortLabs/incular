@@ -49,11 +49,16 @@ then removes each code point, including each zero-width joiner,
 instead of treating the family as one grapheme. The Rust assertion
 converts actual UTF-8 caret positions to UTF-16 only for comparison.
 
-The related pinned :17872 passed on Flutter but is not paired: Dart
-can place a caret between the two UTF-16 surrogates of one scalar,
-while the portable Rust editor uses valid UTF-8 boundaries. A
-separate authored desktop probe confirmed that programmatic text
-replacement selects the entire value; Backspace there deletes all.
+Pinned :17872 now pairs through real timed touch input and keyboard
+events. In the masked family emoji the seventh bullet is an actual
+collapsed UTF-16 caret, both in the controller's Flutter coordinates
+and on screen. Left moves to code unit 6, Right to 8, and Backspace
+removes the whole final scalar and leaves the caret at 6. The safe
+byte editing value never slices into the scalar. The collapsed caret
+metadata is separate from ranged edits and from the strict IME wire
+validation. All 25 focused obscured-editor and text-channel cases
+passed. A separate authored desktop probe confirmed that programmatic
+text replacement selects the entire value; Backspace there deletes all.
 With an explicitly collapsed caret, the unobscured editor instead
 removes only the emoji grapheme. The older Rust repeat test now
 sets that caret before checking its grapheme expectation.
@@ -69,18 +74,17 @@ coordinate spaces, and maps pointer hits back to valid source
 boundaries. The equivalent plaintext bullet run matches the
 obscured run's glyphs and caret rectangles in each framework.
 A partially composed value also stays masked without replacing the
-committed source text. An attempt to hit inside a surrogate pair
-still resolves to a valid scalar boundary in Rust.
+committed source text. A collapsed hit inside a surrogate pair keeps its exact displayed
+caret while its portable byte coordinate remains a valid scalar edge.
 
 The retained accessibility value is now masked too, including
 when toggling obscuring on an existing field. Native accessibility
 projections still suppress password values; the editor controller
 and input client keep their unchanged source value. Two pinned
-originals (:5423,:5482) ran, and the Rust checks match the obscured
-value and its retained toggle. Those originals remain partial:
-their whole semantic trees include input-type and cursor-movement
-actions not yet compared. The authored pinned probe adds password
-glyph and caret evidence without counting a new original.
+originals (:5423,:5482) ran; the exact neutral editor action
+inventory is compared below. The authored pinned mask-geometry
+probe adds password glyph and caret evidence without counting a
+new original.
 
 Forty focused Rust tests passed, including the retained toggle,
 platform text input, spell checking, and keyboard deletion.
@@ -109,15 +113,18 @@ the caller requests extension. The native probes dispatch the same
 action sequences at the same offsets without pretending to use an
 operating-system screen reader.
 
-Both password originals also ran. Native focused and unfocused
-leaves now agree on the masked value, caret, input kind and supported
-editing/movement operations; an unset selection remains absent.
-Password navigation uses the mask and does not inspect the secret's
-word boundaries. The original whole semantic trees remain partial:
-Incular keeps its own focus action, and the tests do not reproduce
-the design-system route wrappers. AccessKit does not expose the four
-portable cursor actions directly. Five native editor cases, 23
-semantics controls and six accessibility-projection cases passed.
+Both password originals also ran. The
+[neutral Flutter probe](reference-probes/test/neutral_password_semantic_actions_test.dart)
+asserts zero actions on the unfocused leaf (plain and obscured).
+After the retained focused toggle it asserts the exact mask:
+SetText, SetSelection, and backward cursor movement by character
+and word. The [native tests](../../crates/incular-runtime/tests/flutter350_password_editor_semantics.rs)
+assert those same actions and expose one deliberate difference:
+Incular also advertises the portable Focus action. The value is
+24 bullets, the caret lands at 24, and no retained semantic value
+or label contains the underlying password after the toggle.
+Password navigation uses the mask, not the secret's word boundaries.
+No OS screen-reader routing or design-system wrapping tree is claimed.
 
 ## First-frame editor focus
 
@@ -137,8 +144,63 @@ paint glyphs through masked, plain, and masked-again frames. Every
 glyph is masked after restoring the option. The same field stays
 focused and the text and caret are unchanged.
 
-This is partial: Flutter briefly reveals the most recently inserted
-character on the tested mobile configurations until its timer expires,
-while Incular keeps every glyph masked during entry. The comparison
-does not introduce a temporary character reveal. All three focused
-native obscured-editor tests passed.
+The follow-up enables the host preference before inserting the text. It
+checks the genuinely revealed glyph, then restores obscuring on the
+retained editor without reviving the echo. See the
+[final password-masking comparison](upstream-editable-system-password-masking.md).
+
+## Focus requested by an unchanged editor value
+
+The exact pinned web-only `editable_text_test.dart:17485` passed in
+headless Chromium. The native retained comparison mounts an editor with
+`Text1` and an unset selection, submits the same editing value as a user
+action, and verifies that neither focus node is granted focus before the
+frame. An intervening request wins, and the subsequent external request
+to the original editor selects all five characters.
+
+The origin belongs to the individual pending focus request, not the
+editor's next arbitrary focus change. Internal requests that actually
+win do not select all. A newer request for the same editor restores the
+external policy; a user edit callback can also move focus elsewhere
+without the earlier edit stealing it back. The Rust comparisons exercise
+the common Runtime with the same select-all default as Web; they do not
+claim a separately built Incular browser backend.
+
+The pre-existing native `tabbing between fields` caret regression
+reproduced identically on the last published revision, so it was
+isolated from the focused run for this change. The remaining seven
+focus-selection, five hosted focus and thirteen input lifecycle
+checks passed. The caret regression needs its own follow-up.
+
+
+## Raw iOS taps keep an exact caret
+
+All six pinned target variants of `editable_text_test.dart:17330`
+passed. Before the fix, the native test passed a point that mapped
+to caret 4, but its iOS touch event selected the nearest word edge at
+5. This was not geometry rounding or a missing frame: the same
+result reproduced on the previous published revision after layout.
+
+A bare EditableText now uses the renderer's precise selection for
+an ordinary iOS touch tap. Styled input wrappers explicitly keep
+their existing platform touch policy, including word-edge selection,
+retaining a selected range, and spelling toolbar interactions.
+The raw field, pointer-selection and spell-check regressions all
+passed (8, 7 and 7 respectively). This change does not audit the
+styled wrappers' visual design.
+
+### Exact masked caret on the attached text-input wire
+
+The authored Flutter `obscured_editor_utf16_wire_test.dart` passed and
+observed actual TextInput.setEditingState arguments for columns 7, 6, 7,
+and 8, with no duplicate update after an unchanged frame.
+
+The mounted native masked-family regression now attaches a recording
+Flutter-compatible text host and checks the same four values after the
+actual tap and arrow events. Before the fix, the controller and painted
+caret reported column 7, but the outgoing message reported byte-aligned
+column 8. The shared wire encoder now reads the controller's exact UTF-16
+selection (including unset, direction, and affinity). Its native drawing
+and UTF-8 edit boundaries are unchanged. All 28 focused masked editor,
+full text-input channel, and mounted autofill checks passed. This is extra
+evidence for the existing pair and does not increase the original count.

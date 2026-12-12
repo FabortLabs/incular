@@ -1,50 +1,14 @@
 //! Layout pools are bounded by approximate bytes and shrink after a burst.
 //! Run with --nocapture for the measured numbers.
 
+use incular_tests::alloc::LIVE;
 use incular_text::{TextAlign, TextEngine, TextStyle};
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+use std::sync::atomic::Ordering::Relaxed;
 
-struct CountingAllocator;
-static LIVE: AtomicIsize = AtomicIsize::new(0);
 /// Tests share the global counter, so they measure one at a time.
 static SERIAL: Mutex<()> = Mutex::new(());
-
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc(layout) };
-        if !pointer.is_null() {
-            LIVE.fetch_add(layout.size() as isize, Relaxed);
-        }
-        pointer
-    }
-
-    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        let pointer = unsafe { System.alloc_zeroed(layout) };
-        if !pointer.is_null() {
-            LIVE.fetch_add(layout.size() as isize, Relaxed);
-        }
-        pointer
-    }
-
-    unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
-        unsafe { System.dealloc(pointer, layout) };
-        LIVE.fetch_sub(layout.size() as isize, Relaxed);
-    }
-
-    unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let result = unsafe { System.realloc(pointer, layout, new_size) };
-        if !result.is_null() {
-            LIVE.fetch_add(new_size as isize - layout.size() as isize, Relaxed);
-        }
-        result
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 fn serial() -> std::sync::MutexGuard<'static, ()> {
     SERIAL

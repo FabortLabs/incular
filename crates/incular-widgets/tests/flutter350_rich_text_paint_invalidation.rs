@@ -24,6 +24,7 @@ fn scene(key: GlobalKey, span: TextSpan) -> Widget {
 
 fn colors(tree: &mut WidgetTree) -> Vec<(u32, Color)> {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|cmd| match cmd {

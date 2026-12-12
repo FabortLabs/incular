@@ -124,6 +124,24 @@ fn republication_keeps_a_position_that_is_springing_back() {
     assert_eq!(controller.offset(), 5000.);
 }
 
+#[test]
+fn short_content_changes_preserve_a_spring_against_the_same_scroll_range() {
+    let controller = ScrollController::new();
+    let attachment = attached_tree(&controller, 8);
+    publish(&attachment, 300., 600.);
+    assert!(controller.jump_to(-20.));
+    let (kinds, _subscription) = record(&controller);
+
+    publish(&attachment, 320., 600.);
+
+    assert_eq!(controller.min_offset(), 0.);
+    assert_eq!(controller.max_offset(), 0.);
+    assert_eq!(controller.offset(), -20.);
+    assert_eq!(*kinds.borrow(), [ScrollNotificationType::Metrics]);
+    let simulation = controller.take_pending_settle().unwrap();
+    assert!(simulation.final_x().abs() < 1e-3);
+}
+
 /// Inside an open activity bracket a jump reports a bare Update and leaves the
 /// bracket to its owner, so gesture and fling takeover keep their ordering.
 #[test]
@@ -181,6 +199,23 @@ fn page_mapping_matches_flutter_with_viewport_fraction() {
     assert_eq!(pixels_for_page(0., 400., 1.5), 100.);
     assert_eq!(pixels_for_page(1., 400., 1.5), 700.);
     assert!((page_for_pixels(700., 400., 1.5) - 1.).abs() < 1e-6);
+}
+
+#[test]
+fn integral_pages_normalize_a_rounding_ulp_without_hiding_fractional_motion() {
+    let viewport = 411.428_571_428_571_44_f64 as f32;
+    for fraction in [0.5, 1., 1.5] {
+        let anchor = pixels_for_page(2., viewport, fraction);
+        for pixels in [anchor.next_down(), anchor, anchor.next_up()] {
+            assert_eq!(page_for_pixels(pixels, viewport, fraction), 2.);
+        }
+        for page in [1.999, 2.001, 2.25] {
+            let pixels = pixels_for_page(page, viewport, fraction);
+            let actual = page_for_pixels(pixels, viewport, fraction);
+            assert_ne!(actual, 2.);
+            assert!((actual - page).abs() < 1e-6);
+        }
+    }
 }
 
 /// Defers a page-based starting position until a viewport exists, then

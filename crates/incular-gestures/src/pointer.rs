@@ -7,15 +7,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use incular_core::{
-    DragStartBehavior, Offset, PRIMARY_POINTER_BUTTON, PointerPhase, SECONDARY_POINTER_BUTTON,
-    TERTIARY_POINTER_BUTTON,
+    DragStartBehavior, Matrix4, Offset, PRIMARY_POINTER_BUTTON, PointerPhase,
+    SECONDARY_POINTER_BUTTON, TERTIARY_POINTER_BUTTON, Transform,
 };
 
+use crate::details::project_motion;
 use crate::details::{
     DragCallbacks, DragDownDetails, DragEndDetails, DragStartDetails, DragUpdateDetails,
     GestureAction, GestureCallbacks, GestureDecision, LongPressDownDetails, LongPressEndDetails,
-    LongPressMoveUpdateDetails, LongPressStartDetails, PointerDeviceKind, PointerEvent,
-    TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
+    LongPressMoveUpdateDetails, LongPressStartDetails, PointerButtonClass, PointerDeviceKind,
+    PointerEvent, TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
 };
 use crate::raw::GestureRecognizer;
 use crate::tap_callback_error::{TapCallbackKind, TapCancelReason, invoke as invoke_tap_callback};
@@ -113,12 +114,18 @@ pub struct PendingTapRelease {
 impl PendingTapRelease {
     /// Reports the remaining detail callbacks in Flutter's order.
     pub fn dispatch(self, callbacks: &GestureCallbacks) {
+        self.dispatch_traced(callbacks, |_| {});
+    }
+
+    fn dispatch_traced(self, callbacks: &GestureCallbacks, mut trace: impl FnMut(TapCallbackKind)) {
         if let Some(details) = self.down
             && let Some(callback) = &callbacks.on_tap_down
         {
+            trace(TapCallbackKind::Down);
             invoke_tap_callback(TapCallbackKind::Down, || callback(details));
         }
         if let Some(callback) = &callbacks.on_tap_up {
+            trace(TapCallbackKind::Up);
             invoke_tap_callback(TapCallbackKind::Up, || callback(self.up));
         }
     }
@@ -131,6 +138,16 @@ impl PendingTapRelease {
             invoke_tap_callback(TapCallbackKind::Cancel(reason), || callback());
         }
     }
+}
+
+enum TargetCoordinates {
+    Affine(Transform),
+    Projective(Rc<ProjectiveCoordinates>),
+}
+
+struct ProjectiveCoordinates {
+    world_to_local: Matrix4,
+    local_to_world: Matrix4,
 }
 
 /// A reusable recognizer for tap, double-tap, long-press, and pan.
@@ -163,9 +180,9 @@ pub struct PointerGestureRecognizer {
     post_accept_tap_slop: TapSlopTolerance,
     /// Global-to-local transform of the receiving widget; `None` reports
     /// local values equal to global ones.
-    local_transform: Option<incular_core::Transform>,
-    /// Physical length of one unit of local x/y movement. Compute this
-    /// once at routing rather than inverting or taking norms on each move.
+    local_transform: Option<TargetCoordinates>,
+    /// Physical length of one unit of local x/y movement on an affine route.
+    /// Compute once rather than inverting or taking norms on each move.
     world_axis_scale: [f64; 2],
     pan_started: bool,
     pan_action: Option<PanAction>,
@@ -182,6 +199,8 @@ pub struct PointerGestureRecognizer {
     start_update: Option<GestureAction>,
     /// Pans accept like Flutter's `ImmediateMultiDragGestureRecognizer`.
     immediate_drag: bool,
+    /// Flutter's per-pointer multi-drag profile for retained drag sources.
+    retained_multidrag: bool,
     /// Flutter `DelayedMultiDragGestureRecognizer.delay`: the drag starts once
     /// the press has lasted this long, provided it stayed within slop.
     delayed_drag: Option<Duration>,
@@ -316,6 +335,7 @@ impl PointerGestureRecognizer {
             fling: FlingLimits::default(),
             start_update: None,
             immediate_drag: false,
+            retained_multidrag: false,
             delayed_drag: None,
             drag_rejected: false,
             drag_cancel_pending: false,
@@ -333,6 +353,11 @@ impl PointerGestureRecognizer {
         self.gesture_settings = settings;
     }
     /// Filters new raw pointer presses by device category.
+    /// Replaces handlers without restarting the current pointer stream.
+    pub fn set_callbacks(&mut self, callbacks: GestureCallbacks) {
+        self.callbacks = callbacks;
+    }
+
     pub fn set_supported_devices(&mut self, kinds: impl IntoIterator<Item = PointerDeviceKind>) {
         self.callbacks.set_supported_devices(kinds);
     }
@@ -393,7 +418,9 @@ impl PointerGestureRecognizer {
         after_acceptance: TapSlopTolerance,
     ) {
         for tolerance in [before_acceptance, after_acceptance] {
-            debug_assert!(!matches!(tolerance, TapSlopTolerance::Distance(distance) if distance.is_nan() || distance < 0.));
+            debug_assert!(
+                !matches!(tolerance, TapSlopTolerance::Distance(distance) if distance.is_nan() || distance < 0.)
+            );
         }
         self.pre_accept_tap_slop = before_acceptance;
         self.post_accept_tap_slop = after_acceptance;
@@ -542,6 +569,13 @@ impl PointerGestureRecognizer {
     pub fn set_immediate_drag(&mut self, immediate: bool) {
         self.immediate_drag = immediate;
     }
+    /// Uses Flutter's per-pointer multi-drag behavior for a retained source.
+    /// Cross-axis travel keeps an affinity recognizer in the arena. Velocity
+    /// samples use actual world-position moves, without monodrag fling limits.
+    #[doc(hidden)]
+    pub fn set_retained_multidrag(&mut self, enabled: bool) {
+        self.retained_multidrag = enabled;
+    }
     /// Chooses the velocity tracker for drag releases (Flutter
     /// `velocityTrackerBuilder`); a `Scrollable` takes it from its scroll
     /// behavior.
@@ -610,7 +644,7 @@ impl PointerGestureRecognizer {
     /// local drag deltas and velocities (Flutter's event transform);
     /// retained adapters pass the widget's inverse world transform.
     pub fn set_local_transform(&mut self, transform: incular_core::Transform) {
-        self.local_transform = Some(transform);
+        self.local_transform = Some(TargetCoordinates::Affine(transform));
         self.world_axis_scale = if transform.is_translation() {
             [1., 1.]
         } else if let Some(world) = transform.inverse() {
@@ -620,19 +654,87 @@ impl PointerGestureRecognizer {
             [1., 1.]
         };
     }
+
+    /// Sets a global-to-local perspective map for a flat target.
+    /// Drag deltas use both endpoints. Slop remains a physical distance.
+    /// An irreversible projection leaves the previous mapping unchanged.
+    pub fn set_local_projection(&mut self, world_to_local: Matrix4) -> bool {
+        let Some(local_to_world) = world_to_local.inverse_xy_plane() else {
+            return false;
+        };
+        if let Some(affine) = world_to_local.affine_xy_plane() {
+            self.set_local_transform(affine);
+        } else {
+            self.local_transform = Some(TargetCoordinates::Projective(Rc::new(
+                ProjectiveCoordinates {
+                    world_to_local,
+                    local_to_world,
+                },
+            )));
+        }
+        true
+    }
+
     fn local(&self, point: Offset) -> Offset {
-        self.local_transform
-            .map_or(point, |transform| transform.transform_point(point))
+        match &self.local_transform {
+            Some(TargetCoordinates::Affine(transform)) => transform.transform_point(point),
+            Some(TargetCoordinates::Projective(projection)) => {
+                project_motion(projection.world_to_local, point, Offset::ZERO)
+                    .0
+                    .finite_or_zero()
+            }
+            None => point,
+        }
     }
-    fn local_delta(&self, delta: Offset) -> Offset {
-        self.local_transform
-            .map_or(delta, |transform| transform.transform_vector(delta))
+    fn local_delta(&self, end: Offset, delta: Offset) -> Offset {
+        match &self.local_transform {
+            Some(TargetCoordinates::Affine(transform)) => transform.transform_vector(delta),
+            Some(TargetCoordinates::Projective(projection)) => {
+                let (end, delta) = project_motion(projection.world_to_local, end, delta);
+                if end.x.is_finite()
+                    && end.y.is_finite()
+                    && delta.x.is_finite()
+                    && delta.y.is_finite()
+                {
+                    delta
+                } else {
+                    Offset::ZERO
+                }
+            }
+            None => delta,
+        }
     }
-    fn global_delta(&self, delta: Offset) -> Offset {
-        self.local_transform
-            .filter(|transform| !transform.is_translation())
-            .and_then(incular_core::Transform::inverse)
-            .map_or(delta, |transform| transform.transform_vector(delta))
+    fn global_delta(&self, local_end: Offset, delta: Offset) -> Offset {
+        match &self.local_transform {
+            Some(TargetCoordinates::Affine(transform)) if !transform.is_translation() => transform
+                .inverse()
+                .map_or(delta, |transform| transform.transform_vector(delta)),
+            Some(TargetCoordinates::Projective(projection)) => {
+                let delta = project_motion(projection.local_to_world, local_end, delta).1;
+                if delta.x.is_finite() && delta.y.is_finite() {
+                    delta
+                } else {
+                    Offset::ZERO
+                }
+            }
+            _ => delta,
+        }
+    }
+
+    fn physical_axis_motion(&self, world_end: Offset, local_delta: Offset) -> [f32; 2] {
+        if matches!(self.local_transform, Some(TargetCoordinates::Projective(_))) {
+            let local_end = self.local(world_end);
+            let x = self.global_delta(local_end, Offset::new(local_delta.x, 0.));
+            let y = self.global_delta(local_end, Offset::new(0., local_delta.y));
+            return [
+                x.x.hypot(x.y).copysign(local_delta.x),
+                y.x.hypot(y.y).copysign(local_delta.y),
+            ];
+        }
+        [
+            (f64::from(local_delta.x) * self.world_axis_scale[0]) as f32,
+            (f64::from(local_delta.y) * self.world_axis_scale[1]) as f32,
+        ]
     }
 
     fn project_drag_delta(&self, action: PanAction, delta: Offset) -> (Offset, Option<f32>) {
@@ -926,7 +1028,7 @@ impl PointerGestureRecognizer {
                     self.drag_update_local(
                         action,
                         local_delta,
-                        down.position + self.global_delta(local_delta),
+                        down.position + self.global_delta(local_down + local_delta, local_delta),
                         local_down + local_delta,
                         self.drag.pending_time.unwrap_or(event.time),
                     )
@@ -967,7 +1069,7 @@ impl PointerGestureRecognizer {
     fn drag_update(&self, action: PanAction, step: Offset, event: &PointerEvent) -> GestureAction {
         self.drag_update_local(
             action,
-            self.local_delta(step),
+            self.local_delta(event.position, step),
             event.position,
             self.local(event.position),
             event.time,
@@ -1002,30 +1104,29 @@ impl PointerGestureRecognizer {
     fn drag_end(&mut self, time: Instant) -> Option<GestureAction> {
         let action = self.pan_action.take()?;
         self.pan_started = false;
-        let (velocity, primary_velocity) =
-            self.consider_fling(action, self.velocity.estimate_at(time));
+        let estimate = self.velocity.estimate_at(time);
+        let (velocity, primary_velocity) = if self.retained_multidrag {
+            (Velocity::new(estimate.pixels_per_second), None)
+        } else {
+            self.consider_fling(action, estimate)
+        };
         let details = DragEndDetails {
             velocity,
             primary_velocity,
             global_position: self.drag.last_position,
             local_position: self.local(self.drag.last_position),
         };
+        // A retained draggable consumes the action itself. It doesn't
+        // need an artificial end callback just to receive the estimate.
+        let emits = |has_callback| self.retained_multidrag || has_callback;
         match action {
-            PanAction::Pan => self
-                .callbacks
-                .on_pan_end
-                .as_ref()
-                .map(|_| GestureAction::PanEnd(details)),
-            PanAction::Horizontal => self
-                .callbacks
-                .on_horizontal_drag_end
-                .as_ref()
-                .map(|_| GestureAction::HorizontalDragEnd(details)),
-            PanAction::Vertical => self
-                .callbacks
-                .on_vertical_drag_end
-                .as_ref()
-                .map(|_| GestureAction::VerticalDragEnd(details)),
+            PanAction::Pan => {
+                emits(self.callbacks.on_pan_end.is_some()).then_some(GestureAction::PanEnd(details))
+            }
+            PanAction::Horizontal => emits(self.callbacks.on_horizontal_drag_end.is_some())
+                .then_some(GestureAction::HorizontalDragEnd(details)),
+            PanAction::Vertical => emits(self.callbacks.on_vertical_drag_end.is_some())
+                .then_some(GestureAction::VerticalDragEnd(details)),
         }
     }
     /// Observes an event without invoking user callbacks. This lets a
@@ -1033,7 +1134,9 @@ impl PointerGestureRecognizer {
     /// recognizer. Direct users should normally keep using [`Self::handle`].
     pub fn observe(&mut self, event: PointerEvent) -> GestureDecision {
         if event.phase == PointerPhase::Down {
-            if !self.callbacks.allows_pointer_device(PointerDeviceKind::Unknown)
+            if !self
+                .callbacks
+                .allows_pointer_device(PointerDeviceKind::Unknown)
                 || !self.allows_buttons(PRIMARY_POINTER_BUTTON)
             {
                 self.reject_double_tap_press();
@@ -1085,7 +1188,7 @@ impl PointerGestureRecognizer {
                     // gives up the pointer before considering slop or updating
                     // the drag position. The common Cancel path terminates a
                     // started drag, cancels a pending one and clears the press.
-                    if !synthesized {
+                    if !synthesized && !self.retained_multidrag {
                         self.velocity
                             .add_position(event.time, self.local(event.position));
                     }
@@ -1149,21 +1252,23 @@ impl PointerGestureRecognizer {
                 // The default double-tap recognizer admits exactly the primary
                 // mask; a custom filter can opt into other masks. This does not
                 // prevent a combined member from handling a secondary single tap.
-                self.double_tap_ignored =
-                    !self.callbacks.has_double_tap_callbacks()
-                        || (self.allowed_buttons.is_none() && button != PRIMARY_POINTER_BUTTON);
+                self.double_tap_ignored = !self.callbacks.has_double_tap_callbacks()
+                    || (self.allowed_buttons.is_none() && button != PRIMARY_POINTER_BUTTON);
                 self.double_tap_moved = false;
                 if self.double_tap_ignored {
                     self.forget_first_tap();
                 } else if let Some(tap) = self.last_tap {
                     if event.time.saturating_duration_since(tap) >= Self::DOUBLE_TAP_TIMEOUT {
                         self.forget_first_tap();
-                    } else if let Some((first_down, first_position, first_button)) = self.last_tap_down {
+                    } else if let Some((first_down, first_position, first_button)) =
+                        self.last_tap_down
+                    {
                         let apart = event.position - first_position;
                         if apart.x.hypot(apart.y) > DOUBLE_TAP_SLOP {
                             self.double_tap_ignored = true;
                         } else if first_button != button
-                            || event.time.saturating_duration_since(first_down) < DOUBLE_TAP_MIN_TIME
+                            || event.time.saturating_duration_since(first_down)
+                                < DOUBLE_TAP_MIN_TIME
                         {
                             self.forget_first_tap();
                         } else {
@@ -1175,7 +1280,7 @@ impl PointerGestureRecognizer {
                 self.down = Some(event);
                 self.drag_cancel_pending = true;
                 self.velocity.clear();
-                if !synthesized {
+                if !synthesized && !self.retained_multidrag {
                     self.velocity
                         .add_position(event.time, self.local(event.position));
                 }
@@ -1246,8 +1351,12 @@ impl PointerGestureRecognizer {
                 };
                 let delta = event.position - down.position;
                 if !synthesized {
-                    self.velocity
-                        .add_position(event.time, self.local(event.position));
+                    let sample = if self.retained_multidrag {
+                        event.position
+                    } else {
+                        self.local(event.position)
+                    };
+                    self.velocity.add_position(event.time, sample);
                 }
                 let distance = delta.x.hypot(delta.y);
                 if !self.long_press_started
@@ -1338,15 +1447,14 @@ impl PointerGestureRecognizer {
                     return GestureDecision::Accept(self.drag_update(action, step, &event));
                 }
                 self.drag.pending = self.drag.pending + step;
-                let local_step = self.local_delta(step);
+                let local_step = self.local_delta(event.position, step);
                 self.drag.pending_local = self.drag.pending_local + local_step;
                 self.drag.pending_time = Some(event.time);
                 // Flutter first projects to the local drag axis, then
                 // measures signed physical length in world units.
-                self.drag.moved_vertical +=
-                    (f64::from(local_step.y) * self.world_axis_scale[1]) as f32;
-                self.drag.moved_horizontal +=
-                    (f64::from(local_step.x) * self.world_axis_scale[0]) as f32;
+                let [horizontal, vertical] = self.physical_axis_motion(event.position, local_step);
+                self.drag.moved_vertical += vertical;
+                self.drag.moved_horizontal += horizontal;
                 // A pan has no axis filter; projecting its full movement
                 // back to world space yields the original physical step.
                 self.drag.moved_pan += step.x.hypot(step.y);
@@ -1395,7 +1503,11 @@ impl PointerGestureRecognizer {
                     } else {
                         self.has_vertical_drag_callbacks()
                     };
-                if !axis_callbacks
+                // Flutter's affinity-based MultiDrag recognizers only test
+                // their own axis for a claim. Perpendicular travel does not
+                // remove them from the arena before a later valid move.
+                if !self.retained_multidrag
+                    && !axis_callbacks
                     && !self.has_pan_callbacks()
                     && delta.x.hypot(delta.y) > compute_pan_slop(self.kind, self.gesture_settings)
                 {
@@ -1422,7 +1534,9 @@ impl PointerGestureRecognizer {
                     self.flush_tap_down();
                 }
                 let long_press_taken = (self.long_press_started
-                    || self.long_press_duration.is_some_and(|duration| elapsed >= duration))
+                    || self
+                        .long_press_duration
+                        .is_some_and(|duration| elapsed >= duration))
                     && self.has_long_press_callbacks()
                     && !self.long_press_rejected;
                 if !long_press_taken {
@@ -1452,8 +1566,7 @@ impl PointerGestureRecognizer {
                         };
                         GestureDecision::Accept(GestureAction::LongPress { start, end })
                     }
-                } else if self.double_tap_second.get() && !self.double_tap_moved
-                {
+                } else if self.double_tap_second.get() && !self.double_tap_moved {
                     // The second tap qualified when it went down (within
                     // `kDoubleTapTimeout` and `kDoubleTapSlop` of the first)
                     // and stayed within `kDoubleTapTouchSlop`.
@@ -1561,20 +1674,55 @@ impl PointerGestureRecognizer {
         }
     }
 
+    /// Dispatches an accepted action from an explicitly managed arena.
+    /// For a completed tap, this enables the arena's optional callback
+    /// console with the same registration identity as its winner line.
+    pub fn dispatch_in_arena(
+        &self,
+        action: GestureAction,
+        registration: &crate::GestureArenaRegistration,
+    ) {
+        if matches!(action, GestureAction::Tap) {
+            self.dispatch_tap(Some(registration));
+        } else {
+            self.dispatch(action);
+        }
+    }
+
+    fn dispatch_tap(&self, registration: Option<&crate::GestureArenaRegistration>) -> Option<()> {
+        let state = registration.map(|_| self.tap_diagnostics());
+        let release = self.take_pending_tap_release();
+        let trace = |kind| {
+            if let Some((registration, mut snapshot)) = registration.zip(state) {
+                // The winning callback checks and sends TapDown first.
+                // Subsequent Up/Tap observe that down check as complete.
+                if kind != TapCallbackKind::Down {
+                    snapshot.won_arena = true;
+                    snapshot.tap_down_sent |= release.is_some();
+                }
+                registration.trace_tap_callback(kind, || snapshot.to_string());
+            }
+        };
+        if let Some(release) = release {
+            release.dispatch_traced(&self.callbacks, trace);
+        }
+        self.callbacks.on_tap.as_ref().map(|callback| {
+            trace(TapCallbackKind::Tap);
+            invoke_tap_callback(TapCallbackKind::Tap, || callback());
+        })
+    }
+
     /// Invokes a callback selected by [`Self::observe`] after the caller has
     /// accepted this recognizer.
     pub fn dispatch(&self, action: GestureAction) {
         match action {
-            GestureAction::Tap => {
-                self.dispatch_pending_tap_details();
-                self.callbacks
-                    .on_tap
-                    .as_ref()
-                    .map(|callback| invoke_tap_callback(TapCallbackKind::Tap, || callback()))
-            }
+            GestureAction::Tap => self.dispatch_tap(None),
             GestureAction::DoubleTap => {
                 self.double_tap_second.set(false);
-                self.callbacks.on_double_tap.as_ref().map(|callback| callback())
+                self.callbacks
+                    .on_double_tap
+                    .as_ref()
+                    .map(|callback| callback())
             }
             GestureAction::LongPress { start, end } => {
                 self.dispatch_long_press_start(start);
@@ -1660,7 +1808,13 @@ impl PointerGestureRecognizer {
         }
     }
     pub fn handle(&mut self, event: PointerEvent) -> bool {
-        match self.observe(event) {
+        let decision = self.observe(event);
+        self.resolve(decision)
+    }
+
+    /// Dispatches a sole recognizer's decision, as a one-member arena does.
+    fn resolve(&mut self, decision: GestureDecision) -> bool {
+        match decision {
             GestureDecision::Accept(action) => {
                 self.dispatch(action);
                 if let Some(update) = self.take_start_update() {
@@ -1711,6 +1865,228 @@ impl GestureRecognizer for PointerGestureRecognizer {
     }
 }
 
+/// A dedicated tap recognizer for a RawGestureDetector factory.
+/// It shares the ordinary pointer tap state machine and declares its
+/// accessibility role even before the factory initializer adds callbacks.
+pub struct TapGestureRecognizer(PointerGestureRecognizer, Option<Box<RawTapButtons>>);
+
+struct RawTapButtons {
+    source: GestureCallbacks,
+    selected: PointerButtonClass,
+}
+
+impl Default for TapGestureRecognizer {
+    fn default() -> Self {
+        Self::new(GestureCallbacks::default())
+    }
+}
+
+impl TapGestureRecognizer {
+    #[must_use]
+    pub fn new(callbacks: GestureCallbacks) -> Self {
+        let callbacks = Self::tap_callbacks(callbacks);
+        let buttons = Self::has_alternate_buttons(&callbacks).then(|| {
+            Box::new(RawTapButtons {
+                source: callbacks.clone(),
+                selected: PointerButtonClass::Primary,
+            })
+        });
+        Self(PointerGestureRecognizer::new(callbacks), buttons)
+    }
+
+    pub fn set_callbacks(&mut self, callbacks: GestureCallbacks) {
+        let callbacks = Self::tap_callbacks(callbacks);
+        let selected = self
+            .1
+            .as_ref()
+            .filter(|_| self.0.down.is_some())
+            .map_or(PointerButtonClass::Primary, |buttons| buttons.selected);
+        if Self::has_alternate_buttons(&callbacks) || selected != PointerButtonClass::Primary {
+            self.0.set_callbacks(callbacks.for_button_class(selected));
+            if let Some(buttons) = &mut self.1 {
+                **buttons = RawTapButtons {
+                    source: callbacks,
+                    selected,
+                };
+            } else {
+                self.1 = Some(Box::new(RawTapButtons {
+                    source: callbacks,
+                    selected,
+                }));
+            }
+        } else {
+            self.0.set_callbacks(callbacks);
+            self.1 = None;
+        }
+    }
+
+    fn has_alternate_buttons(callbacks: &GestureCallbacks) -> bool {
+        !callbacks.secondary.is_empty() || !callbacks.tertiary.is_empty()
+    }
+
+    fn source_callbacks(&self) -> &GestureCallbacks {
+        self.1
+            .as_ref()
+            .map_or(&self.0.callbacks, |buttons| &buttons.source)
+    }
+
+    fn select_button(&mut self, button: PointerButtonClass) -> bool {
+        let callbacks = self.source_callbacks();
+        let available = match button {
+            PointerButtonClass::Primary => callbacks.has_tap_callbacks(),
+            PointerButtonClass::Secondary => !callbacks.secondary.is_empty(),
+            PointerButtonClass::Tertiary => !callbacks.tertiary.is_empty(),
+        };
+        if available
+            && let Some(buttons) = &mut self.1
+            && buttons.selected != button
+        {
+            self.0
+                .set_callbacks(buttons.source.for_button_class(button));
+            buttons.selected = button;
+        }
+        available
+    }
+
+    fn tap_callbacks(callbacks: GestureCallbacks) -> GestureCallbacks {
+        use crate::ButtonGestureCallbacks;
+        let tap_only = |group: ButtonGestureCallbacks| ButtonGestureCallbacks {
+            on_tap: group.on_tap,
+            on_tap_down: group.on_tap_down,
+            on_tap_up: group.on_tap_up,
+            on_tap_cancel: group.on_tap_cancel,
+            ..Default::default()
+        };
+        GestureCallbacks {
+            on_tap: callbacks.on_tap,
+            on_tap_down: callbacks.on_tap_down,
+            on_tap_up: callbacks.on_tap_up,
+            on_tap_cancel: callbacks.on_tap_cancel,
+            on_tap_move: callbacks.on_tap_move,
+            secondary: tap_only(callbacks.secondary),
+            tertiary: tap_only(callbacks.tertiary),
+            supported_devices: callbacks.supported_devices,
+            ..Default::default()
+        }
+    }
+}
+
+impl GestureRecognizer for TapGestureRecognizer {
+    fn observe(&mut self, event: PointerEvent) -> GestureDecision {
+        if event.phase == PointerPhase::Down
+            && (self
+                .0
+                .down
+                .is_some_and(|down| down.pointer != event.pointer)
+                || !self.select_button(PointerButtonClass::Primary))
+        {
+            return GestureDecision::Reject;
+        }
+        self.0.observe(event)
+    }
+
+    fn observe_raw(&mut self, event: crate::RawPointerEvent) -> GestureDecision {
+        if event.phase == PointerPhase::Down {
+            if self
+                .0
+                .down
+                .is_some_and(|down| down.pointer != event.pointer)
+            {
+                return GestureDecision::Reject;
+            }
+            // Flutter admits exactly one button with registered handlers.
+            // Zero is the legacy primary input from a host without a mask.
+            let button = match event.buttons {
+                0 | PRIMARY_POINTER_BUTTON => PointerButtonClass::Primary,
+                SECONDARY_POINTER_BUTTON => PointerButtonClass::Secondary,
+                TERTIARY_POINTER_BUTTON => PointerButtonClass::Tertiary,
+                _ => return GestureDecision::Reject,
+            };
+            if !self.select_button(button) {
+                return GestureDecision::Reject;
+            }
+        }
+        self.0.observe_raw(event)
+    }
+
+    fn dispatch(&mut self, action: GestureAction) {
+        match action {
+            GestureAction::ArenaAccepted { pointer } => {
+                self.0.accept_tap_on_arena_close(pointer);
+            }
+            action => self.0.dispatch(action),
+        }
+    }
+
+    fn raw_deadline(&self, pointer: u64) -> Option<Instant> {
+        let down = self.0.down.filter(|press| press.pointer == pointer)?;
+        // A tap-only callback needs no timer work before it can fire on Up.
+        // An observable Down (or its subsequent Cancel) does.
+        (self.0.pending_tap_down.is_some()
+            && (self.0.callbacks.on_tap_down.is_some() || self.0.callbacks.on_tap_cancel.is_some()))
+        .then_some(down.time + PRESS_TIMEOUT)
+    }
+
+    fn poll_raw(&mut self, pointer: u64, now: Instant) -> GestureDecision {
+        if self.0.down.is_some_and(|press| press.pointer == pointer) {
+            self.0.poll(now)
+        } else {
+            GestureDecision::Pending
+        }
+    }
+
+    fn can_win_uncontested(&self, pointer: u64) -> bool {
+        self.0.down.is_some_and(|press| press.pointer == pointer)
+            && self.0.can_accept_tap_on_press()
+    }
+
+    fn cancel(&mut self) {
+        self.0.cancel();
+        // A raw arena loser is no longer routed the eventual Up. Drop
+        // the old contact now so the next physical press can participate.
+        self.0.down = None;
+        self.0.down_buttons = None;
+    }
+
+    fn reject_pointer(&mut self, pointer: u64) {
+        self.cancel_pointer(pointer);
+    }
+
+    fn cancel_pointer(&mut self, pointer: u64) {
+        // A rejected second contact must not finish the first press.
+        // When Down is absent, cancellation can still retire a staged Up.
+        if self.0.down.is_none_or(|press| press.pointer == pointer) {
+            self.cancel();
+        }
+    }
+
+    fn enable_platform_view_claims(&mut self) {
+        if let Some(buttons) = &mut self.1 {
+            buttons
+                .source
+                .on_tap_down
+                .get_or_insert_with(|| Rc::new(|_| {}));
+            if buttons.selected != PointerButtonClass::Primary {
+                return;
+            }
+        }
+        self.0
+            .callbacks
+            .on_tap_down
+            .get_or_insert_with(|| Rc::new(|_| {}));
+    }
+
+    fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
+        Some(crate::GestureRecognizerSemantics::Tap(
+            self.source_callbacks(),
+        ))
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}
+
 impl GestureDetector {
     #[must_use]
     pub fn new(callbacks: GestureCallbacks) -> Self {
@@ -1743,6 +2119,7 @@ impl GestureDetector {
 /// and reports incremental updates.
 pub struct DragGestureDetector {
     recognizer: PointerGestureRecognizer,
+    kind: PointerDeviceKind,
 }
 impl DragGestureDetector {
     #[must_use]
@@ -1759,19 +2136,38 @@ impl DragGestureDetector {
             ..GestureCallbacks::default()
         });
         recognizer.kind = kind;
-        Self { recognizer }
+        Self { recognizer, kind }
     }
+    /// Feeds one pointer event. Events carry the detector's device kind, so
+    /// its slops apply from the first press.
     pub fn handle(&mut self, event: PointerEvent) -> bool {
-        match event.phase {
-            PointerPhase::Enter | PointerPhase::Exit => false,
-            _ => self.recognizer.handle(event),
-        }
+        let buttons = match event.phase {
+            PointerPhase::Enter | PointerPhase::Exit => return false,
+            PointerPhase::Down | PointerPhase::Move => PRIMARY_POINTER_BUTTON,
+            _ => 0,
+        };
+        let raw = crate::RawPointerEvent::new(
+            event.pointer,
+            0,
+            self.kind,
+            buttons,
+            event.position,
+            event.phase,
+            event.time,
+        );
+        let decision = GestureRecognizer::observe_raw(&mut self.recognizer, raw);
+        self.recognizer.resolve(decision)
     }
 }
 
+mod raw_axis;
+pub use raw_axis::{
+    HorizontalDragGestureRecognizer, PanGestureRecognizer, VerticalDragGestureRecognizer,
+};
 mod monodrag;
 #[doc(hidden)]
 pub use monodrag::DragBoundaryFrame;
 pub use monodrag::{
-    DragAxis, MonodragGestureRecognizer, MultitouchDragStrategy, TrackpadDragAxis, TrackpadDragRecognizer,
+    DragAxis, MonodragGestureRecognizer, MultitouchDragStrategy, TrackpadDragAxis,
+    TrackpadDragRecognizer,
 };

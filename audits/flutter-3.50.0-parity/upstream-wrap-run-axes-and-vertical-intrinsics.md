@@ -25,8 +25,13 @@ See `flutter350_wrap_constraints_parity` and
 The former vertical cross-axis discrepancy no longer reproduces on
 current Incular. Both the pinned original and the font-independent
 probe pass: the wrapper is 188 × 600, and the children start at x
-coordinates 0, 80 and 140. The original remains a partial match
-because Rust uses fixed measured boxes instead of the Ahem font.
+coordinates 0, 80 and 140. The original now pairs using actual
+Start and End text with the pinned FlutterTest font extracted from
+the engine, 16px size and 1× line height. The same full-height
+60px Column, background, IntrinsicWidth and centered viewport
+produce the 188×600 wrapper and the same child widths and offsets.
+This is a layout comparison, not a glyph raster claim. All three
+exact Wrap registrations and 31 selected native checks passed.
 
 A separate source review found an adjacent gap: Flutter's maximum
 intrinsic **parallel** to a Wrap's direction is the sum of the

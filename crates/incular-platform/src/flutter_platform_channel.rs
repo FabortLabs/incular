@@ -93,6 +93,19 @@ impl FlutterJsonMethodChannel {
         }
     }
 
+    /// Decodes a successful response into an explicitly requested Rust
+    /// type. Null stays absent. Unlike casting a dynamically typed
+    /// container, decoding validates all its elements and fields.
+    pub async fn invoke_typed<T: DeserializeOwned, M: FlutterPlatformMessenger>(
+        self,
+        messenger: &mut M,
+        method: &str,
+        arguments: Value,
+    ) -> Result<Option<T>, FlutterPlatformChannelError<M::Error>> {
+        let value = self.invoke(messenger, method, arguments).await?;
+        Ok(serde_json::from_value(value).map_err(JsonMethodCodecError::Json)?)
+    }
+
     /// Decodes the contents of a successful list result. A null result
     /// remains null, rather than becoming an empty vector.
     pub async fn invoke_list<T: DeserializeOwned, M: FlutterPlatformMessenger>(
@@ -101,8 +114,7 @@ impl FlutterJsonMethodChannel {
         method: &str,
         arguments: Value,
     ) -> Result<Option<Vec<T>>, FlutterPlatformChannelError<M::Error>> {
-        let value = self.invoke(messenger, method, arguments).await?;
-        Ok(serde_json::from_value(value).map_err(JsonMethodCodecError::Json)?)
+        self.invoke_typed(messenger, method, arguments).await
     }
 
     /// Decodes a successful JSON object with string keys. A null result
@@ -113,8 +125,7 @@ impl FlutterJsonMethodChannel {
         method: &str,
         arguments: Value,
     ) -> Result<Option<BTreeMap<String, T>>, FlutterPlatformChannelError<M::Error>> {
-        let value = self.invoke(messenger, method, arguments).await?;
-        Ok(serde_json::from_value(value).map_err(JsonMethodCodecError::Json)?)
+        self.invoke_typed(messenger, method, arguments).await
     }
 
     /// Registers a receiver for decoded method calls. The handler may move the

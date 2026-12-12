@@ -74,7 +74,7 @@ impl Default for FlutterLogo {
 }
 
 /// The font size `_prepareText` lays the word mark out at.
-const BASE_FONT_SIZE: f32 = 100.0 * 350.0 / 247.0;
+pub(crate) const BASE_FONT_SIZE: f32 = 100.0 * 350.0 / 247.0;
 
 impl FlutterLogo {
     #[must_use]
@@ -245,7 +245,7 @@ impl FlutterLogo {
     }
 }
 
-fn polygon(points: &[(f32, f32)]) -> Arc<Path> {
+pub(crate) fn polygon(points: &[(f32, f32)]) -> Arc<Path> {
     let mut builder = Path::builder();
     builder.move_to(Offset::new(points[0].0, points[0].1));
     for &(x, y) in &points[1..] {
@@ -261,6 +261,7 @@ struct MarkShapes {
     upper_beam: Arc<Path>,
     middle_beam: Arc<Path>,
     lower_beam: Arc<Path>,
+    overlap: Arc<Path>,
     shade: Arc<Path>,
     shade_brush: LinearGradient,
 }
@@ -273,6 +274,12 @@ static MARK_SHAPES: LazyLock<MarkShapes> = LazyLock::new(|| MarkShapes {
         (100.4, 191.6),
         (156.2, 191.6),
         (107.4, 142.8),
+    ]),
+    overlap: polygon(&[
+        (59.8, 123.1),
+        (59.8 + 39.4, 123.1),
+        (59.8 + 39.4, 123.1 + 39.4),
+        (59.8, 123.1 + 39.4),
     ]),
     shade: polygon(&[(79.5, 170.7), (120.9, 156.4), (107.4, 142.8)]),
     shade_brush: LinearGradient::new(
@@ -292,7 +299,7 @@ static MARK_SHAPES: LazyLock<MarkShapes> = LazyLock::new(|| MarkShapes {
 });
 
 /// `FlutterLogoDecoration._paintLogo`.
-fn paint_mark(canvas: &mut Canvas, rect: Rect) {
+pub(crate) fn paint_mark(canvas: &mut Canvas, rect: Rect) {
     // The mark is drawn in a 166 x 202 space, centered in a 202 square.
     canvas.save_transform(CoreTransform::translation(rect.origin).then(
         CoreTransform::scale_non_uniform(rect.size.width / 202., rect.size.height / 202.).then(
@@ -316,10 +323,10 @@ fn paint_mark(canvas: &mut Canvas, rect: Rect) {
     canvas.save_transform(CoreTransform::from_coefficients([
         0.7071, -0.7071, 0.7071, 0.7071, -77.697, 98.057,
     ]));
-    canvas.rect(
-        Rect::from_origin_size(Offset::new(59.8, 123.1), Size::new(39.4, 39.4)),
-        medium,
-    );
+    // Flutter rasterizes this rotated overlap as a path. Keep the
+    // equivalent retained polygon without changing ordinary rectangles'
+    // continuous affine coverage.
+    canvas.fill_path(shapes.overlap.clone(), medium, FillRule::NonZero);
     canvas.restore();
     // The gradient below the middle beam, over the bottom beam.
     canvas.fill_path(

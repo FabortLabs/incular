@@ -1,5 +1,19 @@
 # Paired slice: synchronous broadcast lifecycle
 
+## Fixed in the retained native broadcast controller
+
+The table below records the historical baseline. The current native
+controller does not deliver another callback to a subscription cancelled
+before its turn, does not publish reentrant data or errors, and marks
+Done terminal before dispatching it. A listener that subscribes during
+an active callback starts with the next event. The five focused native
+regressions pass. Dart reports an invalid reentrant send as a
+`StateError`; the existing infallible Rust send methods ignore it.
+Their observable event order matches. This is authored regression
+coverage rather than additional original Dart test credit.
+
+## Historical comparison
+
 Incular implementation `c647cb85` vs the pinned Flutter 3.50.0 Dart 3.14.0
 SDK's `StreamController.broadcast(sync:true)`. The synchronous mode is the
 comparison because Incular's controller calls listeners inline. A Dart

@@ -167,7 +167,9 @@ impl PrimaryPointerGestureRecognizer {
         handler: impl PrimaryPointerGestureHandler + 'static,
     ) -> Self {
         for slop in [options.pre_accept, options.post_accept] {
-            assert!(!matches!(slop, GestureSlopTolerance::Pixels(value) if !(value >= 0.)));
+            assert!(
+                !matches!(slop, GestureSlopTolerance::Pixels(value) if value.is_nan() || value < 0.)
+            );
         }
         #[cfg(debug_assertions)]
         let allocation = Cell::new(Some(

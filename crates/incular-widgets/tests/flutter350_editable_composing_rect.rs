@@ -125,11 +125,13 @@ fn composing_bounds_use_the_actual_laid_out_preedit_and_content_offsets() {
     controller.set_preedit("ABC", None);
     let preedit = TextRange::new(1, 4);
     assert_eq!(tree.editable_composing_rect(root, preedit), None);
+    // Like Flutter's RenderEditable, a bare editable starts its line at the
+    // top padding instead of centering it in the field.
     tree.layout(constraints).unwrap();
     assert_eq!(
         tree.editable_composing_rect(root, preedit),
         Some(Rect::from_origin_size(
-            Offset::new(13., 5.),
+            Offset::new(13., 3.),
             Size::new(30., 10.)
         )),
     );

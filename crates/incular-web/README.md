@@ -52,6 +52,12 @@ natively and in a page.
 - Do not block or spawn threads: the page has one thread, and a blocked UI
   thread never sees its reply.
 
+`HtmlElementView` can be constructed in shared source on native builds
+that include the web crate. A native mount reports that HTML embedding
+requires the web and displays an error in that widget's slot. Browser
+factory registration and raw DOM element callbacks are available only
+on the browser target.
+
 ## Page integration
 
 - `run_application` (and `incular::run`) draws the first window into a canvas
@@ -62,8 +68,12 @@ natively and in a page.
 - Later windows keep their logical size and float over the page in a
   cascade from the bottom-right corner, one canvas each. Users cannot move or
   close them; the application does, and a closed window's canvas is removed.
+- Loading screens can listen for `flutter-first-frame` on `window` before
+  launch. The browser host emits it once on an animation frame after the
+  first primary-canvas render settles. Deferred initial renders and retriable
+  surface skips do not trigger it.
 - The first window's title is the document title, and it takes keyboard
-  focus at launch. Canvases set `touch-action: none` so touches reach gesture
+  focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
   recognizers instead of panning or zooming the page, and file drops on them
   are refused instead of navigating away.
 - Keyboard: browser shortcuts (F5, F11, F12, Ctrl/Cmd+R, Ctrl/Cmd+L, page zoom
@@ -82,6 +92,18 @@ natively and in a page.
   focuses it in the application, Enter and Space activate, and other keys
   reach the application. The application's focused node takes the page
   focus.
+- `incular::web::HtmlElementView::from_tag_name("div")` embeds an HTML
+  element above the WGPU canvas. Constrain it as you would a Flutter
+  HtmlElementView. `on_element_created` receives the DOM element while it
+  is detached, and it retains its identity on resize. Invisible tags stay
+  mounted without visible area; transparent input passes through to the
+  canvas. This is not inline compositing: WGPU content cannot paint over
+  the DOM slot.
+- For an application-defined element, register a browser factory with
+  `incular::web::register_view_factory` and use
+  `HtmlElementView::new("registered-type")`. The factory gets the view ID
+  and optional JSON creation parameters. Use a fresh, detached element
+  per mounted view; a duplicate registration keeps the prior factory.
 - Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
   router starts at the route in the URL, its navigations add history entries,
   and the back and forward buttons deliver the entry they reach. Routes live in

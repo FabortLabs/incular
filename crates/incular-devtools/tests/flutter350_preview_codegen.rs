@@ -156,10 +156,27 @@ fn generating_from_analysis_ignores_root_previews_without_a_cargo_package() {
             "pub mod widget_preview {}\n",
             "pub mod utils {}\n",
             "pub mod widgets { pub struct Widget(pub &'static str); }\n",
+            "pub mod widget_previews {\n",
+            "    #[derive(Default)] pub struct PreviewBuilder { pub name: Option<String>, pub source_location: Option<PreviewSourceLocation> }\n",
+            "    impl PreviewBuilder { pub fn new() -> Self { Self::default() } pub fn build(self) -> Self { self } }\n",
+            "    pub struct PreviewSourceLocation { pub uri: String, pub line: Option<u32>, pub column: Option<u32> }\n",
+            "    pub struct PreviewGalleryEntry(pub PreviewBuilder, pub crate::widgets::Widget);\n",
+            "    impl PreviewGalleryEntry { pub fn new(preview: PreviewBuilder, widget: crate::widgets::Widget) -> Self { Self(preview, widget) } }\n",
+            "}\n",
             "pub mod preview { pub fn valid_preview() -> crate::widgets::Widget { crate::widgets::Widget(\"selectable content\") } }\n",
         ));
         fixture.push_str(&generated);
-        fixture.push_str("fn main() { assert_eq!(PREVIEWS.len(), 1); assert_eq!(PREVIEWS[0].name, Some(\"valid\")); assert_eq!((PREVIEWS[0].build)().0, \"selectable content\"); }\n");
+        fixture.push_str(concat!(
+            "fn main() {\n",
+            "    assert_eq!(PREVIEWS.len(), 1);\n",
+            "    let widget_previews::PreviewGalleryEntry(preview, widget) = PREVIEWS[0].gallery_entry();\n",
+            "    assert_eq!(preview.name.as_deref(), Some(\"valid\"));\n",
+            "    let location = preview.source_location.unwrap();\n",
+            "    assert_eq!(location.uri, \"file:///user/incular_project/src/preview.rs\");\n",
+            "    assert_eq!((location.line, location.column), (Some(4), Some(1)));\n",
+            "    assert_eq!(widget.0, \"selectable content\");\n",
+            "}\n",
+        ));
         fs::write(&path, fixture).unwrap();
         let compile = Command::new(rustc)
             .arg("--edition=2024")

@@ -50,9 +50,8 @@ The pinned originals at lines 138, 167 and 378 were rerun successfully.
 Lines 138 and 378 now pair: a stack with no selection keeps the 200×200 child
 layout without accepting its tap, and two shrink children mount without an
 error. A separate retained check proves the selected child's element stays
-mounted while its paint, focus and hit target are excluded. The line 167
-Flutter finder itself has no Rust equivalent; the retained check only
-partially covers that registration.
+mounted while its paint, focus and hit target are excluded. The line 167 Flutter finder
+contract is compared below using the retained offstage diagnostic.
 
 The pinned Flutter raster fixture and the native Windows wgpu target now
 agree at all seven sampled pixels over six retained frames: 0 → none → 1 →
@@ -95,9 +94,9 @@ valid. A native retained-update control confirms a rejected update leaves the
 previous children and hit target unchanged.
 
 The focus and positive invalid index originals are full behavior matches.
-Construction and Positioned are still partial comparisons: the existing
-native controls assert paint and geometry rather than Flutter's
-`skipOffstage` query and inherited `Visibility.of` observations.
+At this checkpoint construction and Positioned were partial comparisons.
+The later retained onstage and inherited selection checks below close
+those separate observations.
 
 Both native targets passed after validation was added (40 focused tests).
 
@@ -121,3 +120,70 @@ element reads false. Incular rebinds on the move and reads false upon
 deselection without forcing a fresh descriptor. This divergence is a
 stale retained dependency in the authored reference, not a change to
 the original :104 or :264 expectations.
+
+### Rebinding a default visibility read
+
+A later focused run exposed stale visibility after moving a GlobalKey
+from ordinary content to a selected branch, then hiding it. Its
+unscoped default read had no provider to subscribe to, so the move
+discarded the old context without rerunning the reader. The default read
+now counts as a retained inherited dependency, keyed to the outer
+environment until the context changes. The mounted control again reads
+false, true, true, false without rebuilding the descriptor or replacing
+the GlobalKey element. A core control also verifies that adding a
+relevant provider invalidates a default reader, but unrelated providers
+and writes after detach do not. This preserves the deliberate correction
+over the stale pinned authored edge case above; it adds no registration.
+
+### Signed selection input
+
+The pinned originals for no selection, negative selection, and a positive
+selection beyond the child range passed. Native typed indices are unsigned;
+the checked signed entry point now rejects -1 explicitly rather than
+making callers cast it or conflate it with no selection. In a retained
+scene the rejected input leaves the original element and tap target
+unchanged. A valid signed 1 selects its own target; None keeps both child
+layouts but dispatches to neither. The original default and upper-bound
+paths continue to use the native typed index.
+
+
+## Mounted children and selected-only offstage inspection
+
+Exact pinned Flutter registrations :27 and :167 passed again. In the
+first native counterpart all three keyed text descendants remain
+mounted and measured at each selected index. The retained stack marks
+only the selected branch onstage, and only its real painter callback
+runs; the ordered trace is [0], [1], [2].
+
+The other native test keeps the same five text descriptors mounted
+from no selection through all five choices and back to none. It
+queries all five original identities and filters the stack's typed
+offstage diagnostics. Default onstage results are zero, then exactly
+the selected branch, then zero; including offstage always returns
+all five original identities. The actual render participation agrees
+with those diagnostics. This compares the behavior Flutter's finder
+observes, not Dart's tester framework API. The two focused native
+targets passed all 22 tests.
+
+## Keyboard clients on retained editor tabs
+
+The authored pinned editor probe switches from a focused first tab to
+the second tab, then to no selection, then back to the first. Both
+mounted editors retain their identities and text. Each hidden editor
+clears its host connection once. Requesting Focus on an inactive tab
+does not open a client, and making it visible does not reopen one
+without a fresh request. The second editor accepts its own edit.
+
+Native compares those same focus and host commands, then sends a
+late edit for the first client while the second is active and verifies
+both texts are unchanged. With a collapsed selection and explicit
+caret colors, only the focused tab's caret appears in the display
+list when each editor is reselected and focused.
+
+The native invariant checker formerly reported an inactive editor's
+parked paint as a broken ancestor flag. It now checks the same child
+subset as the painter: excluded retained children may wait without
+dirtying the onstage parent, while visible children must still
+propagate their pending paint. No paint path was disabled or added.
+All 45 focused visibility, stack, keyboard and ListView repaint
+controls passed. This authored probe adds no registration credit.

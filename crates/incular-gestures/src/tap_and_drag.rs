@@ -12,6 +12,7 @@ use incular_core::{
 use crate::arena_member::{ArenaLink, ArenaMember, arena_recognizer, distance};
 use crate::constants::{DOUBLE_TAP_SLOP, DOUBLE_TAP_TIMEOUT, PRESS_TIMEOUT};
 use crate::slop::{compute_hit_slop, compute_pan_slop};
+use crate::tap_callback_error::{TapCallbackKind as CallbackKind, invoke};
 use crate::{GestureDisposition, OffsetPair, PointerDeviceKind, RawPointerEvent, Velocity};
 use incular_core::DeviceGestureSettings;
 
@@ -20,7 +21,8 @@ use incular_core::DeviceGestureSettings;
 pub struct TapDragDownDetails {
     pub global_position: Offset,
     pub local_position: Offset,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub consecutive_tap_count: u32,
 }
 
@@ -39,7 +41,8 @@ pub struct TapDragStartDetails {
     pub global_position: Offset,
     pub local_position: Offset,
     pub source_time: Option<Instant>,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub consecutive_tap_count: u32,
 }
 
@@ -53,7 +56,8 @@ pub struct TapDragUpdateDetails {
     /// An optional axis-only displacement. Flutter 3.50.0's tap-and-drag
     /// recognizers leave this unset for both horizontal drags and pans.
     pub primary_delta: Option<f32>,
-    pub kind: PointerDeviceKind,
+    /// The source device, if known to the producer. A reported Unknown is still a device kind.
+    pub kind: Option<PointerDeviceKind>,
     pub offset_from_origin: Offset,
     pub local_offset_from_origin: Offset,
     pub consecutive_tap_count: u32,
@@ -85,6 +89,19 @@ enum DragAxis {
 }
 
 type Callback<T> = Option<Rc<dyn Fn(T)>>;
+
+/// Callback configuration for retained tap-and-drag recognizers.
+#[derive(Clone, Default)]
+pub struct TapAndDragCallbacks {
+    pub on_tap_down: Callback<TapDragDownDetails>,
+    pub on_tap_up: Callback<TapDragUpDetails>,
+    pub on_drag_start: Callback<TapDragStartDetails>,
+    pub on_drag_update: Callback<TapDragUpdateDetails>,
+    pub on_drag_end: Callback<TapDragEndDetails>,
+    pub on_cancel: Option<Rc<dyn Fn()>>,
+    pub on_tap_track_start: Option<Rc<dyn Fn()>>,
+    pub on_tap_track_reset: Option<Rc<dyn Fn()>>,
+}
 
 /// Flutter's `BaseTapAndDragGestureRecognizer`, as
 /// [`Self::horizontal_drag`] (`TapAndHorizontalDragGestureRecognizer`) or
@@ -309,6 +326,18 @@ impl TapAndDragGestureRecognizer {
         self
     }
 
+    /// Updates handlers without discarding pointer history or tap timers.
+    pub fn set_callbacks(&mut self, callbacks: TapAndDragCallbacks) {
+        self.on_tap_down = callbacks.on_tap_down;
+        self.on_tap_up = callbacks.on_tap_up;
+        self.on_drag_start = callbacks.on_drag_start;
+        self.on_drag_update = callbacks.on_drag_update;
+        self.on_drag_end = callbacks.on_drag_end;
+        self.on_cancel = callbacks.on_cancel;
+        self.on_tap_track_start = callbacks.on_tap_track_start;
+        self.on_tap_track_reset = callbacks.on_tap_track_reset;
+    }
+
     /// The number of the tap in the current series; zero when none is
     /// tracked.
     #[must_use]
@@ -318,12 +347,21 @@ impl TapAndDragGestureRecognizer {
 
     /// Flutter `addPointer` for a press.
     pub fn add_pointer(&mut self, event: RawPointerEvent) {
-        self.kinds.insert(event.pointer, event.kind);
         if self.is_pointer_allowed(&event) {
+            self.kinds.insert(event.pointer, event.kind);
             self.add_allowed_pointer(event);
-        } else if event.buttons != PRIMARY_POINTER_BUTTON && !self.won_arena_for_primary_pointer {
-            // `handleNonAllowedPointer`.
-            self.resolve(GestureDisposition::Rejected);
+        } else {
+            // A RawGestureDetector offers the press to each retained
+            // factory. Ignoring an unsupported device without declining
+            // that entry would let it win the release sweep without
+            // actually tracking the pointer.
+            let _ = self
+                .link
+                .resolve(event.pointer, GestureDisposition::Rejected);
+            if event.buttons != PRIMARY_POINTER_BUTTON && !self.won_arena_for_primary_pointer {
+                // `handleNonAllowedPointer` also rejects earlier pending entries.
+                self.resolve(GestureDisposition::Rejected);
+            }
         }
     }
 
@@ -380,7 +418,7 @@ impl TapAndDragGestureRecognizer {
         self.last_tap_offset = Some(event.position);
         self.origin_position = Some(OffsetPair::from_event_position(&event));
         if let Some(callback) = &self.on_tap_track_start {
-            callback();
+            invoke(CallbackKind::TapTrackStart, || callback());
         }
 
         self.primary_pointer = Some(event.pointer);
@@ -525,7 +563,9 @@ impl TapAndDragGestureRecognizer {
     }
 
     fn tracked_deadline(&self, pointer: u64) -> Option<Instant> {
-        (self.primary_pointer == Some(pointer)).then(|| self.next_deadline()).flatten()
+        (self.primary_pointer == Some(pointer))
+            .then(|| self.next_deadline())
+            .flatten()
     }
 
     /// The earliest pending deadline. The consecutive-tap timer only marks
@@ -542,7 +582,7 @@ impl TapAndDragGestureRecognizer {
         if let (Some(callback), Some(details)) =
             (&self.on_drag_update, self.last_drag_update_details)
         {
-            callback(details);
+            invoke(CallbackKind::DragUpdate, || callback(details));
         }
         self.drag_update_throttle_timer = None;
         self.last_drag_update_details = None;
@@ -679,11 +719,11 @@ impl TapAndDragGestureRecognizer {
         let details = TapDragDownDetails {
             global_position: event.position,
             local_position: event.local_position,
-            kind: self.kind_for_pointer(event.pointer),
+            kind: Some(self.kind_for_pointer(event.pointer)),
             consecutive_tap_count: self.consecutive_tap_count,
         };
         if let Some(callback) = &self.on_tap_down {
-            callback(details);
+            invoke(CallbackKind::Down, || callback(details));
         }
         self.sent_tap_down = true;
     }
@@ -699,7 +739,7 @@ impl TapAndDragGestureRecognizer {
             consecutive_tap_count: self.consecutive_tap_count,
         };
         if let Some(callback) = &self.on_tap_up {
-            callback(details);
+            invoke(CallbackKind::Up, || callback(details));
         }
         self.reset_taps();
         if !self.remove_accepted_active_pointer(event.pointer) {
@@ -709,12 +749,14 @@ impl TapAndDragGestureRecognizer {
 
     fn check_drag_start(&mut self, event: &RawPointerEvent) {
         if let Some(callback) = &self.on_drag_start {
-            callback(TapDragStartDetails {
-                global_position: self.initial_position.global,
-                local_position: self.initial_position.local,
-                source_time: Some(event.time),
-                kind: self.kind_for_pointer(event.pointer),
-                consecutive_tap_count: self.consecutive_tap_count,
+            invoke(CallbackKind::DragStart, || {
+                callback(TapDragStartDetails {
+                    global_position: self.initial_position.global,
+                    local_position: self.initial_position.local,
+                    source_time: Some(event.time),
+                    kind: Some(self.kind_for_pointer(event.pointer)),
+                    consecutive_tap_count: self.consecutive_tap_count,
+                })
             });
         }
         self.start = None;
@@ -729,7 +771,7 @@ impl TapAndDragGestureRecognizer {
             source_time: Some(event.time),
             delta: event.local_delta,
             primary_delta: None,
-            kind: self.kind_for_pointer(event.pointer),
+            kind: Some(self.kind_for_pointer(event.pointer)),
             offset_from_origin: global - self.initial_position.global,
             local_offset_from_origin: local - self.initial_position.local,
             consecutive_tap_count: self.consecutive_tap_count,
@@ -743,7 +785,7 @@ impl TapAndDragGestureRecognizer {
                 self.drag_update_throttle_timer = event.time.checked_add(frequency);
             }
         } else if let Some(callback) = &self.on_drag_update {
-            callback(details);
+            invoke(CallbackKind::DragUpdate, || callback(details));
         }
     }
 
@@ -759,7 +801,7 @@ impl TapAndDragGestureRecognizer {
             consecutive_tap_count: self.consecutive_tap_count,
         };
         if let Some(callback) = &self.on_drag_end {
-            callback(details);
+            invoke(CallbackKind::DragEnd, || callback(details));
         }
         self.reset_taps();
         self.reset_drag_update_throttle();
@@ -770,7 +812,7 @@ impl TapAndDragGestureRecognizer {
             return;
         }
         if let Some(callback) = &self.on_cancel {
-            callback();
+            invoke(CallbackKind::DragCancel, || callback());
         }
         self.reset_drag_update_throttle();
         self.reset_taps();
@@ -820,7 +862,7 @@ impl TapAndDragGestureRecognizer {
         self.down = None;
         self.up = None;
         if let Some(callback) = &self.on_tap_track_reset {
-            callback();
+            invoke(CallbackKind::TapTrackReset, || callback());
         }
     }
 

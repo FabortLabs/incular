@@ -15,6 +15,7 @@ fn surface_color(material: Material) -> Color {
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {

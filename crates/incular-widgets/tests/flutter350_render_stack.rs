@@ -161,3 +161,131 @@ fn an_empty_stack_inside_a_tight_flex_can_lay_out_without_error() {
     let tree = mount(wrapper, Constraints::tight(Size::new(100., 100.)));
     assert_eq!(tree.root_layout_size(), Some(Size::new(100., 100.)));
 }
+
+#[test]
+fn dry_stack_sizes_all_non_positioned_children_without_building_positioned_content() {
+    use incular_config::StackFit;
+    use incular_widgets::{IndexedStack, LayoutBuilder};
+    use std::{cell::Cell, rc::Rc};
+
+    let bounds = Constraints::new(25., 100., 0., 80.);
+    for indexed in [false, true] {
+        for (fit, expected) in [
+            (StackFit::Loose, Size::new(25., 25.)),
+            (StackFit::Passthrough, Size::new(25., 25.)),
+            (StackFit::Expand, Size::new(100., 80.)),
+        ] {
+            let calls = Rc::new(Cell::new(0));
+            let overlay = LayoutBuilder::new({
+                let calls = calls.clone();
+                move |_, _| {
+                    calls.set(calls.get() + 1);
+                    rect(Size::new(90., 60.), Key::from("overlay"))
+                }
+            });
+            let stack_children = [
+                rect(Size::new(21., 9.), Key::from("wide")),
+                Positioned::new(rect(Size::new(15., 25.), Key::from("tall"))).into(),
+                Positioned::new(overlay).left(3.).top(0.).into(),
+            ];
+            let widget = if indexed {
+                Widget::from(
+                    IndexedStack::new(stack_children)
+                        .text_direction(TextDirection::Ltr)
+                        .fit(fit)
+                        .index(0),
+                )
+            } else {
+                stack(stack_children).fit(fit).into()
+            };
+            let mut tree = WidgetTree::new();
+            let root = tree.mount(widget).unwrap();
+            let id = tree.render_id(root).unwrap();
+            assert_eq!(tree.dry_layout_size(id, bounds), Some(expected));
+            assert_eq!(tree.element_layout_size(root), None);
+            assert_eq!(calls.get(), 0);
+            tree.layout(bounds).unwrap();
+            assert_eq!(tree.element_layout_size(root), Some(expected));
+            assert_eq!(calls.get(), 1);
+        }
+    }
+}
+
+#[test]
+fn dry_empty_and_positioned_only_stacks_follow_the_incoming_bounds() {
+    let bounds = Constraints::new(13., 80., 16., 60.);
+    let unbounded = Constraints::new(13., f32::INFINITY, 16., 60.);
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(stack([]).into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(80., 60.)));
+    assert_eq!(
+        tree.dry_layout_size(id, unbounded),
+        Some(Size::new(13., 16.))
+    );
+    tree.update(
+        root,
+        stack([
+            Positioned::new(rect(Size::new(40., 20.), Key::from("positioned")))
+                .left(3.)
+                .into(),
+        ])
+        .into(),
+    )
+    .unwrap();
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(80., 60.)));
+    assert_eq!(tree.dry_layout_size(id, unbounded), None);
+}
+
+#[test]
+fn dry_stack_baseline_uses_proposed_offsets_and_the_indexed_selection() {
+    use incular_config::Alignment;
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::{IndexedStack, Text};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let data = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter Stack Baseline";
+    let text = |font_size| {
+        Text::new("a")
+            .text_direction(TextDirection::Ltr)
+            .style(TextStyle::new().font_family(family).font_size(font_size))
+    };
+    for (index, actual, dry) in [
+        (None, Some(18.), Some(18.)),
+        (Some(Some(0)), Some(55.), Some(40.)),
+        (Some(Some(1)), Some(18.), Some(18.)),
+        (Some(Some(2)), Some(92.), Some(62.)),
+        (Some(None), None, None),
+    ] {
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, data.clone()));
+        let children = [
+            Widget::from(text(20.)),
+            Positioned::new(text(16.)).top(6.).into(),
+            Positioned::new(text(16.)).bottom(4.).into(),
+        ];
+        let widget = match index {
+            None => Widget::from(stack(children).alignment(Alignment::CENTER)),
+            Some(index) => IndexedStack::new(children)
+                .text_direction(TextDirection::Ltr)
+                .alignment(Alignment::CENTER)
+                .index(index)
+                .into(),
+        };
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree.mount(widget).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let room = Constraints::tight(Size::new(120., 100.));
+        let cap = Constraints::tight(Size::new(120., 70.));
+        tree.layout(room).unwrap();
+        assert_eq!(tree.baseline(render), actual);
+        assert_eq!(tree.dry_alphabetic_baseline(render, cap), dry);
+        assert_eq!(tree.baseline(render), actual);
+        assert_eq!(tree.element_layout_size(root), Some(room.smallest()));
+        tree.layout(cap).unwrap();
+        assert_eq!(tree.baseline(render), dry);
+    }
+}

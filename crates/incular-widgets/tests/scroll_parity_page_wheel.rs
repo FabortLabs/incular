@@ -23,9 +23,13 @@ fn numbered(count: usize) -> Vec<Widget> {
 #[test]
 fn initial_page_places_the_position_on_first_publication() {
     let page = PageController::new().with_initial_page(3);
-    page.update_extents(4000., 800.)
-        .expect("free controller publishes");
-
+    assert_eq!(page.page(), None);
+    let view = PageView::new(numbered(5)).controller(page.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
     assert_eq!(page.offset(), 2400.);
     assert_eq!(page.page(), Some(3.));
 }
@@ -171,4 +175,231 @@ fn list_wheel_centres_narrow_children_on_the_cross_axis() {
         .first()
         .expect("the wheel materializes at least one child");
     assert_eq!(child.untransformed_rect.origin.x, 250.0);
+}
+
+#[test]
+fn generic_page_release_reads_the_mounted_position_geometry() {
+    use incular_scroll::{FlingSimulationKind, ScrollPhysics};
+
+    for (fraction, offset, target) in [(0.75, 35., 75.), (1.25, 60., 137.5)] {
+        let page = PageController::new().with_viewport_fraction(fraction);
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Directionality::new(
+                TextDirection::Ltr,
+                PageView::new(numbered(6))
+                    .controller(page.clone())
+                    .page_snapping(false),
+            )
+            .into(),
+        )
+        .unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        assert!(page.jump_to(offset));
+        tree.layout(bounds).unwrap();
+        let metrics = page.metrics();
+        assert_eq!(metrics.pixels, offset);
+        assert_eq!(metrics.viewport_dimension, 100.);
+        assert_eq!(metrics.page_viewport_fraction, Some(fraction));
+        let release = ScrollPhysics::PAGE
+            .release_for_metrics(metrics, 300.)
+            .unwrap();
+        assert_eq!(release.kind(), FlingSimulationKind::Spring);
+        assert_eq!(release.final_x(), target);
+        tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn page_release_from_mounted_overscroll_uses_the_bounded_page() {
+    use incular_core::{Offset, PointerDeviceKind, PointerPhase};
+    use incular_gestures::PointerEvent;
+    use incular_scroll::{FlingSimulationKind, ScrollDecelerationRate, ScrollPhysics};
+    use std::time::{Duration, Instant};
+
+    let bounce = ScrollPhysics::BOUNCING.bouncing_with(ScrollDecelerationRate::Fast);
+    let paging = ScrollPhysics::PAGE.apply_to(bounce);
+    for (edge, outward, inward_speed, target) in
+        [(12.5, 1., 300., 137.5), (637.5, -1., -300., 637.5)]
+    {
+        let page = PageController::new().with_viewport_fraction(1.25);
+        let mut tree = WidgetTree::new();
+        tree.mount(
+            Directionality::new(
+                TextDirection::Ltr,
+                PageView::new(numbered(6))
+                    .controller(page.clone())
+                    .page_snapping(false)
+                    .physics(bounce),
+            )
+            .into(),
+        )
+        .unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        assert_eq!((page.min_offset(), page.max_offset()), (12.5, 637.5));
+        let _ = page.jump_to(edge);
+        tree.layout(bounds).unwrap();
+
+        let start = Instant::now();
+        for step in 0..=8 {
+            tree.dispatch_pointer_gesture_in_window(
+                0,
+                1,
+                PointerDeviceKind::Touch,
+                PointerEvent {
+                    phase: if step == 0 {
+                        PointerPhase::Down
+                    } else {
+                        PointerPhase::Move
+                    },
+                    pointer: 1,
+                    position: Offset::new(50. + 50. * step as f32 * outward, 50.),
+                    time: start + Duration::from_millis(step * 16),
+                },
+            );
+            tree.layout(bounds).unwrap();
+        }
+        let metrics = page.metrics();
+        assert!(
+            (metrics.pixels - edge) * -outward > 65.,
+            "deep overscroll: {metrics:?}"
+        );
+        let inward = paging.release_for_metrics(metrics, inward_speed).unwrap();
+        assert_eq!(inward.kind(), FlingSimulationKind::Spring);
+        assert!((inward.x(0.) - metrics.pixels).abs() < 1e-4);
+        assert_eq!(inward.final_x(), target);
+        let outward = paging.release_for_metrics(metrics, -inward_speed).unwrap();
+        assert_eq!(outward.kind(), FlingSimulationKind::Bouncing);
+        tree.verify_invariants().unwrap();
+    }
+}
+
+#[test]
+fn oversized_pages_publish_centered_bounds_even_when_empty_or_reversed() {
+    use incular_config::Axis;
+
+    for axis in [Axis::Horizontal, Axis::Vertical] {
+        for count in [0, 1, 6] {
+            let page = PageController::new().with_viewport_fraction(1.25);
+            let mut tree = WidgetTree::new();
+            tree.mount(
+                Directionality::new(
+                    TextDirection::Ltr,
+                    PageView::new(numbered(count))
+                        .controller(page.clone())
+                        .scroll_direction(axis)
+                        .reverse(axis == Axis::Vertical)
+                        .pad_ends(axis == Axis::Horizontal),
+                )
+                .into(),
+            )
+            .unwrap();
+            tree.layout(Constraints::tight(Size::new(100., 100.)))
+                .unwrap();
+            assert_eq!(page.min_offset(), 12.5);
+            assert_eq!(page.max_offset(), if count < 2 { 12.5 } else { 637.5 });
+            assert_eq!(page.offset(), 12.5);
+            tree.verify_invariants().unwrap();
+        }
+    }
+}
+
+fn page_parent_release(
+    metrics: incular_scroll::ScrollMetrics,
+    _: f32,
+) -> Option<incular_scroll::FlingSimulation> {
+    Some(incular_scroll::FlingSimulation::curved(
+        metrics.pixels,
+        metrics.pixels + if metrics.pixels <= 0. { 20. } else { -20. },
+        1.,
+        incular_animation::Curves::LINEAR,
+    ))
+}
+
+#[test]
+fn mounted_page_view_composes_snapping_over_explicit_or_ambient_custom_physics() {
+    use incular_scroll::{FlingSimulationKind, ScrollPhysics};
+    use incular_widgets::ScrollBehavior;
+
+    let parent = ScrollPhysics::CLAMPING.with_ballistic_factory(page_parent_release);
+    for explicit in [true, false] {
+        for snapping in [true, false] {
+            let page = PageController::new().with_viewport_fraction(0.75);
+            let view = PageView::new(numbered(6))
+                .controller(page.clone())
+                .page_snapping(snapping);
+            let view = if explicit {
+                view.physics(parent)
+            } else {
+                view.scroll_behavior(ScrollBehavior::new().physics(parent))
+            };
+            let mut tree = WidgetTree::new();
+            tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+                .unwrap();
+            let bounds = Constraints::tight(Size::new(100., 100.));
+            tree.layout(bounds).unwrap();
+            let lease = page.attachment_id().unwrap();
+            assert!(page.jump_to(35.));
+            tree.layout(bounds).unwrap();
+            let policy = page.attached_physics();
+            let release = policy.release_for_metrics(page.metrics(), 300.).unwrap();
+            assert_eq!(
+                release.kind(),
+                if snapping {
+                    FlingSimulationKind::Spring
+                } else {
+                    FlingSimulationKind::Driven
+                },
+                "explicit={explicit}, snapping={snapping}",
+            );
+            assert_eq!(release.final_x(), if snapping { 75. } else { 15. });
+            assert!(page.jump_to(0.));
+            tree.layout(bounds).unwrap();
+            let edge_release = policy.release_for_metrics(page.metrics(), -300.).unwrap();
+            assert_eq!(edge_release.kind(), FlingSimulationKind::Driven);
+            assert_eq!(edge_release.x(0.25), 5.);
+            assert_eq!(page.attachment_id(), Some(lease));
+            tree.verify_invariants().unwrap();
+        }
+    }
+}
+
+#[test]
+fn mounted_page_change_uses_notification_metrics_not_the_centered_controller_page() {
+    for (fraction, offsets, expected_pages) in [
+        (2.0, [90., 110., 90.], [0.2, 0.3, 0.2]),
+        (1.0, [49., 50., 49.], [0.49, 0.5, 0.49]),
+    ] {
+        let page = PageController::new().with_viewport_fraction(fraction);
+        let reports = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let captured = reports.clone();
+        let view = PageView::new(numbered(5))
+            .controller(page.clone())
+            .page_snapping(false)
+            .on_page_changed(move |index| captured.borrow_mut().push(index));
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(TextDirection::Ltr, view).into())
+            .unwrap();
+        let bounds = Constraints::tight(Size::new(100., 100.));
+        tree.layout(bounds).unwrap();
+        assert_eq!(page.offset(), if fraction == 2.0 { 50. } else { 0. });
+        assert!(reports.borrow().is_empty());
+        for ((offset, expected), expected_reports) in
+            offsets
+                .into_iter()
+                .zip(expected_pages)
+                .zip([&[][..], &[1][..], &[1, 0][..]])
+        {
+            assert!(page.jump_to(offset));
+            tree.layout(bounds).unwrap();
+            assert!((page.page().unwrap() - expected).abs() < 0.0001);
+            assert_eq!(
+                reports.borrow().as_slice(),
+                expected_reports,
+                "fraction={fraction}",
+            );
+        }
+    }
 }

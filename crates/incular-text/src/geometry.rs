@@ -172,6 +172,21 @@ impl<'a> TextLineRef<'a> {
         self.line.caret_end + self.byte
     }
 
+    /// End of decorative ink on this line, excluding breakable whitespace
+    /// at the logical end. `text` is the complete laid-out text, not a
+    /// slice of this visual line. The caret still reaches the original end.
+    #[must_use]
+    pub fn decoration_end(&self, text: &str) -> usize {
+        let start = self.start();
+        let end = self.caret_end();
+        text.get(start..end).map_or(end, |line| {
+            start
+                + line
+                    .trim_end_matches(crate::engine::hangs_at_flutter_line_end)
+                    .len()
+        })
+    }
+
     #[must_use]
     pub const fn end(&self) -> usize {
         self.line.end + self.byte
@@ -180,6 +195,12 @@ impl<'a> TextLineRef<'a> {
     #[must_use]
     pub fn top(&self) -> f32 {
         self.line.top + self.y
+    }
+
+    /// The measured height of this visual line, including its line spacing.
+    #[must_use]
+    pub fn height(&self) -> f32 {
+        self.line.height
     }
 
     #[must_use]
@@ -226,7 +247,9 @@ impl<'a> TextLineRef<'a> {
     }
 
     /// Shaped cluster coverage in visual order; see [`TextClusterSpan`].
-    pub fn clusters(&self) -> impl ExactSizeIterator<Item = TextClusterSpan> + DoubleEndedIterator + 'a {
+    pub fn clusters(
+        &self,
+    ) -> impl ExactSizeIterator<Item = TextClusterSpan> + DoubleEndedIterator + 'a {
         let byte = self.byte as u32;
         self.line.clusters.iter().map(move |span| TextClusterSpan {
             start: span.start + byte,

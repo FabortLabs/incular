@@ -184,3 +184,203 @@ selectionClick argument through the existing platform codec.
 All 12 focused runtime and platform cases passed. This exercises
 the host request boundary, not a physical actuator; hosts without a
 registered handler remain silent without retaining pending requests.
+
+## Taps and ordinary drag arbitration
+
+Pinned originals :581, :670, and :781 passed. The mounted native ports
+use real touch contacts and compare callback order, not just whether a
+drop happened. A translucent target above a button accepts the drag
+without stealing taps under its ignored child, even from other fingers
+during the drag. A button inside the drag source taps once on release,
+or drops after movement without tapping. Despite the title, :781 uses
+a regular Draggable; after a 20-second stationary hold it still drops,
+and a stationary tap alone does not invoke either drop callback. Nine
+focused native checks passed across these cases and adjacent multi-touch
+and hit-policy targets.
+
+## Dragging without data
+
+Flutter still creates and moves a drag avatar without data. A target's
+default admission accepts the null entry, but the typed move and both
+drop callbacks remain silent. The original :539 and :2641 cases verify
+that silence and the end of feedback; the additional pinned probe
+`nullable_drag_data_test.dart` verifies a live null candidate, the source's
+successful termination, and removal of the candidate and feedback.
+
+Incular now represents a missing payload independently of the type
+parameter, using the same local drag context as its typed sources.
+`Draggable::without_data` can still show feedback. Nullable target
+builders and predicates can inspect the missing entry, while typed
+targets never receive synthetic data in a move or drop callback. The
+native port also verifies explicit rejection, departure, re-entry,
+cleanup, and rejection reported to the source. Seventeen focused native
+checks passed. This does not claim dynamic cross-type context matching.
+
+## Acceptance predicates and release callbacks
+
+Ten pinned originals passed: :1360, :1432, :1510, :1651, :1731,
+:1948, :2020, :2093, :2241, and :4089. A details-based predicate
+receives the typed data and feedback origin at first entry, not the
+pointer position. The two predicate forms are mutually exclusive;
+the native builder rejects either ordering instead of silently
+replacing one with the other.
+
+For a default accepting target, both drop handlers run once at
+(358,57), then source end and completion. Rejection by data or
+details calls neither drop callback and never completes, but it
+does call source end and cancellation at the last feedback
+origin (400,64), with zero velocity for this one-move gesture.
+No terminal callback fires before release; feedback disappears
+after release, while the source and target remain mounted.
+A separate accepting-details control places the first offer and
+drop at the actual centered feedback origin, distinct from the
+pointer. Fourteen focused native checks passed.
+
+## Fling velocity, rejected feedback, and parent taps
+
+Pinned :1589, :1812, :1866, :2752, and :2929 passed. The mounted
+rejection fixture checks the actual target replacement when a drag
+enters, leaves, and drops, including two successive drops with one
+cancellation each and no stale feedback or rejected data. Parent taps
+remain available above long-press draggables and do not disrupt another
+contact's established drag.
+
+The original 1,000 px/s fling (51 moves at 2 ms) previously sent zero
+velocity to the retained source. It now emits the drag-end action even
+without an installed gesture callback, deriving velocity from actual
+world-position moves as MultiDrag does. It does not use monodrag's
+fling filters or count synthetic moves as samples; the draggable's own
+axis constraint still applies. The rejected fling reports exactly
+(0,1000) and the last feedback origin. Adjacent drag, long-press, and
+monodrag velocity targets passed.
+
+## Axis affinity and local typed routing
+
+Pinned originals :830 and :944 exercised four actual touch sequences
+each inside a scrollable list. On either scroll axis, a draggable
+competes on its affinity axis, can still win on a later movement after
+initial perpendicular travel, and yields to the scrollable when the
+other axis actually claims the gesture. The losing source does not
+drop, and the target scrolls offscreen. Previously, generic monodrag
+rejection retired the draggable on perpendicular motion. The retained
+MultiDrag profile now stays pending, without changing ordinary
+scroll recognizers.
+
+Pinned :2313 verifies that an incompatible overlapping target does not
+block a matching one. Two mounted typed contexts dispatch only their
+own payload and deliver exact offsets (316,71) and (337,71). This does
+not imply arbitrary Dart subtype dispatch across native contexts.
+Pinned :2950 and :3040 match a real long-press drag: no feedback before
+the 500 ms deadline, then one normal drop and one detailed drop before
+source end and completion, with exact feedback coordinates and no
+spurious fling. All 20 focused native checks passed.
+
+## Feedback placement in overlay coordinates
+
+All five pinned Flutter registrations :3256, :3260, :3746, :3775,
+and :3807 passed. Mounted feedback now uses the selected overlay's
+inverse paint transform and the actual child-local press anchor. The
+width of feedback in a 0.5x overlay is scaled as well as its origin.
+The original global and translated overlay deltas, scaled pointer
+placement, and default scaled child-anchor comparisons are paired.
+Incular uses the nearest overlay by default; opting into the root
+changes the paint host.
+
+For :3807, a real in-view 1-radian rotation also matches the pointer.
+An exact transformed inclusive corner is recognized when inversion
+of its rounded view coordinate falls just outside the local bounds.
+A nearby exterior press still misses. The literal pinned scene,
+however, synthesizes a down at (436.32,-198.68), outside the owning
+view. Incular intentionally does not widen its owning view's hit-scene
+boundary. The exact outside-view sequence is now a running test
+of the intentional difference, rather than an ignored diagnostic.
+
+## Custom anchors and data-free start
+
+Pinned :3713 passes: a custom anchor is called at the first real drag
+start even without a payload. The native callback receives the mounted
+source context and both view and child-local press coordinates,
+and genuinely places the feedback at the returned offset. It runs
+before the payload-independent drag-start notification, and does not
+rerun on moves or on release. A delayed control verifies the same
+behavior beginning at precisely 500 ms with a nonzero anchor. The pinned
+:4027 property checks passed on Flutter. Native delayed behavior is
+verified, but the Rust descriptor uses composition rather than Dart
+subclassing and implicit upcasting.
+
+## Source and overlay lifetime
+
+Pinned :2708 and :3840 pass in both runtimes. Real mounted fixtures
+tear down a pending pointer recognizer before its up, or tear down the
+whole overlay during an established drag before another move and up.
+Neither path leaves a stale tap or visible feedback. The retained
+tree is validated after every phase.
+
+Pinned :2849 now matches in both runtimes. Removing just the source
+keeps the overlay entry and winning pointer recognizer alive. The
+remaining target receives payload 1 and detailed offset (358,43)
+exactly once. Completion still fires, but the detached source's
+mounted-only end callback does not.
+
+Both pinned :3266 and :3331 now match actual logical ancestry, not
+only paint order. Normal and long-press drags with the root flag own
+an entry under the outer Overlay and not under the nested one; the
+nearest-overlay control stays inside the nested Overlay. The managed
+entry advances independently on a move, without rebuilding the
+source subtree or inserting an extra clip/layout node. Controls
+covered overlay clipping, entry ordering, pointer and accessibility
+filters, concurrent contacts, and complete teardown.
+
+## Owning view boundary and descriptor type
+
+Both pinned originals :3807 and :4027 passed again unchanged. With the
+exact 1-radian centered transform, the native source and overlay share
+the projected top-left (436.32037, -198.67908). A synthesized down there
+is outside the owning view and cannot begin a native drag. Its move and
+release leave no feedback or partial drag, while the in-view rotation
+control follows the pointer and removes feedback on release.
+
+The native delayed descriptor's mounted callback still executes the
+provided anchor exactly once after 500 ms and preserves the supplied
+child and feedback. A compile-fail check confirms it is not implicitly
+assignable to an ordinary Draggable, whereas Flutter's long-press
+descriptor subclasses Draggable. The seven native runtime tests and
+one type check passed. Both represent deliberate differences.
+
+## Source callbacks after a rebuild during a drag
+
+Four authored pinned probes rebuild the same source from payload 1 to
+payload 2 while a pointer is held. The replacement child follows the
+live configuration, but the active feedback and eventual drop retain
+the initial avatar and payload 1. Further motion and a mounted drop
+call the updated handlers, not the copies present when the drag
+started. Removing the source after the rebuild suppresses its update
+and end callbacks, while the updated completion or cancellation still
+runs once. In the accepted case the target still receives payload 1.
+
+Incular previously restored the ordinary source child and invoked
+its old update, end, and cancellation closures. The active count and
+callback set now belong to the mounted source; the pointer's avatar
+still keeps its original payload and feedback. Both accepted and
+canceled native controls check the callback sequence with and without
+detaching the source. The four pinned probes and 28 focused native
+checks passed. These are authored cases, not additional upstream
+registrations.
+
+## Rebuilding a target that already received a drag
+
+Four authored pinned probes change a mounted target's acceptance
+predicate and callbacks after a real pointer enters. The active drag
+stays in the same candidate or rejected list, and the rebuilt child
+still sees its payload. Continued motion, leaving and dropping use the
+new handlers. The changed predicate applies only after leaving and
+re-entering; it does not retroactively reject or approve an existing
+entry.
+
+Incular previously rebuilt those hover lists from empty state and
+still called the old target's move or leave handler. Mounted targets
+now own the hover lists and current callbacks independently of their
+descriptors. Callback arguments are collected before invoking the app
+builder. All four pinned cases and 23 focused native checks passed,
+including overlap, routing, detached targets and the neighboring
+draggable rebuild cases. There is no new original registration credit.

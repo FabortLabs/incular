@@ -66,8 +66,10 @@ duplicate requests and delivers the waiting ordinary callback once.
 Normal lifecycle suspension and host-driven restoration frames still
 retain the previous scheduling policy.
 
-The original at :12 is partial: Rust verifies the frame request and
-callback delivery, not Flutter's native dispatcher callback registration.
+The original at :12 is a paired host-contract difference. Rust verifies
+the pending forced request and actual callback delivery; it does not
+install a Dart platform-dispatcher callback. The runtime's frame entry
+point is wired by the native host independently of the first request.
 Eighteen focused Rust checks, two named Flutter originals, and two
 authored Flutter cases passed. The behavior is verified at the runtime
 boundary; a physically suspended OS host still has to supply a frame.
@@ -181,10 +183,8 @@ host path. The Rust fixture checks that preparation, encoding
 and submission are merged into the CPU total before the
 callback, rather than emitting the provisional UI-only record.
 This is an Incular frame record, not a claim that Flutter's
-Dart VM timeline event or engine vsync/raster timestamps
-have been reproduced. The exact timeline event at :204 and
-two warm-up scheduling cases at :148/:167 ran on the reference
-and are still open on Incular.
+Dart VM event transport or inferred engine timestamps.
+The separate native timeline payload is described below.
 
 ## Ticker diagnostics and invalid restart
 
@@ -206,10 +206,10 @@ Pinned `scheduler/scheduler_test.dart:148` and :167 both passed.
 Runtime warm-up owns one begin/draw pair. Transient callbacks run on
 begin, their microtasks (including nested microtasks) drain before the
 actual retained build/layout/paint, and post-frame callbacks run after
-paint. :148 pairs the same checkpoint. :167 is partial: there is one
-reservation across duplicate requests and queued prioritized work stays
-locked until draw, but a Runtime driven directly by its Rust host has
-two explicit phases rather than two Dart Zone Timer registrations.
+paint. :148 pairs the same checkpoint. The :167 difference is explicit:
+there is one reservation across duplicate requests and queued prioritized
+work stays locked until draw, but a Runtime driven directly by its Rust
+host advances two explicit phases rather than registering Dart Zone timers.
 
 The same Rust tests check the epoch does not absorb warm-up wall time,
 the last native frame timestamp is unmodified, a previous normal frame
@@ -250,9 +250,13 @@ raster 4000 and vsync overhead 5000, all times in microseconds. Batched
 reports preserve order; invalid phase ordering emits nothing. Ordinary
 renderer summaries still produce only the existing frame callbacks.
 
-This is partial: Incular's typed event is named Incular.Frame rather
-than a Dart VM service event, and native adapters without phase
-timestamps do not invent a sample or a GPU timing.
+The named compatibility observer now posts `Flutter.Frame` with
+the same six payload fields through the real application timing
+path. It receives one event per valid native sample, including the
+exact :204 registration, and ordinary Incular profiling retains
+its `Incular.Frame` channel. This matches the event contract for
+host consumers, not a Dart VM service transport, and adapters
+without phase timestamps do not fabricate samples.
 
 ## One-frame benchmark step
 

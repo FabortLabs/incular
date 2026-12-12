@@ -4,6 +4,7 @@
 //! beveled, continuous and linear borders.
 
 use std::{
+    borrow::Cow,
     f64::consts::PI,
     hash::{Hash, Hasher},
     rc::Rc,
@@ -59,6 +60,15 @@ impl Hash for dyn ShapeBorder + '_ {
 /// Flutter's `ShapeBorder` for the outlined shapes Incular paints itself:
 /// the shape's outline and the area inside its stroke, and the stroke.
 pub trait ShapeBorder {
+    /// Projects an owned interpolation result to the outlined-border family.
+    /// An implementation of [`OutlinedBorder`] should return `Some(self)`.
+    fn into_outlined<'a>(self: Rc<Self>) -> Option<Rc<dyn OutlinedBorder + 'a>>
+    where
+        Self: 'a,
+    {
+        None
+    }
+
     /// Returns a stable paint value for built-in borders. Opaque custom
     /// borders without a value compare by shared instance.
     #[doc(hidden)]
@@ -122,11 +132,7 @@ pub trait ShapeBorder {
 
     /// Interpolates from the other shape into this one, or defers to the
     /// other shape. A missing endpoint uses this border's scaled outline.
-    fn lerp_from(
-        &self,
-        other: Option<&dyn ShapeBorder>,
-        t: f32,
-    ) -> Option<Rc<dyn ShapeBorder>> {
+    fn lerp_from(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
         let Some(other) = other else {
             return self.scaled(t);
         };
@@ -138,11 +144,7 @@ pub trait ShapeBorder {
 
     /// Interpolates from this shape toward the other one. Returning
     /// `None` allows the reversed timeline to be tried as well.
-    fn lerp_to(
-        &self,
-        other: Option<&dyn ShapeBorder>,
-        t: f32,
-    ) -> Option<Rc<dyn ShapeBorder>> {
+    fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
         if other.is_none() {
             self.scaled(1. - t)
         } else {
@@ -201,11 +203,121 @@ pub fn lerp_shape_border(
     }
     let from = a.map(Rc::as_ref);
     let to = b.map(Rc::as_ref);
+    let from_layers = compound_layers(a);
+    let to_layers = compound_layers(b);
+    if from_layers.is_some() || to_layers.is_some() {
+        // A non-compound target may provide the first, forward hook before
+        // the source compound handles the pair.
+        if to_layers.is_none()
+            && let Some(result) = to.and_then(|shape| shape.lerp_from(from, t))
+        {
+            return Some(result);
+        }
+        return Some(CompoundBorder::interpolate(
+            from_layers.unwrap_or_else(|| a.map_or(&[], std::slice::from_ref)),
+            to_layers.unwrap_or_else(|| b.map_or(&[], std::slice::from_ref)),
+            t,
+        ));
+    }
+    lerp_border_hooks(from, to, t).or_else(|| if t < 0.5 { a.cloned() } else { b.cloned() })
+}
+
+fn compound_layers(border: Option<&Rc<dyn ShapeBorder>>) -> Option<&[Rc<dyn ShapeBorder>]> {
+    match border?.equality_value()? {
+        ShapeBorderValue::Compound(layers) => Some(layers),
+        _ => None,
+    }
+}
+
+fn lerp_border_hooks(
+    from: Option<&dyn ShapeBorder>,
+    to: Option<&dyn ShapeBorder>,
+    t: f32,
+) -> Option<Rc<dyn ShapeBorder>> {
     to.and_then(|shape| shape.lerp_from(from, t))
         .or_else(|| from.and_then(|shape| shape.lerp_to(to, t)))
         .or_else(|| to.and_then(|shape| shape.lerp_to(from, 1. - t)))
         .or_else(|| from.and_then(|shape| shape.lerp_from(to, 1. - t)))
-        .or_else(|| if t < 0.5 { a.cloned() } else { b.cloned() })
+}
+
+/// A shape whose outline is drawn with a single border side.
+pub trait OutlinedBorder: ShapeBorder {
+    /// The outline's width, color, style, and alignment.
+    fn outline_side(&self) -> BorderSide;
+}
+
+/// An outlined border hook returned a shape outside the outlined family.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, thiserror::Error)]
+#[error("an outlined border must interpolate to another outlined border")]
+pub struct OutlinedBorderLerpError;
+
+/// Interpolates outlined borders with the same forward and reverse hooks
+/// as general shape interpolation. Equal allocations retain their identity.
+/// A hook returning an unoutlined shape is an error rather than a fallback.
+pub fn lerp_outlined_border(
+    a: Option<&Rc<dyn OutlinedBorder>>,
+    b: Option<&Rc<dyn OutlinedBorder>>,
+    t: f32,
+) -> Result<Option<Rc<dyn OutlinedBorder>>, OutlinedBorderLerpError> {
+    if let (Some(a), Some(b)) = (a, b)
+        && Rc::ptr_eq(a, b)
+    {
+        return Ok(Some(a.clone()));
+    }
+    let from = a.map(|value| value.as_ref() as &dyn ShapeBorder);
+    let to = b.map(|value| value.as_ref() as &dyn ShapeBorder);
+    match lerp_border_hooks(from, to, t) {
+        Some(result) => result
+            .into_outlined()
+            .map(Some)
+            .ok_or(OutlinedBorderLerpError),
+        None => Ok(if t < 0.5 { a.cloned() } else { b.cloned() }),
+    }
+}
+
+macro_rules! outlined_projection {
+    () => {
+        fn into_outlined<'a>(self: Rc<Self>) -> Option<Rc<dyn OutlinedBorder + 'a>>
+        where
+            Self: 'a,
+        {
+            Some(self)
+        }
+    };
+}
+
+// Preserve directional radius geometry until the interpolated border is
+// painted. The value is shared with the concrete border's Lerp implementation.
+macro_rules! interpolate_radius_family {
+    ($border:ident, $family:ident) => {
+        fn lerp_from(
+            &self,
+            other: Option<&dyn ShapeBorder>,
+            t: f32,
+        ) -> Option<Rc<dyn ShapeBorder>> {
+            let Some(other) = other else {
+                return self.scaled(t);
+            };
+            let ShapeBorderValue::$family(side, radius) = other.equality_value()? else {
+                return None;
+            };
+            let from = $border::new(side, radius);
+            let to = $border::new(self.side, self.border_radius.into());
+            Some(Rc::new(incular_core::Lerp::lerp(&from, &to, t)))
+        }
+
+        fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+            let Some(other) = other else {
+                return self.scaled(1. - t);
+            };
+            let ShapeBorderValue::$family(side, radius) = other.equality_value()? else {
+                return None;
+            };
+            let from = $border::new(self.side, self.border_radius.into());
+            let to = $border::new(side, radius);
+            Some(Rc::new(incular_core::Lerp::lerp(&from, &to, t)))
+        }
+    };
 }
 
 /// Incompatible shape borders layered from outside to inside, like Flutter's
@@ -221,6 +333,35 @@ impl CompoundBorder {
         Self {
             borders: vec![Rc::new(outside), Rc::new(inside)],
         }
+    }
+
+    fn interpolate(
+        a: &[Rc<dyn ShapeBorder>],
+        b: &[Rc<dyn ShapeBorder>],
+        t: f32,
+    ) -> Rc<dyn ShapeBorder> {
+        let count = a.len().max(b.len());
+        let mut borders = Vec::with_capacity(count);
+        for index in 0..count {
+            let (from, to) = (a.get(index), b.get(index));
+            if let (Some(from), Some(to)) = (from, to)
+                && let Some(layer) = from
+                    .lerp_to(Some(to.as_ref()), t)
+                    .or_else(|| to.lerp_from(Some(from.as_ref()), t))
+            {
+                borders.push(layer);
+                continue;
+            }
+            // Put the incoming shape on the outside so its outline also
+            // controls ShapeDecoration fills during an incompatible morph.
+            if let Some(to) = to {
+                borders.push(to.scaled(t).unwrap_or_else(|| to.clone()));
+            }
+            if let Some(from) = from {
+                borders.push(from.scaled(1. - t).unwrap_or_else(|| from.clone()));
+            }
+        }
+        Rc::new(Self { borders })
     }
 }
 
@@ -239,14 +380,18 @@ impl ShapeBorder for CompoundBorder {
 
     fn scaled(&self, factor: f32) -> Option<Rc<dyn ShapeBorder>> {
         Some(Rc::new(Self {
-            borders: self.borders.iter()
+            borders: self
+                .borders
+                .iter()
                 .map(|border| border.scaled(factor).unwrap_or_else(|| border.clone()))
                 .collect(),
         }))
     }
 
     fn needs_text_direction(&self) -> bool {
-        self.borders.iter().any(|border| border.needs_text_direction())
+        self.borders
+            .iter()
+            .any(|border| border.needs_text_direction())
     }
 
     fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
@@ -277,15 +422,22 @@ impl ShapeBorder for CompoundBorder {
         self.inner_path_with_direction(rect, None)
     }
 
-    fn inner_path_with_direction(&self, mut rect: Rect, direction: Option<TextDirection>) -> Path {
+    fn inner_path_with_direction(&self, rect: Rect, direction: Option<TextDirection>) -> Path {
         let (inside, outside) = self
             .borders
             .split_last()
             .expect("a compound border has layers");
+        let mut bounds = PaintRect::from_rect(rect);
         for border in outside {
-            rect = deflate_border(rect, border.dimensions(direction));
+            bounds = bounds.deflate(border.dimensions(direction));
         }
-        inside.inner_path_with_direction(rect, direction)
+        if bounds.is_inverted()
+            && let Some(ShapeBorderValue::Star(star)) = inside.equality_value()
+        {
+            star.generate(bounds.inflate(-star.side.stroke_inset()))
+        } else {
+            inside.inner_path_with_direction(bounds.clamped(), direction)
+        }
     }
 
     fn prefer_paint_interior(&self) -> bool {
@@ -311,12 +463,19 @@ impl ShapeBorder for CompoundBorder {
     fn paint_with_direction(
         &self,
         canvas: &mut Canvas,
-        mut rect: Rect,
+        rect: Rect,
         direction: Option<TextDirection>,
     ) {
+        let mut bounds = PaintRect::from_rect(rect);
         for border in &self.borders {
-            border.paint_with_direction(canvas, rect, direction);
-            rect = deflate_border(rect, border.dimensions(direction));
+            if bounds.is_inverted()
+                && let Some(ShapeBorderValue::Star(star)) = border.equality_value()
+            {
+                star.paint_in_bounds(canvas, bounds);
+            } else {
+                border.paint_with_direction(canvas, bounds.clamped(), direction);
+            }
+            bounds = bounds.deflate(border.dimensions(direction));
         }
     }
 }
@@ -416,7 +575,8 @@ impl ShapeBorder for BorderDirectional {
     }
 
     fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
-        self.resolve(direction.unwrap_or(TextDirection::Ltr)).dimensions()
+        self.resolve(direction.unwrap_or(TextDirection::Ltr))
+            .dimensions()
     }
 
     fn outer_path(&self, rect: Rect) -> Path {
@@ -439,7 +599,13 @@ impl ShapeBorder for BorderDirectional {
         true
     }
 
-    fn paint_interior(&self, canvas: &mut Canvas, rect: Rect, paint: &Paint, _: Option<TextDirection>) {
+    fn paint_interior(
+        &self,
+        canvas: &mut Canvas,
+        rect: Rect,
+        paint: &Paint,
+        _: Option<TextDirection>,
+    ) {
         ShapeBorder::paint_interior(&Border::default(), canvas, rect, paint, None);
     }
 
@@ -447,7 +613,12 @@ impl ShapeBorder for BorderDirectional {
         self.paint_with_direction(canvas, rect, None);
     }
 
-    fn paint_with_direction(&self, canvas: &mut Canvas, rect: Rect, direction: Option<TextDirection>) {
+    fn paint_with_direction(
+        &self,
+        canvas: &mut Canvas,
+        rect: Rect,
+        direction: Option<TextDirection>,
+    ) {
         let _ = BorderDirectional::paint(*self, canvas, rect, direction, BoxShape::Rectangle, None);
     }
 }
@@ -544,15 +715,50 @@ pub(super) fn deflate_border(rect: Rect, insets: EdgeInsets) -> Rect {
     )
 }
 
-/// Flutter `Rect.inflate`; a negative `delta` deflates.
-fn inflate(rect: Rect, delta: f32) -> Rect {
-    Rect::from_origin_size(
-        Offset::new(rect.origin.x - delta, rect.origin.y - delta),
-        Size::new(
-            rect.size.width + 2.0 * delta,
-            rect.size.height + 2.0 * delta,
-        ),
-    )
+/// A signed paint rectangle is not a layout size. Flutter can produce
+/// inverted bounds after deflating a box with a thick outer border.
+#[derive(Clone, Copy)]
+struct PaintRect {
+    origin: Offset,
+    width: f32,
+    height: f32,
+}
+
+impl PaintRect {
+    fn from_rect(rect: Rect) -> Self {
+        Self {
+            origin: rect.origin,
+            width: rect.size.width,
+            height: rect.size.height,
+        }
+    }
+
+    fn deflate(self, insets: EdgeInsets) -> Self {
+        Self {
+            origin: self.origin + Offset::new(insets.left, insets.top),
+            width: self.width - insets.left - insets.right,
+            height: self.height - insets.top - insets.bottom,
+        }
+    }
+
+    fn inflate(self, delta: f32) -> Self {
+        Self {
+            origin: self.origin - Offset::new(delta, delta),
+            width: self.width + 2. * delta,
+            height: self.height + 2. * delta,
+        }
+    }
+
+    fn is_inverted(self) -> bool {
+        self.width < 0. || self.height < 0.
+    }
+
+    fn clamped(self) -> Rect {
+        Rect::from_origin_size(
+            self.origin,
+            Size::new(self.width.max(0.), self.height.max(0.)),
+        )
+    }
 }
 
 /// Signed edge coordinates preserve inverted inner bounds. Flutter's
@@ -648,9 +854,18 @@ impl StadiumBorder {
     }
 }
 
+impl OutlinedBorder for StadiumBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for StadiumBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
-        self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
+        self.rounded_circle_outline()
+            .map(ShapeBorderValue::RoundedOutline)
     }
 
     fn rounded_circle_outline(&self) -> Option<RoundedCircleOutline> {
@@ -756,9 +971,18 @@ impl<R: Copy + Into<BorderRadiusGeometry>> RoundedRectangleBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for RoundedRectangleBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedRectangleBorder<R> {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
-        self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
+        self.rounded_circle_outline()
+            .map(ShapeBorderValue::RoundedOutline)
     }
 
     fn rounded_circle_outline(&self) -> Option<RoundedCircleOutline> {
@@ -884,12 +1108,18 @@ impl Default for RoundedSuperellipseBorder<BorderRadius> {
 impl<R> RoundedSuperellipseBorder<R> {
     #[must_use]
     pub const fn new(side: BorderSide, border_radius: R) -> Self {
-        Self { side, border_radius }
+        Self {
+            side,
+            border_radius,
+        }
     }
 
     #[must_use]
     pub fn copy_with(self, side: Option<BorderSide>, border_radius: Option<R>) -> Self {
-        Self::new(side.unwrap_or(self.side), border_radius.unwrap_or(self.border_radius))
+        Self::new(
+            side.unwrap_or(self.side),
+            border_radius.unwrap_or(self.border_radius),
+        )
     }
 }
 
@@ -910,24 +1140,41 @@ impl<R: Copy + Into<BorderRadiusGeometry>> RoundedSuperellipseBorder<R> {
         let Some(contour) = ordered_inflate(rect, delta) else {
             return Path::builder().build();
         };
-        let radius = self.border_radius.into().resolve(direction.unwrap_or(TextDirection::Ltr));
+        let radius = self
+            .border_radius
+            .into()
+            .resolve(direction.unwrap_or(TextDirection::Ltr));
         if radius == BorderRadius::ZERO {
             return rect_path(contour);
         }
-        let radii = [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left]
-            .map(|corner| Size {
-                width: (corner.x + delta).max(0.),
-                height: (corner.y + delta).max(0.),
-            });
+        let radii = [
+            radius.top_left,
+            radius.top_right,
+            radius.bottom_right,
+            radius.bottom_left,
+        ]
+        .map(|corner| Size {
+            width: (corner.x + delta).max(0.),
+            height: (corner.y + delta).max(0.),
+        });
         let mut builder = Path::builder();
         builder.rounded_superellipse_elliptical(contour, radii);
         builder.build()
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for RoundedSuperellipseBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedSuperellipseBorder<R> {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
-        self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
+        self.rounded_circle_outline()
+            .map(ShapeBorderValue::RoundedOutline)
     }
 
     fn rounded_circle_outline(&self) -> Option<RoundedCircleOutline> {
@@ -958,8 +1205,16 @@ impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedSuperellipseBo
         if radius == BorderRadius::ZERO {
             return contains_half_open(rect, position);
         }
-        let radii = [radius.top_left, radius.top_right, radius.bottom_right, radius.bottom_left]
-            .map(|corner| Size { width: corner.x, height: corner.y });
+        let radii = [
+            radius.top_left,
+            radius.top_right,
+            radius.bottom_right,
+            radius.bottom_left,
+        ]
+        .map(|corner| Size {
+            width: corner.x,
+            height: corner.y,
+        });
         incular_rendering::rounded_superellipse_contains(rect, radii, position)
     }
 
@@ -975,15 +1230,30 @@ impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedSuperellipseBo
         true
     }
 
-    fn paint_interior(&self, canvas: &mut Canvas, rect: Rect, paint: &Paint, direction: Option<TextDirection>) {
-        canvas.draw_path(Arc::new(self.outer_path_with_direction(rect, direction)), paint, FillRule::NonZero);
+    fn paint_interior(
+        &self,
+        canvas: &mut Canvas,
+        rect: Rect,
+        paint: &Paint,
+        direction: Option<TextDirection>,
+    ) {
+        canvas.draw_path(
+            Arc::new(self.outer_path_with_direction(rect, direction)),
+            paint,
+            FillRule::NonZero,
+        );
     }
 
     fn paint(&self, canvas: &mut Canvas, rect: Rect) {
         self.paint_with_direction(canvas, rect, None);
     }
 
-    fn paint_with_direction(&self, canvas: &mut Canvas, rect: Rect, direction: Option<TextDirection>) {
+    fn paint_with_direction(
+        &self,
+        canvas: &mut Canvas,
+        rect: Rect,
+        direction: Option<TextDirection>,
+    ) {
         if self.side.style == BorderStyle::None {
             return;
         }
@@ -994,8 +1264,12 @@ impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for RoundedSuperellipseBo
 
 impl<R: Copy + incular_core::Lerp> incular_core::Lerp for RoundedSuperellipseBorder<R> {
     fn lerp(&self, other: &Self, t: f32) -> Self {
-        if t == 0. { return *self; }
-        if t == 1. { return *other; }
+        if t == 0. {
+            return *self;
+        }
+        if t == 1. {
+            return *other;
+        }
         Self::new(
             self.side.lerp(&other.side, t),
             self.border_radius.lerp(&other.border_radius, t),
@@ -1081,9 +1355,18 @@ impl Hash for CircleBorder {
     }
 }
 
+impl OutlinedBorder for CircleBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for CircleBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
-        self.rounded_circle_outline().map(ShapeBorderValue::RoundedOutline)
+        self.rounded_circle_outline()
+            .map(ShapeBorderValue::RoundedOutline)
     }
 
     fn rounded_circle_outline(&self) -> Option<RoundedCircleOutline> {
@@ -1180,7 +1463,15 @@ impl OvalBorder {
     }
 }
 
+impl OutlinedBorder for OvalBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for OvalBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Oval(*self))
     }
@@ -1276,13 +1567,32 @@ impl<R: Copy + Into<BorderRadiusGeometry>> BeveledRectangleBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for BeveledRectangleBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for BeveledRectangleBorder<R> {
+    outlined_projection!();
+    interpolate_radius_family!(BeveledRectangleBorder, Beveled);
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
-        Some(ShapeBorderValue::Beveled(self.side, self.border_radius.into()))
+        Some(ShapeBorderValue::Beveled(
+            self.side,
+            self.border_radius.into(),
+        ))
+    }
+
+    fn needs_text_direction(&self) -> bool {
+        !matches!(self.border_radius.into(), BorderRadiusGeometry::Physical(_))
     }
 
     fn scaled(&self, factor: f32) -> Option<Rc<dyn ShapeBorder>> {
-        Some(Rc::new(BeveledRectangleBorder::new(self.side.scale(factor), self.border_radius.into() * factor)))
+        Some(Rc::new(BeveledRectangleBorder::new(
+            self.side.scale(factor),
+            self.border_radius.into() * factor,
+        )))
     }
 
     fn dimensions(&self, _: Option<TextDirection>) -> EdgeInsets {
@@ -1641,7 +1951,9 @@ impl StarBorder {
     ///
     /// Returns the offending property constraint when a change is invalid.
     pub fn try_copy_with(mut self, changes: StarBorderUpdate) -> Result<Self, StarBorderError> {
-        let ratio = changes.inner_radius_ratio.unwrap_or_else(|| self.inner_ratio());
+        let ratio = changes
+            .inner_radius_ratio
+            .unwrap_or_else(|| self.inner_ratio());
         let point_rounding = changes.point_rounding.unwrap_or(self.point_rounding);
         let valley_rounding = changes.valley_rounding.unwrap_or(self.valley_rounding);
         check_rounding(point_rounding, valley_rounding)?;
@@ -1679,7 +1991,10 @@ impl StarBorder {
     }
 
     /// The valleys' radius ratio; a polygon's is `cos(π / sides)`.
-    #[expect(clippy::cast_possible_truncation, reason = "evaluate the two-sided limit before narrowing")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "evaluate the two-sided limit before narrowing"
+    )]
     #[must_use]
     pub fn inner_ratio(&self) -> f32 {
         self.inner_radius_ratio
@@ -1701,7 +2016,7 @@ impl StarBorder {
         }
     }
 
-    fn generate(&self, rect: Rect) -> Path {
+    fn generate(&self, bounds: PaintRect) -> Path {
         StarGenerator {
             points: f64::from(self.points),
             inner_radius_ratio: f64::from(self.inner_ratio()),
@@ -1710,7 +2025,15 @@ impl StarBorder {
             rotation: f64::from(self.rotation_radians),
             squash: f64::from(self.squash),
         }
-        .generate(rect)
+        .generate(bounds)
+    }
+
+    fn paint_in_bounds(&self, canvas: &mut Canvas, bounds: PaintRect) {
+        if self.side.style == BorderStyle::None {
+            return;
+        }
+        let path = self.generate(bounds.inflate(self.side.stroke_offset() / 2.0));
+        stroke(canvas, &self.side, path);
     }
 }
 
@@ -1766,7 +2089,9 @@ impl StarBorder {
             (true, _, _) => self.circle_phase(circle, local as f32, true),
             (false, _, 0) => self.circle_phase(circle, local as f32, false),
             (false, 2, _) => Rc::new(RoundedCircleOutline::from(circle).interpolate(other, local)),
-            (false, 3, 1) => Rc::new(RoundedCircleOutline::from(circle).interpolate(stadium, local)),
+            (false, 3, 1) => {
+                Rc::new(RoundedCircleOutline::from(circle).interpolate(stadium, local))
+            }
             (false, _, _) => Rc::new(stadium.interpolate(other, local)),
         })
     }
@@ -1798,7 +2123,15 @@ impl StarBorder {
     }
 }
 
+impl OutlinedBorder for StarBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for StarBorder {
+    outlined_projection!();
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Star(*self))
     }
@@ -1809,7 +2142,11 @@ impl ShapeBorder for StarBorder {
 
     fn lerp_from(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
         let Some(other) = other else {
-            return self.scaled(t);
+            return match t {
+                0. => None,
+                1. => Some(Rc::new(*self)),
+                _ => self.scaled(t),
+            };
         };
         if let Some(star) = other.star_geometry() {
             return Some(Rc::new(incular_core::Lerp::lerp(&star, self, t)));
@@ -1819,7 +2156,11 @@ impl ShapeBorder for StarBorder {
 
     fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
         let Some(other) = other else {
-            return self.scaled(1. - t);
+            return match t {
+                0. => Some(Rc::new(*self)),
+                1. => None,
+                _ => self.scaled(1. - t),
+            };
         };
         if let Some(star) = other.star_geometry() {
             return Some(Rc::new(incular_core::Lerp::lerp(self, &star, t)));
@@ -1835,19 +2176,15 @@ impl ShapeBorder for StarBorder {
     }
 
     fn outer_path(&self, rect: Rect) -> Path {
-        self.generate(rect)
+        self.generate(PaintRect::from_rect(rect))
     }
 
     fn inner_path(&self, rect: Rect) -> Path {
-        self.generate(inflate(rect, -self.side.stroke_inset()))
+        self.generate(PaintRect::from_rect(rect).inflate(-self.side.stroke_inset()))
     }
 
     fn paint(&self, canvas: &mut Canvas, rect: Rect) {
-        if self.side.style == BorderStyle::None {
-            return;
-        }
-        let path = self.generate(inflate(rect, self.side.stroke_offset() / 2.0));
-        stroke(canvas, &self.side, path);
+        self.paint_in_bounds(canvas, PaintRect::from_rect(rect));
     }
 }
 
@@ -1927,19 +2264,17 @@ impl StarGenerator {
         clippy::cast_possible_truncation,
         reason = "path coordinates are f32; f64 math is narrowed on output"
     )]
-    fn generate(&self, rect: Rect) -> Path {
-        let width = f64::from(rect.size.width);
-        let height = f64::from(rect.size.height);
-        if !width.is_finite() || !height.is_finite() || width <= 0.0 || height <= 0.0 {
-            // No drawable area. Computing the scale here divides by a zero
-            // diameter and can propagate NaNs through the rendering path.
+    fn generate(&self, bounds: PaintRect) -> Path {
+        let width = f64::from(bounds.width);
+        let height = f64::from(bounds.height);
+        if !width.is_finite() || !height.is_finite() || width == 0.0 || height == 0.0 {
             return Path::builder().build();
         }
         let shortest = width.min(height);
         let radius = shortest / 2.0;
         let center = Point::new(
-            f64::from(rect.origin.x) + width / 2.0,
-            f64::from(rect.origin.y) + height / 2.0,
+            f64::from(bounds.origin.x) + width / 2.0,
+            f64::from(bounds.origin.y) + height / 2.0,
         );
         const MIN_INNER_RADIUS_RATIO: f64 = 0.002;
         let mapped_inner_radius_ratio =
@@ -2085,30 +2420,59 @@ impl StarGenerator {
         points: &[PointInfo],
         map: impl Fn(Point) -> Offset,
     ) {
-        builder.move_to(map(points[0].point_arc1));
+        let mut last = map(points[0].point_arc1);
+        builder.move_to(last);
         let point_angle = get_angle(points[0].valley, points[0].point, points[1].valley);
         let point_weight = get_weight(point_angle) as f32;
         let valley_angle = get_angle(points[1].point, points[1].valley, points[0].point);
         let valley_weight = get_weight(valley_angle) as f32;
-        // Flutter compares these radian angles with 180 as well as 0.
+        let line_to = |builder: &mut incular_rendering::PathBuilder, last: &mut Offset, to| {
+            if *last != to {
+                builder.line_to(to);
+                *last = to;
+            }
+        };
+        let arc_to = |builder: &mut incular_rendering::PathBuilder,
+                      last: &mut Offset,
+                      control,
+                      to,
+                      angle,
+                      weight| {
+            // A sharp corner has coincident conic points. It contributes
+            // only its adjoining straight edges. Expanding that constant
+            // conic into cubics perturbs it by a few ulps, which makes a
+            // stroker see tiny loops and can discard the entire outline.
+            if *last == control && control == to {
+                return;
+            }
+            // Flutter compares these radian angles with 180 as well as 0.
+            if angle != 180.0 && angle != 0.0 {
+                builder.conic_to(control, to, weight);
+                *last = to;
+            } else {
+                line_to(builder, last, to);
+            }
+        };
         for (i, point) in points.iter().enumerate() {
             let next_point = points[(i + 1) % points.len()];
-            builder.line_to(map(point.point_arc1));
-            if point_angle != 180.0 && point_angle != 0.0 {
-                builder.conic_to(map(point.point), map(point.point_arc2), point_weight);
-            } else {
-                builder.line_to(map(point.point_arc2));
-            }
-            builder.line_to(map(point.valley_arc2));
-            if valley_angle != 180.0 && valley_angle != 0.0 {
-                builder.conic_to(
-                    map(next_point.valley),
-                    map(next_point.valley_arc1),
-                    valley_weight,
-                );
-            } else {
-                builder.line_to(map(next_point.valley_arc1));
-            }
+            line_to(builder, &mut last, map(point.point_arc1));
+            arc_to(
+                builder,
+                &mut last,
+                map(point.point),
+                map(point.point_arc2),
+                point_angle,
+                point_weight,
+            );
+            line_to(builder, &mut last, map(point.valley_arc2));
+            arc_to(
+                builder,
+                &mut last,
+                map(next_point.valley),
+                map(next_point.valley_arc1),
+                valley_angle,
+                valley_weight,
+            );
         }
         builder.close();
     }
@@ -2240,13 +2604,32 @@ impl<R: Copy + Into<BorderRadiusGeometry>> ContinuousRectangleBorder<R> {
     }
 }
 
+impl<R: Copy + Into<BorderRadiusGeometry>> OutlinedBorder for ContinuousRectangleBorder<R> {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for ContinuousRectangleBorder<R> {
+    outlined_projection!();
+    interpolate_radius_family!(ContinuousRectangleBorder, Continuous);
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
-        Some(ShapeBorderValue::Continuous(self.side, self.border_radius.into()))
+        Some(ShapeBorderValue::Continuous(
+            self.side,
+            self.border_radius.into(),
+        ))
+    }
+
+    fn needs_text_direction(&self) -> bool {
+        !matches!(self.border_radius.into(), BorderRadiusGeometry::Physical(_))
     }
 
     fn scaled(&self, factor: f32) -> Option<Rc<dyn ShapeBorder>> {
-        Some(Rc::new(ContinuousRectangleBorder::new(self.side.scale(factor), self.border_radius.into() * factor)))
+        Some(Rc::new(ContinuousRectangleBorder::new(
+            self.side.scale(factor),
+            self.border_radius.into() * factor,
+        )))
     }
 
     fn dimensions(&self, _: Option<TextDirection>) -> EdgeInsets {
@@ -2285,7 +2668,11 @@ impl<R: Copy + Into<BorderRadiusGeometry>> ShapeBorder for ContinuousRectangleBo
         {
             return;
         }
-        stroke(canvas, &self.side, self.outer_path_with_direction(rect, direction));
+        stroke(
+            canvas,
+            &self.side,
+            self.outer_path_with_direction(rect, direction),
+        );
     }
 }
 
@@ -2389,6 +2776,13 @@ impl LinearBorderEdge {
             a.size + (b.size - a.size) * t,
             a.alignment + (b.alignment - a.alignment) * t,
         ))
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// instance. Otherwise the result is owned.
+    #[must_use]
+    pub fn lerp_ref<'a>(a: Option<&'a Self>, b: Option<&'a Self>, t: f32) -> Option<Cow<'a, Self>> {
+        super::lerp_borrowed(a, b, t, Self::lerp)
     }
 }
 
@@ -2552,7 +2946,35 @@ fn hairline() -> Stroke {
     }
 }
 
+impl OutlinedBorder for LinearBorder {
+    fn outline_side(&self) -> BorderSide {
+        self.side
+    }
+}
+
 impl ShapeBorder for LinearBorder {
+    outlined_projection!();
+
+    fn lerp_from(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+        let Some(other) = other else {
+            return self.scaled(t);
+        };
+        let ShapeBorderValue::Linear(from) = other.equality_value()? else {
+            return None;
+        };
+        Some(Rc::new(incular_core::Lerp::lerp(&from, self, t)))
+    }
+
+    fn lerp_to(&self, other: Option<&dyn ShapeBorder>, t: f32) -> Option<Rc<dyn ShapeBorder>> {
+        let Some(other) = other else {
+            return self.scaled(1. - t);
+        };
+        let ShapeBorderValue::Linear(to) = other.equality_value()? else {
+            return None;
+        };
+        Some(Rc::new(incular_core::Lerp::lerp(self, &to, t)))
+    }
+
     fn equality_value(&self) -> Option<ShapeBorderValue<'_>> {
         Some(ShapeBorderValue::Linear(*self))
     }
@@ -2561,12 +2983,14 @@ impl ShapeBorder for LinearBorder {
         Some(Rc::new(self.scale(factor)))
     }
 
-    fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
+    fn dimensions_geometry(&self) -> EdgeInsetsGeometry {
         let [start, top, end, bottom] = self.insets();
-        match direction.unwrap_or(TextDirection::Ltr) {
-            TextDirection::Ltr => EdgeInsets::only(start, top, end, bottom),
-            TextDirection::Rtl => EdgeInsets::only(end, top, start, bottom),
-        }
+        EdgeInsetsGeometry::directional(start, top, end, bottom)
+    }
+
+    fn dimensions(&self, direction: Option<TextDirection>) -> EdgeInsets {
+        self.dimensions_geometry()
+            .resolve(direction.unwrap_or(TextDirection::Ltr))
     }
 
     fn outer_path(&self, rect: Rect) -> Path {
@@ -2606,21 +3030,23 @@ impl ShapeBorder for LinearBorder {
             bottom,
         } = self.dimensions(direction);
         let color = self.side.color;
-        let mut draw_edge = |edge: Rect| {
+        // Flutter keeps signed paint coordinates when the two horizontal
+        // insets exceed the box height. These are edge vertices, not layout
+        // sizes; a negative height reverses the filled contour.
+        let mut draw_edge = |[x, y, width, height]: [f32; 4]| {
             let mut builder = Path::builder();
-            let (x, y) = (edge.origin.x, edge.origin.y);
             builder.move_to(Offset::new(x, y));
-            if edge.size.width == 0.0 {
-                builder.line_to(Offset::new(x, y + edge.size.height));
+            if width == 0.0 {
+                builder.line_to(Offset::new(x, y + height));
                 canvas.stroke_path(Arc::new(builder.build()), color, hairline());
-            } else if edge.size.height == 0.0 {
-                builder.line_to(Offset::new(x + edge.size.width, y));
+            } else if height == 0.0 {
+                builder.line_to(Offset::new(x + width, y));
                 canvas.stroke_path(Arc::new(builder.build()), color, hairline());
             } else {
                 builder
-                    .line_to(Offset::new(x + edge.size.width, y))
-                    .line_to(Offset::new(x + edge.size.width, y + edge.size.height))
-                    .line_to(Offset::new(x, y + edge.size.height))
+                    .line_to(Offset::new(x + width, y))
+                    .line_to(Offset::new(x + width, y + height))
+                    .line_to(Offset::new(x, y + height))
                     .close();
                 canvas.fill_path(
                     Arc::new(builder.build()),
@@ -2633,7 +3059,7 @@ impl ShapeBorder for LinearBorder {
         let vertical = |edge: LinearBorderEdge, x: f32, width: f32| {
             let height = inset_height * edge.size;
             let y = (inset_height - height) * ((edge.alignment + 1.0) / 2.0);
-            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+            [x, y, width, height]
         };
         let horizontal = |edge: LinearBorderEdge, y: f32, height: f32| {
             let width = rect.size.width * edge.size;
@@ -2643,7 +3069,7 @@ impl ShapeBorder for LinearBorder {
             } else {
                 start_x
             };
-            Rect::from_origin_size(Offset::new(x, y), Size::new(width, height))
+            [x, y, width, height]
         };
         let left_edge = (rect.origin.x, left);
         let right_edge = (rect.origin.x + rect.size.width - right, right);

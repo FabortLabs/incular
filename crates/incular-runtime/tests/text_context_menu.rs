@@ -252,22 +252,42 @@ fn selection_area_right_click_on_macos_selects_the_word_to_copy() {
 
 #[test]
 fn right_click_focus_keeps_the_hit_word_or_caret_and_preserves_both_selection_orders() {
+    use incular_config::TargetPlatform;
+    use incular_text::SelectionChangedCause::Tap;
+
     for (platform, word_on_first_click) in [
-        (TextShortcutPlatform::Ios, true),
-        (TextShortcutPlatform::MacOs, true),
-        (TextShortcutPlatform::Android, false),
-        (TextShortcutPlatform::Linux, false),
-        (TextShortcutPlatform::Windows, false),
+        (TargetPlatform::Ios, true),
+        (TargetPlatform::MacOs, true),
+        (TargetPlatform::Android, false),
+        (TargetPlatform::Fuchsia, false),
+        (TargetPlatform::Linux, false),
+        (TargetPlatform::Windows, false),
     ] {
-        let (mut runtime, controller, _) = mount("one two three four five", platform);
+        let changes = Rc::new(RefCell::new(Vec::new()));
+        let (mut runtime, controller, _) = mount_with(
+            "one two three four five six seven",
+            TextShortcutPlatform::Linux,
+            |field| {
+                field.on_selection_changed({
+                    let changes = changes.clone();
+                    move |selection, cause| changes.borrow_mut().push((selection, cause))
+                })
+            },
+        );
+        runtime.set_text_target_platform(platform);
         let field = runtime.tree().text_field_at(Offset::new(20., 10.)).unwrap();
         controller.set_selection(TextSelection::collapsed(10));
         runtime.run_frame(bounds()).unwrap();
-        let glyph = runtime.tree().text_field_input_geometry(field).unwrap().caret_rect;
+        let glyph = runtime
+            .tree()
+            .text_field_input_geometry(field)
+            .unwrap()
+            .caret_rect;
         let pos = Offset::new(glyph.origin.x, glyph.origin.y + glyph.size.height / 2.0);
         controller.set_selection(TextSelection::collapsed(0));
         runtime.run_frame(bounds()).unwrap();
 
+        assert!(changes.borrow().is_empty(), "{platform:?}");
         secondary_click(&mut runtime, pos);
         assert_eq!(runtime.focused_element(), Some(field), "{platform:?}");
         let selection = controller.selection();
@@ -277,10 +297,14 @@ fn right_click_focus_keeps_the_hit_word_or_caret_and_preserves_both_selection_or
             assert_eq!(selection, TextSelection::collapsed(10), "{platform:?}");
         }
 
+        assert_eq!(*changes.borrow(), [(selection, Tap)], "{platform:?}");
+        changes.borrow_mut().clear();
+
         for selection in [TextSelection::new(3, 20), TextSelection::new(20, 3)] {
             controller.set_selection(selection);
             secondary_click(&mut runtime, pos);
             assert_eq!(controller.selection(), selection, "{platform:?}");
+            assert!(changes.borrow().is_empty(), "{platform:?}");
         }
     }
 }
@@ -520,16 +544,18 @@ fn flutter_text_selection_actions_send_the_unmodified_string_on_platform() {
 #[test]
 fn selectable_region_share_matches_android_long_press_and_clears_selection() {
     use ContextMenuButtonType::{Copy, SelectAll, Share};
+    use incular_config::TargetPlatform;
     use incular_core::PRIMARY_POINTER_BUTTON;
     use incular_platform::{TextSelectionAction, TextSelectionActionRequest};
     use std::time::{Duration, Instant};
 
     for platform in [
-        TextShortcutPlatform::Android,
-        TextShortcutPlatform::Ios,
-        TextShortcutPlatform::Linux,
-        TextShortcutPlatform::MacOs,
-        TextShortcutPlatform::Windows,
+        TargetPlatform::Android,
+        TargetPlatform::Ios,
+        TargetPlatform::Fuchsia,
+        TargetPlatform::Linux,
+        TargetPlatform::MacOs,
+        TargetPlatform::Windows,
     ] {
         use incular_widgets::{Directionality, SelectableRegion, Text};
         let shown: Shown = Rc::default();
@@ -540,9 +566,11 @@ fn selectable_region_share_matches_android_long_press_and_clears_selection() {
                 IgnorePointer::new(SizedBox::shrink()).into()
             }
         });
-        let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
-        runtime.set_text_shortcut_platform(platform);
+        let mut runtime =
+            Runtime::new(Directionality::new(TextDirection::Ltr, region).into()).unwrap();
+        runtime.set_text_target_platform(platform);
         runtime.run_frame(bounds()).unwrap();
+        assert!(shown.borrow().is_empty(), "{platform:?}");
         let label = runtime
             .tree()
             .selectable_text_at(Offset::new(4., 8.))
@@ -558,6 +586,17 @@ fn selectable_region_share_matches_android_long_press_and_clears_selection() {
             (PointerPhase::Up, 0, released),
         ] {
             runtime.run_frame_at(bounds(), time).unwrap();
+            if phase == PointerPhase::Up {
+                assert_eq!(
+                    runtime
+                        .tree()
+                        .selectable_text_editing_value(label)
+                        .unwrap()
+                        .1,
+                    TextSelection::new(4, 7),
+                    "{platform:?}"
+                );
+            }
             let _ = runtime.handle_input_at(
                 InputEvent::PointerWithMetadata {
                     pointer: 1,
@@ -583,7 +622,7 @@ fn selectable_region_share_matches_android_long_press_and_clears_selection() {
             "{platform:?}"
         );
         let menu = last(&shown);
-        if platform == TextShortcutPlatform::Android {
+        if platform == TargetPlatform::Android {
             assert_eq!(types(&menu), vec![Copy, Share, SelectAll]);
             menu.button_items[1].press();
             let mut runtime = process(runtime);
@@ -687,4 +726,137 @@ fn paste_button_replaces_selection_closes_the_live_toolbar_and_keeps_focus() {
     assert!(!toolbar.is_showing());
     assert_eq!(runtime.focused_element(), Some(field));
     assert_eq!(runtime.tree().render_id(field), render);
+}
+
+#[test]
+fn right_click_mounts_the_supplied_context_menu_widget() {
+    use incular_widgets::{Align, Alignment, TextSelectionGestureDetectorBuilder, internal::Key};
+
+    let controller = TextEditingController::with_text("You make wine from sour grapes");
+    let key = Key::from("compiled editor toolbar");
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .context_menu_builder({
+            let key = key.clone();
+            move |_, _| {
+                Align::new(
+                    Alignment::TOP_LEFT,
+                    Widget::from(SizedBox::square(24.)).with_key(key.clone()),
+                )
+                .into()
+            }
+        });
+    let field = TextSelectionGestureDetectorBuilder::new().build_gesture_detector(field);
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    runtime.run_frame(bounds()).unwrap();
+    let field = runtime.tree().text_field_at(Offset::new(1., 7.)).unwrap();
+    let origin = runtime.tree().element_bounds(field).unwrap().origin;
+    assert!(runtime.tree().element_with_key(&key).is_none());
+    secondary_click(&mut runtime, origin + Offset::new(0., 7.));
+    let overlay = runtime
+        .tree()
+        .element_with_key(&key)
+        .expect("the actual menu widget mounted");
+    assert_eq!(
+        runtime.tree().element_bounds(overlay).unwrap().size,
+        Size::new(24., 24.)
+    );
+    assert_eq!(runtime.focused_element(), Some(field));
+}
+
+#[test]
+fn editable_process_text_replaces_only_the_originating_writable_selection() {
+    use incular_config::TargetPlatform;
+    use incular_platform::ProcessTextAction;
+    use incular_widgets::ContextMenuButtonKind::ProcessText;
+
+    for (platform, read_only, obscure, collapsed, change_before_reply) in [
+        (TargetPlatform::Android, false, false, false, false),
+        (TargetPlatform::Android, true, false, false, false),
+        (TargetPlatform::Android, false, false, false, true),
+        (TargetPlatform::Android, false, true, false, false),
+        (TargetPlatform::Android, false, false, true, false),
+        (TargetPlatform::Fuchsia, false, false, false, false),
+        (TargetPlatform::Ios, false, false, false, false),
+        (TargetPlatform::Linux, false, false, false, false),
+        (TargetPlatform::MacOs, false, false, false, false),
+        (TargetPlatform::Windows, false, false, false, false),
+    ] {
+        let (mut runtime, editor, shown) =
+            mount_with("A 🦀 word!", TextShortcutPlatform::Android, |field| {
+                field.read_only(read_only).obscure_text(obscure)
+            });
+        runtime.set_text_target_platform(platform);
+        runtime.set_process_text_actions(vec![ProcessTextAction {
+            id: "example/.Transform".into(),
+            label: "Transform".into(),
+        }]);
+        let selection = TextSelection::new(if collapsed { 2 } else { 6 }, 2);
+        secondary_click(&mut runtime, Offset::new(12., 10.));
+        let field = runtime.focused_element().expect("focused editor");
+        let retained_menu = runtime.tree().text_field_context_menu(field).unwrap();
+        retained_menu.hide();
+        editor.set_selection(selection);
+        assert!(runtime.show_editable_text_toolbar(field), "{platform:?}");
+        runtime.run_frame(bounds()).unwrap();
+        let menu = last(&shown);
+        if platform == TargetPlatform::Fuchsia {
+            assert!(!types(&menu).contains(&ContextMenuButtonType::Share));
+        }
+
+        let action = menu
+            .button_items
+            .iter()
+            .find(|item| item.kind() == ProcessText);
+        if platform != TargetPlatform::Android || obscure || collapsed {
+            assert!(
+                action.is_none(),
+                "{platform:?}, obscure={obscure}, collapsed={collapsed}"
+            );
+            assert!(runtime.take_process_text_requests().is_empty());
+            continue;
+        }
+        let action = action.expect("Android editable processing action");
+        assert_eq!(menu.button_items.last().unwrap().kind(), ProcessText);
+        assert_eq!(action.label.as_deref(), Some("Transform"));
+        action.press();
+        let mut runtime = process(runtime);
+        let [failed] = runtime.take_process_text_requests().try_into().unwrap();
+        runtime.complete_process_text_request(failed.token, false);
+        assert!(retained_menu.is_showing());
+        assert_eq!(editor.selection(), selection);
+        action.press();
+        runtime = process(runtime);
+        let [request] = runtime.take_process_text_requests().try_into().unwrap();
+        assert_ne!(failed.token, request.token);
+        assert_eq!(request.action_id, "example/.Transform");
+        assert_eq!(request.text, "🦀");
+        assert_eq!(request.read_only, read_only);
+        if change_before_reply {
+            editor.set_selection(TextSelection::collapsed(6));
+        }
+        runtime.complete_process_text_result(request.token, Some("星".into()));
+        runtime.run_frame(bounds()).unwrap();
+        assert_eq!(
+            editor.text(),
+            if read_only || change_before_reply {
+                "A 🦀 word!"
+            } else {
+                "A 星 word!"
+            }
+        );
+        if !read_only && !change_before_reply {
+            assert_eq!(editor.selection(), TextSelection::collapsed("A 星".len()));
+        }
+        if !change_before_reply {
+            assert!(
+                !runtime
+                    .tree()
+                    .text_field_context_menu(runtime.focused_element().unwrap())
+                    .unwrap()
+                    .is_showing()
+            );
+        }
+    }
 }

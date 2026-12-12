@@ -123,7 +123,7 @@ properties!(SerialTapCancelDetails, |d| [integer(
 )]
 .into());
 positioned_properties!(SerialTapUpDetails, |d| [
-    kind(Some(d.kind)),
+    kind(d.kind),
     integer("count", i64::from(d.count)),
 ]);
 properties!(ScaleStartDetails, |d| vec![
@@ -151,7 +151,7 @@ properties!(ScaleEndDetails, |d| vec![
 positioned_properties!(TapDownDetails, |d| [kind(Some(d.kind))]);
 positioned_properties!(TapUpDetails, |d| [kind(Some(d.kind))]);
 positioned_properties!(TapDragDownDetails, |d| [
-    kind(Some(d.kind)),
+    kind(d.kind),
     tap_count(d.consecutive_tap_count)
 ]);
 positioned_properties!(TapDragUpDetails, |d| [
@@ -160,14 +160,14 @@ positioned_properties!(TapDragUpDetails, |d| [
 ]);
 positioned_properties!(TapDragStartDetails, |d| [
     stamp(d.source_time),
-    kind(Some(d.kind)),
+    kind(d.kind),
     tap_count(d.consecutive_tap_count),
 ]);
 positioned_properties!(TapDragUpdateDetails, |d| [
     stamp(d.source_time),
     offset("delta", d.delta),
     number("primaryDelta", d.primary_delta),
-    kind(Some(d.kind)),
+    kind(d.kind),
     offset("offsetFromOrigin", d.offset_from_origin),
     offset("localOffsetFromOrigin", d.local_offset_from_origin),
     tap_count(d.consecutive_tap_count),

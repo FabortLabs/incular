@@ -212,7 +212,7 @@ fn mixed_borders_merge_only_if_they_do_not_compete_for_horizontal_edges() {
 
 #[test]
 fn directional_add_normalizes_empty_sides_and_layers_conflicting_colors() {
-    use incular_widgets::{BoxBorderLayer, BorderStyle};
+    use incular_widgets::{BorderStyle, BoxBorderLayer};
 
     let magenta = BorderSide::solid(Color::rgba(255, 0, 255, 255), 3.);
     let double = BorderSide::solid(magenta.color, 6.);
@@ -228,7 +228,10 @@ fn directional_add_normalizes_empty_sides_and_layers_conflicting_colors() {
     let assert_merged = |actual: BoxBorderStack, expected| {
         assert_eq!(actual.layers(), &[BoxBorderLayer::Directional(expected)]);
     };
-    assert_merged(top(yellow) + end(magenta), directional(yellow, none, magenta, none));
+    assert_merged(
+        top(yellow) + end(magenta),
+        directional(yellow, none, magenta, none),
+    );
     assert_merged(bottom(magenta) + bottom(magenta), bottom(double));
     assert_merged(
         directional(none, magenta, inactive, none) + end(yellow),
@@ -243,7 +246,12 @@ fn directional_add_normalizes_empty_sides_and_layers_conflicting_colors() {
         ]
     );
     assert_merged(top(magenta) + top(magenta), top(double));
-    for actual in [top(inactive) + top(inactive), zero + zero, top(inactive) + zero, zero + top(inactive)] {
+    for actual in [
+        top(inactive) + top(inactive),
+        zero + zero,
+        top(inactive) + zero,
+        zero + top(inactive),
+    ] {
         assert_merged(actual.clone(), zero);
         assert_paint(&actual, Some(TextDirection::Ltr), &[]);
         assert_paint(&actual, Some(TextDirection::Rtl), &[]);
@@ -266,14 +274,25 @@ fn mixed_add_merges_compatible_edges_and_preserves_both_layer_orders() {
     let d_top = logical(side2, blank, blank, blank);
     let b_top = physical(side2, blank, blank, blank);
     let d_start = logical(blank, side1, blank, blank);
-    assert_eq!(physical(blank, blank, blank, blank).to_string(),
-        "Border.all(BorderSide(width: 0.0, style: none))");
-    assert_eq!(logical(blank, blank, blank, blank).to_string(), "BorderDirectional()");
+    assert_eq!(
+        physical(blank, blank, blank, blank).to_string(),
+        "Border.all(BorderSide(width: 0.0, style: none))"
+    );
+    assert_eq!(
+        logical(blank, blank, blank, blank).to_string(),
+        "BorderDirectional()"
+    );
     for actual in [b_left + d_top, d_top + b_left] {
-        single(actual, BoxBorderLayer::Physical(physical(side2, blank, blank, side1)));
+        single(
+            actual,
+            BoxBorderLayer::Physical(physical(side2, blank, blank, side1)),
+        );
     }
     for actual in [d_start + b_top, b_top + d_start] {
-        single(actual, BoxBorderLayer::Directional(logical(side2, side1, blank, blank)));
+        single(
+            actual,
+            BoxBorderLayer::Directional(logical(side2, side1, blank, blank)),
+        );
     }
 
     for (b_conflict, d_conflict, b_match, d_match, doubled) in [
@@ -310,17 +329,27 @@ fn mixed_add_merges_compatible_edges_and_preserves_both_layer_orders() {
             if (left != blank || right != blank) && (start != blank || end != blank) {
                 assert_eq!(
                     lhs.layers(),
-                    [BoxBorderLayer::Directional(directional), BoxBorderLayer::Physical(physical)]
+                    [
+                        BoxBorderLayer::Directional(directional),
+                        BoxBorderLayer::Physical(physical)
+                    ]
                 );
                 assert_eq!(
                     rhs.layers(),
-                    [BoxBorderLayer::Physical(physical), BoxBorderLayer::Directional(directional)]
+                    [
+                        BoxBorderLayer::Physical(physical),
+                        BoxBorderLayer::Directional(directional)
+                    ]
                 );
                 assert_eq!(lhs.to_string(), format!("{physical} + {directional}"));
                 assert_eq!(rhs.to_string(), format!("{directional} + {physical}"));
             } else {
                 let expected = if start == blank && end == blank {
-                    BoxBorderLayer::Physical(Border { top: double2, bottom: double2, ..physical })
+                    BoxBorderLayer::Physical(Border {
+                        top: double2,
+                        bottom: double2,
+                        ..physical
+                    })
                 } else {
                     BoxBorderLayer::Directional(BorderDirectional {
                         top: double2,
@@ -343,7 +372,10 @@ fn mixed_add_merges_compatible_edges_and_preserves_both_layer_orders() {
                 (TextDirection::Rtl, end, start),
             ] {
                 let dimensions = EdgeInsets::only(
-                    left.width + logical_left.width, 2., right.width + logical_right.width, 2.,
+                    left.width + logical_left.width,
+                    2.,
+                    right.width + logical_right.width,
+                    2.,
                 );
                 assert_eq!(lhs.dimensions(Some(direction)), dimensions);
                 assert_eq!(rhs.dimensions(Some(direction)), dimensions);
@@ -361,13 +393,22 @@ fn border_hashes_follow_the_painted_edge_instead_of_only_the_side_contents() {
         ..BorderDirectional::default()
     };
     let top = make_top();
-    let bottom = BorderDirectional { bottom: top.top, ..BorderDirectional::default() };
+    let bottom = BorderDirectional {
+        bottom: top.top,
+        ..BorderDirectional::default()
+    };
     assert_eq!(top, make_top());
     assert_eq!(hasher.hash_one(top), hasher.hash_one(make_top()));
     assert_ne!(hasher.hash_one(top), hasher.hash_one(bottom));
     assert_ne!(
-        hasher.hash_one(Border { top: top.top, ..Border::default() }),
-        hasher.hash_one(Border { bottom: bottom.bottom, ..Border::default() })
+        hasher.hash_one(Border {
+            top: top.top,
+            ..Border::default()
+        }),
+        hasher.hash_one(Border {
+            bottom: bottom.bottom,
+            ..Border::default()
+        })
     );
 
     for direction in [TextDirection::Ltr, TextDirection::Rtl] {
@@ -375,8 +416,13 @@ fn border_hashes_follow_the_painted_edge_instead_of_only_the_side_contents() {
             let mut canvas = Canvas::default();
             BoxBorderStack::from(border).paint_with_direction(&mut canvas, rect(), Some(direction));
             let list = canvas.finish();
-            let [PaintCommand::FillPath { path, brush: Brush::Solid(Color::BLACK), fill_rule }] =
-                list.commands()
+            let [
+                PaintCommand::FillPath {
+                    path,
+                    brush: Brush::Solid(Color::BLACK),
+                    fill_rule,
+                },
+            ] = list.commands()
             else {
                 panic!("expected just one painted edge: {list:?}");
             };

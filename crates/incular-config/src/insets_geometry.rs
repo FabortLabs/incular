@@ -2,6 +2,7 @@
 
 use incular_core::Lerp;
 use std::{
+    borrow::Cow,
     fmt,
     ops::{Add, Div, Mul, Neg, Rem, Sub},
 };
@@ -120,6 +121,17 @@ impl EdgeInsetsGeometry {
             (None, Some(b)) => Some(b * t),
             (Some(a), Some(b)) => Some(a.lerp(&b, t)),
         }
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
     }
 
     /// Floors each unresolved edge at zero before physical and logical

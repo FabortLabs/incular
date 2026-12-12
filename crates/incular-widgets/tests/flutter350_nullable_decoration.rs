@@ -107,6 +107,7 @@ fn nullable_box_and_shape_keep_image_geometry_and_scale_opacity() {
                 (&value.gradient, &value.image)
             }
             Decoration::Shape(value) => (&value.gradient, &value.image),
+            Decoration::Logo(_) => unreachable!("the input is a box or shape"),
         };
         let Some(Brush::LinearGradient(brush)) = brush else {
             panic!("expected gradient");

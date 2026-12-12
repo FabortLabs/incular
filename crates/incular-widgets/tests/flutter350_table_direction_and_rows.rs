@@ -102,6 +102,42 @@ fn explicit_table_rejects_an_empty_row_after_a_nonempty_row() {
 }
 
 #[test]
+fn empty_explicit_rows_report_the_missing_cell_but_a_text_cell_mounts() {
+    let table = Table::from_rows([TableRow::new([Text::new("A")])]).unwrap();
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(Directionality::new(TextDirection::Ltr, table).into())
+        .unwrap();
+    tree.layout(Constraints::tight(HOST)).unwrap();
+    let table = tree.children(root).unwrap()[0];
+    let cells = tree.children(table).unwrap();
+    assert_eq!(cells.len(), 1);
+    assert!(tree.element_bounds(cells[0]).unwrap().size.height > 0.);
+
+    for rows in [
+        vec![TableRow::default()],
+        vec![TableRow::default(), TableRow::default()],
+    ] {
+        let error = Table::from_rows(rows).unwrap_err();
+        assert_eq!(
+            error,
+            TableRowLengthError {
+                row: 0,
+                expected: 1,
+                actual: 0
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            concat!(
+                "One or more TableRow have no children.\n",
+                "Every TableRow in a Table must have at least one child, so there is no empty row.",
+            )
+        );
+    }
+}
+
+#[test]
 fn explicit_rows_keep_cell_order_and_empty_tables_are_valid() {
     let left = TableRow::new([SizedBox::square(20.), SizedBox::square(20.)]);
     let right = TableRow::builder()
@@ -112,16 +148,33 @@ fn explicit_rows_keep_cell_order_and_empty_tables_are_valid() {
         .build();
     let explicit = Table::from_rows([left.clone(), right.clone()]).unwrap();
     let flat = Table::new(2, left.children().iter().chain(right.children()).cloned());
-    assert_eq!(explicit, flat);
+    // Geometry agrees, but explicit rows own reconciliation scopes,
+    // whereas flat tables retain their whole-list identity policy.
+    assert_ne!(explicit, flat);
     assert_eq!(Table::from_rows([]).unwrap(), Table::default());
-    assert_eq!(
-        Table::from_rows([TableRow::default(), TableRow::default()]).unwrap(),
-        Table::default()
-    );
-    let mut tree = WidgetTree::new();
-    tree.mount(Directionality::new(TextDirection::Ltr, explicit).into())
-        .unwrap();
-    tree.layout(Constraints::tight(HOST)).unwrap();
+    for table in [explicit, flat] {
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(Directionality::new(TextDirection::Ltr, table).into())
+            .unwrap();
+        tree.layout(Constraints::tight(HOST)).unwrap();
+        let table = tree.children(root).unwrap()[0];
+        let sizes: Vec<_> = tree
+            .children(table)
+            .unwrap()
+            .iter()
+            .map(|&cell| tree.element_bounds(cell).unwrap().size)
+            .collect();
+        assert_eq!(
+            sizes,
+            [
+                Size::new(400., 20.),
+                Size::new(400., 20.),
+                Size::new(400., 30.),
+                Size::new(400., 30.),
+            ]
+        );
+    }
 }
 
 #[test]
@@ -176,4 +229,67 @@ fn retained_columns_follow_ambient_direction_until_explicitly_overridden() {
     tree.layout(Constraints::tight(HOST)).unwrap();
     assert_eq!(lefts(&tree), [0., 56.]);
     assert_eq!(tree.element_with_key(&Key::Value(0)), first);
+}
+
+#[test]
+fn table_defaults_give_equal_text_cell_sizes_in_both_directions_without_strokes() {
+    use incular_rendering::PaintCommand;
+
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        let rows = [["AAAAAA", "B", "C"], ["D", "EEE", "F"], ["G", "H", "III"]]
+            .into_iter()
+            .enumerate()
+            .map(|(row, labels)| {
+                TableRow::new(labels.into_iter().enumerate().map(move |(column, label)| {
+                    Widget::from(Text::new(label)).with_key(Key::Value((3 * row + column) as u64))
+                }))
+            });
+        let table = Table::from_rows(rows).unwrap();
+        let mut tree = WidgetTree::new();
+        tree.mount(Directionality::new(direction, table).into())
+            .unwrap();
+        tree.layout(Constraints::tight(HOST)).unwrap();
+        let boxes = [0, 3, 6, 1].map(|key| {
+            let element = tree.element_with_key(&Key::Value(key)).unwrap();
+            tree.render_size(tree.render_id(element).unwrap()).unwrap()
+        });
+        assert!(boxes[0].width > 260. && boxes[0].height > 0.);
+        assert_eq!(boxes[0], boxes[1]);
+        assert_eq!(boxes[0], boxes[2]);
+        assert_eq!(boxes[0], boxes[3]);
+
+        assert!(!tree.paint().commands().iter().any(|command| matches!(
+            command,
+            PaintCommand::Border { .. } | PaintCommand::StrokePath { .. }
+        )));
+    }
+}
+
+#[test]
+fn nested_table_and_text_are_each_exactly_one_render_level_apart() {
+    let text_key = Key::Value(20);
+    let inner_key = Key::Value(21);
+    let outer_key = Key::Value(22);
+    let text = Widget::from(Text::new("AAAAAA")).with_key(text_key.clone());
+    let inner = Table::from_rows([TableRow::new([
+        text,
+        Text::new("B").into(),
+        Text::new("C").into(),
+    ])])
+    .unwrap();
+    let inner = Widget::from(inner).with_key(inner_key.clone());
+    let outer = Table::from_rows([TableRow::new([inner])]).unwrap();
+    let outer = Widget::from(outer).with_key(outer_key.clone());
+    let mut tree = WidgetTree::new();
+    tree.mount(Directionality::new(TextDirection::Ltr, outer).into())
+        .unwrap();
+    tree.layout(Constraints::tight(HOST)).unwrap();
+    tree.verify_invariants().unwrap();
+    let [outer, inner, text] = [outer_key, inner_key, text_key].map(|key| {
+        tree.render_id(tree.element_with_key(&key).unwrap())
+            .unwrap()
+    });
+    assert!(tree.paints_child(outer, inner));
+    assert!(tree.paints_child(inner, text));
+    assert!(!tree.paints_child(outer, text));
 }

@@ -80,9 +80,35 @@ fn invoke_method_returns_success_envelope_value() {
     wire.check_calls(&["ch7"]);
 }
 
+// services/use_platform_channel_without_initialization_test.dart:13.
+#[test]
+fn a_headless_channel_uses_only_the_transport_supplied_for_each_call() {
+    const CHANNEL: Channel = Channel::new("mock");
+    let mut first = Wire::success(json!(11));
+    let mut second = Wire::success(json!(22));
+
+    assert_eq!(
+        finish(CHANNEL.invoke(&mut first, "sayHello", json!("hello"))).unwrap(),
+        11
+    );
+    assert!(second.calls.is_empty());
+    assert_eq!(
+        finish(CHANNEL.invoke(&mut second, "sayHello", json!("hello"))).unwrap(),
+        22
+    );
+    first.check_calls(&["mock"]);
+    second.check_calls(&["mock"]);
+    drop(first);
+    assert_eq!(
+        finish(CHANNEL.invoke(&mut second, "sayHello", json!("hello"))).unwrap(),
+        22
+    );
+    second.check_calls(&["mock", "mock"]);
+}
+
 #[test]
 fn invoke_propagates_exact_platform_code_message_and_details() {
-    let details = json!({"a": 42, "b": 3.14});
+    let details = json!({"a": 42, "b": 2.5});
     let expected = PlatformException {
         code: "bad".into(),
         message: Some("Something happened".into()),
@@ -134,25 +160,74 @@ fn list_and_map_results_preserve_null_instead_of_converting_to_empty() {
 }
 
 #[test]
-fn typed_list_and_map_decode_nonempty_values_and_reject_bad_elements() {
-    let mut list = Wire::success(json!(["hello", "world"]));
+fn raw_typed_and_list_calls_deliver_the_same_nonempty_list() {
+    let expected = vec![String::from("hello"), String::from("world")];
+    let wire_value = json!(["hello", "world"]);
+    let mut transport = Wire::success(wire_value.clone());
     assert_eq!(
-        finish(REQUIRED.invoke_list::<String, _>(&mut list, "sayHello", json!("hello"))).unwrap(),
-        Some(vec![String::from("hello"), String::from("world")])
+        finish(REQUIRED.invoke(&mut transport, "sayHello", json!("hello"))).unwrap(),
+        wire_value,
     );
-    let mut map = Wire::success(json!({"hello": "world"}));
     assert_eq!(
-        finish(REQUIRED.invoke_map::<String, _>(&mut map, "sayHello", json!("hello"))).unwrap(),
-        Some(BTreeMap::from([(
-            String::from("hello"),
-            String::from("world")
-        )]))
+        finish(REQUIRED.invoke_typed::<Vec<String>, _>(&mut transport, "sayHello", json!("hello")))
+            .unwrap(),
+        Some(expected.clone()),
     );
-    let mut wrong = Wire::success(json!(["hello", 2]));
+    assert_eq!(
+        finish(REQUIRED.invoke_list::<String, _>(&mut transport, "sayHello", json!("hello")))
+            .unwrap(),
+        Some(expected),
+    );
+    transport.check_calls(&["ch7", "ch7", "ch7"]);
+}
+
+#[test]
+fn raw_typed_and_map_calls_deliver_the_same_nonempty_object() {
+    let expected = BTreeMap::from([(String::from("hello"), String::from("world"))]);
+    let wire_value = json!({"hello": "world"});
+    let mut transport = Wire::success(wire_value.clone());
+    assert_eq!(
+        finish(REQUIRED.invoke(&mut transport, "sayHello", json!("hello"))).unwrap(),
+        wire_value,
+    );
+    assert_eq!(
+        finish(REQUIRED.invoke_typed::<BTreeMap<String, String>, _>(
+            &mut transport,
+            "sayHello",
+            json!("hello")
+        ))
+        .unwrap(),
+        Some(expected.clone()),
+    );
+    assert_eq!(
+        finish(REQUIRED.invoke_map::<String, _>(&mut transport, "sayHello", json!("hello")))
+            .unwrap(),
+        Some(expected),
+    );
+    transport.check_calls(&["ch7", "ch7", "ch7"]);
+}
+
+#[test]
+fn typed_collections_validate_entries_without_rejecting_raw_json() {
+    let mut list = Wire::success(json!(["hello", 2]));
     assert!(matches!(
-        finish(REQUIRED.invoke_list::<String, _>(&mut wrong, "sayHello", json!("hello"))),
+        finish(REQUIRED.invoke_list::<String, _>(&mut list, "sayHello", json!("hello"))),
         Err(Error::Codec(JsonMethodCodecError::Json(_)))
     ));
+    let mut map = Wire::success(json!({"hello": 2}));
+    assert!(matches!(
+        finish(REQUIRED.invoke_map::<String, _>(&mut map, "sayHello", json!("hello"))),
+        Err(Error::Codec(JsonMethodCodecError::Json(_)))
+    ));
+    assert_eq!(
+        finish(REQUIRED.invoke(&mut map, "sayHello", json!("hello"))).unwrap(),
+        json!({"hello": 2}),
+    );
+    let mut null = Wire::success(Value::Null);
+    assert_eq!(
+        finish(REQUIRED.invoke_typed::<String, _>(&mut null, "sayHello", json!("hello"))).unwrap(),
+        None,
+    );
 }
 
 type Queue = Rc<RefCell<VecDeque<FlutterChannelMicrotask>>>;

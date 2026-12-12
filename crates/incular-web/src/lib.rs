@@ -14,9 +14,14 @@
 #[cfg(target_arch = "wasm32")]
 mod clipboard;
 #[cfg(target_arch = "wasm32")]
+mod dom_view_placement;
+#[cfg(target_arch = "wasm32")]
+mod dom_views;
+#[cfg(target_arch = "wasm32")]
 mod environment;
 mod fonts;
 mod history;
+mod html_element_view;
 #[cfg(target_arch = "wasm32")]
 mod page_events;
 #[cfg(target_arch = "wasm32")]
@@ -28,6 +33,14 @@ mod text_input;
 
 pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
 pub use history::{BrowserRouteInformationProvider, UrlStrategy};
+pub use html_element_view::HtmlElementView;
+#[cfg(target_arch = "wasm32")]
+pub use html_element_view::register_view_factory;
+
+/// DOM event dispatched on `window` on the animation frame after the
+/// first browser render settles. The name is compatible with Flutter
+/// web loading-screen listeners; native hosts do not dispatch it.
+pub const FIRST_FRAME_EVENT: &str = "flutter-first-frame";
 
 /// Where the first application window draws. Its `initial_logical_size`
 /// and size limits do not apply: the page decides how large it is, and the
@@ -183,6 +196,8 @@ struct WebPlatformServices {
     page_canvas: Option<web_sys::HtmlCanvasElement>,
     /// Application windows created so far; the first one is page-sized.
     windows: std::cell::Cell<u32>,
+    first_frame_event_queued: std::cell::Cell<bool>,
+    dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
 }
 
@@ -203,6 +218,8 @@ impl WebPlatformServices {
             page_canvas: canvas.clone().filter(|_| page_owned),
             canvas: std::cell::Cell::new(canvas),
             windows: std::cell::Cell::new(0),
+            first_frame_event_queued: std::cell::Cell::new(false),
+            dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
         }
     }
@@ -231,7 +248,13 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         if index == 0 {
             // The page sizes the first window; a requested size would pin
             // the canvas with inline CSS and stop it following its host.
-            let mut attributes = attributes;
+            // Winit's active flag calls focus() before window_created.
+            // Defer focus to our browser hook when we own the canvas.
+            let mut attributes = if self.primary_canvas.is_some() {
+                attributes.with_active(false)
+            } else {
+                attributes
+            };
             attributes.inner_size = None;
             attributes.min_inner_size = None;
             attributes.max_inner_size = None;
@@ -254,16 +277,79 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         Some(Box::new(clipboard::PageClipboard))
     }
 
+    fn window_browser_selection(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn incular_platform::BrowserSelection>> {
+        use winit::platform::web::WindowExtWebSys as _;
+
+        let canvas = window.canvas()?;
+        let read = std::sync::Arc::downgrade(window);
+        let write = read.clone();
+        let mut browser = incular_platform::DomBrowserSelection::new(canvas.into());
+        browser
+            .gate_host_context_menu(
+                move || read.upgrade().is_none_or(|window| window.prevent_default()),
+                move |value| {
+                    if let Some(window) = write.upgrade() {
+                        window.set_prevent_default(value);
+                    }
+                },
+            )
+            .ok()?;
+        Some(Box::new(browser))
+    }
+
+    fn install_keyboard_traversal(&self, window: &std::sync::Arc<winit::window::Window>) {
+        page_events::install_tab_gate(window);
+    }
+
+    fn release_keyboard_traversal(&self, window: &winit::window::Window) {
+        page_events::release_tab(window.id());
+    }
+
     fn window_created(&self, window: &winit::window::Window, title: &str) {
         use winit::platform::web::WindowExtWebSys as _;
 
-        if let Some(canvas) = window.canvas() {
-            semantics::register(window.id(), canvas);
+        let canvas = window.canvas();
+        if let Some(canvas) = &canvas {
+            semantics::register(window.id(), canvas.clone());
         }
         if self.is_primary(window) {
             set_document_title(title);
-            // Keyboard input reaches the application without a first click.
-            window.focus_window();
+            // Keyboard input reaches the app without a first click, but
+            // focusing a canvas inside a page must not move that page.
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            if canvas.is_none_or(|canvas| canvas.focus_with_options(&options).is_err()) {
+                window.focus_window();
+            }
+        }
+    }
+
+    fn window_render_settled(&self, window: &winit::window::Window) {
+        use wasm_bindgen::{JsCast as _, closure::Closure};
+
+        if self.first_frame_event_queued.get()
+            || (self.primary_canvas.is_some() && !self.is_primary(window))
+        {
+            return;
+        }
+        let Some(browser) = web_sys::window() else {
+            return;
+        };
+        let event_target = browser.clone();
+        let ready = Closure::once(move || {
+            if let Ok(event) = web_sys::Event::new(FIRST_FRAME_EVENT) {
+                let _ = event_target.dispatch_event(&event);
+            }
+        });
+        if browser
+            .request_animation_frame(ready.as_ref().unchecked_ref())
+            .is_ok()
+        {
+            self.first_frame_event_queued.set(true);
+            ready.forget();
         }
     }
 
@@ -273,9 +359,23 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         }
     }
 
+    fn platform_view_compositing(&self) -> incular_platform::PlatformViewCompositing {
+        incular_platform::PlatformViewCompositing::AboveSurface
+    }
+
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &winit::window::Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.dom_views.apply(window, command)
+    }
+
     fn window_destroyed(&self, window: &winit::window::Window) {
         use winit::platform::web::WindowExtWebSys as _;
 
+        self.dom_views.remove_window(window.id());
+        page_events::remove_tab_gate(window.id());
         semantics::unregister(window.id());
         // Winit leaves a closed window's canvas, and its last frame, in the
         // document.
@@ -309,7 +409,9 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         true
     }
 
-    fn take_text_input_events(&self) -> Vec<(winit::window::WindowId, incular_core::InputEvent)> {
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
         text_input::take_events()
     }
 

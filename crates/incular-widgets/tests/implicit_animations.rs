@@ -94,6 +94,7 @@ impl Harness {
     fn sliver_opacities(&mut self) -> Vec<f32> {
         self.tree
             .paint()
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -112,7 +113,7 @@ impl Harness {
 fn painted_rects(list: &DisplayList) -> Vec<Rect> {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let current = *transforms.last().unwrap();
@@ -604,7 +605,7 @@ fn animated_physical_model_paints_its_shape() {
         .into();
         let mut harness = Harness::new(widget);
         harness.frame(1_000);
-        format!("{:?}", harness.tree.paint().commands())
+        format!("{:?}", harness.tree.paint().expanded().commands())
     };
     assert_ne!(paint(BoxShape::Rectangle), paint(BoxShape::Circle));
 }

@@ -44,8 +44,51 @@ Seven focused native scenarios verify the property order, null values,
 one-decimal diagnostic rounding, and real nonzero fields. Four adjacent
 scale and pointer regressions also passed.
 
-The pinned `gestures/debug_test.dart:223` passed. This comparison remains
-partial: Flutter can construct some serial-tap and tap-drag details
-without a device kind, whereas those public native callback values always
-carry an explicit kind, including Unknown. The diagnostic output preserves
-that distinction rather than printing a present Unknown device as null.
+The pinned `gestures/debug_test.dart:223` and the complete native detail
+matrix now match. Serial tap up and tap-drag down/start/update store an
+optional device, using `None` for omitted constructor metadata and
+`Some(PointerDeviceKind::Unknown)` for an actual reported unknown device.
+Serial tap up defaults to one tap at the origin, like Flutter. Live raw
+pointer sequences verify the real tap and pan recognizers retain
+`Some(Unknown)`; they do not switch to omitted metadata. The other
+callback types still require a device or omit the field as specified by
+their existing contracts. All 76 targeted gesture checks passed.
+
+## The pending release is no longer a tracked press
+
+After the actual pointer-up is routed, the recognizer reports `ready`
+while its final global/local position and original button remain
+available to the arena's winner diagnostics. It does not invoke the tap
+until dispatch; afterwards the final position is cleared. That snapshot
+is compared with the pinned winner stage in `debug_test.dart:10`. The
+complete formatted arena and callback traces still remain partial.
+
+## Arena console lines use live contender state
+
+The unchanged pinned `debugPrintGestureArenaDiagnostics` at :10 passes.
+A native real tap routes the same press and release through the managed
+arena. Its independently enabled console reports the exact opening,
+adding, closing, sweeping, and winning lines, including the initial
+button and final position from the recognizer. Pending contact and
+release routing emit no premature lines, and disposal after resolution
+is silent. Incular replaces Dart's object hash with a stable registration
+token in the five-character field that the original test ignores.
+The `describe_for_trace` hook allows the contestant to format its own live
+state; it is not called on the ordinary input path with the console off.
+Twelve focused native tests passed. The two callback-console originals
+remain separate from this result.
+
+## Callback console runs at invocation, independently of arena output
+
+The unchanged pinned callback-only and combined registrations :68 and
+:127 passed. Native `dispatch_in_arena` reports the same three lines using
+the winning registration and the real pending button/position data.
+The trace reaches the observer before each actual callback; TapDown
+has the pre-win snapshot, then TapUp and Tap record the won arena and
+completed down check. The combined output places the sweep and winner
+first and indents the three callbacks by the reference amount. The
+callback-only version prints no arena lines and has no indentation.
+Neither variant emits on routing the pending event, deferred drain, or
+disposal. Checked exact content at every stage, with a native token in
+the original's ignored object-hash field. The five focused targets
+passed all 60 native tests, including forced and ordinary cancellation.

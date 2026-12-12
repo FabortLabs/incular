@@ -14,7 +14,7 @@ fn inter() -> TextStyle {
     }
     if !FONT.replace(true) {
         let bytes = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-widgets"),
             "/../../harness/flutter/fonts/Inter-Regular.ttf"
         ))
         .expect("read harness/flutter/fonts/Inter-Regular.ttf");

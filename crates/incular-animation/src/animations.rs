@@ -12,10 +12,10 @@
 //! change therefore takes effect, and fires its callbacks, on the change itself.
 
 use crate::{Animatable, AnimationController, AnimationStatus, Curve, Tween};
+use incular_core::ValueNotifier;
 #[cfg(debug_assertions)]
 use incular_core::memory::allocations::ObjectLifetime;
 use incular_core::reactivity::{DependencySource, Subscription, TrackingGuard};
-use incular_core::ValueNotifier;
 use std::{
     cell::{Cell, OnceCell, RefCell},
     fmt,
@@ -106,7 +106,10 @@ impl DoubleAnimation {
         listenable: ValueNotifier<T>,
         transform: impl Fn(T) -> f32 + 'static,
     ) -> Self {
-        Self::new(ValueListenableAnimation { listenable, transform })
+        Self::new(ValueListenableAnimation {
+            listenable,
+            transform,
+        })
     }
 
     #[must_use]
@@ -171,7 +174,7 @@ impl DoubleAnimation {
         let previous = {
             // Snapshot only this observation's state. Constructing an
             // observer inside a reactive build is not itself a value read.
-            let _skip_build_tracking = TrackingGuard::enter(|_| {});
+            let _skip_build_tracking = TrackingGuard::untracked();
             Cell::new(read(&node))
         };
         source.subscribe((), move || {
@@ -321,7 +324,10 @@ impl AnimationController {
     /// This is Flutter's typed drive operation; Incular's timestamped
     /// `drive` continues to animate the controller itself to a target.
     #[must_use]
-    pub fn drive_animatable<T>(&self, animatable: impl Animatable<T> + 'static) -> DrivenAnimation<T> {
+    pub fn drive_animatable<T>(
+        &self,
+        animatable: impl Animatable<T> + 'static,
+    ) -> DrivenAnimation<T> {
         DrivenAnimation::new(self, animatable)
     }
 }
@@ -377,6 +383,39 @@ impl<T: 'static> DrivenAnimation<T> {
         self.parent
             .changes()
             .subscribe((), move || listener(node.value()))
+    }
+}
+
+// A typed tween yielding doubles can drive a widget just like its parent.
+impl AnimationSource for DrivenAnimation<f32> {
+    fn value(&self) -> f32 {
+        DrivenAnimation::value(self)
+    }
+
+    fn status(&self) -> AnimationStatus {
+        self.parent.status()
+    }
+
+    fn controllers(&self) -> Vec<AnimationController> {
+        self.parent.controllers()
+    }
+
+    fn changes(&self) -> DependencySource {
+        self.parent.changes()
+    }
+
+    fn value_observations(&self) -> DependencySource {
+        self.parent.value_observations()
+    }
+
+    fn status_observations(&self) -> DependencySource {
+        self.parent.status_observations()
+    }
+}
+
+impl From<DrivenAnimation<f32>> for DoubleAnimation {
+    fn from(animation: DrivenAnimation<f32>) -> Self {
+        Self::new(animation)
     }
 }
 
@@ -876,13 +915,18 @@ impl std::fmt::Debug for ProxyAnimation {
         if let Some(parent) = &state.parent {
             write!(f, "{parent:?}➩ProxyAnimation")
         } else {
-            write!(f, "ProxyAnimation(null; {:?} {:.3})", state.status, state.value)
+            write!(
+                f,
+                "ProxyAnimation(null; {:?} {:.3})",
+                state.status, state.value
+            )
         }
     }
 }
 
 /// Flutter `TrainHoppingAnimation`: follows `current` until `next` crosses
-/// its value, then follows `next` for good.
+/// its value, then follows `next` for good. Clones share one handoff.
+#[derive(Clone)]
 pub struct TrainHoppingAnimation {
     state: Rc<TrainState>,
 }
@@ -1010,7 +1054,10 @@ impl TrainHoppingAnimation {
             current_link: RefCell::new(None),
             next_link: RefCell::new(None),
             #[cfg(debug_assertions)]
-            allocation: RefCell::new(Some(ObjectLifetime::new("animation", "TrainHoppingAnimation"))),
+            allocation: RefCell::new(Some(ObjectLifetime::new(
+                "animation",
+                "TrainHoppingAnimation",
+            ))),
         });
         let weak = Rc::downgrade(&state);
         *state.current_link.borrow_mut() =

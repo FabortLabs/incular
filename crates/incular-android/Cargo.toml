@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-android"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "android/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -30,12 +32,12 @@ platform-verifier = ["dep:jni", "dep:rustls-platform-verifier"]
 [dependencies]
 incular-accessibility = { workspace = true }
 incular-mobile = { workspace = true }
+incular-platform = { workspace = true }
 incular-runtime = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 incular-config = { workspace = true }
 incular-core = { workspace = true }
-incular-platform = { workspace = true }
 incular-wgpu = { workspace = true }
 jni = { workspace = true, optional = true }
 jni-sys = { workspace = true }
@@ -46,6 +48,12 @@ ndk-sys = { workspace = true }
 raw-window-handle = { workspace = true }
 rustls-platform-verifier = { workspace = true, optional = true }
 tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-platform = { workspace = true }
+incular-widgets = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

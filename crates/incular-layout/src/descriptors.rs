@@ -236,7 +236,7 @@ impl Wrap {
 
 /// How one table column's width is chosen, following Flutter's
 /// `TableColumnWidth` family.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum TableColumnWidth {
     /// A fixed width in logical pixels (`FixedColumnWidth`).
     Fixed(f32),
@@ -248,18 +248,58 @@ pub enum TableColumnWidth {
     /// the flex factor (`FlexColumnWidth`). Non-positive factors behave as
     /// [`TableColumnWidth::Intrinsic`].
     Flex(f32),
+    /// Measures each operand independently and uses the smaller result.
+    Min(std::sync::Arc<[TableColumnWidth; 2]>),
+    /// Measures each operand independently and uses the larger result.
+    Max(std::sync::Arc<[TableColumnWidth; 2]>),
 }
 
 impl TableColumnWidth {
-    /// Whether the layout owner has to measure cell content before solving
-    /// the column widths.
+    /// Flutter's `MinColumnWidth` composition.
+    #[must_use]
+    pub fn minimum(a: Self, b: Self) -> Self {
+        Self::Min(std::sync::Arc::new([a, b]))
+    }
+
+    /// Flutter's `MaxColumnWidth` composition.
+    #[must_use]
+    pub fn maximum(a: Self, b: Self) -> Self {
+        Self::Max(std::sync::Arc::new([a, b]))
+    }
+
+    /// Whether cell content must be measured before solving the column's
+    /// intrinsic bounds.
     #[doc(hidden)]
     #[must_use]
-    pub fn requires_intrinsic_measurement(self) -> bool {
+    pub fn requires_intrinsic_measurement(&self) -> bool {
         match self {
             Self::Intrinsic => true,
-            Self::Flex(weight) => !weight.is_finite() || weight <= 0.,
+            Self::Flex(weight) => !weight.is_finite() || *weight <= 0.,
             Self::Fixed(_) | Self::Fraction(_) => false,
+            Self::Min(pair) | Self::Max(pair) => {
+                pair.iter().any(Self::requires_intrinsic_measurement)
+            }
+        }
+    }
+
+    /// The column's flex weight, independently of its intrinsic width.
+    /// A composite with exactly one flexible operand carries that operand's
+    /// weight, no matter which operand supplies its intrinsic width.
+    #[must_use]
+    pub fn flex_factor(&self) -> Option<f32> {
+        match self {
+            Self::Flex(weight) if weight.is_finite() && *weight > 0. => Some(*weight),
+            Self::Min(pair) | Self::Max(pair) => {
+                match (pair[0].flex_factor(), pair[1].flex_factor()) {
+                    (None, value) | (value, None) => value,
+                    (Some(a), Some(b)) => Some(if matches!(self, Self::Min(_)) {
+                        a.min(b)
+                    } else {
+                        a.max(b)
+                    }),
+                }
+            }
+            _ => None,
         }
     }
 }
@@ -273,7 +313,7 @@ impl Default for TableColumnWidth {
 
 /// Vertical placement of a cell within its row (`TableCellVerticalAlignment`).
 ///
-/// Baseline alignment (which needs an explicit text baseline) is separate.
+/// Baseline alignment requires an explicit text baseline on the widget.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TableCellVerticalAlignment {
     /// Cells sit at the top of the row (Flutter's default).
@@ -283,6 +323,8 @@ pub enum TableCellVerticalAlignment {
     Middle,
     /// Cells sit at the bottom of the row.
     Bottom,
+    /// Aligns with the common row baseline, using zero when a cell has none.
+    Baseline,
     /// Fills the row, but does not contribute to its height.
     Fill,
     /// Contributes its natural height, then stretches to fill its row.
@@ -298,7 +340,7 @@ impl TableCellVerticalAlignment {
 
     pub(crate) const fn factor(self) -> f32 {
         match self {
-            Self::Top | Self::Fill | Self::IntrinsicHeight => 0.0,
+            Self::Top | Self::Baseline | Self::Fill | Self::IntrinsicHeight => 0.0,
             Self::Middle => 0.5,
             Self::Bottom => 1.0,
         }
@@ -329,11 +371,15 @@ impl Table {
     /// The width spec in effect for one column.
     #[must_use]
     pub fn column_width(&self, column: usize) -> TableColumnWidth {
+        self.column_width_ref(column).clone()
+    }
+
+    pub(crate) fn column_width_ref(&self, column: usize) -> &TableColumnWidth {
         self.column_widths
             .iter()
             .rev()
             .find(|(index, _)| *index == column)
-            .map_or(self.default_column_width, |(_, width)| *width)
+            .map_or(&self.default_column_width, |(_, width)| width)
     }
 }
 
@@ -633,8 +679,10 @@ impl Positioned {
     /// an unspecified axis remains unbounded.
     #[must_use]
     pub fn positioned_child_constraints(self, stack_size: incular_core::Size) -> Constraints {
-        let width = crate::positioned_axis_size(stack_size.width, self.left, self.right, self.width);
-        let height = crate::positioned_axis_size(stack_size.height, self.top, self.bottom, self.height);
+        let width =
+            crate::positioned_axis_size(stack_size.width, self.left, self.right, self.width);
+        let height =
+            crate::positioned_axis_size(stack_size.height, self.top, self.bottom, self.height);
         Constraints::tight_for(width, height)
     }
 

@@ -34,6 +34,20 @@ impl RenderObjectPayload {
             self.replace_kind(kind);
             return invalidation;
         }
+        if let (
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(old),
+            },
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(new),
+            },
+        ) = (&*self.kind, &kind)
+        {
+            // The new configuration takes over the retained render box.
+            let invalidation = new.adopt(old);
+            self.replace_kind(kind);
+            return invalidation;
+        }
         if delegate_keeps_output(&self.kind, &kind) {
             // A replacement delegate can preserve layout or paint and
             // still receive the next update as the retained old delegate.
@@ -41,8 +55,17 @@ impl RenderObjectPayload {
             return Invalidation::NONE;
         }
         if let (
-            RenderKind::Text { align: before, spans: before_spans, .. },
-            RenderKind::Text { align: after, text_direction, spans: after_spans, .. },
+            RenderKind::Text {
+                align: before,
+                spans: before_spans,
+                ..
+            },
+            RenderKind::Text {
+                align: after,
+                text_direction,
+                spans: after_spans,
+                ..
+            },
             RenderFeatureState::Text(state),
         ) = (&*self.kind, &kind, &mut self.feature)
             && before != after
@@ -53,7 +76,9 @@ impl RenderObjectPayload {
             && let Some(layout) = &mut state.layout
         {
             incular_text::TextLayout::realign_fixed_width(layout, width, *after, *text_direction);
-            if before_spans != after_spans && let Some(spans) = after_spans {
+            if before_spans != after_spans
+                && let Some(spans) = after_spans
+            {
                 incular_text::TextLayout::refresh_span_foregrounds(layout, spans);
             }
             self.replace_kind(kind);
@@ -63,7 +88,9 @@ impl RenderObjectPayload {
         if invalidation == Invalidation::PAINT
             && let (
                 RenderKind::Text { spans: before, .. },
-                RenderKind::Text { spans: Some(after), .. },
+                RenderKind::Text {
+                    spans: Some(after), ..
+                },
                 RenderFeatureState::Text(state),
             ) = (&*self.kind, &kind, &mut self.feature)
             && before.as_deref() != Some(after.as_ref())
@@ -79,6 +106,43 @@ impl RenderObjectPayload {
 fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
     use Invalidation as I;
 
+    if matches!(
+        (old, new),
+        (
+            RenderKind::RepaintBoundary | RenderKind::ConditionalRepaintBoundary { .. },
+            RenderKind::RepaintBoundary | RenderKind::ConditionalRepaintBoundary { .. },
+        )
+    ) {
+        // Isolation changes layer topology and the shared paint regions;
+        // neither the proxy's size nor the child's layout contract changes.
+        return I::NONE;
+    }
+
+    if let (RenderKind::TextField(old), RenderKind::TextField(new)) = (old, new)
+        && old.painters != new.painters
+    {
+        let mut normalized = (**new).clone();
+        normalized.painters = old.painters.clone();
+        if **old == normalized {
+            return if crate::editable_paint::painters_changed(
+                old.painters.as_deref(),
+                new.painters.as_deref(),
+            ) {
+                I::PAINT
+            } else {
+                I::NONE
+            };
+        }
+    }
+    if let (RenderKind::TextField(old), RenderKind::TextField(new)) = (old, new)
+        && old.selection_handle_links != new.selection_handle_links
+    {
+        let mut normalized = (**new).clone();
+        normalized.selection_handle_links = old.selection_handle_links.clone();
+        if **old == normalized {
+            return I::PAINT;
+        }
+    }
     if let (RenderKind::TextField(old), RenderKind::TextField(new)) = (old, new)
         && old.fixed_scroll_offset != new.fixed_scroll_offset
     {
@@ -107,12 +171,49 @@ fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
             return I::PAINT;
         }
     }
+    if let (
+        RenderKind::Text {
+            device_pixel_ratio: before,
+            ..
+        },
+        RenderKind::Text {
+            device_pixel_ratio: after,
+            ..
+        },
+    ) = (old, new)
+        && before != after
+    {
+        let mut normalized = new.clone();
+        if let RenderKind::Text {
+            device_pixel_ratio, ..
+        } = &mut normalized
+        {
+            *device_pixel_ratio = *before;
+        }
+        if old == &normalized {
+            // Only the browser rerenders its rasterized paragraph. Logical
+            // glyphs and the wgpu surface's pixel scale are not relaid out.
+            return if cfg!(target_arch = "wasm32") {
+                I::PAINT
+            } else {
+                I::NONE
+            };
+        }
+    }
     if image_composite_only_change(old, new) {
         return I::COMPOSITE;
     }
     if let (
-        RenderKind::ShaderMask { shader: old_shader, has_child: had_child, .. },
-        RenderKind::ShaderMask { shader: new_shader, has_child, .. },
+        RenderKind::ShaderMask {
+            shader: old_shader,
+            has_child: had_child,
+            ..
+        },
+        RenderKind::ShaderMask {
+            shader: new_shader,
+            has_child,
+            ..
+        },
     ) = (old, new)
     {
         if had_child != has_child {
@@ -120,7 +221,11 @@ fn invalidation_for_change(old: &RenderKind, new: &RenderKind) -> Invalidation {
         }
         // Resolve a different application callback only when the mask
         // actually paints. Merely changing the blend keeps the old shader.
-        return if old_shader == new_shader { I::COMPOSITE } else { I::PAINT };
+        return if old_shader == new_shader {
+            I::COMPOSITE
+        } else {
+            I::PAINT
+        };
     }
     if same_compositor_family(old, new) {
         // Geometry consumers read the current retained transform directly; they
@@ -159,9 +264,20 @@ fn visual_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
         (RenderKind::Box { desired: a, .. }, RenderKind::Box { desired: b, .. })
         | (RenderKind::Shape { desired: a, .. }, RenderKind::Shape { desired: b, .. }) => a == b,
         (RenderKind::Colored { .. }, RenderKind::Colored { .. }) => true,
-        (RenderKind::Decorated { desired: a, .. }, RenderKind::Decorated { desired: b, .. }) => {
-            a == b
-        }
+        (
+            RenderKind::Decorated {
+                desired: a,
+                has_content: ac,
+                has_paint_child: ap,
+                ..
+            },
+            RenderKind::Decorated {
+                desired: b,
+                has_content: bc,
+                has_paint_child: bp,
+                ..
+            },
+        ) => a == b && ac == bc && ap == bp,
         (
             RenderKind::Button {
                 desired: old_size,
@@ -244,18 +360,74 @@ fn image_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
     )
 }
 
-fn text_paint_only_change(
-    old: &RenderKind,
-    new: &RenderKind,
-    allow_alignment: bool,
+/// Selectable fragment identity follows the source spans, not whether the
+/// paragraph happens to perform layout. Parent constraints, alignment and
+/// line-limit properties can remeasure the same fragments without replacing them.
+pub(super) fn paragraph_span_layout_is_unchanged(old: &RenderKind, new: &RenderKind) -> bool {
+    let (
+        RenderKind::Text {
+            text: old_text,
+            style: old_style,
+            spans: old_runs,
+            inline: old_inline,
+            ..
+        },
+        RenderKind::Text {
+            text: new_text,
+            style: new_style,
+            spans: new_runs,
+            inline: new_inline,
+            ..
+        },
+    ) = (old, new)
+    else {
+        return false;
+    };
+    old_text == new_text
+        && old_inline == new_inline
+        && span_style_layout_is_unchanged(old_style, new_style)
+        && match (old_runs.as_deref(), new_runs.as_deref()) {
+            (None, None) => true,
+            (Some(old), Some(new)) => {
+                old.len() == new.len()
+                    && old.iter().zip(new).all(|(a, b)| {
+                        a.range == b.range
+                            && a.text == b.text
+                            && span_style_layout_is_unchanged(&a.style, &b.style)
+                    })
+            }
+            _ => false,
+        }
+}
+
+/// Flutter TextStyle.compareTo classifies these properties as paint, even
+/// if the native backend internally re-records layout for a background.
+fn span_style_layout_is_unchanged(
+    old: &incular_text::TextStyle,
+    new: &incular_text::TextStyle,
 ) -> bool {
+    if old == new {
+        return true;
+    }
+    let mut comparable = old.clone();
+    comparable.has_explicit_color = new.has_explicit_color;
+    comparable.color = new.color;
+    comparable.background_color = new.background_color;
+    comparable.decoration = new.decoration;
+    comparable.decoration_color = new.decoration_color;
+    comparable.decoration_style = new.decoration_style;
+    comparable.decoration_thickness = new.decoration_thickness;
+    comparable == *new
+}
+
+fn text_paint_only_change(old: &RenderKind, new: &RenderKind, allow_alignment: bool) -> bool {
     let (
         RenderKind::Text {
             text: old_text,
             style: old_style,
             align: old_align,
             text_direction: old_direction,
-            soft_wrap: old_soft_wrap,
+            width_policy: old_width_policy,
             max_lines: old_max_lines,
             overflow: old_overflow,
             height_behavior: old_height_behavior,
@@ -263,13 +435,14 @@ fn text_paint_only_change(
             spans: old_spans,
             inline: old_inline,
             strut: old_strut,
+            ..
         },
         RenderKind::Text {
             text: new_text,
             style: new_style,
             align: new_align,
             text_direction: new_direction,
-            soft_wrap: new_soft_wrap,
+            width_policy: new_width_policy,
             max_lines: new_max_lines,
             overflow: new_overflow,
             height_behavior: new_height_behavior,
@@ -277,6 +450,7 @@ fn text_paint_only_change(
             spans: new_spans,
             inline: new_inline,
             strut: new_strut,
+            ..
         },
     ) = (old, new)
     else {
@@ -285,7 +459,7 @@ fn text_paint_only_change(
     old_text == new_text
         && (allow_alignment || old_align == new_align)
         && old_direction == new_direction
-        && old_soft_wrap == new_soft_wrap
+        && old_width_policy == new_width_policy
         && old_max_lines == new_max_lines
         && old_overflow == new_overflow
         && old_height_behavior == new_height_behavior
@@ -318,6 +492,8 @@ fn text_runs_change_only_foreground(
             baseline.color = after.style.color;
             baseline.has_explicit_color = after.style.has_explicit_color;
             baseline.foreground = after.style.foreground;
+            baseline.foreground_blend = after.style.foreground_blend;
+            baseline.foreground_paint = after.style.foreground_paint.clone();
             baseline == after.style
         })
 }
@@ -339,6 +515,26 @@ fn custom_paint_only_change(old: &RenderKind, new: &RenderKind) -> bool {
 }
 
 fn same_compositor_family(old: &RenderKind, new: &RenderKind) -> bool {
+    if let (
+        RenderKind::Scroll {
+            clip_behavior: old_clip,
+            ..
+        },
+        RenderKind::Scroll {
+            clip_behavior: new_clip,
+            ..
+        },
+    ) = (old, new)
+        && old_clip != new_clip
+    {
+        let mut normalized = new.clone();
+        if let RenderKind::Scroll { clip_behavior, .. } = &mut normalized {
+            *clip_behavior = *old_clip;
+        }
+        // Overflow is determined from already measured content. Changing
+        // only the clip policy must not measure the viewport or child again.
+        return *old == normalized;
+    }
     if let (
         RenderKind::FittedBox {
             fit: old_fit,
@@ -385,6 +581,8 @@ fn same_compositor_family(old: &RenderKind, new: &RenderKind) -> bool {
         (old, new),
         (RenderKind::Opacity { .. }, RenderKind::Opacity { .. })
             | (RenderKind::Blur { .. }, RenderKind::Blur { .. })
+            | (RenderKind::ImageFilterChain { .. }, RenderKind::ImageFilterChain { .. })
+            | (RenderKind::ViewportStretch { .. }, RenderKind::ViewportStretch { .. })
             | (RenderKind::DropShadow { .. }, RenderKind::DropShadow { .. })
             | (
                 RenderKind::ColorFiltered { .. },
@@ -435,15 +633,18 @@ fn delegate_keeps_output(old: &RenderKind, new: &RenderKind) -> bool {
                 desired: old_desired,
                 display_list: old_list,
                 painter: Some(old_painter),
+                tight_bounds: old_bounds,
             },
             RenderKind::CustomPaint {
                 desired: new_desired,
                 display_list: new_list,
                 painter: Some(new_painter),
+                tight_bounds: new_bounds,
             },
         ) => {
             old_desired == new_desired
                 && old_list == new_list
+                && old_bounds == new_bounds
                 && !new_painter.should_repaint_over(old_painter)
         }
         (

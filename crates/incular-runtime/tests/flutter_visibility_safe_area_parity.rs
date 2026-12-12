@@ -109,6 +109,7 @@ fn nested_safe_area_child_size(maintain_bottom_view_padding: bool) -> Size {
     let (display_list, _) = runtime
         .run_frame(Constraints::tight(viewport))
         .expect("SafeArea frame");
+    let display_list = display_list.expanded();
     let mut rectangles = display_list
         .commands()
         .iter()

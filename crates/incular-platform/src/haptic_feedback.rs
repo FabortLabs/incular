@@ -9,6 +9,8 @@ use crate::flutter_platform_channel::{
 /// The haptic patterns selected by Flutter's platform protocol.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum HapticFeedbackType {
+    /// The platform default vibration, which has no argument on the wire.
+    Vibrate,
     LightImpact,
     MediumImpact,
     HeavyImpact,
@@ -22,6 +24,7 @@ impl HapticFeedbackType {
     fn argument(self) -> Value {
         Value::String(
             match self {
+                Self::Vibrate => return Value::Null,
                 Self::LightImpact => "HapticFeedbackType.lightImpact",
                 Self::MediumImpact => "HapticFeedbackType.mediumImpact",
                 Self::HeavyImpact => "HapticFeedbackType.heavyImpact",

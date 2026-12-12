@@ -4,8 +4,8 @@
 //! to the copy alignment. Shared-context ownership lets either window flush
 //! masks before drawing, including masks resolved by a failed frame.
 #[cfg(incular_d3d11)]
-use crate::d3d11 as wgpu;
-use crate::{AtlasEntry, GLYPH_ATLAS_PADDING};
+use super::d3d11 as wgpu;
+use super::{AtlasEntry, GLYPH_ATLAS_PADDING};
 use std::ops::Range;
 
 const MAX_PENDING_BYTES: usize = 4 * 1024 * 1024;

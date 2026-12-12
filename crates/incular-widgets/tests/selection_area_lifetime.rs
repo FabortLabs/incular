@@ -254,6 +254,7 @@ fn removed_endpoint_degrades_without_panic_and_recovers() {
     assert_eq!(controller.selected_text(), "");
     let highlights = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter(
@@ -373,10 +374,11 @@ fn plain_text_under_a_selection_area_is_selectable() {
     // The selected paragraphs paint their highlight.
     let highlights = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter(
-            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == HIGHLIGHT),
+            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == incular_widgets::DefaultSelectionStyle::DEFAULT_COLOR),
         )
         .count();
     assert!(highlights >= 2, "{highlights}");

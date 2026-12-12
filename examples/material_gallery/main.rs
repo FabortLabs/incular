@@ -17,8 +17,9 @@ use incular::material::{
     TooltipController,
 };
 use incular::prelude::{
-    Application, Column, Container, CrossAxisAlignment, EdgeInsets, GestureDetector, ListView,
-    MainAxisSize, Positioned, Row, Signal, Size, SizedBox, Stack, Text, Widget, WindowOptions,
+    Application, Column, Container, CrossAxisAlignment, EdgeInsets, Expanded, GestureDetector,
+    ListView, MainAxisSize, Positioned, Row, Signal, Size, SizedBox, Stack, Text, Widget,
+    WindowOptions,
 };
 use incular::widgets::internal::TextEditingController;
 
@@ -139,11 +140,15 @@ fn main() {
                 ),
                 Widget::from(
                     Row::new([
-                        Widget::from(CheckboxListTile::new(
+                        // A list tile fills its width, so each one takes a share of the row.
+                        Widget::from(Expanded::new(CheckboxListTile::new(
                             checked_value,
                             Text::new("Checkbox tile"),
-                        )),
-                        Widget::from(SwitchListTile::new(switch_value, Text::new("Switch tile"))),
+                        ))),
+                        Widget::from(Expanded::new(SwitchListTile::new(
+                            switch_value,
+                            Text::new("Switch tile"),
+                        ))),
                     ])
                     .spacing(12.0),
                 ),
@@ -322,18 +327,22 @@ fn main() {
                     ])
                     .hint(Text::new("Choose a value")),
                 ),
+                // Tab bars and their pages fill the available width; the
+                // pages need a fixed height inside the scrolling gallery.
                 Widget::from(
-                    Row::new([
+                    Column::new([
                         Widget::from(
                             TabBar::new([Tab::text("Overview"), Tab::text("Details")])
                                 .controller(tabs.clone()),
                         ),
                         Widget::from(
-                            TabBarView::new([Text::new("Overview"), Text::new("Details")])
-                                .controller(tabs.clone()),
+                            SizedBox::new().height(48.0).child(
+                                TabBarView::new([Text::new("Overview"), Text::new("Details")])
+                                    .controller(tabs.clone()),
+                            ),
                         ),
                     ])
-                    .spacing(12.0),
+                    .main_axis_size(MainAxisSize::Min),
                 ),
                 Widget::from(
                     Tooltip::new("Material tooltip", Text::new("Hover or focus me"))

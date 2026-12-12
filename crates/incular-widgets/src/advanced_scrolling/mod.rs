@@ -9,25 +9,38 @@
 
 pub mod draggable;
 pub mod raw_scrollbar;
+mod scrollbar_painter;
+pub(crate) use scrollbar_painter::paint_scrollbar;
+pub use scrollbar_painter::{ScrollbarPaintError, ScrollbarPainter, ScrollbarPainterStyle};
+mod signed_wheel;
 pub mod two_dimensional;
 pub mod wheel;
 pub(crate) use wheel::WheelSelectionReporter;
 
 pub use draggable::{
-    DraggableAnimationStep, DraggableExtentError, DraggableNotificationSubscription,
-    DraggableScrollableActuator, DraggableScrollableController, DraggableScrollableNotification,
-    DraggableScrollableSheet, DraggableScrollableState, DraggableSheetDelta, DraggableSheetExtent,
-    DraggableSizeAnimation, DraggableSnap, DraggableSnapTarget,
+    DraggableAnimationStep, DraggableControllerInUse, DraggableExtentError,
+    DraggableNotificationSubscription, DraggableScrollableActuator, DraggableScrollableController,
+    DraggableScrollableNotification, DraggableScrollableSheet, DraggableScrollableState,
+    DraggableSheetDelta, DraggableSheetExtent, DraggableSizeAnimation, DraggableSnap,
+    DraggableSnapError, DraggableSnapTarget,
 };
 pub use raw_scrollbar::{
-    RawScrollbar, RawScrollbarGeometry, RawScrollbarOrientation, RawScrollbarStyle, ScrollbarCursorState,
+    RawScrollbar, RawScrollbarGeometry, RawScrollbarOrientation, RawScrollbarStyle,
+    ScrollbarCursorState,
 };
-pub(crate) use raw_scrollbar::{RawScrollbarPart, ScrollbarFade, ScrollbarFadeCommand};
+pub(crate) use raw_scrollbar::{
+    RawScrollbarPart, ScrollbarFade, ScrollbarFadeCommand, animate_scrollbar_track_page,
+    scrollbar_rect_contains,
+};
+pub use signed_wheel::{SignedWheelLayout, SignedWheelViewport};
+pub(crate) use two_dimensional::TwoDimensionalCellDataEntry;
 pub use two_dimensional::{
-    CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, TwoDimensionalChildDelegate,
+    CacheExtentStyle, ChildVicinity, DiagonalDragBehavior, InvalidChildVicinity,
+    TwoDimensionalCellData, TwoDimensionalCellParentData, TwoDimensionalChildDelegate,
     TwoDimensionalChildLayout, TwoDimensionalConfigError, TwoDimensionalConstraints,
     TwoDimensionalScrollDelta, TwoDimensionalScrollView, TwoDimensionalScrollable,
-    TwoDimensionalViewport, TwoDimensionalViewportLayout,
+    TwoDimensionalScrollableState, TwoDimensionalViewport, TwoDimensionalViewportLayout,
+    TwoDimensionalViewportParentData,
 };
 pub use wheel::{
     ChangeReportingBehavior, FixedExtentScrollController, ListWheelScrollView, ListWheelViewport,
@@ -36,3 +49,5 @@ pub use wheel::{
 };
 
 pub(crate) use raw_scrollbar::ScrollbarCursor;
+
+pub(crate) use wheel::WheelBandPaint;

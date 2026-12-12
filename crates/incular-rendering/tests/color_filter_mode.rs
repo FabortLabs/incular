@@ -209,3 +209,32 @@ fn saturation_extrapolates_and_preserves_alpha() {
     assert!(ColorFilter::saturation(1.).is_identity());
     assert_eq!(ColorFilter::saturation(0.), ColorFilter::grayscale(1.));
 }
+
+#[test]
+fn affine_blend_diagnostics_preserve_the_constructor_without_changing_execution_or_size() {
+    use incular_rendering::ColorFilterStage;
+
+    let color = incular_core::Color::rgba(0, 255, 0, 255);
+    let mode = ColorFilter::mode(color, BlendMode::Src).unwrap();
+    let matrix = ColorFilter::matrix(mode.to_matrix());
+    assert_eq!(mode.blend_parameters(), Some((color, BlendMode::Src)));
+    assert_eq!(mode.stage(), ColorFilterStage::None);
+    assert_eq!(mode, matrix);
+    assert_eq!(
+        mode.apply([0.2, 0.3, 0.8, 0.5]),
+        matrix.apply([0.2, 0.3, 0.8, 0.5])
+    );
+    assert_eq!(matrix.blend_parameters(), None);
+    assert_eq!(
+        mode.then(ColorFilter::identity()).blend_parameters(),
+        Some((color, BlendMode::Src))
+    );
+    assert_eq!(
+        mode.then(ColorFilter::opacity(0.5)).blend_parameters(),
+        None
+    );
+    assert_eq!(
+        std::mem::size_of::<ColorFilter>(),
+        std::mem::size_of::<([f32; 20], ColorFilterStage)>()
+    );
+}

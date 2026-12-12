@@ -23,11 +23,37 @@ pub(super) struct Pipeline {
     pub raster: ID3D11RasterizerState,
     pub strides: [u32; 2],
 }
+/// A shader stage's bytecode: built into the binary, or compiled at runtime
+/// when the build host had no FXC.
+#[derive(Clone, Debug)]
+pub(super) enum ShaderCode {
+    Precompiled(&'static [u8]),
+    Compiled(ID3DBlob),
+}
+impl ShaderCode {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Precompiled(code) => code,
+            Self::Compiled(blob) => bytes(blob),
+        }
+    }
+}
+/// The bytecode of `entry` in `src`: the build-time copy, else FXC now.
+fn shader_code(src: &'static [u8], entry: &CStr, profile: &CStr) -> Result<ShaderCode> {
+    let name = entry.to_bytes();
+    if let Some((_, _, code)) = super::shaders::PRECOMPILED
+        .iter()
+        .find(|(source, entry, _)| entry.as_bytes() == name && *source == src)
+    {
+        return Ok(ShaderCode::Precompiled(code));
+    }
+    compile(src, entry, profile).map(ShaderCode::Compiled)
+}
 fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<ID3DBlob> {
     let mut code = None;
     let mut message = None;
     // SAFETY: compiler reads the supplied full source slice; C strings and out pointers remain valid through the call.
-    unsafe {
+    let result = unsafe {
         D3DCompile(
             src.as_ptr().cast(),
             src.len(),
@@ -40,8 +66,15 @@ fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<ID3DBlob> {
             0,
             &mut code,
             Some(&mut message),
-        )?;
-    }
+        )
+    };
+    result.map_err(|error| {
+        let Some(message) = message else {
+            return error;
+        };
+        let diagnostics = String::from_utf8_lossy(bytes(&message));
+        windows::core::Error::new(error.code(), diagnostics.trim_end_matches('\0'))
+    })?;
     Ok(code.expect("compiled shader bytecode"))
 }
 fn bytes(blob: &ID3DBlob) -> &[u8] {
@@ -79,12 +112,17 @@ impl Device {
     ) -> Result<Pipeline> {
         let (vs_code, ps_code) = {
             let mut shaders = self.0.shaders.lock().expect("shader cache");
-            match shaders.entry(c.shader_module_label) {
+            let vertex_entry = c.streams.vertex_entry();
+            match shaders.entry((c.shader_module_label, vertex_entry)) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
                 std::collections::hash_map::Entry::Vacant(entry) => entry
                     .insert((
-                        compile(c.shader, c"vs_main", c"vs_5_0")?,
-                        compile(c.shader, c"fs_main", c"ps_5_0")?,
+                        shader_code(
+                            c.shader,
+                            &std::ffi::CString::new(vertex_entry).expect("entry point name"),
+                            c"vs_5_0",
+                        )?,
+                        shader_code(c.shader, c"fs_main", c"ps_5_0")?,
                     ))
                     .clone(),
             }
@@ -103,6 +141,8 @@ impl Device {
                         VertexFormat::Float32 => DXGI_FORMAT_R32_FLOAT,
                         VertexFormat::Float32x2 => DXGI_FORMAT_R32G32_FLOAT,
                         VertexFormat::Float32x4 => DXGI_FORMAT_R32G32B32A32_FLOAT,
+                        VertexFormat::Unorm8x4 => DXGI_FORMAT_R8G8B8A8_UNORM,
+                        VertexFormat::Uint32 => DXGI_FORMAT_R32_UINT,
                         _ => unreachable!("renderer vertex format"),
                     },
                     InputSlot: slot as u32,
@@ -166,9 +206,9 @@ impl Device {
         let dev = &self.0.raw;
         // SAFETY: descriptor arrays, shader blobs and all COM out parameters remain valid for their creation calls.
         unsafe {
-            dev.CreateVertexShader(bytes(&vs_code), None, Some(&mut vs))?;
-            dev.CreatePixelShader(bytes(&ps_code), None, Some(&mut ps))?;
-            dev.CreateInputLayout(&elements, bytes(&vs_code), Some(&mut input))?;
+            dev.CreateVertexShader(vs_code.bytes(), None, Some(&mut vs))?;
+            dev.CreatePixelShader(ps_code.bytes(), None, Some(&mut ps))?;
+            dev.CreateInputLayout(&elements, vs_code.bytes(), Some(&mut input))?;
             dev.CreateBlendState(&blend_desc, Some(&mut blend))?;
             dev.CreateDepthStencilState(&ds_desc, Some(&mut depth))?;
             dev.CreateRasterizerState(&rs_desc, Some(&mut raster))?;

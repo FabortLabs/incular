@@ -13,6 +13,8 @@ use incular_widgets::{
     internal::Key,
 };
 
+type MoveLog = Rc<RefCell<Vec<(&'static str, i32, Offset)>>>;
+
 const FONT: &str = "Embedded FlutterTest DragTarget";
 
 struct Host {
@@ -20,7 +22,7 @@ struct Host {
     clock: Instant,
     context: DragDropContext<i32>,
     starts: Rc<Cell<usize>>,
-    moves: Rc<RefCell<Vec<(&'static str, i32, Offset)>>>,
+    moves: MoveLog,
     leaves: Rc<RefCell<Vec<(&'static str, i32)>>>,
     dropped: Rc<RefCell<Vec<(i32, Offset)>>>,
     drop_data: Rc<RefCell<Vec<i32>>>,

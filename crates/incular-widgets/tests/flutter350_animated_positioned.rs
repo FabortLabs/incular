@@ -276,3 +276,187 @@ fn directional_vertical_edges_and_height_cannot_all_be_set() {
             .height(3.),
     );
 }
+
+#[test]
+fn childless_animated_alignment_has_useful_diagnostics_and_lays_out_at_zero_area() {
+    use incular_animation::Curve;
+    use incular_config::Alignment;
+    use incular_widgets::AnimatedAlign;
+
+    let descriptor =
+        AnimatedAlign::without_child(Alignment::TOP_CENTER, Duration::from_millis(200))
+            .curve(Curve::Ease);
+    let description = format!("{descriptor:?}");
+    assert!(description.starts_with("AnimatedAlign"));
+    assert!(description.contains("alignment") && description.contains("200ms"));
+    assert!(!description.contains('\n'));
+
+    let key = Key::from("zero animated align");
+    let ch = Widget::from(AnimatedAlign::without_child(
+        Alignment::BOTTOM_CENTER,
+        Duration::from_millis(50),
+    ))
+    .with_key(key.clone());
+    let mut scene = Scene::mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(SizedBox::shrink().child(ch)),
+        )
+        .into(),
+    );
+    for sample in [0, 25, 50, 66] {
+        scene.frame(sample);
+        assert_eq!(scene.bounds(&key).size, Size::ZERO);
+    }
+}
+
+#[test]
+fn timed_position_and_size_updates_publish_the_resolved_parent_data() {
+    use incular_widgets::Container;
+    for (coordinates, rtl) in [
+        (Coordinates::Physical, false),
+        (Coordinates::Ltr, false),
+        (Coordinates::Rtl, true),
+    ] {
+        let key = Key::from("basic positioned child");
+        let scene = |left, top, width, height| {
+            let child = Widget::from(Container::new()).with_key(key.clone());
+            let declared: Widget = match coordinates {
+                Coordinates::Physical => AnimatedPositioned::new(DURATION, child)
+                    .left(left)
+                    .top(top)
+                    .width(width)
+                    .height(height)
+                    .into(),
+                _ => AnimatedPositionedDirectional::new(DURATION, child)
+                    .start(left)
+                    .top(top)
+                    .width(width)
+                    .height(height)
+                    .into(),
+            };
+            let stack = Stack::new([declared]);
+            Directionality::new(
+                if rtl {
+                    TextDirection::Rtl
+                } else {
+                    TextDirection::Ltr
+                },
+                stack,
+            )
+            .into()
+        };
+        let mut mounted = Scene::mount(scene(50., 30., 70., 110.));
+        let stable = mounted.tree.element_with_key(&key).unwrap();
+        let check = |mounted: &Scene, left, top, width, height| {
+            assert_eq!(mounted.tree.element_with_key(&key), Some(stable));
+            let r = mounted.bounds(&key);
+            let effective = if rtl { VIEW.width - left - width } else { left };
+            assert_eq!(
+                r,
+                Rect::from_origin_size(Offset::new(effective, top), Size::new(width, height))
+            );
+            let data = mounted.tree.stack_parent_data(stable).unwrap();
+            assert_eq!(data.offset, r.origin);
+            assert_eq!(data.positioning.width, Some(width));
+            assert_eq!(data.positioning.height, Some(height));
+            assert_eq!(data.positioning.top, Some(top));
+            let diagnostic = mounted.tree.element_diagnostics(stable).unwrap();
+            let property = |name| {
+                diagnostic
+                    .properties()
+                    .iter()
+                    .map(|p| {
+                        p.to_json(
+                            incular_core::DiagnosticsSerializationOptions::default(),
+                            &(),
+                        )
+                    })
+                    .find(|p| p["name"] == name)
+                    .unwrap()
+            };
+            let parent = property("parentData");
+            assert_eq!(parent["type"], "StackParentData");
+            assert_eq!(parent["top"], top);
+            assert_eq!(parent["width"], width);
+            assert_eq!(parent["height"], height);
+            assert_eq!(parent["offsetX"], effective);
+            assert_eq!(parent["offsetY"], top);
+            for unset in ["bottom", if rtl { "left" } else { "right" }] {
+                assert!(
+                    !parent.contains_key(unset),
+                    "unset positioning field {unset}"
+                );
+            }
+            assert_eq!(parent[if rtl { "right" } else { "left" }], left);
+            assert_eq!(
+                property("constraints")["description"],
+                format!("{:?}", Constraints::tight(Size::new(width, height)))
+            );
+            assert_eq!(property("size")["description"], format!("{:?}", r.size));
+            assert_eq!(property("widthFactor")["value"], 1.);
+            assert_eq!(property("heightFactor")["value"], 1.);
+            assert!(
+                diagnostic.children().is_empty(),
+                "empty Container has no placeholder render child"
+            );
+            if rtl {
+                assert_eq!(data.positioning.right, Some(left));
+                assert_eq!(data.positioning.left, None);
+            } else {
+                assert_eq!(data.positioning.left, Some(left));
+                assert_eq!(data.positioning.right, None);
+            }
+        };
+        check(&mounted, 50., 30., 70., 110.);
+        mounted.frame(1_000);
+        check(&mounted, 50., 30., 70., 110.);
+        mounted.update(scene(37., 31., 59., 71.), 1_000);
+        check(&mounted, 50., 30., 70., 110.);
+        mounted.frame(2_000);
+        check(&mounted, 43.5, 30.5, 64.5, 90.5);
+        mounted.frame(3_000);
+        check(&mounted, 37., 31., 59., 71.);
+    }
+}
+
+#[test]
+fn the_inspector_keeps_parent_data_in_stack_coordinates_under_ancestor_padding() {
+    use incular_config::EdgeInsets;
+    use incular_core::DiagnosticsSerializationOptions;
+    use incular_widgets::{Container, Padding};
+
+    for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+        let key = Key::from("positioned in padded stack");
+        let child = Widget::from(Container::new()).with_key(key.clone());
+        let positioned = AnimatedPositionedDirectional::new(DURATION, child)
+            .start(5.)
+            .top(7.)
+            .width(12.)
+            .height(16.);
+        let mounted = Scene::mount(
+            Directionality::new(
+                direction,
+                Padding::new(EdgeInsets::all(11.), Stack::new([positioned])),
+            )
+            .into(),
+        );
+        let child_id = mounted.tree.element_with_key(&key).unwrap();
+        let diagnostic = mounted.tree.element_diagnostics(child_id).unwrap();
+        let parent = diagnostic
+            .properties()
+            .iter()
+            .map(|p| p.to_json(DiagnosticsSerializationOptions::default(), &()))
+            .find(|p| p["name"] == "parentData")
+            .unwrap();
+        let rtl = direction == TextDirection::Rtl;
+        let local_x = if rtl { 761. } else { 5. };
+        assert_eq!(mounted.bounds(&key).origin, Offset::new(local_x + 11., 18.));
+        assert_eq!(parent["offsetX"], local_x);
+        assert_eq!(parent["offsetY"], 7.);
+        assert_eq!(parent["width"], 12.);
+        assert_eq!(parent["height"], 16.);
+        assert_eq!(parent[if rtl { "right" } else { "left" }], 5.);
+        assert!(!parent.contains_key(if rtl { "left" } else { "right" }));
+    }
+}

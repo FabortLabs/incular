@@ -37,7 +37,16 @@ impl RectDragBoundary {
         if !self.use_global_position {
             return Some(local);
         }
-        Some(link.leader_transform()?.transform_rect_bbox(local))
+        // Flutter's DragBoundary uses Rect.fromPoints on the two
+        // transformed diagonal corners. A four-corner hull would allow
+        // an oversized drag that the Flutter delegate rejects.
+        let transform = link.leader_transform()?;
+        let start = transform.transform_point(Offset::ZERO);
+        let end = transform.transform_point(Offset::new(size.width, size.height));
+        Some(Rect::from_origin_size(
+            Offset::new(start.x.min(end.x), start.y.min(end.y)),
+            incular_core::Size::new((end.x - start.x).abs(), (end.y - start.y).abs()),
+        ))
     }
 
     /// The nearest position of `dragged` inside the boundary, or `None` when

@@ -47,6 +47,7 @@ impl CustomPainter for WatchedPainter {
 
 fn picture(tree: &mut WidgetTree) -> Color {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {

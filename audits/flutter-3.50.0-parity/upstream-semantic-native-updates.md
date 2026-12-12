@@ -19,10 +19,10 @@ Four pinned Flutter cases have equivalent retained comparisons in
   update, replacing one named custom action dirties only that node, keeps
   its native identity, and rejects the old action in both adapters.
 
-Three other named `semantics_update_test.dart` cases passed only on Flutter:
-attributed speech spans (:95), engine traversal matrices for nested portals
-(:194), and unresolved explicit traversal-parent identifiers (:271).
-These do not count as paired. This slice validates update data and the real
+Nested overlay world bounds and point routing (:194) are covered below.
+The engine traversal matrix wire format is not paired. Attributed speech spans (:95) are
+tracked separately. The unresolved traversal parent (:271) is now
+paired below. This slice validates update data and the real
 AccessKit consumer, not native assistive-technology speech.
 
 ## Mixed-direction merged labels
@@ -52,3 +52,53 @@ runs, but the retained revision does not change and neither AccessKit
 nor the mobile projection emits an update. Changing the label to
 `bye` then emits exactly one node without replacing the semantic
 identity. All seven focused native semantic-update tests passed.
+
+## Named traversal parents and missing nodes
+
+Pinned `semantics_update_test.dart:271` passed. Incular now supports
+unique named semantic traversal parents and referring children. The
+mounted original puts a named child next to an ordinary 10×10 box
+without declaring its parent. The framework and both native projections
+receive no accessible children; point dispatch cannot address a
+discarded child. Ordinary pointer and layout structure is unchanged.
+
+The additional native test places the target away from the rendered
+child. The named node appears beneath the target in traversal, but
+the actual hit entry stays on its original physical branch. Removing
+the target immediately removes the previously published child and its
+hit entry, even though the physical widget still exists. Clearing the
+last named link restores ordinary ancestry. A cycle or duplicate
+target name cannot create orphaned native roots. Ordinary trees do
+not run the named traversal pass.
+
+## Point actions in nested overlays
+
+The pinned :194 matrix original passed, as did the authored
+`nested_overlay_semantic_points_test.dart`. Flutter routes taps to the
+three controls at view positions (0,0), (10,11), and (110,211).
+
+Incular's native projections already reported the right world bounds,
+but its point-action lookup clipped both popup branches to the small
+anchor rectangles. A portal's semantic group can now traverse its
+out-of-anchor children without changing clipping for an ordinary
+semantic parent. A round trip through the AccessKit consumer resolves
+the same controls, and the Runtime dispatches their real callbacks.
+Moving the middle anchor keeps all three semantic IDs, moves only the
+middle control's exported geometry, and leaves the nested content
+activatable at its fixed view position.
+
+The original :194 is a paired wire-format difference: Incular exports
+world bounds rather than Flutter engine traversal matrices. The pinned
+original and authored point probe, and the focused mounted native test
+all pass. Compatible native point dispatch is separately demonstrated;
+it does not imply identical engine serialization.
+
+## Scale-only desktop updates
+
+An authored AccessKit consumer regression exposed stale geometry when the
+window scale changed without a new semantic revision. The native update
+deduplication now includes resolved scale, so the window and node bounds
+update at 1x, 1.5x, and 2x. The focused native ID stays the same, hit
+testing follows the new bounds, and repeated updates with the same scale
+still do no work. All 32 focused projection tests passed. This is a native
+bridge regression and does not add an upstream registration.

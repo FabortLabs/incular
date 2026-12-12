@@ -2,9 +2,12 @@ package dev.incular
 
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.database.ContentObserver
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.res.Configuration
 import android.provider.Settings
 import android.util.SparseIntArray
@@ -12,6 +15,8 @@ import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.ViewConfiguration
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.view.View
@@ -30,6 +35,20 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var surfaceView: IncularInputView
     private var surfaceAttached = false
     private var started = false
+    private var observingPasswordPreference = false
+    private val passwordPreferenceObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            if (started && observingPasswordPreference) sendSettings(resources.configuration)
+        }
+    }
+
+    private fun stopObservingPasswordPreference() {
+        if (observingPasswordPreference) {
+            observingPasswordPreference = false
+            contentResolver.unregisterContentObserver(passwordPreferenceObserver)
+        }
+    }
+    private var backCallback: OnBackInvokedCallback? = null
     private val mouseButtons = SparseIntArray()
 
     private companion object {
@@ -51,6 +70,16 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         const val PHASE_HOVER_ENTER = 4
         const val PHASE_HOVER_EXIT = 5
 
+        private const val BACK_START = 0
+        private const val BACK_PROGRESS = 1
+        private const val BACK_COMMIT = 2
+        private const val BACK_CANCEL = 3
+
+        private const val LIFECYCLE_RESUMED = 0
+        private const val LIFECYCLE_PAUSED = 1
+        private const val LIFECYCLE_STOPPED = 2
+        private const val LIFECYCLE_DETACHED = 3
+
         /** Passed as a history index to mean the event's current sample rather than a historical one. */
         const val CURRENT_SAMPLE = -1
     }
@@ -70,28 +99,54 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
         setContentView(surfaceView)
         started = IncularNative.create(applicationContext, filesDir.absolutePath)
         if (!started) finish() else {
-            registerBack()
             sendSettings(resources.configuration)
         }
     }
 
     /**
-     * The back button and the back gesture go to Rust first (Flutter's `popRoute`): it closes
-     * a popup or pops a route. When nothing used them the activity finishes, as Flutter's
-     * `SystemNavigator.pop` does. Android 13+ reports them to [OnBackInvokedCallback] (the
-     * manifest opts in); older versions call [onBackPressed]. The soft keyboard takes the
-     * back press first while it is open.
+     * Claim the Android callback only while a committed route or PopScope
+     * consumes Back. At an unguarded root, Android keeps its own cross-
+     * activity or back-to-home predictive animation.
      */
-    private fun registerBack() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+    internal fun setFrameworkHandlesBack(handles: Boolean) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (handles && started) {
+            if (backCallback != null) return
+            val callback = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                createAnimatedBackCallback()
+            } else {
+                OnBackInvokedCallback { if (!IncularNative.nativeBack()) finish() }
+            }
             onBackInvokedDispatcher.registerOnBackInvokedCallback(
                 OnBackInvokedDispatcher.PRIORITY_DEFAULT,
-                OnBackInvokedCallback { if (!IncularNative.nativeBack()) finish() },
+                callback,
             )
+            backCallback = callback
+        } else {
+            backCallback?.let(onBackInvokedDispatcher::unregisterOnBackInvokedCallback)
+            backCallback = null
         }
     }
 
-    @Deprecated("Android 13+ uses the OnBackInvokedCallback registered in registerBack")
+    private fun createAnimatedBackCallback(): OnBackInvokedCallback = object : OnBackAnimationCallback {
+        override fun onBackStarted(event: BackEvent) {
+            IncularNative.nativeBackGesture(BACK_START, event.touchX, event.touchY, event.progress, event.swipeEdge)
+        }
+
+        override fun onBackProgressed(event: BackEvent) {
+            IncularNative.nativeBackGesture(BACK_PROGRESS, event.touchX, event.touchY, event.progress, event.swipeEdge)
+        }
+
+        override fun onBackInvoked() {
+            if (!IncularNative.nativeBackGesture(BACK_COMMIT, 0f, 0f, 0f, 0)) finish()
+        }
+
+        override fun onBackCancelled() {
+            IncularNative.nativeBackGesture(BACK_CANCEL, 0f, 0f, 0f, 0)
+        }
+    }
+
+    @Deprecated("Android 13+ uses the mounted OnBackInvokedCallback")
     @Suppress("DEPRECATION")
     override fun onBackPressed() {
         if (started && IncularNative.nativeBack()) return
@@ -99,8 +154,14 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun onDestroy() {
+        stopObservingPasswordPreference()
+        if (IncularNative.activity === this) {
+            if (started) IncularNative.nativeLifecycle(LIFECYCLE_DETACHED)
+            IncularNative.activity = null
+        }
+        started = false
+        setFrameworkHandlesBack(false)
         if (IncularNative.input === surfaceView) IncularNative.input = null
-        if (IncularNative.activity === this) IncularNative.activity = null
         super.onDestroy()
     }
 
@@ -347,10 +408,18 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onResume() {
         super.onResume()
-        if (started) {
-            // Settings.Global animation scale changes do not recreate the activity, so re-read on resume.
+        if (started && IncularNative.activity === this) {
+            if (!observingPasswordPreference) {
+                observingPasswordPreference = runCatching {
+                    contentResolver.registerContentObserver(
+                        Settings.System.getUriFor(Settings.System.TEXT_SHOW_PASSWORD),
+                        false, passwordPreferenceObserver,
+                    )
+                }.isSuccess
+            }
+            // Settings changes do not necessarily recreate the activity.
             sendSettings(resources.configuration)
-            IncularNative.nativeLifecycle(0)
+            IncularNative.nativeLifecycle(LIFECYCLE_RESUMED)
         }
     }
 
@@ -371,18 +440,23 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
             config.fontWeightAdjustment != Configuration.FONT_WEIGHT_ADJUSTMENT_UNDEFINED &&
             config.fontWeightAdjustment >= BOLD_TEXT_WEIGHT_ADJUSTMENT
         val transitionScale = Settings.Global.getFloat(contentResolver, Settings.Global.TRANSITION_ANIMATION_SCALE, 1f)
+        val brieflyShowPassword = observingPasswordPreference && runCatching {
+            Settings.System.getInt(contentResolver, Settings.System.TEXT_SHOW_PASSWORD, 1) == 1
+        }.getOrDefault(false)
         IncularNative.nativeSettings(
-            dark, config.fontScale, boldText, transitionScale == 0f, config.locales.toLanguageTags(),
+            dark, config.fontScale, boldText, transitionScale == 0f,
+            brieflyShowPassword, config.locales.toLanguageTags(),
         )
     }
 
     override fun onPause() {
-        if (started) IncularNative.nativeLifecycle(1)
+        stopObservingPasswordPreference()
+        if (started && IncularNative.activity === this) IncularNative.nativeLifecycle(LIFECYCLE_PAUSED)
         super.onPause()
     }
 
     override fun onStop() {
-        if (started) IncularNative.nativeLifecycle(2)
+        if (started && IncularNative.activity === this) IncularNative.nativeLifecycle(LIFECYCLE_STOPPED)
         super.onStop()
     }
 }

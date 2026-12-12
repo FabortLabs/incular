@@ -11,7 +11,8 @@ mod structure;
 pub(in crate::tree) use geometry::{
     aligned_child_offset, enforced_constraints, fractional_constraints, physical_scroll_offset,
     scroll_constraints, scroll_delta_for_axis, scroll_size, scroll_translation,
-    scroll_viewport_extent, sliver_anchor, sliver_viewport_size, unconstrained_constraints,
+    scroll_viewport_extent, sliver_anchor, sliver_mirror_origin, sliver_precision_origin,
+    sliver_scroll_translation, sliver_viewport_size, unconstrained_constraints,
 };
 pub(crate) use structure::{LoweringFamily, WidgetChildren, WidgetType};
 
@@ -39,6 +40,14 @@ pub(crate) struct WidgetNode {
 struct WidgetAllocation {
     node: WidgetNode,
     validation: Cell<u8>,
+    // Public diagnostic identity for a composition lowered to another kind.
+    is_container: bool,
+    // A focus-bound raw registration survives a temporarily absent callback.
+    is_raw_keyboard_listener: bool,
+    #[cfg(feature = "devtools")]
+    inspector_source: Option<&'static std::panic::Location<'static>>,
+    #[cfg(feature = "devtools")]
+    inspector_source_is_framework: bool,
 }
 
 /// A cheap immutable declarative widget handle.
@@ -122,7 +131,9 @@ impl std::fmt::Debug for Widget {
 impl PartialEq for Widget {
     fn eq(&self, other: &Self) -> bool {
         self.ptr_eq(other)
-            || (self.key() == other.key()
+            || (self.is_container_descriptor() == other.is_container_descriptor()
+                && self.is_raw_keyboard_listener() == other.is_raw_keyboard_listener()
+                && self.key() == other.key()
                 && self.kind() == other.kind()
                 && self.semantic_properties() == other.semantic_properties())
     }

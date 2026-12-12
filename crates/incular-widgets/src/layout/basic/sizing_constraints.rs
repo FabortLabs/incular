@@ -2,11 +2,12 @@
 
 use std::{fmt, rc::Rc};
 
-use incular_config::{Alignment, Axis, Clip, ConstraintError, Constraints, TextDirection};
-use incular_core::{Color, Size};
+use incular_config::{
+    Alignment, Axis, Clip, ConstraintError, Constraints, TextDirection, ViewConstraints,
+};
+use incular_core::Size;
 use typed_builder::TypedBuilder;
 
-use super::Align;
 use crate::tree::{ChildLayoutMode, ConstraintMapper};
 use crate::{Widget, WidgetKind, macros::widget_from_kind};
 
@@ -83,14 +84,27 @@ impl SizedBox {
         }
     }
 
-    /// Convenience constructor with `Size`.
+    /// Uses both dimensions of a size, or leaves them unspecified for `None`.
     #[must_use]
-    pub fn from_size(size: Size) -> Self {
+    pub fn from_size(size: impl Into<Option<Size>>) -> Self {
+        let size = size.into();
         Self {
-            width: Some(size.width),
-            height: Some(size.height),
+            width: size.map(|size| size.width),
+            height: size.map(|size| size.height),
             child: None,
         }
+    }
+
+    /// The requested width, before applying the incoming layout constraints.
+    #[must_use]
+    pub const fn get_width(&self) -> Option<f32> {
+        self.width
+    }
+
+    /// The requested height, before applying the incoming layout constraints.
+    #[must_use]
+    pub const fn get_height(&self) -> Option<f32> {
+        self.height
     }
 
     /// Shrinks to zero size or tight minimum child constraints.
@@ -122,75 +136,32 @@ impl SizedBox {
 
 impl From<SizedBox> for Widget {
     fn from(value: SizedBox) -> Self {
-        let w = value.width;
-        let h = value.height;
-        let is_expand = w == Some(f32::INFINITY) && h == Some(f32::INFINITY);
-        if is_expand && value.child.is_none() {
-            return Align::new(Alignment::CENTER, SizedBox::shrink()).into();
-        }
-        let child = value.child.unwrap_or_else(|| {
-            Widget::from_kind(WidgetKind::Box {
-                size: Size::ZERO,
-                color: Color::TRANSPARENT,
-            })
-        });
-        let mut constraints = Constraints::unbounded();
-        let mut has_constraints = false;
-        if let Some(w_val) = w
-            && w_val.is_finite()
-        {
-            has_constraints = true;
-            constraints = Constraints::new(
-                w_val.max(0.0),
-                w_val.max(0.0),
-                constraints.min_height(),
-                constraints.max_height(),
-            );
-        }
-        if let Some(h_val) = h
-            && h_val.is_finite()
-        {
-            has_constraints = true;
-            constraints = Constraints::new(
-                constraints.min_width(),
-                constraints.max_width(),
-                h_val.max(0.0),
-                h_val.max(0.0),
-            );
-        }
-        // Flutter's `BoxConstraints.tightFor(width: infinity)` is enforced
-        // against the incoming constraints, so an infinite axis fills the
-        // parent's maximum. That bound is only known during layout.
-        let fill_width = w == Some(f32::INFINITY);
-        let fill_height = h == Some(f32::INFINITY);
-        if fill_width || fill_height {
-            return LayoutBuilder::new(move |_, incoming| {
-                let mut fitted = constraints;
-                if fill_width && incoming.is_width_bounded() {
-                    fitted = Constraints::new(
-                        incoming.max_width(),
-                        incoming.max_width(),
-                        fitted.min_height(),
-                        fitted.max_height(),
-                    );
-                }
-                if fill_height && incoming.is_height_bounded() {
-                    fitted = Constraints::new(
-                        fitted.min_width(),
-                        fitted.max_width(),
-                        incoming.max_height(),
-                        incoming.max_height(),
-                    );
-                }
-                ConstrainedBox::new(fitted, child.clone()).into()
-            })
-            .into();
-        }
-        if has_constraints {
-            ConstrainedBox::new(constraints, child).into()
-        } else {
-            child
-        }
+        let finite_dimension = |dimension: Option<f32>| {
+            dimension
+                .filter(|size| size.is_finite())
+                .map(|size| size.max(0.))
+        };
+        let width = finite_dimension(value.width);
+        let height = finite_dimension(value.height);
+        let constraints = Constraints::new(
+            width.unwrap_or(0.),
+            width.unwrap_or(f32::INFINITY),
+            height.unwrap_or(0.),
+            height.unwrap_or(f32::INFINITY),
+        );
+        // Even a dimensionless SizedBox owns its child slot. Eliding that
+        // node loses the difference between a direct child and a GlobalKey
+        // that moves inside the proxy. A childless proxy sizes itself
+        // without mounting an extra transparent drawable.
+        Widget::from_kind(WidgetKind::Constrained {
+            constraints,
+            fill_axes: (
+                value.width == Some(f32::INFINITY),
+                value.height == Some(f32::INFINITY),
+            ),
+            is_sized_box: true,
+            child: value.child,
+        })
     }
 }
 
@@ -198,6 +169,8 @@ impl From<SizedBox> for Widget {
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ConstrainedBox {
     constraints: Constraints,
+    #[builder(default, setter(skip))]
+    fill_axes: (bool, bool),
     #[builder(default, setter(strip_option, into))]
     child: Option<Widget>,
 }
@@ -208,6 +181,7 @@ impl ConstrainedBox {
     pub fn new(constraints: Constraints, child: impl Into<Widget>) -> Self {
         Self {
             constraints,
+            fill_axes: (false, false),
             child: Some(child.into()),
         }
     }
@@ -217,11 +191,13 @@ impl ConstrainedBox {
     pub const fn empty(constraints: Constraints) -> Self {
         Self {
             constraints,
+            fill_axes: (false, false),
             child: None,
         }
     }
 
-    /// The constraints this proxy additionally applies to its child.
+    /// The finite-minimum layout constraints carried by this proxy.
+    /// [Self::raw_additional_constraints] also reports infinite fill requests.
     #[must_use]
     pub const fn additional_constraints(&self) -> Constraints {
         self.constraints
@@ -231,11 +207,55 @@ impl ConstrainedBox {
     #[must_use]
     pub fn with_additional_constraints(mut self, constraints: Constraints) -> Self {
         self.constraints = constraints;
+        self.fill_axes = (false, false);
         self
+    }
+
+    /// Preserves a tight positive-infinite bound as a parent-fill request,
+    /// without admitting an infinite minimum to ordinary layout constraints.
+    /// A filled axis takes the parent's maximum if that maximum is finite.
+    /// Without a finite parent maximum that axis is left unconstrained.
+    /// Intrinsic measurement still reports the child's natural extent there.
+    pub fn try_with_raw_additional_constraints(
+        mut self,
+        bounds: ViewConstraints,
+    ) -> Result<Self, ConstraintError> {
+        let fill_width = bounds.min_width == f32::INFINITY && bounds.max_width == f32::INFINITY;
+        let fill_height = bounds.min_height == f32::INFINITY && bounds.max_height == f32::INFINITY;
+        self.constraints = Constraints::try_new(
+            if fill_width { 0. } else { bounds.min_width },
+            bounds.max_width,
+            if fill_height { 0. } else { bounds.min_height },
+            bounds.max_height,
+        )?;
+        self.fill_axes = (fill_width, fill_height);
+        Ok(self)
+    }
+
+    /// Reads the declared bounds, including any tight positive-infinite axes.
+    #[must_use]
+    pub fn raw_additional_constraints(&self) -> ViewConstraints {
+        let mut bounds = ViewConstraints::from(self.constraints);
+        if self.fill_axes.0 {
+            bounds.min_width = f32::INFINITY;
+        }
+        if self.fill_axes.1 {
+            bounds.min_height = f32::INFINITY;
+        }
+        bounds
     }
 }
 
-widget_from_kind!(ConstrainedBox => Constrained { constraints, child });
+impl From<ConstrainedBox> for Widget {
+    fn from(value: ConstrainedBox) -> Self {
+        Widget::from_kind(WidgetKind::Constrained {
+            constraints: value.constraints,
+            fill_axes: value.fill_axes,
+            is_sized_box: false,
+            child: value.child,
+        })
+    }
+}
 
 /// Applies maximum dimensions only when incoming constraints are unbounded.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
@@ -525,23 +545,42 @@ impl From<UnconstrainedBox> for Widget {
 #[derive(Clone)]
 pub struct LayoutBuilder {
     builder: Rc<crate::tree::LayoutBuilderCallback>,
+    rebuild_key: Option<crate::tree::Key>,
+    #[cfg(debug_assertions)]
+    source: &'static std::panic::Location<'static>,
 }
 
 impl LayoutBuilder {
     /// Creates a LayoutBuilder with a constraint builder closure.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         builder: impl for<'a> Fn(&crate::BuildContext<'a>, Constraints) -> Widget + 'static,
     ) -> Self {
         Self {
             builder: Rc::new(builder),
+            rebuild_key: None,
+            #[cfg(debug_assertions)]
+            source: std::panic::Location::caller(),
         }
+    }
+
+    /// Rebuilds for this descriptor only when the key changes. Constraints
+    /// and dependencies still invalidate the builder normally; their next
+    /// invocation uses the newest closure. This key does not change the
+    /// identity of the mounted element.
+    #[must_use]
+    pub fn rebuild_key(mut self, key: impl Into<crate::tree::Key>) -> Self {
+        self.rebuild_key = Some(key.into());
+        self
     }
 }
 
 impl From<LayoutBuilder> for Widget {
     fn from(value: LayoutBuilder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
+            preview_layout: Default::default(),
+            rebuild_key: value.rebuild_key,
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -550,6 +589,8 @@ impl From<LayoutBuilder> for Widget {
             retained: None,
             static_child: None,
             direction_requirement: None,
+            #[cfg(debug_assertions)]
+            build_source: Some(value.source),
         })
     }
 }
@@ -565,15 +606,20 @@ impl From<LayoutBuilder> for Widget {
 pub struct Builder {
     builder: Rc<crate::tree::LayoutBuilderCallback>,
     direction_requirement: Option<&'static crate::tree::DirectionRequirement>,
+    #[cfg(debug_assertions)]
+    source: &'static std::panic::Location<'static>,
 }
 
 impl Builder {
     /// Creates a Builder with a context builder closure.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(builder: impl for<'a> Fn(&crate::BuildContext<'a>) -> Widget + 'static) -> Self {
         Self {
             builder: Rc::new(move |context, _| builder(context)),
             direction_requirement: None,
+            #[cfg(debug_assertions)]
+            source: std::panic::Location::caller(),
         }
     }
 
@@ -590,6 +636,8 @@ impl Builder {
 impl From<Builder> for Widget {
     fn from(value: Builder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
+            preview_layout: Default::default(),
+            rebuild_key: None,
             builder: value.builder,
             environment: None,
             environment_boundary: false,
@@ -598,6 +646,8 @@ impl From<Builder> for Widget {
             retained: None,
             static_child: None,
             direction_requirement: value.direction_requirement,
+            #[cfg(debug_assertions)]
+            build_source: Some(value.source),
         })
     }
 }
@@ -699,9 +749,7 @@ impl IntrinsicHeight {
     /// Creates a childless render proxy. Its size uses the incoming minima.
     #[must_use]
     pub const fn empty() -> Self {
-        Self {
-            child: None,
-        }
+        Self { child: None }
     }
 
     #[must_use]
@@ -829,10 +877,56 @@ impl SizedOverflowBox {
 
 widget_from_kind!(SizedOverflowBox => SizedOverflow { size, alignment, child });
 
+/// Built-in transforms, with stable diagnostic names independent of Rust
+/// function addresses or compiler-generated closure names.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ConstraintsTransformPreset {
+    Unmodified,
+    Unconstrained,
+    WidthUnconstrained,
+    HeightUnconstrained,
+    MaxWidthUnconstrained,
+    MaxHeightUnconstrained,
+    MaxUnconstrained,
+}
+
+impl ConstraintsTransformPreset {
+    #[must_use]
+    pub fn transform(self, constraints: Constraints) -> Constraints {
+        match self {
+            Self::Unmodified => ConstraintsTransformBox::unmodified(constraints),
+            Self::Unconstrained => ConstraintsTransformBox::unconstrained(constraints),
+            Self::WidthUnconstrained => ConstraintsTransformBox::width_unconstrained(constraints),
+            Self::HeightUnconstrained => ConstraintsTransformBox::height_unconstrained(constraints),
+            Self::MaxWidthUnconstrained => {
+                ConstraintsTransformBox::max_width_unconstrained(constraints)
+            }
+            Self::MaxHeightUnconstrained => {
+                ConstraintsTransformBox::max_height_unconstrained(constraints)
+            }
+            Self::MaxUnconstrained => ConstraintsTransformBox::max_unconstrained(constraints),
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Unmodified => "unmodified",
+            Self::Unconstrained => "unconstrained",
+            Self::WidthUnconstrained => "width constraints removed",
+            Self::HeightUnconstrained => "height constraints removed",
+            Self::MaxWidthUnconstrained => "maxWidth constraint removed",
+            Self::MaxHeightUnconstrained => "maxHeight constraint removed",
+            Self::MaxUnconstrained => "maxWidth & maxHeight constraints removed",
+        }
+    }
+}
+
 /// Transforms incoming layout constraints before passing them to its child.
 #[derive(Clone)]
 pub struct ConstraintsTransformBox {
     transform: ConstraintMapper,
+    preset: Option<ConstraintsTransformPreset>,
+    debug_transform_label: String,
     alignment: crate::AlignmentGeometry,
     text_direction: Option<TextDirection>,
     clip_behavior: Clip,
@@ -841,6 +935,7 @@ pub struct ConstraintsTransformBox {
 
 impl ConstraintsTransformBox {
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn new(
         transform: impl Fn(Constraints) -> Constraints + 'static,
         child: impl Into<Widget>,
@@ -851,8 +946,27 @@ impl ConstraintsTransformBox {
     /// Creates a proxy without a child. It takes the incoming smallest
     /// size and does not invoke the constraint transform until a child mounts.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn empty(transform: impl Fn(Constraints) -> Constraints + 'static) -> Self {
         Self::from_mapper(move |constraints| Ok(transform(constraints)))
+    }
+
+    /// Creates a childless box that uses a named built-in transform. Add a
+    /// child with [`Self::child`].
+    #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub fn from_preset(preset: ConstraintsTransformPreset) -> Self {
+        let mut box_ = Self::empty(move |constraints| preset.transform(constraints));
+        box_.preset = Some(preset);
+        box_
+    }
+
+    /// Sets the displayed label without changing the actual transform.
+    /// An empty string restores the built-in preset label, if any.
+    #[must_use]
+    pub fn debug_transform_label(mut self, label: impl Into<String>) -> Self {
+        self.debug_transform_label = label.into();
+        self
     }
 
     #[must_use]
@@ -864,6 +978,7 @@ impl ConstraintsTransformBox {
     /// Transforms constraints through a fallible callback. Invalid output
     /// is reported by the retained layout pass, before laying out the child.
     #[must_use]
+    #[cfg_attr(debug_assertions, track_caller)]
     pub fn try_new(
         transform: impl Fn(Constraints) -> Result<Constraints, ConstraintError> + 'static,
         child: impl Into<Widget>,
@@ -871,11 +986,14 @@ impl ConstraintsTransformBox {
         Self::from_mapper(transform).child(child)
     }
 
+    #[cfg_attr(debug_assertions, track_caller)]
     fn from_mapper(
         transform: impl Fn(Constraints) -> Result<Constraints, ConstraintError> + 'static,
     ) -> Self {
         Self {
-            transform: ConstraintMapper(Rc::new(transform)),
+            transform: ConstraintMapper::new(transform),
+            preset: None,
+            debug_transform_label: String::new(),
             alignment: crate::AlignmentGeometry::Physical(Alignment::CENTER),
             text_direction: None,
             clip_behavior: Clip::None,
@@ -960,6 +1078,28 @@ impl ConstraintsTransformBox {
     pub fn clip_behavior(mut self, clip: Clip) -> Self {
         self.clip_behavior = clip;
         self
+    }
+}
+
+impl fmt::Display for ConstraintsTransformBox {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ConstraintsTransformBox(alignment: {}", self.alignment)?;
+        if let Some(direction) = self.text_direction {
+            let direction = match direction {
+                TextDirection::Ltr => "ltr",
+                TextDirection::Rtl => "rtl",
+            };
+            write!(f, ", textDirection: {direction}")?;
+        }
+        let label = if self.debug_transform_label.is_empty() {
+            self.preset.map(ConstraintsTransformPreset::label)
+        } else {
+            Some(self.debug_transform_label.as_str())
+        };
+        if let Some(label) = label {
+            write!(f, ", constraints transform: {label}")?;
+        }
+        f.write_str(")")
     }
 }
 

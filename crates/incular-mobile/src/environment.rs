@@ -21,6 +21,8 @@ pub struct MobileEnvironment {
     pub locales: Option<Vec<Locale>>,
     pub reduced_motion: Option<bool>,
     pub bold_text: Option<bool>,
+    /// A trusted system password visibility preference; defaults off.
+    pub briefly_show_password: bool,
 }
 
 impl MobileEnvironment {

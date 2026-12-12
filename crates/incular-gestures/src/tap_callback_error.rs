@@ -1,4 +1,4 @@
-//! Error boundary for user callbacks invoked by a tap recognizer.
+//! Error boundary for user callbacks invoked by tap and tap-drag recognizers.
 
 use std::{
     any::Any,
@@ -27,6 +27,12 @@ pub enum TapCallbackKind {
     Up,
     Tap,
     Cancel(TapCancelReason),
+    DragStart,
+    DragUpdate,
+    DragEnd,
+    DragCancel,
+    TapTrackStart,
+    TapTrackReset,
 }
 
 impl TapCallbackKind {
@@ -40,6 +46,12 @@ impl TapCallbackKind {
             Self::Cancel(TapCancelReason::Pointer) => "onTapCancel",
             Self::Cancel(TapCancelReason::Spontaneous) => "spontaneous onTapCancel",
             Self::Cancel(TapCancelReason::Forced) => "forced onTapCancel",
+            Self::DragStart => "onDragStart",
+            Self::DragUpdate => "onDragUpdate",
+            Self::DragEnd => "onDragEnd",
+            Self::DragCancel => "onCancel",
+            Self::TapTrackStart => "onTapTrackStart",
+            Self::TapTrackReset => "onTapTrackReset",
         }
     }
 }
@@ -52,6 +64,18 @@ pub struct TapCallbackError {
 }
 
 impl TapCallbackError {
+    /// The framework subsystem that handled the failure.
+    #[must_use]
+    pub const fn library(&self) -> &'static str {
+        "gesture"
+    }
+
+    /// The phase in which the user callback failed.
+    #[must_use]
+    pub const fn context(&self) -> &'static str {
+        "while handling a gesture"
+    }
+
     #[must_use]
     pub fn message(&self) -> Option<&str> {
         self.panic
@@ -64,6 +88,8 @@ impl TapCallbackError {
 impl fmt::Debug for TapCallbackError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TapCallbackError")
+            .field("library", &self.library())
+            .field("context", &self.context())
             .field("callback", &self.callback)
             .field("message", &self.message())
             .finish_non_exhaustive()
@@ -87,7 +113,7 @@ thread_local! {
     static TRACE: RefCell<Option<TapCallbackTraceHandler>> = const { RefCell::new(None) };
 }
 
-/// Replaces the current UI thread's tap error reporter and returns the
+/// Replaces the current UI thread's tap and tap-drag reporter and returns the
 /// previous reporter. With unwinding panic strategies, an error is isolated
 /// even when no reporter is installed; the normal panic hook still runs.
 pub fn set_tap_callback_error_handler(

@@ -14,6 +14,16 @@ pub struct ProcessTextAction {
     pub label: String,
 }
 
+/// A selected-text processing action requested by a framework window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProcessTextRequest {
+    /// Identifier echoed by the host when processing finishes.
+    pub token: u64,
+    pub action_id: String,
+    pub text: String,
+    pub read_only: bool,
+}
+
 pub trait ProcessTextService {
     type Error;
     fn query_text_actions(

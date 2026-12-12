@@ -364,7 +364,10 @@ fn redraws_from_another_runtime_are_coalesced_until_warm_up_draw() {
     other.run_frame_at(constraints(), retried_at).unwrap();
     assert_eq!(calls.get(), 1);
     assert_eq!(current_system_frame_time(), Some(retried_at));
-    assert!(!other.frame_requested(), "one retry consumes coalesced demand");
+    assert!(
+        !other.frame_requested(),
+        "one retry consumes coalesced demand"
+    );
 }
 
 #[test]

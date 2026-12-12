@@ -51,8 +51,8 @@ pub mod toast;
 pub mod toggle;
 pub mod toggle_group;
 pub mod toolbar;
-pub mod widget_previews;
 pub mod tooltip;
+pub mod widget_previews;
 
 pub use app::ControlThemeScope;
 pub use avatar::Root as Avatar;
@@ -81,6 +81,5 @@ pub use theme::{
     current_control_theme,
 };
 pub use toast::Root as Toast;
-
 
 const EDITOR_SELECTION_COLOR: incular_core::Color = incular_core::Color::rgba(72, 120, 220, 150);

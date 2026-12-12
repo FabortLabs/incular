@@ -154,6 +154,17 @@ same sliver slot order as layer installation and hit testing. The existing
 `sliver_paint_order` regressions for the published scene and topmost hit
 also passed. This did not change the wgpu renderer.
 
+The centered hit comparator was rechecked after a nearby test failed.
+The failure also reproduced on the previous commit: the synthetic
+Flutter sliver includes the edge at logical growth coordinate zero,
+while the original native stand-in used a plain box listener with its
+physical top edge inclusive even for reverse growth. The native fixture
+now mirrors the reverse listeners in growth space without changing
+production hit rules for ordinary boxes. The unchanged four originals,
+a new pinned probe at y=299, 300, and 301, and both native viewport tests
+passed. The exact center hits both groups; one pixel away hits only its
+own group, preserving the configured ordering.
+
 ## Nested box-to-sliver coordinate conversion
 
 The eight direction/growth registrations at `rendering/viewport_test.dart:1962–2039`
@@ -166,10 +177,13 @@ projected edge lands at 0 or 400 in viewport coordinates, and the query
 leaves the controller at 0. The target is kept mounted by increasing the
 cache extent, not by scrolling to it.
 
-The separate mismatched-axis registration at line 2050 passed in Flutter.
-Flutter ignores the supplied axis for one-dimensional viewports;
-Incular's one-dimensional query takes no axis argument and always uses the
-viewport's axis. The mismatched argument itself has no paired exercise.
+The exact mismatched-axis registration at line 2050 passed again.
+Incular's existing explicit-axis query now has a mounted counterpart in
+the same nested-padded-sliver fixture. Supplying the wrong axis gives the
+exact default-axis offset and projected rectangle in all eight cases,
+including the original vertical, reversed, reverse-growth combination.
+The controller never moves. The reveal and two neighboring grid targets
+passed 26 focused checks.
 
 ## Visible pinned header and an inner viewport with no outer cache
 
@@ -202,9 +216,7 @@ a shrink-wrapping viewport still accepts an unbounded main axis and measured
 silently, commonly with a zero extent. The release path is unchanged.
 
 The direct `RenderViewport` and `RenderShrinkWrappingViewport` intrinsic
-diagnostic (line 2212) passed in Flutter only. Incular has no corresponding
-direct render intrinsic query, and its intrinsic wrapper measurements remain
-a separate comparison.
+diagnostic at :2212 now pairs; see Checked viewport intrinsics below.
 
 ## Viewport layout correction budget
 
@@ -218,6 +230,19 @@ number of top-level slivers and counts the attempt that must accept the
 offset. The extra one-sliver checks verify success with nine corrections,
 failure with ten, and no publication of an unvalidated controller offset.
 The separate shrink-wrap measurement guard was not changed.
+
+The authored `sliver_correction_cold_range_test.dart` probes the accepted
+position as well as the attempt count: 150 corrections publish 150 px
+in the first layout, even though the 600 px viewport has final scroll
+bounds 0..0. Flutter then settles its idle position to 0 on the frame
+clock. The previous Incular position stayed at 150 indefinitely. Incular
+now queues idle recovery only after accepted geometry has published its
+final bounds. It does not snap the initial layout, schedule a spring
+for an in-range position, replace an ongoing scroll activity, or keep
+a rejected layout's corrections. The unchanged :2822 original and the
+authored Flutter probe passed, as did 32 focused Rust checks across
+corrections, padding, layout builders and centered viewports. This
+extends the existing comparison and adds no new registration credit.
 
 ## Shrink-wrap bounce and Apple platform defaults
 
@@ -250,7 +275,7 @@ floating header's separate reveal-to-expand lifecycle.
 ## Shrink-wrap overscroll clips the translated content
 
 Both pinned Flutter cases at `rendering/viewport_test.dart:2423,2452`
-passed, including their visual checks. Incular's mounted
+passed. Incular's mounted
 `overscrolled_shrink_wrapping_viewport_never_clips_its_siblings` verifies
 the same input and geometry. A 100 px drag holds offset −100 through
 layout, the first tile moves from y=100 to y=200, and the retained scene
@@ -261,35 +286,59 @@ naturally sized. On release both instances land exactly at offset zero.
 Before this fix the initial shrink-wrap measurement published its
 provisional zero viewport extent, clamping away a live bounce. The
 measurement now informs sizing without being published as the actual
-viewport dimensions. The native test compares paint commands and exact
-geometry, not Flutter's raster golden; these two cases are partial.
-The existing shrink-wrap convergence and grid regressions passed.
+viewport dimensions. The existing shrink-wrap convergence and grid
+regressions passed.
+
+The pinned `shrink_wrap_overscroll_pixels_test.dart` probe and its
+`flutter350_shrink_wrap_overscroll_pixels` WGPU counterpart replace the
+original text with solid 14 px tiles while preserving its item and
+viewport geometry. Both compare all 2,880,000 pixels across six 800 ×
+600 frames: before the drag, at offset −100, and after settling, for
+both viewport heights. The two half-opacity blue siblings keep exact
+RGBA `(0, 88, 128, 255)` throughout. The bounced tiles stop on the last
+pixel before each clip boundary, with no extra border, clear strip or
+leak into the translucent sibling. Both focused probes passed. The
+additional solid-color captures add no registration credit.
 
 ## Floating persistent header expansion on reveal
 
 All ten pinned Flutter executions for the five registrations at
 `rendering/viewport_test.dart:1589,1640,1690,1735,1803` passed (vertical
 and horizontal). Incular's `flutter350_floating_header_show_on_screen`
-verifies native descendant requests for the four paired registrations:
+verifies native descendant requests for four of the registrations:
 
 - Opting into `PersistentHeaderShowOnScreenConfiguration` allows a
   collapsed 100 px header to expand to 300 px without changing the 4500 px
   scroll offset. A requested rectangle starting at −1 is trimmed at the
   growth-leading edge, so it does not move the viewport.
-- A 3-second 100-to-150 px animation reaches its measured one-third
-  frame and then 150 px. A second request for 300 px cannot retarget it
-  while it is running. An unconfigured header does not expand.
+- A 3-second reveal at scroll offset 4500 retains the collapsed 100 px
+  at 1 s and 2.7 s, reaches 105 px at 2.9 s, and finishes at 150 px.
+  A second request for 300 px cannot retarget it while it is running.
+  An unconfigured header does not expand.
 - A 200 px cap or floor limits expansion, but never contracts a 250 px
   child. An idle programmatic jump to 3050 gives the natural 250 px
-  extent; a held user drag can float the header before its layout slot.
+  extent. From far beyond the header, the first held 25 px reversal
+  keeps the 100 px minimum; a further 100 px opens it to 125 px.
 - A request from a descendant with 10 px of padding inside a
   sliver-opacity wrapper expands the 100 px header to 150 px for a
   140 px descendant rectangle. It schedules a frame with no scroll move.
 
 Flutter line 1690 addresses the sliver render object itself, without a
-descendant. Incular only exposes the mounted box child as a reveal
-target, so the corresponding presentation is verified but that direct
-render-sliver entry point is partial.
+descendant. The native equivalent addresses the mounted viewport and its
+top-level persistent-header slot directly. Both axes expand from 100 to
+300 px at offset 4500, including a second request beginning at −1 px,
+without remounting the header or moving the position. Requests addressing
+a tile or an absent slot are rejected. Both pinned executions and the
+focused native replay passed.
+
+The authored timing probe checks both samples in each direction. Flutter
+starts the reveal tween from the full hidden distance (1500 px in this
+scene), not a value capped at the 300 px header extent. The cap caused
+Incular to show 135 px at 2.7 s, when Flutter still shows 100 px. A held
+user reversal, unlike an explicit reveal, starts from the fully hidden
+edge. Only the Flutter delegate-backed header uses the full distance;
+Incular's separate resizing and natural headers retain their policies.
+These timing probes do not add upstream registrations.
 
 ## Approximate clip query versus painted clip
 
@@ -313,12 +362,159 @@ semantics, and actual clip-layer installation.
 
 A separate authored comparison, `concurrent_sliver_animations_test.dart`,
 ran three simultaneous 200 ms opacity transitions in the viewport, a
-main-axis sliver group, and a cross-axis group. In each arrangement Flutter
-samples 0.6/0.7/0.8 at the shared midpoint and 0.2/0.4/0.6 at the endpoint;
-each completion fires once. Incular's
-`flutter350_concurrent_sliver_animations` asserts the same composited alpha
-samples and completion counts. A short-circuiting tick previously let the
+main-axis sliver group, and a cross-axis group. In each arrangement the
+animation values are 0.6/0.7/0.8 at the shared midpoint and 0.2/0.4/0.6
+at the endpoint. A pinned follow-up checks the actual Flutter opacity
+layers, whose bytes are 153/179/204 and 51/102/153, respectively.
+Incular's `flutter350_concurrent_sliver_animations` checks the exact
+normalized layer bytes and that each completion fires once. A short-circuiting tick previously let the
 first fading sliver advance while the others were still opaque. All
 siblings now receive each tick, and cross-axis lanes preserve compatible
 animation state when rebuilt. Authored comparisons do not change the
 upstream registration count.
+
+### Actual Flutter and wgpu pixels across the clip edge
+
+A separate pinned probe uses solid 14-pixel tiles in the same constrained
+and unbounded shrink-wrapping layouts, with translucent siblings above and
+below. The mounted Incular fixture is captured through its retained
+repaint boundary and wgpu, not through the display-list inspector. All
+2,880,000 pixels across six 800×600 frames matched byte-for-byte: before
+drag, held at −100, and settled at zero, for both layouts. At the clip
+edge the next row is the composited sibling (RGBA 0, 88, 128, 255), not
+an underlying partially alpha-blended tile. The first settled raster is
+also identical to its own initial frame.
+
+This is stronger clipping and compositing evidence, but substitutes
+color-coded tiles for the original fixture's glyphs. It does not itself
+pair those original text-containing golden registrations (:2423 and :2452).
+
+```bash
+mkdir -p .tmp/viewport-shrink-raster
+export INCULAR_VIEWPORT_CAPTURE_DIR="$(pwd)/.tmp/viewport-shrink-raster"
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe shrinkwrap_viewport_clip_pixels_test.dart
+INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-parity-harness \
+  --test shrinkwrap_clip_pixels -- --test-threads=1 \
+  --exact clipped_overscrolled_content_does_not_paint_through_translucent_siblings
+```
+
+### Remaining glyph hinting mismatch in the original text scenes
+
+The reference probe also replays the original measured `Text('Item n')`
+rows, default tester text, translucency, clip, and gesture. It verifies the
+original first/last row positions and collects complete frames. The native
+harness uses the exact embedded FlutterTest font, not Ahem, and matches
+the tester's 14-pixel white text on this view. Of the 2,880,000 pixels
+checked, 2,876,430 match exactly. The remaining differences are exclusively
+glyph edge samples (all x < 84): 770 before and after the drag for each
+layout, 210 during the unbounded drag, and 280 during the constrained drag.
+The sibling rows and clip geometry are exact throughout.
+
+The opt-in 1× comparison remains deliberately strict and currently fails
+with the unmodified font. The original registrations are paired using the
+separate 3× replay below, not from the authored 1× capture.
+See [the existing FlutterTest hinting diagnosis](upstream-editable-selection-paint.md#why-the-last-glyph-rows-differ).
+The reference dump, production glyph path, and fonts are not modified to
+make the test pass.
+
+```bash
+python3 audits/flutter-3.50.0-parity/extract-flutter-test-font.py \
+  .tmp/flutter .tmp/viewport-shrink-raster/FlutterTest-embedded.ttf
+export INCULAR_FLUTTER_TEST_FONT_PATH="$(pwd)/.tmp/viewport-shrink-raster/FlutterTest-embedded.ttf"
+INCULAR_WGPU_REQUIRE_GPU=1 cargo test --locked --offline -j1 -p incular-parity-harness \
+  --test shrinkwrap_clip_pixels -- --test-threads=1 \
+  --exact clipped_overscrolled_text_matches_the_pinned_flutter_frame
+```
+
+### Compare the original 3× goldens
+
+The two unchanged `viewport_test.dart` tests emitted their original
+2400 × 1800 images using Flutter's local golden writer. The native test
+mounts the same natural-height text rows with the exact embedded
+FlutterTest face, verifies positions and rebound, and checks every pixel
+against the bands in those images. Of 8,640,000 pixels, 8,638,530 are
+exact. The 630 natural-layout and 840 constrained-layout differences
+are only the top device row of each glyph, and none affect the red panel,
+blue siblings, or exact clip edge. Both originals are **paired-mismatch**
+for the font hinting difference. No font or renderer workaround was applied.
+
+The focused native test passes only with the exact reference pixels or
+the recorded glyph-edge values at those coordinates. Set
+`INCULAR_TEST_REQUIRE_FLUTTER_FONT_HINTS=1` to make those known differences
+fail the test. Generate the reference images by copying the pinned
+`rendering/viewport_test.dart` unchanged into an isolated package with the
+audit probe `pubspec.yaml` and using the pinned `flutter test
+--update-goldens` on just the two named overscroll tests. This captures
+output; it does not update any files in the pinned checkout.
+
+## Reversed, shrink-wrapped and centered ensureVisible
+
+All nine remaining unchanged `widgets/ensure_visible_test.dart`
+registrations pass on pinned Flutter. Four reversed ListView cases
+cover both axes, with and without shrink wrapping, from the exact
+starting offsets. Matching native tests measure logical leading and
+trailing edges after jumps and one-second animations. Already-visible
+items stay still under the keep-visible policy; the first item outside
+the opposite viewport edge moves into view, then returning to item zero
+restores the initial geometry. The two forward shrink-wrap cases also
+match the original clamped ends and animation results.
+
+The transformed 100 × 100 descendant lands at the visible edges
+of the viewport within 0.1 logical pixel after a half-turn. A centered
+sliver viewport can reveal the full box inside an adapter using signed
+offsets, moving from −125 to −200 and −225 to −400. Another viewport
+tests all seven immediate alignments and the two timed reveals across
+both sides of its keyed center. Actual retained bounds are checked
+after scrolling; no case substitutes a calculated offset for the
+mounted result. The different scroll wrapper API does not change
+these geometry observations. Fourteen focused native cases passed.
+
+```sh
+r=audits/flutter-3.50.0-parity/run-reference-linux.sh
+bash "$r" upstream widgets/ensure_visible_test.dart \
+  'ListView ListView ensureVisible Axis.vertical reverse' \
+  'ListView ListView ensureVisible Axis.horizontal reverse' \
+  'ListView ListView ensureVisible negative child' \
+  'ListView ListView ensureVisible rotated child' \
+  'Scrollable with center ensureVisible'
+bash "$r" upstream widgets/ensure_visible_test.dart \
+  'ListView shrinkWrap ListView ensureVisible Axis.vertical' \
+  'ListView shrinkWrap ListView ensureVisible Axis.horizontal' \
+  'ListView shrinkWrap ListView ensureVisible Axis.vertical reverse' \
+  'ListView shrinkWrap ListView ensureVisible Axis.horizontal reverse'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_ensure_visible_upstream_parity -- --test-threads=1
+```
+
+## Checked viewport intrinsics
+
+The pinned :2212 original and the mounted expanding and shrink-wrapping
+counterparts have the same complete debug diagnostics, including the
+different remedies for the two viewports. All four checked intrinsic
+queries report the lazy viewport limitation without ever invoking a
+1000-item child builder, attaching the controller, or substituting a
+zero intrinsic extent. After a real bounded layout, the same queries
+do not build more children or alter the published viewport extent.
+Unchecked queries still return no value. The four viewport and four
+nearby intrinsic tests passed, as did the separate 13 decoration
+controls.
+
+## Raw shrink-wrapping viewport clip policy
+
+The pinned `widgets/shrink_wrapping_viewport_test.dart:12` registration
+passed unchanged. Both raw viewport descriptors now expose clip policy.
+A mounted shrink-wrapping viewport starts with hard-edge clipping and
+retains its render identity when the scroll controller is replaced and
+the policy becomes anti-aliased. The actual retained paint list forwards
+one 800 × 600 clip using the requested coverage, not an added painted
+border or a different rect. Switching to no clip removes that command.
+
+A plain raw Viewport passes the same native paint checks; it is an
+authored companion, not a second upstream pair. The two focused paint
+targets passed six native checks.
+
+```sh
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_shrink_viewport_clip_policy --test flutter350_viewport_paint_clip \
+  -- --test-threads=1
+```

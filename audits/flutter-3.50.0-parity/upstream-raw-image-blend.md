@@ -71,13 +71,12 @@ Flutter's original `widgets/basic_test.dart:24` is a partial match:
 the Flutter case checks exact public properties. The native probe
 runs its default-to-replacement configuration and matches identity,
 image, dimensions, scale, placement, repetition, slice, and invisible
-source-over paint. Flutter's diagnostic label and specific sampler
-quality, antialiasing, and animation-backed opacity are not matched.
+source-over paint. Diagnostic labels, explicit sampling and antialiasing, and
+animation-backed opacity are covered in the follow-up below.
 
-Flutter's `rendering/image_test.dart:210` is also partial: native
-paint applies independent tint modes to the actual source image and
-does not treat that field as the destination blend. The Dart setter
-getter round-trip is not part of the exposed Rust renderer API.
+The retained getter round-trip for
+`rendering/image_test.dart:210` is paired below. The configured
+source mode stays separate from the destination blend.
 
 Both selected upstream cases and 53 focused native tests passed.
 
@@ -92,3 +91,68 @@ resolved edge. The native image keeps its render identity through an
 LTR → RTL → LTR change and applies destination blending only in the
 resolved raster bounds. It also tests mixed physical and directional
 alignment. Five authored Flutter probes and 54 native cases passed.
+
+
+## Round-trip of the configured tint blend mode
+
+The exact pinned `rendering/image_test.dart:210` passed again. The
+native counterpart reads an absent mode on an empty RawImage, then
+applies BlendMode::Color before either an image or tint exists.
+The same mounted render reports Color and does not draw. Loading a
+tint and source uses the requested mode in the real retained
+color-filter stage, rather than the default SrcIn or the destination
+blend. Rebuilding without the override restores an absent mode
+without replacing the render. This compares the setter/getter
+behavior via a retained Rust descriptor update.
+
+The focused `image_layout` and `paint_options` targets passed all
+55 tests.
+
+## Source opacity and tint precede geometric coverage
+
+An authored pinned Flutter fixture rotates a 20×20 RawImage one
+degree, with the tile's antialiasing enabled. A green Src tint must
+replace the input sample at opacity 1, 0.5, and 0, while leaving
+every geometric alpha byte unchanged. An untinted RawImage with
+zero image opacity is invisible. A separate enclosing Opacity(0)
+is also invisible, even if the image's tint would restore the
+visibility of a zero-alpha sample.
+
+Previously the native generic color-filter layer could replace empty
+pixels across the whole capture. The red control at source opacity
+1 differed at 479,640 pixels in an 800×600 WGPU frame. Generic outer
+opacity also suppressed part or all of the tint at the other values.
+Raster effects now keep their retained stage identities, but lower
+opacity and tint as image-paint operations. The sample alpha is
+multiplied before filtering; geometric AA and outer group opacity
+remain outside the filter. RawImage and DecorationImage now agree
+on the per-tile composition of the separate fractional-repeat
+control. These authored pixel checks don't add an original
+registration.
+
+The accompanying native checks verify unchanged picture and stage
+identities across tint, alpha, and destination-mode updates. Both
+the direct RawImage and the provider use the source-tint path. The
+11 focused Vulkan captures and 64 focused widget tests passed.
+
+
+## Diagnostic labels and animation-backed RawImage opacity
+
+RawImage retains explicit diagnostic labels and labels supplied through
+`ImageInfo`. The mounted default-to-replacement comparison now covers
+Medium to High sampling, hard edge to antialiasing, an absent to explicit
+label, and an always-stopped zero opacity animation. The original
+`widgets/basic_test.dart:24` passes. It is a paired difference:
+Incular exposes a resolved ScaleDown fit and opaque alpha in its render
+configuration where Flutter's corresponding properties are nullable;
+Incular also stores the resolved mirror bit, not Flutter's original
+matchTextDirection property. The native direction controls verify the
+result of that property in both directions.
+
+The authored `raw_image_live_opacity_label_test.dart` observes the same
+Flutter source and render object at opacity 0.25 and 0.75. In the native
+mounted control, the same bitmap and render ID emit those two opacity
+stages, keep the same diagnostic label, and perform no additional layout.
+Pinned pixel readback and native retained paint-command checks are
+separate evidence. All 62 focused Rust image and paint tests passed.
+The authored probe adds no upstream registration credit.

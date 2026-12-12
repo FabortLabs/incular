@@ -23,8 +23,8 @@ fn observe(navigator: &Navigator) -> (Log, NavigatorObserver) {
         let log = log.clone();
         move |event| {
             let record = match event {
-                NavigationEvent::Pushed { route } => Record::Pushed(route.name),
-                NavigationEvent::Popped { route } => Record::Popped(route.name),
+                NavigationEvent::Pushed { route, .. } => Record::Pushed(route.name),
+                NavigationEvent::Popped { route, .. } => Record::Popped(route.name),
                 NavigationEvent::Removed { route, previous } => {
                     Record::Removed(route.name, previous.map(|route| route.name))
                 }
@@ -213,10 +213,8 @@ fn a_batch_push_reports_removals_against_the_remaining_neighbor_before_top_chang
         navigator.push(route("/A"));
         navigator.push(route("/B"));
         let (log, _observer) = observe(&navigator);
-        let new_id = navigator.push_and_remove_until(
-            route("/C"),
-            |route| keep_root && route.name == "/",
-        );
+        let new_id =
+            navigator.push_and_remove_until(route("/C"), |route| keep_root && route.name == "/");
         assert_eq!(navigator.current().unwrap().id, new_id);
         let previous = keep_root.then(|| String::from("/"));
         let mut expected = vec![
@@ -230,4 +228,154 @@ fn a_batch_push_reports_removals_against_the_remaining_neighbor_before_top_chang
         expected.push(active(Some("/B"), "/C"));
         assert_eq!(log.take(), expected);
     }
+}
+
+#[test]
+fn dropping_the_last_next_observer_token_skips_the_in_flight_push() {
+    let navigator = Navigator::new();
+    let (original, _original) = observe(&navigator);
+    let remove = Rc::new(RefCell::new(None));
+    let _disposer = navigator.observe({
+        let remove = remove.clone();
+        move |event| {
+            if matches!(event, NavigationEvent::Pushed { .. }) {
+                remove.borrow_mut().take();
+            }
+        }
+    });
+    let (retired, token) = observe(&navigator);
+    remove.borrow_mut().replace(token);
+    let (survivor, _survivor) = observe(&navigator);
+
+    navigator.push(route("/A"));
+    assert!(retired.borrow().is_empty());
+    assert_eq!(
+        survivor.take(),
+        [Record::Pushed("/A".into()), active(None, "/A")]
+    );
+    assert_eq!(
+        original.take(),
+        [Record::Pushed("/A".into()), active(None, "/A")]
+    );
+
+    let (retained, token) = observe(&navigator);
+    let final_token = token.clone();
+    remove.borrow_mut().replace(token);
+    navigator.push(route("/B"));
+    assert_eq!(
+        retained.take(),
+        [Record::Pushed("/B".into()), active(Some("/A"), "/B")]
+    );
+    drop(final_token);
+    navigator.push(route("/C"));
+    assert!(retained.borrow().is_empty());
+}
+
+#[test]
+fn dropping_an_unvisited_gesture_observer_skips_the_current_dispatch() {
+    use incular_navigation::UserGestureEvent;
+    use std::cell::Cell;
+
+    let navigator = Navigator::new();
+    navigator.push(route("/A"));
+    let remove = Rc::new(RefCell::new(None));
+    let _disposer = navigator.observe_user_gesture({
+        let remove = remove.clone();
+        move |event| {
+            if matches!(event, UserGestureEvent::Started { .. }) {
+                remove.borrow_mut().take();
+            }
+        }
+    });
+    let skipped = Rc::new(Cell::new(0));
+    remove.borrow_mut().replace(navigator.observe_user_gesture({
+        let skipped = skipped.clone();
+        move |_| skipped.set(skipped.get() + 1)
+    }));
+    let delivered = Rc::new(Cell::new(0));
+    let _active = navigator.observe_user_gesture({
+        let delivered = delivered.clone();
+        move |_| delivered.set(delivered.get() + 1)
+    });
+
+    navigator.did_start_user_gesture();
+    navigator.did_stop_user_gesture();
+    assert_eq!(skipped.get(), 0);
+    assert_eq!(delivered.get(), 2);
+}
+
+#[test]
+fn a_self_removed_navigation_observer_is_not_reentered() {
+    let navigator = Navigator::new();
+    let own = Rc::new(RefCell::new(None));
+    let names = Rc::new(RefCell::new(Vec::new()));
+    let token = navigator.observe({
+        let navigator = navigator.clone();
+        let own = own.clone();
+        let names = names.clone();
+        move |event| {
+            if let NavigationEvent::Pushed { route, .. } = event {
+                let outer = route.name == "/outer";
+                names.borrow_mut().push(route.name);
+                if outer {
+                    let removed = own.borrow_mut().take();
+                    drop(removed);
+                    navigator.push(self::route("/nested"));
+                }
+            }
+        }
+    });
+    own.borrow_mut().replace(token);
+    let (survivor, _active) = observe(&navigator);
+
+    navigator.push(route("/outer"));
+    assert_eq!(names.take(), ["/outer"]);
+    assert_eq!(current(&navigator), "/nested");
+    assert_eq!(
+        survivor.take(),
+        [
+            Record::Pushed("/nested".into()),
+            active(Some("/outer"), "/nested"),
+            Record::Pushed("/outer".into()),
+            active(None, "/outer"),
+        ]
+    );
+}
+
+#[test]
+fn self_removing_gesture_observer_is_not_notified_of_nested_stop() {
+    use incular_navigation::UserGestureEvent;
+
+    let navigator = Navigator::new();
+    navigator.push(route("/A"));
+    let own = Rc::new(RefCell::new(None));
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let token = navigator.observe_user_gesture({
+        let navigator = navigator.clone();
+        let own = own.clone();
+        let events = events.clone();
+        move |event| {
+            let started = matches!(event, UserGestureEvent::Started { .. });
+            events.borrow_mut().push(started);
+            if started {
+                let removed = own.borrow_mut().take();
+                drop(removed);
+                navigator.did_stop_user_gesture();
+            }
+        }
+    });
+    own.borrow_mut().replace(token);
+    let other_events = Rc::new(RefCell::new(Vec::new()));
+    let _active = navigator.observe_user_gesture({
+        let events = other_events.clone();
+        move |event| {
+            events
+                .borrow_mut()
+                .push(matches!(event, UserGestureEvent::Started { .. }))
+        }
+    });
+
+    navigator.did_start_user_gesture();
+    assert_eq!(events.take(), [true]);
+    assert_eq!(other_events.take(), [false, true]);
 }

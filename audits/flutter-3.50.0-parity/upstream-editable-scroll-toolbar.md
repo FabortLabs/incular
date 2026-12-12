@@ -9,7 +9,9 @@ the drag and a further 10 px to scroll. Before the fix the native editor did not
 vertical drag now scrolls its own multiline viewport without moving
 the text selection. The toolbar is hidden while scrolling and, with
 the same editing value and the selection still in view, a separate
-paint frame mounts it again after release.
+paint frame mounts it again after release. The timed native fixture
+holds still before lifting and asserts that the offset does not advance
+after release, keeping this specifically a non-fling comparison.
 
 The native assertion checks the actual newly mounted toolbar and the
 runtime's request for that frame. It does not get a frame indirectly
@@ -105,10 +107,40 @@ An authored Android Flutter probe supplies the same overflowing single-line
 text and a 100 px horizontal drag. Its private viewport scrolls without
 focusing the editor or setting a selection. Native formerly discarded the
 drag because only multiline fields had a recognizer. The recognizer now
-uses the editor's scroll axis and retains iOS's horizontal exclusion.
-This is a touch/viewport comparison, not an equivalence claim for
-post-release velocity, scroll physics overrides, or externally attached
-editable scroll controllers. All 20 focused native editor tests passed.
+uses the editor's scroll axis and retains iOS's default horizontal
+exclusion. This is a touch/viewport comparison, not an equivalence
+claim for post-release velocity or externally attached editable scroll
+controllers. All 20 focused native editor tests passed.
+
+### Explicit physics on a single-line iOS editor
+
+The authored pinned probe passes a real horizontal finger drag to three
+overflowing editors. The default and explicit NeverScrollable settings
+both stay at zero; explicit Clamping allows 80 px on the same gesture
+without focusing the editor or setting a selection. Before the fix,
+Incular's platform override also blocked the explicit Clamping case.
+The mounted native fixture now verifies the same three outcomes and
+keeps the default Android and multiline controls. This compares drag
+acceptance, not the horizontal release trajectory or every physics
+subclass. It adds no upstream registration credit.
+
+### Surrounding scroll policy
+
+The authored iOS probe
+`editable_inherited_touch_scroll_physics_test.dart` wraps the same
+overflowing editor in a no-scroll configuration. An explicit Clamping
+single-line editor and a multiline editor with no local override
+both stay at zero. Explicit AlwaysScrollable takes precedence and the
+single-line editor moves 80 px without taking focus or changing selection.
+
+The native comparison reproduced an incorrect 80 px drag in the
+Clamping case. Drag acceptance now composes local and inherited
+physics using the same resolver as vertical release. The default iOS
+single-line restriction still applies when no local physics are
+supplied. The test checks touch acceptance with overflowing content,
+not the semantics of programmatic scrolling or a non-overflowing
+AlwaysScrollable editor. All 25 focused native tests passed. There is
+no new upstream registration credit.
 
 ## Upward reverse selections track the actively dragged end
 
@@ -158,3 +190,58 @@ Copy leaves the text in place, Paste inserts new clipboard contents at the
 end even if those contents arrive after the query, and Select All selects
 the whole buffer without editing it. Nineteen focused native cases passed.
 No Material or Cupertino toolbar widgets are part of the native fixture.
+
+## Explicit toolbar with an empty or cleared value
+
+Pinned `widgets/editable_text_test.dart:2592,2986` passed on Linux.
+`Runtime::show_editable_text_toolbar` and `hide_editable_text_toolbar`
+now expose the same retained menu used by gestures and the host. The
+native cases check that an unfocused editor does not build it, the
+focused empty caret can mount Paste, explicit hide removes the actual
+overlay, and the same editor can show it again once it has text. A
+whole empty value from the active input client returns the caret to
+zero and still allows a new Paste toolbar. Show/hide does not edit
+the value, change focus, or replay the text client.
+
+The authored pinned `editor_empty_toolbar_test.dart` verifies the
+same behavior with generic widgets and no Material/Cupertino toolbar.
+Its no-op repeat is verified with modern selection controls;
+Incular also treats repeats as no-ops when a custom menu is installed
+without a handle builder. Flutter 3.50.0 can report a second show
+as successful in that configuration. This comparison covers native
+widget and clipboard behavior, not the browser's context menu or
+Material toolbar artwork.
+
+## Dismiss acts on the focused open editor before ancestors
+
+Pinned `widgets/editable_text_test.dart:2705` passed. The native
+empty editor actually mounts its Paste toolbar and hides it on Escape
+without blurring or changing selection. An authored pinned control
+also installs an ancestor Dismiss action and remaps F8 to that intent.
+An open editor menu consumes both Escape and F8 locally; a second
+press routes to the ancestor. Control+Escape leaves the menu open.
+
+The retained action resolver now honors this local Dismiss for
+the default key, a mapped shortcut, and direct action invocation.
+It hides only the toolbar, including when both touch selection handles
+are visible. The native control checks both handle geometries stay put
+until an explicit full hide. Existing tooltip Escape precedence and
+raw menu traversal passed their focused tests.
+
+## Touch scrolling under perspective
+
+The pinned Android-policy probes scroll an unfocused single-line
+editor by 20 logical pixels on the second touch move. Both the flat
+and projected hit paths agree. Setting `transformHitTests: false`
+instead uses the unprojected input coordinates. In a separate probe,
+changing perspective during the drag does not change the coordinates
+of the already-held contact. Neither probe focuses or selects text.
+
+The native baseline used an affine approximation for an editor in
+perspective and moved only 18.69159 px. The editor now captures the
+actual hit mapping on touch down and reuses it for each scroll delta
+and for local velocity and travel distance. All four pinned probes
+and 58 distinct focused native tests passed, including the existing
+editor scrolling, toolbar, pointer, and simulated iOS fling checks.
+These authored cases add no original registration credit or OS
+keyboard verification.

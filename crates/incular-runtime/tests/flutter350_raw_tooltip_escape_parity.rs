@@ -145,3 +145,91 @@ fn open_tooltip_takes_first_escape_before_ancestor_dismiss_shortcut() {
 
     assert_eq!([first, second], [(0, 0), (0, 1)]);
 }
+
+#[test]
+fn focused_sibling_receives_escape_only_after_the_open_tooltip_is_gone() {
+    use incular_widgets::{Focus, KeyEventResult, SizedBox};
+
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let sibling = FocusNode::new();
+    let presses = Rc::new(Cell::new(0));
+    let focus = Focus::new(SizedBox::square(100.))
+        .node(sibling.clone())
+        .autofocus(true)
+        .on_key_event({
+            let presses = presses.clone();
+            move |_, event| {
+                if event.state.is_down() && event.key == KeyboardKey::Named(NamedKey::Escape) {
+                    presses.set(presses.get() + 1);
+                    return KeyEventResult::Handled;
+                }
+                KeyEventResult::Ignored
+            }
+        });
+    let tip = RawTooltipController::new();
+    let mut runtime = mount(
+        Column::new([focus.into(), tooltip(&tip, TooltipTriggerMode::LongPress)]),
+        start,
+    );
+    assert!(sibling.has_primary_focus());
+    assert!(tip.ensure_visible_at(at(10)));
+    assert_eq!(frame(&mut runtime, at(20)), 1);
+
+    key(&mut runtime, NamedKey::Escape, Code::Escape, at(30));
+    assert_eq!(frame(&mut runtime, at(530)), 0);
+    assert!(sibling.has_primary_focus());
+    assert_eq!(presses.get(), 0);
+
+    key(&mut runtime, NamedKey::Escape, Code::Escape, at(540));
+    assert_eq!(frame(&mut runtime, at(1040)), 0);
+    assert!(sibling.has_primary_focus());
+    assert_eq!(presses.get(), 1);
+}
+
+#[test]
+fn widgets_app_default_escape_invokes_typed_dismiss_after_tooltip_closes() {
+    use incular_widgets::{ActionScope, DismissIntent, Focus};
+
+    let start = Instant::now();
+    let at = |ms| start + Duration::from_millis(ms);
+    let tip = RawTooltipController::new();
+    let calls = Rc::new(Cell::new(0));
+    let mut actions = Actions::<DismissIntent>::typed();
+    actions.register(DismissIntent, {
+        let calls = calls.clone();
+        move || calls.set(calls.get() + 1)
+    });
+    let focus = FocusNode::new();
+    let root = ActionScope::new(
+        Rc::new(actions),
+        Focus::new(tooltip(&tip, TooltipTriggerMode::LongPress))
+            .node(focus.clone())
+            .autofocus(true),
+    );
+    let mut runtime = mount(root, start);
+    assert!(focus.has_primary_focus());
+    assert!(tip.ensure_visible_at(at(10)));
+    assert_eq!(frame(&mut runtime, at(20)), 1);
+    assert_eq!(calls.get(), 0);
+
+    key(&mut runtime, NamedKey::Escape, Code::Escape, at(30));
+    assert_eq!(frame(&mut runtime, at(530)), 0);
+    assert_eq!(calls.get(), 0);
+    assert!(focus.has_primary_focus());
+
+    key(&mut runtime, NamedKey::Escape, Code::Escape, at(540));
+    assert_eq!(frame(&mut runtime, at(1040)), 0);
+    assert_eq!(calls.get(), 1);
+    assert!(focus.has_primary_focus());
+
+    for mut event in [
+        KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::Escape), Code::Escape),
+        KeyboardEvent::key_up(KeyboardKey::Named(NamedKey::Escape), Code::Escape),
+    ] {
+        event.modifiers = Modifiers::CONTROL;
+        runtime.handle_input_at(InputEvent::Key(event), at(1050));
+    }
+    assert_eq!(frame(&mut runtime, at(1060)), 0);
+    assert_eq!(calls.get(), 1, "the default app binding has no modifiers");
+}

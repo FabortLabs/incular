@@ -91,6 +91,7 @@ impl Fixture {
         self.frame(ms);
     }
 
+    #[track_caller]
     fn visibility(&self, first: bool, second: bool) {
         let has = |key: &str| self.runtime.tree().element_with_key(&key.into()).is_some();
         assert_eq!(has(FIRST_KEY), first, "first tooltip");
@@ -195,4 +196,56 @@ fn reentering_mid_reverse_resumes_the_fade_without_the_cold_wait() {
     assert_eq!(probe.first.pending_deadline(), None);
     probe.frame(1200);
     probe.visibility(true, false);
+}
+
+#[test]
+fn each_new_mouse_restarts_the_wait_but_only_the_last_exit_cancels_it() {
+    let mut probe = Fixture::new(WAIT, 100, true);
+    probe.move_to(1, FIRST, 10);
+    probe.move_to(2, FIRST, 110);
+    assert_eq!(probe.first.hovering_devices(), 2);
+    probe.move_to(1, OUTSIDE, 200);
+    assert_eq!(probe.first.hovering_devices(), 1);
+    probe.frame(710);
+    probe.visibility(false, false);
+    probe.frame(809);
+    probe.visibility(false, false);
+    probe.frame(810);
+    probe.visibility(true, false);
+
+    probe.move_to(2, OUTSIDE, 1000);
+    probe.frame(1100);
+    probe.frame(1200);
+    probe.visibility(false, false);
+
+    probe.move_to(1, FIRST, 1300);
+    probe.move_to(2, FIRST, 1400);
+    probe.move_to(1, OUTSIDE, 1450);
+    probe.move_to(2, OUTSIDE, 1500);
+    probe.frame(2200);
+    probe.visibility(false, false);
+}
+
+#[test]
+fn one_mouse_leaving_a_visible_tooltip_never_starts_dismissal() {
+    for (exit, animated) in [(0, false), (0, true), (100, true)] {
+        let mut probe = Fixture::new(0, exit, animated);
+        probe.move_to(1, FIRST, 10);
+        probe.move_to(2, FIRST, 200);
+        probe.move_to(1, OUTSIDE, 300);
+        assert_eq!(probe.first.pending_deadline(), None);
+        assert!(probe.first.is_visible());
+        probe.frame(500);
+        probe.visibility(true, false);
+
+        probe.move_to(2, OUTSIDE, 600);
+        if exit != 0 {
+            probe.frame(599 + exit);
+            assert!(probe.first.is_visible());
+        }
+        probe.frame(600 + exit);
+        assert!(!probe.first.is_visible());
+        probe.frame(676 + exit);
+        probe.visibility(false, false);
+    }
 }

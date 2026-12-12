@@ -416,3 +416,150 @@ fn regular_focus_mounts_with_defaults_and_updates_its_owned_node_in_place() {
     assert!(before.descendants_are_focusable());
     assert!(before.descendants_are_traversable());
 }
+
+#[test]
+fn focused_semantic_gesture_keeps_its_id_and_dispatches_the_current_callback_after_update() {
+    use incular_widgets::{FocusableActionDetector, GestureDetector};
+    use std::{cell::Cell, rc::Rc};
+
+    let focus = FocusNode::new();
+    let taps = Rc::new(Cell::new(0));
+    let bound = |label: &str, value| {
+        let taps = taps.clone();
+        let gesture =
+            GestureDetector::new(Text::new(label.to_owned())).on_tap(move || taps.set(value));
+        Directionality::new(
+            TextDirection::Rtl,
+            FocusableActionDetector::new(gesture).focus_node(focus.clone()),
+        )
+        .into()
+    };
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(bound("before", 1)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "before");
+    let before = runtime.tree().semantics().node(id).unwrap();
+    assert_eq!(before.state.text_direction, Some(TextDirection::Rtl));
+    assert!(before.state.focusable);
+    assert!(before.actions.contains(&SemanticActionKind::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Focus));
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert_eq!(taps.get(), 1);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, bound("after", 2)).unwrap();
+    runtime.run_frame(view).unwrap();
+    assert_eq!(semantic_text(&runtime, "after"), id);
+    let after = runtime.tree().semantics().node(id).unwrap();
+    assert!(after.state.focused);
+    assert!(after.actions.contains(&SemanticActionKind::Focus));
+    assert!(after.actions.contains(&SemanticActionKind::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert_eq!(taps.get(), 2);
+}
+
+#[test]
+fn focus_label_routes_tap_and_long_press_as_independent_semantic_actions() {
+    use incular_widgets::{FocusableActionDetector, GestureDetector};
+    use std::{cell::RefCell, rc::Rc};
+
+    let focus = FocusNode::new();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let gesture = GestureDetector::new(Text::new("Gesture label"))
+        .on_tap({
+            let calls = calls.clone();
+            move || calls.borrow_mut().push("tap")
+        })
+        .on_long_press({
+            let calls = calls.clone();
+            move || calls.borrow_mut().push("long press")
+        });
+    let root = Directionality::new(
+        TextDirection::Ltr,
+        FocusableActionDetector::new(gesture).focus_node(focus.clone()),
+    );
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    let view = Constraints::tight(Size::new(800., 600.));
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "Gesture label");
+    let node = runtime.tree().semantics().node(id).unwrap();
+    for kind in [
+        SemanticActionKind::Focus,
+        SemanticActionKind::Activate,
+        SemanticActionKind::LongPress,
+    ] {
+        assert!(
+            node.actions.contains(&kind),
+            "missing {kind:?} on labeled node"
+        );
+    }
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Focus));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::LongPress));
+    runtime.run_frame(view).unwrap();
+    assert!(focus.has_primary_focus());
+    assert_eq!(*calls.borrow(), ["tap", "long press"]);
+}
+
+#[test]
+fn a_single_gesture_label_announces_tap_without_adding_focus() {
+    use incular_core::{
+        Offset, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, time::Instant,
+    };
+    use incular_widgets::{GestureDetector, RawPointerEvent};
+    use std::{cell::Cell, rc::Rc, time::Duration};
+
+    let taps = Rc::new(Cell::new(0));
+    let build = |excluded| {
+        let taps = taps.clone();
+        let detector = GestureDetector::new(Text::new("Control"))
+            .on_tap(move || taps.set(taps.get() + 1))
+            .exclude_from_semantics(excluded);
+        Widget::from(Directionality::new(
+            TextDirection::Rtl,
+            Center::new(detector),
+        ))
+    };
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut runtime = Runtime::new(build(false)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "Control");
+    let node = runtime.tree().semantics().node(id).unwrap();
+    assert_eq!(node.state.text_direction, Some(TextDirection::Rtl));
+    assert!(!node.state.focusable);
+    assert_eq!(node.actions.as_slice(), [SemanticActionKind::Activate]);
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert_eq!(taps.get(), 1);
+
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, build(true)).unwrap();
+    runtime.run_frame(view).unwrap();
+    let id = semantic_text(&runtime, "Control");
+    let excluded = runtime.tree().semantics().node(id).unwrap();
+    assert!(excluded.actions.is_empty());
+    assert!(!excluded.state.focusable);
+    let bounds = excluded.bounds;
+    let point = bounds.origin + Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
+    let start = Instant::now();
+    for (delay, phase, buttons) in [
+        (0, PointerPhase::Down, PRIMARY_POINTER_BUTTON),
+        (1, PointerPhase::Up, 0),
+    ] {
+        runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            1,
+            PointerDeviceKind::Touch,
+            buttons,
+            point,
+            phase,
+            start + Duration::from_millis(delay),
+        ));
+    }
+    assert_eq!(
+        taps.get(),
+        2,
+        "accessibility exclusion must not change pointer input"
+    );
+}

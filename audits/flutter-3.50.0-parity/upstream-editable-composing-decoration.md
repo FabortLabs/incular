@@ -27,3 +27,13 @@ a ten-line maximum, and an upstream caret at byte zero before
 autofocus. The retained native frame keeps that selection and affinity,
 paints the text, and resolves its selection-handle geometry without
 throwing. No design-system handle appearance is being compared.
+
+## Thickness comes from the shaped font
+
+The original tests which span receives an underline, not a fixed
+stroke width. The native control had assumed 1 px, but the actual
+fallback face used a 0.7 px underline at size 14. The test now checks
+the shaped composing run's font metrics. It still verifies the
+exact selected range, offset, removal on blur, and unchanged text.
+This adjusts only the native assertion. All five composing tests
+and 28 adjacent PageView checks passed.

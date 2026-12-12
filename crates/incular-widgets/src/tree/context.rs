@@ -3,6 +3,12 @@
 //! This module owns borrowed build context views and inherited descriptor values; retained dependency tracking remains owned by `WidgetTree`.
 
 use super::*;
+
+mod debug_checks;
+pub use debug_checks::{
+    debug_check_has_media_query, debug_check_has_table, debug_check_has_widgets_localizations,
+};
+pub(crate) use debug_checks::{missing_media_query, missing_widgets_localizations};
 use incular_config::{
     Brightness, DisplayFeature, InputCapabilities, Locale, LocaleResolver, RuntimeEnvironment,
     TextDirection,
@@ -18,7 +24,11 @@ impl MountedActionScope {
     pub(super) fn new(scope: Rc<incular_gestures::ErasedActionScope>) -> Self {
         let changed = incular_core::reactivity::DependencySource::default();
         let subscriptions = scope.observe_changes(&changed);
-        Self { scope, changed, _subscriptions: subscriptions }
+        Self {
+            scope,
+            changed,
+            _subscriptions: subscriptions,
+        }
     }
 }
 
@@ -27,6 +37,8 @@ struct RuntimeEnvironmentSnapshot(RuntimeEnvironment);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeViewport(Size);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RuntimeTargetPlatform(pub(super) incular_config::TargetPlatform);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeScaleFactor(f64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +65,8 @@ struct RuntimeWindowFocused(bool);
 struct RuntimeWindowOccluded(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeSystemGestureInsets(EdgeInsets);
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MediaQueryDisplayCornerRadii(Option<incular_config::DisplayCornerRadii>);
 #[derive(Clone, Debug, PartialEq)]
 struct RuntimeDisplayFeatures(Vec<DisplayFeature>);
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +99,11 @@ struct RuntimeParagraphSpacingOverride(Option<f32>);
 // depends only on the field it reads and is not invalidated by changes to the
 // others. They are distinct from the `Runtime*` window values, so
 // `BuildContext::viewport` keeps ignoring `MediaQuery` overrides.
+#[derive(Clone, Copy)]
+struct MediaQueryScope;
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct MediaQueryGestureSettings(incular_config::DeviceGestureSettings);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQuerySize(Size);
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,16 +123,26 @@ fn orientation(size: Size) -> crate::Orientation {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQueryDevicePixelRatio(f64);
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct MediaQueryTextScale(pub(super) f32);
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MediaQueryTextScale(pub(crate) incular_text::TextScaler);
+
+impl PartialEq for MediaQueryTextScale {
+    fn eq(&self, other: &Self) -> bool {
+        // Equal scales can still describe different inherited policies,
+        // such as a host at 1× and an explicit linear 1× override.
+        self.0.kind() == other.0.kind() && self.0 == other.0
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryPlatformBrightness(Brightness);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryDisableAnimations(bool);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct MediaQueryReduceMotion(bool);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct MediaQueryNavigationMode(incular_config::NavigationMode);
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct MediaQueryPadding(EdgeInsets);
+pub(super) struct MediaQueryPadding(pub(super) EdgeInsets);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct MediaQueryViewPadding(EdgeInsets);
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -121,18 +150,31 @@ struct MediaQueryViewInsets(EdgeInsets);
 
 macro_rules! media_query_aspects {
     ($($wrapper:ident from $field:ident),* $(,)?) => {
-        /// Installs every aspect of `environment` into `context`, which must
-        /// be the fresh environment of a `RuntimeEnvironment` scope.
-        fn install_media_query_aspects(context: &DependencyContext, environment: &RuntimeEnvironment) {
-            context.set_erased(TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width)));
-            context.set_erased(TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height)));
-            context.set_erased(TypeId::of::<MediaQueryOrientation>(), Rc::new(MediaQueryOrientation(orientation(environment.viewport))));
-            $(
-                context.set_erased(
-                    TypeId::of::<$wrapper>(),
-                    Rc::new($wrapper(environment.$field.clone())),
-                );
-            )*
+        /// Every separately observed aspect of `environment`, ready to be
+        /// installed into the fresh environment of a `RuntimeEnvironment`
+        /// scope. The values are immutable, so any number of scopes with an
+        /// equal environment can share them.
+        fn media_query_aspect_values(environment: &RuntimeEnvironment) -> AspectValues {
+            Rc::new([
+                (TypeId::of::<MediaQueryScope>(), Rc::new(MediaQueryScope) as Rc<dyn Any>),
+                (TypeId::of::<MediaQueryWidth>(), Rc::new(MediaQueryWidth(environment.viewport.width))),
+                (TypeId::of::<MediaQueryHeight>(), Rc::new(MediaQueryHeight(environment.viewport.height))),
+                (
+                    TypeId::of::<MediaQueryOrientation>(),
+                    Rc::new(MediaQueryOrientation(orientation(environment.viewport))),
+                ),
+                (
+                    TypeId::of::<MediaQueryTextScale>(),
+                    Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(environment.text_scale))),
+                ),
+                (
+                    TypeId::of::<MediaQueryDisableAnimations>(),
+                    Rc::new(MediaQueryDisableAnimations(environment.animations_disabled())),
+                ),
+                $(
+                    (TypeId::of::<$wrapper>(), Rc::new($wrapper(environment.$field.clone()))),
+                )*
+            ])
         }
 
         /// Replaces only the aspects whose field changed between two snapshots.
@@ -150,6 +192,18 @@ macro_rules! media_query_aspects {
             if orientation(previous.viewport) != orientation(next.viewport) {
                 context.set_erased(TypeId::of::<MediaQueryOrientation>(), Rc::new(MediaQueryOrientation(orientation(next.viewport))));
             }
+            if previous.text_scale != next.text_scale {
+                context.set_erased(
+                    TypeId::of::<MediaQueryTextScale>(),
+                    Rc::new(MediaQueryTextScale(incular_text::TextScaler::linear(next.text_scale))),
+                );
+            }
+            if previous.animations_disabled() != next.animations_disabled() {
+                context.set_erased(
+                    TypeId::of::<MediaQueryDisableAnimations>(),
+                    Rc::new(MediaQueryDisableAnimations(next.animations_disabled())),
+                );
+            }
             $(
                 if previous.$field != next.$field {
                     context.set_erased(
@@ -165,9 +219,8 @@ macro_rules! media_query_aspects {
 media_query_aspects! {
     MediaQuerySize from viewport,
     MediaQueryDevicePixelRatio from scale_factor,
-    MediaQueryTextScale from text_scale,
     MediaQueryPlatformBrightness from brightness,
-    MediaQueryDisableAnimations from reduced_motion,
+    MediaQueryReduceMotion from reduced_motion,
     MediaQueryNavigationMode from navigation_mode,
     MediaQueryPadding from safe_insets,
     MediaQueryViewPadding from view_padding,
@@ -178,6 +231,8 @@ media_query_aspects! {
     RuntimeHighContrast from high_contrast,
     RuntimeSystemGestureInsets from system_gesture_insets,
     RuntimeDisplayFeatures from display_features,
+    MediaQueryDisplayCornerRadii from display_corner_radii,
+    MediaQueryGestureSettings from gesture_settings,
     RuntimeAlwaysUse24HourFormat from always_use_24_hour_format,
     RuntimeAccessibleNavigation from accessible_navigation,
     RuntimeInvertColors from invert_colors,
@@ -192,19 +247,87 @@ media_query_aspects! {
     RuntimeParagraphSpacingOverride from paragraph_spacing_override,
 }
 
-/// Installs separately observed fields of a runtime or Visibility scope.
-pub(super) fn install_scope_aspects(context: &DependencyContext, scope: &InheritedScopeValue) {
+/// The implicit native view exposes the same inherited media data as a
+/// View widget, without inserting an element or changing the root identity.
+pub(super) fn publish_host_media_query(
+    context: &DependencyContext,
+    environment: Option<&RuntimeEnvironment>,
+) {
+    macro_rules! fields {
+        ($($name:ident => $value:expr),+ $(,)?) => {
+            if let Some(data) = environment {
+                context.set(data.clone());
+                $(context.set($name(($value)(data)));)+
+            } else {
+                context.remove::<RuntimeEnvironment>();
+                $(context.remove::<$name>();)+
+            }
+        };
+    }
+    fields! {
+        MediaQuerySize => |d: &RuntimeEnvironment| d.viewport,
+        MediaQueryWidth => |d: &RuntimeEnvironment| d.viewport.width,
+        MediaQueryHeight => |d: &RuntimeEnvironment| d.viewport.height,
+        MediaQueryOrientation => |d: &RuntimeEnvironment| orientation(d.viewport),
+        MediaQueryDevicePixelRatio => |d: &RuntimeEnvironment| d.scale_factor,
+        MediaQueryTextScale => |d: &RuntimeEnvironment| incular_text::TextScaler::system(d.text_scale),
+        MediaQueryPlatformBrightness => |d: &RuntimeEnvironment| d.brightness,
+        MediaQueryDisableAnimations => |d: &RuntimeEnvironment| d.reduced_motion,
+        MediaQueryNavigationMode => |d: &RuntimeEnvironment| d.navigation_mode,
+        MediaQueryPadding => |d: &RuntimeEnvironment| d.safe_insets,
+        MediaQueryViewPadding => |d: &RuntimeEnvironment| d.view_padding,
+        MediaQueryViewInsets => |d: &RuntimeEnvironment| d.view_insets,
+    }
+}
+
+/// Separately observed media aspects, keyed by the type each is read as.
+type AspectValues = Rc<[(TypeId, Rc<dyn Any>)]>;
+
+/// The aspects last published for a `RuntimeEnvironment` scope. Sibling
+/// scopes usually carry equal environments (every row of a padded list
+/// removes the same padding), so mounting one more reuses these values.
+#[derive(Default)]
+pub(super) struct MediaQueryAspectCache(RefCell<Option<(RuntimeEnvironment, AspectValues)>>);
+
+impl MediaQueryAspectCache {
+    fn values_for(&self, environment: &RuntimeEnvironment) -> AspectValues {
+        let mut cached = self.0.borrow_mut();
+        if let Some((previous, values)) = &*cached
+            && previous == environment
+        {
+            return values.clone();
+        }
+        let values = media_query_aspect_values(environment);
+        *cached = Some((environment.clone(), values.clone()));
+        values
+    }
+}
+
+/// Installs separately observed fields of a runtime or Visibility scope into
+/// the fresh build and render environments of the scope's element.
+pub(super) fn install_scope_aspects(
+    contexts: [&DependencyContext; 2],
+    scope: &InheritedScopeValue,
+    cache: &MediaQueryAspectCache,
+) {
     if let Some(environment) = scope.value.downcast_ref::<RuntimeEnvironment>() {
-        install_media_query_aspects(context, environment);
+        let values = cache.values_for(environment);
+        for context in contexts {
+            context.set_erased_all(&values);
+        }
     } else if let Some(scope) = scope.value.downcast_ref::<VisibilityScope>() {
-        context.set_erased(
-            TypeId::of::<VisibilityObservation>(),
-            Rc::new(VisibilityObservation(scope.visible)),
-        );
-        context.set_erased(
-            TypeId::of::<crate::environment::TickerModeScope>(),
-            Rc::new(crate::environment::TickerModeScope(scope.ticks_enabled)),
-        );
+        for context in contexts {
+            context.set_erased(
+                TypeId::of::<VisibilityObservation>(),
+                Rc::new(VisibilityObservation(scope.visible)),
+            );
+            context.set_erased(
+                TypeId::of::<crate::environment::TickerModeScope>(),
+                Rc::new(crate::environment::TickerModeScope::visibility(
+                    scope.ticks_enabled,
+                )),
+            );
+        }
     }
 }
 
@@ -232,7 +355,9 @@ pub(super) fn update_scope_aspects(
         if previous.ticks_enabled != next.ticks_enabled {
             context.set_erased(
                 TypeId::of::<crate::environment::TickerModeScope>(),
-                Rc::new(crate::environment::TickerModeScope(next.ticks_enabled)),
+                Rc::new(crate::environment::TickerModeScope::visibility(
+                    next.ticks_enabled,
+                )),
             );
         }
     }
@@ -256,7 +381,8 @@ impl WidgetTree {
             return false;
         };
         matches!(element.widget.kind(), WidgetKind::TextField(spec) if spec.enabled && !spec.read_only)
-            && element.build_context
+            && element
+                .build_context
                 .read::<RuntimeSupportsShowingSystemContextMenu>()
                 .is_some_and(|value| value.0)
     }
@@ -274,17 +400,553 @@ impl WidgetTree {
     }
 }
 
+/// Nearest declared Focus/FocusScope boundary for build-time lookup.
+#[derive(Clone)]
+pub(crate) struct InheritedFocusNode(pub incular_gestures::FocusNode);
+
+pub(crate) enum LayoutConfigurationFailure {
+    Message {
+        widget: &'static str,
+        reason: &'static str,
+    },
+    Diagnostic(incular_core::FlutterError),
+}
+
+impl LayoutConfigurationFailure {
+    pub(super) fn to_tree_error(&self) -> TreeError {
+        match self {
+            Self::Message { widget, reason } => TreeError::InvalidWidgetConfiguration {
+                widget,
+                reason: (*reason).to_owned(),
+            },
+            Self::Diagnostic(error) => TreeError::LayoutDiagnostics(error.clone()),
+        }
+    }
+}
+
 /// A borrowed view of the retained inherited environment for one live build
 /// operation. The reference cannot escape the callback that receives it.
+///
+/// Copy the value needed for cleanup, not the context that supplied it.
+/// For example, a build cannot save its context for ancestor lookups in
+/// the retained value's destructor:
+///
+/// ```compile_fail,E0521
+/// use std::cell::RefCell;
+/// use incular_widgets::{BuildContext, SizedBox, Widget};
+///
+/// struct DisposeState(RefCell<Option<&'static BuildContext<'static>>>);
+/// impl Drop for DisposeState {
+///     fn drop(&mut self) {
+///         if let Some(context) = self.0.get_mut().take() {
+///             let _ = context.depend_on::<u32>();
+///             let _ = context.inherited_provider::<u32>();
+///             let _ = context.find_ancestor_widget(|_| true);
+///             let _ = context.find_ancestor_state::<u32>();
+///             let _ = context.find_ancestor_render_object(|_| true);
+///             context.visit_ancestor_elements(|_, _| true);
+///         }
+///     }
+/// }
+///
+/// let _widget = Widget::with_mounted_value(
+///     || DisposeState(RefCell::default()),
+///     |state, context| {
+///         state.0.replace(Some(context)); // A build borrow cannot escape.
+///         SizedBox::new().into()
+///     },
+/// );
+/// ```
 pub struct BuildContext<'a> {
     inner: &'a DependencyContext,
+    location: Option<ContextLocation<'a>>,
+    #[cfg(debug_assertions)]
+    doing_build: bool,
+}
+
+#[derive(Clone, Copy)]
+struct ContextLocation<'a> {
+    tree: &'a WidgetTree,
+    element: ElementId,
+    in_layout_build: bool,
+    raw_gesture_replacement: Option<&'a RefCell<Option<RawGestureLayoutReplacement>>>,
+}
+
+/// A borrowed context could not be recovered from a retained handle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum DisposableBuildContextError {
+    /// The query supplied a different widget tree.
+    #[error("the supplied widget tree does not own this build context")]
+    WrongTree,
+    /// The element no longer exists in its original tree.
+    #[error("the build context's element is no longer mounted")]
+    Unmounted,
+}
+
+/// A disposable, non-owning identity for one mounted build context.
+///
+/// The handle does not pin the element or its state after unmounting.
+/// It stays on the UI thread, like the tree and its allocation observers.
+#[derive(Debug)]
+pub struct DisposableBuildContext {
+    location: Option<(u64, ElementId)>,
+    _ui_thread: std::marker::PhantomData<Rc<()>>,
+    #[cfg(debug_assertions)]
+    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+impl DisposableBuildContext {
+    fn new(tree: &WidgetTree, element: ElementId) -> Self {
+        Self {
+            location: Some((tree.tree_id(), element)),
+            _ui_thread: std::marker::PhantomData,
+            #[cfg(debug_assertions)]
+            allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                "widgets",
+                "DisposableBuildContext",
+            ),
+        }
+    }
+
+    /// Borrows the original element's context for this call only. The
+    /// callback never runs for a stale or explicitly disposed handle.
+    /// Explicit disposal yields `Ok(None)`; passing the wrong tree or
+    /// finding a retired element yields a typed error.
+    pub fn with_context<R>(
+        &self,
+        tree: &WidgetTree,
+        inspect: impl FnOnce(&BuildContext<'_>) -> R,
+    ) -> Result<Option<R>, DisposableBuildContextError> {
+        let Some((owner, element)) = self.location else {
+            return Ok(None);
+        };
+        if tree.tree_id() != owner {
+            return Err(DisposableBuildContextError::WrongTree);
+        }
+        tree.with_element_context(element, inspect)
+            .map(Some)
+            .ok_or(DisposableBuildContextError::Unmounted)
+    }
+
+    /// Clears the handle and ends its tracked lifetime once. Dropping
+    /// the handle without calling this also ends the tracked lifetime.
+    pub fn dispose(&mut self) {
+        self.location = None;
+        #[cfg(debug_assertions)]
+        drop(self.allocation.take());
+    }
+
+    #[must_use]
+    pub const fn is_disposed(&self) -> bool {
+        self.location.is_none()
+    }
+}
+
+/// A layout-only recognizer replacement could not be applied.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum RawGestureLayoutError {
+    /// The callback is not running as part of layout.
+    #[error(
+        "gesture recognizers can only be replaced during layout; otherwise rebuild the detector with new factories"
+    )]
+    OutsideLayout,
+    /// The callback has no enclosing mounted raw gesture detector.
+    #[error("the layout builder has no enclosing RawGestureDetector")]
+    NoDetector,
+}
+
+pub(super) struct RawGestureLayoutReplacement {
+    pub(super) detector: ElementId,
+    pub(super) factories: Vec<incular_gestures::ErasedGestureRecognizerFactory>,
 }
 
 pub(crate) type LayoutBuilderCallback = dyn for<'a> Fn(&BuildContext<'a>, Constraints) -> Widget;
 
 impl<'a> BuildContext<'a> {
     pub(super) fn new(inner: &'a DependencyContext) -> Self {
-        Self { inner }
+        Self {
+            inner,
+            location: None,
+            #[cfg(debug_assertions)]
+            doing_build: false,
+        }
+    }
+
+    pub(super) fn for_layout_builder(
+        inner: &'a DependencyContext,
+        tree: &'a WidgetTree,
+        element: ElementId,
+    ) -> Self {
+        Self {
+            inner,
+            location: Some(ContextLocation {
+                tree,
+                element,
+                in_layout_build: true,
+                raw_gesture_replacement: None,
+            }),
+            #[cfg(debug_assertions)]
+            doing_build: true,
+        }
+    }
+
+    pub(super) fn with_raw_gesture_replacement(
+        mut self,
+        pending: &'a RefCell<Option<RawGestureLayoutReplacement>>,
+    ) -> Self {
+        if let Some(location) = &mut self.location {
+            location.raw_gesture_replacement = Some(pending);
+        }
+        self
+    }
+
+    /// Temporarily replaces the nearest mounted raw detector's recognizers.
+    /// Call this from a constraint-dependent layout builder. The last request
+    /// in that callback applies before the frame is published, and a rebuild
+    /// of the detector restores its declared factory map.
+    pub fn replace_gesture_recognizers(
+        &self,
+        factories: impl IntoIterator<Item = incular_gestures::ErasedGestureRecognizerFactory>,
+    ) -> Result<(), RawGestureLayoutError> {
+        let pending = self
+            .location
+            .and_then(|location| location.raw_gesture_replacement)
+            .ok_or(RawGestureLayoutError::OutsideLayout)?;
+        let (detector, _) = self
+            .find_ancestor(false, |widget| {
+                matches!(widget.kind(), WidgetKind::RawInput { kind, .. }
+                if matches!(kind.as_ref(), RawInputKind::RawGestureDetector { .. }))
+            })
+            .ok_or(RawGestureLayoutError::NoDetector)?;
+        let mut ordered: Vec<incular_gestures::ErasedGestureRecognizerFactory> = Vec::new();
+        for factory in factories {
+            if let Some(index) = ordered
+                .iter()
+                .position(|old| old.type_id() == factory.type_id())
+            {
+                ordered[index] = factory;
+            } else {
+                ordered.push(factory);
+            }
+        }
+        pending.replace(Some(RawGestureLayoutReplacement {
+            detector,
+            factories: ordered,
+        }));
+        Ok(())
+    }
+
+    pub(super) fn for_dependency_effect(
+        inner: &'a DependencyContext,
+        tree: &'a WidgetTree,
+        element: ElementId,
+    ) -> Self {
+        Self {
+            inner,
+            location: Some(ContextLocation {
+                tree,
+                element,
+                in_layout_build: true,
+                raw_gesture_replacement: None,
+            }),
+            #[cfg(debug_assertions)]
+            doing_build: false,
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn setter_build_location(
+        &self,
+    ) -> Option<super::build_invalidation::SetterBuildLocation> {
+        let location = self.location?;
+        Some(location.tree.build_invalidation.setter(location.element))
+    }
+
+    /// Captures the mounted identity, without keeping its context borrowed.
+    /// Returns none when this context is not associated with an element.
+    #[must_use]
+    pub fn disposable_context(&self) -> Option<DisposableBuildContext> {
+        let location = self.location?;
+        Some(DisposableBuildContext::new(location.tree, location.element))
+    }
+
+    /// Whether this context is currently executing its widget build callback.
+    /// Dependency effects and retained tree inspections report false.
+    /// Always false in release builds.
+    #[must_use]
+    pub fn debug_doing_build(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.doing_build
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
+    /// The last measured size of a retained, globally keyed descendant.
+    ///
+    /// This is available only while a layout builder is running. It returns
+    /// the previous measurement before the new child is reconciled, not a
+    /// prediction from the current constraints. A missing or never-laid-out
+    /// descendant yields `None`; a measured zero size is returned as such.
+    /// This is a snapshot and does not register a dependency.
+    #[must_use]
+    pub fn previous_layout_size(&self, key: GlobalKey) -> Option<Size> {
+        let location = self.location.filter(|location| location.in_layout_build)?;
+        location
+            .tree
+            .previous_descendant_layout_size(location.element, key)
+    }
+
+    pub(super) fn for_element(tree: &'a WidgetTree, element: ElementId) -> Option<Self> {
+        let inner = &tree.elements.get(element.0)?.build_context;
+        Some(Self {
+            inner,
+            location: Some(ContextLocation {
+                tree,
+                element,
+                in_layout_build: false,
+                raw_gesture_replacement: None,
+            }),
+            #[cfg(debug_assertions)]
+            doing_build: false,
+        })
+    }
+
+    pub(crate) fn hold_first_frame(&self) -> Option<crate::internal::FirstFrameHold> {
+        self.location?
+            .tree
+            .dependency_root
+            .get::<crate::internal::FirstFrameDeferral>()
+            .map(|host| host.hold())
+    }
+
+    pub(crate) fn focus_traversal_policy(&self) -> Option<crate::FocusTraversalPolicyData> {
+        let location = self.location?;
+        location.tree.focus_traversal_policy_of(location.element)
+    }
+
+    /// Visits still-mounted ancestors from nearest to farthest. Returning
+    /// false stops the walk. This does not subscribe to ancestor changes.
+    pub fn visit_ancestor_elements(&self, visitor: impl FnMut(ElementId, &Widget) -> bool) {
+        self.visit_ancestors(false, visitor);
+    }
+
+    pub(crate) fn visit_ancestors(
+        &self,
+        bounded: bool,
+        mut visitor: impl FnMut(ElementId, &Widget) -> bool,
+    ) {
+        let Some(ContextLocation { tree, element, .. }) = self.location else {
+            return;
+        };
+        let mut parent = tree.parent(element);
+        while let Some(id) = parent {
+            let Some(ancestor) = tree.elements.get(id.0) else {
+                break;
+            };
+            if !visitor(id, &ancestor.widget) || (bounded && ancestor.widget.is_lookup_boundary()) {
+                break;
+            }
+            parent = ancestor.parent;
+        }
+    }
+
+    /// Visits the current element's direct, still-mounted children in order.
+    /// A layout builder sees its previous children until reconciliation.
+    pub fn visit_child_elements(&self, visitor: impl FnMut(ElementId, &Widget)) {
+        self.visit_children(false, visitor);
+    }
+
+    pub(crate) fn visit_children(
+        &self,
+        bounded: bool,
+        mut visitor: impl FnMut(ElementId, &Widget),
+    ) {
+        let Some(ContextLocation { tree, element, .. }) = self.location else {
+            return;
+        };
+        let Some(children) = tree.children(element) else {
+            return;
+        };
+        for &id in children {
+            let Some(child) = tree.elements.get(id.0) else {
+                continue;
+            };
+            if !bounded || !child.widget.is_lookup_boundary() {
+                visitor(id, &child.widget);
+            }
+        }
+    }
+
+    /// Finds the nearest ancestor matching the predicate without subscribing
+    /// to any ancestor. Ordinary search traverses lookup boundaries.
+    pub fn find_ancestor_widget(
+        &self,
+        matches: impl FnMut(&Widget) -> bool,
+    ) -> Option<(ElementId, Widget)> {
+        self.find_ancestor(false, matches)
+    }
+
+    pub(crate) fn find_ancestor(
+        &self,
+        bounded: bool,
+        mut matches: impl FnMut(&Widget) -> bool,
+    ) -> Option<(ElementId, Widget)> {
+        let mut found = None;
+        self.visit_ancestors(bounded, |id, widget| {
+            if matches(widget) {
+                found = Some((id, widget.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        found
+    }
+
+    /// Finds the closest ancestor's application-owned state of this type.
+    /// Scope values and not-yet-mounted state are not candidates.
+    #[must_use]
+    pub fn find_ancestor_state<T: Any>(&self) -> Option<crate::MountedState<T>> {
+        self.find_state_ancestor(false, false)
+    }
+
+    /// Finds the furthest ancestor's application-owned state of this type.
+    #[must_use]
+    pub fn find_root_ancestor_state<T: Any>(&self) -> Option<crate::MountedState<T>> {
+        self.find_state_ancestor(false, true)
+    }
+
+    pub(crate) fn find_state_ancestor<T: Any>(
+        &self,
+        bounded: bool,
+        furthest: bool,
+    ) -> Option<crate::MountedState<T>> {
+        let mut found = None;
+        self.visit_ancestors(bounded, |_, widget| {
+            if let Some(state) = widget.mounted_state() {
+                found = Some(state);
+                furthest
+            } else {
+                true
+            }
+        });
+        found
+    }
+
+    /// Finds this widget's effective live render object. Ordinary component
+    /// builders and parent-data wrappers forward to their mounted child;
+    /// constraint-dependent layout builders and explicit views own an
+    /// effective render boundary.
+    ///
+    /// This is a snapshot, not a subscription. It never builds or lays out
+    /// a child. If a transparent subtree has not materialized a child, or
+    /// it is awaiting reattachment, this returns `None`.
+    #[must_use]
+    pub fn find_render_object(&self) -> Option<RenderObjectId> {
+        let ContextLocation { tree, element, .. } = self.location?;
+        tree.find_effective_render_object(element).ok().flatten()
+    }
+
+    /// Finds the nearest live render object on the ancestor element chain.
+    /// The predicate can select a concrete kind without subscribing to it.
+    pub fn find_ancestor_render_object(
+        &self,
+        matches: impl FnMut(&RenderKind) -> bool,
+    ) -> Option<RenderObjectId> {
+        self.find_render_ancestor(false, matches)
+    }
+
+    pub(crate) fn find_render_ancestor(
+        &self,
+        bounded: bool,
+        mut matches: impl FnMut(&RenderKind) -> bool,
+    ) -> Option<RenderObjectId> {
+        let tree = self.location?.tree;
+        let mut found = None;
+        self.visit_ancestors(bounded, |id, _| {
+            if let Some(render) = tree.render_id(id)
+                && tree.render_object_kind(render).is_some_and(&mut matches)
+            {
+                found = Some(render);
+                false
+            } else {
+                true
+            }
+        });
+        found
+    }
+
+    pub(crate) fn render_world_transform(
+        &self,
+        render: RenderObjectId,
+    ) -> Option<incular_core::Transform> {
+        let tree = self.location?.tree;
+        tree.renders.get(render.0)?;
+        Some(tree.render_world_transform(render))
+    }
+
+    pub(crate) fn boundary_hides_render_ancestor(
+        &self,
+        mut matches: impl FnMut(&RenderKind) -> bool,
+    ) -> bool {
+        self.boundary_hides_ancestor(|id, _| {
+            self.location.is_some_and(|location| {
+                location.tree.render_id(id).is_some_and(|render| {
+                    location
+                        .tree
+                        .render_object_kind(render)
+                        .is_some_and(&mut matches)
+                })
+            })
+        })
+    }
+
+    pub(crate) fn boundary_hides_ancestor(
+        &self,
+        mut matches: impl FnMut(ElementId, &Widget) -> bool,
+    ) -> bool {
+        if !cfg!(debug_assertions) {
+            panic!("ancestor lookup diagnostic requires debug assertions");
+        }
+        let (mut crossed, mut hidden) = (false, false);
+        self.visit_ancestor_elements(|id, widget| {
+            if matches(id, widget) {
+                hidden = crossed;
+                false
+            } else {
+                crossed |= widget.is_lookup_boundary();
+                true
+            }
+        });
+        hidden
+    }
+
+    pub(crate) fn scrollable_state_for_owner(
+        &self,
+        owner: ElementId,
+    ) -> Option<crate::scroll_aware_image_provider::ScrollableState> {
+        use crate::scroll_aware_image_provider::ScrollableState;
+
+        ScrollableState::for_viewport(self.location?.tree, owner, None)
+    }
+
+    pub(crate) fn visit_inherited_scopes<T: Any>(&self, visit: impl FnMut(&T, &dyn Fn()) -> bool) {
+        self.inner.visit_inherited::<T>(visit);
+    }
+
+    pub(crate) fn inherited_dependency_consumer(&self) -> incular_core::ConsumerId {
+        self.inner.inherited_dependency_consumer()
+    }
+
+    pub(crate) fn retain_inherited_source(
+        &self,
+        source: &incular_core::reactivity::DependencySource,
+    ) {
+        self.inner.retain_inherited_source(source);
     }
 
     pub(crate) fn consumer_id(&self) -> incular_core::ConsumerId {
@@ -298,10 +960,79 @@ impl<'a> BuildContext<'a> {
         self.inner.depend::<T>()
     }
 
+    /// Reads the nearest inherited provider and its retained identity,
+    /// without registering a dependency or respecting lookup-only fences.
+    #[must_use]
+    pub fn inherited_provider<T: Any>(&self) -> Option<crate::InheritedProvider<T>> {
+        self.inner
+            .inherited_provider()
+            .map(crate::InheritedProvider::new)
+    }
+
+    /// Whether this context already observes this exact inherited provider.
+    /// A provider lookup alone does not create a dependency. Equal values
+    /// from another retained scope are not interchangeable.
+    #[must_use]
+    pub fn depends_on_provider<T: Any>(&self, provider: &crate::InheritedProvider<T>) -> bool {
+        self.inner
+            .observes_inherited_provider::<T>(provider.owner())
+    }
+
+    pub(crate) fn provider_below_lookup_boundary<T: Any>(
+        &self,
+    ) -> Option<crate::InheritedProvider<T>> {
+        self.inner
+            .inherited_provider_before::<T, crate::environment::LookupBoundaryScope>()
+            .map(crate::InheritedProvider::new)
+    }
+
+    pub(crate) fn root_provider_below_lookup_boundary<T: Any>(
+        &self,
+    ) -> Option<crate::InheritedProvider<T>> {
+        self.inner
+            .root_inherited_provider_before::<T, crate::environment::LookupBoundaryScope>()
+            .map(crate::InheritedProvider::new)
+    }
+
+    /// The widget associated with this borrowed mounted build location.
+    #[must_use]
+    pub fn current_widget(&self) -> Option<&Widget> {
+        let location = self.location?;
+        location
+            .tree
+            .elements
+            .get(location.element.0)
+            .map(|element| &element.widget)
+    }
+
+    pub(crate) fn page_storage_identifier(&self) -> Option<crate::PageStorageIdentifier> {
+        let location = self.location?;
+        self.find::<crate::PageStorageBucket>()?;
+        location.tree.page_storage_identifier(location.element)
+    }
+
+    pub(crate) fn depend_below_lookup_boundary<T: Any + Clone>(&self) -> Option<T> {
+        self.inner
+            .depend_before::<T, crate::environment::LookupBoundaryScope>()
+            .map(|value| (*value).clone())
+    }
+
     /// Reads the nearest inherited value without creating an invalidation edge.
     #[must_use]
     pub fn find<T: Any + Clone>(&self) -> Option<T> {
         self.inner.read::<T>()
+    }
+
+    /// Reads the outermost inherited value of this type without
+    /// registering a dependency. Explicit environment isolation still applies.
+    #[must_use]
+    pub fn find_outermost<T: Any + Clone>(&self) -> Option<T> {
+        let mut result = None;
+        self.inner.visit_inherited::<T>(|value, _| {
+            result = Some(value.clone());
+            true
+        });
+        result
     }
 
     /// Shared-ownership form of [`BuildContext::depend_on`].
@@ -324,11 +1055,31 @@ impl<'a> BuildContext<'a> {
         &self,
         intent: &incular_gestures::Intent<C>,
     ) -> Option<incular_gestures::Action<C>> {
-        self.inner.depend_mapped::<MountedActionScope, _>(|mounted| {
-            let action = mounted.scope.action(intent)?;
-            mounted.changed.track();
-            Some(action)
-        })
+        let (action, owner) = self
+            .inner
+            .depend_mapped::<MountedActionScope, _>(|mounted| {
+                let action = mounted.scope.action(intent)?;
+                mounted.changed.track();
+                Some((action, mounted.changed.id()))
+            })?;
+        let resolved = action.resolve_ancestor_overrides(&|visit| {
+            let mut above_owner = false;
+            self.inner
+                .visit_inherited::<MountedActionScope>(|mounted, track| {
+                    if !above_owner {
+                        above_owner = mounted.changed.id() == owner;
+                        return true;
+                    }
+                    // Register the map even if it does not yet contain this
+                    // command: a replacement can insert another override.
+                    track();
+                    if mounted.scope.contains_action(intent) {
+                        mounted.changed.track();
+                    }
+                    visit(&mounted.scope)
+                });
+        });
+        Some(resolved.unwrap_or(action))
     }
 
     pub(crate) fn visibility(&self) -> bool {
@@ -338,12 +1089,45 @@ impl<'a> BuildContext<'a> {
 
     pub(crate) fn ticker_mode_enabled(&self) -> bool {
         self.inner
-            .all_inherited_filtered::<crate::environment::TickerModeScope, _>(|scope| scope.0)
+            .all_inherited_filtered::<crate::environment::TickerModeScope, _>(|scope| scope.enabled)
+    }
+
+    pub(crate) fn ticker_mode_force_frames(&self) -> bool {
+        !self
+            .inner
+            .all_inherited_filtered::<crate::environment::TickerModeScope, _>(|scope| {
+                !scope.force_frames
+            })
     }
 
     /// The window's operating-system sound service, when mounted in a runtime.
     #[must_use]
     pub fn system_sound(&self) -> Option<incular_platform::SystemSound> {
+        self.find()
+    }
+
+    pub(crate) fn runtime_target_platform(&self) -> incular_config::TargetPlatform {
+        self.inner
+            .depend::<RuntimeTargetPlatform>()
+            .map_or_else(incular_config::TargetPlatform::current, |value| value.0)
+    }
+
+    /// Size-dependent painter regions are only materialized for a live
+    /// semantics owner. The epoch invalidates an old owner's cached regions
+    /// even when demand was dropped and renewed without an intervening layout.
+    pub(crate) fn painter_semantics_epoch(&self) -> Option<u64> {
+        self.location?.tree.observe_painter_semantics_demand()
+    }
+
+    pub(crate) fn feedback_target(&self) -> Option<Rc<crate::feedback::FeedbackTarget>> {
+        let ContextLocation { tree, element, .. } = self.location?;
+        Some(
+            tree.feedback_targets
+                .bind(element, || tree.feedback_semantic_nodes(element)),
+        )
+    }
+
+    pub(crate) fn haptic_feedback(&self) -> Option<super::HapticFeedbackSink> {
         self.find()
     }
 
@@ -566,11 +1350,18 @@ impl<'a> BuildContext<'a> {
             .and_then(|value| value.0)
     }
 
-    /// Flutter's `MediaQueryData.disableAnimations`, which Incular reads
-    /// from the reduced-motion preference.
+    /// Reads the scoped disable-animations preference, with the runtime's
+    /// reduced-motion setting as the fallback outside any MediaQuery.
     #[must_use]
     pub fn disable_animations(&self) -> bool {
-        self.reduced_motion()
+        self.media_query_disable_animations()
+            .unwrap_or_else(|| self.reduced_motion())
+    }
+
+    pub(crate) fn host_view_environment(&self) -> RuntimeEnvironment {
+        self.depend_on::<RuntimeEnvironmentSnapshot>()
+            .map(|snapshot| snapshot.0)
+            .unwrap_or_default()
     }
 
     /// Reads a complete snapshot for hosts that override only a subset of
@@ -623,7 +1414,11 @@ impl<'a> BuildContext<'a> {
     pub fn media_query_text_scale(&self) -> Option<f32> {
         self.inner
             .depend::<MediaQueryTextScale>()
-            .map(|value| value.0)
+            .map(|value| value.0.factor())
+    }
+
+    pub(crate) fn effective_text_scaler(&self) -> incular_text::TextScaler {
+        super::rendering::environment_text_scaler(self.inner)
     }
 
     /// Flutter's `MediaQuery.platformBrightnessOf`, aspect-scoped.
@@ -638,13 +1433,49 @@ impl<'a> BuildContext<'a> {
     /// native preference remains available separately via `reduced_motion`.
     #[must_use]
     pub fn media_query_disable_animations(&self) -> Option<bool> {
-        self.inner.depend::<MediaQueryDisableAnimations>().map(|value| value.0)
+        self.inner
+            .depend::<MediaQueryDisableAnimations>()
+            .map(|value| value.0)
+    }
+
+    pub(crate) fn has_media_query_scope(&self) -> bool {
+        self.inner.depend::<MediaQueryScope>().is_some()
+    }
+
+    pub(crate) fn media_query_gesture_settings(
+        &self,
+    ) -> Option<incular_config::DeviceGestureSettings> {
+        self.inner
+            .depend::<MediaQueryGestureSettings>()
+            .map(|settings| settings.0)
+    }
+
+    pub(crate) fn media_query_text_scaler(&self) -> Option<incular_text::TextScaler> {
+        self.inner
+            .depend::<MediaQueryTextScale>()
+            .map(|scaler| scaler.0)
+    }
+
+    pub(crate) fn media_query_reduce_motion(&self) -> Option<bool> {
+        self.inner
+            .depend::<MediaQueryReduceMotion>()
+            .map(|value| value.0)
+    }
+
+    pub(crate) fn media_query_display_corner_radii(
+        &self,
+    ) -> Option<Option<incular_config::DisplayCornerRadii>> {
+        self.inner
+            .depend::<MediaQueryDisplayCornerRadii>()
+            .map(|radii| radii.0)
     }
 
     /// Scoped navigation behavior, independent of other media fields.
     #[must_use]
     pub fn media_query_navigation_mode(&self) -> Option<incular_config::NavigationMode> {
-        self.inner.depend::<MediaQueryNavigationMode>().map(|value| value.0)
+        self.inner
+            .depend::<MediaQueryNavigationMode>()
+            .map(|value| value.0)
     }
 
     /// Flutter's `MediaQuery.paddingOf`, aspect-scoped.
@@ -830,6 +1661,9 @@ pub(super) fn update_runtime_environment(
             TypeId::of::<RuntimeEnvironmentSnapshot>(),
             Rc::new(RuntimeEnvironmentSnapshot(next.clone())),
         );
+        if context.contains::<RuntimeEnvironment>() {
+            publish_host_media_query(context, Some(next));
+        }
     }
     replace_if_changed!(viewport, RuntimeViewport);
     replace_if_changed!(scale_factor, RuntimeScaleFactor);
@@ -869,10 +1703,15 @@ pub(super) fn update_runtime_environment(
     replace_if_changed!(paragraph_spacing_override, RuntimeParagraphSpacingOverride);
 }
 
+type InheritedUpdateCondition = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
+
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct InheritedScopeValue {
     pub(crate) value: Rc<dyn Any>,
+    pub(crate) drag_feedback: Option<crate::DragFeedbackHost>,
+    pub(crate) theme_capture: Option<Rc<crate::inherited_data::ThemeCapture>>,
+    update_condition: Option<InheritedUpdateCondition>,
 }
 
 impl InheritedScopeValue {
@@ -883,12 +1722,38 @@ impl InheritedScopeValue {
     }
 
     pub(super) fn new<T: Any>(value: T) -> Self {
-        Self {
-            value: Rc::new(value),
-        }
+        Self::from_shared(Rc::new(value))
+    }
+
+    pub(super) fn with_notification<T: Any>(
+        value: T,
+        should_notify: impl Fn(&T, &T) -> bool + 'static,
+    ) -> Self {
+        let mut scope = Self::new(value);
+        scope.update_condition = Some(Rc::new(move |previous, next| {
+            should_notify(
+                previous
+                    .downcast_ref::<T>()
+                    .expect("matching previous inherited type"),
+                next.downcast_ref::<T>()
+                    .expect("matching replacement inherited type"),
+            )
+        }));
+        scope
+    }
+
+    pub(super) fn notifies_from(&self, previous: &Self) -> bool {
+        self.update_condition
+            .as_ref()
+            .is_none_or(|condition| condition(previous.value.as_ref(), self.value.as_ref()))
     }
 
     pub(super) fn from_shared<T: Any>(value: Rc<T>) -> Self {
-        Self { value }
+        Self {
+            value,
+            drag_feedback: None,
+            theme_capture: None,
+            update_condition: None,
+        }
     }
 }

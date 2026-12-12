@@ -16,6 +16,7 @@ fn identical_grid_rebuild_keeps_the_published_paint_buffer() {
     let before = tree.paint();
     assert!(
         before
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::StrokePath { .. }))
@@ -31,7 +32,7 @@ fn identical_grid_rebuild_keeps_the_published_paint_buffer() {
     frame(&mut tree);
     let changed = tree.paint();
     assert!(!changed.shares_buffer(&after));
-    assert!(changed.commands().len() > after.commands().len());
+    assert!(changed.expanded().commands().len() > after.expanded().commands().len());
 }
 
 #[test]
@@ -63,7 +64,7 @@ fn check_grid(
     let paint = tree.paint();
     let mut saw_background = false;
     let mut actual = Vec::new();
-    for command in paint.commands() {
+    for command in paint.expanded().commands() {
         match command {
             PaintCommand::Rect { color, .. } if *color == background => saw_background = true,
             PaintCommand::StrokePath {
@@ -159,7 +160,7 @@ fn malformed_or_unreasonably_dense_grids_keep_their_child_visible() {
         .unwrap();
         frame(&mut tree);
         let paint = tree.paint();
-        assert!(paint.commands().iter().any(|command| matches!(
+        assert!(paint.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::Rect {
                 color: Color::WHITE,
@@ -168,6 +169,7 @@ fn malformed_or_unreasonably_dense_grids_keep_their_child_visible() {
         )));
         assert!(
             !paint
+                .expanded()
                 .commands()
                 .iter()
                 .any(|command| matches!(command, PaintCommand::StrokePath { .. }))

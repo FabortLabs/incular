@@ -150,7 +150,8 @@ fn registered_frame_deadline_is_exposed_to_the_retained_host() {
     let at = Instant::now() + Duration::from_secs(30);
     let ticks = Rc::new(RefCell::new(Vec::new()));
     let observed = ticks.clone();
-    let _pending = schedule_frame_deadline(at, move |timestamp| observed.borrow_mut().push(timestamp));
+    let _pending =
+        schedule_frame_deadline(at, move |timestamp| observed.borrow_mut().push(timestamp));
     assert_eq!(runtime.next_frame_deadline(), Some(at));
     assert!(!runtime.frame_requested());
     runtime

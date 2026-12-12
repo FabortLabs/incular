@@ -22,7 +22,7 @@ fn assert_image(
         tree.element_bounds(root).unwrap().size,
         Size::new(layout.0, layout.1)
     );
-    let display = tree.paint();
+    let display = tree.paint().expanded();
     let image = display
         .commands()
         .iter()

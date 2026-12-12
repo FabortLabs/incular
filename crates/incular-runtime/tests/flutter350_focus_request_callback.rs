@@ -136,7 +136,7 @@ fn a_cross_group_traversal_uses_the_initiating_policy_and_can_request_focus_itse
     assert!(first.has_primary_focus());
     assert!(runtime.next_focus_from(&first));
     frame(&mut runtime);
-    assert_eq!(log.take(), [second.clone()]);
+    assert_eq!(log.take(), std::slice::from_ref(&second));
     assert!(second.has_primary_focus());
 }
 

@@ -74,10 +74,51 @@ PlatformException with its original message and the context
 the reply is still pending. Repeating the attempted style does not
 send or report again, as on Flutter.
 
-The `:14` port now also verifies the exact eight nullable wire
-properties, one queued flush, suppression of duplicates, and a
-pending update that returns to the last sent value. It remains
-partial because the Rust service tells its embedder when to schedule
-a flush rather than registering a Dart microtask directly. Both
-pinned originals and 14 focused Rust host channel tests passed.
-This does not assert any physical change to system bar pixels.
+Pinned :14 now pairs at the scheduled wire boundary. The setter
+enqueues one task on the embedder's microtask queue, emits nothing
+before it runs, sends the exact eight nullable fields in one
+message, and does not schedule a task for an already attempted
+style. A pending update returning to the last style sends nothing.
+The Rust caller no longer needs to infer whether to schedule a
+flush itself. The explicit queue-and-flush API remains available.
+
+A focused control stalls the first reply, sends a later style
+through the same host, and then delivers the first failure once.
+The error handler can enqueue another style without borrowing the
+service across the asynchronous reply. The unchanged Flutter
+original and all 25 focused native style, event, and method-channel
+checks passed. No system-bar pixels or physical OS hookup are claimed.
+
+## RenderView selects Android navigation style at the physical edge
+
+Pinned `rendering/view_chrome_style_test.dart:48,55,112,127,136,151,172`
+passed, including the Android, iOS, and Fuchsia status-bar variants.
+The retained native tests observe the style sent to the host: no style
+from an unannotated view, the expected status color from a full region,
+and no Android navigation fields on iOS or Fuchsia. Android's navigation
+color comes from the lower region only when that region reaches the
+sampling point. The prior native code incorrectly included four
+navigation fields on iOS and missed the true device-pixel boundary.
+
+A paired authored probe checks both sides of the edge and exact
+inclusion at DPR 1, 2, and 4. Flutter subtracts one physical pixel,
+not one logical pixel. The view's current padding is used, including
+when the keyboard covers the bottom edge and persistent view padding
+is still nonzero. Thirteen focused native tests passed. The imperative
+setter still forwards all requested fields; this is a comparison of
+annotation lookup and emitted styles, not native system bar rasterization.
+
+## One region supplies both Android style groups
+
+Pinned `rendering/view_chrome_style_test.dart:68,89,194,230,258` now
+pair with the retained runtime. A top annotation ending at 11.5 logical
+pixels misses the 12.5-pixel sample; 13.5 reaches it on Android, iOS,
+and Fuchsia. With Android's upper and lower samples both present, the
+top and bottom independently supply their own color. If only one
+sample has an annotation, the one region supplies both status and
+navigation fields, whether it is on top or bottom.
+
+All nine selected Flutter variants and the seven targeted Rust cases
+passed. These originals inspect the selected/emitted value, not a
+hardware system-bar readback. Native parity is recorded at the typed
+host boundary, without a claim about an installed OS.

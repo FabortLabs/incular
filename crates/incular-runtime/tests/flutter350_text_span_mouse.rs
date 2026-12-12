@@ -207,3 +207,64 @@ fn shared_callbacks_do_not_merge_different_spans_but_equal_spans_keep_hover() {
         assert_eq!(*events.lock().unwrap(), expected, "equivalent={equivalent}");
     }
 }
+
+#[test]
+fn selectable_text_uses_text_cursor_only_inside_its_accepting_selection_scope() {
+    use incular_widgets::{SelectableRegion, SelectionContainer, Text};
+    let ordinary = || Text::new("Flutter");
+    let cases = [
+        (Widget::from(ordinary()), MouseCursor::Basic),
+        (
+            Widget::from(SelectableRegion::new(ordinary())),
+            MouseCursor::Text,
+        ),
+        (
+            SelectableRegion::new(SelectionContainer::disabled(ordinary())).into(),
+            MouseCursor::Basic,
+        ),
+        (
+            SelectableRegion::new(MouseRegion::new(ordinary()).cursor(MouseCursor::Crosshair))
+                .into(),
+            MouseCursor::Text,
+        ),
+    ];
+    for (paragraph, cursor) in cases {
+        let mut runtime = mount(paragraph);
+        move_mouse(&mut runtime, 400., 300.);
+        assert_eq!(runtime.mouse_cursor_for_device(1, 1), Some(cursor));
+        move_mouse(&mut runtime, 400., 250.);
+        assert_eq!(runtime.effective_mouse_cursor(), MouseCursor::Basic);
+    }
+}
+
+#[test]
+fn merged_selection_style_changes_the_cursor_for_a_stationary_mouse() {
+    use incular_widgets::{DefaultSelectionStyle, SelectableRegion, Text};
+
+    let scoped = |cursor| {
+        let selected = DefaultSelectionStyle::new(Text::new("Flutter"))
+            .selection_color(incular_core::Color::BLACK)
+            .merge();
+        Widget::from(SelectableRegion::new(
+            DefaultSelectionStyle::new(selected).mouse_cursor(cursor),
+        ))
+    };
+    let mut runtime = mount(scoped(MouseCursor::Click));
+    move_mouse(&mut runtime, 400., 300.);
+    assert_eq!(
+        runtime.mouse_cursor_for_device(1, 1),
+        Some(MouseCursor::Click)
+    );
+
+    let root = runtime.tree().root().unwrap();
+    runtime
+        .schedule_update(root, scene(scoped(MouseCursor::Crosshair)))
+        .unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    assert_eq!(
+        runtime.mouse_cursor_for_device(1, 1),
+        Some(MouseCursor::Crosshair)
+    );
+}

@@ -176,9 +176,11 @@ fn unbounded_shrink_wrapping_ignores_overlap_in_the_finite_paint_clip() {
                 axis.offset(if reverse { 0. } else { 1. }, 0.),
                 axis.size(axis.main_extent(size) - 1., axis.cross_extent(size)),
             );
-            for (constraints, expected) in
-                [(bounded, inset_clip), (unbounded, full), (bounded, inset_clip)]
-            {
+            for (constraints, expected) in [
+                (bounded, inset_clip),
+                (unbounded, full),
+                (bounded, inset_clip),
+            ] {
                 tree.layout(constraints).unwrap();
                 tree.update_compositor(incular_core::time::Instant::now())
                     .unwrap();

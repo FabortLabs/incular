@@ -85,12 +85,24 @@ pub fn register_license_notices(
     on_error: impl Fn(AssetError) + 'static,
 ) {
     let on_error = Rc::new(on_error);
-    LicenseRegistry::add_license(move || NoticeStream {
-        bundle: Some(bundle.clone()),
-        format,
-        on_error: on_error.clone(),
-        result: Arc::new(Mutex::new(NoticeResult::default())),
-        entries: None,
+    LicenseRegistry::add_license(move || {
+        NoticeStream::new(Some(bundle.clone()), format, on_error.clone())
+    });
+}
+
+struct RootNoticeCollector;
+
+/// Installs the default application notice collector once per UI thread.
+/// The configured root bundle is resolved when collection begins; with no
+/// configured bundle, no notice is loaded. Explicit collectors are untouched.
+pub fn register_root_license_notices(on_error: impl Fn(AssetError) + 'static) {
+    let on_error = Rc::new(on_error);
+    LicenseRegistry::add_license_once::<RootNoticeCollector, _>(move || {
+        NoticeStream::new(
+            crate::configured_root_asset_bundle(),
+            LicenseNoticeFormat::current_platform(),
+            on_error.clone(),
+        )
     });
 }
 
@@ -203,6 +215,22 @@ struct NoticeStream<F> {
     on_error: Rc<F>,
     result: SharedResult,
     entries: Option<std::vec::IntoIter<LicenseEntry>>,
+}
+
+impl<F> NoticeStream<F> {
+    fn new(
+        bundle: Option<Arc<dyn AssetBundle>>,
+        format: LicenseNoticeFormat,
+        on_error: Rc<F>,
+    ) -> Self {
+        Self {
+            entries: bundle.is_none().then(|| Vec::new().into_iter()),
+            bundle,
+            format,
+            on_error,
+            result: Arc::new(Mutex::new(NoticeResult::default())),
+        }
+    }
 }
 
 impl<F: Fn(AssetError)> Stream for NoticeStream<F> {

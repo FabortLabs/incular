@@ -38,7 +38,7 @@ fn paints_border(style: Option<BorderStyle>) -> bool {
     .unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
 
-    tree.paint().commands().iter().any(|cmd| {
+    tree.paint().expanded().commands().iter().any(|cmd| {
         matches!(cmd, PaintCommand::Border { border, .. }
         if border.width == 2.0 && border.color == tint)
     })
@@ -78,8 +78,8 @@ fn built_indices(extent: f32, cache_start: f32, cache_end: f32) -> Vec<usize> {
         cache_extent,
         0.0,
     ));
-    let indices = built.borrow().clone();
-    indices
+
+    built.borrow().clone()
 }
 
 #[test]

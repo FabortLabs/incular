@@ -49,7 +49,13 @@ fn replacing_child_semantics_exposes_the_new_label_only() {
         result.sort();
         result
     };
-    assert_eq!(labels(&control), ["label", "other label"]);
+    // Neither annotation is a boundary, and Flutter's `isCompatibleWith`
+    // never rejects two labels, so the control merges them into one node.
+    assert_eq!(
+        labels(&control),
+        ["label
+other label"]
+    );
     assert_eq!(labels(&active), ["label"]);
 }
 
@@ -119,7 +125,7 @@ fn fitted_box_republishes_visible_semantics_after_a_zero_size_frame() {
             tree.layout(bounds).unwrap();
             let list = tree.paint();
             assert_eq!(
-                list.commands().iter().any(|op| matches!(
+                list.expanded().commands().iter().any(|op| matches!(
                     op,
                     PaintCommand::Rect {
                         color: Color::WHITE,

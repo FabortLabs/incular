@@ -17,7 +17,8 @@ fn editor(controller: &TextEditingController, focus: &FocusNode) -> EditableText
 }
 
 fn caret_paints(list: &DisplayList) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|paint| matches!(paint, PaintCommand::Rect { color: CARET, .. }))
         .count()
@@ -41,6 +42,7 @@ fn mounted_cursor_preserves_configured_width_height_and_radius() {
     assert_eq!(field.configured_cursor_radius(), 2.);
     let mut runtime = Runtime::new(field.into()).unwrap();
     let (list, _) = runtime.run_frame(viewport()).unwrap();
+    let list = list.expanded();
     let cursors: Vec<_> = list
         .commands()
         .iter()
@@ -157,7 +159,7 @@ fn focusing_an_editor_paints_the_configured_translucent_cursor_without_opacifyin
         )
     };
     let (unfocused, _) = runtime.run_frame(viewport()).unwrap();
-    assert!(!unfocused.commands().iter().any(is_test_caret));
+    assert!(!unfocused.expanded().commands().iter().any(is_test_caret));
     for phase in [PointerPhase::Down, PointerPhase::Up] {
         let _ = runtime.handle_input(InputEvent::Pointer {
             phase,
@@ -166,6 +168,7 @@ fn focusing_an_editor_paints_the_configured_translucent_cursor_without_opacifyin
     }
     let (focused, _) = runtime.run_frame(viewport()).unwrap();
     assert!(focus.has_primary_focus());
+    let focused = focused.expanded();
     let painted: Vec<_> = focused
         .commands()
         .iter()

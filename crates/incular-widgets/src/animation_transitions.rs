@@ -10,8 +10,8 @@ use std::{
 use incular_animation::{
     AlwaysStoppedAnimation, AnimationController, AnimationStatus, Curve, DoubleAnimation,
 };
-use incular_config::{Alignment, AlignmentDirectional, Axis, TextDirection};
-use incular_core::{Lerp, Offset, Rect, Size, Transform as CoreTransform};
+use incular_config::{Alignment, AlignmentDirectional, AlignmentGeometry, Axis, TextDirection};
+use incular_core::{Lerp, Matrix4, Offset, Rect, Size, Transform as CoreTransform};
 use incular_text::TextStyle;
 
 use crate::explicit_animations::animated_widget_for;
@@ -19,7 +19,8 @@ use crate::implicit_animations::PropertyTween;
 use crate::tree::RetainedState;
 use crate::{
     Align, BoxDecoration, BuildContext, ClipRect, DecoratedBox, DecoratedShapeBox,
-    DecorationPosition, DefaultTextStyle, Positioned, ShapeDecoration, Transform, Widget,
+    DecorationPosition, DefaultTextStyle, FlutterLogoDecoration, Positioned, ShapeDecoration,
+    Transform, Widget,
 };
 
 /// Flutter's `RelativeRect`: a rectangle given by its distances from the
@@ -183,6 +184,17 @@ impl RelativeRect {
             (Some(begin), Some(end)) => Some(begin.lerp(&end, t)),
         }
     }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::painting_effects::lerp_borrowed(begin, end, t, Self::lerp_optional)
+    }
 }
 
 impl Lerp for RelativeRect {
@@ -298,7 +310,8 @@ impl From<AlignTransition> for Widget {
 pub struct SizeTransition {
     axis: Axis,
     size_factor: DoubleAnimation,
-    axis_alignment: f32,
+    axis_alignment: Option<f32>,
+    alignment: Option<AlignmentGeometry>,
     fixed_cross_axis_size_factor: Option<f32>,
     child: Widget,
 }
@@ -310,7 +323,8 @@ impl SizeTransition {
         Self {
             axis: Axis::Vertical,
             size_factor: size_factor.into(),
-            axis_alignment: 0.0,
+            axis_alignment: None,
+            alignment: None,
             fixed_cross_axis_size_factor: None,
             child: child.into(),
         }
@@ -326,7 +340,23 @@ impl SizeTransition {
     /// Where the child sits along the axis while clipped. Defaults to 0.
     #[must_use]
     pub fn axis_alignment(mut self, alignment: f32) -> Self {
-        self.axis_alignment = alignment;
+        assert!(
+            self.alignment.is_none(),
+            "cannot set both axis alignment and alignment"
+        );
+        self.axis_alignment = Some(alignment);
+        self
+    }
+
+    /// Sets the full two-axis alignment, independently of which axis resizes.
+    /// Cannot be combined with the legacy single-axis alignment.
+    #[must_use]
+    pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
+        assert!(
+            self.axis_alignment.is_none(),
+            "cannot set both axis alignment and alignment"
+        );
+        self.alignment = Some(alignment.into());
         self
     }
 
@@ -351,11 +381,17 @@ impl From<SizeTransition> for Widget {
         let parent = value.size_factor.clone();
         animated_widget_for(parent, move |context| {
             let factor = value.size_factor.value().max(0.0);
-            let alignment = match value.axis {
-                Axis::Horizontal => AlignmentDirectional::new(value.axis_alignment, -1.0),
-                Axis::Vertical => AlignmentDirectional::new(-1.0, value.axis_alignment),
-            }
-            .resolve(context.text_direction().unwrap_or(TextDirection::Ltr));
+            let alignment = value
+                .alignment
+                .unwrap_or_else(|| {
+                    let axis_alignment = value.axis_alignment.unwrap_or(0.);
+                    match value.axis {
+                        Axis::Horizontal => AlignmentDirectional::new(axis_alignment, -1.0),
+                        Axis::Vertical => AlignmentDirectional::new(-1.0, axis_alignment),
+                    }
+                    .into()
+                })
+                .resolve(context.text_direction().unwrap_or(TextDirection::Ltr));
             let mut align = Align::new(alignment, value.child.clone());
             let (width, height) = match value.axis {
                 Axis::Horizontal => (Some(factor), value.fixed_cross_axis_size_factor),
@@ -464,15 +500,15 @@ impl From<RelativePositionedTransition> for Widget {
     }
 }
 
-/// Flutter's `Decoration` as a transition animates it: a [`BoxDecoration`]
-/// or a [`ShapeDecoration`].
+/// Flutter's neutral decoration values for painting and transitions.
 ///
-/// A mixed transition converts the box to a shape for intermediate
-/// values. The exact endpoints keep their original kinds.
-#[derive(Clone)]
+/// A box and shape can convert to an interpolated shape. Unrelated
+/// types switch at the midpoint and preserve their exact endpoint kinds.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Decoration {
     Box(BoxDecoration),
     Shape(ShapeDecoration),
+    Logo(FlutterLogoDecoration),
 }
 
 impl From<BoxDecoration> for Decoration {
@@ -487,7 +523,26 @@ impl From<ShapeDecoration> for Decoration {
     }
 }
 
+impl From<FlutterLogoDecoration> for Decoration {
+    fn from(value: FlutterLogoDecoration) -> Self {
+        Self::Logo(value)
+    }
+}
+
 impl Decoration {
+    pub(crate) fn decorate(self, child: Widget, position: DecorationPosition) -> Widget {
+        match self {
+            Self::Box(decoration) => DecoratedBox::new(child)
+                .decoration(decoration)
+                .position(position)
+                .into(),
+            Self::Shape(decoration) => DecoratedShapeBox::new(decoration, child)
+                .position(position)
+                .into(),
+            Self::Logo(decoration) => decoration.decorate(child, position),
+        }
+    }
+
     /// Interpolates optional decorations. If both are absent, no decoration
     /// is produced. A single present decoration scales from or to empty.
     #[must_use]
@@ -506,6 +561,10 @@ impl Decoration {
                 match value {
                     Self::Box(value) => Some(Cow::Owned(Self::Box(value.scale(factor)))),
                     Self::Shape(value) => Some(Cow::Owned(Self::Shape(value.scaled(factor)))),
+                    Self::Logo(value) => {
+                        FlutterLogoDecoration::lerp_optional(a.map(|_| value), b.map(|_| value), t)
+                            .map(|logo| Cow::Owned(Self::Logo(logo.into_owned())))
+                    }
                 }
             }
         }
@@ -528,6 +587,14 @@ impl Lerp for Decoration {
             }
             (Self::Shape(a), Self::Box(b)) => {
                 Self::Shape(a.lerp(&ShapeDecoration::from_box_decoration(b), t))
+            }
+            (Self::Logo(a), Self::Logo(b)) => Self::Logo(a.lerp(b, t)),
+            (Self::Logo(_), _) | (_, Self::Logo(_)) => {
+                if t < 0.5 {
+                    self.clone()
+                } else {
+                    other.clone()
+                }
             }
         }
     }
@@ -595,14 +662,9 @@ impl From<TweenAnimation<ShapeDecoration>> for TweenAnimation<Decoration> {
 impl From<DecoratedBoxTransition> for Widget {
     fn from(value: DecoratedBoxTransition) -> Self {
         let parent = value.decoration.parent().clone();
-        animated_widget_for(parent, move |_| match value.decoration.value() {
-            Decoration::Box(decoration) => DecoratedBox::new(value.child.clone())
-                .decoration(decoration)
-                .position(value.position)
-                .into(),
-            Decoration::Shape(decoration) => DecoratedShapeBox::new(decoration, value.child.clone())
-                .position(value.position)
-                .into(),
+        animated_widget_for(parent, move |_| {
+            let decoration = value.decoration.value();
+            decoration.decorate(value.child.clone(), value.position)
         })
     }
 }
@@ -642,7 +704,7 @@ impl From<DefaultTextStyleTransition> for Widget {
 #[derive(Clone)]
 pub struct MatrixTransition {
     animation: DoubleAnimation,
-    on_transform: Rc<dyn Fn(f32) -> CoreTransform>,
+    on_transform: Rc<dyn Fn(f32, Widget) -> Transform>,
     alignment: Alignment,
     filter_quality: Option<incular_rendering::FilterQuality>,
     child: Widget,
@@ -653,6 +715,38 @@ impl MatrixTransition {
     pub fn new(
         animation: impl Into<DoubleAnimation>,
         on_transform: impl Fn(f32) -> CoreTransform + 'static,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::from_sampler(
+            animation,
+            move |value, child| Transform::new(on_transform(value), child),
+            child,
+        )
+    }
+
+    /// Samples a full matrix while retaining its depth in paint transform
+    /// queries. An unsupported variable perspective on the local XY plane
+    /// produces an empty projection rather than painting a wrongly flattened
+    /// child, consistent with the renderer's matrix support.
+    #[must_use]
+    pub fn from_matrix4(
+        animation: impl Into<DoubleAnimation>,
+        on_transform: impl Fn(f32) -> Matrix4 + 'static,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::from_sampler(
+            animation,
+            move |value, child| {
+                Transform::from_matrix4(on_transform(value), child.clone())
+                    .unwrap_or_else(|| Transform::new(CoreTransform::scale(0.), child))
+            },
+            child,
+        )
+    }
+
+    fn from_sampler(
+        animation: impl Into<DoubleAnimation>,
+        on_transform: impl Fn(f32, Widget) -> Transform + 'static,
         child: impl Into<Widget>,
     ) -> Self {
         Self {
@@ -691,11 +785,8 @@ impl From<MatrixTransition> for Widget {
     fn from(value: MatrixTransition) -> Self {
         let parent = value.animation.clone();
         animated_widget_for(parent, move |_| {
-            let transform = Transform::new(
-                (value.on_transform)(value.animation.value()),
-                value.child.clone(),
-            )
-            .alignment(value.alignment);
+            let transform = (value.on_transform)(value.animation.value(), value.child.clone())
+                .alignment(value.alignment);
             // Flutter `MatrixTransition.build`: `animation.isAnimating ?
             // filterQuality : null`.
             match value.filter_quality {

@@ -126,8 +126,8 @@ fn table_column_policies_follow_the_width_budget() {
 
     let measure = |constraints, natural: &[f32], overrides: &[(usize, TableColumnWidth)]| {
         let mut table = Table::new(natural.len(), natural.iter().map(|&w| cell(w, 10.)));
-        for &(column, width) in overrides {
-            table = table.column_width(column, width);
+        for (column, width) in overrides {
+            table = table.column_width(*column, width.clone());
         }
         let mut tree = WidgetTree::new();
         let root = tree.mount(table.into()).unwrap();

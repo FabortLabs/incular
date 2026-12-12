@@ -67,6 +67,7 @@ fn primary_fills(runtime: &mut Runtime) -> usize {
     runtime
         .tree_mut()
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter(|command| {

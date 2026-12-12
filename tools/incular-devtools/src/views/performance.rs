@@ -128,7 +128,12 @@ pub(crate) fn collect(state: &crate::inspector::InspectorModel) -> PerformanceDa
     let wanted = flame_boxes
         .iter()
         .map(|item| item.node)
-        .chain(ranked.iter().take(24).map(|entry| entry.node));
+        .chain(ranked.iter().take(24).map(|entry| entry.node))
+        .chain(
+            selected_frame_event
+                .iter()
+                .flat_map(|frame| frame.draw_sources.iter().filter_map(|source| source.widget)),
+        );
     for id in wanted {
         if let Some(node) = state.nodes.get(&id) {
             widget_names.insert(id, node.type_name.clone());
@@ -158,6 +163,8 @@ pub(crate) fn phase_color(phase: FramePhase) -> Color {
         FramePhase::Paint => super::theme::palette().phase_paint,
         FramePhase::Semantics => super::theme::palette().phase_semantics,
         FramePhase::Composite => super::theme::palette().phase_composite,
+        FramePhase::Messages => super::theme::palette().phase_messages,
+        FramePhase::Render => super::theme::palette().phase_render,
         FramePhase::Other => super::theme::palette().phase_other,
     }
 }
@@ -792,6 +799,193 @@ fn frame_details(frame: &FrameRecordEvent, selected: bool) -> Widget {
     )
 }
 
+/// One row of the draw-call table: what was drawn, its draws, and the
+/// instances those draws carried when the kind is instanced.
+struct DrawKind {
+    label: &'static str,
+    color: Color,
+    draws: u32,
+    instances: Option<u32>,
+    /// What starts a new draw of this kind.
+    splits: &'static str,
+}
+
+fn draw_kinds(frame: &FrameRecordEvent) -> [DrawKind; 8] {
+    let palette = super::theme::palette();
+    let draws = frame.draw_breakdown;
+    [
+        DrawKind {
+            label: "Text",
+            color: palette.phase_paint,
+            draws: draws.text,
+            instances: Some(draws.glyph_instances),
+            splits: "a new glyph-atlas page, a clip change, or a draw painted over earlier text",
+        },
+        DrawKind {
+            label: "Rounded rects",
+            color: palette.phase_build,
+            draws: draws.rounded_rects,
+            instances: Some(draws.rounded_rect_instances),
+            splits: "a gradient or clip change, or an overlapping draw of another kind",
+        },
+        DrawKind {
+            label: "Rectangles",
+            color: palette.phase_layout,
+            draws: draws.rectangles,
+            instances: Some(draws.rectangle_instances),
+            splits: "a clip change, or an overlapping draw of another kind",
+        },
+        DrawKind {
+            label: "Images",
+            color: palette.phase_semantics,
+            draws: draws.images,
+            instances: Some(draws.image_instances),
+            splits: "each distinct image or sampling",
+        },
+        DrawKind {
+            label: "Paths",
+            color: palette.phase_composite,
+            draws: draws.paths,
+            instances: None,
+            splits: "a different path, brush or clip",
+        },
+        DrawKind {
+            label: "Clip masks",
+            color: warning(),
+            draws: draws.clip_masks,
+            instances: None,
+            splits: "each rounded or path clip, which writes and clears a mask",
+        },
+        DrawKind {
+            label: "Layers",
+            color: gpu_color(),
+            draws: draws.layers,
+            instances: None,
+            splits: "each opacity, effect, shadow or blend layer",
+        },
+        DrawKind {
+            label: "Effect passes",
+            color: palette.phase_other,
+            draws: draws.effects,
+            instances: None,
+            splits: "each blur, filter or backdrop capture pass",
+        },
+    ]
+}
+
+/// The selected frame's draw calls by what they drew, largest first, with
+/// the instances each draw carried: a list that batches well shows many
+/// instances per draw.
+fn draw_call_breakdown(frame: &FrameRecordEvent, names: &HashMap<DevWidgetId, String>) -> Widget {
+    let total = frame.draw_breakdown.total();
+    if total == 0 {
+        return ui_text(
+            "This target reports no draw-call breakdown for the frame.",
+            12.,
+            text_muted(),
+        );
+    }
+    let mut kinds = draw_kinds(frame);
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind.draws));
+    let most = kinds[0].draws;
+    let mut rows = vec![
+        table_header(vec![
+            left_cell(132., ui_text("KIND", 11., text_muted())),
+            right_cell(64., ui_text("DRAWS", 11., text_muted())),
+            right_cell(84., ui_text("INSTANCES", 11., text_muted())),
+            right_cell(76., ui_text("PER DRAW", 11., text_muted())),
+        ]),
+        rule(),
+    ];
+    for kind in kinds.iter().filter(|kind| kind.draws > 0) {
+        let instances = kind
+            .instances
+            .map_or_else(|| String::from("—"), |count| count.to_string());
+        let per_draw = kind.instances.map_or_else(
+            || String::from("—"),
+            |count| format!("{:.1}", count as f32 / kind.draws as f32),
+        );
+        let (draws, color) = (kind.draws, kind.color);
+        rows.push(
+            Padding::new(
+                EdgeInsets::symmetric(0., 4.),
+                Row::new([
+                    left_cell(
+                        132.,
+                        Row::new([
+                            Widget::box_(Size::new(10., 10.), color),
+                            gap(8., 1.),
+                            ui_text(kind.label, 12., text_primary()),
+                        ])
+                        .into(),
+                    ),
+                    right_cell(64., mono(draws.to_string(), 12., text_primary())),
+                    right_cell(84., mono(instances, 12., text_muted())),
+                    right_cell(76., mono(per_draw, 12., text_muted())),
+                    gap(14., 1.),
+                    Expanded::new(LayoutBuilder::new(move |_, constraints| {
+                        let width = constraints.max_width().clamp(10., 4000.);
+                        let filled = width * draws as f32 / most.max(1) as f32;
+                        let mut canvas = Canvas::default();
+                        canvas.rect(rect(0., 3., width, 6.), surface_raised());
+                        canvas.rect(rect(0., 3., filled.min(width), 6.), color);
+                        CustomPaint::new(Size::new(width, 12.), canvas.finish()).into()
+                    }))
+                    .into(),
+                ]),
+            )
+            .into(),
+        );
+    }
+    rows.push(rule());
+    let top = &kinds[0];
+    let share = top.draws as f32 * 100. / total as f32;
+    rows.push(gap(1., 8.));
+    rows.push(ui_text(
+        format!(
+            "{total} draw calls. Most are {} ({share:.0}%); a new one starts at {}.",
+            top.label.to_lowercase(),
+            top.splits
+        ),
+        12.,
+        text_muted(),
+    ));
+    if !frame.draw_sources.is_empty() {
+        rows.push(gap(1., 14.));
+        rows.push(heading("Widgets that started the most draws", 13.));
+        rows.push(gap(1., 6.));
+        rows.push(table_header(vec![
+            left_cell(320., ui_text("WIDGET", 11., text_muted())),
+            right_cell(64., ui_text("DRAWS", 11., text_muted())),
+        ]));
+        rows.push(rule());
+        for source in &frame.draw_sources {
+            let name = source
+                .widget
+                .map_or(Cow::Borrowed("Unowned picture"), |id| {
+                    widget_label(names, id)
+                });
+            rows.push(
+                Padding::new(
+                    EdgeInsets::symmetric(0., 4.),
+                    Row::new([
+                        left_cell(320., ui_text(name.into_owned(), 12., text_primary())),
+                        right_cell(64., mono(source.draws.to_string(), 12., text_primary())),
+                    ]),
+                )
+                .into(),
+            );
+        }
+        rows.push(gap(1., 6.));
+        rows.push(ui_text(
+            "A widget that starts many draws breaks batching: what it paints cannot join the batch before it.",
+            12.,
+            text_muted(),
+        ));
+    }
+    column(rows)
+}
+
 fn flamegraph(boxes: Vec<FlameBox>, names: HashMap<DevWidgetId, String>) -> Widget {
     let depth = boxes.iter().map(|item| item.depth).max().unwrap_or(0);
     let height = (f32::from(depth) + 1.) * 22.;
@@ -865,7 +1059,7 @@ fn ranked_table(
                 gap(8., 1.),
                 ui_text(
                     if known {
-                        format!("#{}", node.index())
+                        format!("#{}", node.arena_slot())
                     } else {
                         String::new()
                     },
@@ -940,6 +1134,9 @@ pub(crate) fn build_performance(
         selected_range,
         ..
     } = data;
+    let draw_calls = selected_frame_event
+        .as_ref()
+        .map(|frame| draw_call_breakdown(frame, &widget_names));
 
     // The snapshot carries newest-first frames; the chart reads oldest to newest.
     let chronological = frames.into_iter().rev().collect::<Vec<_>>();
@@ -1078,6 +1275,14 @@ pub(crate) fn build_performance(
     ];
     if let Some(details) = details {
         page.push(details);
+        page.push(gap(1., 14.));
+    }
+    if let Some(draw_calls) = draw_calls {
+        page.push(section(
+            "Draw calls",
+            "What the selected frame's draw calls drew, most first. Many instances per draw is batching at work; one per draw means batches broke apart.",
+            draw_calls,
+        ));
         page.push(gap(1., 14.));
     }
     page.push(deep_section);

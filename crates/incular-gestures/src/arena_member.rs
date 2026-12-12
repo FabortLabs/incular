@@ -292,6 +292,14 @@ pub trait ArenaRecognizer: 'static {
         self.reject_gesture(pointer);
     }
 
+    /// Accessibility role, if the recognizer explicitly has one.
+    fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
+        None
+    }
+
+    #[doc(hidden)]
+    fn enable_platform_view_claims(&mut self) {}
+
     /// The observable deadline for one contact, if this port supports it.
     fn deadline_for_pointer(&self, _pointer: u64) -> Option<Instant> {
         None
@@ -451,8 +459,17 @@ impl<R: ArenaRecognizer> GestureRecognizer for ArenaGestureRecognizer<R> {
         }
     }
 
+    fn gesture_semantics(&self) -> Option<crate::GestureRecognizerSemantics<'_>> {
+        self.recognizer.gesture_semantics()
+    }
+
+    fn enable_platform_view_claims(&mut self) {
+        self.recognizer.enable_platform_view_claims();
+    }
+
     fn raw_deadline(&self, pointer: u64) -> Option<Instant> {
-        self.pointers.contains_key(&pointer)
+        self.pointers
+            .contains_key(&pointer)
             .then(|| self.recognizer.deadline_for_pointer(pointer))
             .flatten()
     }

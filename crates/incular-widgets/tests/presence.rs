@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Size};
-use incular_rendering::LayerKind;
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::motion::{ExitLayout, MotionExt, Presence, Transition, ms};
 use incular_widgets::{Column, SizedBox, Widget};
@@ -56,16 +55,20 @@ impl Harness {
     }
 
     fn opacities(&self) -> Vec<f32> {
-        let layers = self.tree.compositor_layers();
+        // Opacity layers vanish at alpha 0 and 1, as in Flutter, so read
+        // the opacity render objects directly, in paint order.
+        let mut stack = self.tree.root().into_iter().collect::<Vec<_>>();
         let mut out = Vec::new();
-        let mut stack: Vec<_> = layers.root().into_iter().collect();
         while let Some(id) = stack.pop() {
-            if let Some((kind, children)) = layers.layer(id) {
-                if let LayerKind::Opacity { alpha } = kind {
-                    out.push(*alpha);
-                }
-                stack.extend(children.iter().copied());
+            if let Some(alpha) = self
+                .tree
+                .render_id(id)
+                .and_then(|render| self.tree.content_opacity(render))
+            {
+                out.push(alpha);
             }
+            let children = self.tree.children(id).unwrap_or(&[]);
+            stack.extend(children.iter().rev().copied());
         }
         out
     }
@@ -115,7 +118,7 @@ fn removed_elements_exit_inert_then_leave() {
     };
     let mut h = Harness::new(list(true));
     h.run(ms(300));
-    let inside_b = Offset::new(100., 150.);
+    let inside_b = Offset::new(50., 150.);
     let hit_before = h.tree.hit_test(inside_b);
     assert_eq!(h.children().len(), 2);
     h.update(list(false));

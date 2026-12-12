@@ -16,7 +16,7 @@ fn ahem() -> Option<TextStyle> {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !path.is_file() {
@@ -43,7 +43,7 @@ fn frame(runtime: &mut Runtime, time: Instant) -> DisplayList {
 fn glyph_origins(list: &DisplayList) -> Vec<Offset> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));

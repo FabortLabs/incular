@@ -74,6 +74,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+## Stateful builders
+
+`StatefulBuilder` provides a setter for its mounted state. Call
+`try_set_state` when you need to distinguish a disposed builder from an
+invalid rebuild request. Disposed setters never run the update. In debug
+builds, an update from an ancestor's or sibling's setter runs its closure,
+but returns `StateSetterError::DuringBuild` without scheduling that rebuild.
+A builder may still update itself or one of its descendants.
+
 ## Semantics modifiers
 
 ## Semantics modifiers

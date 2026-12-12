@@ -94,3 +94,46 @@ fn changing_scale_down_relayouts_in_place() {
         assert_eq!(size(&tree, &FIT).height, height);
     }
 }
+
+#[test]
+fn fitted_box_dry_size_uses_unconstrained_child_and_scale_down_policy() {
+    let width_lock = Constraints::new(200., 200., 0., 300.);
+    let capped = Constraints::at_most(80., 200.);
+    for (fit, expected) in [
+        (BoxFit::Contain, Size::new(200., 100.)),
+        (BoxFit::ScaleDown, Size::new(200., 50.)),
+        (BoxFit::Cover, Size::new(200., 100.)),
+        (BoxFit::Fill, Size::new(200., 100.)),
+        (BoxFit::FitHeight, Size::new(200., 100.)),
+        (BoxFit::FitWidth, Size::new(200., 100.)),
+        (BoxFit::None, Size::new(200., 100.)),
+    ] {
+        let mut tree = WidgetTree::new();
+        let leaf = SizedBox::new().width(100.).height(50.);
+        let root = tree.mount(FittedBox::new(leaf).fit(fit).into()).unwrap();
+        let id = tree.render_id(root).unwrap();
+        assert_eq!(tree.dry_layout_size(id, width_lock), Some(expected));
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(width_lock).unwrap();
+        assert_eq!(tree.dry_layout_size(id, capped), Some(Size::new(80., 40.)));
+        assert_eq!(tree.element_layout_size(root), Some(expected));
+    }
+}
+
+#[test]
+fn fitted_box_intrinsics_forward_cross_axis_without_measuring_the_paint_fit() {
+    use incular_widgets::AspectRatio;
+
+    for fit in [BoxFit::ScaleDown, BoxFit::Cover] {
+        let child = AspectRatio::new(2., SizedBox::new().width(25.).height(10.));
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(FittedBox::new(child).fit(fit).into()).unwrap();
+        let id = tree.render_id(root).unwrap();
+        assert_eq!(tree.min_intrinsic_width(id, 30.), Some(60.));
+        assert_eq!(tree.max_intrinsic_width(id, 30.), Some(60.));
+        assert_eq!(tree.min_intrinsic_height(id, 80.), Some(40.));
+        assert_eq!(tree.max_intrinsic_height(id, 80.), Some(40.));
+        assert_eq!(tree.max_intrinsic_width(id, f32::INFINITY), Some(25.));
+        assert_eq!(tree.element_layout_size(root), None);
+    }
+}

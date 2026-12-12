@@ -27,7 +27,7 @@ impl WidgetTree {
                 };
                 if let Some(&direction) = node
                     .environment_override
-                    .as_ref()
+                    .as_deref()
                     .and_then(|value| value.value.downcast_ref::<TextDirection>())
                 {
                     return Some(DirectionScope { id, direction });

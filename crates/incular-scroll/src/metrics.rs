@@ -137,6 +137,14 @@ impl std::ops::Deref for PageMetrics {
 use crate::controller::ScrollController;
 
 impl ScrollController {
+    /// The last published viewport axis and reversal, without collecting
+    /// extents or a physics snapshot for each physical pointer sample.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn viewport_axis_context(&self) -> Option<(incular_config::Axis, bool)> {
+        self.state.borrow().notification_context
+    }
+
     /// Returns the current metrics snapshot used by scroll notifications and
     /// accessibility adapters.
     #[must_use]
@@ -147,8 +155,16 @@ impl ScrollController {
             .unwrap_or((incular_config::Axis::Vertical, false));
         ScrollMetrics {
             pixels: state.offset,
-            min_scroll_extent: state.min_offset,
-            max_scroll_extent: state.max_offset,
+            min_scroll_extent: if state.open_leading_extent {
+                f32::NEG_INFINITY
+            } else {
+                state.min_offset
+            },
+            max_scroll_extent: if state.open_trailing_extent {
+                f32::INFINITY
+            } else {
+                state.max_offset
+            },
             viewport_dimension: state.viewport_extent,
             axis,
             axis_direction: match (axis, reverse) {
@@ -157,10 +173,26 @@ impl ScrollController {
                 (incular_config::Axis::Vertical, false) => incular_config::AxisDirection::Down,
                 (incular_config::Axis::Vertical, true) => incular_config::AxisDirection::Up,
             },
-            device_pixel_ratio: 1.,
+            device_pixel_ratio: state
+                .last_physics
+                .map_or(1., crate::ScrollPhysics::device_pixel_ratio),
             page_viewport_fraction: state
                 .last_physics
                 .and_then(crate::ScrollPhysics::page_geometry_fraction),
+        }
+    }
+
+    /// The current displacement from the viewport's scroll origin, in
+    /// logical pixels along its physical axis.
+    #[must_use]
+    pub fn delta_to_scroll_origin(&self) -> incular_core::Offset {
+        use incular_config::AxisDirection;
+        let metrics = self.metrics();
+        match metrics.axis_direction {
+            AxisDirection::Up => incular_core::Offset::new(0., -metrics.pixels),
+            AxisDirection::Down => incular_core::Offset::new(0., metrics.pixels),
+            AxisDirection::Left => incular_core::Offset::new(-metrics.pixels, 0.),
+            AxisDirection::Right => incular_core::Offset::new(metrics.pixels, 0.),
         }
     }
 

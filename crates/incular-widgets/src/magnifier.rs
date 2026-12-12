@@ -7,11 +7,15 @@
 //! a matrix [`crate::BackdropFilter`] and clipped to the decoration's shape,
 //! under the decoration's shadows and border.
 
-use std::{cell::{Cell, RefCell}, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 use incular_config::{Alignment, Clip};
 use incular_core::{Offset, Rect, Size, Transform};
-use incular_rendering::Path;
+use incular_rendering::{FilterQuality, ImageFilter, Path};
 
 use crate::{
     BackdropFilter, BoxShadow, ClipPath, DecoratedShapeBox, IgnorePointer, Opacity,
@@ -91,6 +95,17 @@ pub struct TextMagnifierConfiguration {
     should_display_handles_in_magnifier: bool,
 }
 
+impl PartialEq for TextMagnifierConfiguration {
+    fn eq(&self, other: &Self) -> bool {
+        self.should_display_handles_in_magnifier == other.should_display_handles_in_magnifier
+            && match (&self.magnifier_builder, &other.magnifier_builder) {
+                (None, None) => true,
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+}
+
 impl Default for TextMagnifierConfiguration {
     fn default() -> Self {
         Self::disabled()
@@ -167,7 +182,9 @@ impl TextMagnifierState {
 
     pub(crate) fn overlay(&self, configuration: &TextMagnifierConfiguration) -> Option<Widget> {
         let info = self.info.get()?;
-        configuration.build(info).map(|widget| IgnorePointer::new(widget).into())
+        configuration
+            .build(info)
+            .map(|widget| IgnorePointer::new(widget).into())
     }
 
     /// Updates the position, or removes the magnifier with `None`.
@@ -181,32 +198,20 @@ impl TextMagnifierState {
     }
 }
 
-pub(crate) fn with_text_magnifier(
-    child: impl Fn(Rc<TextMagnifierState>) -> Widget + 'static,
-    configuration: TextMagnifierConfiguration,
-) -> Widget {
-    use crate::{OverlayPortal, Positioned, StackFit, TransientRole};
+pub(crate) fn editable_magnifier_portal(
+    state: &TextMagnifierState,
+    configuration: &TextMagnifierConfiguration,
+) -> crate::OverlayPortal {
+    use crate::{OverlayPortal, TransientRole};
 
-    Widget::retained_builder(
-        TextMagnifierState::new,
-        move |state, _, _| {
-            let overlay = state.overlay(&configuration);
-            let mut portal = OverlayPortal::new(SizedBox::shrink())
-                .role(TransientRole::Tooltip)
-                .show(overlay.is_some());
-            if let Some(overlay) = overlay {
-                portal = portal.overlay_child_layout_builder(move |_, _| overlay.clone());
-            }
-            Stack::new([
-                child(state.clone()),
-                Positioned::new(portal).left(0.).top(0.).width(0.).height(0.).into(),
-            ])
-            .fit(StackFit::Passthrough)
-            .clip_behavior(Clip::None)
-            .into()
-        },
-        false,
-    )
+    let overlay = state.overlay(configuration);
+    let mut portal = OverlayPortal::new(SizedBox::shrink())
+        .role(TransientRole::Tooltip)
+        .show(overlay.is_some());
+    if let Some(overlay) = overlay {
+        portal = portal.overlay_child_bounds_builder(move |_, _| overlay.clone());
+    }
+    portal
 }
 
 type MagnifierOverlayBuilder = Rc<dyn for<'a> Fn(&crate::BuildContext<'a>) -> Widget>;
@@ -262,11 +267,7 @@ impl MagnifierController {
     /// Supplies a host with another overlay child above the magnifier.
     /// A backdrop lens does not sample pixels drawn by that higher child.
     #[must_use]
-    pub fn host_below(
-        &self,
-        child: impl Into<Widget>,
-        foreground: impl Into<Widget>,
-    ) -> Widget {
+    pub fn host_below(&self, child: impl Into<Widget>, foreground: impl Into<Widget>) -> Widget {
         self.host_with_foreground(child.into(), Some(foreground.into()))
     }
 
@@ -279,10 +280,12 @@ impl MagnifierController {
             });
             let overlay = if let Some(foreground) = foreground.clone() {
                 let lens = lens.unwrap_or_else(|| SizedBox::shrink().into());
-                Some(Stack::new([lens, foreground])
-                    .fit(crate::StackFit::Passthrough)
-                    .clip_behavior(Clip::None)
-                    .into())
+                Some(
+                    Stack::new([lens, foreground])
+                        .fit(crate::StackFit::Passthrough)
+                        .clip_behavior(Clip::None)
+                        .into(),
+                )
             } else {
                 lens
             };
@@ -307,7 +310,11 @@ impl MagnifierController {
     #[must_use]
     pub fn shown(&self) -> bool {
         self.has_overlay()
-            && self.0.animation.as_ref().is_none_or(|animation| animation.is_forward_or_completed())
+            && self
+                .0
+                .animation
+                .as_ref()
+                .is_none_or(|animation| animation.is_forward_or_completed())
     }
 
     /// Shows a new overlay entry. Replacement does not play an exit
@@ -320,10 +327,12 @@ impl MagnifierController {
         self.0.overlay.replace(Some(Rc::new(builder)));
         self.0.entry.set(self.0.entry.get().wrapping_add(1));
         self.0.invalidate();
-        self.0.animation.as_ref().map_or_else(
-            incular_animation::TickerFuture::complete,
-            |animation| animation.forward(now),
-        )
+        self.0
+            .animation
+            .as_ref()
+            .map_or_else(incular_animation::TickerFuture::complete, |animation| {
+                animation.forward(now)
+            })
     }
 
     /// Reverses the transition, optionally retaining its dismissed overlay.
@@ -361,7 +370,6 @@ impl MagnifierController {
     pub fn remove_from_overlay(&self) {
         self.0.remove();
     }
-
 
     /// Flutter `shiftWithinBounds`: moves `rect`, which must fit, the least
     /// distance that puts it inside `bounds`.
@@ -532,11 +540,16 @@ impl From<RawMagnifier> for Widget {
             None => SizedBox::from_size(size),
         };
         // The magnified image, clipped to the shape's outer path.
+        let filter = ImageFilter::matrix_with_quality(
+            value.backdrop_transform(Offset::ZERO),
+            FilterQuality::High,
+        );
         let magnified = ClipPath::new(
             Arc::new(decoration.shape.outer_path(bounds)),
             Opacity::new(
                 decoration.opacity,
-                BackdropFilter::matrix(value.backdrop_transform(Offset::ZERO), lens),
+                BackdropFilter::image_filter(filter, lens)
+                    .expect("an affine sampled backdrop filter is supported"),
             ),
         );
         // The styling comes after the backdrop filter so that the magnifier

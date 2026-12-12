@@ -83,7 +83,10 @@ than outlines. It opens directly on the widget inspector.
   (janky frames get a red cap and outline on their own bar), recording,
   selected ranges, responsive flamegraphs, and ranked trace work. Profiler
   modes are **Basic** (counts), **Timings** (phase timings) and **Deep**
-  (per-widget traces).
+  (per-widget traces). **Draw calls** breaks the selected frame's draws down
+  by what they drew (text, rounded rects, rectangles, images, paths, clip
+  masks, layers, effect passes) with the instances each draw carried, and
+  names what starts a new draw of the largest kind.
 - **Rendering** (protocol 3): text layout cache (hit rate, misses, reshapes,
   fallback runs, missing clusters), widget pipeline, semantics and compositor
   counters with per-second deltas, polled once a second while the view is open.

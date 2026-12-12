@@ -58,10 +58,9 @@ fn focus_observer_only_reports_the_settled_request_not_intermediate_requests() {
     let scope = FocusScopeNode::new();
     let a = FocusNode::new();
     let b = FocusNode::new();
-    let scene = FocusScope::new(
-        Focus::new(Focus::new(SizedBox::shrink()).node(b.clone())).node(a.clone()),
-    )
-    .node(scope.clone());
+    let scene =
+        FocusScope::new(Focus::new(Focus::new(SizedBox::shrink()).node(b.clone())).node(a.clone()))
+            .node(scope.clone());
     let mut runtime = Runtime::new(scene.into()).unwrap();
     frame(&mut runtime);
     let log = Rc::new(RefCell::new(Vec::new()));
@@ -183,7 +182,10 @@ fn sibling_scope_autofocus_and_explicit_request_notify_only_the_final_focus() {
         let a_events = Rc::new(RefCell::new(Vec::new()));
         let _manager = runtime.observe_primary_focus({
             let (a, b, log) = (a.clone(), b.clone(), log.clone());
-            move || log.borrow_mut().push((a.has_primary_focus(), b.has_primary_focus()))
+            move || {
+                log.borrow_mut()
+                    .push((a.has_primary_focus(), b.has_primary_focus()))
+            }
         });
         let _a_listener = a.observe({
             let (a, log) = (a.clone(), a_events.clone());
@@ -255,4 +257,52 @@ fn losing_the_primary_request_does_not_erase_an_inactive_scopes_history() {
         assert_eq!(log.take(), [(true, false, false)]);
         assert!(a1.has_primary_focus());
     }
+}
+
+#[test]
+fn a_failed_manager_observer_is_reported_without_undoing_settled_focus_or_keyboard() {
+    use incular_core::{DiagnosticLevel, FlutterError};
+    use incular_text::TextEditingController;
+    use incular_widgets::EditableText;
+
+    let focus = FocusNode::new();
+    let mut runtime = Runtime::new(
+        EditableText::new(TextEditingController::with_text("draft"))
+            .focus_node(focus.clone())
+            .text_direction(TextDirection::Ltr)
+            .into(),
+    )
+    .unwrap();
+    frame(&mut runtime);
+    let _broken = runtime.observe_primary_focus(|| panic!("manager listener failed"));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let _later = runtime.observe_primary_focus({
+        let observed = observed.clone();
+        let focus = focus.clone();
+        move || observed.borrow_mut().push(focus.has_primary_focus())
+    });
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| reports.borrow_mut().push(details.clone())
+        },
+        || {
+            focus.request_focus();
+            frame(&mut runtime);
+            assert!(focus.has_primary_focus());
+            assert!(runtime.flutter_text_input_configuration().is_some());
+            assert_eq!(observed.borrow().as_slice(), [true]);
+            let captured = reports.borrow();
+            assert_eq!(captured.len(), 1);
+            assert_eq!(captured[0].summary().as_str(), "manager listener failed");
+            assert_eq!(
+                captured[0].to_string_short(),
+                "Exception caught by foundation library"
+            );
+            let rendered = captured[0].to_diagnostics_node().properties()[0]
+                .to_string_deep(DiagnosticLevel::Info);
+            assert!(rendered.contains("FocusManager"));
+        },
+    );
 }

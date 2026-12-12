@@ -80,12 +80,13 @@ impl ScrollbarGeometry {
         if self.thumb_travel <= 0. || range <= 0. || !thumb_start.is_finite() {
             return self.min_scroll_extent;
         }
-        let mut normalized =
-            (thumb_start - self.track_start()).clamp(0., self.thumb_travel) / self.thumb_travel;
+        let mut distance = (thumb_start - self.track_start()).clamp(0., self.thumb_travel);
         if self.reverse {
-            normalized = 1. - normalized;
+            distance = self.thumb_travel - distance;
         }
-        self.min_scroll_extent + normalized * range
+        let min = f64::from(self.min_scroll_extent);
+        let range = f64::from(self.max_scroll_extent) - min;
+        (min + range * f64::from(distance) / f64::from(self.thumb_travel)) as f32
     }
 
     /// The thumb's main-axis start, extent and the point's main-axis
@@ -140,8 +141,11 @@ pub fn scrollbar_geometry_for_axis(
         Axis::Vertical => (size.height, size.width),
         Axis::Horizontal => (size.width, size.height),
     };
+    let metrics = controller.metrics();
     if !viewport.is_finite()
         || !content.is_finite()
+        || !metrics.min_scroll_extent.is_finite()
+        || !metrics.max_scroll_extent.is_finite()
         || content <= viewport
         || viewport <= 0.
         || !main.is_finite()

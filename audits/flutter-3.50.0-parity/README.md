@@ -5,8 +5,9 @@ initial source audit. Every in-scope library is inventoried. Unreviewed
 contracts remain open; this is not a parity certification.
 
 - Flutter reference: local `.tmp/flutter`, tag `3.50.0`, commit
-  `ab2912035e160d9cad6306df307576da6128ebdb`. No fetch or checkout was done.
-- Incular source reviewed: `c647cb856bda434be4657660e492c43dcee882b9`.
+  `ab2912035e160d9cad6306df307576da6128ebdb`.
+- Initial Incular source inventory: `c647cb856bda434be4657660e492c43dcee882b9`.
+  Later comparisons and implementation fixes are recorded beside their evidence.
 - Earlier reference: Flutter `3.41.7` (`cc0734ac716fbb8b90f3f9db8020958b1553afa7`).
   The generated signature data retains [Flutter’s license](LICENSE.flutter).
   Older audit artifacts remain untouched. Their coverage labels and fixtures
@@ -73,6 +74,21 @@ needs to keep those products. Failed runs retain their isolated package.
 Use `python3 audits/flutter-3.50.0-parity/coverage-progress.py --by-library`
 for paired, partial, and unreviewed registration counts per library.
 These are ledger counts; the linked test evidence establishes behavior.
+
+## First-pass scenario ledger
+
+At Incular commit `4942e0e`, all **8,856** pinned upstream registration
+sites had a disposition. This is catalog review, not full parity:
+**8,236** were paired, with **7,817 matches** and **419 differences**.
+The rest comprise 426 partial matches, 19 partial differences,
+131 reference-only runs, 20 skipped references and 24 scope exclusions.
+No run of the full Incular workspace or upstream Flutter suite was used.
+
+Use the live validator above for current totals. The next pass resolves
+app-facing differences, starting with focus/input and layout/paint
+defaults, and replaces partial evidence with exact focused comparisons
+where both implementations and the required platform are available.
+Architecture-specific gaps remain visible rather than counting as passes.
 
 ## Inventory by public entrypoint
 

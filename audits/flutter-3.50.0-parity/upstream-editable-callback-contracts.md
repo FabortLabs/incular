@@ -44,3 +44,17 @@ invoked directly by application code.
 The pure proposal-order cases compare the formatter inputs; the upstream
 mock logs diagnostic strings for deletion and insertion but returns the
 proposed value unchanged.
+
+## Controller listeners cannot interrupt a committed edit
+
+A pinned authored probe throws from a TextEditingController listener
+during a real keyboard edit. The framework reports the exception, the
+next listener sees the new text, EditableText still calls onChanged,
+and the keyboard remains attached. The mounted native baseline
+unwound during the edit. Incular now isolates failures in both manual
+and retained controller observers and reports them to the foundation
+error handler. The native cases observe the same accepted text, later
+listener, onChanged, and unchanged client ID. This adds no original
+registration credit.
+
+The pinned probe and all nine focused Incular callback checks passed.

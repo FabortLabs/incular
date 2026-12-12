@@ -32,7 +32,7 @@ also exercises a nonzero local translation.
 
 Connecting and disconnecting followers changes their actual picture
 placements without replacing the leader's picture or advancing its
-published generation. These two registrations remain partial: there
+published generation. These two registrations are paired differences: there
 is no equivalent engine dirty bit, and number of link resolution
 passes is separate from picture reuse. All 16 focused compositor
 topology and mutation tests passed.
@@ -49,11 +49,11 @@ until its last owner drops.
 
 A zero-opacity nested boundary contributes no drawing and returns
 with the identical stored picture when restored to 0.5, without a
-repaint. That is partial because Flutter visibly detaches its
-boundary, whereas Incular leaves its retained subtree structurally
-owned. Flutter's handle-count and manual-dispose assertions likewise
-remain partial: Rust separates detachment from removal, and uses Arc
-lifetime instead of allowing manual disposal of a live reference.
+repaint. It is a paired ownership difference: Flutter visibly detaches
+its boundary, whereas Incular keeps its retained subtree structurally
+owned. The Dart handle-count and manual-dispose assertions also have
+a paired ownership difference: Rust separates detachment from removal
+and uses Arc lifetime instead of manual disposal of a live reference.
 The two picture-release cases pair. This checks CPU picture lifetime,
 not GPU fence retirement. All six focused tests passed.
 
@@ -140,3 +140,51 @@ A separate authored fixture on each side applies all five target and
 five follower anchors. Each 2×2 target projects to the exact expected
 position and receives one routed tap at its center. This is 25 expanded
 checks but only one original registration in the coverage inventory.
+
+### A parent edge is not ownership in the retained arena
+
+The pinned :562 and :578 tests passed. Flutter does not allow
+manual disposal while a LayerHandle owns the picture, and removing the
+sole parenting handle disposes it. Rust's fixture reads the actual weak
+DisplayList reference: attaching paints one copy; removing the parent edge
+stops painting but does not drop the arena's picture; reattaching paints
+the exact same payload. Actual removal retires the ID and releases the
+payload. A separately retained picture or already-published frame
+remains usable only for its own lifetime. Both cases are documented
+ownership differences, not leaks or claims of equivalent Dart handles.
+
+## A focused editor in a temporarily unlinked follower
+
+The [pinned relink probe](reference-probes/test/follower_editor_relink_focus_test.dart)
+removes only the keyed leader of a hidden-when-unlinked follower.
+The same editor retains focus, selection, and its keyboard client,
+and Backspace changes `draft` to `dft` while the follower is hidden.
+After an explicit blur, a tap at the former location cannot focus
+it while unlinked. Restoring the leader allows the first tap at
+(53, 31) to reopen input without replacing the editor. The pinned
+probe and 11 focused native checks passed. This authored comparison
+adds no original registration.
+
+A second pinned probe reads a 40 × 20 image with the leader at
+(8, 4), absent, at (20, 7), and absent again. The matching Vulkan
+wgpu test verifies every pixel: the 8 × 5 mark moves with its leader,
+and all pixels clear in both unlinked frames. There is no retained
+ink at either retired anchor. Both pinned probes and the required
+wgpu capture passed.
+
+Moving the live leader before unlinking also updates the platform
+editor transform to (65, 38) on the next frame, without replacing the
+input client, editor, or selection. Both the pinned channel log and
+native Flutter-compatible wire payload report that exact translation.
+Both authored probes and nine focused native checks passed.
+
+Removing that moved leader sends an updated text-input transform with
+zero translation on the next frame in both implementations. The
+editor stays focused with the same client and selection; only its
+reported geometry stops following the obsolete anchor. Both pinned
+probes and nine focused native follower and keyboard cases passed.
+
+Changing the same unlinked follower to show its fallback lets the
+first tap at (8, 8) focus the existing editor in both frameworks.
+It does not need a new leader to restore input at the layout slot.
+Both pinned probes and seven focused native tests passed.

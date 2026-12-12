@@ -81,3 +81,66 @@ fn a_retained_hit_flag_changes_pivoted_gesture_coordinates_not_visual_geometry()
         points.borrow_mut().clear();
     }
 }
+
+#[test]
+fn scale_options_reject_missing_and_conflicting_arguments() {
+    use incular_widgets::{SizedBox, TransformScaleError};
+
+    let child = || SizedBox::square(100.);
+    assert!(matches!(
+        Transform::try_scale(None, None, None, child()),
+        Err(TransformScaleError::MissingScale)
+    ));
+    for (x, y) in [(Some(1.), None), (None, Some(1.)), (Some(1.), Some(1.))] {
+        assert!(matches!(
+            Transform::try_scale(Some(1.), x, y, child()),
+            Err(TransformScaleError::ConflictingScales)
+        ));
+    }
+}
+
+#[test]
+fn optional_scales_keep_layout_and_use_one_for_the_unset_axis() {
+    use incular_widgets::{Center, SizedBox};
+
+    let key = Key::from("scaled child");
+    let cases = [
+        (Some(1.5), None, None, 1.5, 1.5),
+        (None, Some(1.5), Some(1.25), 1.5, 1.25),
+        (None, Some(1.5), None, 1.5, 1.),
+        (None, None, Some(1.25), 1., 1.25),
+    ];
+    for (scale, x, y, sx, sy) in cases {
+        let transform = Transform::try_scale(
+            scale,
+            x,
+            y,
+            Widget::from(SizedBox::new().width(150.).height(100.)).with_key(key.clone()),
+        )
+        .unwrap();
+        let mut runtime = Runtime::new(Center::new(transform).into()).unwrap();
+        runtime
+            .run_frame_at(Constraints::tight(Size::new(400., 400.)), Instant::now())
+            .unwrap();
+        let tree = runtime.tree();
+        let target = tree.element_with_key(&key).unwrap();
+        let (affine, local) = tree.element_geometry(target).unwrap();
+        assert_eq!(local, Size::new(150., 100.));
+        assert_eq!(
+            affine.transform_point(Offset::new(75., 50.)),
+            Offset::new(200., 200.)
+        );
+        assert_eq!(
+            affine.transform_vector(Offset::new(1., 1.)),
+            Offset::new(sx, sy)
+        );
+        let expected = Size::new(150. * sx, 100. * sy);
+        assert_eq!(
+            tree.element_bounds(target),
+            Some(Rect::from_origin_size(
+                Offset::new(200. - expected.width * 0.5, 200. - expected.height * 0.5),
+                expected,
+            ))
+        );
+    }
+}

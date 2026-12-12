@@ -35,5 +35,19 @@ mixed-font, bidirectional); selection changes repaint highlights without
 reshaping glyphs. Keep a `SelectionAreaController` when application code needs
 the copied selection.
 
+When dispatching directly to a retained paragraph, use
+`SelectionEvent::SelectParagraph { position, absorb: false }` to select the
+logical paragraph at a position in view coordinates, including its line break.
+If you address one inline text fragment, the command does not select text in
+neighboring fragments. Use `absorb: true` to select the entire addressed
+fragment regardless of the position.
+
 Related: [`EditableText`](/docs/api/content/editable-text),
 [`Text`](/docs/api/content/text).
+
+
+To build a custom toolbar without reimplementing action availability and
+order, use `SelectableRegion::get_selectable_button_items` with the current
+`SelectionGeometry`, target platform, and action callbacks. Pass
+`None::<fn()>` if you do not provide a Share callback. The helper does not
+invoke callbacks or install visual controls.

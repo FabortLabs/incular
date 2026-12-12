@@ -71,7 +71,7 @@ pub fn flutter_semantics_data_json(node: &SemanticNode) -> Value {
         ),
         (state.expanded.is_some(), "hasExpandedState"),
         (state.expanded == Some(true), "isExpanded"),
-        (state.required, "hasRequiredState"),
+        (state.required_state().is_some(), "hasRequiredState"),
         (state.required, "isRequired"),
     ]
     .into_iter()
@@ -143,7 +143,7 @@ pub fn flutter_semantics_data_json(node: &SemanticNode) -> Value {
     })
 }
 
-fn semantic_key(id: SemanticNodeId) -> u64 {
+pub(crate) fn semantic_key(id: SemanticNodeId) -> u64 {
     (u64::from(id.0.generation()) << 32) | u64::from(id.0.index())
 }
 

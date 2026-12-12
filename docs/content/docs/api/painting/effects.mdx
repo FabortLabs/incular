@@ -39,6 +39,10 @@ fn main() {
 | [`ColorFilter`](/docs/api/painting/effects) | Grayscale, sepia, brightness, contrast, saturate, invert, opacity |
 | [`EffectChain`](/docs/api/painting/effects) | Ordered composition of filters and blurs |
 
+Bounded foreground and backdrop blurs use Flutter Impeller's target-axis
+projection. `GaussianBlur::after_bounded_placement` projects the sigmas,
+while the sampling rectangle stays in the filter's local coordinates.
+
 `ColorFiltered { filter, controller?, child }` is the declarative 4×5
 straight-RGBA stage (`new`, `controlled`, `matrix([f32; 20])`, `filter()`,
 `controller()`); [`ColorMatrix`](/docs/api/painting/effects) aliases [`ColorFilter`](/docs/api/painting/effects).

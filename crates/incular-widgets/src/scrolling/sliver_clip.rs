@@ -1,10 +1,10 @@
 use incular_config::Axis;
-use incular_core::{Offset, Rect};
-use incular_rendering::RRect;
+use incular_core::{Offset, Rect, time::Instant};
 use incular_scroll::{SliverConstraints, SliverGeometry};
 
-use super::sliver_paint_geometry::{SliverPaintBounds, is_reversed};
-use crate::{BorderRadiusGeometry, ClipShape};
+use super::sliver_paint_geometry::is_reversed;
+use crate::{BorderRadiusGeometry, ClipShape, EllipticalRoundedRect};
+use incular_scroll::SliverPaintBounds;
 
 /// Controls how a sliver's clip reacts to overlapping slivers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -18,20 +18,35 @@ pub enum ClipOverlapBehavior {
     PreserveShape,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum SliverClipShape {
+    Rect(Rect),
+    RRect(EllipticalRoundedRect),
+}
+
+impl SliverClipShape {
+    fn bounds(self) -> Rect {
+        match self {
+            Self::Rect(rect) => rect,
+            Self::RRect(rrect) => rrect.rect,
+        }
+    }
+}
+
 pub(super) fn sliver_clip_shape(
     constraints: SliverConstraints,
     geometry: SliverGeometry,
     bounds: &SliverPaintBounds,
-    shape: ClipShape,
+    shape: SliverClipShape,
     overlap: ClipOverlapBehavior,
-) -> ClipShape {
+) -> SliverClipShape {
     let translate =
         |rect: Rect| Rect::from_origin_size(rect.origin + bounds.rect.origin, rect.size);
     match shape {
-        ClipShape::Rect(rect) => {
+        SliverClipShape::Rect(rect) => {
             let rect = translate(rect);
             let inside = constraints.axis.main_extent(rect.size);
-            ClipShape::Rect(intersect_leading(
+            SliverClipShape::Rect(intersect_leading(
                 rect,
                 inside,
                 constraints,
@@ -39,17 +54,19 @@ pub(super) fn sliver_clip_shape(
                 overlap,
             ))
         }
-        ClipShape::RRect(rrect) => {
+        SliverClipShape::RRect(rrect) => {
             let rect = translate(rrect.rect);
             let r = rrect.radii;
             let main = constraints.axis.main_extent(rect.size);
             let inside = if overlap == ClipOverlapBehavior::PreserveShape {
                 match constraints.axis {
                     Axis::Horizontal => {
-                        main - r.top_left.max(r.bottom_left) - r.top_right.max(r.bottom_right)
+                        main - r.top_left.x.max(r.bottom_left.x)
+                            - r.top_right.x.max(r.bottom_right.x)
                     }
                     Axis::Vertical => {
-                        main - r.top_left.max(r.top_right) - r.bottom_left.max(r.bottom_right)
+                        main - r.top_left.y.max(r.top_right.y)
+                            - r.bottom_left.y.max(r.bottom_right.y)
                     }
                 }
             } else {
@@ -57,14 +74,11 @@ pub(super) fn sliver_clip_shape(
             };
             // Copy the actual radii, don't reinterpret rounded corners
             // as new insets when the leading edge moves.
-            ClipShape::RRect(RRect {
-                rect: intersect_leading(rect, inside, constraints, geometry, overlap),
-                radii: r,
-            })
+            SliverClipShape::RRect(EllipticalRoundedRect::new(
+                intersect_leading(rect, inside, constraints, geometry, overlap),
+                r,
+            ))
         }
-        // A rectangular or rounded sliver clipper may return only those
-        // matching shapes; leave fallback selection to its descriptor.
-        other => other,
     }
 }
 
@@ -106,7 +120,7 @@ fn intersect_leading(
     )
 }
 
-pub(crate) fn shape_contains(shape: &ClipShape, point: Offset) -> bool {
+pub(crate) fn shape_contains(shape: &SliverClipShape, point: Offset) -> bool {
     let rect = shape.bounds();
     // Flutter's Rect and RRect reject right and bottom boundaries.
     if point.x < rect.origin.x
@@ -117,9 +131,13 @@ pub(crate) fn shape_contains(shape: &ClipShape, point: Offset) -> bool {
         return false;
     }
     match shape {
-        ClipShape::Rect(_) => true,
-        ClipShape::RRect(rrect) => RRect::new(rrect.rect, rrect.radii).contains(point),
-        ClipShape::Path(_) => false,
+        SliverClipShape::Rect(_) => true,
+        SliverClipShape::RRect(rrect) if rrect.radii.has_elliptical_corners() => {
+            rrect.contains(point)
+        }
+        SliverClipShape::RRect(rrect) => {
+            incular_rendering::RRect::new(rrect.rect, rrect.radii.to_corner_radii()).contains(point)
+        }
     }
 }
 
@@ -133,7 +151,6 @@ use std::{
     cell::RefCell,
     rc::Rc,
     sync::atomic::{AtomicU64, Ordering},
-    time::Instant,
 };
 
 /// A rectangular clip around an entire scrollable sliver.
@@ -321,23 +338,24 @@ impl ClipShapeResolver {
         })
     }
 
-    fn resolve(self, clipper: Option<&ClipDelegate>) -> ClipShape {
+    fn resolve(self, clipper: Option<&ClipDelegate>) -> SliverClipShape {
         let local_rect = Rect::from_origin_size(Offset::ZERO, self.bounds.size());
         let explicit = clipper.map(|clipper| clipper.clip(self.bounds.size()));
         let shape = match (explicit, self.radii) {
-            (Some(ClipShape::Rect(rect)), None) => ClipShape::Rect(rect),
-            (Some(ClipShape::RRect(rect)), Some(_)) => ClipShape::RRect(rect),
-            (_, None) => ClipShape::Rect(local_rect),
-            (_, Some(radii)) => ClipShape::RRect(RRect {
-                rect: local_rect,
-                radii: radii
+            (Some(ClipShape::Rect(rect)), None) => SliverClipShape::Rect(rect),
+            (Some(ClipShape::RRect(rrect)), Some(_)) => {
+                SliverClipShape::RRect(EllipticalRoundedRect::new(rrect.rect, rrect.radii.into()))
+            }
+            (_, None) => SliverClipShape::Rect(local_rect),
+            (_, Some(radii)) => SliverClipShape::RRect(
+                radii
                     .resolve(
                         self.constraints
                             .text_direction
                             .unwrap_or(incular_config::TextDirection::Ltr),
                     )
-                    .to_corner_radii(),
-            }),
+                    .to_rounded_rect(local_rect),
+            ),
         };
         sliver_clip_shape(
             self.constraints,
@@ -355,15 +373,15 @@ impl ClipShapeResolver {
 struct CustomClipFrame {
     resolver: ClipShapeResolver,
     clipper: ClipDelegate,
-    retained: RefCell<Option<(u64, ClipShape)>>,
-    cached: RefCell<Option<(u64, ClipShape, Rect)>>,
+    retained: RefCell<Option<(u64, SliverClipShape)>>,
+    cached: RefCell<Option<(u64, SliverClipShape, Rect)>>,
 }
 
 impl CustomClipFrame {
     fn new(
         resolver: ClipShapeResolver,
         clipper: &ClipDelegate,
-        retained: Option<ClipShape>,
+        retained: Option<SliverClipShape>,
     ) -> Self {
         let revision = clipper
             .reclip_signal()
@@ -382,23 +400,23 @@ impl CustomClipFrame {
             .map_or(0, |signal| signal.revision())
     }
 
-    fn resolved_paint(&self) -> Option<ClipShape> {
+    fn resolved_paint(&self) -> Option<SliverClipShape> {
         let revision = self.revision();
         self.cached
             .borrow()
             .as_ref()
             .filter(|entry| entry.0 == revision)
-            .map(|entry| entry.1.clone())
+            .map(|entry| entry.1)
             .or_else(|| {
                 self.retained
                     .borrow()
                     .as_ref()
                     .filter(|entry| entry.0 == revision)
-                    .map(|entry| entry.1.clone())
+                    .map(|entry| entry.1)
             })
     }
 
-    fn refresh(&self) -> std::cell::Ref<'_, (u64, ClipShape, Rect)> {
+    fn refresh(&self) -> std::cell::Ref<'_, (u64, SliverClipShape, Rect)> {
         let revision = self.revision();
         if self
             .cached
@@ -419,8 +437,8 @@ impl CustomClipFrame {
         })
     }
 
-    fn shape(&self) -> ClipShape {
-        self.refresh().1.clone()
+    fn shape(&self) -> SliverClipShape {
+        self.refresh().1
     }
 
     fn approximate(&self) -> Rect {
@@ -431,7 +449,7 @@ impl CustomClipFrame {
 #[derive(Clone)]
 pub(crate) struct SliverClipPlacement {
     pub key: u64,
-    pub shape: ClipShape,
+    pub shape: SliverClipShape,
     pub coverage: ClipCoverage,
     approximate: Rect,
     live: Option<Rc<CustomClipFrame>>,
@@ -462,10 +480,26 @@ impl PartialEq for SliverClipPlacement {
     }
 }
 
+pub(crate) fn next_sliver_clip_key() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl SliverClipPlacement {
-    pub(crate) fn resolved_shape(&self) -> ClipShape {
+    pub(crate) fn hard_rect(key: u64, rect: Rect) -> Self {
+        Self {
+            key,
+            shape: SliverClipShape::Rect(rect),
+            coverage: ClipCoverage::HardEdge,
+            approximate: rect,
+            live: None,
+            translation: Offset::ZERO,
+        }
+    }
+
+    pub(crate) fn resolved_shape(&self) -> SliverClipShape {
         self.live.as_ref().map_or_else(
-            || self.shape.clone(),
+            || self.shape,
             |live| translate_shape(&live.shape(), self.translation),
         )
     }
@@ -509,10 +543,9 @@ impl ClipRenderSliver {
         clipper: Option<ClipDelegate>,
         radii: Option<BorderRadiusGeometry>,
     ) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
             inner: std::cell::RefCell::new(inner),
-            key: NEXT.fetch_add(1, Ordering::Relaxed),
+            key: next_sliver_clip_key(),
             behavior,
             overlap,
             clipper,
@@ -523,6 +556,24 @@ impl ClipRenderSliver {
 }
 
 impl RenderSliver for ClipRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
+        self.inner.borrow().packed_grids(out);
+    }
+
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.borrow().has_open_trailing_extent()
+    }
+
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         let inner = self.inner.get_mut();
         let mut layout = inner.perform_layout(constraints);
@@ -533,9 +584,12 @@ impl RenderSliver for ClipRenderSliver {
             return layout;
         }
         let geometry = layout.geometry;
-        let Some(bounds) =
-            SliverPaintBounds::new(constraints, geometry, inner.reported_cross_axis_extent())
-        else {
+        let Some(bounds) = SliverPaintBounds::new(
+            constraints,
+            geometry,
+            inner.reported_cross_axis_extent(),
+            inner.has_open_trailing_extent(),
+        ) else {
             return layout;
         };
         let resolver = ClipShapeResolver {
@@ -569,14 +623,14 @@ impl RenderSliver for ClipRenderSliver {
             Clip::AntiAliasWithSaveLayer => ClipCoverage::AntiAliasWithSaveLayer,
         };
         for child in &mut layout.children {
-            let mut main = child.offset - constraints.scroll_offset;
+            let mut main = child.offset - f64::from(constraints.scroll_offset);
             if child.placement == super::SliverChildPlacement::Pinned {
                 main = main.max(0.);
             }
             if is_reversed(constraints) {
-                main = geometry.paint_extent - main - child.extent;
+                main = f64::from(geometry.paint_extent) - main - f64::from(child.extent);
             }
-            let origin = constraints.axis.offset(main, child.cross_offset);
+            let origin = constraints.axis.offset(main as f32, child.cross_offset);
             let translation = Offset::ZERO - origin;
             let placement = SliverClipPlacement {
                 key: self.key,
@@ -589,7 +643,10 @@ impl RenderSliver for ClipRenderSliver {
                 live: live.clone(),
                 translation,
             };
-            child.widget = child.widget.clone().with_sliver_layer(super::sliver_layer::SliverLayerPlacement::Clip(placement));
+            child.widget = child
+                .widget
+                .clone()
+                .with_sliver_layer(super::sliver_layer::SliverLayerPlacement::Clip(placement));
         }
         layout
     }
@@ -625,7 +682,9 @@ impl RenderSliver for ClipRenderSliver {
         source: super::SliverKeepAliveSource,
         keep: bool,
     ) -> bool {
-        self.inner.get_mut().update_child_retention(child, tile, source, keep)
+        self.inner
+            .get_mut()
+            .update_child_retention(child, tile, source, keep)
     }
 
     fn reveal_child(
@@ -686,14 +745,13 @@ impl super::layout::SingleInnerSliver for ClipRenderSliver {
     }
 }
 
-pub(crate) fn translate_shape(shape: &ClipShape, delta: Offset) -> ClipShape {
+pub(crate) fn translate_shape(shape: &SliverClipShape, delta: Offset) -> SliverClipShape {
     let translate = |rect: Rect| Rect::from_origin_size(rect.origin + delta, rect.size);
     match shape {
-        ClipShape::Rect(rect) => ClipShape::Rect(translate(*rect)),
-        ClipShape::RRect(rrect) => ClipShape::RRect(RRect {
-            rect: translate(rrect.rect),
-            radii: rrect.radii,
-        }),
-        ClipShape::Path(_) => unreachable!("sliver rectangle clips only carry rect or rrect"),
+        SliverClipShape::Rect(rect) => SliverClipShape::Rect(translate(*rect)),
+        SliverClipShape::RRect(rrect) => SliverClipShape::RRect(EllipticalRoundedRect::new(
+            translate(rrect.rect),
+            rrect.radii,
+        )),
     }
 }

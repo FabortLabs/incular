@@ -21,6 +21,7 @@ pub enum TextPainterError {
     MissingText,
     MissingTextDirection,
     InvalidMaxLines,
+    InvalidEllipsis,
     InvalidWidth,
     UnboundedSize,
     InvalidPlaceholderCount,
@@ -35,6 +36,7 @@ impl fmt::Display for TextPainterError {
             Self::MissingText => "TextPainter requires text before layout",
             Self::MissingTextDirection => "TextPainter requires a text direction before layout",
             Self::InvalidMaxLines => "TextPainter max lines must be positive",
+            Self::InvalidEllipsis => "TextPainter ellipsis must not be empty",
             Self::InvalidWidth => "invalid TextPainter width constraints",
             Self::UnboundedSize => "TextPainter reports an unbounded width, not a finite Size",
             Self::InvalidPlaceholderCount => "TextPainter needs one size for each inline widget span",
@@ -145,7 +147,11 @@ pub struct PlaceholderDimensions {
 impl PlaceholderDimensions {
     #[must_use]
     pub const fn new(size: Size, alignment: WidgetSpanAlignment) -> Self {
-        Self { size, alignment, baseline_offset: None }
+        Self {
+            size,
+            alignment,
+            baseline_offset: None,
+        }
     }
 
     #[must_use]
@@ -237,6 +243,16 @@ impl TextLayout {
         height_style: BoxHeightStyle,
         context: SelectionBoxContext,
     ) -> Vec<TextPainterBox> {
+        self.project_selection_boxes(range, height_style, context, false)
+    }
+
+    fn project_selection_boxes(
+        &self,
+        range: TextRange,
+        height_style: BoxHeightStyle,
+        context: SelectionBoxContext,
+        marker_on_selected_tail: bool,
+    ) -> Vec<TextPainterBox> {
         let end = range.end.min(self.retained_source_end());
         if range.start >= end {
             return Vec::new();
@@ -255,6 +271,9 @@ impl TextLayout {
         {
             let first_line = context.starts_document && index == 0;
             let last_line = context.ends_document && index + 1 == lines.len();
+            let include_marker = marker_on_selected_tail
+                && index + 1 == lines.len()
+                && range.end == self.retained_source_end();
             let line_bounds =
                 self.selection_line_bounds(index, height_style, first_line, last_line);
             let run_heights = self.selection_run_heights.as_deref().unwrap_or(&[]);
@@ -266,7 +285,9 @@ impl TextLayout {
             let mut previous_was_inline = false;
             for span in line.clusters.iter() {
                 let source = span.range();
-                if source.start < range.start || source.end > range.end {
+                if source.start < range.start
+                    || (source.end > range.end && !(include_marker && source.start >= range.end))
+                {
                     continue;
                 }
                 let left = span.left;
@@ -301,8 +322,11 @@ impl TextLayout {
                                 run.caret_ascent + (recipe.height - run.caret_height) / 2.
                             }
                             crate::TextLeadingDistribution::Proportional => {
-                                if run.caret_height == 0. { 0. }
-                                else { run.caret_ascent / run.caret_height * recipe.height }
+                                if run.caret_height == 0. {
+                                    0.
+                                } else {
+                                    run.caret_ascent / run.caret_height * recipe.height
+                                }
                             }
                         };
                         (line.baseline - ascent, recipe.height)
@@ -310,7 +334,11 @@ impl TextLayout {
                         (tight_top, tight_height)
                     }
                 });
-                let direction = if span.rtl { TextDirection::Rtl } else { TextDirection::Ltr };
+                let direction = if span.rtl {
+                    TextDirection::Rtl
+                } else {
+                    TextDirection::Ltr
+                };
                 let run_key = (
                     run.map(|run| (run.font, run.caret_ascent, run.caret_height)),
                     height_recipe.map(|height| (height.height, height.leading)),
@@ -354,7 +382,7 @@ impl TextLayout {
                 }
                 let right_edge = right.rect.origin.x + right.rect.size.width;
                 if right.direction == TextDirection::Ltr
-                    && right_edge >= line.offset + line.width - line.hanging_advance
+                    && right_edge >= line.offset + line.visible_advance
                     && right_edge < widest
                 {
                     let mut extension = right;
@@ -380,7 +408,10 @@ impl TextLayout {
         }
         if style == BoxHeightStyle::Strut {
             return self.selection_strut.map(|strut| {
-                (line.baseline - strut.box_ascent, strut.box_ascent + strut.box_descent)
+                (
+                    line.baseline - strut.box_ascent,
+                    strut.box_ascent + strut.box_descent,
+                )
             });
         }
         // The selection starts at the rounded line's metric delta, which
@@ -397,15 +428,21 @@ impl TextLayout {
         };
         match style {
             BoxHeightStyle::IncludeLineSpacingTop => {
-                if first { top += spacing; }
+                if first {
+                    top += spacing;
+                }
             }
             BoxHeightStyle::IncludeLineSpacingMiddle => {
                 top += spacing * if first { 1. } else { 0.5 };
-                if !last { bottom += spacing * 0.5; }
+                if !last {
+                    bottom += spacing * 0.5;
+                }
             }
             BoxHeightStyle::IncludeLineSpacingBottom => {
                 top += spacing;
-                if !last { bottom += spacing; }
+                if !last {
+                    bottom += spacing;
+                }
             }
             _ => unreachable!("height style was handled above"),
         }
@@ -492,7 +529,7 @@ impl TextLayout {
                 let x = if rtl {
                     last.offset + last.hanging_advance - caret_width.max(0.)
                 } else {
-                    last.offset + last.width - last.hanging_advance
+                    last.offset + last.visible_advance
                 };
                 return Offset::new(
                     (x + context.paint_offset.x).clamp(0., context.content_width),
@@ -600,6 +637,15 @@ impl TextLayout {
     }
 }
 
+/// Hit-only geometry for the first source cluster on an empty terminal
+/// line when neither source text nor the marker can be painted.
+struct UnpaintedMarkerCaret {
+    start: usize,
+    end: usize,
+    advance: f32,
+    rtl: bool,
+}
+
 struct MeasuredText {
     min: f32,
     max: f32,
@@ -607,7 +653,9 @@ struct MeasuredText {
     generation: u64,
     shaped: Arc<TextLayout>,
     content_width: f32,
+    min_intrinsic_width: Option<f32>,
     max_intrinsic_width: f32,
+    unpainted_marker_caret: Option<UnpaintedMarkerCaret>,
     preferred_line_height: f32,
     preferred_baseline: f32,
     strut: Option<TextStrut>,
@@ -616,7 +664,11 @@ struct MeasuredText {
 }
 
 impl MeasuredText {
-    fn caret_context<'a>(&self, source: &'a str, direction: TextDirection) -> ParagraphCaretContext<'a> {
+    fn caret_context<'a>(
+        &self,
+        source: &'a str,
+        direction: TextDirection,
+    ) -> ParagraphCaretContext<'a> {
         ParagraphCaretContext {
             source,
             direction,
@@ -639,6 +691,8 @@ pub struct TextPainter {
     alignment: TextAlign,
     width_basis: TextWidthBasis,
     max_lines: Option<usize>,
+    ellipsis: Option<String>,
+    locale: Option<incular_config::Locale>,
     default_style: TextStyle,
     scaler: TextScaler,
     strut_style: Option<StrutStyle>,
@@ -665,6 +719,8 @@ impl Default for TextPainter {
             alignment: TextAlign::default(),
             width_basis: TextWidthBasis::default(),
             max_lines: None,
+            ellipsis: None,
+            locale: None,
             default_style: TextStyle::default(),
             scaler: TextScaler::default(),
             strut_style: None,
@@ -680,7 +736,8 @@ impl Default for TextPainter {
             disposed: false,
             #[cfg(debug_assertions)]
             allocation: Some(incular_core::memory::allocations::ObjectLifetime::new(
-                "painting", "TextPainter",
+                "painting",
+                "TextPainter",
             )),
         }
     }
@@ -709,7 +766,7 @@ impl TextPainter {
         max_width: f32,
     ) -> Result<f32, TextPainterError> {
         let mut painter = Self::with_span(text, direction);
-        painter.layout(min_width, max_width)?;
+        TextEngine::with_shared(|engine| painter.measure(engine, min_width, max_width, false))?;
         painter.width()
     }
 
@@ -721,7 +778,7 @@ impl TextPainter {
         max_width: f32,
     ) -> Result<f32, TextPainterError> {
         let mut painter = Self::with_span(text, direction);
-        painter.layout(min_width, max_width)?;
+        TextEngine::with_shared(|engine| painter.measure(engine, min_width, max_width, false))?;
         painter.max_intrinsic_width()
     }
 
@@ -743,7 +800,8 @@ impl TextPainter {
             self.plain = text.as_ref().map_or_else(String::new, TextSpan::plain_text);
             self.has_soft_hyphen = self.plain.contains('\u{00ad}');
             if !self.placeholder_dimensions.is_empty()
-                && text.as_ref().map_or(0, |span| span.placeholders().len()) != self.placeholder_dimensions.len()
+                && text.as_ref().map_or(0, |span| span.placeholders().len())
+                    != self.placeholder_dimensions.len()
             {
                 self.placeholder_dimensions.clear();
             }
@@ -767,7 +825,10 @@ impl TextPainter {
         if self.placeholder_dimensions == dimensions {
             return Ok(());
         }
-        let count = self.text.as_ref().map_or(0, |span| span.placeholders().len());
+        let count = self
+            .text
+            .as_ref()
+            .map_or(0, |span| span.placeholders().len());
         if count != dimensions.len() {
             return Err(TextPainterError::InvalidPlaceholderCount);
         }
@@ -797,6 +858,42 @@ impl TextPainter {
         }
     }
 
+    /// Overrides the marker painted when the paragraph exceeds its width or
+    /// line limit. `None` restores normal wrapping and clipping.
+    pub fn set_ellipsis(&mut self, ellipsis: Option<String>) -> Result<(), TextPainterError> {
+        if self.disposed {
+            return Err(TextPainterError::Disposed);
+        }
+        if ellipsis.as_deref() == Some("") {
+            return Err(TextPainterError::InvalidEllipsis);
+        }
+        if self.ellipsis != ellipsis {
+            self.ellipsis = ellipsis;
+            self.mark_needs_layout();
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn ellipsis(&self) -> Option<&str> {
+        self.ellipsis.as_deref()
+    }
+
+    /// The paragraph locale used when a text span has no explicit language.
+    #[must_use]
+    pub fn locale(&self) -> Option<&incular_config::Locale> {
+        self.locale.as_ref()
+    }
+
+    /// Changes the shaping locale without replacing the source or span styles.
+    /// Existing measurements remain valid when setting the same locale.
+    pub fn set_locale(&mut self, locale: Option<incular_config::Locale>) {
+        if self.locale != locale {
+            self.locale = locale;
+            self.mark_needs_layout();
+        }
+    }
+
     /// Caps the number of laid-out lines without changing the source text.
     pub fn set_max_lines(&mut self, max_lines: Option<usize>) -> Result<(), TextPainterError> {
         if self.disposed {
@@ -818,6 +915,30 @@ impl TextPainter {
             self.default_style = style;
             self.mark_needs_layout();
         }
+    }
+
+    /// The effective text scaling policy for this paragraph.
+    #[must_use]
+    pub const fn text_scaler(&self) -> TextScaler {
+        self.scaler
+    }
+
+    /// The compatibility linear factor represented by this policy.
+    #[must_use]
+    pub const fn text_scale_factor(&self) -> f32 {
+        self.scaler.factor()
+    }
+
+    /// Changes text scaling through Flutter's legacy linear factor.
+    pub fn set_text_scale_factor(&mut self, factor: f32) {
+        self.set_text_scaler(TextScaler::linear(factor));
+    }
+
+    /// Sets a compatibility linear factor while constructing this painter.
+    #[must_use]
+    pub fn with_text_scale_factor(mut self, factor: f32) -> Self {
+        self.set_text_scale_factor(factor);
+        self
     }
 
     /// Changes font scaling without changing the source span's logical sizes.
@@ -879,6 +1000,16 @@ impl TextPainter {
         min_width: f32,
         max_width: f32,
     ) -> Result<(), TextPainterError> {
+        self.measure(engine, min_width, max_width, true)
+    }
+
+    fn measure(
+        &mut self,
+        engine: &mut TextEngine,
+        min_width: f32,
+        max_width: f32,
+        measure_min_intrinsic: bool,
+    ) -> Result<(), TextPainterError> {
         if self.disposed {
             return Err(TextPainterError::Disposed);
         }
@@ -898,7 +1029,11 @@ impl TextPainter {
         if reusable.is_some_and(|last| last.min == min_width && last.max == max_width) {
             return Ok(());
         }
-        let inherited = &self.default_style;
+        let localized_default = self
+            .locale
+            .as_ref()
+            .map(|locale| self.default_style.clone().locale(locale.to_string()));
+        let inherited = localized_default.as_ref().unwrap_or(&self.default_style);
         let base = text
             .style
             .as_ref()
@@ -916,8 +1051,7 @@ impl TextPainter {
         }
         let strut = reusable.map_or_else(
             || {
-                let mut style = self.strut_style.clone()?;
-                style.font_size = style.font_size.map(|size| self.scaler.scale(size));
+                let mut style = self.strut_style.clone()?.scaled(self.scaler);
                 if style.leading_distribution.is_none() {
                     style.leading_distribution = self
                         .height_behavior
@@ -940,18 +1074,33 @@ impl TextPainter {
             },
             |last| (last.preferred_line_height, last.preferred_baseline),
         );
-        let measure = |engine: &mut TextEngine, width, max_lines: Option<usize>| {
+        let measure = |engine: &mut TextEngine, width: Option<f32>, max_lines: Option<usize>| {
+            let marker = self
+                .ellipsis
+                .as_deref()
+                .filter(|_| width.is_some() || max_lines.is_some());
             let options = TextLayoutOptions::new(width, self.alignment)
                 .text_direction(direction)
                 .max_lines(max_lines)
-                .overflow(if max_lines.is_some() {
+                .overflow(if marker.is_some() {
+                    TextOverflow::Ellipsis
+                } else if max_lines.is_some() {
                     TextOverflow::Clip
                 } else {
                     TextOverflow::Visible
                 })
                 .strut(strut)
                 .height_behavior(self.height_behavior.unwrap_or_default());
-            if runs.is_empty() && placeholders.is_empty() {
+            if let Some(marker) = marker.filter(|&marker| marker != "\u{2026}") {
+                engine.layout_rich_with_ellipsis(
+                    &self.plain,
+                    &base,
+                    &runs,
+                    &placeholders,
+                    options,
+                    marker,
+                )
+            } else if runs.is_empty() && placeholders.is_empty() {
                 engine.layout_with_options(&self.plain, &base, options)
             } else {
                 engine.layout_rich_with_options(&self.plain, &runs, &placeholders, options)
@@ -992,13 +1141,69 @@ impl TextPainter {
             };
             (intrinsic, shaped, intrinsic)
         };
+        // Width-only static queries do not need a second shaping pass.
+        let min_intrinsic_width = measure_min_intrinsic.then(|| {
+            if self.max_lines == Some(1) || (self.max_lines.is_none() && self.ellipsis.is_some()) {
+                // A single line or an uncapped ellipsis cannot take soft
+                // breaks. A capped multiline ellipsis still measures words.
+                intrinsic
+            } else {
+                reusable
+                    .and_then(|last| last.min_intrinsic_width)
+                    .unwrap_or_else(|| {
+                        engine
+                            .intrinsic_widths_rich(
+                                &self.plain,
+                                &base,
+                                direction,
+                                &runs,
+                                &placeholders,
+                            )
+                            .min
+                    })
+            }
+        });
+        let unpainted_marker_caret = (self.ellipsis.is_some()
+            && shaped.overflowed
+            && shaped
+                .lines
+                .last()
+                .is_some_and(|line| line.clusters.is_empty()))
+        .then(|| {
+            // Keep painted/selected ranges empty. Flutter still hit-tests
+            // the first originally shaped source cluster on this line.
+            let start = shaped.retained_source_end();
+            let source = measure(engine, None, None);
+            source
+                .lines
+                .iter()
+                .flat_map(|line| line.clusters.iter())
+                .find(|cluster| {
+                    cluster.start as usize == start && cluster.end as usize <= self.plain.len()
+                })
+                .map(|cluster| UnpaintedMarkerCaret {
+                    start,
+                    end: cluster.end as usize,
+                    advance: (cluster.right - cluster.left).abs(),
+                    rtl: cluster.rtl,
+                })
+        })
+        .flatten();
         let hyphenated_width = (self.hyphens == Hyphens::Manual
             && self.has_soft_hyphen
             && shaped.lines.len() > 1)
             .then(|| paint_discretionary_hyphens(engine, &self.plain, &base, &runs, &mut shaped));
+        if hyphenated_width.is_some()
+            && self.alignment != TextAlign::Justify
+            && shaping_width.is_finite()
+        {
+            TextLayout::realign_fixed_width(&mut shaped, shaping_width, self.alignment, direction);
+        }
         let measured_width = match self.width_basis {
             TextWidthBasis::Parent => intrinsic,
-            TextWidthBasis::LongestLine => hyphenated_width.unwrap_or_else(|| visual_width(&shaped)),
+            TextWidthBasis::LongestLine => {
+                hyphenated_width.unwrap_or_else(|| visual_width(&shaped))
+            }
         }
         .clamp(min_width, max_width);
         self.layout_invalidated = false;
@@ -1013,12 +1218,18 @@ impl TextPainter {
             generation,
             content_width: measured_width,
             shaped,
+            min_intrinsic_width,
             max_intrinsic_width: intrinsic,
+            unpainted_marker_caret,
             preferred_line_height,
             preferred_baseline,
             strut,
             paint_offset: Offset::new(
-                if fraction == 0. { 0. } else { fraction * (measured_width - shaping_width) },
+                if fraction == 0. {
+                    0.
+                } else {
+                    fraction * (measured_width - shaping_width)
+                },
                 0.,
             ),
             lines: OnceLock::new(),
@@ -1046,6 +1257,15 @@ impl TextPainter {
     /// Returns a finite size suitable for a retained layout box.
     pub fn size(&self) -> Result<Size, TextPainterError> {
         Size::maybe_new(self.width()?, self.height()?).ok_or(TextPainterError::UnboundedSize)
+    }
+
+    /// Natural minimum width of the shaped paragraph when soft breaks are
+    /// taken. For a paragraph constrained to a single line it is the same
+    /// as [Self::max_intrinsic_width].
+    pub fn min_intrinsic_width(&self) -> Result<f32, TextPainterError> {
+        self.measured()?
+            .min_intrinsic_width
+            .ok_or(TextPainterError::NeedsLayout)
     }
 
     pub fn max_intrinsic_width(&self) -> Result<f32, TextPainterError> {
@@ -1119,11 +1339,7 @@ impl TextPainter {
     /// synthetic empty line after a final newline does not count as overflow.
     pub fn did_exceed_max_lines(&self) -> Result<bool, TextPainterError> {
         let layout = &self.measured()?.shaped;
-        Ok(layout.overflowed
-            && layout
-                .lines
-                .last()
-                .is_some_and(|line| line.end < self.plain.len()))
+        Ok(layout.overflowed && layout.retained_source_end() < self.plain.len())
     }
 
     pub fn shaped_layout(&self) -> Result<&Arc<TextLayout>, TextPainterError> {
@@ -1136,36 +1352,97 @@ impl TextPainter {
         let measured = self.measured()?;
         Ok(measured.lines.get_or_init(|| {
             let lines = &measured.shaped.lines;
+            let source_end = measured.shaped.retained_source_end();
             lines
                 .iter()
                 .enumerate()
-                .map(|(i, line)| TextPainterLine {
-                    line_number: i,
-                    start: line.start,
-                    end: line.end,
-                    hard_break: line.caret_end < line.end
-                        || matches!(
-                            self.plain.as_bytes().get(line.caret_end),
-                            Some(b'\n' | b'\r')
-                        )
-                        || line.end.checked_sub(1).is_some_and(|byte| {
-                            matches!(self.plain.as_bytes().get(byte), Some(b'\n' | b'\r'))
-                        })
-                        || (i + 1 == lines.len() && !measured.shaped.overflowed),
-                    left: line.offset
-                        + if self.direction == Some(TextDirection::Rtl) {
-                            line.hanging_advance
+                .map(|(i, line)| {
+                    let content = measured
+                        .shaped
+                        .strut_content_metrics
+                        .as_deref()
+                        .and_then(|content| content.get(i).copied());
+                    let (baseline, ascent, descent, unscaled_ascent, height) =
+                        if let (Some((ascent, descent)), Some(strut)) =
+                            (content, measured.shaped.selection_strut)
+                        {
+                            // Flutter reports the run extents, but its public
+                            // baseline is derived from the rounded layout box.
+                            let box_descent = if strut.force {
+                                strut.box_descent
+                            } else {
+                                line.descent
+                            };
+                            (
+                                line.top + line.height - box_descent,
+                                ascent,
+                                descent,
+                                ascent,
+                                (ascent + descent).round(),
+                            )
                         } else {
-                            0.
-                        }
-                        + measured.paint_offset.x,
-                    top: line.top,
-                    width: (line.width - line.hanging_advance).max(0.),
-                    baseline: line.baseline,
-                    ascent: line.ascent,
-                    descent: line.descent,
-                    unscaled_ascent: line.unscaled_ascent,
-                    height: line.height,
+                            (
+                                line.baseline,
+                                line.ascent,
+                                line.descent,
+                                line.unscaled_ascent,
+                                line.height,
+                            )
+                        };
+                    TextPainterLine {
+                        line_number: i,
+                        start: line.start,
+                        end: line.end.min(source_end),
+                        hard_break: if self.ellipsis.is_some()
+                            && measured.shaped.overflowed
+                            && i + 1 == lines.len()
+                        {
+                            // A painted marker terminates the source line. If
+                            // even the marker does not fit, leave the empty line soft.
+                            line.clusters
+                                .iter()
+                                .any(|cluster| cluster.start as usize >= source_end)
+                        } else {
+                            line.caret_end < line.end
+                                || matches!(
+                                    self.plain.as_bytes().get(line.caret_end),
+                                    Some(b'\n' | b'\r')
+                                )
+                                || line.end.checked_sub(1).is_some_and(|byte| {
+                                    matches!(self.plain.as_bytes().get(byte), Some(b'\n' | b'\r'))
+                                })
+                                || (i + 1 == lines.len() && !measured.shaped.overflowed)
+                        },
+                        left: line.offset
+                            + if self.direction == Some(TextDirection::Rtl)
+                                && !(i + 1 == lines.len()
+                                    && measured.unpainted_marker_caret.is_some())
+                            {
+                                line.hanging_advance
+                            } else {
+                                0.
+                            }
+                            + measured.paint_offset.x,
+                        top: line.top,
+                        width: if line.end > source_end && self.ellipsis.is_some() {
+                            // Flutter reports the retained source advance here;
+                            // the synthetic marker still participates in paint.
+                            let marker_width: f32 = line
+                                .clusters
+                                .iter()
+                                .filter(|cluster| cluster.start as usize >= source_end)
+                                .map(|cluster| cluster.right - cluster.left)
+                                .sum();
+                            (line.visible_advance - marker_width).max(0.)
+                        } else {
+                            line.visible_advance
+                        },
+                        baseline,
+                        ascent,
+                        descent,
+                        unscaled_ascent,
+                        height,
+                    }
                 })
                 .collect()
         }))
@@ -1187,7 +1464,20 @@ impl TextPainter {
         width_style: BoxWidthStyle,
     ) -> Result<Vec<TextPainterBox>, TextPainterError> {
         let measured = self.measured()?;
-        let mut boxes = measured.shaped.boxes_for_selection(range, height_style, width_style);
+        let shaped = &measured.shaped;
+        let mut boxes = shaped.project_selection_boxes(
+            range,
+            height_style,
+            SelectionBoxContext {
+                widest: (width_style == BoxWidthStyle::Max)
+                    .then(|| shaped.longest_selection_line()),
+                starts_document: true,
+                ends_document: true,
+            },
+            // Flutter includes the painted marker with a selected source
+            // tail, but a range wholly in the hidden text selects nothing.
+            self.ellipsis.is_some() && shaped.overflowed,
+        );
         for selection in &mut boxes {
             selection.rect.origin = selection.rect.origin + measured.paint_offset;
         }
@@ -1276,7 +1566,38 @@ impl TextPainter {
                 TextPainterPositionError::NeverLaidOut
             });
         };
-        Ok(measured.shaped.closest_text_position(point - measured.paint_offset))
+        let local = point - measured.paint_offset;
+        if let Some(caret) = &measured.unpainted_marker_caret
+            && let Some(line) = measured.shaped.lines.last()
+            && (measured.shaped.lines.len() == 1 || local.y >= line.top)
+        {
+            let right_half = local.x >= line.offset + caret.advance / 2.;
+            let at_end = right_half != caret.rtl;
+            return Ok(if at_end {
+                TextPainterPosition {
+                    offset: caret.end,
+                    affinity: TextAffinity::Upstream,
+                }
+            } else {
+                TextPainterPosition {
+                    offset: caret.start,
+                    affinity: TextAffinity::Downstream,
+                }
+            });
+        }
+        let mut position = measured.shaped.closest_text_position(local);
+        let source_end = measured.shaped.retained_source_end();
+        if self.ellipsis.is_some() && measured.shaped.overflowed && position.offset > source_end {
+            // Synthetic marker glyphs occupy screen positions but have
+            // no independently addressable bytes in the original paragraph.
+            position.offset = source_end;
+            position.affinity = if self.direction == Some(TextDirection::Rtl) {
+                TextAffinity::Upstream
+            } else {
+                TextAffinity::Downstream
+            };
+        }
+        Ok(position)
     }
 
     /// Looks up the word segment containing the given UTF-8 byte position.
@@ -1315,7 +1636,7 @@ fn visual_width(layout: &TextLayout) -> f32 {
     layout
         .lines
         .iter()
-        .map(|line| line.width - line.hanging_advance)
+        .map(|line| line.visible_advance)
         .fold(0., f32::max)
 }
 
@@ -1370,7 +1691,7 @@ fn paint_discretionary_hyphens(
             continue;
         };
         let advance = template.width;
-        let x = edge.map_or(line.offset + line.width - line.hanging_advance, |cluster| {
+        let x = edge.map_or(line.offset + line.visible_advance, |cluster| {
             if rtl {
                 cluster.left - advance
             } else {
@@ -1380,9 +1701,10 @@ fn paint_discretionary_hyphens(
         let snapped_baseline =
             |line: &crate::TextLine| line.top + (line.baseline - line.top).round();
         let dy = snapped_baseline(template) - snapped_baseline(line);
-        width = width.max(line.width - line.hanging_advance + advance);
+        width = width.max(line.visible_advance + advance);
         marks.push((
             index,
+            if rtl { -advance } else { advance },
             template
                 .runs
                 .iter()
@@ -1406,8 +1728,15 @@ fn paint_discretionary_hyphens(
         ));
     }
     if !marks.is_empty() {
-        let lines = Arc::make_mut(&mut Arc::make_mut(shaped).lines);
-        for (index, marks) in marks {
+        let layout = Arc::make_mut(shaped);
+        layout.discretionary_advances = Some(Arc::new(
+            marks
+                .iter()
+                .map(|(index, advance, _)| (*index, *advance))
+                .collect(),
+        ));
+        let lines = Arc::make_mut(&mut layout.lines);
+        for (index, _, marks) in marks {
             let line = &mut lines[index];
             line.glyphs = line
                 .glyphs
@@ -1423,6 +1752,7 @@ fn paint_discretionary_hyphens(
 
 impl TextEngine {
     /// Adds marks at taken soft-hyphen breaks without changing caret boxes.
+    /// Returns the resulting longest visual width when marks were considered.
     #[doc(hidden)]
     pub fn apply_discretionary_hyphens(
         &mut self,
@@ -1432,7 +1762,7 @@ impl TextEngine {
         runs: &[crate::StyledTextRun],
         mode: Hyphens,
         max_width: Option<f32>,
-    ) {
+    ) -> Option<f32> {
         const SOFT_HYPHEN: char = 0x00ad_u8 as char;
         if mode == Hyphens::Manual && layout.lines.len() > 1 && source.contains(SOFT_HYPHEN) {
             let advance = paint_discretionary_hyphens(self, source, style, runs, layout);
@@ -1440,6 +1770,9 @@ impl TextEngine {
             if advance > layout.metrics.size.width {
                 Arc::make_mut(layout).metrics.size.width = advance;
             }
+            Some(advance)
+        } else {
+            None
         }
     }
 }

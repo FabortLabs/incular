@@ -16,14 +16,35 @@ pub use windows::WindowsRawKeyData;
 #[path = "raw_key_android.rs"]
 mod android;
 pub use android::AndroidRawKeyData;
+#[path = "raw_key_linux.rs"]
+mod linux;
+pub use linux::{LinuxKeyToolkit, LinuxRawKeyData};
+#[path = "raw_key_apple.rs"]
+mod apple;
+pub use apple::{AppleKeyPlatform, AppleRawKeyData};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RawKeyPlatformData {
     Android(AndroidRawKeyData),
+    Apple(AppleRawKeyData),
     Fuchsia(FuchsiaRawKeyData),
+    Linux(LinuxRawKeyData),
     Web(WebRawKeyData),
     Windows(WindowsRawKeyData),
+}
+
+impl std::fmt::Display for RawKeyPlatformData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Android(data) => data.fmt(f),
+            Self::Apple(data) => data.fmt(f),
+            Self::Fuchsia(data) => data.fmt(f),
+            Self::Linux(data) => data.fmt(f),
+            Self::Web(data) => data.fmt(f),
+            Self::Windows(data) => data.fmt(f),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,6 +75,16 @@ pub struct FuchsiaRawKeyData {
     pub hid_usage: u32,
     pub code_point: u32,
     pub modifiers: u32,
+}
+
+impl std::fmt::Display for FuchsiaRawKeyData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RawKeyEventDataFuchsia(hidUsage: {}, codePoint: {}, modifiers: {})",
+            self.hid_usage, self.code_point, self.modifiers
+        )
+    }
 }
 
 impl FuchsiaRawKeyData {
@@ -183,6 +214,16 @@ pub struct WebRawKeyData {
     pub location: u32,
     pub meta_state: u32,
     pub key_code: u32,
+}
+
+impl std::fmt::Display for WebRawKeyData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "RawKeyEventDataWeb(code: {}, key: {}, location: {}, metaState: {}, keyCode: {})",
+            self.code, self.key, self.location, self.meta_state, self.key_code,
+        )
+    }
 }
 
 impl WebRawKeyData {

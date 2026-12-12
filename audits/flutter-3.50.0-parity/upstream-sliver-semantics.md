@@ -250,18 +250,23 @@ This tests portable requests, not actual screen-reader event delivery.
 
 ### Nested viewport pane transforms
 
-The pinned `scrollable_semantics_test.dart:814` original and
-`nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals`
-both compare the inner and outer pane's world rectangles through a
-series of accessibility reveals inside a shrink-wrapped list. Incular
-had failed to mark rows clipped by the outer box scroller as hidden,
-and sent reveal requests to the zero-range inner list. The outer clip
-now propagates to the nested semantic nodes, and a zero-range
-viewport passes implicit reveal to an eligible scrolling ancestor.
-The retained check exercises moving to the end, leaving an already
-visible row stationary, moving back to the start, and moving forward
-again; the requested row is not hidden after any reveal. All 25
-focused runtime regressions passed.
+The pinned `scrollable_semantics_test.dart:814` original compares the
+inner pane and its boundary through accessibility reveals. A newer
+[pinned geometry probe](reference-probes/test/nested_semantic_pane_world_rect_test.dart)
+fixes a 1× 800×600 view and fifty 16-pixel rows to check actual coordinates.
+Revealing rows 49, 38, 0 and 44 leaves the outer offset at 200, 200, 0
+and 120. Both accessibility pane rectangles stay clipped to
+(0, 0, 800, 600), while the layout box is 800×800 and translates by
+the negative outer offset. Every revealed row has its exact viewport
+position and is no longer hidden.
+
+The old native assertion equated the published accessibility pane
+origin with the layout origin. It reproduced a failure on the unchanged
+base commit, but pinned Flutter also clips the pane to y=0. The native
+test now verifies the fixed pane rect, moving layout box, reveal offsets,
+and row rectangles separately. No renderer or accessibility behavior
+changed and the paired registration count is unchanged. The original,
+authored probe, and all 35 selected native checks passed.
 
 ### PinnedHeaderSliver pane migration
 
@@ -497,3 +502,57 @@ queries do not rerun that builder. All nine parent/child heading pairs
 use the same precedence helper as the retained graph: keep the
 parent's level if present, otherwise adopt the child's. These three
 registration sites are paired. All 20 focused widget tests passed.
+
+## List annotations and explicit child boundaries
+
+The pinned authored `sliver_list_annotation_boundary_test.dart`
+compares the accessibility graph before and after adding a row.
+A `SliverSemantics` with the list role, the label "group", and
+default `explicitChildNodes: false` has one accessible label
+`group\na\nb`, not two independently exposed text nodes. With
+`explicitChildNodes: true`, the group keeps its own label and
+the two text nodes become its children. In both cases the group
+begins 40px down and changes height from 80px to 120px. The
+"before" and ensured "after" slivers remain outside the group.
+
+Incular previously dropped both text labels from the default
+group entirely. The default now absorbs compatible descendant
+text without affecting the explicit-child path. That path is
+also now explicitly requested by the existing independent-child
+test. Both authored Flutter cases and all 55 focused native tests
+passed. The probe asserts sibling membership, not traversal
+order: in this fixture Flutter enumerated "after" first, while
+the native graph enumerated it last. No upstream registration
+credit was added for these authored comparisons.
+
+## Physical drags and the tagged header parent
+
+Both unchanged originals passed: `widgets/pinned_header_sliver_test.dart:250`
+and `widgets/sliver_resizing_header_test.dart:401`. An authored pinned
+Flutter trace and mounted Rust tests now also use actual touch input,
+not programmatic controller jumps. The 100px first child starts at
+y=0 and the header at y=100. Both headers reach y=0 after the first
+100px drag without being excluded from scrolling semantics. The
+second drag reaches offset 120 for the pinned header and 400 for
+the resizing header; both are then excluded. The resizing header
+keeps the exact 800×300 rectangle throughout, and the labeled node
+retains its identity on both implementations.
+
+Both renderers now put the two framework tags on a separate
+semantic parent of the visible label. In native layout that parent
+is a transparent, stable boundary; its label child does not receive
+the exclusion tag. The parent moves from the scrolling pane to the
+fixed outer pane only past the threshold. Both identities remain
+the same, and the header stays visible.
+
+A paint-only header still contributes one unlabeled tagged
+structural node after pinning, with no child and no action. The
+separate Flutter and native controls verify that this node is not
+omitted or confused with a user-facing control.
+
+A native-only control also changes a static resizing header between
+pinned, ordinary scrolling, and floating modes without replacing its
+element, label, or semantic parent. The two unchanged Flutter
+registrations now match the mounted Incular behavior for geometry
+and the tagged-parent relationship. Both originals, four authored
+pinned Flutter cases, and 31 focused native checks passed.

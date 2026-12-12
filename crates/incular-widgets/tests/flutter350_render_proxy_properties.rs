@@ -116,7 +116,7 @@ fn opacity_defaults_to_one_and_a_live_setter_suppresses_paint_at_zero() {
     let at = Instant::now();
     tree.update_compositor(at).unwrap();
     let draws = |list: &DisplayList| {
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::Rect {

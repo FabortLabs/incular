@@ -22,7 +22,8 @@ fn caret_rect(cursor_height: f32) -> Rect {
     let (list, _) = runtime
         .run_frame(Constraints::tight(Size::new(200., 16.)))
         .unwrap();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .find_map(|command| match command {
             PaintCommand::Rect {

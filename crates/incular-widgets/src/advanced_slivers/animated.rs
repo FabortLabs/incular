@@ -1,4 +1,9 @@
 use super::*;
+use crate::{
+    EdgeInsetsGeometry, ScrollCacheExtent, SliverGridRegularTileLayout, SliverPadding,
+    SliverSafeArea, tree::Key,
+};
+use incular_config::Clip;
 
 const DEFAULT_ANIMATION_DURATION: Duration = Duration::from_millis(300);
 const DEFAULT_ITEM_EXTENT: f32 = 48.0;
@@ -81,6 +86,7 @@ impl AnimatedEntry {
 
 struct AnimatedCollectionState {
     entries: Vec<AnimatedEntry>,
+    removed_separator_builder: Option<AnimatedItemBuilder>,
     next_id: u64,
     duration: Duration,
     revision: u64,
@@ -109,6 +115,7 @@ impl AnimatedCollectionState {
             .collect();
         Self {
             entries,
+            removed_separator_builder: None,
             next_id,
             duration,
             revision: 1,
@@ -187,7 +194,57 @@ impl AnimatedCollectionController {
     /// Returns the number of live items, excluding items animating out.
     #[must_use]
     pub fn item_count(&self) -> usize {
-        self.state.borrow().logical_count()
+        let state = self.state.borrow();
+        let slots = state.logical_count();
+        if state.removed_separator_builder.is_some() {
+            slots.div_ceil(2)
+        } else {
+            slots
+        }
+    }
+
+    fn configure_separators(&self, builder: AnimatedItemBuilder) {
+        let mut state = self.state.borrow_mut();
+        if state.removed_separator_builder.is_some() {
+            state.removed_separator_builder = Some(builder);
+            return;
+        }
+        assert!(
+            state
+                .entries
+                .iter()
+                .all(|entry| entry.phase == AnimatedItemPhase::Stable),
+            "attach an animated list's separators before starting edits",
+        );
+        state.removed_separator_builder = Some(builder);
+        let items = std::mem::take(&mut state.entries);
+        let duration = state.duration;
+        state
+            .entries
+            .reserve(items.len().saturating_mul(2).saturating_sub(1));
+        for (index, item) in items.into_iter().enumerate() {
+            if index != 0 {
+                let id = state.next_id;
+                state.next_id = id
+                    .checked_add(1)
+                    .expect("animated list separator identity exhausted");
+                let animation = AnimationController::new(duration);
+                animation.set_value(1.);
+                state.entries.push(AnimatedEntry {
+                    id,
+                    animation,
+                    phase: AnimatedItemPhase::Stable,
+                    original_index: 0,
+                    removed_builder: None,
+                });
+            }
+            state.entries.push(item);
+        }
+        state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        state.structure_revision = state
+            .structure_revision
+            .checked_add(1)
+            .expect("structure revision exhausted");
     }
 
     /// Returns the number of retained slots, including outgoing items.
@@ -235,7 +292,8 @@ impl AnimatedCollectionController {
     }
 
     /// Returns snapshots in physical paint order. Outgoing snapshots remain
-    /// present until their reverse animation reaches zero.
+    /// present until their reverse animation reaches zero. A separated list
+    /// includes separator slots here; use `item_at` for logical items.
     #[must_use]
     pub fn entries(&self) -> Vec<AnimatedItem> {
         self.state.borrow().snapshots()
@@ -244,12 +302,18 @@ impl AnimatedCollectionController {
     /// Returns the live item at a logical index, or `None` when out of bounds.
     #[must_use]
     pub fn item_at(&self, index: usize) -> Option<AnimatedItem> {
-        self.state
-            .borrow()
+        let state = self.state.borrow();
+        let slot = if state.removed_separator_builder.is_some() {
+            index.checked_mul(2)?
+        } else {
+            index
+        };
+        state
             .snapshots()
             .into_iter()
             .filter(|entry| !entry.is_outgoing())
-            .nth(index)
+            .nth(slot)
+            .map(|item| AnimatedItem { index, ..item })
     }
 
     /// Returns a shared animation handle for a retained identity, including outgoing items.
@@ -287,14 +351,43 @@ impl AnimatedCollectionController {
     /// Inserts an incoming item with a custom duration and returns its stable identity.
     /// Indices beyond the live item count append to the collection.
     pub fn insert_with_duration(&self, index: usize, now: Instant, duration: Duration) -> u64 {
+        if self.state.borrow().removed_separator_builder.is_none() {
+            return self.insert_slot(index, now, duration);
+        }
+        let count = self.item_count();
+        assert!(
+            index <= count,
+            "animated list insertion index is out of bounds"
+        );
+        if count == 0 {
+            return self.insert_slot(0, now, duration);
+        }
+        let slot = index
+            .checked_mul(2)
+            .expect("animated list insertion index overflow");
+        if index == count {
+            self.insert_slot(slot - 1, now, duration);
+            self.insert_slot(slot, now, duration)
+        } else {
+            let id = self.insert_slot(slot, now, duration);
+            self.insert_slot(slot + 1, now, duration);
+            id
+        }
+    }
+
+    fn insert_slot(&self, index: usize, now: Instant, duration: Duration) -> u64 {
         let mut state = self.state.borrow_mut();
         let logical_index = index.min(state.logical_count());
         let physical_index = state
             .physical_index_for_logical(logical_index)
             .unwrap_or(state.entries.len());
-        for entry in &mut state.entries {
-            if entry.phase == AnimatedItemPhase::Outgoing && entry.original_index >= logical_index {
-                entry.original_index = entry.original_index.saturating_add(1);
+        if state.removed_separator_builder.is_none() {
+            for entry in &mut state.entries {
+                if entry.phase == AnimatedItemPhase::Outgoing
+                    && entry.original_index >= logical_index
+                {
+                    entry.original_index = entry.original_index.saturating_add(1);
+                }
             }
         }
         let id = state.next_id;
@@ -359,14 +452,73 @@ impl AnimatedCollectionController {
         now: Instant,
         removed_builder: Option<AnimatedRemovedItemBuilder>,
     ) -> Option<u64> {
+        self.remove_with_builder_and_duration(index, now, self.duration(), removed_builder)
+    }
+
+    fn remove_with_builder_and_duration(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        removed_builder: Option<AnimatedRemovedItemBuilder>,
+    ) -> Option<u64> {
+        let separator = self.state.borrow().removed_separator_builder.clone();
+        let Some(separator) = separator else {
+            return self.remove_slot(index, now, duration, removed_builder);
+        };
+        let count = self.item_count();
+        assert!(
+            index < count,
+            "animated list removal index is out of bounds"
+        );
+        let slot = index
+            .checked_mul(2)
+            .expect("animated list removal index overflow");
+        let item_builder = removed_builder.map(|builder| {
+            Rc::new(move |item| builder(AnimatedItem { index, ..item }))
+                as AnimatedRemovedItemBuilder
+        });
+        let id = self.remove_slot(slot, now, duration, item_builder)?;
+        if count > 1 {
+            // The removed item is already excluded from live slot indices.
+            // At the tail, remove its preceding separator; otherwise remove
+            // the separator that has just shifted into the item's old slot.
+            let (separator_slot, separator_index) = if index + 1 == count {
+                (slot - 1, index - 1)
+            } else {
+                (slot, index)
+            };
+            let builder: AnimatedRemovedItemBuilder = Rc::new(move |item| {
+                separator(
+                    separator_index,
+                    AnimatedItem {
+                        index: separator_index,
+                        ..item
+                    },
+                )
+            });
+            self.remove_slot(separator_slot, now, duration, Some(builder));
+        }
+        Some(id)
+    }
+
+    fn remove_slot(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        removed_builder: Option<AnimatedRemovedItemBuilder>,
+    ) -> Option<u64> {
         let mut state = self.state.borrow_mut();
         let physical_index = state.physical_index_for_logical(index)?;
-        let duration = state.duration;
         let id = {
-            for existing in &mut state.entries {
-                if existing.phase == AnimatedItemPhase::Outgoing && existing.original_index >= index
-                {
-                    existing.original_index = existing.original_index.saturating_sub(1);
+            if state.removed_separator_builder.is_none() {
+                for existing in &mut state.entries {
+                    if existing.phase == AnimatedItemPhase::Outgoing
+                        && existing.original_index >= index
+                    {
+                        existing.original_index = existing.original_index.saturating_sub(1);
+                    }
                 }
             }
             let entry = state.entries.get_mut(physical_index)?;
@@ -375,8 +527,12 @@ impl AnimatedCollectionController {
             }
             entry.original_index = index;
             entry.removed_builder = removed_builder;
+            // Flutter reverses the same in-flight insertion controller;
+            // an already stable item starts a controller of the new duration.
+            if entry.phase != AnimatedItemPhase::Incoming {
+                entry.animation.set_duration(duration);
+            }
             entry.phase = AnimatedItemPhase::Outgoing;
-            entry.animation.set_duration(duration);
             entry.animation.reverse(now);
             entry.id
         };
@@ -403,6 +559,27 @@ impl AnimatedCollectionController {
         )
     }
 
+    /// Removes one item with a custom builder and reverse duration. If
+    /// still entering, the item reverses its original animation instead.
+    pub fn remove_at_with_builder_and_duration<W, F>(
+        &self,
+        index: usize,
+        now: Instant,
+        duration: Duration,
+        removed_builder: F,
+    ) -> Option<u64>
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        self.remove_with_builder_and_duration(
+            index,
+            now,
+            duration,
+            Some(Rc::new(move |item| removed_builder(item).into())),
+        )
+    }
+
     /// Animates all live items out and returns their identities in reverse logical order.
     pub fn remove_all(&self, now: Instant) -> Vec<u64> {
         let count = self.item_count();
@@ -412,19 +589,34 @@ impl AnimatedCollectionController {
             .collect()
     }
 
-    /// Removes all live items using clones of the supplied outgoing-content builder.
+    /// Removes all live items with the supplied outgoing-content builder.
     /// Returns their identities in reverse logical order.
     pub fn remove_all_with_builder<W, F>(&self, now: Instant, removed_builder: F) -> Vec<u64>
     where
         W: Into<Widget> + 'static,
-        F: Fn(AnimatedItem) -> W + Clone + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
     {
+        self.remove_all_with_builder_and_duration(now, self.duration(), removed_builder)
+    }
+
+    /// Removes live items but leaves previously outgoing items on their
+    /// original durations and builders, even if their slots are visible.
+    pub fn remove_all_with_builder_and_duration<W, F>(
+        &self,
+        now: Instant,
+        duration: Duration,
+        removed_builder: F,
+    ) -> Vec<u64>
+    where
+        W: Into<Widget> + 'static,
+        F: Fn(AnimatedItem) -> W + 'static,
+    {
+        let builder: AnimatedRemovedItemBuilder = Rc::new(move |item| removed_builder(item).into());
         let count = self.item_count();
         (0..count)
             .rev()
             .filter_map(|index| {
-                let builder = removed_builder.clone();
-                self.remove_at_with_builder(index, now, builder)
+                self.remove_with_builder_and_duration(index, now, duration, Some(builder.clone()))
             })
             .collect()
     }
@@ -471,6 +663,8 @@ pub type AnimatedGridController = AnimatedCollectionController;
 /// Insertion and removal controller for [`SliverAnimatedGrid`].
 pub type SliverAnimatedGridController = AnimatedCollectionController;
 
+type FindGridChildIndex = Rc<dyn Fn(&Key) -> Option<usize>>;
+
 #[derive(Clone)]
 enum CollectionLayout {
     List,
@@ -483,6 +677,8 @@ struct AnimatedCollectionSliver {
     builder: AnimatedItemBuilder,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
+    scale_list_extents: bool,
+    find_grid_child_index: Option<FindGridChildIndex>,
 }
 
 impl AnimatedCollectionSliver {
@@ -496,6 +692,8 @@ impl AnimatedCollectionSliver {
             builder,
             removed_builder,
             layout: CollectionLayout::List,
+            scale_list_extents: false,
+            find_grid_child_index: None,
         }
     }
 
@@ -510,6 +708,8 @@ impl AnimatedCollectionSliver {
             builder,
             removed_builder,
             layout: CollectionLayout::Grid(delegate),
+            scale_list_extents: false,
+            find_grid_child_index: None,
         }
     }
 
@@ -519,6 +719,8 @@ impl AnimatedCollectionSliver {
             self.builder.clone(),
             self.removed_builder.clone(),
             self.layout.clone(),
+            self.scale_list_extents,
+            self.find_grid_child_index.clone(),
         )
     }
 }
@@ -540,11 +742,26 @@ impl Sliver for AnimatedCollectionSliver {
     }
 }
 
-struct AnimatedCollectionRenderSliver {
+#[derive(Clone)]
+struct AnimatedListScope(AnimatedListController);
+
+#[derive(Clone)]
+struct AnimatedGridScope(AnimatedGridController);
+
+struct GridKeyRemap {
+    find_index: FindGridChildIndex,
+    rendered_keys: Vec<Key>,
+    delegate_replaced: bool,
+}
+
+pub(crate) struct AnimatedCollectionRenderSliver {
     controller: AnimatedCollectionController,
+    list_scope: Option<Rc<AnimatedListScope>>,
+    grid_keys: Option<GridKeyRemap>,
     builder: AnimatedItemBuilder,
     removed_builder: Option<AnimatedRemovedItemBuilder>,
     layout: CollectionLayout,
+    scale_list_extents: bool,
     entries: Vec<AnimatedItem>,
     index: MeasuredExtentIndex,
     measured_extents: HashMap<u64, f32>,
@@ -559,13 +776,24 @@ impl AnimatedCollectionRenderSliver {
         builder: AnimatedItemBuilder,
         removed_builder: Option<AnimatedRemovedItemBuilder>,
         layout: CollectionLayout,
+        scale_list_extents: bool,
+        find_grid_child_index: Option<FindGridChildIndex>,
     ) -> Self {
         let count = controller.physical_item_count();
+        let list_scope = matches!(&layout, CollectionLayout::List)
+            .then(|| Rc::new(AnimatedListScope(controller.clone())));
         Self {
             controller,
+            list_scope,
+            grid_keys: find_grid_child_index.map(|find_index| GridKeyRemap {
+                find_index,
+                rendered_keys: Vec::new(),
+                delegate_replaced: false,
+            }),
             builder,
             removed_builder,
             layout,
+            scale_list_extents,
             entries: Vec::new(),
             index: MeasuredExtentIndex::new(count, DEFAULT_ITEM_EXTENT),
             measured_extents: HashMap::new(),
@@ -575,8 +803,25 @@ impl AnimatedCollectionRenderSliver {
         }
     }
 
-    fn sync_entries(&mut self) {
+    pub(crate) fn adopt_grid_keys(&mut self, retained: &Self) {
+        if let (Some(fresh), Some(old)) = (&mut self.grid_keys, &retained.grid_keys) {
+            fresh.rendered_keys.clone_from(&old.rendered_keys);
+            fresh.delegate_replaced = true;
+        }
+    }
+
+    fn sync_entries(&mut self) -> bool {
         let next_entries = self.controller.entries();
+        let remap = self.grid_keys.as_mut().is_some_and(|keys| {
+            std::mem::take(&mut keys.delegate_replaced)
+                || self
+                    .entries
+                    .iter()
+                    .map(|entry| (entry.id, entry.index, entry.is_outgoing()))
+                    .ne(next_entries
+                        .iter()
+                        .map(|entry| (entry.id, entry.index, entry.is_outgoing())))
+        });
         let next_ids = next_entries
             .iter()
             .map(|entry| entry.id)
@@ -602,10 +847,11 @@ impl AnimatedCollectionRenderSliver {
                 .expect("structure revision exhausted");
         }
         self.entries = next_entries;
+        remap
     }
 
     fn widget_for(&self, entry: AnimatedItem) -> Widget {
-        if entry.is_outgoing() {
+        let widget = if entry.is_outgoing() {
             self.controller
                 .removed_builder_for(entry.id)
                 .or_else(|| self.removed_builder.clone())
@@ -616,6 +862,10 @@ impl AnimatedCollectionRenderSliver {
                 )
         } else {
             (self.builder)(entry.index, entry)
+        };
+        match &self.list_scope {
+            Some(scope) => Widget::shared_environment_scope(scope.clone(), widget),
+            None => widget,
         }
     }
 
@@ -627,7 +877,7 @@ impl AnimatedCollectionRenderSliver {
             .copied()
             .unwrap_or(self.estimated_extent)
             .max(0.0);
-        if entry.is_outgoing() || entry.is_incoming() {
+        if self.scale_list_extents && (entry.is_outgoing() || entry.is_incoming()) {
             base_extent * entry.value
         } else {
             base_extent
@@ -649,11 +899,13 @@ impl AnimatedCollectionRenderSliver {
                 absorbed_overlap: 0.0,
             };
         }
-        let range = self.index.materialized_range(
-            constraints.scroll_offset,
-            constraints.remaining_paint_extent,
-            constraints.remaining_cache_extent,
-        );
+        // Flutter sliver constraints express one cache window with a
+        // signed leading origin and a length that already includes paint.
+        // Adding it as extra paint extent double-counts visible rows.
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let range =
+            self.index
+                .flutter_child_range(cache_start, constraints.remaining_cache_extent, 0.);
         let mut positions = range.collect::<Vec<_>>();
         positions.extend(
             self.entries
@@ -674,12 +926,15 @@ impl AnimatedCollectionRenderSliver {
                     id: SliverChildId(entry.id),
                     widget: self.widget_for(entry),
                     semantic_index: Some(entry.index),
-                    offset,
+                    offset: f64::from(offset),
                     cross_offset: 0.0,
-                    constraints: box_constraints(
+                    // The 48 px estimate locates unmeasured children; a
+                    // stable list row is free to choose its real main extent.
+                    constraints: animated_list_row_constraints(
                         constraints.axis,
                         constraints.cross_axis_extent,
-                        extent,
+                        (self.scale_list_extents && (entry.is_incoming() || entry.is_outgoing()))
+                            .then_some(extent),
                     ),
                     extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
@@ -699,46 +954,42 @@ impl AnimatedCollectionRenderSliver {
     }
 
     fn grid_layout(
-        &self,
+        &mut self,
         constraints: SliverConstraints,
-        delegate: &SliverGridDelegate,
+        layout: SliverGridRegularTileLayout,
+        remap: bool,
     ) -> SliverLayout {
-        let metrics = grid_metrics(delegate, constraints.cross_axis_extent);
-        let Some((columns, cell_cross_extent, row_extent, cross_spacing, main_spacing)) = metrics
-        else {
-            return SliverLayout {
-                geometry: SliverGeometry::from_scroll_extent(constraints, 0.0),
-                children: Vec::new(),
-                absorbed_overlap: 0.0,
-            };
-        };
         let count = self.entries.len();
-        if count == 0 {
-            return SliverLayout {
-                geometry: SliverGeometry::from_scroll_extent(constraints, 0.0),
-                children: Vec::new(),
-                absorbed_overlap: 0.0,
-            };
-        }
-        let row_step = row_extent + main_spacing;
-        let row_count = count.div_ceil(columns);
-        let scroll_extent = (row_count as f32 * row_extent
-            + row_count.saturating_sub(1) as f32 * main_spacing)
-            .max(0.0);
-        let start_row = ((constraints.scroll_offset - constraints.remaining_cache_extent.max(0.0))
-            / row_step.max(f32::EPSILON))
-        .floor()
-        .max(0.0) as usize;
-        let end_row = ((constraints.scroll_offset
-            + constraints.remaining_paint_extent
-            + constraints.remaining_cache_extent.max(0.0))
-            / row_step.max(f32::EPSILON))
-        .ceil()
-        .min(row_count as f32) as usize;
-        let mut positions = Vec::new();
-        for row in start_row.min(row_count)..end_row.max(start_row.min(row_count)).min(row_count) {
-            let first = row * columns;
-            positions.extend(first..(first + columns).min(count));
+        let scroll_extent = layout.compute_max_scroll_offset(count);
+        let cache_start = (constraints.scroll_offset + constraints.cache_origin).max(0.);
+        let cache_end = cache_start + constraints.remaining_cache_extent.max(0.);
+        let first = layout
+            .min_child_index_for_scroll_offset(cache_start)
+            .min(count);
+        let end = if cache_end.is_finite() {
+            layout
+                .max_child_index_for_scroll_offset(cache_end)
+                .saturating_add(1)
+                .min(count)
+        } else {
+            count
+        };
+        let mut positions: Vec<_> = (first..end).collect();
+        if remap
+            && let Some(keys) = &self.grid_keys
+            && !keys.rendered_keys.is_empty()
+        {
+            // The callback returns a live data index, not the physical grid
+            // slot. Active outgoing animations still occupy their old slots.
+            let live_positions: Vec<_> = self
+                .entries
+                .iter()
+                .enumerate()
+                .filter_map(|(i, entry)| (!entry.is_outgoing()).then_some(i))
+                .collect();
+            positions.extend(keys.rendered_keys.iter().filter_map(|key| {
+                (keys.find_index)(key).and_then(|index| live_positions.get(index).copied())
+            }));
         }
         positions.extend(
             self.entries
@@ -748,41 +999,35 @@ impl AnimatedCollectionRenderSliver {
         );
         positions.sort_unstable();
         positions.dedup();
-        let children = positions
+        let children: Vec<_> = positions
             .into_iter()
             .filter_map(|position| {
                 let entry = *self.entries.get(position)?;
-                let row = position / columns;
-                let column = position % columns;
-                let child = self.widget_for(entry);
-                let widget = match constraints.axis {
-                    Axis::Vertical => SizedBox::new()
-                        .width(cell_cross_extent)
-                        .height(row_extent)
-                        .child(child)
-                        .into(),
-                    Axis::Horizontal => SizedBox::new()
-                        .width(row_extent)
-                        .height(cell_cross_extent)
-                        .child(child)
-                        .into(),
-                };
+                let geometry = layout.geometry_for_child_index(position);
                 Some(SliverChildLayout {
                     id: SliverChildId(entry.id),
-                    widget,
+                    widget: self.widget_for(entry),
                     semantic_index: Some(entry.index),
-                    offset: row as f32 * row_step,
-                    cross_offset: column as f32 * (cell_cross_extent + cross_spacing),
-                    constraints: box_constraints(
-                        constraints.axis,
-                        constraints.cross_axis_extent,
-                        row_extent,
-                    ),
-                    extent: row_extent,
+                    offset: f64::from(geometry.scroll_offset),
+                    cross_offset: geometry.cross_axis_offset,
+                    constraints: geometry.box_constraints(constraints.axis),
+                    extent: geometry.main_axis_extent,
                     placement: crate::scrolling::SliverChildPlacement::Flow,
                 })
             })
             .collect();
+        if let Some(keys) = &mut self.grid_keys {
+            keys.rendered_keys.clear();
+            keys.rendered_keys
+                .extend(children.iter().filter_map(|child| {
+                    let entry = &self.entries[self.positions_by_id[&child.id.0]];
+                    if entry.is_outgoing() {
+                        None
+                    } else {
+                        child.widget.key().cloned()
+                    }
+                }));
+        }
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, scroll_extent),
             children,
@@ -793,11 +1038,18 @@ impl AnimatedCollectionRenderSliver {
 
 impl RenderSliver for AnimatedCollectionRenderSliver {
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
-        self.sync_entries();
+        let remap = self.sync_entries();
         match &self.layout {
             CollectionLayout::List => self.list_layout(constraints),
-            CollectionLayout::Grid(delegate) => self.grid_layout(constraints, delegate),
+            CollectionLayout::Grid(delegate) => {
+                let tile_layout = delegate.get_layout(constraints);
+                self.grid_layout(constraints, tile_layout, remap)
+            }
         }
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
     }
 
     fn child_count(&self) -> Option<usize> {
@@ -812,7 +1064,9 @@ impl RenderSliver for AnimatedCollectionRenderSliver {
             return false;
         };
         let entry = self.entries[position];
-        let base_extent = if entry.value <= f32::EPSILON {
+        let base_extent = if !self.scale_list_extents {
+            extent
+        } else if entry.value <= f32::EPSILON {
             self.measured_extents
                 .get(&entry.id)
                 .copied()
@@ -852,76 +1106,29 @@ impl RenderSliver for AnimatedCollectionRenderSliver {
     }
 }
 
-fn box_constraints(axis: Axis, cross_axis_extent: f32, main_extent: f32) -> Constraints {
-    let cross_axis_extent = cross_axis_extent.max(0.0);
-    let main_extent = main_extent.max(0.0);
+fn animated_list_row_constraints(axis: Axis, cross: f32, extent: Option<f32>) -> Constraints {
+    let cross = cross.max(0.);
+    let min = extent.unwrap_or_default().max(0.);
+    let max = extent.unwrap_or(f32::INFINITY).max(0.);
     match axis {
-        Axis::Vertical => Constraints::new(0.0, cross_axis_extent, main_extent, main_extent),
-        Axis::Horizontal => Constraints::new(main_extent, main_extent, 0.0, cross_axis_extent),
+        Axis::Vertical => Constraints::new(cross, cross, min, max),
+        Axis::Horizontal => Constraints::new(min, max, cross, cross),
     }
-}
-
-fn grid_metrics(
-    delegate: &SliverGridDelegate,
-    available_cross_extent: f32,
-) -> Option<(usize, f32, f32, f32, f32)> {
-    let available_cross_extent = available_cross_extent.max(0.0);
-    let (columns, cross_spacing, main_spacing, main_axis_extent, aspect_ratio) = match delegate {
-        SliverGridDelegate::FixedCrossAxisCount {
-            cross_axis_count,
-            main_axis_spacing,
-            cross_axis_spacing,
-            child_aspect_ratio,
-            main_axis_extent,
-        } => (
-            (*cross_axis_count).max(1),
-            (*cross_axis_spacing).max(0.0),
-            (*main_axis_spacing).max(0.0),
-            *main_axis_extent,
-            (*child_aspect_ratio).max(f32::EPSILON),
-        ),
-        SliverGridDelegate::MaxCrossAxisExtent {
-            max_cross_axis_extent,
-            main_axis_spacing,
-            cross_axis_spacing,
-            child_aspect_ratio,
-            main_axis_extent,
-        } => {
-            let cross_spacing = (*cross_axis_spacing).max(0.0);
-            let columns = ((available_cross_extent + cross_spacing)
-                / ((*max_cross_axis_extent).max(f32::EPSILON) + cross_spacing))
-                .floor()
-                .max(1.0) as usize;
-            (
-                columns,
-                cross_spacing,
-                (*main_axis_spacing).max(0.0),
-                *main_axis_extent,
-                (*child_aspect_ratio).max(f32::EPSILON),
-            )
-        }
-    };
-    let usable_cross =
-        (available_cross_extent - cross_spacing * columns.saturating_sub(1) as f32).max(0.0);
-    let cell_cross_extent = (usable_cross / columns as f32).max(0.0);
-    let row_extent = main_axis_extent
-        .unwrap_or_else(|| (cell_cross_extent / aspect_ratio.max(f32::EPSILON)).max(f32::EPSILON));
-    row_extent.is_finite().then_some((
-        columns,
-        cell_cross_extent,
-        row_extent,
-        cross_spacing,
-        main_spacing,
-    ))
 }
 
 #[derive(Clone)]
 pub struct AnimatedList {
     collection: AnimatedCollectionSliver,
+    separator_builder: Option<AnimatedItemBuilder>,
+    removed_separator_builder: Option<AnimatedItemBuilder>,
+    scroll_controller: Option<ScrollController>,
+    padding: Option<EdgeInsetsGeometry>,
     scroll_direction: Axis,
     reverse: bool,
     physics: Option<ScrollPhysics>,
-    cache_extent: f32,
+    cache_extent: Option<ScrollCacheExtent>,
+    clip_behavior: Clip,
+    shrink_wrap: bool,
 }
 
 impl AnimatedList {
@@ -932,6 +1139,7 @@ impl AnimatedList {
         F: Fn(usize) -> W + 'static,
     {
         Self::with_animation_builder(item_count, move |index, _| builder(index))
+            .animate_item_extent(true)
     }
 
     #[must_use]
@@ -953,16 +1161,109 @@ impl AnimatedList {
         let builder = Rc::new(move |index, item| builder(index, item).into());
         Self {
             collection: AnimatedCollectionSliver::list(controller, builder, None),
+            separator_builder: None,
+            removed_separator_builder: None,
+            scroll_controller: None,
+            padding: None,
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             physics: None,
-            cache_extent: WidgetDefaults::DEFAULT.sliver_cache_extent,
+            cache_extent: None,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
+            shrink_wrap: false,
         }
+    }
+
+    /// An animated list with an independently animated separator between
+    /// each pair of logical items. Controller edits count items, not separators.
+    #[must_use]
+    pub fn separated<W, S, R>(
+        item_count: usize,
+        item_builder: impl Fn(usize, AnimatedItem) -> W + 'static,
+        separator_builder: impl Fn(usize, AnimatedItem) -> S + 'static,
+        removed_separator_builder: impl Fn(usize, AnimatedItem) -> R + 'static,
+    ) -> Self
+    where
+        W: Into<Widget> + 'static,
+        S: Into<Widget> + 'static,
+        R: Into<Widget> + 'static,
+    {
+        let separator: AnimatedItemBuilder =
+            Rc::new(move |index, item| separator_builder(index, item).into());
+        let mut list = Self::with_animation_builder(item_count, item_builder);
+        list.separator_builder = Some(separator);
+        // Compose the item callback with the separator after the latter is
+        // recorded so a subsequent animation_builder() override also works.
+        let item = list.collection.builder.clone();
+        list = list.animation_builder(move |index, value| item(index, value));
+        let removed: AnimatedItemBuilder =
+            Rc::new(move |index, item| removed_separator_builder(index, item).into());
+        list.collection
+            .controller
+            .configure_separators(removed.clone());
+        list.removed_separator_builder = Some(removed);
+        list
     }
 
     #[must_use]
     pub fn controller(mut self, controller: AnimatedListController) -> Self {
+        if let Some(builder) = self.removed_separator_builder.clone() {
+            controller.configure_separators(builder);
+        } else {
+            assert!(
+                controller
+                    .state
+                    .borrow()
+                    .removed_separator_builder
+                    .is_none(),
+                "a separated list controller cannot drive an unseparated list",
+            );
+        }
         self.collection.controller = controller;
+        self
+    }
+
+    /// Reads the nearest enclosing animated list's mutation controller.
+    /// The lookup does not subscribe or require a global key.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<AnimatedListController> {
+        context.find::<AnimatedListScope>().map(|scope| scope.0)
+    }
+
+    /// Reads the nearest enclosing animated list's mutation controller.
+    ///
+    /// # Panics
+    /// Panics without an enclosing list. Call this from a descendant
+    /// builder rather than the context used to create the list itself.
+    #[track_caller]
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> AnimatedListController {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            panic!("AnimatedList::of was called with a context that has no AnimatedList ancestor. Use a Builder below the AnimatedList, not the context that created it.")
+        })
+    }
+
+    /// Attaches the scroll position, separately from the item animation controller.
+    #[must_use]
+    pub fn scroll_controller(mut self, controller: ScrollController) -> Self {
+        self.scroll_controller = Some(controller);
+        self
+    }
+
+    /// Overrides automatic main-axis MediaQuery padding, including with zero.
+    #[must_use]
+    pub fn padding(mut self, padding: impl Into<EdgeInsetsGeometry>) -> Self {
+        self.padding = Some(padding.into());
+        self
+    }
+
+    /// Optionally scales incoming and outgoing row lengths automatically.
+    /// This is enabled by the animation-blind `new` convenience; explicit
+    /// animation builders determine the row length from their own widget
+    /// by default, as in Flutter.
+    #[must_use]
+    pub fn animate_item_extent(mut self, enabled: bool) -> Self {
+        self.collection.scale_list_extents = enabled;
         self
     }
 
@@ -972,7 +1273,19 @@ impl AnimatedList {
         W: Into<Widget> + 'static,
         F: Fn(usize, AnimatedItem) -> W + 'static,
     {
-        self.collection.builder = Rc::new(move |index, item| builder(index, item).into());
+        self.collection.builder = if let Some(separator) = self.separator_builder.clone() {
+            Rc::new(move |slot, item| {
+                let index = slot / 2;
+                let item = AnimatedItem { index, ..item };
+                if slot % 2 == 0 {
+                    builder(index, item).into()
+                } else {
+                    separator(index, item)
+                }
+            })
+        } else {
+            Rc::new(move |index, item| builder(index, item).into())
+        };
         self
     }
 
@@ -982,7 +1295,13 @@ impl AnimatedList {
         W: Into<Widget> + 'static,
         F: Fn(AnimatedItem) -> W + 'static,
     {
-        self.collection.removed_builder = Some(Rc::new(move |item| builder(item).into()));
+        let separated = self.separator_builder.is_some();
+        self.collection.removed_builder = Some(Rc::new(move |mut item| {
+            if separated {
+                item.index /= 2;
+            }
+            builder(item).into()
+        }));
         self
     }
 
@@ -1005,8 +1324,30 @@ impl AnimatedList {
     }
 
     #[must_use]
-    pub fn cache_extent(mut self, extent: f32) -> Self {
-        self.cache_extent = extent.max(0.0);
+    pub fn cache_extent(self, extent: f32) -> Self {
+        self.scroll_cache_extent(ScrollCacheExtent::pixels(extent.max(0.0)))
+    }
+
+    /// Overrides how much offscreen content the viewport materializes.
+    /// The default is inherited from the viewport. Extent may be pixels
+    /// or a multiple of the viewport.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Sets the viewport clip. Children may paint outside it with `Clip::None`.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
+    /// Sizes the viewport from the children along the scroll axis.
+    #[must_use]
+    pub fn shrink_wrap(mut self, shrink_wrap: bool) -> Self {
+        self.shrink_wrap = shrink_wrap;
         self
     }
 
@@ -1015,14 +1356,25 @@ impl AnimatedList {
         self.collection.controller.clone()
     }
 
-    fn viewport(&self, controller: &ScrollController) -> Widget {
-        // Viewport clipping is unconditional, so there is no clip
-        // override to forward here.
-        let mut viewport = CustomScrollView::new(vec![Box::new(self.clone()) as Box<dyn Sliver>])
-            .controller(controller.clone())
+    fn viewport(&self, controller: Option<&ScrollController>) -> Widget {
+        let sliver: Box<dyn Sliver> = match self.padding {
+            Some(padding) => Box::new(SliverPadding::new(padding, self.clone())),
+            None => Box::new(SliverSafeArea::media_main_axis(
+                self.clone(),
+                self.scroll_direction,
+            )),
+        };
+        let mut viewport = CustomScrollView::new([sliver])
             .scroll_direction(self.scroll_direction)
             .reverse(self.reverse)
-            .cache_extent(self.cache_extent);
+            .clip_behavior(self.clip_behavior)
+            .shrink_wrap(self.shrink_wrap);
+        if let Some(controller) = self.scroll_controller.as_ref().or(controller) {
+            viewport = viewport.controller(controller.clone());
+        }
+        if let Some(cache_extent) = self.cache_extent {
+            viewport = viewport.scroll_cache_extent(cache_extent);
+        }
         if let Some(physics) = self.physics {
             viewport = viewport.physics(physics);
         }
@@ -1032,7 +1384,7 @@ impl AnimatedList {
 
 impl Sliver for AnimatedList {
     fn build(&self, controller: &ScrollController) -> Widget {
-        self.viewport(controller)
+        self.viewport(Some(controller))
     }
 
     fn create_render_sliver(
@@ -1047,8 +1399,7 @@ impl Sliver for AnimatedList {
 
 impl From<AnimatedList> for Widget {
     fn from(list: AnimatedList) -> Self {
-        let controller = ScrollController::new();
-        list.viewport(&controller)
+        list.viewport(None)
     }
 }
 
@@ -1059,7 +1410,11 @@ pub struct AnimatedGrid {
     scroll_direction: Axis,
     reverse: bool,
     physics: Option<ScrollPhysics>,
-    cache_extent: f32,
+    cache_extent: Option<ScrollCacheExtent>,
+    scroll_controller: Option<ScrollController>,
+    primary: Option<bool>,
+    padding: Option<EdgeInsetsGeometry>,
+    clip_behavior: Clip,
 }
 
 impl AnimatedGrid {
@@ -1099,7 +1454,11 @@ impl AnimatedGrid {
             scroll_direction: WidgetDefaults::DEFAULT.scroll_direction,
             reverse: false,
             physics: None,
-            cache_extent: WidgetDefaults::DEFAULT.sliver_cache_extent,
+            cache_extent: None,
+            scroll_controller: None,
+            primary: None,
+            padding: None,
+            clip_behavior: WidgetDefaults::DEFAULT.scroll_clip_behavior,
         }
     }
 
@@ -1153,8 +1512,42 @@ impl AnimatedGrid {
     }
 
     #[must_use]
-    pub fn cache_extent(mut self, extent: f32) -> Self {
-        self.cache_extent = extent.max(0.0);
+    pub fn cache_extent(self, extent: f32) -> Self {
+        self.scroll_cache_extent(ScrollCacheExtent::pixels(extent.max(0.0)))
+    }
+
+    /// Overrides the inherited viewport cache with a pixel or viewport extent.
+    #[must_use]
+    pub fn scroll_cache_extent(mut self, extent: ScrollCacheExtent) -> Self {
+        self.cache_extent = Some(extent);
+        self
+    }
+
+    /// Controls clipping at the viewport boundary.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
+        self
+    }
+
+    /// Attaches an external scroll controller, independently of item mutations.
+    #[must_use]
+    pub fn scroll_controller(mut self, controller: ScrollController) -> Self {
+        self.scroll_controller = Some(controller);
+        self
+    }
+
+    /// Overrides whether the viewport inherits the primary scroll controller.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
+    /// Inset the sliver explicitly instead of consuming ambient main-axis padding.
+    #[must_use]
+    pub fn padding(mut self, padding: impl Into<EdgeInsetsGeometry>) -> Self {
+        self.padding = Some(padding.into());
         self
     }
 
@@ -1163,24 +1556,60 @@ impl AnimatedGrid {
         self.collection.controller.clone()
     }
 
-    fn viewport(&self, controller: &ScrollController) -> Widget {
-        // Viewport clipping is unconditional, so there is no clip
-        // override to forward here.
-        let mut viewport = CustomScrollView::new(vec![Box::new(self.clone()) as Box<dyn Sliver>])
-            .controller(controller.clone())
+    /// Reads the nearest enclosing animated grid's mutation controller
+    /// without subscribing to changes.
+    #[must_use]
+    pub fn maybe_of(context: &crate::BuildContext<'_>) -> Option<AnimatedGridController> {
+        context.find::<AnimatedGridScope>().map(|scope| scope.0)
+    }
+
+    /// Reads the nearest enclosing animated grid's mutation controller.
+    ///
+    /// # Panics
+    /// Panics without an enclosing grid. Use a descendant builder rather than
+    /// the context that created the grid.
+    #[track_caller]
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> AnimatedGridController {
+        Self::maybe_of(context).unwrap_or_else(|| {
+            panic!("AnimatedGrid::of was called with a context that has no AnimatedGrid ancestor. Use a Builder below the AnimatedGrid, not the context that created it.")
+        })
+    }
+
+    fn viewport(&self, controller: Option<&ScrollController>) -> Widget {
+        let sliver: Box<dyn Sliver> = match self.padding {
+            Some(padding) => Box::new(SliverPadding::new(padding, self.clone())),
+            None => Box::new(SliverSafeArea::media_main_axis(
+                self.clone(),
+                self.scroll_direction,
+            )),
+        };
+        let mut viewport = CustomScrollView::new([sliver])
             .scroll_direction(self.scroll_direction)
             .reverse(self.reverse)
-            .cache_extent(self.cache_extent);
+            .clip_behavior(self.clip_behavior);
+        if let Some(controller) = self.scroll_controller.as_ref().or(controller) {
+            viewport = viewport.controller(controller.clone());
+        }
+        if let Some(primary) = self.primary {
+            viewport = viewport.primary(primary);
+        }
+        if let Some(cache_extent) = self.cache_extent {
+            viewport = viewport.scroll_cache_extent(cache_extent);
+        }
         if let Some(physics) = self.physics {
             viewport = viewport.physics(physics);
         }
-        viewport.into()
+        Widget::environment_scope(
+            AnimatedGridScope(self.collection.controller.clone()),
+            viewport.into(),
+        )
     }
 }
 
 impl Sliver for AnimatedGrid {
     fn build(&self, controller: &ScrollController) -> Widget {
-        self.viewport(controller)
+        self.viewport(Some(controller))
     }
 
     fn create_render_sliver(
@@ -1195,8 +1624,7 @@ impl Sliver for AnimatedGrid {
 
 impl From<AnimatedGrid> for Widget {
     fn from(grid: AnimatedGrid) -> Self {
-        let controller = ScrollController::new();
-        grid.viewport(&controller)
+        grid.viewport(None)
     }
 }
 
@@ -1274,6 +1702,17 @@ impl SliverAnimatedGrid {
     #[must_use]
     pub fn delegate(&self) -> &SliverGridDelegate {
         &self.delegate
+    }
+
+    /// Maps a retained tile key to its current live-item index.
+    /// The mapping excludes tiles retained solely for removal animation.
+    #[must_use]
+    pub fn find_child_index_callback(
+        mut self,
+        callback: impl Fn(&Key) -> Option<usize> + 'static,
+    ) -> Self {
+        self.collection.find_grid_child_index = Some(Rc::new(callback));
+        self
     }
 
     #[must_use]

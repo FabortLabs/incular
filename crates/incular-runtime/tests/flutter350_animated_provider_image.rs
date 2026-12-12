@@ -68,7 +68,8 @@ fn pixels(runtime: &mut Runtime, at: Instant) -> Vec<[u8; 4]> {
     let (list, _) = runtime
         .run_frame_at(Constraints::loose(Size::new(100.0, 100.0)), at)
         .unwrap();
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Image { image, .. } => {
@@ -336,6 +337,7 @@ fn standard_memory_provider_keeps_multiframe_canvas_despite_cache_width() {
         let (list, _) = runtime
             .run_frame_at(Constraints::loose(Size::new(100., 100.)), at)
             .unwrap();
+        let list = list.expanded();
         let handles: Vec<_> = list
             .commands()
             .iter()
@@ -370,6 +372,7 @@ fn separate_mounts_of_equal_animated_memory_bytes_share_live_decoded_images() {
             .run_frame_at(Constraints::loose(Size::new(100., 100.)), at)
             .unwrap();
         let ids: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {
@@ -382,4 +385,149 @@ fn separate_mounts_of_equal_animated_memory_bytes_share_live_decoded_images() {
         assert_ne!(ids[1], ids[2]);
         drain_image_workers(&mut runtime);
     }
+}
+
+#[test]
+fn flutter_gif_only_first_frame_changes_layout() {
+    const GIF: &[u8] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_image_animated_1x1.gif"
+    );
+    let log = FrameLog::default();
+    let callback_log = log.clone();
+    let widget = Image::memory(Arc::<[u8]>::from(GIF)).frame_builder(
+        move |_, widget, frame, synchronous| {
+            callback_log.borrow_mut().push((frame, synchronous));
+            widget
+        },
+    );
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    let t0 = Instant::now();
+    assert!(pixels(&mut runtime, t0).is_empty());
+    let root = runtime.tree().root().unwrap();
+    assert_eq!(
+        runtime.tree().element_bounds(root).unwrap().size,
+        Size::ZERO
+    );
+    let unloaded = runtime.tree().diagnostics().layouts;
+    drain_image_workers(&mut runtime);
+    assert_eq!(pixels(&mut runtime, t0), [[255, 0, 0, 255]]);
+    assert_eq!(
+        runtime.tree().element_bounds(root).unwrap().size,
+        Size::new(1., 1.)
+    );
+    let first_frame = runtime.tree().diagnostics().layouts;
+    assert!(first_frame > unloaded);
+    for (millis, color) in [(100, [0, 255, 0, 255]), (200, [0, 0, 255, 255])] {
+        drain_image_workers(&mut runtime);
+        assert_eq!(
+            pixels(&mut runtime, t0 + Duration::from_millis(millis)),
+            [color]
+        );
+        assert_eq!(runtime.tree().diagnostics().layouts, first_frame);
+        assert_eq!(
+            runtime.tree().element_bounds(root).unwrap().size,
+            Size::new(1., 1.)
+        );
+    }
+    assert_eq!(
+        *log.borrow(),
+        [
+            (None, false),
+            (Some(0), false),
+            (Some(1), false),
+            (Some(2), false)
+        ]
+    );
+}
+
+#[test]
+fn frame_builder_that_changes_child_geometry_still_relayouts() {
+    let (source, _) = playback();
+    let image = Image::playback(source).frame_builder(|_, child, frame, _| {
+        if frame == Some(1) {
+            SizedBox::new().width(22.).height(17.).child(child).into()
+        } else {
+            child
+        }
+    });
+    let mut runtime = Runtime::new(image.into()).unwrap();
+    let time = Instant::now();
+    assert!(pixels(&mut runtime, time).is_empty());
+    assert_eq!(pixels(&mut runtime, time), [[255, 0, 0, 255]]);
+    assert_eq!(runtime.tree().root_layout_size(), Some(Size::new(4., 4.)));
+    let previous = runtime.tree().diagnostics().layouts;
+    assert_eq!(
+        pixels(&mut runtime, time + Duration::from_millis(200)),
+        [[0, 0, 255, 255]]
+    );
+    assert_eq!(runtime.tree().root_layout_size(), Some(Size::new(22., 17.)));
+    assert!(runtime.tree().diagnostics().layouts > previous);
+}
+
+/// obscured_animated_image_test.dart:20
+#[test]
+fn a_covered_named_route_retains_its_image_but_stops_frame_delivery() {
+    use incular_image::AnimatedGifDecoder;
+    use incular_widgets::WidgetsApp;
+
+    const GIF: &[u8] = include_bytes!(
+        "../../../audits/flutter-3.50.0-parity/reference-probes/fixtures/flutter_image_animated_1x1.gif"
+    );
+    struct GifCodec(RefCell<AnimatedGifDecoder>);
+
+    impl ImageFrameCodec for GifCodec {
+        fn frame_count(&self) -> NonZeroUsize {
+            self.0.borrow().frame_count()
+        }
+
+        fn repetition_count(&self) -> Option<usize> {
+            self.0.borrow().repetition_count()
+        }
+
+        fn decode_next(&self, callback: ImageDecodeCompletion) {
+            let frame = self.0.borrow_mut().decode_next();
+            callback(frame);
+        }
+    }
+
+    let source = ImagePlayback::scheduled();
+    let decoder = AnimatedGifDecoder::from_bytes(Arc::from(GIF)).unwrap();
+    assert!(source.attach(Rc::new(GifCodec(RefCell::new(decoder)))));
+    let log = FrameLog::default();
+    let app = WidgetsApp::new(build(&source, &log).with_key("home-image"))
+        .route_widget("/page", SizedBox::shrink().into());
+    let controller = app.controller();
+    let mut runtime = Runtime::new(app.into()).unwrap();
+    let t0 = Instant::now();
+    let at = |ms| t0 + Duration::from_millis(ms);
+    assert!(pixels(&mut runtime, at(0)).is_empty());
+    assert_eq!(pixels(&mut runtime, at(0)), [[255, 0, 0, 255]]);
+    assert_eq!(pixels(&mut runtime, at(100)), [[0, 255, 0, 255]]);
+    let key = "home-image".into();
+    let image = runtime.tree().element_with_key(&key).unwrap();
+
+    controller.push_route("/page").unwrap();
+    assert!(pixels(&mut runtime, at(100)).is_empty());
+    assert!(pixels(&mut runtime, at(1100)).is_empty());
+    let covered_last = *log.borrow().last().unwrap();
+    let covered_builds = log.borrow().len();
+    assert_eq!(covered_last.0, Some(1));
+    assert!(source.frame_demand().is_none());
+    assert!(!runtime.frame_requested());
+
+    assert!(pixels(&mut runtime, at(1200)).is_empty());
+    assert_eq!(runtime.tree().element_with_key(&key), Some(image));
+    assert_eq!(log.borrow().len(), covered_builds);
+    assert_eq!(*log.borrow().last().unwrap(), covered_last);
+    assert!(source.frame_demand().is_none());
+
+    // A pop reveals the same element and restores actual frame demand.
+    assert!(controller.dispatch_back());
+    assert_eq!(pixels(&mut runtime, at(1200)), [[0, 255, 0, 255]]);
+    assert_eq!(runtime.tree().element_with_key(&key), Some(image));
+    assert!(source.frame_demand().is_some());
+    // Like MultiFrameImageStreamCompleter.addListener, reactivation starts
+    // a new decode instead of presenting the previously queued blue frame.
+    assert_eq!(pixels(&mut runtime, at(1300)), [[255, 0, 0, 255]]);
+    assert!(log.borrow().last().unwrap().0 > covered_last.0);
 }

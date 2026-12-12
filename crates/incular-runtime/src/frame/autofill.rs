@@ -12,7 +12,7 @@ use incular_platform::{
 };
 use incular_text::{
     TextAffinity, TextEditingController, TextEditingValue, TextRange, TextSelection,
-    byte_offset_at_utf16_boundary,
+    byte_offset_at_utf16_boundary, project_flutter_caret,
 };
 use incular_widgets::{TextFieldInputSnapshot, internal::ElementId};
 use serde_json::{Map, Value};
@@ -36,7 +36,10 @@ impl incular_platform::FlutterMountedScribbleTargets for Runtime {
             return;
         }
         let selection = TextSelection::collapsed(offset);
-        if self.tree.text_field_select(field, selection, affinity, self.input_now()) {
+        if self
+            .tree
+            .text_field_select(field, selection, affinity, self.input_now())
+        {
             self.text_input_show_requested = true;
             self.report_text_selection_changed(
                 field,
@@ -91,21 +94,26 @@ impl Runtime {
         }
         let field = connection.target;
         let (Some((size, transform)), Some(controller), Some(style)) = (
-            self.tree.flutter_editable_size_and_transform(field),
+            self.tree.flutter_editable_size_and_paint_matrix(field),
             self.tree.text_controller(field),
             self.tree.flutter_text_field_style(field),
         ) else {
             return Ok(false);
         };
         let (editing, composing) = controller.with_value(|value| {
-            (editor_wire(&controller, &value.text, value.composing), value.composing)
+            (
+                editor_wire(&controller, &value.text, value.composing),
+                value.composing,
+            )
         });
         let (marked, caret) = self.flutter_input_rects(field, &controller, composing);
-        let [a, b, c, d, x, y] = transform.coefficients();
-        controls.update(client, Update::EditableSizeAndTransform {
-            size,
-            transform: [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.],
-        })?;
+        controls.update(
+            client,
+            Update::EditableSizeAndTransform {
+                size,
+                transform: *transform.columns(),
+            },
+        )?;
         self.publish_flutter_handwriting_rects(field, client, controls)?;
         if let Some(marked) = marked {
             controls.update(client, Update::ComposingRect(marked))?;
@@ -113,9 +121,14 @@ impl Runtime {
         controls.publish_style(client, style)?;
         controls.publish_editing_state(client, editing)?;
         let shown = controls.update(client, Update::Show)?;
-        if shown && self.text_input_configuration.as_ref().is_some_and(|config| {
-            config.client == client && config.traits.autofill_hints.is_some()
-        }) {
+        if shown
+            && self
+                .text_input_configuration
+                .as_ref()
+                .is_some_and(|config| {
+                    config.client == client && config.traits.autofill_hints.is_some()
+                })
+        {
             controls.update(client, Update::RequestAutofill)?;
         }
         if let Some(caret) = caret {
@@ -144,7 +157,8 @@ impl Runtime {
         };
         let composing = controller.with_value(|value| value.composing);
         let (marked, caret) = self.flutter_input_rects(field, &controller, composing);
-        let mut sent = self.publish_flutter_handwriting_rects(field, connection.client, controls)?;
+        let mut sent =
+            self.publish_flutter_handwriting_rects(field, connection.client, controls)?;
         if let Some(marked) = marked {
             sent |= controls.update(connection.client, Update::ComposingRect(marked))?;
         }
@@ -163,7 +177,7 @@ impl Runtime {
         if self.text_shortcut_platform() != crate::TextShortcutPlatform::Ios
             || cfg!(target_arch = "wasm32")
             || controls.is_web_protocol()
-            || self.editable_scroll_drag_active(field)
+            || self.editable_user_scroll_active(field)
         {
             return Ok(false);
         }
@@ -180,12 +194,14 @@ impl Runtime {
         composing: Option<TextRange>,
     ) -> (Option<incular_core::Rect>, Option<incular_core::Rect>) {
         let local_caret = |offset| {
-            self.tree.editable_local_caret_rect(field, offset, TextAffinity::Downstream)
+            self.tree
+                .editable_local_caret_rect(field, offset, TextAffinity::Downstream)
         };
         let marked = composing
             .and_then(|range| self.tree.editable_composing_rect(field, range))
             .or_else(|| local_caret(composing.map_or(0, |range| range.start)));
-        let caret = controller.selection_if_set()
+        let caret = controller
+            .selection_if_set()
             .and_then(|selection| local_caret(selection.range().start));
         (marked, caret)
     }
@@ -199,11 +215,16 @@ impl Runtime {
         controls: &mut FlutterTextInputControls,
         edit: impl FnOnce(&mut Self, &mut FlutterTextInputControls) -> T,
     ) -> Result<T, FlutterTextInputControlsError> {
-        let Some(client) = self.active_flutter_text_input_client().filter(|id| controls.is_attached(*id)) else {
+        let Some(client) = self
+            .active_flutter_text_input_client()
+            .filter(|id| controls.is_attached(*id))
+        else {
             return Ok(edit(self, controls));
         };
         let result = controls.with_editing_batch(client, |controls| edit(self, controls));
-        if self.active_flutter_text_input_client() == Some(client) && !controls.is_editing_batched(client) {
+        if self.active_flutter_text_input_client() == Some(client)
+            && !controls.is_editing_batched(client)
+        {
             self.publish_flutter_text_input_snapshot(controls)?;
         }
         Ok(result)
@@ -225,7 +246,8 @@ impl Runtime {
             return Ok(false);
         };
         let field = connection.target;
-        let Some((size, transform)) = self.tree.flutter_editable_size_and_transform(field) else {
+        let Some((size, transform)) = self.tree.flutter_editable_size_and_paint_matrix(field)
+        else {
             return Ok(false);
         };
         let Some(controller) = self.tree.text_controller(field) else {
@@ -234,16 +256,15 @@ impl Runtime {
         let editing_changed = if controls.is_editing_batched(connection.client) {
             false
         } else {
-            let editing =
-                controller.with_value(|value| editor_wire(&controller, &value.text, value.composing));
+            let editing = controller
+                .with_value(|value| editor_wire(&controller, &value.text, value.composing));
             controls.publish_editing_state(connection.client, editing)?
         };
-        let [a, b, c, d, x, y] = transform.coefficients();
         let geometry_changed = controls.update(
             connection.client,
             FlutterTextInputControlUpdate::EditableSizeAndTransform {
                 size,
-                transform: [a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., x, y, 0., 1.],
+                transform: *transform.columns(),
             },
         )?;
         Ok(editing_changed || geometry_changed)
@@ -361,17 +382,18 @@ impl Runtime {
                     self.hide_text_field_overlays(id);
                 }
                 self.text_input_state = Some(TextInputState {
-                    text: native.value.text.clone(),
+                    text: native.value.text.as_str().into(),
                     selection_start: native.value.selection.base,
                     selection_end: native.value.selection.extent,
                     composing: native.value.composing.map(|r| (r.start, r.end)),
                 });
             }
-            controller.apply_autofill_value(
+            controller.apply_platform_editing_value_with_interior_caret(
                 native.value,
                 native.selection_is_set,
                 native.affinity,
                 native.selection_is_directional,
+                native.interior_units,
             );
             controller.reset_caret(self.input_now());
         }
@@ -412,6 +434,7 @@ struct EditableAutofillValue {
     selection_is_set: bool,
     affinity: TextAffinity,
     selection_is_directional: bool,
+    interior_units: Option<usize>,
 }
 
 fn prepare_edit(wire: AutofillEditingValue) -> Result<EditableAutofillValue, AutofillMessageError> {
@@ -424,11 +447,24 @@ fn prepare_edit(wire: AutofillEditingValue) -> Result<EditableAutofillValue, Aut
         }
         Ok(offset)
     };
+    let affinity = match wire.selection_affinity {
+        AutofillSelectionAffinity::Upstream => TextAffinity::Upstream,
+        AutofillSelectionAffinity::Downstream => TextAffinity::Downstream,
+    };
     let selection_is_set = wire.selection != (-1, -1);
-    let selection = if selection_is_set {
-        TextSelection::new(byte_at(wire.selection.0)?, byte_at(wire.selection.1)?)
+    let (selection, interior_units) = if !selection_is_set {
+        (TextSelection::collapsed(wire.text.len()), None)
+    } else if wire.selection.0 == wire.selection.1 {
+        let units = usize::try_from(wire.selection.0)
+            .map_err(|_| AutofillMessageError::InvalidField("edit offset"))?;
+        let (byte, interior) = project_flutter_caret(&wire.text, units, affinity)
+            .ok_or(AutofillMessageError::InvalidField("UTF-16 edit boundary"))?;
+        (TextSelection::collapsed(byte), interior.map(|_| units))
     } else {
-        TextSelection::collapsed(wire.text.len())
+        (
+            TextSelection::new(byte_at(wire.selection.0)?, byte_at(wire.selection.1)?),
+            None,
+        )
     };
     let composing = if wire.composing == (-1, -1) {
         None
@@ -446,10 +482,8 @@ fn prepare_edit(wire: AutofillEditingValue) -> Result<EditableAutofillValue, Aut
         },
         selection_is_set,
         selection_is_directional: wire.selection_is_directional,
-        affinity: match wire.selection_affinity {
-            AutofillSelectionAffinity::Upstream => TextAffinity::Upstream,
-            AutofillSelectionAffinity::Downstream => TextAffinity::Downstream,
-        },
+        affinity,
+        interior_units,
     })
 }
 
@@ -459,17 +493,18 @@ fn editor_wire(
     composing: Option<TextRange>,
 ) -> AutofillEditingValue {
     let units = |i| text[..i].encode_utf16().count() as i64;
+    // The renderer keeps a safe UTF-8 boundary, but Flutter can position
+    // a collapsed caret at either UTF-16 code unit of a masked scalar.
+    let selection = controller.flutter_selection();
     AutofillEditingValue {
         text: text.to_owned(),
-        selection: controller
-            .selection_if_set()
-            .map_or((-1, -1), |s| (units(s.base), units(s.extent))),
+        selection: (selection.base_offset, selection.extent_offset),
         composing: composing.map_or((-1, -1), |range| (units(range.start), units(range.end))),
-        selection_affinity: match controller.caret_affinity() {
+        selection_affinity: match selection.affinity {
             TextAffinity::Upstream => AutofillSelectionAffinity::Upstream,
             TextAffinity::Downstream => AutofillSelectionAffinity::Downstream,
         },
-        selection_is_directional: controller.selection_is_directional(),
+        selection_is_directional: selection.is_directional,
     }
 }
 

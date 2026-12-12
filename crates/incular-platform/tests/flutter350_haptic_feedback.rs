@@ -27,7 +27,9 @@ impl FlutterPlatformMessenger for Messenger {
         channel: &'static str,
         payload: Option<Vec<u8>>,
     ) -> impl Future<Output = Result<Option<Vec<u8>>, Self::Error>> {
-        self.calls.borrow_mut().push((channel, payload.expect("method call bytes")));
+        self.calls
+            .borrow_mut()
+            .push((channel, payload.expect("method call bytes")));
         ready(self.reply.clone())
     }
 }
@@ -193,4 +195,42 @@ fn system_sound_sends_a_single_method_call_with_the_sound_name() {
         finish(SystemSound::play_on_flutter_channel(&mut messenger, sound)).unwrap();
         check_command(&log, "flutter/platform", "SystemSound.play", json!(name));
     }
+}
+
+#[test]
+fn framework_back_ownership_sends_exact_booleans_only_to_native_android() {
+    use incular_config::TargetPlatform;
+
+    let log = Log::default();
+    let mut navigator = SystemNavigator::new(Messenger {
+        calls: log.clone(),
+        reply: Ok(Some(b"[null]".to_vec())),
+    });
+    for handles in [false, true, false] {
+        finish(navigator.set_framework_handles_back_for(TargetPlatform::Android, false, handles))
+            .unwrap();
+        check_command(
+            &log,
+            "flutter/platform",
+            "SystemNavigator.setFrameworkHandlesBack",
+            json!(handles),
+        );
+    }
+    for platform in [
+        TargetPlatform::Android,
+        TargetPlatform::Linux,
+        TargetPlatform::Ios,
+    ] {
+        finish(navigator.set_framework_handles_back_for(platform, true, true)).unwrap();
+    }
+    for platform in [
+        TargetPlatform::Linux,
+        TargetPlatform::Ios,
+        TargetPlatform::Windows,
+        TargetPlatform::MacOs,
+        TargetPlatform::Fuchsia,
+    ] {
+        finish(navigator.set_framework_handles_back_for(platform, false, true)).unwrap();
+    }
+    assert!(log.borrow().is_empty());
 }

@@ -88,6 +88,7 @@ fn fitted_box_clip_matches_all_modes_for_a_200_square_within_a_100_square() {
         tree.layout(Constraints::loose(bounds)).unwrap();
         let display = tree.paint();
         let actual: Vec<_> = display
+            .expanded()
             .commands()
             .iter()
             .filter_map(|cmd| match cmd {
@@ -108,7 +109,7 @@ fn fitted_box_clip_matches_all_modes_for_a_200_square_within_a_100_square() {
 }
 
 #[test]
-fn physical_model_emits_one_shadow_only_for_positive_elevation() {
+fn physical_model_emits_ambient_and_spot_only_for_positive_elevation() {
     let scene = |elevation| {
         PhysicalModel::new(Color::rgba(255, 0, 255, 255), SizedBox::square(10.))
             .elevation(elevation)
@@ -117,20 +118,37 @@ fn physical_model_emits_one_shadow_only_for_positive_elevation() {
     let mut tree = WidgetTree::new();
     let root = tree.mount(scene(0.)).unwrap();
     let render = tree.render_id(root).unwrap();
-    for (elevation, count) in [(0., 0), (1., 1), (0., 0)] {
+    for elevation in [0., 1., 0.] {
         tree.update(root, scene(elevation)).unwrap();
         tree.layout(Constraints::loose(Size::new(800., 600.)))
             .unwrap();
         assert_eq!(tree.render_id(root), Some(render));
-        let display = tree.paint();
-        assert_eq!(
-            display
-                .commands()
-                .iter()
-                .filter(|cmd| matches!(cmd, PaintCommand::PushDropShadow { .. }))
-                .count(),
-            count
-        );
+        let display = tree.paint().expanded();
+        let shadows: Vec<_> = display
+            .commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PaintCommand::PushDropShadow { shadow, .. } => Some(shadow),
+                _ => None,
+            })
+            .collect();
+        if elevation == 0. {
+            assert!(shadows.is_empty());
+        } else {
+            let [ambient, spot] = shadows.as_slice() else {
+                panic!("a physical shadow has two raster components: {shadows:?}");
+            };
+            assert_eq!(
+                (ambient.offset, spot.offset),
+                (Offset::ZERO, Offset::new(0., 1.))
+            );
+            assert_eq!((ambient.sigma_x, ambient.sigma_y), (0.22, 0.22));
+            assert_eq!(
+                (spot.sigma_x, spot.sigma_y),
+                (800. / 600. / 2., 800. / 600. / 2.)
+            );
+            assert!(ambient.shadow_only && spot.shadow_only);
+        }
     }
 }
 
@@ -331,4 +349,436 @@ fn sliver_fade_uses_the_same_live_paints_child_gate() {
     assert!(tree.paints_child(parent, child));
     assert!(controller.set_opacity(0.));
     assert!(!tree.paints_child(parent, child));
+}
+
+#[test]
+fn empty_physical_layers_do_not_composite_a_shadow_at_any_elevation() {
+    let magenta = Color::rgba(255, 0, 255, 255);
+    for physical_shape in [false, true] {
+        let scene = |elevation, side| {
+            if physical_shape {
+                PhysicalShape::new(
+                    CircleBorder::new(BorderSide::NONE)
+                        .outer_path(Rect::from_origin_size(Offset::ZERO, Size::new(side, side))),
+                    magenta,
+                    SizedBox::square(side),
+                )
+                .elevation(elevation)
+                .into()
+            } else {
+                PhysicalModel::new(magenta, SizedBox::square(side))
+                    .elevation(elevation)
+                    .into()
+            }
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(0., 0.)).unwrap();
+        let render = tree.render_id(root).unwrap();
+        let layout = Constraints::loose(Size::new(800., 600.));
+        for (elevation, side, paints_shadow) in [
+            (0., 0., false),
+            (1., 0., false),
+            (1., 10., true),
+            (1., 0., false),
+            (0., 0., false),
+        ] {
+            tree.update(root, scene(elevation, side)).unwrap();
+            tree.layout(layout).unwrap();
+            assert_eq!(tree.render_id(root), Some(render));
+            assert_eq!(
+                tree.element_bounds(root).unwrap().size,
+                Size::new(side, side)
+            );
+            let list = tree.paint();
+            assert_eq!(
+                list.expanded()
+                    .commands()
+                    .iter()
+                    .any(|cmd| matches!(cmd, PaintCommand::PushDropShadow { .. })),
+                paints_shadow,
+                "shape={physical_shape} elevation={elevation} side={side}",
+            );
+        }
+    }
+}
+
+#[test]
+fn a_repaint_boundary_records_only_painted_content_and_independent_image_dpr() {
+    use incular_widgets::RepaintBoundary;
+
+    let make = |color| RepaintBoundary::new(Widget::box_(Size::new(100., 200.), color)).into();
+    let mut tree = WidgetTree::new();
+    let boundary = tree.mount(make(Color::BLACK)).unwrap();
+    let constraints = Constraints::loose(Size::new(800., 600.));
+    assert!(
+        tree.record_repaint_boundary_for_image(boundary, 1.)
+            .is_none()
+    );
+    tree.layout(constraints).unwrap();
+    assert!(
+        tree.record_repaint_boundary_for_image(boundary, 1.)
+            .is_none()
+    );
+    let _ = tree.paint();
+    for (ratio, physical_size) in [(1., (100, 200)), (2., (200, 400))] {
+        let image = tree
+            .record_repaint_boundary_for_image(boundary, ratio)
+            .unwrap();
+        assert_eq!(image.physical_size(), physical_size);
+        assert!(
+            image
+                .display_list()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command, PaintCommand::Rect { color, .. } if *color == Color::BLACK
+                ))
+        );
+    }
+
+    tree.update(boundary, make(Color::WHITE)).unwrap();
+    tree.layout(constraints).unwrap();
+    assert!(
+        tree.record_repaint_boundary_for_image(boundary, 1.)
+            .is_none()
+    );
+    let _ = tree.paint();
+    let image = tree
+        .record_repaint_boundary_for_image(boundary, 1.)
+        .unwrap();
+    assert!(
+        image
+            .display_list()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command, PaintCommand::Rect { color, .. } if *color == Color::WHITE
+            ))
+    );
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn explicit_clip_diagnostics_draw_one_real_outline_and_label_only_when_clipping() {
+    use incular_rendering::{Brush, CornerRadii, Path, TileMode};
+    use incular_widgets::{ClipOval, ClipPath, ClipRRect, ClipRect};
+    use std::sync::Arc;
+
+    let mut path = Path::builder();
+    path.move_to(Offset::ZERO)
+        .line_to(Offset::new(200., 0.))
+        .line_to(Offset::new(200., 200.))
+        .close();
+    let triangle = Arc::new(path.build());
+    let size = Size::new(200., 200.);
+    let bounds = Rect::from_origin_size(Offset::ZERO, size);
+    let child = || SizedBox::square(200.);
+    for shape in 0..4 {
+        let build = |clip| -> Widget {
+            match shape {
+                0 => ClipRect::new(child()).clip_behavior(clip).into(),
+                1 => ClipRRect::new(CornerRadii::uniform(20.), child())
+                    .clip_behavior(clip)
+                    .into(),
+                2 => ClipOval::new(child()).clip_behavior(clip).into(),
+                _ => ClipPath::new(triangle.clone(), child())
+                    .clip_behavior(clip)
+                    .into(),
+            }
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(build(Clip::HardEdge)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        let paint =
+            |tree: &mut WidgetTree, strokes, labels| {
+                let list = tree.paint().expanded();
+                let native_outlines: Vec<_> = list
+                    .commands()
+                    .iter()
+                    .filter_map(|command| match command {
+                        PaintCommand::StrokePath {
+                            path,
+                            brush: Brush::LinearGradient(gradient),
+                            stroke,
+                        } => {
+                            assert_eq!(stroke.width, 2.);
+                            assert_eq!(gradient.tile_mode, TileMode::Repeated);
+                            assert_eq!(
+                                gradient
+                                    .stops
+                                    .as_slice()
+                                    .iter()
+                                    .map(|stop| stop.offset)
+                                    .collect::<Vec<_>>(),
+                                [0.25, 0.25, 0.75, 0.75]
+                            );
+                            Some(path)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(native_outlines.len(), strokes);
+                for path in native_outlines {
+                    let actual = path.tight_bounds().unwrap();
+                    // Cubic ellipse extrema can show tiny floating-point residue at zero.
+                    for (a, b) in [
+                        (actual.origin.x, bounds.origin.x),
+                        (actual.origin.y, bounds.origin.y),
+                        (actual.size.width, bounds.size.width),
+                        (actual.size.height, bounds.size.height),
+                    ] {
+                        assert!((a - b).abs() < 0.0001, "{actual:?} != {bounds:?}");
+                    }
+                    if shape != 0 {
+                        assert!(
+                            !path.contains(
+                                Offset::new(1., 199.),
+                                incular_rendering::FillRule::NonZero
+                            )
+                        );
+                    }
+                }
+                assert_eq!(list.commands().iter().filter(|command| matches!(command,
+                PaintCommand::GlyphRun { color, .. } if *color == Color::rgba(255,0,255,255)
+            )).count(), labels);
+            };
+
+        paint(&mut tree, 0, 0);
+        assert!(tree.set_debug_paint_clip_shapes(true));
+        assert!(!tree.set_debug_paint_clip_shapes(true));
+        paint(&mut tree, 1, 1);
+
+        tree.update(root, build(Clip::None)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        paint(&mut tree, 0, 0);
+        tree.update(root, build(Clip::HardEdge)).unwrap();
+        tree.layout(Constraints::loose(Size::new(800., 600.)))
+            .unwrap();
+        paint(&mut tree, 1, 1);
+        assert!(tree.set_debug_paint_clip_shapes(false));
+        paint(&mut tree, 0, 0);
+    }
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn debug_clip_outlines_keep_paint_order_and_inherit_ancestor_clips() {
+    use incular_rendering::Brush;
+    use incular_widgets::{ClipRect, Placeholder};
+
+    let magenta = Color::rgba(255, 0, 255, 255);
+    let classify = |list: &DisplayList| {
+        let mut depth = 0usize;
+        let mut events = Vec::new();
+        for command in list.expanded().commands() {
+            match command {
+                PaintCommand::PushClip { rect } => {
+                    depth += 1;
+                    events.push(("begin clip", depth, Some(*rect)));
+                }
+                PaintCommand::PopClip => {
+                    events.push(("end clip", depth, None));
+                    depth -= 1;
+                }
+                PaintCommand::StrokePath { path, brush, .. } => match brush {
+                    Brush::LinearGradient(_) => {
+                        events.push(("outline", depth, path.tight_bounds()))
+                    }
+                    Brush::Solid(_) => events.push(("placeholder", depth, None)),
+                    _ => {}
+                },
+                PaintCommand::GlyphRun { color, .. } if *color == magenta => {
+                    events.push(("label", depth, None));
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(depth, 0);
+        events
+    };
+    let size = Size::new(800., 600.);
+    let expected = Some(Rect::from_origin_size(Offset::ZERO, size));
+
+    // Flutter's original ClipRect/Placeholder registration at 800×600.
+    let mut single = WidgetTree::new();
+    single
+        .mount(ClipRect::new(Placeholder::new()).into())
+        .unwrap();
+    single.layout(Constraints::tight(size)).unwrap();
+    let without = classify(&single.paint());
+    assert!(without.contains(&("placeholder", 1, None)), "{without:?}");
+    assert_eq!(without.first(), Some(&("begin clip", 1, expected)));
+    assert_eq!(without.last(), Some(&("end clip", 1, None)));
+    single.set_debug_paint_clip_shapes(true);
+    let with = classify(&single.paint());
+    assert_eq!(with[..without.len()], without);
+    assert_eq!(
+        with[without.len()..],
+        [("outline", 0, expected), ("label", 0, None)]
+    );
+
+    // The inner mark belongs to the outer clip's content, while the
+    // outer mark sits after its own clip so its label can extend above it.
+    let mut nested = WidgetTree::new();
+    nested
+        .mount(ClipRect::new(ClipRect::new(Placeholder::new())).into())
+        .unwrap();
+    nested.layout(Constraints::tight(size)).unwrap();
+    nested.set_debug_paint_clip_shapes(true);
+    let first = nested.paint();
+    let events = classify(&first);
+    assert!(events.contains(&("placeholder", 2, None)), "{events:?}");
+    assert!(
+        events.ends_with(&[
+            ("end clip", 2, None),
+            ("outline", 1, expected),
+            ("label", 1, None),
+            ("end clip", 1, None),
+            ("outline", 0, expected),
+            ("label", 0, None),
+        ]),
+        "{events:?}"
+    );
+    let before = nested.diagnostics().paints;
+    let second = nested.paint();
+    assert!(first.shares_buffer(&second));
+    assert_eq!(nested.diagnostics().paints, before);
+    nested.set_debug_paint_clip_shapes(false);
+    assert!(
+        classify(&nested.paint())
+            .iter()
+            .all(|(name, _, _)| matches!(*name, "begin clip" | "end clip" | "placeholder"))
+    );
+}
+
+#[test]
+fn fitted_box_zeros_the_entire_child_paint_matrix_and_culls_hits_when_empty() {
+    use incular_core::Matrix4;
+
+    let unit = Size::new(1., 1.);
+    let view = Size::new(20., 10.);
+    for (preferred, bounds, result) in [
+        (Size::ZERO, Constraints::loose(view), Matrix4::ZERO),
+        (unit, Constraints::tight(Size::ZERO), Matrix4::ZERO),
+        (unit, Constraints::tight(view), Matrix4::scale(20., 10., 1.)),
+    ] {
+        let paint = Rc::new(Cell::new(0));
+        let mut tree = WidgetTree::new();
+        let root = tree
+            .mount(
+                FittedBox::new(CustomPaint::from_painter(
+                    preferred,
+                    CountPaint(paint.clone()),
+                ))
+                .fit(BoxFit::Fill)
+                .into(),
+            )
+            .unwrap();
+        let parent = tree.render_id(root).unwrap();
+        let [child] = tree.children(root).unwrap() else {
+            panic!("the fitted box must keep its direct painter");
+        };
+        let child = tree.render_id(*child).unwrap();
+        let mut before_layout = Matrix4::IDENTITY;
+        assert!(!tree.apply_child_paint_transform(parent, child, &mut before_layout));
+        assert_eq!(before_layout, Matrix4::IDENTITY);
+
+        tree.layout(bounds).unwrap();
+        let _ = tree.paint();
+        let mut identity = Matrix4::IDENTITY;
+        assert!(tree.apply_child_paint_transform(parent, child, &mut identity));
+        assert_eq!(identity, result);
+
+        let input = Matrix4::translation(10., 20., 30.);
+        let mut transformed = input;
+        assert!(tree.apply_child_paint_transform(parent, child, &mut transformed));
+        assert_eq!(transformed, input.multiply(result));
+        assert!(!tree.apply_child_paint_transform(child, parent, &mut transformed));
+        assert_eq!(transformed, input.multiply(result));
+
+        let visible = result != Matrix4::ZERO;
+        let hit = tree.hit_test(Offset::ZERO);
+        assert_eq!(hit, visible.then_some(child));
+        assert_eq!(paint.get(), usize::from(visible));
+    }
+}
+
+#[test]
+fn a_matrix_transform_retains_z_in_the_child_paint_transform() {
+    use incular_core::Matrix4;
+    use incular_widgets::{SizedBox, Transform, internal::WidgetTree};
+
+    let source = Matrix4::translation(0., 0., 123.);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Transform::from_matrix4(source, SizedBox::square(50.))
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(50., 50.)))
+        .unwrap();
+    let parent = tree.render_id(root).unwrap();
+    let child = tree.render_id(tree.children(root).unwrap()[0]).unwrap();
+    let mut transform = Matrix4::IDENTITY;
+    assert!(tree.apply_child_paint_transform(parent, child, &mut transform));
+    assert_eq!(transform, source);
+}
+
+#[test]
+fn separate_equal_shape_clippers_keep_the_retained_physical_picture() {
+    use incular_widgets::{CustomClipper, ShapeBorderClipper, TextDirection};
+    use std::rc::Rc;
+
+    let size = Size::new(200., 100.);
+    let clipper = |shape: Rc<dyn ShapeBorder>, direction| ShapeBorderClipper::new(shape, direction);
+    let first = clipper(
+        Rc::new(CircleBorder::new(BorderSide::NONE)),
+        Some(TextDirection::Ltr),
+    );
+    let same = clipper(
+        Rc::new(CircleBorder::new(BorderSide::NONE)),
+        Some(TextDirection::Ltr),
+    );
+    let different = clipper(
+        Rc::new(StadiumBorder::new(BorderSide::NONE)),
+        Some(TextDirection::Ltr),
+    );
+    let scene = |outline: ShapeBorderClipper| {
+        PhysicalShape::new(
+            outline,
+            Color::rgba(255, 0, 255, 255),
+            SizedBox::new().width(size.width).height(size.height),
+        )
+        .into()
+    };
+    assert!(!Rc::ptr_eq(&first.shape, &same.shape));
+    assert!(!same.should_reclip(&first));
+    let reversed = ShapeBorderClipper::new(same.shape.clone(), Some(TextDirection::Rtl));
+    assert!(reversed.should_reclip(&same));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(first)).unwrap();
+    let layout = Constraints::loose(size);
+    tree.layout(layout).unwrap();
+    let frame = tree.paint();
+    let paints = tree.diagnostics().paints;
+
+    tree.update(root, scene(same)).unwrap();
+    tree.layout(layout).unwrap();
+    assert_eq!(frame, tree.paint());
+    assert_eq!(
+        tree.diagnostics().paints,
+        paints,
+        "an equal new shape must reuse paint"
+    );
+
+    tree.update(root, scene(different)).unwrap();
+    tree.layout(layout).unwrap();
+    assert_ne!(frame, tree.paint());
+    assert!(tree.diagnostics().paints > paints);
 }

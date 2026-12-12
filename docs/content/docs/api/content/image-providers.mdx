@@ -51,6 +51,10 @@ load through `ImageHandle::from_file` the same way.
 [`ImageProvider`](/docs/api/content/image-providers) is the `Clone`-description trait behind all three
 (`load()` / `load_with(configuration)`).
 
+For one-off custom decoding, use `FileImage::resolve_with_decoder` with an
+`EncodedImageDecoder`. The resulting stream skips the shared provider cache.
+It reports an empty file without calling the decoder.
+
 ## ImageCache
 
 App-owned decoded cache keyed by full bytes. Limits count encoded+decoded

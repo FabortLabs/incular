@@ -272,6 +272,7 @@ fn convert(datum: PointerData, ratio: f64) -> Option<ConvertedPointerEvent> {
             phase,
             datum.time,
         )
+        .with_embedder_id(datum.embedder_id)
     };
     let mut platform_data = 0;
     let kind = match datum.signal {

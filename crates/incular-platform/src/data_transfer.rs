@@ -614,7 +614,19 @@ pub enum ClipboardError {
     Transfer(#[from] TransferDataError),
     #[error("clipboard backend failed: {0}")]
     Backend(String),
+    /// A structured clipboard method error returned by a compatible host.
+    #[error("clipboard host error {code}: {message:?}")]
+    Platform {
+        code: String,
+        message: Option<String>,
+        details: Box<serde_json::Value>,
+        stacktrace: Option<String>,
+    },
 }
+
+/// Completion of an explicitly requested plain-text clipboard read.
+pub type ClipboardTextReadCompletion =
+    Box<dyn FnOnce(Result<Option<String>, ClipboardError>) + Send>;
 
 /// Clipboard boundary shared by memory, desktop, and custom hosts.
 pub trait Clipboard {
@@ -623,6 +635,40 @@ pub trait Clipboard {
     fn read(&mut self, request: TransferReadRequest) -> Result<DataTransfer, ClipboardError>;
 
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError>;
+
+    /// Writes a plain-text selection with exact UTF-16 boundaries. Hosts
+    /// able to transport lone surrogates may override this; UTF-8 hosts
+    /// replace only the unpaired units, never expanding the selection.
+    fn write_text_utf16(&mut self, text: &[u16]) -> Result<ClipboardWriteReport, ClipboardError> {
+        self.write(DataTransfer::plain_text(String::from_utf16_lossy(text)))
+    }
+
+    /// Starts a fresh plain-text read for a user-initiated Paste action on
+    /// hosts whose system clipboard is asynchronous. Return false to let
+    /// the caller use the synchronous read instead. A host taking this
+    /// request completes it exactly once, including denial and no data.
+    fn start_text_read(&mut self, _complete: ClipboardTextReadCompletion) -> bool {
+        false
+    }
+
+    /// Whether a current system-clipboard presence check needs to complete
+    /// asynchronously instead of using the synchronous transfer buffer.
+    fn uses_async_text_presence(&self) -> bool {
+        false
+    }
+
+    /// Completes with whether the host has nonempty plain text. Unsupported
+    /// or denied presence checks may return false without exposing contents.
+    fn query_text_presence(&mut self, complete: Box<dyn FnOnce(bool) + Send>) {
+        complete(self.has_text());
+    }
+
+    /// Whether an accessible editor may advertise Paste without an explicit
+    /// clipboard read. Asynchronous hosts must not prompt during a semantics
+    /// pass; they can opt in when the platform offers Paste optimistically.
+    fn can_offer_semantic_paste(&mut self) -> bool {
+        !self.uses_async_text_presence() && self.has_text()
+    }
 
     /// Plain-text convenience layered over [`Self::read`].
     fn get_text(&mut self) -> Option<String> {

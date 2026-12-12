@@ -24,11 +24,11 @@ mod document;
 mod inline;
 mod pool;
 pub use document::TextDocumentLayout;
-pub use inline::{TextPlaceholder, TextPlaceholderBox, TextStrut};
 use inline::{
     PLACEHOLDER_CHAR, apply_strut, center_middle_boxes, inline_box, placeholders_in,
     shaped_placeholder_text,
 };
+pub use inline::{TextPlaceholder, TextPlaceholderBox, TextStrut};
 use pool::{DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool};
 
 use std::{
@@ -133,12 +133,23 @@ impl TextLine {
     }
 }
 
+fn is_breakable_unicode_separator(c: char) -> bool {
+    matches!(c, '\u{1680}' | '\u{2000}'..='\u{2006}' | '\u{2008}'..='\u{200a}' | '\u{205f}' | '\u{3000}')
+}
+
+pub(crate) fn hangs_at_flutter_line_end(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '\r' | '\n' | '\u{2028}' | '\u{2029}')
+        || is_breakable_unicode_separator(c)
+}
+
 #[derive(Clone, Debug)]
 pub struct TextLine {
     pub runs: Arc<[Arc<GlyphRun>]>,
     pub glyphs: Arc<[GlyphPosition]>,
     pub clusters: Arc<[TextClusterSpan]>,
     pub width: f32,
+    /// Unshifted visible advance, excluding the logically trailing whitespace.
+    pub visible_advance: f32,
     /// Logically trailing whitespace that remains available to the caret.
     pub hanging_advance: f32,
     /// Horizontal alignment offset in text-area coordinates. Glyph and
@@ -285,7 +296,13 @@ pub struct TextLayout {
     /// `getBoxesForPlaceholders`), in paragraph coordinates. Empty without
     /// placeholders.
     pub placeholders: Arc<[TextPlaceholderBox]>,
+    /// Signed paint-only advances by visual line. A negative advance
+    /// denotes a marker on the left of an RTL source edge.
+    pub(crate) discretionary_advances: Option<Arc<Vec<(usize, f32)>>>,
     pub(crate) selection_strut: Option<TextStrut>,
+    /// Line ascent/descent before strut expands or replaces the layout box.
+    /// Only strut paragraphs need to retain a separate metrics projection.
+    pub(crate) strut_content_metrics: Option<Arc<[(f32, f32)]>>,
     pub(crate) selection_run_heights: Option<Arc<[SelectionRunHeight]>>,
 }
 
@@ -311,13 +328,17 @@ fn selection_run_heights(
         Some(SelectionRunHeight {
             range,
             height,
-            leading: style.leading_distribution.unwrap_or(behavior.leading_distribution),
+            leading: style
+                .leading_distribution
+                .unwrap_or(behavior.leading_distribution),
         })
     };
     if runs.is_empty() {
         run_height(0..text.len(), style).map(|height| Arc::from([height]))
     } else {
-        let mut heights = runs.iter().filter_map(|run| run_height(run.range.clone(), &run.style));
+        let mut heights = runs
+            .iter()
+            .filter_map(|run| run_height(run.range.clone(), &run.style));
         let first = heights.next()?;
         Some(std::iter::once(first).chain(heights).collect())
     }
@@ -343,6 +364,7 @@ pub struct TextBackgroundRect {
 pub struct TextColorRun {
     pub range: Range<usize>,
     pub color: Color,
+    pub blend: crate::TextForegroundBlend,
 }
 
 /// Paragraph-level layout controls. They deliberately describe behavior in
@@ -458,32 +480,52 @@ impl TextLayout {
         };
         let rtl = direction == TextDirection::Rtl;
         let no_source = layout.retained_source_end == 0;
-        let offset = |line: &TextLine| {
+        let marks = layout.discretionary_advances.clone();
+        let offset = |index, line: &TextLine| {
             // An empty paragraph can have a phantom space from shaping its
             // font sample, but the sample has no effect on visible alignment.
             if no_source && line.glyphs.is_empty() && line.clusters.is_empty() {
                 return width * factor;
             }
+            let advance = marks
+                .as_ref()
+                .and_then(|marks| {
+                    marks
+                        .binary_search_by_key(&index, |&(line, _)| line)
+                        .ok()
+                        .map(|i| marks[i].1)
+                })
+                .unwrap_or(0.);
             // Shaping includes hanging whitespace in the advance. It lies
             // outside the line's aligned body, on the left for RTL.
-            let free = width - line.width + line.hanging_advance;
+            let free = width - line.width + line.hanging_advance - advance.abs();
+            let left_marker = (-advance).max(0.);
             if rtl {
-                free.max(0.) * factor + free.min(0.) - line.hanging_advance
+                free.max(0.) * factor + free.min(0.) - line.hanging_advance + left_marker
             } else {
-                free.max(0.) * factor
+                free.max(0.) * factor + left_marker
             }
         };
-        if layout.lines.iter().all(|line| line.offset == offset(line)) {
+        if layout
+            .lines
+            .iter()
+            .enumerate()
+            .all(|(index, line)| line.offset == offset(index, line))
+        {
             return;
         }
         let layout = Arc::make_mut(layout);
         let lines = Arc::make_mut(&mut layout.lines);
-        let deltas: Vec<_> = lines.iter().map(|line| offset(line) - line.offset).collect();
-        for (line, &dx) in lines.iter_mut().zip(&deltas) {
+        let deltas: Vec<_> = lines
+            .iter()
+            .enumerate()
+            .map(|(index, line)| offset(index, line) - line.offset)
+            .collect();
+        for (index, (line, &dx)) in lines.iter_mut().zip(&deltas).enumerate() {
             if dx == 0. {
                 continue;
             }
-            line.offset = offset(line);
+            line.offset = offset(index, line);
             for cluster in Arc::make_mut(&mut line.clusters) {
                 cluster.left += dx;
                 cluster.right += dx;
@@ -508,6 +550,11 @@ impl TextLayout {
                 background.rect.origin.x += deltas[background.line];
             }
         }
+        if !layout.placeholders.is_empty() {
+            for placed in Arc::make_mut(&mut layout.placeholders) {
+                placed.rect.origin.x += deltas[placed.line];
+            }
+        }
         if let Some(carets) = layout.caret_positions.get_mut() {
             // Join controls need the original full caret map, before their
             // invisible clusters were excluded from selection coverage.
@@ -523,7 +570,10 @@ impl TextLayout {
     #[must_use]
     pub fn font_run_at(&self, byte: usize) -> Option<&FontRunDebug> {
         if self.font_runs.len() <= 1 {
-            return self.font_runs.first().filter(|run| run.range.contains(&byte));
+            return self
+                .font_runs
+                .first()
+                .filter(|run| run.range.contains(&byte));
         }
         let indexed = self.font_run_index.get_or_init(|| {
             let mut indexes: Vec<_> = (0..self.font_runs.len()).collect();
@@ -700,6 +750,7 @@ struct LayoutKey<'a> {
     size: u32,
     weight: u16,
     style: FontStyle,
+    language: Option<parley::style::Language>,
     line_height: Option<(u8, u32)>,
     letter_spacing: u32,
     word_spacing: u32,
@@ -727,6 +778,7 @@ impl<'a> LayoutKey<'a> {
             size: style.size.to_bits(),
             weight: style.weight.0,
             style: style.style,
+            language: shaping_language(style),
             line_height: style.line_height.map(|lh| match lh {
                 crate::LineHeight::Normal => (0, 0),
                 crate::LineHeight::Multiplier(m) => (1, m.to_bits()),
@@ -758,6 +810,7 @@ impl<'a> LayoutKey<'a> {
             size: self.size,
             weight: self.weight,
             style: self.style,
+            language: self.language,
             line_height: self.line_height,
             letter_spacing: self.letter_spacing,
             word_spacing: self.word_spacing,
@@ -950,8 +1003,47 @@ struct ComposedDocument {
     /// Every composed line, before any clipping.
     lines: Arc<[TextLine]>,
     font_runs: Arc<[FontRunDebug]>,
-    starts: Vec<ParagraphStart>,
+    starts: Arc<[ParagraphStart]>,
     layout: Arc<TextLayout>,
+}
+
+/// Lines of a previous composition that an edit left in place after the
+/// edited paragraphs: [`TextEngine::layout_document`] shares their glyph
+/// runs, which carry no byte offsets, while their vertical position holds.
+struct CarriedSuffix {
+    lines: Arc<[TextLine]>,
+    starts: Arc<[ParagraphStart]>,
+    /// The first byte of the new text whose paragraph may be carried: its
+    /// paragraph and the hard break before it are unchanged.
+    from: usize,
+    /// Bytes the suffix moved by: its new offset less its old one.
+    moved: isize,
+}
+
+impl CarriedSuffix {
+    /// The previous composition's runs for line `line` of the paragraph that
+    /// now starts at `byte` and `height`, when that paragraph is carried and
+    /// started at the same height before.
+    fn runs(&self, byte: usize, height: f32, line: usize) -> Option<Arc<[Arc<GlyphRun>]>> {
+        if byte < self.from {
+            return None;
+        }
+        let old = byte.checked_add_signed(-self.moved)?;
+        let index = self
+            .starts
+            .binary_search_by_key(&old, |start| start.byte)
+            .ok()?;
+        let start = self.starts[index];
+        if start.height.to_bits() != height.to_bits() {
+            return None;
+        }
+        let end = self
+            .starts
+            .get(index + 1)
+            .map_or(self.lines.len(), |next| next.line);
+        let line = start.line + line;
+        (line < end).then(|| self.lines[line].runs.clone())
+    }
 }
 
 impl Default for TextEngine {
@@ -1161,7 +1253,11 @@ impl TextEngine {
         self.register_font_blob(parley::fontique::Blob::from(bytes.into()), Some(family))
     }
 
-    fn register_font_blob(&mut self, blob: parley::fontique::Blob<u8>, alias: Option<&str>) -> bool {
+    fn register_font_blob(
+        &mut self,
+        blob: parley::fontique::Blob<u8>,
+        alias: Option<&str>,
+    ) -> bool {
         let inserted = Self::insert_font(&mut self.font_context, blob.clone(), alias);
         if inserted {
             self.registered_fonts.push(ApplicationFont {
@@ -1244,15 +1340,35 @@ impl TextEngine {
         style: &TextStyle,
         direction: TextDirection,
     ) -> TextIntrinsicWidths {
+        self.intrinsic_widths_rich(text, style, direction, &[], &[])
+    }
+
+    /// The same content-width measure for styled runs and inline boxes.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn intrinsic_widths_rich(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        direction: TextDirection,
+        runs: &[StyledTextRun],
+        placeholders: &[TextPlaceholder],
+    ) -> TextIntrinsicWidths {
         if text.is_empty() {
             return TextIntrinsicWidths { min: 0., max: 0. };
         }
         self.sync_application_fonts();
-        // A shape prepared for wrapping retains normal word break
-        // opportunities; no specific width or line count is imposed.
-        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), &[]);
+        // Keep the paragraph's soft word breaks, but never impose a viewport.
+        // Inline boxes participate in the same break scan as shaped glyphs.
+        debug_assert!(self.placeholders.is_empty());
+        self.placeholders.extend_from_slice(placeholders);
+        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), runs, None);
+        self.placeholders.clear();
         let widths = layout.calculate_content_widths();
-        TextIntrinsicWidths { min: widths.min, max: widths.max }
+        TextIntrinsicWidths {
+            min: widths.min,
+            max: widths.max,
+        }
     }
 
     pub fn layout(
@@ -1316,6 +1432,29 @@ impl TextEngine {
         Arc::new(layout)
     }
 
+    /// Measures a painter's explicit marker using the same font and paragraph
+    /// geometry as every other overflow mode. Custom marker text must not
+    /// share a cache entry with the standard U+2026 policy.
+    pub(crate) fn layout_rich_with_ellipsis(
+        &mut self,
+        text: &str,
+        base: &TextStyle,
+        runs: &[StyledTextRun],
+        placeholders: &[TextPlaceholder],
+        options: TextLayoutOptions,
+        marker: &str,
+    ) -> Arc<TextLayout> {
+        debug_assert!(!marker.is_empty());
+        self.diagnostics.layouts_requested += 1;
+        self.sync_application_fonts();
+        self.tick_pools();
+        debug_assert!(self.placeholders.is_empty());
+        self.placeholders.extend_from_slice(placeholders);
+        let layout = self.shape_and_wrap_with_ellipsis(text, base, options, runs, marker, true);
+        self.placeholders.clear();
+        Arc::new(layout)
+    }
+
     /// Resolves a [`StrutStyle`](crate::StrutStyle) against the paragraph's base style into
     /// line metrics, as SkParagraph does: the strut font's ascent and
     /// descent, scaled so they sum to `height * fontSize` when a height is
@@ -1361,7 +1500,10 @@ impl TextEngine {
             }
             _ => (ascent, descent),
         };
-        let half_leading = 0.5 * strut.leading.map_or(font_leading, |factor| factor * style.size);
+        let half_leading = 0.5
+            * strut
+                .leading
+                .map_or(font_leading, |factor| factor * style.size);
         TextStrut {
             ascent: ascent + half_leading,
             descent: descent + half_leading,
@@ -1376,10 +1518,17 @@ impl TextEngine {
         const STRUT_FONTS_RETAINED: usize = 16;
         let retain = self.cache_byte_budget != 0;
         let key = retain.then(|| {
-            LayoutKey::new("M", style, TextLayoutOptions::new(None, TextAlign::Start), self.generation)
+            LayoutKey::new(
+                "M",
+                style,
+                TextLayoutOptions::new(None, TextAlign::Start),
+                self.generation,
+            )
         });
         if let Some(position) = key.as_ref().and_then(|key| {
-            self.strut_font_metrics.iter().rposition(|(cached, _)| cached == key)
+            self.strut_font_metrics
+                .iter()
+                .rposition(|(cached, _)| cached == key)
         }) {
             self.diagnostics.strut_font_hits += 1;
             let metrics = self.strut_font_metrics[position].1;
@@ -1391,7 +1540,7 @@ impl TextEngine {
         }
 
         self.diagnostics.strut_font_shapes += 1;
-        let mut layout = self.shape_paragraph("M", style, None, None, &[]);
+        let mut layout = self.shape_paragraph("M", style, None, None, &[], None);
         layout.break_all_lines(None);
         let metrics = layout
             .lines()
@@ -1460,6 +1609,23 @@ impl TextEngine {
             self.cache.put(key, layout.clone());
         }
         layout
+    }
+
+    /// Shapes short-lived display text without looking it up or retaining it
+    /// in the paragraph, document, unwrapped or shaped-layout pools. Use this
+    /// only for geometry that may contain an intentionally transient secret.
+    /// The caller still owns the resulting glyph geometry and its lifetime.
+    #[doc(hidden)]
+    pub fn layout_ephemeral(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+    ) -> Arc<TextLayout> {
+        self.diagnostics.layouts_requested += 1;
+        self.sync_application_fonts();
+        self.tick_pools();
+        Arc::new(self.shape_and_wrap_with_ellipsis(text, style, options, &[], "\u{2026}", false))
     }
 
     /// Shapes `text`, or returns a layout shaped for the same text at another
@@ -1550,6 +1716,7 @@ impl TextEngine {
         let mut lines: Vec<TextLine> = Vec::new();
         let mut font_runs = Vec::new();
         let mut backgrounds = Vec::new();
+        let mut strut_content_metrics = options.strut.is_some().then(Vec::new);
         let mut starts = Vec::new();
         let mut state = ParagraphStart {
             byte: 0,
@@ -1561,6 +1728,7 @@ impl TextEngine {
             overflowed: false,
         };
         let mut document_carets = has_join_controls(text).then(Vec::new);
+        let suffix = self.carried_suffix(&policy, text);
         // Lines before the first edited paragraph have the same byte offsets
         // and vertical position as last time, so they are carried as-is.
         if document_carets.is_none()
@@ -1569,6 +1737,12 @@ impl TextEngine {
             let previous = &self.documents[index];
             state = previous.starts[carried];
             lines.extend_from_slice(&previous.lines[..state.line]);
+            if let (Some(out), Some(previous)) = (
+                &mut strut_content_metrics,
+                previous.layout.strut_content_metrics.as_deref(),
+            ) {
+                out.extend_from_slice(&previous[..state.line]);
+            }
             font_runs.extend_from_slice(&previous.font_runs[..state.font_run]);
             if let Some(retained) = previous.layout.backgrounds.as_deref() {
                 let count = retained.partition_point(|rect| rect.line < state.line);
@@ -1583,6 +1757,7 @@ impl TextEngine {
         let mut line_height = state.line_height;
         let mut overflowed = state.overflowed;
         for paragraph in text[byte_start..].split('\n') {
+            let paragraph_start = byte_start;
             self.diagnostics.paragraphs_considered += 1;
             starts.push(ParagraphStart {
                 byte: byte_start,
@@ -1632,7 +1807,13 @@ impl TextEngine {
                     shifted
                 }));
             }
-            for line in paragraph_layout.lines.iter() {
+            if let (Some(out), Some(metrics)) = (
+                &mut strut_content_metrics,
+                paragraph_layout.strut_content_metrics.as_deref(),
+            ) {
+                out.extend_from_slice(metrics);
+            }
+            for (line_index, line) in paragraph_layout.lines.iter().enumerate() {
                 // Exact-size iterators collect straight into `Arc<[T]>` with
                 // one allocation; going through a `Vec` copied every line twice.
                 let glyphs: Arc<[GlyphPosition]> = line
@@ -1649,15 +1830,21 @@ impl TextEngine {
                         shifted
                     })
                     .collect();
-                let shifted_runs: Arc<[Arc<GlyphRun>]> = line
-                    .runs
-                    .iter()
-                    .map(|run| {
-                        let mut shifted = (**run).clone();
-                        shifted.origin.y += height;
-                        Arc::new(shifted)
-                    })
-                    .collect();
+                // Typing moves the bytes below the edit but rarely their
+                // height: an unchanged paragraph there keeps its runs.
+                let shifted_runs = suffix
+                    .as_ref()
+                    .and_then(|suffix| suffix.runs(paragraph_start, height, line_index))
+                    .unwrap_or_else(|| {
+                        line.runs
+                            .iter()
+                            .map(|run| {
+                                let mut shifted = (**run).clone();
+                                shifted.origin.y += height;
+                                Arc::new(shifted)
+                            })
+                            .collect()
+                    });
                 lines.push(TextLine {
                     runs: shifted_runs,
                     glyphs,
@@ -1673,6 +1860,7 @@ impl TextEngine {
                         })
                         .collect(),
                     width: line.width,
+                    visible_advance: line.visible_advance,
                     hanging_advance: line.hanging_advance,
                     offset: line.offset,
                     top: line.top + height,
@@ -1698,6 +1886,7 @@ impl TextEngine {
                 glyphs: Arc::new([]),
                 clusters: Arc::new([]),
                 width: 0.,
+                visible_advance: 0.,
                 hanging_advance: 0.,
                 offset: 0.,
                 top: 0.,
@@ -1732,7 +1921,9 @@ impl TextEngine {
             color_runs: Arc::new([]),
             backgrounds: (!backgrounds.is_empty()).then(|| backgrounds.into()),
             placeholders: Arc::new([]),
+            discretionary_advances: None,
             selection_strut: options.strut,
+            strut_content_metrics: strut_content_metrics.map(Arc::from),
             selection_run_heights: selection_run_heights(text, style, &[], options.height_behavior),
         };
         // Same horizontal-overflow policy as `shape_and_wrap` for unwrapped
@@ -1754,11 +1945,29 @@ impl TextEngine {
                 text: text.to_owned(),
                 lines,
                 font_runs,
-                starts,
+                starts: starts.into(),
                 layout: layout.clone(),
             },
         );
         layout
+    }
+
+    /// The latest retained composition sharing `policy`, as the source of the
+    /// unchanged paragraphs that end `text`; see [`CarriedSuffix`].
+    fn carried_suffix(&self, policy: &LayoutKey<'_>, text: &str) -> Option<CarriedSuffix> {
+        let previous = self
+            .documents
+            .iter()
+            .find(|document| document.policy == *policy)?;
+        let suffix = common_suffix_len(&previous.text, text);
+        // The hard break before a carried paragraph must be unchanged too.
+        let from = text.len() - suffix + 1;
+        (from <= text.len()).then(|| CarriedSuffix {
+            lines: previous.lines.clone(),
+            starts: previous.starts.clone(),
+            from,
+            moved: text.len() as isize - previous.text.len() as isize,
+        })
     }
 
     /// The retained composition sharing `policy` that carries the most
@@ -1799,6 +2008,18 @@ impl TextEngine {
         options: TextLayoutOptions,
         runs: &[StyledTextRun],
     ) -> TextLayout {
+        self.shape_and_wrap_with_ellipsis(text, style, options, runs, "\u{2026}", true)
+    }
+
+    fn shape_and_wrap_with_ellipsis(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+        runs: &[StyledTextRun],
+        marker: &str,
+        retain_shaping: bool,
+    ) -> TextLayout {
         // Without an explicit cap Flutter's ellipsis does not introduce
         // soft breaks. Preserve hard lines up through the first line that
         // cannot fit, and ellipsize that line rather than wrapping it.
@@ -1821,15 +2042,20 @@ impl TextEngine {
             options.height_behavior,
             options.strut,
             runs,
+            None,
+            retain_shaping,
         );
-        let first_overwide = options.max_width.filter(|_| unlimited_ellipsis).and_then(|width| {
-            layout.lines.iter().position(|line| line.width > width)
-        });
+        let first_overwide = options
+            .max_width
+            .filter(|_| unlimited_ellipsis)
+            .and_then(|width| layout.lines.iter().position(|line| line.width > width));
         let horizontal_overflow = if unlimited_ellipsis {
             first_overwide.is_some()
         } else {
             !options.soft_wrap
-                && options.max_width.is_some_and(|width| layout.metrics.size.width > width)
+                && options
+                    .max_width
+                    .is_some_and(|width| layout.metrics.size.width > width)
         };
         let line_limit = options.max_lines.or_else(|| {
             first_overwide
@@ -1845,12 +2071,23 @@ impl TextEngine {
         match options.overflow {
             TextOverflow::Visible => layout,
             TextOverflow::Clip | TextOverflow::Fade => clipped_layout(layout, limit),
-            TextOverflow::Ellipsis => {
-                self.ellipsized_layout(text, style, options, limit, runs, &layout)
-            }
+            TextOverflow::Ellipsis => self.ellipsized_layout(
+                text,
+                style,
+                options,
+                limit,
+                runs,
+                &layout,
+                marker,
+                retain_shaping,
+            ),
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "pass the current source, layout and marker without allocating another descriptor"
+    )]
     fn ellipsized_layout(
         &mut self,
         text: &str,
@@ -1859,6 +2096,8 @@ impl TextEngine {
         limit: usize,
         runs: &[StyledTextRun],
         initial: &TextLayout,
+        marker: &str,
+        retain_shaping: bool,
     ) -> TextLayout {
         if limit == 0 {
             return clipped_layout(
@@ -1872,6 +2111,8 @@ impl TextEngine {
                     options.height_behavior,
                     options.strut,
                     &[],
+                    None,
+                    retain_shaping,
                 ),
                 0,
             );
@@ -1893,12 +2134,12 @@ impl TextEngine {
             .take_while(|&boundary| boundary <= end)
             .filter(|&boundary| boundary >= start)
             .collect();
-        let mut candidate = String::with_capacity(end + '\u{2026}'.len_utf8());
+        let mut candidate = String::with_capacity(end + marker.len());
 
         for end in boundaries.into_iter().rev() {
             candidate.clear();
             candidate.push_str(&text[..end]);
-            candidate.push('\u{2026}');
+            candidate.push_str(marker);
             // The ellipsis always enters Parley as source text and is shaped
             // with the selected/fallback font stack, never appended as a raw
             // renderer glyph or a byte-truncated source suffix.
@@ -1914,6 +2155,8 @@ impl TextEngine {
                 options.height_behavior,
                 options.strut,
                 &clipped_runs,
+                (end != 0).then_some(end),
+                retain_shaping,
             );
             let fits_width = options.max_width.is_none_or(|width| {
                 shaped
@@ -1946,6 +2189,8 @@ impl TextEngine {
                 options.height_behavior,
                 options.strut,
                 &clipped_runs,
+                None,
+                retain_shaping,
             )
         }
     }
@@ -1958,6 +2203,7 @@ impl TextEngine {
         max_width: Option<f32>,
         text_direction: Option<TextDirection>,
         runs: &[StyledTextRun],
+        shaping_boundary: Option<usize>,
     ) -> Layout<()> {
         // Unquantized: Parley's quantization rounds ascent and descent
         // separately, which moves the baseline off the font's exact ascent.
@@ -1966,7 +2212,7 @@ impl TextEngine {
         // Placeholders shape as zero-width characters at their own byte
         // offsets; their inline boxes carry the advance and height.
         // Each box's Parley id is its position in `self.placeholders`.
-        let boxes: Vec<InlineBox> = if runs.is_empty() {
+        let boxes: Vec<InlineBox> = if self.placeholders.is_empty() {
             Vec::new()
         } else {
             placeholders_in(text, &self.placeholders)
@@ -2005,6 +2251,21 @@ impl TextEngine {
             builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::BreakWord));
         }
         for_each_style_property(style, |property| builder.push_default(property));
+        if runs.len() > 1 && boxes.is_empty() {
+            // Parley treats the ranged builder's root style as a CSS strut
+            // on every line. A Flutter paragraph instead measures the runs
+            // that actually occur on each line, then applies only the
+            // caller's optional Flutter strut. Keep the base properties
+            // on uncovered text, but give the synthetic root no extents.
+            builder.push_default(StyleProperty::FontSize(0.));
+            builder.push_default(StyleProperty::LineHeight(parley::LineHeight::Absolute(0.)));
+            builder.push(StyleProperty::FontSize(style.size.max(0.)), ..);
+            let line_height = style
+                .line_height
+                .and_then(|height| height.to_parley(style.size))
+                .unwrap_or(parley::LineHeight::MetricsRelative(1.));
+            builder.push(StyleProperty::LineHeight(line_height), ..);
+        }
         // Each styled run overrides the paragraph defaults over its own bytes,
         // so per-span size, weight, family and line height shape and measure
         // as Flutter's `TextSpan` tree does.
@@ -2019,6 +2280,21 @@ impl TextEngine {
         }
         for inline_box in boxes {
             builder.push_inline_box(inline_box);
+        }
+
+        if let Some(index) = shaping_boundary {
+            // Parley itemizes at inline boxes. An out-of-flow, zero-sized
+            // box separates source and marker shaping without adding a glyph,
+            // spacing, a source byte, or public placeholder geometry.
+            builder.push_inline_box(InlineBox {
+                id: u64::MAX,
+                kind: parley::InlineBoxKind::OutOfFlow,
+                index,
+                width: 0.,
+                height: 0.,
+                baseline: None,
+                vertical_align: parley::VerticalAlign::BASELINE,
+            });
         }
 
         builder.build(text)
@@ -2039,39 +2315,49 @@ impl TextEngine {
         height_behavior: TextHeightBehavior,
         strut: Option<TextStrut>,
         runs: &[StyledTextRun],
+        shaping_boundary: Option<usize>,
+        retain_shaping: bool,
     ) -> TextLayout {
         // Shaping does not depend on the wrap width; only line breaking and
         // alignment do. A wrapping paragraph keeps its shaped layout so a new
         // width re-breaks it instead of shaping it again.
-        let shaping_key = LayoutKey::new(
-            text,
-            style,
-            TextLayoutOptions {
-                max_width: max_width.map(|_| 1.),
-                align: TextAlign::Start,
-                text_direction,
-                soft_wrap: true,
-                max_lines: None,
-                overflow: TextOverflow::Visible,
-                height_behavior: TextHeightBehavior::default(),
-                strut: None,
-            },
-            self.generation,
-        );
-        // The shaped pool keys on one style, so a styled paragraph never
-        // reuses or retains a pooled shaping.
-        let pooled = runs.is_empty();
-        let reused = if pooled {
-            self.shaped.take(&shaping_key)
-        } else {
-            None
-        };
+        // Do not even construct a key for transient or styled input.
+        // The key owns text and should never receive an ephemeral character.
+        let shaping_key = (retain_shaping
+            && runs.is_empty()
+            && self.placeholders.is_empty()
+            && shaping_boundary.is_none())
+        .then(|| {
+            LayoutKey::new(
+                text,
+                style,
+                TextLayoutOptions {
+                    max_width: max_width.map(|_| 1.),
+                    align: TextAlign::Start,
+                    text_direction,
+                    soft_wrap: true,
+                    max_lines: None,
+                    overflow: TextOverflow::Visible,
+                    height_behavior: TextHeightBehavior::default(),
+                    strut: None,
+                },
+                self.generation,
+            )
+        });
+        let reused = shaping_key.as_ref().and_then(|key| self.shaped.take(key));
         let mut layout = match reused {
             Some(layout) => {
                 self.diagnostics.shapes_reused += 1;
                 layout
             }
-            None => self.shape_paragraph(text, style, max_width, text_direction, runs),
+            None => self.shape_paragraph(
+                text,
+                style,
+                max_width,
+                text_direction,
+                runs,
+                shaping_boundary,
+            ),
         };
         // Alignment resolves against the measured width even when the text
         // does not wrap: single-line content otherwise ignores alignment
@@ -2093,15 +2379,24 @@ impl TextEngine {
         break_and_align(&mut layout);
         // A middle placeholder is centred on its font's metrics, which are
         // known only once the paragraph is shaped.
-        if !pooled && center_middle_boxes(&mut layout, &self.placeholders) {
+        if !self.placeholders.is_empty() && center_middle_boxes(&mut layout, &self.placeholders) {
             break_and_align(&mut layout);
         }
 
         let mut translated = self.translate_layout(&layout, text);
         translated.selection_strut = strut;
-        translated.selection_run_heights = selection_run_heights(text, style, runs, height_behavior);
+        translated.selection_run_heights =
+            selection_run_heights(text, style, runs, height_behavior);
         translated.color_runs = color_runs(runs);
         let mut boxes = line_boxes(&layout);
+        if strut.is_some() && translated.placeholders.is_empty() {
+            translated.strut_content_metrics = Some(
+                boxes
+                    .iter()
+                    .map(|line| (line.baseline - line.top, line.bottom - line.baseline))
+                    .collect(),
+            );
+        }
         if matches!(
             style.line_height,
             Some(LineHeight::Multiplier(_) | LineHeight::Absolute(_))
@@ -2127,7 +2422,8 @@ impl TextEngine {
             translated.metrics.line_height = translated.lines[0].height;
         }
         if !text.is_empty() {
-            translated.backgrounds = text_backgrounds(&layout, &translated.lines, style, runs, height_behavior);
+            translated.backgrounds =
+                text_backgrounds(&layout, &translated.lines, style, runs, height_behavior);
         }
         if text.is_empty() {
             // Parley uses an internal space to obtain empty-paragraph font
@@ -2146,12 +2442,15 @@ impl TextEngine {
                 line.glyphs = Arc::new([]);
                 line.clusters = Arc::new([]);
                 line.width = 0.0;
+                line.visible_advance = 0.;
                 line.offset = offset;
             }
             translated.metrics.size.width = 0.0;
         }
-        if pooled && layout.len() > 1 {
-            self.shaped.put(shaping_key, layout);
+        if let Some(key) = shaping_key
+            && layout.len() > 1
+        {
+            self.shaped.put(key, layout);
         }
         translated
     }
@@ -2177,6 +2476,20 @@ impl TextEngine {
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
             let range = line.text_range();
+            // Separators with fractional advances can round up the full
+            // line before subtraction, losing a bit of the visible prefix.
+            // For such suffixes accumulate the original cluster advances
+            // separately, without touching the whitespace or its carets.
+            let precise_end = (metrics.hanging_advance > 0.)
+                .then(|| text.get(range.clone()))
+                .flatten()
+                .and_then(|source| {
+                    let content = source.trim_end_matches(hangs_at_flutter_line_end);
+                    source[content.len()..]
+                        .chars()
+                        .any(is_breakable_unicode_separator)
+                        .then_some(range.start + content.len())
+                });
             // Inline boxes in visual order. Cluster advances skip them, so
             // the cluster walk below steps over each box it reaches.
             let mut line_boxes: Vec<TextPlaceholderBox> = line
@@ -2199,6 +2512,24 @@ impl TextEngine {
                 })
                 .collect();
             line_boxes.sort_by(|a, b| a.rect.origin.x.total_cmp(&b.rect.origin.x));
+            let range = if range.start > range.end && !line_boxes.is_empty() {
+                // Parley has no glyph byte range on a line made entirely of
+                // boxes. Use the actual object replacement characters in
+                // source order, not the empty-line sentinel.
+                let start = line_boxes.iter().map(|slot| slot.index).min().unwrap();
+                let end = line_boxes.iter().map(|slot| slot.index).max().unwrap()
+                    + PLACEHOLDER_CHAR.len_utf8();
+                start..end
+            } else {
+                range
+            };
+            let mut precise_advance: f64 = precise_end.map_or(0., |end| {
+                line_boxes
+                    .iter()
+                    .filter(|placed| placed.index < end)
+                    .map(|placed| f64::from(placed.rect.size.width))
+                    .sum()
+            });
             let mut next_box = 0;
             let mut runs: Vec<Arc<GlyphRun>> = Vec::new();
             let mut glyphs = Vec::new();
@@ -2254,7 +2585,11 @@ impl TextEngine {
                     // Keep the logical line endpoint through their ranges so
                     // a final ligature component does not lose its caret stop.
                     caret_end = caret_end.max(cluster_range.end);
-                    let edge = cluster_x + cluster.advance();
+                    let advance = cluster.advance();
+                    if precise_end.is_some_and(|end| cluster_range.start < end) {
+                        precise_advance += f64::from(advance);
+                    }
+                    let edge = cluster_x + advance;
                     let ligature_start = cluster.is_ligature_start();
                     let ligature_continuation = cluster.is_ligature_continuation();
                     let mut cluster_glyphs = cluster.glyphs();
@@ -2435,6 +2770,10 @@ impl TextEngine {
                 glyphs,
                 clusters: cluster_spans,
                 width: metrics.advance,
+                visible_advance: precise_end.map_or_else(
+                    || (metrics.advance - metrics.hanging_advance).max(0.),
+                    |_| precise_advance as f32,
+                ),
                 hanging_advance: metrics.hanging_advance,
                 offset: metrics.offset,
                 top: metrics.block_min_coord,
@@ -2456,6 +2795,7 @@ impl TextEngine {
                 glyphs: Arc::new([]),
                 clusters: Arc::new([]),
                 width: 0.0,
+                visible_advance: 0.0,
                 hanging_advance: 0.0,
                 offset: 0.0,
                 top: 0.0,
@@ -2491,7 +2831,9 @@ impl TextEngine {
             color_runs: Arc::new([]),
             backgrounds: None,
             placeholders: placeholders.into(),
+            discretionary_advances: None,
             selection_strut: None,
+            strut_content_metrics: None,
             selection_run_heights: None,
         };
         if has_join_controls(text) {
@@ -2540,6 +2882,13 @@ fn effective_word_spacing(style: &TextStyle) -> f32 {
         .unwrap_or(0.)
 }
 
+fn shaping_language(style: &TextStyle) -> Option<parley::style::Language> {
+    style
+        .locale
+        .as_deref()
+        .and_then(|locale| locale.parse().ok())
+}
+
 /// The shaping properties of one style, applied to the whole paragraph or to
 /// one styled byte range.
 fn for_each_style_property(style: &TextStyle, mut push: impl FnMut(StyleProperty<'static, ()>)) {
@@ -2552,6 +2901,10 @@ fn for_each_style_property(style: &TextStyle, mut push: impl FnMut(StyleProperty
         FontStyle::Normal => parley::FontStyle::Normal,
         FontStyle::Italic => parley::FontStyle::Italic,
     }));
+    // Each run carries its effective locale, including None. Leaving a
+    // missing value unset would inherit the first run's language because
+    // the ranged builder uses that run for the paragraph defaults.
+    push(StyleProperty::Locale(shaping_language(style)));
     push(StyleProperty::LetterSpacing(style.letter_spacing));
     push(StyleProperty::WordSpacing(effective_word_spacing(style)));
     if let Some(settings) = &style.font_variations {
@@ -2592,12 +2945,11 @@ fn clip_runs(runs: &[StyledTextRun], end: usize, new_len: usize) -> Vec<StyledTe
 /// Per-range colors of a styled paragraph, or none when every run shares one
 /// color (the paint color then covers the whole paragraph).
 fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
-    if runs
-        .windows(2)
-        .all(|pair| {
-            pair[0].style.effective_foreground_color() == pair[1].style.effective_foreground_color()
-        })
-    {
+    if runs.windows(2).all(|pair| {
+        pair[0].style.effective_foreground_color() == pair[1].style.effective_foreground_color()
+            && pair[0].style.effective_foreground_blend()
+                == pair[1].style.effective_foreground_blend()
+    }) {
         return Arc::new([]);
     }
     runs.iter()
@@ -2605,6 +2957,7 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
         .map(|run| TextColorRun {
             range: run.range.clone(),
             color: run.style.effective_foreground_color(),
+            blend: run.style.effective_foreground_blend(),
         })
         .collect::<Vec<_>>()
         .into()
@@ -2621,7 +2974,9 @@ fn text_backgrounds(
     if if plain {
         style.effective_background_color().is_none()
     } else {
-        spans.iter().all(|span| span.style.effective_background_color().is_none())
+        spans
+            .iter()
+            .all(|span| span.style.effective_background_color().is_none())
     } {
         return None;
     }
@@ -2672,7 +3027,10 @@ fn text_backgrounds(
                 if x0 < x1 && y0 < y1 {
                     backgrounds.push(TextBackgroundRect {
                         line: line_index,
-                        rect: Rect::from_origin_size(Offset::new(x0, y0), Size::new(x1 - x0, y1 - y0)),
+                        rect: Rect::from_origin_size(
+                            Offset::new(x0, y0),
+                            Size::new(x1 - x0, y1 - y0),
+                        ),
                         color_override,
                     });
                 }
@@ -2682,7 +3040,10 @@ fn text_backgrounds(
             } else {
                 let range = run.text_range();
                 let first = spans.partition_point(|span| span.range.end <= range.start);
-                for span in spans[first..].iter().take_while(|span| span.range.start < range.end) {
+                for span in spans[first..]
+                    .iter()
+                    .take_while(|span| span.range.start < range.end)
+                {
                     let Some(paint) = span.style.effective_background_color() else {
                         continue;
                     };
@@ -2815,6 +3176,25 @@ fn merge_ligature_components(
 }
 
 /// Length in bytes of the longest common prefix of `left` and `right`.
+/// Bytes that end both `left` and `right`.
+fn common_suffix_len(left: &str, right: &str) -> usize {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    let mut suffix = 0;
+    for (a, b) in left.rchunks(64).zip(right.rchunks(64)) {
+        if a == b {
+            suffix += a.len();
+        } else {
+            return suffix
+                + a.iter()
+                    .rev()
+                    .zip(b.iter().rev())
+                    .take_while(|(x, y)| x == y)
+                    .count();
+        }
+    }
+    suffix
+}
+
 fn common_prefix_len(left: &str, right: &str) -> usize {
     let (left, right) = (left.as_bytes(), right.as_bytes());
     let mut prefix = 0;
@@ -2855,7 +3235,14 @@ fn clipped_layout(mut layout: TextLayout, limit: usize) -> TextLayout {
     let height = lines.last().map_or(0., |line| line.top + line.height);
     layout.metrics.size = Size::new(width, height);
     layout.metrics.baseline = lines.first().map_or(0.0, |line| line.baseline);
-    layout.retained_source_end = lines.last().map_or(0, |line| line.end.min(layout.retained_source_end));
+    layout.retained_source_end = lines
+        .last()
+        .map_or(0, |line| line.end.min(layout.retained_source_end));
+    if let Some(metrics) = &mut layout.strut_content_metrics
+        && metrics.len() > lines.len()
+    {
+        *metrics = Arc::from(&metrics[..lines.len()]);
+    }
     layout.lines = lines;
     layout.line_carets = OnceLock::new();
     layout.overflowed = true;
@@ -2899,7 +3286,11 @@ fn fitting_source_end(line: &TextLine, max_width: f32) -> usize {
         }
         end
     }
-    if line.clusters.windows(2).all(|pair| pair[0].start <= pair[1].start) {
+    if line
+        .clusters
+        .windows(2)
+        .all(|pair| pair[0].start <= pair[1].start)
+    {
         return fit(line.clusters.iter(), line.start, max_width);
     }
     let mut logical = line.clusters.iter().collect::<Vec<_>>();
@@ -3000,7 +3391,8 @@ fn fit_bottom_aligned_placeholder_lines(
             let PositionedLayoutItem::InlineBox(item) = item else {
                 continue;
             };
-            if !placeholders.get(item.id as usize)
+            if !placeholders
+                .get(item.id as usize)
                 .is_some_and(|source| source.alignment == WidgetSpanAlignment::TextBottom)
             {
                 break;
@@ -3062,7 +3454,14 @@ fn snap_line_boxes(translated: &mut TextLayout, boxes: &[LineBox]) {
                 lines.get(placed.line),
                 shifts.peek().filter(|(index, _)| *index == placed.line),
             ) {
-                placed.rect.origin.y += baseline - line.baseline;
+                // Flutter's placeholder bounds include the line's rounded
+                // height minus its raw ascent and descent. Otherwise an odd
+                // middle-aligned child can lie half a pixel above the
+                // position reported by Paragraph.getBoxesForPlaceholders.
+                let bounds = boxes[placed.line];
+                let raw_height = (bounds.bottom - bounds.top).max(0.);
+                let rounding_delta = raw_height.round() - raw_height;
+                placed.rect.origin.y += baseline - line.baseline + rounding_delta;
             }
         }
     }

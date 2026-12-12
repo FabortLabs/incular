@@ -20,3 +20,9 @@ one top change from /B to /C. No pop callback appears. Incular mirrors
 that exact order and has a control with no surviving predecessor. This
 does not change the existing incoming push and Hero transition path.
 The authored fixture does not increase the upstream registration count.
+
+The unchanged :1677 was rerun. A combined mounted regression now
+pushes both routes by real touches, inspects the active retained paint
+before and after each removal, and checks the predecessor notifications
+in the same run. All 14 focused mounted tests passed. The original was
+already paired, so the registration count is unchanged.

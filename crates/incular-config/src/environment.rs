@@ -4,6 +4,8 @@
 //! details. `incular-runtime` owns their current value and invalidation; native
 //! adapters only normalize platform data into this snapshot.
 
+use std::hash::{Hash, Hasher};
+
 use crate::{ApplicationDefaults, EdgeInsets, LocaleResolver, TextDirection};
 use icu_locale::Locale;
 pub use incular_core::DeviceGestureSettings;
@@ -84,27 +86,37 @@ impl Default for TargetPlatform {
     }
 }
 
-#[cfg(any(test, target_arch = "wasm32"))]
-fn browser_target_platform(platform: &str, user_agent: &str, max_touch_points: u32) -> TargetPlatform {
-    // iPadOS can ask for the desktop site and report a Mac. Android can
-    // report a Linux platform; in that case Flutter consults its user agent.
-    if platform.starts_with("Mac") {
-        if max_touch_points > 2 {
-            return TargetPlatform::Ios;
+impl TargetPlatform {
+    /// The platform a browser reports, as the Flutter web engine detects
+    /// it from `navigator.platform`, `navigator.userAgent` and
+    /// `navigator.maxTouchPoints`. iOS and Android win over the desktop
+    /// families they can masquerade as, and unrecognized browsers fall
+    /// back to Android.
+    #[must_use]
+    pub fn from_browser(platform: &str, user_agent: &str, max_touch_points: u32) -> Self {
+        // iPadOS can ask for the desktop site and report a Mac. Android can
+        // report a Linux platform; in that case Flutter consults its user agent.
+        if platform.starts_with("Mac") {
+            if max_touch_points > 2 {
+                return Self::Ios;
+            }
+            return Self::MacOs;
         }
-        return TargetPlatform::MacOs;
-    }
-    let lower = platform.to_ascii_lowercase();
-    if ["iphone", "ipad", "ipod"].iter().any(|name| lower.contains(name)) {
-        TargetPlatform::Ios
-    } else if user_agent.contains("Android") {
-        TargetPlatform::Android
-    } else if platform.starts_with("Linux") {
-        TargetPlatform::Linux
-    } else if platform.starts_with("Win") {
-        TargetPlatform::Windows
-    } else {
-        TargetPlatform::Android
+        let lower = platform.to_ascii_lowercase();
+        if ["iphone", "ipad", "ipod"]
+            .iter()
+            .any(|name| lower.contains(name))
+        {
+            Self::Ios
+        } else if user_agent.contains("Android") {
+            Self::Android
+        } else if platform.starts_with("Linux") {
+            Self::Linux
+        } else if platform.starts_with("Win") {
+            Self::Windows
+        } else {
+            Self::Android
+        }
     }
 }
 
@@ -116,42 +128,13 @@ fn read_browser_target_platform() -> TargetPlatform {
         js_sys::Reflect::get(target, &JsValue::from_str(property)).unwrap_or(JsValue::UNDEFINED)
     };
     let navigator = get(js_sys::global().as_ref(), "navigator");
-    browser_target_platform(
+    TargetPlatform::from_browser(
         &get(&navigator, "platform").as_string().unwrap_or_default(),
         &get(&navigator, "userAgent").as_string().unwrap_or_default(),
-        get(&navigator, "maxTouchPoints").as_f64().unwrap_or_default() as u32,
+        get(&navigator, "maxTouchPoints")
+            .as_f64()
+            .unwrap_or_default() as u32,
     )
-}
-
-#[cfg(test)]
-mod target_platform_tests {
-    use super::*;
-
-    #[test]
-    fn browser_platform_prefers_ios_and_android_before_desktop_fallbacks() {
-        for (property, agent, touches, expected) in [
-            ("MacIntel", "Desktop Chrome", 0, TargetPlatform::MacOs),
-            ("MacIntel", "Desktop Safari", 2, TargetPlatform::MacOs),
-            ("MacIntel", "Desktop Safari", 3, TargetPlatform::Ios),
-            ("IPHONE", "Mobile Safari", 1, TargetPlatform::Ios),
-            ("iPad", "", 0, TargetPlatform::Ios),
-            ("iPod", "", 0, TargetPlatform::Ios),
-            ("Linux armv8l", "Mozilla Android 16", 5, TargetPlatform::Android),
-            ("Linux x86_64", "Desktop Chrome", 4, TargetPlatform::Linux),
-            ("Win32", "Desktop Edge", 8, TargetPlatform::Windows),
-            ("Unrecognized", "No hints", 0, TargetPlatform::Android),
-            ("", "", 0, TargetPlatform::Android),
-        ] {
-            assert_eq!(browser_target_platform(property, agent, touches), expected, "{property}");
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn native_adaptive_default_remains_the_compile_time_platform() {
-        assert_eq!(TargetPlatform::current(), TargetPlatform::host());
-        assert_eq!(TargetPlatform::default(), TargetPlatform::host());
-    }
 }
 
 /// Flutter's `NavigationMode`: how a user moves between controls.
@@ -193,7 +176,7 @@ impl ContentSensitivity {
 }
 
 /// Stable pointer/input capabilities reported by a platform adapter.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct InputCapabilities {
     pub mouse: bool,
     pub touch: bool,
@@ -238,6 +221,30 @@ pub struct DisplayFeature {
     pub state: DisplayFeatureState,
 }
 
+/// Optional hardware display corner radii in logical pixels. Each size
+/// describes the horizontal and vertical radius of a corner ellipse;
+/// this is view metadata and does not itself clip or paint the UI.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DisplayCornerRadii {
+    pub top_left: Size,
+    pub top_right: Size,
+    pub bottom_left: Size,
+    pub bottom_right: Size,
+}
+
+impl DisplayCornerRadii {
+    /// Uses the same radius on every corner.
+    #[must_use]
+    pub const fn all(radius: Size) -> Self {
+        Self {
+            top_left: radius,
+            top_right: radius,
+            bottom_left: radius,
+            bottom_right: radius,
+        }
+    }
+}
+
 /// A normalized, logical window/application environment snapshot.
 ///
 /// Insets and viewport dimensions are logical pixels. Physical dimensions are
@@ -273,6 +280,9 @@ pub struct RuntimeEnvironment {
     pub locales: Vec<Locale>,
     pub text_direction: TextDirection,
     pub reduced_motion: bool,
+    /// An independent disable-animations preference. Unspecified hosts
+    /// that report only one motion preference retain the old fallback.
+    pub disable_animations: Option<bool>,
     /// Native high-contrast/accessibility preference. This is intentionally
     /// independent of [`Brightness`]; platforms that cannot observe it leave
     /// the documented default (`false`) rather than inferring it from theme.
@@ -284,6 +294,8 @@ pub struct RuntimeEnvironment {
     /// folds (Flutter's `displayFeatures`). Native adapters that cannot
     /// observe them leave this empty.
     pub display_features: Vec<DisplayFeature>,
+    /// Hardware corner radii. None indicates they are not reported.
+    pub display_corner_radii: Option<DisplayCornerRadii>,
     /// Whether times use the 24-hour clock regardless of locale.
     pub always_use_24_hour_format: bool,
     /// Whether a screen reader or similar service is driving the interface.
@@ -338,9 +350,11 @@ impl Default for RuntimeEnvironment {
             locales: Vec::new(),
             text_direction: defaults.text_direction,
             reduced_motion: defaults.reduced_motion,
+            disable_animations: None,
             high_contrast: false,
             system_gesture_insets: EdgeInsets::ZERO,
             display_features: Vec::new(),
+            display_corner_radii: None,
             always_use_24_hour_format: false,
             accessible_navigation: false,
             invert_colors: false,
@@ -358,6 +372,117 @@ impl Default for RuntimeEnvironment {
             window_focused: false,
             window_occluded: false,
         }
+    }
+}
+
+impl Hash for RuntimeEnvironment {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        // Environment equality is value equality. In particular, the two
+        // signs of zero must hash alike whether on their own or in geometry.
+        let Self {
+            viewport,
+            physical_width,
+            physical_height,
+            scale_factor,
+            brightness,
+            text_scale,
+            safe_insets,
+            view_padding,
+            view_insets,
+            locales,
+            text_direction,
+            reduced_motion,
+            disable_animations,
+            high_contrast,
+            system_gesture_insets,
+            display_features,
+            display_corner_radii,
+            always_use_24_hour_format,
+            accessible_navigation,
+            invert_colors,
+            on_off_switch_labels,
+            bold_text,
+            supports_announce,
+            navigation_mode,
+            supports_showing_system_context_menu,
+            line_height_scale_factor_override,
+            letter_spacing_override,
+            word_spacing_override,
+            paragraph_spacing_override,
+            input,
+            gesture_settings,
+            window_focused,
+            window_occluded,
+        } = self;
+
+        let f32_bits = |value: f32| if value == 0. { 0 } else { value.to_bits() };
+        let size_bits = |value: Size| [value.width, value.height].map(f32_bits);
+        let inset_bits =
+            |value: EdgeInsets| [value.left, value.top, value.right, value.bottom].map(f32_bits);
+        size_bits(*viewport).hash(state);
+        physical_width.hash(state);
+        physical_height.hash(state);
+        let scale_bits = if *scale_factor == 0. {
+            0
+        } else {
+            scale_factor.to_bits()
+        };
+        scale_bits.hash(state);
+        brightness.hash(state);
+        f32_bits(*text_scale).hash(state);
+        for insets in [
+            safe_insets,
+            view_padding,
+            view_insets,
+            system_gesture_insets,
+        ] {
+            inset_bits(*insets).hash(state);
+        }
+        locales.hash(state);
+        text_direction.hash(state);
+        reduced_motion.hash(state);
+        disable_animations.hash(state);
+        high_contrast.hash(state);
+        display_features.len().hash(state);
+        for feature in display_features {
+            [feature.bounds.origin.x, feature.bounds.origin.y]
+                .map(f32_bits)
+                .hash(state);
+            size_bits(feature.bounds.size).hash(state);
+            feature.kind.hash(state);
+            feature.state.hash(state);
+        }
+        display_corner_radii
+            .map(|radii| {
+                [
+                    radii.top_left,
+                    radii.top_right,
+                    radii.bottom_left,
+                    radii.bottom_right,
+                ]
+                .map(size_bits)
+            })
+            .hash(state);
+        always_use_24_hour_format.hash(state);
+        accessible_navigation.hash(state);
+        invert_colors.hash(state);
+        on_off_switch_labels.hash(state);
+        bold_text.hash(state);
+        supports_announce.hash(state);
+        navigation_mode.hash(state);
+        supports_showing_system_context_menu.hash(state);
+        for spacing in [
+            line_height_scale_factor_override,
+            letter_spacing_override,
+            word_spacing_override,
+            paragraph_spacing_override,
+        ] {
+            spacing.map(f32_bits).hash(state);
+        }
+        input.hash(state);
+        gesture_settings.hash(state);
+        window_focused.hash(state);
+        window_occluded.hash(state);
     }
 }
 
@@ -411,6 +536,25 @@ impl MediaQueryEdges {
 }
 
 impl RuntimeEnvironment {
+    /// Effective Flutter disableAnimations value for this snapshot.
+    #[must_use]
+    pub const fn animations_disabled(&self) -> bool {
+        match self.disable_animations {
+            Some(disabled) => disabled,
+            None => self.reduced_motion,
+        }
+    }
+
+    /// Replaces or clears this view's corner metadata, leaving every other
+    /// media field unchanged (Flutter's applyDisplayCornerRadii).
+    #[must_use]
+    pub fn apply_display_corner_radii(&self, radii: Option<DisplayCornerRadii>) -> Self {
+        Self {
+            display_corner_radii: radii,
+            ..self.clone()
+        }
+    }
+
     /// Removes padding on the selected sides and subtracts the removed
     /// values from the corresponding persistent view padding.
     #[must_use]

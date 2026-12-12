@@ -54,6 +54,13 @@ text labels in its subtree without absorbing independent controls. Set
 keyboard focus. On iOS the annotation still reports focus state but does not
 offer the accessibility action that requests keyboard focus.
 
+Inside a Builder, `Focus::is_at(context)` reads whether the nearest Focus
+has focus and rebuilds that consumer when it changes. To read the actual
+node, use `Focus::maybe_of_context(context, scope_ok, create_dependency)`.
+Lookup stops at the nearest FocusScope even when `scope_ok` is false.
+Set `create_dependency` to false for a lookup that does not subscribe on
+its own.
+
 `.on_key_event(|node, event| ...)` receives the mounted focus node and a
 keyboard event. Events start at the focused element and bubble to its
 ancestors. Return `KeyEventResult::Ignored` to continue bubbling,
@@ -71,6 +78,11 @@ touch highlights. `FocusHighlightManager` can force either mode.
 `autofocus`, `policy(FocusTraversalPolicyKind::WidgetOrder)`,
 `reading_order()`, `widget_order()`, `ordered()` — exercised in the runnable
 program above.
+
+`FocusScope::autofocus(true)` requests focus for the scope node itself.
+Set `Focus::autofocus(true)` on a specific child to nominate that control,
+or use `FocusScope::autofocus_first_descendant(true)` to select the first
+eligible child in traversal order.
 
 Use `.skip_traversal(true)` to omit the scope node without omitting its
 descendants. Use `.descendants_are_traversable(false)` to skip the scope's

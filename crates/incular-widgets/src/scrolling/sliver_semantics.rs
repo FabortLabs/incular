@@ -142,6 +142,24 @@ impl super::layout::SingleInnerSliver for SemanticsRenderSliver {
 }
 
 impl RenderSliver for SemanticsRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
+        self.inner.borrow().packed_grids(out);
+    }
+
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.borrow().has_open_trailing_extent()
+    }
+
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Ok(inner) = self.inner.try_borrow() {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn semantic_annotation_metadata(
         &self,
     ) -> Option<incular_semantics::SemanticAnnotationMetadata> {

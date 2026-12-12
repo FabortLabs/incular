@@ -1,4 +1,4 @@
-//! Flutter 3.50.0 ensure_visible_test.dart, exact SingleChildScrollView bounds.
+//! Flutter 3.50.0 ensure_visible_test.dart, exact one-dimensional viewport bounds.
 use incular_config::{Axis, Constraints};
 use incular_core::{Color, Rect, Size, Transform as Affine, time::Instant};
 use incular_runtime::Runtime;
@@ -253,21 +253,33 @@ fn nested_different_axis_scrollables_reveal_the_same_target_in_both() {
     );
 }
 
-fn list_forward(axis: Axis, initial_offsets: [f32; 5], expected: [f32; 5]) {
-    use incular_widgets::ListView;
-    let controller = ScrollController::new();
-    let rows = (0..7)
-        .map(|i| Widget::from(SizedBox::new().width(200.).height(200.)).with_key(Key::Value(i)));
-    let list = ListView::new(rows)
-        .scroll_direction(axis)
-        .controller(controller.clone());
-    let mut probe = Fixture {
-        runtime: Runtime::new(scroll_window(list)).unwrap(),
+fn sliver_fixture(axis: Axis, controller: ScrollController, child: impl Into<Widget>) -> Fixture {
+    let mut fixture = Fixture {
+        runtime: Runtime::new(scroll_window(child)).unwrap(),
         now: Instant::now(),
         controller,
         axis,
     };
-    probe.frame(0);
+    fixture.frame(0);
+    fixture
+}
+
+fn sized_item(id: u64) -> Widget {
+    Widget::from(SizedBox::new().width(200.).height(200.)).with_key(Key::Value(id))
+}
+
+fn list_fixture(axis: Axis, reverse: bool, shrink_wrap: bool) -> Fixture {
+    let controller = ScrollController::new();
+    let list = incular_widgets::ListView::new((0..7).map(sized_item))
+        .scroll_direction(axis)
+        .reverse(reverse)
+        .shrink_wrap(shrink_wrap)
+        .controller(controller.clone());
+    sliver_fixture(axis, controller, list)
+}
+
+fn list_forward(axis: Axis, shrink_wrap: bool, initial_offsets: [f32; 5], expected: [f32; 5]) {
+    let mut probe = list_fixture(axis, false, shrink_wrap);
     let mut out = Vec::new();
     for (step, (id, align, trailing)) in [
         (3, 0., false),
@@ -314,6 +326,7 @@ fn list_forward(axis: Axis, initial_offsets: [f32; 5], expected: [f32; 5]) {
 fn list_view_vertical_reveals_cached_targets_at_the_original_offsets() {
     list_forward(
         Axis::Vertical,
+        false,
         [480., 1083., 735., 123., 523.],
         [100., 300., 500., 100., 100.],
     );
@@ -322,7 +335,169 @@ fn list_view_vertical_reveals_cached_targets_at_the_original_offsets() {
 fn list_view_horizontal_reveals_cached_targets_at_the_original_offsets() {
     list_forward(
         Axis::Horizontal,
+        false,
         [23., 843., 415., 46., 211.],
         [100., 500., 700., 100., 100.],
     );
+}
+
+#[test]
+fn shrink_wrapped_lists_on_both_axes_preserve_forward_reveal() {
+    list_forward(
+        Axis::Vertical,
+        true,
+        [480., 1083., 735., 123., 523.],
+        [100., 300., 500., 100., 100.],
+    );
+    list_forward(
+        Axis::Horizontal,
+        true,
+        [23., 843., 415., 46., 211.],
+        [100., 500., 700., 100., 100.],
+    );
+}
+
+fn list_reverse(axis: Axis, shrink_wrap: bool) {
+    let mut p = list_fixture(axis, true, shrink_wrap);
+    let viewport_end = if axis == Axis::Vertical { 500. } else { 700. };
+    for (offset, id, alignment, trailing, expected) in [
+        (211., 3, 0., true, viewport_end),
+        (23., 0, 0., true, viewport_end),
+        (230., 2, 1., false, 100.),
+        (1083., 6, 1., true, 300.),
+    ] {
+        p.controller.jump_to(offset);
+        p.frame(0);
+        p.reveal(id, EnsureVisible::new().alignment(alignment));
+        assert_eq!(
+            p.edge(id, trailing),
+            expected,
+            "{axis:?}, shrink={shrink_wrap}, item={id}, starting offset={offset}"
+        );
+    }
+
+    p.controller.jump_to(345.);
+    p.frame(0);
+    p.animated_reveal(3);
+    assert_eq!(p.edge(3, true), viewport_end);
+
+    p.controller.jump_to(0.);
+    p.frame(0);
+    let (outlier, use_trailing, before, after) = if axis == Axis::Vertical {
+        (2, true, [100., 500.], [300., 700.])
+    } else {
+        (3, false, [-100., 500.], [100., 700.])
+    };
+    let read = |p: &Fixture| [p.edge(outlier, use_trailing), p.edge(0, use_trailing)];
+    assert_eq!(read(&p), before);
+    let start =
+        EnsureVisible::new().alignment_policy(ScrollPositionAlignmentPolicy::KeepVisibleAtStart);
+    for id in 0..outlier {
+        p.reveal(id, start.clone());
+    }
+    assert_eq!(read(&p), before, "already-visible items must not scroll");
+    p.reveal(outlier, start);
+    assert_eq!(read(&p), after);
+    p.reveal(
+        0,
+        EnsureVisible::new().alignment_policy(ScrollPositionAlignmentPolicy::KeepVisibleAtEnd),
+    );
+    assert_eq!(read(&p), before);
+}
+
+#[test]
+fn reversed_lists_preserve_reveal_and_keep_visible_on_both_axes() {
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        list_reverse(axis, false);
+    }
+}
+
+#[test]
+fn reversed_shrink_wrapped_lists_preserve_reveal_and_keep_visible_on_both_axes() {
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        list_reverse(axis, true);
+    }
+}
+
+#[test]
+fn a_rotated_list_descendant_reveals_its_transformed_edges() {
+    let controller = ScrollController::new();
+    let rows = (0..7).map(|index| -> Widget {
+        if index != 3 {
+            return SizedBox::new().height(200.).into();
+        }
+        let marker = Widget::box_(Size::new(100., 100.), Color::WHITE).with_key(Key::Value(0));
+        SizedBox::new()
+            .height(200.)
+            .child(Center::new(Transform::new(
+                Affine::rotation(std::f32::consts::PI),
+                marker,
+            )))
+            .into()
+    });
+    let list = incular_widgets::ListView::new(rows).controller(controller.clone());
+    let mut p = sliver_fixture(Axis::Vertical, controller, list);
+    p.controller.jump_to(321.);
+    p.frame(0);
+    p.reveal(0, EnsureVisible::new());
+    assert!((p.edge(0, false) - 100.).abs() <= 0.1);
+    p.reveal(0, EnsureVisible::new().alignment(1.));
+    assert!((p.edge(0, true) - 500.).abs() <= 0.1);
+}
+
+fn centered_slivers(first: i64, last: i64, center: i64) -> Fixture {
+    use incular_widgets::{Sliver, SliverToBoxAdapter, Viewport};
+    let controller = ScrollController::new();
+    let slivers = (first..=last).map(|index| -> Box<dyn Sliver> {
+        let sliver = SliverToBoxAdapter::new(sized_item(index as u64));
+        if index == center {
+            Box::new(sliver.with_key("zero-sliver"))
+        } else {
+            Box::new(sliver)
+        }
+    });
+    let viewport = Viewport::new(slivers)
+        .controller(controller.clone())
+        .center_key("zero-sliver");
+    sliver_fixture(Axis::Vertical, controller, viewport)
+}
+
+#[test]
+fn revealing_targets_on_the_negative_side_of_the_center_uses_signed_offsets() {
+    let mut p = centered_slivers(0, 6, 4);
+    for (offset, target, expected) in [(-125., 3, -200.), (-225., 2, -400.)] {
+        p.controller.jump_to(offset);
+        p.frame(0);
+        p.reveal(target, EnsureVisible::new());
+        assert_eq!(p.controller.offset(), expected);
+    }
+}
+
+#[test]
+fn centered_viewport_reveals_toward_both_extents_and_animates_in_both_directions() {
+    let mut p = centered_slivers(-6, 6, 0);
+    for (offset, target, alignment, trailing, expected) in [
+        (480., 3, 0., false, 100.),
+        (1083., 6, 0., false, 300.),
+        (735., 4, 1., true, 500.),
+        (123., 0, 1., true, 500.),
+        (-480., -3, 0., false, 100.),
+        (-1083., -6, 0., false, 100.),
+        (-735., -4, 1., true, 500.),
+    ] {
+        p.controller.jump_to(offset);
+        p.frame(0);
+        p.reveal(target as u64, EnsureVisible::new().alignment(alignment));
+        assert_eq!(
+            p.edge(target as u64, trailing),
+            expected,
+            "initial offset={offset}, target={target}"
+        );
+    }
+    for (offset, target) in [(523., 3_i64), (-523., -3)] {
+        p.controller.jump_to(offset);
+        p.frame(0);
+        p.animated_reveal(target as u64);
+        assert_eq!(p.edge(target as u64, false), 100.);
+    }
 }

@@ -112,6 +112,7 @@ fn semantics_records_preserve_literal_text_label_identifier_and_placeholder_orde
         text: "aaa",
         semantics_label: Some("bbb"),
         semantics_identifier: Some("ccc"),
+        gesture: None,
         is_placeholder: false,
         locale: None,
         spell_out: false,
@@ -129,6 +130,7 @@ fn semantics_records_preserve_literal_text_label_identifier_and_placeholder_orde
                 text: "\u{fffc}",
                 semantics_label: None,
                 semantics_identifier: None,
+                gesture: None,
                 is_placeholder: true,
                 locale: None,
                 spell_out: false,
@@ -137,6 +139,7 @@ fn semantics_records_preserve_literal_text_label_identifier_and_placeholder_orde
                 text: "d",
                 semantics_label: None,
                 semantics_identifier: None,
+                gesture: None,
                 is_placeholder: false,
                 locale: None,
                 spell_out: false,
@@ -295,5 +298,46 @@ fn spoken_replacement_width_controls_ranges_and_isolated_fragments_reset_them() 
             range: 0..1,
             locale: &english
         }]
+    );
+}
+
+#[test]
+fn inline_widget_spans_occupy_one_utf16_unit_and_do_not_expose_speech_labels() {
+    let widget = WidgetSpan::new(7);
+    let placeholder = WidgetSpan::PLACEHOLDER_CODE_UNIT;
+    assert_eq!(placeholder, 0xfffc);
+    assert_eq!(
+        [-1, 0, 1, 2].map(|i| widget.code_unit_at(i)),
+        [None, Some(placeholder), None, None]
+    );
+    let reference = InlineSpan::from(TextSpan::new("AAA").child(widget).child(widget));
+    assert_eq!(
+        [-1, 0, 1, 2, 3, 4, 5].map(|i| reference.code_unit_at(i)),
+        [
+            None,
+            Some(65),
+            Some(65),
+            Some(65),
+            Some(placeholder),
+            Some(placeholder),
+            None
+        ]
+    );
+
+    let unicode = TextSpan::new("🌙")
+        .semantics_label("spoken in place of the moon")
+        .child(TextSpan::new("").child(widget))
+        .child(TextSpan::new("é").child(WidgetSpan::new(9)));
+    assert_eq!(
+        [-1, 0, 1, 2, 3, 4, 5].map(|i| unicode.code_unit_at(i)),
+        [
+            None,
+            Some(0xd83c),
+            Some(0xdf19),
+            Some(placeholder),
+            Some(0x00e9),
+            Some(placeholder),
+            None
+        ]
     );
 }

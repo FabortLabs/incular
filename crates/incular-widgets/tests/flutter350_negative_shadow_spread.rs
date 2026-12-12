@@ -18,6 +18,7 @@ fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect {
 
 fn bounds(commands: &DisplayList) -> Vec<Rect> {
     commands
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

@@ -160,6 +160,14 @@ clip only with a child and retain their original render IDs through
 the full sequence. Both pinned authored and 52 focused Rust tests
 pass; the original comparison count is unchanged.
 
+`ClipRSuperellipse` now supports the same optional child. The additional
+authored pair keeps a 40×40 render object through empty, attached, empty,
+unclipped attachment, and hard-edge attachment states. The retained
+typed clip layer exists only while a child is painted and clipping is
+enabled; the child still paints in `Clip::None`. All three pinned probes
+and 28 focused native clip and layer tests passed, with no change to
+the original-registration tally.
+
 ## Custom clipper notifications
 
 Pinned original :788 and the Rust port both start with the clip at
@@ -189,9 +197,8 @@ latter continues to invalidate this reader. Incular now tracks exactly
 those providers until rebind or detach. A replacement sees false but
 still paints normally, and Offstage does not supply a Visibility scope.
 
-:507 and :525 both retain a single text draw with no opacity group on
-the native renderer. This checks the compositing behavior but does not
-compare the total Flutter layer count with Incular's wgpu layer tree.
+The :507 and :525 follow-up compares the actual retained topology and
+drawing traversal. See [identity placement bypass](#visibility-identity-placement-bypass).
 The broad :33 matrix and :495 invalid-flag behavior remain separate.
 
 ### Visibility and inherited ticker mode
@@ -207,3 +214,198 @@ can hand off while the combined value stays false, without an extra
 reader build. A core regression confirms watcher cleanup on detach.
 These focused controls cover the ticker-mode subcase, not the full :33
 matrix.
+
+## Visibility focus-state prerequisite and zero physical size
+
+Pinned :495 and :625 both pass. In a debug build the assembled
+Visibility descriptor now rejects maintaining focusability without
+retaining the child state, even when initially visible; the builder
+can set the two valid options in either order. The visible
+Placeholder case receives an actual zero-size host metrics event
+and takes the native view's logical constraints. It lays out at
+zero and keeps the original element when resized to a nonzero,
+scaled host view. The older constraint-only control remains as an
+additional check.
+
+## Full visibility transition matrix
+
+The exact :33 original passes. A mounted native sequence exercises
+all 20 corresponding checkpoints: replacing the child, filling or
+shrinking the layout, switching ticker inheritance, suppressing
+paint, and independently preserving pointer and semantics access.
+The pinned Ahem control checks 84 by 14 for the centered retained
+text; it observes real paint commands, semantic actions, and tap
+dispatch rather than descriptor flags.
+
+Changing from a plain child to maintained size, or changing how an
+offstage child receives its ticker setting, now replaces local child
+state when Flutter does. Changing only visibility, semantics, or
+interactivity while the retained arrangement is the same preserves
+state. A distinct authored Flutter and native control confirms that
+a GlobalKey still carries the original element across those changes
+in one build. All 18 focused checks passed.
+
+## Visibility identity placement bypass
+
+Both unchanged `visibility_test.dart:507,525` originals passed. The
+visible maintain-size/state/animation fixtures retain one text picture,
+no opacity stage, and no extra transform stage in the drawing traversal
+relative to the corresponding bare box or sliver. A prior topology check
+found two extra identity placements on the box and one on the sliver.
+The compositor now bypasses such single-child placements while
+recording, without discarding the retained anchors. Hide/show keeps
+the same child and bounds, clears its paint while hidden, and restores
+the original composition. A direct control verifies that a nonzero
+translation resumes normal placement and that sampled transforms and
+surface partition markers cannot be bypassed.
+
+The original exact layer counts still differ (Flutter 2 and 6, Incular
+4 and 8); the counts are for different retained scene architectures.
+These are paired mismatches, not claims of identical raw layer trees.
+All 81 focused compositor and widget tests passed.
+
+The required wgpu Vulkan readback also scanned every pixel of four
+presented 16×12 frames. The maintained child shows at the original
+location, leaves a fully black frame while hidden, and shows at two
+new locations without stale pixels or a border. An adjacent fractional
+SnapshotWidget test fails with the same 17 channel-level pixel
+differences before and after placement bypass; it is tracked separately.
+
+
+## Capturing an ancestor of hidden retained content
+
+The authored pinned visibility-boundary probe keeps one child mounted
+while showing white, hiding it while changing its color to red, and
+showing red. Every captured RGBA8 pixel matches the intended frame
+at each step. The native boundary originally returned no image on the
+hidden frame even though presentation was correctly black. Deferred
+paint on the hidden branch kept the visible ancestor permanently
+pending. The drawing pass now leaves hidden content's dirty flags for
+reveal but clears its pending contribution to this frame.
+
+The native regression records the exact captured display at all three
+steps, confirms no extra paint visit on a quiet hidden frame, then
+shows the new red rather than stale white. Its companion Vulkan
+readback confirms the captured boundary and presented pixels match.
+All 16 focused capture/repaint/sliver/visibility-option cases and
+eight Vulkan snapshot or visibility cases passed. Five old tests in
+the independent Visibility matrix were also red on the unmodified
+baseline; their failures and values are identical before and after
+this repair. The authored probe adds no upstream registration.
+
+### Existing visibility tests rechecked
+
+The five older failures were confirmed on the baseline, not introduced
+by the boundary repair. The matrix now measures the actual keyed
+child rather than treating an internal wrapper as the child. Changing
+maintain-animation or maintain-size remounts local state as the
+reference does; equivalent configuration and semantics-only changes
+retain it. A separately keyed wrapper with a statically known child
+no longer schedules an unnecessary layout just to return that child.
+The regenerated valid-flags matrix still exercises both constructors,
+size, focus, paint, hit testing, and semantics. All 24 focused native
+checks and the pinned global-key retention probe passed. No new
+upstream registration was added.
+
+## The text-input client follows retained editor focus
+
+The pinned authored probe hides the same mounted EditableText with
+state retention on. With the default focus policy Flutter clears the
+text-input client exactly once, retains the editor state, and does not
+open another client when shown again. A fresh focus request opens the
+new connection. With focusability explicitly retained, the client
+stays attached throughout the hide and show sequence.
+
+The native runtime matches both paths. It checks the unchanged
+element, old client ID on the clear, a distinct ID on the next
+connection, and real host-supplied editing state afterward. Both
+pinned cases and 15 focused native checks passed. These are authored
+text-input cases, separate from the original keyboard-listener cases.
+
+## Offstage dry measurement and baseline on reveal
+
+The authored pinned `offstage_dry_layout_test.dart` shows that hidden
+Offstage returns the incoming minimum size (5 × 8 here), reports zero
+intrinsic dimensions, and exposes no baseline without measuring its
+child. A normal real layout still measures the retained hidden child
+once. Revealing the same FlutterTest text gives a 16 × 16 size and a
+12 px baseline, both absent from the hidden parent; re-hiding clears
+the parent's baseline without remounting the text.
+
+The native dry queries now follow that boundary, and a visible
+retained wrapper forwards the child's real baseline, including
+its baseline policy. Hidden wrappers that explicitly preserve space
+continue to measure like a visible box. This is a geometry change;
+focus retention, pointer routing and rendering policy are unchanged.
+This authored comparison adds no original registration credit.
+
+## Ordinary clips do not change text baselines
+
+The authored pinned `proxy_baselines_test.dart` compares rectangle,
+rounded rectangle, oval and path clips using 16 px FlutterTest text.
+The measured child remains 16 × 16 with baseline 12 in every clip
+mode, including no clip and antialiasing with a save layer. Both live
+and dry baseline queries agree, with the same retained clip object
+across mode changes.
+
+Incular now forwards the child's real and dry baseline through
+these clip proxies. Changing a clip remains a paint/hit policy
+rather than a reason to recalculate its text layout. The dry size
+and intrinsic queries pass through the same child. This authored
+comparison does not add original registration credit.
+Both authored pinned checks and 44 focused native checks passed; the
+clip baseline test was rerun with all four modes.
+
+## Pointer scopes and repaint boundaries preserve layout metrics
+
+The authored pinned proxy tests show that an empty Listener or
+MouseRegion reports the full bounded size (100 × 80), not the
+4 × 7 minimum. A real glyph under Listener, MouseRegion,
+IgnorePointer, AbsorbPointer or RepaintBoundary measures 16 × 16
+with baseline 12 in both dry and actual layout.
+
+Native empty input proxies now share their dry and real sizing
+policy. The childed input and repaint wrappers preserve both
+baseline metrics. Hit routing, semantics and retained layer ownership
+are unchanged. Four authored Flutter checks and 53 focused native
+checks passed. No original registration credit was added.
+
+## Opacity does not shift a baseline-aligned row
+
+The authored pinned proxy fixture fades 32 px text beside 16 px
+text across alpha 1, 0.5, 0, then 1. The retained row stays
+48 × 32 with baseline 24, placing the shorter text 12 px down.
+Incular's dry row already agreed, but its live Opacity proxy had
+discarded the taller child's baseline and left the sibling at y=0.
+The live proxy now preserves the child's baseline across the fade
+without changing compositor, hit, or semantics behavior. Five
+authored Flutter checks and 54 focused native tests passed. No
+original registration credit was added.
+
+Paint-only translation, scaling, rotation, and the corresponding
+scale and rotation transitions also retain their child's original
+16 × 16 layout and baseline 12. The actual query previously lost the
+baseline even when the dry query could find it. Both query paths now
+preserve the untransformed baseline; the paint transform still takes
+effect independently. Six pinned authored and 58 focused native
+checks passed. No original registration was added.
+
+A composed Offstage, clip, transform, opacity and repaint chain also
+preserves a custom child's separate alphabetic and ideographic
+baselines. Changing the ideographic value 20 → absent → 22 never
+changes alphabetic 10 or substitutes it for a missing policy.
+Seven pinned authored checks and 20 targeted native cases passed.
+
+ColoredBox, DecoratedBox and BackdropFilter also forward both
+baseline policies from the content, not from decoration or filter
+geometry. The pinned proxy probe checks a 16 × 40 box with actual
+and dry alphabetic 10 and ideographic 20. Incular previously
+dropped the colored child's baseline and substituted the
+alphabetic value through the decorated and backdrop proxies.
+Their actual queries now keep the two measurements distinct.
+
+The same probe now includes image blur, composed image filters and
+color filtering. They preserve the unchanged 16 × 40 box and both
+text baseline policies without changing the filtering or paint
+path. Pinned Flutter and targeted native layout/paint checks passed.
+This measures layout and baseline behavior, not filtered pixels.

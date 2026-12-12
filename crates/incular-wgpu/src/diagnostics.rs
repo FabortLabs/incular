@@ -17,12 +17,76 @@ impl GpuCounters {
             + self.stencil_pipeline_creations
     }
 }
+/// Draw calls by what they draw.
+///
+/// In [`GpuCounters::draw_breakdown`] every kind but `effects` accumulates
+/// as the draws are encoded. [`RenderStats::draw_breakdown`] is one frame's
+/// share, with `effects` holding the rest of that frame's draws.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DrawCallBreakdown {
+    /// Hard-edged, pixel-aligned rectangles.
+    pub rectangles: u64,
+    /// Rounded and antialiased rectangles, solid or gradient.
+    pub rounded_rects: u64,
+    /// Text: one draw per glyph-atlas page run.
+    pub text: u64,
+    /// Images, one draw per image and sampling.
+    pub images: u64,
+    /// Filled and stroked paths, identical ones instanced together.
+    pub paths: u64,
+    /// Stencil masks for rounded-rectangle and path clips.
+    pub clip_masks: u64,
+    /// Layers composited from textures of their own: opacity and effect
+    /// groups, retained layer images, shadows and blend modes.
+    pub layers: u64,
+    /// Everything else: blur and filter passes, backdrop captures and
+    /// presentation.
+    pub effects: u64,
+}
+
+impl DrawCallBreakdown {
+    /// The draws counted in `self` but not in `earlier`.
+    #[must_use]
+    pub const fn since(self, earlier: Self) -> Self {
+        Self {
+            rectangles: self.rectangles - earlier.rectangles,
+            rounded_rects: self.rounded_rects - earlier.rounded_rects,
+            text: self.text - earlier.text,
+            images: self.images - earlier.images,
+            paths: self.paths - earlier.paths,
+            clip_masks: self.clip_masks - earlier.clip_masks,
+            layers: self.layers - earlier.layers,
+            effects: self.effects - earlier.effects,
+        }
+    }
+
+    /// Every draw counted.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.rectangles
+            + self.rounded_rects
+            + self.text
+            + self.images
+            + self.paths
+            + self.clip_masks
+            + self.layers
+            + self.effects
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GpuCounters {
     pub frames: u64,
+    /// Draws encoded in every pass: window frames, offscreen groups and
+    /// layer-image captures.
     pub draw_calls: u64,
+    /// [`Self::draw_calls`] by what they drew; see [`DrawCallBreakdown`].
+    pub draw_breakdown: DrawCallBreakdown,
+    /// Rectangle instances in presented window frames.
     pub rectangle_instances: u64,
+    /// Glyph instances in presented window frames.
     pub glyph_instances: u64,
+    /// Image instances in presented window frames.
     pub image_instances: u64,
     /// Rectangle instance-buffer reallocations (legacy name retained).
     pub buffer_reallocations: u64,
@@ -34,6 +98,13 @@ pub struct GpuCounters {
     /// Glyph runs dropped before rasterization because they lie wholly
     /// outside the active clip rectangle.
     pub glyph_runs_culled: u64,
+    /// Glyph masks rasterized ahead of being drawn, for text culled just
+    /// outside a clip (see `WgpuRenderer::prefetch_glyphs`). Each is also
+    /// counted in `glyphs_rasterized`.
+    pub glyphs_prefetched: u64,
+    /// Prefetches declined because the atlas had no free space: prefetching
+    /// never evicts or grows the page budget.
+    pub glyph_prefetch_refusals: u64,
     pub glyph_atlas_uploads: u64,
     pub glyph_atlas_pages: u64,
     pub micro_glyph_rasters: u64,
@@ -60,9 +131,16 @@ pub struct GpuCounters {
     /// Glyph resolves skipped because the page budget is full and every
     /// page is protected by the current frame.
     pub glyph_pressure_skips: u64,
+    /// Times the glyph page budget grew because a frame needed a page
+    /// it would otherwise have evicted (one drawn within the last few frames).
+    pub glyph_budget_growths: u64,
+    /// The glyph atlas page budget: the configured base, grown while frames
+    /// thrash and decayed back after a calm.
+    pub glyph_page_budget: u64,
     /// Stale placements (evicted page generations) detected at resolve
     /// time and re-rasterized instead of drawn.
     pub glyph_stale_refreshes: u64,
+    /// The text share of [`Self::draw_calls`].
     pub text_draw_calls: u64,
     pub text_pipeline_creations: u64,
     pub rectangle_pipeline_creations: u64,
@@ -105,6 +183,9 @@ pub struct GpuCounters {
     pub path_gpu_uploads: u64,
     pub path_gpu_evictions: u64,
     pub path_draw_calls: u64,
+    /// Path batches drawn as extra instances of the previous path draw
+    /// (same mesh, gradient and clip) instead of a draw call of their own.
+    pub path_instances_merged: u64,
     pub path_triangles: u64,
     pub path_pipeline_creations: u64,
     pub composite_pipeline_creations: u64,
@@ -120,7 +201,7 @@ pub struct GpuCounters {
     pub surface_present_cached_bytes: usize,
     /// Frames that required a final premultiplied->straight presentation pass.
     pub surface_present_conversion_passes: u64,
-    /// Window `Depth24PlusStencil8` attachments, allocated by the first frame
+    /// Window clip stencil attachments, allocated by the first frame
     /// that draws a stencil clip. Recreations count attachments released by a
     /// physical surface resize.
     pub stencil_texture_creations: u64,
@@ -128,6 +209,8 @@ pub struct GpuCounters {
     pub stencil_pipeline_creations: u64,
     pub clip_rect_pushes: u64,
     pub clip_rrect_pushes: u64,
+    /// Zero-radius AA clips with exact device-pixel edges that needed only a scissor.
+    pub pixel_aligned_clip_elisions: u64,
     pub clip_path_pushes: u64,
     pub clip_pops: u64,
     pub stencil_mask_draws: u64,
@@ -140,6 +223,11 @@ pub struct GpuCounters {
     pub offscreen_stencil_texture_creations: u64,
     pub offscreen_texture_reuses: u64,
     pub offscreen_texture_evictions: u64,
+    /// Times the offscreen cache budget grew because a texture it evicted
+    /// to fit was rendered again within a few frames.
+    pub offscreen_budget_growths: u64,
+    /// The offscreen cache budget in bytes at the last frame.
+    pub offscreen_cache_budget_bytes: usize,
     pub offscreen_cached_bytes: usize,
     pub offscreen_peak_cached_bytes: usize,
     pub offscreen_render_passes: u64,
@@ -149,6 +237,17 @@ pub struct GpuCounters {
     /// Opacity layers drawn by fading their single image directly instead of
     /// through an isolated group texture.
     pub opacity_content_folds: u64,
+    /// Frames drawn from the batches of an earlier frame: the scene only
+    /// moved or faded slots, so only the slot table was rewritten.
+    pub slot_table_frames: u64,
+    /// Bytes written to the GPU slot table.
+    pub slot_table_upload_bytes: u64,
+    /// Instances left undrawn at either end of a batch because the slot
+    /// table kept them outside the batch's clip this frame.
+    pub slot_instances_skipped: u64,
+    /// Pictures drawn from the batches an earlier frame lowered them to:
+    /// the scene changed, but not the picture or where it is drawn.
+    pub pictures_reused: u64,
     pub max_offscreen_nesting_depth: u64,
     /// Retained effect/source transitions. Source counters are deliberately
     /// separate from filtered-result counters so parameter animation can be
@@ -174,8 +273,9 @@ pub struct GpuCounters {
     pub backdrop_capture_texels: u64,
     /// Pixels of blur results written (the blurred region, not the target).
     pub blur_output_texels: u64,
-    /// Queue submissions of effect passes; a blur records all its passes
-    /// into one.
+    /// Recordings of effect passes; a blur records all its passes in one.
+    /// They go into the frame's command encoder and reach the queue with
+    /// its other passes, counted by [`Self::queue_submissions`].
     pub effect_pass_submissions: u64,
     pub drop_shadow_composites: u64,
     pub drop_shadow_blur_reuses: u64,
@@ -194,6 +294,10 @@ pub struct GpuCounters {
     /// Matrix image-filter resamples rendered (`Transform.filterQuality`):
     /// one per stage whose source, map or size changed.
     pub matrix_filter_passes: u64,
+    /// Affine magnifier pieces drawn directly instead of resampling a texture.
+    pub projective_affine_direct_passes: u64,
+    /// Isolated solid strokes projected as meshes instead of filtered images.
+    pub projective_stroke_direct_passes: u64,
     /// General backdrop filter chains executed (a colour filter or a
     /// composition over a backdrop): one per stage per frame.
     pub backdrop_filter_chains: u64,
@@ -201,6 +305,8 @@ pub struct GpuCounters {
     /// re-rendered. A cached group reuses its masked pixels.
     pub shader_mask_passes: u64,
     pub color_matrix_fused_composites: u64,
+    /// Destination texels copied for precise isolated UNORM8 opacity restores.
+    pub opacity_restore_destination_texels: u64,
     pub blend_fixed_function_draws: u64,
     pub blend_destination_read_draws: u64,
     pub blend_intermediate_target_creations: u64,
@@ -218,11 +324,27 @@ pub struct GpuCounters {
     pub queue_submissions: u64,
     pub buffer_uploads: u64,
     pub buffer_upload_bytes: u64,
+    /// Queue writes of buffer bytes. Small writes wait for the frame's
+    /// submission, and those that continue each other in one buffer go
+    /// to the queue as one write.
+    pub queue_buffer_writes: u64,
     pub texture_upload_bytes: u64,
+    /// Instance streams not uploaded because the buffer already held
+    /// exactly the packed bytes.
+    pub instance_uploads_reused: u64,
+    /// Times the analytic clip table texture was created or grown. Steady
+    /// frames update it in place, so this stops climbing once the largest
+    /// clip stack has been seen.
+    pub soft_clip_table_allocations: u64,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {
+    /// Every draw this frame encoded, offscreen groups and effect passes
+    /// included: the total of [`Self::draw_breakdown`].
     pub draw_calls: u32,
+    /// Every draw this frame encoded, offscreen groups and effect passes
+    /// included, by what it drew.
+    pub draw_breakdown: DrawCallBreakdown,
     pub rectangle_instances: u32,
     pub glyph_instances: u32,
     pub image_instances: u32,
@@ -242,13 +364,15 @@ pub struct RenderStats {
     pub upload_bytes: u64,
     /// Texture pixel bytes written this frame (glyph atlas, images, LUTs).
     pub texture_upload_bytes: u64,
-    /// Queue submissions this frame (main pass plus any offscreen effects).
+    /// Queue submissions this frame. A frame submits its offscreen effects
+    /// and main pass together, early only when recording runs long.
     pub queue_submissions: u32,
     /// Batching/lowering duration in microseconds.
     pub prepare_us: u32,
-    /// Main-pass recording duration in microseconds.
+    /// Recording duration in microseconds: from the end of lowering to
+    /// presentation, less [`Self::submit_us`].
     pub encode_us: u32,
-    /// Final submit+present call duration in microseconds.
+    /// Microseconds in queue submissions after lowering plus presentation.
     pub submit_us: u32,
     /// Render pipelines created during this frame. Initialization and
     /// target-format changes aside, this must remain zero.
@@ -348,18 +472,15 @@ pub enum RendererError {
         "shader masks are not executed by this backend; remove the mask or await backend support"
     )]
     UnsupportedShaderMask,
-    /// A scene requested an active backdrop filter with a blend mode other
-    /// than `SrcOver`. Such a stage blends its whole layer (the filtered
-    /// backdrop and its child) into the parent, which the backend does not
-    /// isolate yet, so lowering fails the frame instead of drawing it
-    /// wrongly. `SrcOver` stages, and disabled or zero-sigma ones, execute.
-    /// Retained transport, hit testing, and semantics are unaffected.
-    #[error(
-        "backdrop filters with a blend mode other than srcOver are not executed by this backend; use srcOver or await backend support"
-    )]
+    /// The backend does not execute the requested backdrop blend mode.
+    /// SourceOver and disabled or zero-sigma stages are supported. The
+    /// native wgpu renderer also supports isolated Source, Multiply and Screen.
+    #[error("this backdrop filter blend mode is not supported by the backend")]
     UnsupportedBackdropFilter,
     #[error("opacity group target {width}x{height} exceeds GPU texture limit {limit}")]
     OffscreenTargetTooLarge { width: u32, height: u32, limit: u32 },
+    #[error("could not rasterize a retained layer image: {0}")]
+    RetainedLayerImage(String),
     #[error("GPU surface ran out of memory")]
     OutOfMemory,
     #[error("GPU profiler initialization failed: {0}")]
@@ -386,14 +507,22 @@ pub enum RendererError {
     SurfaceAcquisitionMismatch,
 }
 
+pub(crate) const fn supports_backdrop_blend(mode: BlendMode) -> bool {
+    matches!(mode, BlendMode::SrcOver)
+        || (!cfg!(incular_d3d11)
+            && matches!(
+                mode,
+                BlendMode::Src | BlendMode::Multiply | BlendMode::Screen
+            ))
+}
+
 /// Reports the explicit unsupported outcome for one flattened command:
 /// stages the backend cannot execute yet. Shader masks are not reported:
 /// every brush shader executes as a mask.
 /// Lowering consults this single decision site for every command, so hosts
 /// and tools can also query the support boundary without rendering. Returns `None` for everything
-/// the backend handles, including backdrop filters that blend with
-/// `SrcOver` and stages that pass through (disabled and zero-sigma backdrop
-/// filters).
+/// the backend handles, including supported backdrop blend modes and
+/// pass-through stages (disabled and zero-sigma backdrop filters).
 ///
 /// Limits: this examines one command only, not whether a whole scene
 /// will execute. It ignores traversal context, so a stage under a fully
@@ -416,14 +545,10 @@ pub fn unsupported_effect(command: &PaintCommand) -> Option<RendererError> {
             let active = incular_painting::backdrop_stage_is_active(
                 *blur,
                 *enabled,
-                *matrix,
+                matrix.as_deref().copied(),
                 image_filter.as_deref(),
             );
-            // Dilation and erosion have no backdrop pass.
-            let unexecutable = image_filter.as_deref().is_some_and(|filter| {
-                incular_painting::backdrop_image_filter_executable(filter).is_err()
-            });
-            (active && (*blend_mode != BlendMode::SrcOver || unexecutable))
+            (active && !supports_backdrop_blend(*blend_mode))
                 .then_some(RendererError::UnsupportedBackdropFilter)
         }
         _ => None,
@@ -441,8 +566,10 @@ pub enum FrameSkipReason {
     /// The backend timed out waiting for the next frame: transient
     /// congestion, retry on the next scheduled attempt.
     AcquisitionTimeout,
-    /// The window is occluded: nothing would be visible. The host waits
-    /// for unocclusion instead of spinning.
+    /// The backend reported the window occluded and acquired nothing. The
+    /// host retries with backoff: its own occlusion tracking parks windows
+    /// it knows are hidden, and the backend's view can lag the platform's
+    /// (a window just shown on macOS is not yet visible to Metal).
     SurfaceOccluded,
     /// The surface reported outdated configuration: the renderer already
     /// reconfigured inline, so the next attempt acquires fresh.
@@ -453,17 +580,22 @@ pub enum FrameSkipReason {
 }
 
 impl FrameSkipReason {
-    /// Whether the host should schedule another attempt. Unconfigured and
-    /// occluded surfaces wait for resize/unocclude events instead: retrying
-    /// immediately would spin full-frame work that cannot present.
-    /// Recovered surfaces and timeouts retry on the next scheduled frame;
+    /// Whether the host should schedule another attempt. Unconfigured
+    /// surfaces wait for a resize instead: retrying would spin full-frame
+    /// work that cannot present. Occluded acquisitions retry, because the
+    /// unocclusion event can arrive before the skipped frame settles and
+    /// would otherwise leave the window parked for good. Recovered surfaces
+    /// and timeouts retry on the next scheduled frame;
     /// each attempt performs at most one inline recovery, so retries are
     /// host-paced, never an in-call loop.
     #[must_use]
     pub const fn should_request_retry(&self) -> bool {
         match self {
-            Self::UnconfiguredSurface | Self::SurfaceOccluded => false,
-            Self::AcquisitionTimeout | Self::SurfaceReconfigured | Self::SurfaceRecreated => true,
+            Self::UnconfiguredSurface => false,
+            Self::AcquisitionTimeout
+            | Self::SurfaceOccluded
+            | Self::SurfaceReconfigured
+            | Self::SurfaceRecreated => true,
         }
     }
 
@@ -475,36 +607,43 @@ impl FrameSkipReason {
     }
 }
 
-/// The settled result of one frame attempt: either submitted and presented
-/// with its statistics, or skipped with its reason. Hosts must not infer
-/// presentation from counters or default statistics — match this type.
-/// Failures keep traveling the existing `RendererError` channel.
+/// The settled result of one frame attempt: submitted and presented with
+/// its statistics, already on screen, or skipped with its reason. Hosts must
+/// not infer presentation from counters or default statistics — match this
+/// type. Failures keep traveling the existing `RendererError` channel.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum FrameOutcome {
     Presented(RenderStats),
+    /// The surface already shows the requested scene (same
+    /// [`incular_rendering::SceneRevision`] and scale, contents intact), so
+    /// nothing was drawn or presented. The frame is settled: the window
+    /// shows what was asked for.
+    Unchanged,
     Skipped(FrameSkipReason),
 }
 
 impl FrameOutcome {
+    /// Whether the window shows the requested scene after this attempt:
+    /// a fresh presentation or an unchanged one.
     #[must_use]
     pub const fn presented(&self) -> bool {
-        matches!(self, Self::Presented(_))
+        matches!(self, Self::Presented(_) | Self::Unchanged)
     }
 
-    /// Statistics for a presented frame; `None` when skipped. There are no
-    /// statistics for attempts that never reached the surface.
+    /// Statistics for a presented frame; `None` when unchanged or skipped.
+    /// There are no statistics for attempts that drew nothing.
     #[must_use]
     pub const fn stats(&self) -> Option<&RenderStats> {
         match self {
             Self::Presented(stats) => Some(stats),
-            Self::Skipped(_) => None,
+            Self::Unchanged | Self::Skipped(_) => None,
         }
     }
 
     #[must_use]
     pub const fn skip_reason(&self) -> Option<FrameSkipReason> {
         match self {
-            Self::Presented(_) => None,
+            Self::Presented(_) | Self::Unchanged => None,
             Self::Skipped(reason) => Some(*reason),
         }
     }
@@ -514,7 +653,7 @@ impl FrameOutcome {
     #[must_use]
     pub const fn requests_retry(&self) -> bool {
         match self {
-            Self::Presented(_) => false,
+            Self::Presented(_) | Self::Unchanged => false,
             Self::Skipped(reason) => reason.should_request_retry(),
         }
     }
@@ -596,4 +735,15 @@ impl SurfaceAcquisitionStatus {
             Self::Validation => AcquisitionDisposition::Failed,
         }
     }
+}
+
+/// One retained picture's share of a frame's draws: how many draw batches
+/// it started. Draws that joined a batch an earlier picture started are
+/// not counted again, so a picture with many sources between two
+/// joinable ones is what breaks batching.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrawSource {
+    /// The picture layer whose commands started the batches.
+    pub picture: incular_painting::LayerId,
+    pub batches: u32,
 }

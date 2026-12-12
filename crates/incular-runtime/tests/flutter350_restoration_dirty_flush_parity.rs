@@ -364,3 +364,326 @@ fn the_shared_restoration_manager_reports_one_owned_lifetime() {
     assert_eq!(events[0].id, events[1].id);
     assert!(events.iter().all(|event| event.library == "services"));
 }
+
+// services/restoration_bucket_test.dart:65.
+#[test]
+fn child_values_return_removed_data_and_serialize_null_without_affecting_the_root() {
+    let mut fixture = Fixture::new();
+    fixture.frame();
+    let child = fixture.root.child(key("child1"));
+    let foo = key("foo");
+    let value3 = key("value3");
+    let value4 = key("value4");
+    let serialize = |fixture: &mut Fixture| {
+        assert!(fixture.app.flush_restoration());
+        fixture.frame();
+        fixture.drain_save();
+        let settled = fixture.handle.diagnostics();
+        assert_eq!(settled.dirty_generation, settled.persisted_generation);
+    };
+
+    let before_claim = fixture.handle.diagnostics();
+    let lease = fixture.handle.claim_scope(&child).unwrap();
+    assert_eq!(lease.debug_owner(), None);
+    let lease = lease.with_debug_owner("child-values-owner");
+    assert_eq!(lease.debug_owner().as_deref(), Some("child-values-owner"));
+    assert_eq!(
+        fixture.handle.diagnostics().save_requests,
+        before_claim.save_requests
+    );
+    assert_eq!(child.path().last(), Some(&key("child1")));
+    assert_eq!(child.get_json(&foo), Some(json!(22)));
+    assert_eq!(child.get_json(&key("bar")), None);
+    assert_eq!(fixture.root.get_json(&foo), None);
+    let baseline = fixture.handle.diagnostics();
+    assert_eq!(baseline.dirty_generation, baseline.persisted_generation);
+
+    child.set_json(&foo, json!(44));
+    assert_eq!(child.get_json(&foo), Some(json!(44)));
+    assert!(fixture.handle.diagnostics().dirty_generation > baseline.dirty_generation);
+    serialize(&mut fixture);
+    assert_eq!(
+        fixture.saved_state("application/child1/foo"),
+        Some(json!(44))
+    );
+
+    child.set_json(&value3, json!(true));
+    assert_eq!(child.get_json(&value3), Some(json!(true)));
+    serialize(&mut fixture);
+    assert_eq!(
+        fixture.saved_state("application/child1/value3"),
+        Some(json!(true))
+    );
+
+    assert_eq!(child.take_json(&foo), Some(json!(44)));
+    assert_eq!(child.get_json(&foo), None);
+    serialize(&mut fixture);
+    assert_eq!(fixture.saved_state("application/child1/foo"), None);
+    let before_missing = fixture.handle.diagnostics().save_requests;
+    assert_eq!(child.take_json(&value4), None);
+    assert_eq!(fixture.handle.diagnostics().save_requests, before_missing);
+
+    child.set_json(&value4, Value::Null);
+    assert_eq!(child.get_json(&value4), Some(Value::Null));
+    serialize(&mut fixture);
+    assert_eq!(
+        fixture.saved_state("application/child1/value4"),
+        Some(Value::Null)
+    );
+    assert_eq!(fixture.saved_state("application/value4"), None);
+    assert_eq!(lease.debug_owner().as_deref(), Some("child-values-owner"));
+    assert!(
+        !fixture
+            .document()
+            .to_string()
+            .contains("child-values-owner")
+    );
+
+    let mut reopened = Fixture::open(fixture.store.clone());
+    let restored = reopened.root.child(key("child1"));
+    let reopened_lease = reopened.handle.claim_scope(&restored).unwrap();
+    assert_eq!(reopened_lease.debug_owner(), None);
+    assert_eq!(restored.take_json(&value4), Some(Value::Null));
+    assert_eq!(restored.take_json(&value4), None);
+    serialize(&mut reopened);
+    assert_eq!(reopened.saved_state("application/child1/value4"), None);
+    assert_eq!(
+        reopened.saved_state("application/child1/value3"),
+        Some(json!(true))
+    );
+}
+
+#[test]
+fn a_mounted_root_persists_its_empty_scope_only_after_choosing_a_backend() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{
+        Builder, Directionality, RootRestorationScope, RootRestorationState, Text, TextDirection,
+        UnmanagedRestorationScope, current_restoration_scope,
+    };
+
+    for (inside_parent, pending) in [(true, false), (false, false), (false, true)] {
+        let mut parent = Fixture::new();
+        let mut fallback = Fixture::new();
+        let source = ValueNotifier::new(if pending {
+            RootRestorationState::Pending
+        } else {
+            RootRestorationState::Ready(Some(fallback.root.clone()))
+        });
+        let locations = Rc::new(RefCell::new(Vec::new()));
+        let mut view = Application::new({
+            let ambient = parent.root.child(key("enclosing"));
+            let source = source.clone();
+            let locations = locations.clone();
+            move |_| {
+                let observed = locations.clone();
+                let child = Builder::new(move |context| {
+                    observed.borrow_mut().push(
+                        current_restoration_scope(context)
+                            .unwrap()
+                            .path()
+                            .iter()
+                            .map(|key| key.as_str().to_owned())
+                            .collect::<Vec<_>>(),
+                    );
+                    Text::new("Hello").into()
+                });
+                let root =
+                    RootRestorationScope::new("root-child", child).root_state(source.clone());
+                let root: Widget = if inside_parent {
+                    UnmanagedRestorationScope::with_scope(ambient.clone(), root).into()
+                } else {
+                    root.into()
+                };
+                Directionality::new(TextDirection::Ltr, root).into()
+            }
+        })
+        .unwrap();
+        let constraints = Constraints::tight(Size::new(100., 100.));
+        let window = view.primary_window();
+        let initial = view
+            .run_window_frame_at(window, constraints, Instant::now())
+            .unwrap();
+        assert_eq!(initial.is_none(), pending);
+        assert_eq!(source.has_listeners(), !inside_parent);
+        if pending {
+            assert!(locations.borrow().is_empty());
+            assert!(!fallback.saved_scope("application/root-child"));
+            assert!(source.set_value(RootRestorationState::Ready(Some(fallback.root.clone()))));
+            assert!(
+                view.run_window_frame_at(window, constraints, Instant::now())
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert_eq!(
+            locations
+                .borrow()
+                .first()
+                .map(|path| path.join("/"))
+                .as_deref(),
+            Some(if inside_parent {
+                "application/enclosing/root-child"
+            } else {
+                "application/root-child"
+            })
+        );
+
+        for fixture in [&mut parent, &mut fallback] {
+            fixture.handle.flush();
+            fixture.drain_save();
+        }
+        assert_eq!(
+            parent.saved_scope("application/enclosing/root-child"),
+            inside_parent
+        );
+        assert_eq!(
+            fallback.saved_scope("application/root-child"),
+            !inside_parent
+        );
+        let store = if inside_parent { &parent } else { &fallback };
+        assert_eq!(
+            store.document()["state"],
+            json!({"application/child1/foo": 22})
+        );
+        let saves = store.handle.diagnostics().save_requests;
+        assert!(
+            view.run_window_frame_at(window, constraints, Instant::now())
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(store.handle.diagnostics().save_requests, saves);
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OldNamespace {
+    Empty,
+    NestedValue,
+    ExplicitClaim,
+    OtherMount,
+}
+
+#[test]
+fn moving_a_live_root_retires_its_old_bucket_after_the_fallback_is_ready() {
+    move_live_root(OldNamespace::Empty);
+}
+
+#[test]
+fn moving_a_root_keeps_persisted_values_and_other_live_owners() {
+    for protection in [
+        OldNamespace::NestedValue,
+        OldNamespace::ExplicitClaim,
+        OldNamespace::OtherMount,
+    ] {
+        move_live_root(protection);
+    }
+}
+
+fn move_live_root(protection: OldNamespace) {
+    use incular_core::ValueNotifier;
+    use incular_runtime::Runtime;
+    use incular_widgets::{
+        Directionality, GlobalKey, RootRestorationScope, RootRestorationState, SizedBox, Stack,
+        Text, TextDirection, UnmanagedRestorationScope,
+    };
+
+    let mut ambient = Fixture::new();
+    let mut fallback = Fixture::new();
+    let ambient_parent = ambient.root.child(key("enclosing"));
+    let old = ambient_parent.child(key("root-child"));
+    if protection == OldNamespace::NestedValue {
+        old.child(key("nested")).set_json(&key("value"), json!(27));
+    }
+    let _explicit = (protection == OldNamespace::ExplicitClaim)
+        .then(|| ambient.handle.claim_scope(&old).unwrap());
+    let _other_mount = (protection == OldNamespace::OtherMount).then(|| {
+        let mut runtime = Runtime::new(
+            RootRestorationScope::with_scope(
+                ambient_parent.clone(),
+                "root-child",
+                SizedBox::shrink(),
+            )
+            .into(),
+        )
+        .unwrap();
+        runtime
+            .run_frame(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        runtime
+    });
+    let source = ValueNotifier::new(RootRestorationState::Pending);
+    let root_key = GlobalKey::new();
+    let child_key = GlobalKey::new();
+    let build = |inside_scope| {
+        let child = Widget::from(Text::new("Hello")).with_key(child_key);
+        let root =
+            Widget::from(RootRestorationScope::new("root-child", child).root_state(source.clone()))
+                .with_key(root_key);
+        let (enclosed, outside): (Widget, Widget) = if inside_scope {
+            (root, SizedBox::shrink().into())
+        } else {
+            (SizedBox::shrink().into(), root)
+        };
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([
+                UnmanagedRestorationScope::with_scope(ambient_parent.clone(), enclosed).into(),
+                outside,
+            ]),
+        )
+        .into()
+    };
+    let bounds = Constraints::tight(Size::new(100., 100.));
+    let mut runtime = Runtime::new(build(true)).unwrap();
+    let root = runtime.tree().root().unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(!source.has_listeners());
+    let original = runtime.tree().element_with_key(&child_key.into()).unwrap();
+    ambient.handle.flush();
+    ambient.drain_save();
+    assert!(ambient.saved_scope("application/enclosing/root-child"));
+
+    runtime.schedule_update(root, build(false)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(source.has_listeners());
+    assert_eq!(
+        runtime.tree().element_with_key(&child_key.into()),
+        Some(original)
+    );
+    assert!(!fallback.saved_scope("application/root-child"));
+
+    source.set_value(RootRestorationState::Ready(Some(fallback.root.clone())));
+    runtime.run_frame(bounds).unwrap();
+    for fixture in [&mut ambient, &mut fallback] {
+        fixture.handle.flush();
+        fixture.drain_save();
+    }
+    assert!(fallback.saved_scope("application/root-child"));
+    assert_eq!(
+        runtime.tree().element_with_key(&child_key.into()),
+        Some(original)
+    );
+    assert_eq!(
+        ambient.saved_scope("application/enclosing/root-child"),
+        protection != OldNamespace::Empty
+    );
+    if protection == OldNamespace::NestedValue {
+        assert_eq!(
+            ambient.saved_state("application/enclosing/root-child/nested/value"),
+            Some(json!(27))
+        );
+    }
+
+    runtime.schedule_update(root, build(true)).unwrap();
+    runtime.run_frame(bounds).unwrap();
+    for fixture in [&mut ambient, &mut fallback] {
+        fixture.handle.flush();
+        fixture.drain_save();
+    }
+    assert!(ambient.saved_scope("application/enclosing/root-child"));
+    assert!(!fallback.saved_scope("application/root-child"));
+    assert_eq!(
+        runtime.tree().element_with_key(&child_key.into()),
+        Some(original)
+    );
+}

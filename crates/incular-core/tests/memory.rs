@@ -1,9 +1,6 @@
 //! Heap accounting through an installed `CountingAllocator`.
 
-use incular_core::memory::{CountingAllocator, heap_stats};
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+use incular_core::memory::heap_stats;
 
 const BLOCK: usize = 8 * 1024 * 1024;
 

@@ -54,12 +54,26 @@ and action for the same key replaces the default: the custom action
 fires once, while the checkbox value stays unchanged. Releases do
 not invoke either mapping.
 
-Incular also verifies native main Enter, keypad Enter, and Select
-against the same mounted control, and that Control chords do not
-trigger it. :101 is partial because the portable event path does not
-carry Flutter's GameButtonA or replicate its simulator transports.
-No full application key table or platform gamepad support is
-claimed. Three focused and 17 adjacent Rust tests passed.
+Native main Enter, keypad Enter, and Select are checked against the
+same mounted control, including unmodified presses and ignored Control
+chords. Select and GameButtonA are defaults only on non-web, non-Apple
+targets, matching the pinned key tables.
+
+The added mount test goes through Incular's raw-only and dual-stream
+key transit adapters. GameButtonA did not activate before the fix.
+The retained shortcut now matches the supplied logical identity, not
+the scan code or a portable unidentified key. GameButtonB with the
+same scan code, a portable event without the raw identity,
+Control+GameButtonA, and key-up all leave the control unchanged. Down and
+repeat each activate it once. All 18 focused native tests passed,
+including the editor, custom mappings, focus routing and raw packets.
+
+:101 is a paired difference: both explicit packet paths deliver the
+activation, but the portable key event cannot express Flutter's
+numeric key identity by itself. This does not verify OS gamepad
+delivery. In particular, the Android JNI path does not yet forward
+GameButtonA as a rich key packet. No full application key-table
+match is claimed.
 
 ## Named-route fallback delivery
 
@@ -148,3 +162,24 @@ All four pinned originals and both authored reference cases were rerun.
 Twenty focused native tests passed across app focus, stock and scoped
 shortcut activation, and route autofocus/restoration. This restores
 previously paired cases rather than incrementing coverage.
+
+## Focus on retained named pages
+
+The authored Flutter probe `widgets_app_named_editor_focus_test.dart`
+passes with an ordinary named page and with an editor in a nested home
+navigator. Tapping home focuses its editor, pushing the next named
+page autofocuses its editor, and Back restores the original editor's
+focus without another tap. Text input is delivered only to the
+currently focused editor, and the home editor stays mounted.
+
+The native baseline failed before Back: the next editor never got
+autofocus because the retained outgoing field still owned an element.
+The app now resolves focus when the mounted named route becomes active,
+after layout and explicit focus requests. It remembers a departing
+branch's actual focused element and node, restores it only if still
+mounted and eligible, and considers autofocus on first activation.
+An editor nested inside a still-active child navigator is remembered
+by the outer route that actually became hidden. The existing WidgetsApp
+scope and accessibility structure are unchanged. Both native cases
+and 43 nearby controls passed; these authored cases add no original
+registration credits.

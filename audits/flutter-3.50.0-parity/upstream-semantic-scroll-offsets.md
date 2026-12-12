@@ -45,3 +45,6 @@ jump request of 1500, including the pinned test font's measured
 settled edge. The two positive absolute-offset originals (:101,:132)
 now pair their expected directional action as well. Five authored
 Flutter checks and 33 targeted Rust tests passed.
+
+See [the retained direction-change probe](horizontal-list-live-direction-semantics.md)
+for an authored comparison of mirrored rendering and accessibility dispatch.

@@ -176,14 +176,11 @@ impl<Host: PreviewReloadHost> PreviewReloadCoordinator<Host> {
         &self,
         path: impl AsRef<Path>,
     ) -> Result<PreviewReload<Host::Previews>, PreviewReloadError<Host::Error>> {
-        let Some(event) = self.router.route(path) else {
-            return Ok(PreviewReload::Ignored);
-        };
         let mut stopped = self.stopped.subscribe();
         tokio::select! {
             biased;
             _ = stopped.wait_for(|closed| *closed) => Ok(PreviewReload::Stopped),
-            result = self.process(event) => result,
+            result = self.process(path.as_ref()) => result,
         }
     }
 
@@ -197,15 +194,15 @@ impl<Host: PreviewReloadHost> PreviewReloadCoordinator<Host> {
     where
         Host::Previews: Default,
     {
-        let Some(PreviewChange::Source(source)) = self.router.route(path) else {
-            return Ok(Host::Previews::default());
-        };
         let mut stopped = self.stopped.subscribe();
         tokio::select! {
             biased;
             _ = stopped.wait_for(|closed| *closed) => Ok(Host::Previews::default()),
             result = async {
                 let mut host = self.host.lock().await;
+                let Some(PreviewChange::Source(source)) = self.router.route(path) else {
+                    return Ok(None);
+                };
                 self.lookup(&mut host, &source).await
             } => result.map(Option::unwrap_or_default),
         }
@@ -213,9 +210,14 @@ impl<Host: PreviewReloadHost> PreviewReloadCoordinator<Host> {
 
     async fn process(
         &self,
-        change: PreviewChange,
+        path: &Path,
     ) -> Result<PreviewReload<Host::Previews>, PreviewReloadError<Host::Error>> {
         let mut host = self.host.lock().await;
+        // A queued event must be admitted against the scope that is live
+        // after any earlier manifest refresh, not against its old routes.
+        let Some(change) = self.router.route(path) else {
+            return Ok(PreviewReload::Ignored);
+        };
         let source = match change {
             PreviewChange::Manifest(path) => {
                 host.refresh_manifest(&path)

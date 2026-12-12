@@ -8,14 +8,13 @@
 use incular_core::finite_non_negative;
 use std::{cell::RefCell, rc::Rc};
 
+use incular_animation::DoubleAnimation;
 use incular_config::{Axis, Clip, EdgeInsets, WidgetDefaults};
 use incular_scroll::{ScrollController, ScrollPhysics};
 
-use super::Sliver;
-use crate::{Listener, SliverReorderController, SliverReorderableList, Widget};
-use crate::{tree::Key, tree::WidgetKind};
-
-const LISTENER_MARKER_PREFIX: &str = "\u{1f}incular-reorderable-listener:";
+use super::{ListItemExtentBuilder, ReorderItemProxyDecorator, Sliver};
+use crate::{Listener, MetaData, SliverReorderController, SliverReorderableList, Widget};
+use crate::{raw_input::RawInputKind, tree::WidgetKind};
 
 /// Internal description left by a reorderable drag-start listener until its
 /// containing reorderable sliver materializes the row.
@@ -26,44 +25,19 @@ pub(crate) struct ReorderableListenerSpec {
     pub(crate) delayed: bool,
 }
 
-fn marker_key(spec: ReorderableListenerSpec) -> Key {
-    Key::String(format!(
-        "{LISTENER_MARKER_PREFIX}{}:{}:{}",
-        if spec.delayed { 'd' } else { 'i' },
-        if spec.enabled { 'e' } else { 'x' },
-        spec.index
-    ))
-}
-
 fn marker_spec(widget: &Widget) -> Option<ReorderableListenerSpec> {
-    let Key::String(value) = widget.key()? else {
+    let WidgetKind::RawInput {
+        kind,
+        child: Some(_),
+        ..
+    } = widget.kind()
+    else {
         return None;
     };
-    let value = value.strip_prefix(LISTENER_MARKER_PREFIX)?;
-    let mut fields = value.split(':');
-    let delayed = match fields.next()? {
-        "d" => true,
-        "i" => false,
-        _ => return None,
+    let RawInputKind::MetaData { data, .. } = kind.as_ref() else {
+        return None;
     };
-    let enabled = match fields.next()? {
-        "e" => true,
-        "x" => false,
-        _ => return None,
-    };
-    let index = fields.next()?.parse().ok()?;
-    fields.next().is_none().then_some(ReorderableListenerSpec {
-        index,
-        enabled,
-        delayed,
-    })
-}
-
-fn empty_widget() -> Widget {
-    Widget::box_(
-        incular_core::Size::ZERO,
-        incular_core::Color::rgba(0, 0, 0, 0),
-    )
+    data.downcast_ref::<ReorderableListenerSpec>().copied()
 }
 
 /// Removes one listener marker and replaces it with the widget made by
@@ -80,26 +54,21 @@ pub(crate) fn install_listener(
         return None;
     }
     if let Some(spec) = marker_spec(widget) {
-        let mut marked = std::mem::replace(widget, empty_widget());
-        let kind = std::mem::replace(
-            marked.kind_mut(),
-            WidgetKind::Box {
-                size: incular_core::Size::ZERO,
-                color: incular_core::Color::rgba(0, 0, 0, 0),
-            },
-        );
-        let child = match kind {
-            WidgetKind::RawInput {
-                child: Some(child), ..
-            } => child,
-            other => {
-                *marked.kind_mut() = other;
-                marked.set_key(None);
-                marked
-            }
+        let key = widget.key().cloned();
+        let WidgetKind::RawInput { child, .. } = widget.kind_mut() else {
+            unreachable!("listener marker must be raw input");
         };
+        let child = child.take().expect("listener marker has a child");
         *widget = if spec.enabled {
-            wrap(child, spec)
+            let mut wrapped = wrap(child, spec);
+            wrapped.set_key(key);
+            wrapped
+        } else if key.is_some() {
+            // Keep the disabled listener's own key without replacing a
+            // distinct key on its child.
+            let mut listener = Widget::from(Listener::new(child));
+            listener.set_key(key);
+            listener
         } else {
             child
         };
@@ -121,7 +90,9 @@ pub(crate) fn install_listener(
         | WidgetKind::ClipRect { child, .. }
         | WidgetKind::ClipRRect { child, .. }
         | WidgetKind::FittedBox { child, .. }
+        | WidgetKind::Transform { child, .. }
         | WidgetKind::Colored { child, .. }
+        | WidgetKind::Decorated { child, .. }
         | WidgetKind::Limited { child, .. }
         | WidgetKind::Placeholder { child, .. }
         | WidgetKind::Fractional { child, .. }
@@ -131,6 +102,7 @@ pub(crate) fn install_listener(
         | WidgetKind::Unconstrained { child, .. }
         | WidgetKind::ClipPath { child, .. }
         | WidgetKind::Align { child, .. }
+        | WidgetKind::Padding { child, .. }
         | WidgetKind::Constrained { child, .. } => child
             .as_mut()
             .and_then(|child| install_listener(child, wrap)),
@@ -139,8 +111,6 @@ pub(crate) fn install_listener(
         | WidgetKind::SelectionListener { child, .. }
         | WidgetKind::IndexedSemantics { child, .. }
         | WidgetKind::SemanticsDebugger { child, .. }
-        | WidgetKind::Decorated { child, .. }
-        | WidgetKind::Padding { child, .. }
         | WidgetKind::Baseline { child, .. }
         | WidgetKind::RepaintBoundary { child, .. }
         | WidgetKind::AnimationTicker { child, .. }
@@ -161,12 +131,14 @@ pub(crate) fn install_listener(
         | WidgetKind::PersistentHeader { child, .. }
         | WidgetKind::NotificationListener { child, .. }
         | WidgetKind::Translate { child, .. }
-        | WidgetKind::Transform { child, .. }
+        | WidgetKind::InlineScale { child, .. }
         | WidgetKind::Scale { child, .. }
         | WidgetKind::Affine { child, .. }
         | WidgetKind::Rotation { child, .. }
         | WidgetKind::Opacity { child, .. }
+        | WidgetKind::ImageFilterChain { child, .. }
         | WidgetKind::Blur { child, .. }
+        | WidgetKind::ViewportStretch { child, .. }
         | WidgetKind::DropShadow { child, .. }
         | WidgetKind::Blend { child, .. }
         | WidgetKind::AnnotatedRegion { child, .. }
@@ -213,9 +185,7 @@ fn contains_marker(widget: &Widget) -> bool {
 }
 
 fn listener_widget(child: Widget, spec: ReorderableListenerSpec) -> Widget {
-    let mut listener: Widget = Listener::new(child).into();
-    listener.set_key(Some(marker_key(spec)));
-    listener
+    MetaData::new(spec).child(child).into()
 }
 
 /// A wrapper that starts a reorder drag as soon as its pointer sequence
@@ -347,8 +317,10 @@ pub struct ReorderableList {
     on_reorder_item: Option<Rc<dyn Fn(usize, usize)>>,
     on_reorder_start: Option<Rc<dyn Fn(usize)>>,
     on_reorder_end: Option<Rc<dyn Fn(usize)>>,
+    auto_scroll_velocity: f32,
+    proxy_decorator: Option<Rc<ReorderItemProxyDecorator>>,
     item_extent: Option<f32>,
-    item_extent_builder: Option<Rc<dyn Fn(usize) -> f32>>,
+    item_extent_builder: Option<ListItemExtentBuilder>,
     prototype_item: Option<Widget>,
     scroll_direction: Axis,
     reverse: bool,
@@ -362,6 +334,13 @@ pub struct ReorderableList {
 
 impl ReorderableList {
     /// Creates a lazy reorderable list with `item_count` logical children.
+    ///
+    /// As with the sliver form, signed counts must be validated before construction.
+    ///
+    /// ```compile_fail,E0600
+    /// use incular_widgets::{ReorderableList, SizedBox};
+    /// let invalid = ReorderableList::new(-1, |_| SizedBox::shrink());
+    /// ```
     #[must_use]
     pub fn new<W>(item_count: usize, builder: impl Fn(usize) -> W + 'static) -> Self
     where
@@ -375,6 +354,8 @@ impl ReorderableList {
             on_reorder_item: None,
             on_reorder_start: None,
             on_reorder_end: None,
+            auto_scroll_velocity: super::sliver_lists::DEFAULT_REORDER_AUTO_SCROLL_VELOCITY,
+            proxy_decorator: None,
             item_extent: None,
             item_extent_builder: None,
             prototype_item: None,
@@ -440,15 +421,34 @@ impl ReorderableList {
         self
     }
 
+    /// Receives the insertion index before the dragged row is removed.
     #[must_use]
     pub fn on_reorder_end(mut self, callback: impl Fn(usize) + 'static) -> Self {
         self.on_reorder_end = Some(Rc::new(callback));
         self
     }
 
+    /// Decorates only the floating drag item using its lift/drop animation.
+    #[must_use]
+    pub fn proxy_decorator(
+        mut self,
+        decorator: impl Fn(Widget, usize, DoubleAnimation) -> Widget + 'static,
+    ) -> Self {
+        self.proxy_decorator = Some(Rc::new(decorator));
+        self
+    }
+
+    /// Sets scroll speed while a drag proxy extends beyond the viewport.
+    /// The Flutter default is 50; zero disables edge scrolling.
+    #[must_use]
+    pub fn auto_scroller_velocity_scalar(mut self, velocity: f32) -> Self {
+        self.auto_scroll_velocity = finite_non_negative(velocity);
+        self
+    }
+
     #[must_use]
     pub fn item_extent(mut self, extent: f32) -> Self {
-        self.item_extent = extent.is_finite().then_some(extent.max(1.));
+        self.item_extent = extent.is_finite().then_some(extent.max(0.));
         self.item_extent_builder = None;
         self.prototype_item = None;
         self
@@ -456,7 +456,20 @@ impl ReorderableList {
 
     #[must_use]
     pub fn item_extent_builder(mut self, builder: impl Fn(usize) -> f32 + 'static) -> Self {
-        self.item_extent_builder = Some(Rc::new(builder));
+        self.item_extent_builder = Some(ListItemExtentBuilder::Indexed(Rc::new(builder)));
+        self.item_extent = None;
+        self.prototype_item = None;
+        self
+    }
+
+    /// Constrains each visual slot using its live sliver layout dimensions.
+    /// Returning `None` ends the list at that slot.
+    #[must_use]
+    pub fn item_extent_builder_with_dimensions(
+        mut self,
+        builder: impl Fn(usize, incular_scroll::SliverLayoutDimensions) -> Option<f32> + 'static,
+    ) -> Self {
+        self.item_extent_builder = Some(ListItemExtentBuilder::WithDimensions(Rc::new(builder)));
         self.item_extent = None;
         self.prototype_item = None;
         self
@@ -532,11 +545,24 @@ impl From<ReorderableList> for Widget {
             builder(index)
         })
         .controller(order_controller)
+        .auto_scroller_velocity_scalar(value.auto_scroll_velocity)
         .require_drag_listener(true);
+        if let Some(decorator) = value.proxy_decorator {
+            sliver = sliver
+                .proxy_decorator(move |child, index, animation| decorator(child, index, animation));
+        }
         if let Some(item_extent) = value.item_extent {
             sliver = sliver.item_extent(item_extent);
         } else if let Some(item_extent_builder) = value.item_extent_builder {
-            sliver = sliver.item_extent_builder(move |index| item_extent_builder(index));
+            sliver = match item_extent_builder {
+                ListItemExtentBuilder::Indexed(builder) => {
+                    sliver.item_extent_builder(move |index| builder(index))
+                }
+                ListItemExtentBuilder::WithDimensions(builder) => sliver
+                    .item_extent_builder_with_dimensions(move |index, dimensions| {
+                        builder(index, dimensions)
+                    }),
+            };
         } else if let Some(prototype_item) = value.prototype_item {
             sliver = sliver.prototype_item(prototype_item);
         }
@@ -560,6 +586,9 @@ impl From<ReorderableList> for Widget {
                 inner: RefCell::new(render_sliver),
                 padding: padding.into(),
                 safe_padding: None,
+                resolved_main_axis: None,
+                #[cfg(debug_assertions)]
+                debug_padding: None,
             });
         }
         let inherit = value

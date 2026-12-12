@@ -57,12 +57,10 @@ fn the_mark_is_centered_in_the_largest_square() {
         .collect();
     let light = Brush::Solid(Color::rgba(0x54, 0xC5, 0xF8, 0xFF));
     let dark = Brush::Solid(Color::rgba(0x01, 0x57, 0x9B, 0xFF));
-    assert_eq!(fills[..3], [light.clone(), light, dark]);
-    assert!(matches!(fills[3], Brush::LinearGradient(_)));
-    assert!(commands.iter().any(|command| matches!(
-        command,
-        PaintCommand::Rect { color, .. } if *color == Color::rgba(0x29, 0xB6, 0xF6, 0xFF)
-    )));
+    // The rotated overlap is a path, as Flutter rasterizes it.
+    let medium = Brush::Solid(Color::rgba(0x29, 0xB6, 0xF6, 0xFF));
+    assert_eq!(fills[..4], [light.clone(), light, dark, medium]);
+    assert!(matches!(fills[4], Brush::LinearGradient(_)));
 }
 
 fn assert_close(actual: f32, expected: f32) {

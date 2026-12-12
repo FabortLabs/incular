@@ -13,9 +13,13 @@ status lookup reads only the manifest.
 A malformed manifest returns no frame and reaches the awaiting native
 cache query and the stream's error listener without asking for pixels.
 Flutter's original stream-listener test (34) matches that behavior.
-The cache-location original (54) stays partial: Flutter reports through
-a global error hook and completes with null; native callers receive a
-typed error from the status query instead.
+The cache-location original (:54) passed. Incular's bundle and custom
+provider status queries can now report the same key failure to a supplied
+hook once and return no status. No pixel load or cache admission occurs;
+a successful status query also leaves eviction order alone. This is a
+paired difference: Flutter uses a global error hook, while the Rust API
+accepts an explicit reporter and retains a separate typed result path for
+bundle callers.
 
-Both pinned originals, two authored pinned Flutter probes, and all 38
-native bundle-image cache tests passed.
+Both pinned originals and the 38 bundle-cache and six custom-cache tests
+passed. The two earlier authored pinned probes also passed.

@@ -200,4 +200,32 @@ fn retained_flex_defaults_match_the_public_layout_values() {
     assert_eq!(flex.cross_axis_alignment, CrossAxisAlignment::Center);
     assert_eq!(flex.vertical_direction, VerticalDirection::Down);
     assert_eq!(flex.spacing, 0.);
+
+    use incular_widgets::Directionality;
+    let cold = Runtime::new(flex.clone().text_direction(TextDirection::Ltr).into()).unwrap();
+    let cold_root = cold.tree().root().unwrap();
+    let cold_render = cold.tree().render_id(cold_root).unwrap();
+    assert_eq!(cold.tree().element_layout_size(cold_root), None);
+    assert_eq!(cold.tree().render_needs_layout(cold_render), Some(true));
+    assert_eq!(cold.tree().render_needs_paint(cold_render), Some(true));
+    drop(cold);
+
+    let flex = Flex {
+        children: vec![child(0, Size::new(30., 10.)), child(1, Size::new(20., 30.))],
+        ..flex
+    };
+    let flow = Widget::from(flex).with_key("default flex");
+    let mut runtime = Runtime::new(Directionality::new(TextDirection::Ltr, flow).into()).unwrap();
+    runtime.run_frame(Constraints::at_most(200., 100.)).unwrap();
+    let tree = runtime.tree();
+    let id = tree.element_with_key(&"default flex".into()).unwrap();
+    let render = tree.render_id(id).unwrap();
+    let rect =
+        |x, y, w, h| Rect::from_origin_size(incular_core::Offset::new(x, y), Size::new(w, h));
+    assert_eq!(tree.element_bounds(id), Some(rect(0., 0., 200., 30.)));
+    let bounds = |key| tree.element_bounds(tree.element_with_key(&Key::Value(key)).unwrap());
+    assert_eq!(bounds(0), Some(rect(0., 10., 30., 10.)));
+    assert_eq!(bounds(1), Some(rect(30., 0., 20., 30.)));
+    assert_eq!(tree.render_needs_layout(render), Some(false));
+    assert_eq!(tree.render_needs_paint(render), Some(false));
 }

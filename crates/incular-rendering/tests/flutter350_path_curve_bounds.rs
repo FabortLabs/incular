@@ -65,3 +65,67 @@ fn flutter_350_path_bounds_include_bezier_control_points() {
     assert_eq!(same_curve.id(), quadratic.id());
     assert_eq!(same_curve.bounds(), quadratic.bounds());
 }
+
+#[test]
+fn rational_conic_bounds_retain_the_source_control_through_append_and_transform() {
+    let mut builder = Path::builder();
+    builder
+        .move_to(Offset::new(4., 6.))
+        .conic_to(Offset::new(50., -70.), Offset::new(80., 25.), 0.4)
+        .line_to(Offset::new(88., 40.));
+    let path = builder.build();
+    assert_eq!(path.bounds(), Some(rect(4., -70., 84., 110.)));
+    let extent = path.tight_bounds().unwrap();
+    assert!(
+        extent.origin.y > -70.,
+        "culling uses the actual curve: {extent:?}"
+    );
+
+    let mut copy = Path::builder();
+    copy.move_to(Offset::new(10., 4.))
+        .line_to(Offset::new(20., 7.));
+    copy.append(&path.transformed(Transform::translation(Offset::new(5., -3.))));
+    let copy = copy.build();
+    assert_eq!(copy.bounds(), Some(rect(9., -73., 84., 110.)));
+    let quarter_turn = Transform::from_kurbo(kurbo::Affine::new([0., 1., -1., 0., 0., 0.]));
+    assert_eq!(
+        path.transformed(quarter_turn).bounds(),
+        Some(rect(-40., 4., 110., 84.))
+    );
+    assert_eq!(path.transformed(Transform::IDENTITY).id(), path.id());
+    for weight in [2., 1_000.] {
+        let mut path = Path::builder();
+        path.move_to(Offset::new(4., 6.))
+            .conic_to(Offset::new(50., -70.), Offset::new(80., 25.), weight)
+            .line_to(Offset::new(88., 40.));
+        assert_eq!(path.build().bounds(), Some(rect(4., -70., 84., 110.)));
+    }
+}
+
+#[test]
+fn pending_move_is_not_a_reported_control_until_drawn_or_closed() {
+    let mut path = Path::builder();
+    path.move_to(Offset::new(1., 2.))
+        .line_to(Offset::new(4., 6.))
+        .move_to(Offset::new(22., 24.));
+    assert_eq!(path.build().bounds(), Some(rect(1., 2., 3., 4.)));
+
+    let mut path = Path::builder();
+    path.move_to(Offset::new(1., 2.))
+        .line_to(Offset::new(4., 6.))
+        .move_to(Offset::new(22., 24.))
+        .close();
+    assert_eq!(path.build().bounds(), Some(rect(1., 2., 21., 22.)));
+
+    let mut path = Path::builder();
+    path.move_to(Offset::new(1., 2.))
+        .close()
+        .move_to(Offset::new(22., 24.));
+    assert_eq!(path.build().bounds(), Some(rect(1., 2., 0., 0.)));
+
+    let mut path = Path::builder();
+    path.move_to(Offset::new(4., 6.))
+        .conic_to(Offset::new(50., -70.), Offset::new(80., 25.), 0.4)
+        .move_to(Offset::new(800., 750.));
+    assert_eq!(path.build().bounds(), Some(rect(4., -70., 76., 95.)));
+}

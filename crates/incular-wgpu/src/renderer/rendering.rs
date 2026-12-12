@@ -2,10 +2,45 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+use super::frame_commands::CommandLease;
+
 /// Staging capacity a stream keeps however little the last upload used.
-const STAGING_RETAIN_BYTES: usize = 256 * 1024;
+pub(super) const STAGING_RETAIN_BYTES: usize = 256 * 1024;
+
+/// How long recorded passes may wait for the frame's submission, in
+/// microseconds. Each submission costs tens of microseconds of driver
+/// work, so twenty blurred groups submitted one by one spent more time
+/// submitting than recording; one submission at the end of the frame
+/// instead leaves the GPU idle until the CPU is done. Measured on DX12
+/// (`effect_frames`, `clipped_frames`): 150 µs and 250 µs keep the
+/// overlap, 500 µs loses part of it for an eight-group capture once the
+/// groups share one encoder, and 1 ms loses it.
+const SUBMIT_AFTER_US: u32 = 250;
 
 impl WgpuRenderer {
+    /// The square and rounded pipelines for a rounded-rectangle batch: solid
+    /// batches read compact instances.
+    fn rrect_pipelines(
+        &self,
+        gradient: Option<GradientId>,
+    ) -> (&DeferredPipeline, &DeferredPipeline) {
+        if gradient.is_none() {
+            (
+                &self.solid_square_rect_pipeline,
+                &self.solid_rounded_rect_pipeline,
+            )
+        } else {
+            (&self.square_rect_pipeline, &self.rounded_rect_pipeline)
+        }
+    }
+    fn glyph_pipeline(&self, clear: bool) -> &DeferredPipeline {
+        if clear {
+            &self.clear_text_pipeline
+        } else {
+            &self.text_pipeline
+        }
+    }
+
     pub(super) fn ensure_rectangle_capacity(&mut self, required: usize) -> bool {
         if required <= self.instance_capacity {
             return false;
@@ -45,15 +80,109 @@ impl WgpuRenderer {
     pub(super) fn write_counted(&mut self, buffer: wgpu::Buffer, offset: u64, data: &[u8]) {
         self.counters.buffer_uploads += 1;
         self.counters.buffer_upload_bytes += data.len() as u64;
-        self.queue.write_buffer(&buffer, offset, data);
+        self.uploads.write(&self.queue, &buffer, offset, data);
     }
+    /// The buffer of instance stream `index`, in the order
+    /// [`Self::upload_instance_data`] packs them.
+    fn stream_buffer(&self, index: usize) -> &wgpu::Buffer {
+        match index {
+            0 => &self.instances,
+            1 => &self.glyph_instances,
+            2 => &self.image_instances,
+            3 => &self.rounded_rect_instances,
+            4 => &self.path_instances,
+            _ => &self.composite_instances,
+        }
+    }
+    /// Replaces stream `index`'s buffer with one of at least `bytes`.
+    /// Passes recorded against the old buffer keep it alive.
+    fn grow_stream(&mut self, index: usize, bytes: usize) {
+        fn count<T>(bytes: usize) -> usize {
+            bytes.div_ceil(std::mem::size_of::<T>()).next_power_of_two()
+        }
+        let device = &self.device;
+        match index {
+            0 => {
+                self.instance_capacity = count::<GpuInstance>(bytes);
+                self.instances = create_instance_buffer(device, self.instance_capacity);
+                self.counters.buffer_reallocations += 1;
+            }
+            1 => {
+                self.glyph_instance_capacity = count::<GpuGlyphInstance>(bytes);
+                self.glyph_instances = create_glyph_buffer(device, self.glyph_instance_capacity);
+                self.counters.glyph_instance_buffer_reallocations += 1;
+            }
+            2 => {
+                self.image_instance_capacity = count::<GpuImageInstance>(bytes);
+                self.image_instances = create_image_buffer(device, self.image_instance_capacity);
+            }
+            3 => {
+                self.rounded_rect_instance_capacity = count::<GpuRRectInstance>(bytes);
+                self.rounded_rect_instances =
+                    create_rrect_buffer(device, self.rounded_rect_instance_capacity);
+            }
+            4 => {
+                self.path_instance_capacity = count::<GpuPathInstance>(bytes);
+                self.path_instances =
+                    create_path_instance_buffer(device, self.path_instance_capacity);
+            }
+            _ => {
+                self.composite_instance_capacity = count::<GpuCompositeInstance>(bytes);
+                self.composite_instances =
+                    create_composite_buffer(device, self.composite_instance_capacity);
+            }
+        }
+    }
+    /// Writes `data` after everything stream `index` received since the
+    /// last submission and returns its byte offset. A full buffer is
+    /// replaced by a larger one rather than overwritten, so the frame still
+    /// needs a single submission. `data` comes back empty when it became
+    /// the record of what the buffer holds from its start.
+    fn append_stream(&mut self, index: usize, data: &mut Vec<u8>) -> u64 {
+        let buffer = self.stream_buffer(index);
+        let mut offset = match &self.instance_cursor[index] {
+            (Some(held), offset) if held == buffer => *offset,
+            _ => 0,
+        };
+        if offset + data.len() as u64 > buffer.size() {
+            self.grow_stream(index, (offset as usize + data.len()).max(data.len()));
+            offset = 0;
+        }
+        let buffer = self.stream_buffer(index).clone();
+        let end = offset + data.len() as u64;
+        // A buffer that holds these bytes at the start already, from the
+        // last frame, needs no write.
+        let reused = offset == 0
+            && self.instance_uploaded_to[index].as_ref() == Some(&buffer)
+            && self.instance_uploaded[index].starts_with(data);
+        if reused {
+            self.counters.instance_uploads_reused += 1;
+        } else {
+            self.write_counted(buffer.clone(), offset, data);
+            if offset == 0 {
+                // Swapped rather than copied: the record costs nothing.
+                std::mem::swap(data, &mut self.instance_uploaded[index]);
+                data.clear();
+                self.instance_uploaded_to[index] = Some(buffer.clone());
+            } else {
+                // Only the prefix before this write is still known.
+                let known = &mut self.instance_uploaded[index];
+                known.truncate(known.len().min(offset as usize));
+            }
+        }
+        self.instance_cursor[index] = (Some(buffer), end);
+        offset
+    }
+    /// Packs the instance streams of `batches` and uploads each after the
+    /// earlier uploads of this frame. Returns where each stream starts, for
+    /// [`Self::encode_batches`].
     pub(super) fn upload_instance_data(
         &mut self,
         batches: BatchSpan<'_>,
         scale: f32,
         width: u32,
         height: u32,
-    ) {
+    ) -> [u64; 6] {
         // Draw order stays in `batches`. Pack each vertex stream in that same
         // order, then make one queue write per stream instead of one allocation
         // per draw batch. The staging vectors are retained across uploads, so
@@ -64,7 +193,9 @@ impl WgpuRenderer {
         }
         for batch in batches.iter() {
             match batch {
-                DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
+                DrawBatch::Rectangles {
+                    clip, instances, ..
+                } if *clip != ClipState::Empty => {
                     for instance in instances {
                         streams[0].extend_from_slice(bytemuck::bytes_of(&logical_instance(
                             *instance,
@@ -85,20 +216,44 @@ impl WgpuRenderer {
                     streams[2].extend_from_slice(bytemuck::cast_slice(instances));
                 }
                 DrawBatch::RoundedRects {
-                    clip, instances, ..
+                    clip,
+                    gradient,
+                    instances,
+                    ..
                 } if *clip != ClipState::Empty => {
-                    streams[3].extend_from_slice(bytemuck::cast_slice(instances));
+                    if gradient.is_some() {
+                        streams[3].extend_from_slice(bytemuck::cast_slice(instances));
+                    } else {
+                        for instance in instances {
+                            streams[3].extend_from_slice(bytemuck::bytes_of(
+                                &GpuSolidRRectInstance::from(instance),
+                            ));
+                        }
+                    }
                 }
                 DrawBatch::StencilRRect { clip, instance, .. } if *clip != ClipState::Empty => {
                     streams[3].extend_from_slice(bytemuck::bytes_of(instance));
                 }
-                DrawBatch::Path { clip, instance, .. }
-                | DrawBatch::StencilPath { clip, instance, .. }
-                    if *clip != ClipState::Empty =>
-                {
+                DrawBatch::Path {
+                    clip,
+                    instance,
+                    more,
+                    ..
+                } if *clip != ClipState::Empty => {
                     streams[4].extend_from_slice(bytemuck::bytes_of(instance));
+                    streams[4].extend_from_slice(bytemuck::cast_slice(more));
+                }
+                DrawBatch::StencilPath {
+                    clip,
+                    instance,
+                    more,
+                    ..
+                } if *clip != ClipState::Empty => {
+                    streams[4].extend_from_slice(bytemuck::bytes_of(instance));
+                    streams[4].extend_from_slice(bytemuck::cast_slice(more));
                 }
                 DrawBatch::Offscreen { clip, instance, .. }
+                | DrawBatch::RetainedLayerImage { clip, instance, .. }
                 | DrawBatch::Filtered { clip, instance, .. }
                 | DrawBatch::Shadow { clip, instance, .. }
                 | DrawBatch::Blend { clip, instance, .. }
@@ -109,22 +264,28 @@ impl WgpuRenderer {
                 _ => {}
             }
         }
+        let mut bases = [0; 6];
         for (index, data) in streams.iter_mut().enumerate() {
-            if !data.is_empty() {
-                let buffer = match index {
-                    0 => &self.instances,
-                    1 => &self.glyph_instances,
-                    2 => &self.image_instances,
-                    3 => &self.rounded_rect_instances,
-                    4 => &self.path_instances,
-                    _ => &self.composite_instances,
-                }
-                .clone();
-                self.write_counted(buffer, 0, data);
-            }
             self.instance_staging_peak[index] = self.instance_staging_peak[index].max(data.len());
+            if !data.is_empty() {
+                bases[index] = self.append_stream(index, data);
+            }
         }
         self.instance_staging = streams;
+        bases
+    }
+    /// Uploads one composite instance after this frame's others and returns
+    /// its byte range in the composite stream.
+    pub(super) fn upload_composite_instance(
+        &mut self,
+        instance: &GpuCompositeInstance,
+    ) -> std::ops::Range<u64> {
+        let mut data = std::mem::take(&mut self.composite_upload);
+        data.clear();
+        data.extend_from_slice(bytemuck::bytes_of(instance));
+        let start = self.append_stream(5, &mut data);
+        self.composite_upload = data;
+        start..start + std::mem::size_of::<GpuCompositeInstance>() as u64
     }
     /// Releases staging a frame no longer needs. Offscreen groups and the
     /// main pass share the staging vectors, so the largest upload of the
@@ -132,18 +293,61 @@ impl WgpuRenderer {
     /// pin its staging forever, and a small group upload must not shrink
     /// what the main pass packs again next frame.
     pub(super) fn trim_instance_staging(&mut self) {
-        for (data, peak) in self
+        for ((data, uploaded), peak) in self
             .instance_staging
             .iter_mut()
+            .zip(&mut self.instance_uploaded)
             .zip(&mut self.instance_staging_peak)
         {
             if data.capacity() > STAGING_RETAIN_BYTES && data.capacity() / 4 > *peak {
                 data.clear();
                 data.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
             }
+            if uploaded.capacity() > STAGING_RETAIN_BYTES && uploaded.capacity() / 4 > *peak {
+                // A truncated record is still a prefix of what the buffer
+                // holds, which is all the reuse test needs.
+                uploaded.truncate(*peak);
+                uploaded.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
+            }
             *peak = 0;
         }
     }
+    fn path_pipeline_for(&self, instance: &GpuPathInstance) -> &DeferredPipeline {
+        if instance.options[2] != 0. {
+            &self.convex_path_pipeline
+        } else {
+            &self.path_pipeline
+        }
+    }
+
+    fn filtered_path_pipeline_for(&self, filter: &SourcePaintFilter) -> &DeferredPipeline {
+        use incular_painting::PathCoverageBlend as Blend;
+        if filter.alpha_only {
+            return match filter.coverage_blend {
+                Blend::Source => &self.add_alpha_path_pipeline,
+                Blend::Clear | Blend::SourceIn => &self.erase_alpha_path_pipeline,
+                _ => unreachable!("coverage blend has no alpha-only pass"),
+            };
+        }
+        let mode = match filter.coverage_blend {
+            Blend::SourceOver => return &self.filtered_path_pipeline,
+            Blend::Clear | Blend::DestinationIn | Blend::DestinationOut => {
+                return &self.erase_path_pipeline;
+            }
+            Blend::DestinationOver => BlendMode::DstOver,
+            Blend::Source => BlendMode::Plus,
+            Blend::SourceIn => return &self.src_in_rgb_path_pipeline,
+            Blend::SourceAtop => BlendMode::SrcAtop,
+            Blend::DestinationAtop => return &self.dst_atop_rgb_path_pipeline,
+            Blend::Xor => BlendMode::Xor,
+        };
+        let index = crate::pipelines::COVERED_PATH_BLEND_MODES
+            .iter()
+            .position(|candidate| *candidate == mode)
+            .expect("covered path blend pipeline");
+        &self.covered_path_blend_pipelines[index]
+    }
+
     #[expect(
         clippy::too_many_arguments,
         reason = "encode_batches takes the full frame target and batch state; bundling them would add a per-frame struct without simplifying callers"
@@ -160,6 +364,7 @@ impl WgpuRenderer {
         clear: wgpu::Color,
         destination_view: Option<&wgpu::TextureView>,
         load_existing: bool,
+        bases: [u64; 6],
     ) -> Result<(u32, u32), RendererError> {
         // All windows share this upload batch. Submit it before any draw (or
         // pipeline error), so cached masks cannot be observed before their copy.
@@ -170,18 +375,42 @@ impl WgpuRenderer {
         for batch in batches.iter() {
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
-                DrawBatch::Glyphs { .. } => &self.text_pipeline,
-                DrawBatch::Images { .. } => &self.image_pipeline,
-                DrawBatch::RoundedRects { instances, .. } => {
+                DrawBatch::Glyphs { clear, .. } => self.glyph_pipeline(*clear),
+                DrawBatch::Images { filter, .. } => {
+                    if filter.is_some() {
+                        &self.filtered_image_pipeline
+                    } else {
+                        &self.image_pipeline
+                    }
+                }
+                DrawBatch::RoundedRects {
+                    gradient,
+                    instances,
+                    ..
+                } => {
+                    let (square, rounded) = self.rrect_pipelines(*gradient);
                     if instances.iter().any(is_square_rect) {
-                        self.square_rect_pipeline.get_for(stenciled)?;
+                        square.get_for(stenciled)?;
                     }
                     if instances.iter().all(is_square_rect) {
                         continue;
                     }
-                    &self.rounded_rect_pipeline
+                    rounded
                 }
-                DrawBatch::Path { .. } => &self.path_pipeline,
+                DrawBatch::Path {
+                    instance,
+                    filter,
+                    key,
+                    ..
+                } => {
+                    if key.kind == PathMeshKind::VertexList {
+                        &self.vertex_mesh_pipeline
+                    } else if let Some(filter) = filter {
+                        self.filtered_path_pipeline_for(filter)
+                    } else {
+                        self.path_pipeline_for(instance)
+                    }
+                }
                 DrawBatch::StencilRRect {
                     increment: true, ..
                 } => &self.stencil_rrect_increment_pipeline,
@@ -191,11 +420,10 @@ impl WgpuRenderer {
                 } => &self.stencil_path_increment_pipeline,
                 DrawBatch::StencilPath { .. } => &self.stencil_path_decrement_pipeline,
                 DrawBatch::Offscreen { .. }
+                | DrawBatch::RetainedLayerImage { .. }
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
-                DrawBatch::Blend { mode, .. } if mode.requires_destination_read() => {
-                    &self.blend_pipeline
-                }
+                DrawBatch::Blend { .. } if batch_reads_destination(batch) => &self.blend_pipeline,
                 DrawBatch::Blend { mode, .. } => {
                     let Some(pipeline) = self
                         .fixed_blend_pipelines
@@ -211,12 +439,14 @@ impl WgpuRenderer {
         }
         let mut draw_calls = 0_u32;
         let mut text_draw_calls = 0_u32;
-        let mut rectangle_offset = 0_u64;
-        let mut glyph_offset = 0_u64;
-        let mut image_offset = 0_u64;
-        let mut rounded_offset = 0_u64;
-        let mut path_offset = 0_u64;
-        let mut composite_offset = 0_u64;
+        let [
+            mut rectangle_offset,
+            mut glyph_offset,
+            mut image_offset,
+            mut rounded_offset,
+            mut path_offset,
+            mut composite_offset,
+        ] = bases;
         // wgpu-profiler samples only the top-level compositor pass. Offscreen
         // effect passes remain attributable through their renderer counters
         // instead of consuming profiler scopes for every intermediate target.
@@ -255,9 +485,11 @@ impl WgpuRenderer {
                 wgpu::RenderPassDepthStencilAttachment {
                     view,
                     depth_ops: None,
+                    // Every pass clears its clip stencil and no later pass
+                    // reads it: tiled GPUs need not write it back to memory.
                     stencil_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Store,
+                        store: wgpu::StoreOp::Discard,
                     }),
                 }
             }),
@@ -265,6 +497,10 @@ impl WgpuRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
+        // Direct3D 11 has no clip group: the slot table has a register of
+        // its own, bound once per pass.
+        #[cfg(incular_d3d11)]
+        pass.set_bind_group(0, &self.slot_bind_group, &[]);
         // Consecutive batches mostly share their scissor, stencil reference
         // and the unit quad, so each is set only when it changes: a command
         // the pass does not record is one wgpu does not validate or replay.
@@ -275,9 +511,28 @@ impl WgpuRenderer {
         let clip_bindings = if self.soft_clips.is_empty() {
             self.no_soft_clip.clone()
         } else {
-            SoftClipBindings::create(&self.device, &self.soft_clip_layout, &self.soft_clips)
+            let table = self.soft_clip_table.get_or_insert_with(|| {
+                self.counters.soft_clip_table_allocations += 1;
+                SoftClipTable::new(
+                    &self.device,
+                    &self.soft_clip_layout,
+                    SoftClipTable::capacity_for(self.soft_clips.len()),
+                    &self.slot_buffer,
+                )
+            });
+            if table.update(
+                &self.device,
+                &self.queue,
+                &self.soft_clip_layout,
+                &self.soft_clips,
+                &mut self.counters.texture_upload_bytes,
+            ) {
+                self.counters.soft_clip_table_allocations += 1;
+            }
+            table.bindings.clone()
         };
-        for batch in batches.iter() {
+        let mut pending = batches.iter().peekable();
+        while let Some(batch) = pending.next() {
             let clip = match batch {
                 DrawBatch::Rectangles { clip, .. }
                 | DrawBatch::Glyphs { clip, .. }
@@ -287,6 +542,7 @@ impl WgpuRenderer {
                 | DrawBatch::StencilRRect { clip, .. }
                 | DrawBatch::StencilPath { clip, .. }
                 | DrawBatch::Offscreen { clip, .. }
+                | DrawBatch::RetainedLayerImage { clip, .. }
                 | DrawBatch::Filtered { clip, .. }
                 | DrawBatch::Shadow { clip, .. }
                 | DrawBatch::Blend { clip, .. } => *clip,
@@ -305,6 +561,7 @@ impl WgpuRenderer {
                     | DrawBatch::RoundedRects { .. }
                     | DrawBatch::Path { .. }
                     | DrawBatch::Offscreen { .. }
+                    | DrawBatch::RetainedLayerImage { .. }
                     | DrawBatch::Filtered { .. }
                     | DrawBatch::Shadow { .. }
             ) {
@@ -328,17 +585,25 @@ impl WgpuRenderer {
                         image_offset +=
                             (instances.len() * std::mem::size_of::<GpuImageInstance>()) as u64;
                     }
-                    DrawBatch::RoundedRects { instances, .. } => {
-                        rounded_offset +=
-                            (instances.len() * std::mem::size_of::<GpuRRectInstance>()) as u64;
+                    DrawBatch::RoundedRects {
+                        gradient,
+                        instances,
+                        ..
+                    } => {
+                        rounded_offset += rrect_batch_bytes(*gradient, instances.len());
                     }
-                    DrawBatch::Path { .. } | DrawBatch::StencilPath { .. } => {
-                        path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    DrawBatch::Path { more, .. } => {
+                        path_offset +=
+                            ((1 + more.len()) * std::mem::size_of::<GpuPathInstance>()) as u64;
+                    }
+                    DrawBatch::StencilPath { more, .. } => {
+                        path_offset +=
+                            ((1 + more.len()) * std::mem::size_of::<GpuPathInstance>()) as u64;
                     }
                     DrawBatch::StencilRRect { .. } => {
                         rounded_offset += std::mem::size_of::<GpuRRectInstance>() as u64;
                     }
-                    DrawBatch::Offscreen { .. } => {
+                    DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. } => {
                         composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     }
                     DrawBatch::Filtered { .. } | DrawBatch::Shadow { .. } => {
@@ -376,41 +641,57 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(1, self.instances.slice(start..rectangle_offset));
                     pass.draw(0..6, 0..instances.len() as u32);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.rectangles += 1;
                 }
                 DrawBatch::Glyphs {
-                    page, instances, ..
+                    page,
+                    clear,
+                    instances,
+                    ..
                 } if !instances.is_empty() => {
                     let start = glyph_offset;
                     glyph_offset +=
                         (instances.len() * std::mem::size_of::<GpuGlyphInstance>()) as u64;
+                    let drawn = self.slots.reaching(instances, scissor);
+                    self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
+                    if drawn.is_empty() {
+                        continue;
+                    }
                     let Some(atlas_page) = self.atlas_pages.get(*page) else {
                         continue;
                     };
-                    pass.set_pipeline(self.text_pipeline.get_for(stenciled)?);
+                    pass.set_pipeline(self.glyph_pipeline(*clear).get_for(stenciled)?);
                     pass.set_bind_group(0, &atlas_page.bind_group, &[]);
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
                     }
                     pass.set_vertex_buffer(1, self.glyph_instances.slice(start..glyph_offset));
-                    pass.draw(0..6, 0..instances.len() as u32);
+                    pass.draw(0..6, drawn);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.text += 1;
                     text_draw_calls += 1;
                 }
                 DrawBatch::Images {
                     image,
                     sampling,
                     instances,
+                    filter,
                     ..
                 } if !instances.is_empty() => {
                     let start = image_offset;
                     image_offset +=
                         (instances.len() * std::mem::size_of::<GpuImageInstance>()) as u64;
-                    let Some(bind_group) = self.image_bind_group(*image, *sampling) else {
-                        continue;
-                    };
-                    pass.set_pipeline(self.image_pipeline.get_for(stenciled)?);
-                    pass.set_bind_group(0, bind_group, &[]);
+                    if let Some(filter) = filter {
+                        pass.set_pipeline(self.filtered_image_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, &filter.binding, &[]);
+                    } else {
+                        let Some(bind_group) = self.image_bind_group(*image, *sampling) else {
+                            continue;
+                        };
+                        pass.set_pipeline(self.image_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, bind_group, &[]);
+                    }
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -418,6 +699,7 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(1, self.image_instances.slice(start..image_offset));
                     pass.draw(0..6, 0..instances.len() as u32);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.images += 1;
                     self.counters.image_draw_calls += 1;
                 }
                 DrawBatch::RoundedRects {
@@ -426,8 +708,12 @@ impl WgpuRenderer {
                     ..
                 } if !instances.is_empty() => {
                     let start = rounded_offset;
-                    rounded_offset +=
-                        (instances.len() * std::mem::size_of::<GpuRRectInstance>()) as u64;
+                    rounded_offset += rrect_batch_bytes(*gradient, instances.len());
+                    let drawn = self.slots.reaching(instances, scissor);
+                    self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
+                    if drawn.is_empty() {
+                        continue;
+                    }
                     pass.set_bind_group(0, self.gradient_bind_group(*gradient), &[]);
                     if !quad_bound {
                         quad_bound = true;
@@ -437,30 +723,69 @@ impl WgpuRenderer {
                         1,
                         self.rounded_rect_instances.slice(start..rounded_offset),
                     );
+                    let (square_pipeline, rounded_pipeline) = self.rrect_pipelines(*gradient);
                     // Square instances skip the rounded distance fields: each
                     // run of one kind is a draw, in painter order.
-                    let mut run_start = 0_usize;
-                    while run_start < instances.len() {
+                    let mut run_start = drawn.start as usize;
+                    let mut runs = 0;
+                    while run_start < drawn.end as usize {
                         let square = is_square_rect(&instances[run_start]);
                         let run_end = run_start
-                            + instances[run_start..]
+                            + instances[run_start..drawn.end as usize]
                                 .iter()
                                 .take_while(|instance| is_square_rect(instance) == square)
                                 .count();
                         let pipeline = if square {
-                            &self.square_rect_pipeline
+                            square_pipeline
                         } else {
-                            &self.rounded_rect_pipeline
+                            rounded_pipeline
                         };
                         pass.set_pipeline(pipeline.get_for(stenciled)?);
                         pass.draw(0..6, run_start as u32..run_end as u32);
                         draw_calls += 1;
+                        runs += 1;
                         run_start = run_end;
                     }
+                    self.counters.draw_breakdown.rounded_rects += runs;
                 }
-                DrawBatch::Path { key, gradient, .. } => {
+                DrawBatch::Path {
+                    clip: run_clip,
+                    key,
+                    gradient,
+                    instance,
+                    more,
+                    filter,
+                    ..
+                } => {
+                    // Repeated icons, glyph-like shapes and convex scans lower
+                    // to adjacent batches over one cached mesh. Their
+                    // instances are contiguous in the path stream, so the run
+                    // is one instanced draw; instance order keeps their paint
+                    // order. A run shares one pipeline: no source filter, and
+                    // all convex scans or all plain meshes.
+                    let mut count = 1 + more.len() as u32;
+                    if filter.is_none() {
+                        let convex = instance.options[2] != 0.;
+                        while let Some(DrawBatch::Path {
+                            clip,
+                            key: next,
+                            gradient: next_gradient,
+                            filter: None,
+                            instance: next_instance,
+                            more: next_more,
+                            ..
+                        }) = pending.peek()
+                            && clip == run_clip
+                            && next == key
+                            && next_gradient == gradient
+                            && (next_instance.options[2] != 0.) == convex
+                        {
+                            count += 1 + next_more.len() as u32;
+                            pending.next();
+                        }
+                    }
                     let start = path_offset;
-                    path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    path_offset += u64::from(count) * std::mem::size_of::<GpuPathInstance>() as u64;
                     if let Some(mesh) = self.gpu_path_cache.get_mut(key) {
                         mesh.last_used_frame = self.counters.frames;
                     } else {
@@ -470,16 +795,29 @@ impl WgpuRenderer {
                     let Some(mesh) = self.gpu_path_cache.get(key) else {
                         continue;
                     };
-                    pass.set_pipeline(self.path_pipeline.get_for(stenciled)?);
-                    pass.set_bind_group(0, gradient_bind_group, &[]);
+                    if key.kind == PathMeshKind::VertexList {
+                        pass.set_pipeline(self.vertex_mesh_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, gradient_bind_group, &[]);
+                    } else if let Some(filter) = filter {
+                        pass.set_pipeline(
+                            self.filtered_path_pipeline_for(filter).get_for(stenciled)?,
+                        );
+                        pass.set_bind_group(0, &filter.binding, &[]);
+                    } else {
+                        pass.set_pipeline(self.path_pipeline_for(instance).get_for(stenciled)?);
+                        pass.set_bind_group(0, gradient_bind_group, &[]);
+                    }
                     quad_bound = false;
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..count);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.paths += 1;
                     self.counters.path_draw_calls += 1;
-                    self.counters.path_triangles += u64::from(mesh.index_count / 3);
+                    self.counters.path_instances_merged += u64::from(count - 1);
+                    self.counters.path_triangles +=
+                        u64::from(count) * u64::from(mesh.index_count / 3);
                 }
                 DrawBatch::StencilRRect { increment, .. } => {
                     let start = rounded_offset;
@@ -500,11 +838,18 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.clip_masks += 1;
                     self.counters.stencil_mask_draws += 1;
                 }
-                DrawBatch::StencilPath { key, increment, .. } => {
+                DrawBatch::StencilPath {
+                    key,
+                    increment,
+                    more,
+                    ..
+                } => {
+                    let count = 1 + more.len() as u32;
                     let start = path_offset;
-                    path_offset += std::mem::size_of::<GpuPathInstance>() as u64;
+                    path_offset += u64::from(count) * std::mem::size_of::<GpuPathInstance>() as u64;
                     let Some(mesh) = self.gpu_path_cache.get(key) else {
                         continue;
                     };
@@ -520,23 +865,32 @@ impl WgpuRenderer {
                     pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
                     pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+                    pass.draw_indexed(0..mesh.index_count, 0, 0..count);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.clip_masks += 1;
                     self.counters.stencil_mask_draws += 1;
                 }
-                DrawBatch::Offscreen { layer, .. } => {
+                DrawBatch::Offscreen { .. } | DrawBatch::RetainedLayerImage { .. } => {
                     let start = composite_offset;
                     composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
-                    if let Some(entry) = self.offscreen_cache.get_mut(layer) {
-                        entry.last_used_frame = self.counters.frames;
-                    } else {
-                        continue;
-                    }
-                    let Some(entry) = self.offscreen_cache.get(layer) else {
+                    let bind_group = match batch {
+                        DrawBatch::RetainedLayerImage { key, .. } => self
+                            .retained_layer_images
+                            .get(key)
+                            .map(|entry| &entry.bind_group),
+                        DrawBatch::Offscreen { layer, .. } => {
+                            self.offscreen_cache.get_mut(layer).map(|entry| {
+                                entry.last_used_frame = self.counters.frames;
+                                &entry.bind_group
+                            })
+                        }
+                        _ => unreachable!(),
+                    };
+                    let Some(bind_group) = bind_group else {
                         continue;
                     };
                     pass.set_pipeline(self.composite_pipeline.get_for(stenciled)?);
-                    pass.set_bind_group(0, &entry.bind_group, &[]);
+                    pass.set_bind_group(0, bind_group, &[]);
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -549,6 +903,7 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                     self.counters.offscreen_composite_draws += 1;
                 }
                 DrawBatch::Filtered { layer, .. } => {
@@ -576,21 +931,30 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                     self.counters.offscreen_composite_draws += 1;
                 }
-                DrawBatch::Shadow { layer, .. } => {
+                DrawBatch::Shadow {
+                    layer, instance, ..
+                } => {
                     let start = composite_offset;
                     composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     let frame = self.counters.frames;
-                    let bind_group = if let Some(entry) = self.effect_cache.get_mut(layer) {
-                        entry.last_used_frame = frame;
-                        &entry.bind_group
-                    } else if let Some(entry) = self.offscreen_cache.get_mut(layer) {
-                        entry.last_used_frame = frame;
-                        &entry.bind_group
+                    // A blurred shadow reads its coverage blur; an unblurred
+                    // one reads the source, even beside a stale blur.
+                    let entry = if instance.options[2] == 1. {
+                        self.effect_cache
+                            .get_mut(layer)
+                            .map(|entry| (&mut entry.last_used_frame, &entry.bind_group))
                     } else {
+                        self.offscreen_cache
+                            .get_mut(layer)
+                            .map(|entry| (&mut entry.last_used_frame, &entry.bind_group))
+                    };
+                    let Some((last_used_frame, bind_group)) = entry else {
                         continue;
                     };
+                    *last_used_frame = frame;
                     pass.set_pipeline(self.composite_pipeline.get_for(stenciled)?);
                     pass.set_bind_group(0, bind_group, &[]);
                     if !quad_bound {
@@ -605,12 +969,14 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..1);
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                     self.counters.drop_shadow_composites += 1;
                 }
                 DrawBatch::Blend {
                     layer,
                     source,
                     mode,
+                    instance,
                     ..
                 } => {
                     let start = composite_offset;
@@ -632,7 +998,7 @@ impl WgpuRenderer {
                             (&entry.bind_group, &entry.target.color_view)
                         }
                     };
-                    if !mode.requires_destination_read() {
+                    if !batch_reads_destination(batch) {
                         let Some(pipeline) = self
                             .fixed_blend_pipelines
                             .get(porter_duff_pipeline_index(*mode))
@@ -654,6 +1020,7 @@ impl WgpuRenderer {
                         pass.draw(0..6, 0..1);
                         self.counters.blend_fixed_function_draws += 1;
                         draw_calls += 1;
+                        self.counters.draw_breakdown.layers += 1;
                         continue;
                     }
                     let Some(destination_view) = destination_view else {
@@ -679,6 +1046,12 @@ impl WgpuRenderer {
                     });
                     pass.set_pipeline(self.blend_pipeline.get_for(stenciled)?);
                     pass.set_bind_group(0, &bind_group, &[]);
+                    #[cfg(not(incular_d3d11))]
+                    pass.set_bind_group(
+                        1,
+                        &clip_bindings.group,
+                        &[clip.soft_index() * clip_bindings.stride],
+                    );
                     if !quad_bound {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -690,8 +1063,13 @@ impl WgpuRenderer {
                         ),
                     );
                     pass.draw(0..6, 0..1);
-                    self.counters.blend_destination_read_draws += 1;
+                    if instance.options[3] == PRECISE_OPACITY_RESTORE {
+                        self.counters.offscreen_composite_draws += 1;
+                    } else {
+                        self.counters.blend_destination_read_draws += 1;
+                    }
                     draw_calls += 1;
+                    self.counters.draw_breakdown.layers += 1;
                 }
                 _ => {}
             }
@@ -702,15 +1080,51 @@ impl WgpuRenderer {
             self.gpu_profiler.end_query(encoder, query);
             self.gpu_profiler.resolve_queries(encoder);
         }
+        self.counters.draw_calls += u64::from(draw_calls);
+        self.counters.text_draw_calls += u64::from(text_draw_calls);
         Ok((draw_calls, text_draw_calls))
     }
 }
 
 impl WgpuRenderer {
-    /// Submits one recorded encoder, counted in
-    /// [`GpuCounters::queue_submissions`].
-    pub(super) fn submit(&mut self, encoder: wgpu::CommandEncoder) {
+    /// Lends the frame's command encoder; see [`super::frame_commands`].
+    pub(super) fn command_encoder(&mut self) -> CommandLease {
+        self.commands.lease(&self.device)
+    }
+
+    /// Hands a recording back to the frame. The queue gets the frame's
+    /// passes in one submission at the end of the frame, or once the
+    /// first has waited [`SUBMIT_AFTER_US`], so the GPU starts on early
+    /// offscreen groups while later ones are still being recorded.
+    pub(super) fn submit(&mut self, encoder: CommandLease) {
+        drop(encoder);
+        let since = *self
+            .pending_since
+            .get_or_insert_with(incular_core::time::Instant::now);
+        if us_since(since) >= SUBMIT_AFTER_US {
+            self.flush_commands();
+        }
+    }
+
+    /// Submits every queued command buffer in one queue submission, counted
+    /// in [`GpuCounters::queue_submissions`]. A submission costs tens of
+    /// microseconds of driver work however little it holds, so a frame
+    /// with many effect passes submits once, before presenting or reading
+    /// back. Queue writes land before the submission that follows them, so
+    /// until then each write needs bytes no queued pass reads: instance
+    /// streams append and effect parameters take fresh ring slots, both
+    /// starting over here.
+    pub(super) fn flush_commands(&mut self) {
+        self.instance_cursor = Default::default();
+        self.effect_param_slot = 0;
+        self.pending_since = None;
+        self.counters.queue_buffer_writes += self.uploads.flush(&self.queue);
+        if self.commands.is_empty() {
+            return;
+        }
         self.counters.queue_submissions += 1;
-        self.queue.submit(Some(encoder.finish()));
+        let started = incular_core::time::Instant::now();
+        self.queue.submit(self.commands.take());
+        self.submit_us = self.submit_us.saturating_add(us_since(started));
     }
 }

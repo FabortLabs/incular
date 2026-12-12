@@ -95,6 +95,51 @@ fn configured_floating_header_reveals_full_height_without_scrolling() {
     }
 }
 
+/// The header is addressed directly at :1690, not via its box descendant.
+#[test]
+fn direct_persistent_header_reveal_expands_without_scrolling_or_remounting() {
+    for axis in [Axis::Vertical, Axis::Horizontal] {
+        let (mut runtime, controller, now) = mount(axis, Some(Default::default()));
+        let tree = runtime.tree();
+        let header = tree.element_with_key(&"header".into()).unwrap();
+        let viewport = tree.parent(header).unwrap();
+        assert!(
+            tree.viewport_persistent_header_settings(viewport, 10)
+                .is_some()
+        );
+        for wrong_index in [0, 9, 11, 20, usize::MAX] {
+            assert_eq!(
+                Scrollable::show_persistent_header_on_screen(
+                    runtime.tree(),
+                    viewport,
+                    wrong_index,
+                    ShowOnScreen::new(),
+                ),
+                None,
+            );
+        }
+        for (origin, ms) in [(0., 30), (-1., 46)] {
+            let rect = Rect::from_origin_size(Offset::new(origin, origin), Size::new(300., 300.));
+            assert_eq!(
+                Scrollable::show_persistent_header_on_screen(
+                    runtime.tree(),
+                    viewport,
+                    10,
+                    ShowOnScreen::new().rect(rect),
+                ),
+                Some(0),
+            );
+            pump(&mut runtime, now, ms);
+            assert_eq!(extent(&runtime, axis), 300.);
+            assert_eq!(controller.offset(), 4500.);
+            assert_eq!(
+                runtime.tree().element_with_key(&"header".into()),
+                Some(header)
+            );
+        }
+    }
+}
+
 #[test]
 fn second_reveal_does_not_retarget_a_running_expansion() {
     for axis in [Axis::Vertical, Axis::Horizontal] {
@@ -102,10 +147,13 @@ fn second_reveal_does_not_retarget_a_running_expansion() {
         reveal(&runtime, 0., 150., Duration::from_secs(3));
         assert!(pump(&mut runtime, now, 32));
         assert!(pump(&mut runtime, now, 1032));
-        let between = extent(&runtime, axis);
-        let expected = 100. + 50. / 3.;
-        assert!((between - expected).abs() < 0.0001, "{axis:?}: {between}");
+        assert_eq!(extent(&runtime, axis), 100.);
         reveal(&runtime, 0., 300., Duration::ZERO);
+        assert!(pump(&mut runtime, now, 2732));
+        assert_eq!(extent(&runtime, axis), 100.);
+        assert!(pump(&mut runtime, now, 2932));
+        let between = extent(&runtime, axis);
+        assert!((between - 105.).abs() < 0.001, "{axis:?}: {between}");
         pump(&mut runtime, now, 3032);
         pump(&mut runtime, now, 3048);
         assert_eq!(extent(&runtime, axis), 150.);
@@ -177,7 +225,20 @@ fn programmatic_reversal_does_not_float_but_an_active_user_drag_does() {
         }
         pump(&mut runtime, now, 56);
         assert_eq!(controller.offset(), 4450.);
-        assert_eq!(extent(&runtime, axis), 125., "held drag: {axis:?}");
+        assert_eq!(extent(&runtime, axis), 100., "first held move: {axis:?}");
+        let moved = center + axis.offset(125., 0.);
+        let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
+            1,
+            0,
+            PointerDeviceKind::Touch,
+            PRIMARY_POINTER_BUTTON,
+            moved,
+            PointerPhase::Move,
+            now + Duration::from_millis(72),
+        ));
+        pump(&mut runtime, now, 72);
+        assert_eq!(controller.offset(), 4350.);
+        assert_eq!(extent(&runtime, axis), 125., "second held move: {axis:?}");
         let _ = runtime.handle_raw_pointer_event(RawPointerEvent::new(
             1,
             0,

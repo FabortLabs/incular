@@ -32,3 +32,20 @@ target, reproduced without any changes to the three scrolling sources
 at baseline `3b235f1` and with the same failure names. They do not
 block the focused SliverFillViewport checks. They are tracked separately
 rather than counted as new paired cases.
+
+
+## Pointer-driven page placement
+
+The unchanged `:12` test passes, and the authored trace observes the
+actual offsets after its three touch drags, rather than driving the
+controller directly. Pinned Flutter and Incular send a 20-pixel slop
+sample followed by the remainder of each drag and release in the same
+logical frame. Starting at zero, the -700, +200 and +700 drags produce
+offsets 700, 500 and 0. The bounds of each visible 800×600 page,
+including the exact negative origins of partly visible pages, agree
+throughout. Five focused Rust tests passed.
+
+The original is now a paired difference: gesture and viewport
+behavior match, but the Dart render-tree diagnostic string and its
+layer/repaint representation are not native Incular output. The
+authored pointer trace adds no original registration of its own.

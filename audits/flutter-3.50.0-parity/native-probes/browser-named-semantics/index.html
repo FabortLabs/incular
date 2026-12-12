@@ -1,0 +1,13 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+import init, { observation } from "./browser_named_semantics.js";
+let result;
+try {
+  await init();
+  result = "PASS\n" + observation();
+} catch (error) {
+  result = "FAIL\n" + (document.documentElement.getAttribute("data-probe-panic") || error.stack);
+}
+await fetch("/result", { method: "POST", body: result });
+</script>

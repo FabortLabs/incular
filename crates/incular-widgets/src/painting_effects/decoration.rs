@@ -4,8 +4,8 @@ use incular_config::TextDirection;
 use incular_core::{Color, DiagnosticValue, Lerp, Offset, Rect, debug_format_double};
 use incular_image::ImageHandle;
 use incular_rendering::{
-    BlendMode, Brush, ColorFilter, FilterQuality, GradientStops, LinearGradient, Paint, RadialGradient,
-    SweepGradient,
+    BlendMode, Brush, ColorFilter, FilterQuality, GradientStops, LinearGradient, Paint,
+    RadialGradient, SweepGradient,
 };
 use smart_default::SmartDefault;
 use typed_builder::TypedBuilder;
@@ -185,6 +185,19 @@ impl BorderSide {
     #[must_use]
     pub fn stroke_offset(&self) -> f32 {
         self.width * self.stroke_align
+    }
+
+    /// Interpolates two sides, preserving shared endpoint identity without
+    /// changing the compact by-value interpolation path.
+    #[must_use]
+    pub fn lerp_ref<'a>(begin: &'a Self, end: &'a Self, t: f32) -> Cow<'a, Self> {
+        if std::ptr::eq(begin, end) || t == 0.0 {
+            Cow::Borrowed(begin)
+        } else if t == 1.0 {
+            Cow::Borrowed(end)
+        } else {
+            Cow::Owned(begin.lerp(end, t))
+        }
     }
 
     /// Scales the width, resets alignment to inside, and removes the stroke
@@ -785,9 +798,11 @@ pub struct DecorationImage {
     /// Flutter `filterQuality`, default [`FilterQuality::Medium`].
     #[builder(default = FilterQuality::Medium)]
     pub filter_quality: FilterQuality,
+    /// Antialiases the image edge independently of texture filtering.
+    #[builder(default)]
+    pub is_anti_alias: bool,
     #[builder(default, setter(skip))]
     pub(super) blend: Option<Rc<DecorationImageBlend>>,
-
 }
 
 impl PartialEq for DecorationImage {
@@ -807,6 +822,7 @@ impl PartialEq for DecorationImage {
             color_filter,
             invert_colors,
             filter_quality,
+            is_anti_alias,
             blend,
         } = self;
         image == &other.image
@@ -822,6 +838,7 @@ impl PartialEq for DecorationImage {
             && color_filter == &other.color_filter
             && invert_colors == &other.invert_colors
             && filter_quality == &other.filter_quality
+            && is_anti_alias == &other.is_anti_alias
             && blend == &other.blend
     }
 }
@@ -897,6 +914,7 @@ impl DecorationImage {
             color_filter: None,
             invert_colors: false,
             filter_quality: FilterQuality::Medium,
+            is_anti_alias: false,
             blend: None,
         }
     }
@@ -922,6 +940,14 @@ impl DecorationImage {
         self
     }
 
+    /// Flutter `isAntiAlias`: opt in to fractional geometric edge coverage.
+    /// It does not change the decoration's shape clip or add a border.
+    #[must_use]
+    pub fn is_anti_alias(mut self, value: bool) -> Self {
+        self.is_anti_alias = value;
+        self
+    }
+
     /// Specifies an already decoded image or an independent fallback provider.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<DecorationImageSource>) -> Self {
@@ -937,6 +963,50 @@ impl DecorationImage {
     }
 }
 
+impl DecorationImage {
+    /// Validates the paint-time configuration before resolving the image.
+    /// The mirror flag requires direction in debug builds even while the
+    /// image is still loading.
+    pub fn validate_paint_configuration(
+        &self,
+        configuration: &incular_image::ImageConfiguration,
+    ) -> Result<(), incular_core::FlutterError> {
+        use incular_core::{
+            DiagnosticLevel, DiagnosticsNode, DiagnosticsProperty, DiagnosticsTreeStyle,
+            ErrorDiagnostic, FlutterError,
+        };
+
+        if !cfg!(debug_assertions)
+            || !self.match_text_direction
+            || configuration.text_direction.is_some()
+        {
+            return Ok(());
+        }
+        let property = |label: &str, value: String, node_type| {
+            let text = format!("{label}: {value}");
+            let node = DiagnosticsNode::property(
+                &DiagnosticsProperty::message_property(label, value)
+                    .style(DiagnosticsTreeStyle::ErrorProperty),
+            )
+            .with_runtime_type(node_type);
+            ErrorDiagnostic::new(text, DiagnosticLevel::Info).with_node(node)
+        };
+        Err(FlutterError::try_from_parts([
+            ErrorDiagnostic::new(
+                "DecorationImage.matchTextDirection can only be used when a TextDirection is available.",
+                DiagnosticLevel::Summary,
+            ),
+            ErrorDiagnostic::new(
+                "When DecorationImagePainter.paint() was called, there was no text direction provided in the ImageConfiguration object to match.",
+                DiagnosticLevel::Info,
+            ),
+            property("The DecorationImage was", self.to_string(), "DiagnosticsProperty<DecorationImage>"),
+            property("The ImageConfiguration was", configuration.to_string(), "DiagnosticsProperty<ImageConfiguration>"),
+        ])
+        .expect("the image diagnostic has exactly one leading summary"))
+    }
+}
+
 impl std::fmt::Display for DecorationImage {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         fn source(
@@ -945,7 +1015,12 @@ impl std::fmt::Display for DecorationImage {
         ) -> std::fmt::Result {
             match image {
                 DecorationImageSource::Decoded(image) => {
-                    write!(formatter, "Image({}×{})", image.decoded().width(), image.decoded().height())
+                    write!(
+                        formatter,
+                        "Image({}×{})",
+                        image.decoded().width(),
+                        image.decoded().height()
+                    )
                 }
                 DecorationImageSource::Provider(provider) => write!(formatter, "{provider:?}"),
             }
@@ -957,7 +1032,18 @@ impl std::fmt::Display for DecorationImage {
             source(placeholder, formatter)?;
         }
         if let Some(filter) = self.color_filter {
-            write!(formatter, ", {filter:?}")?;
+            if let Some((color, mode)) = filter.blend_parameters() {
+                let mode = format!("{mode:?}");
+                let (first, tail) = mode.split_at(1);
+                write!(
+                    formatter,
+                    ", ColorFilter.mode({}, BlendMode.{}{tail})",
+                    color.diagnostic_text(),
+                    first.to_ascii_lowercase(),
+                )?;
+            } else {
+                write!(formatter, ", {filter:?}")?;
+            }
         }
         if let Some(fit) = self.fit
             && !matches!(
@@ -982,8 +1068,10 @@ impl std::fmt::Display for DecorationImage {
             write!(
                 formatter,
                 ", centerSlice: Rect.fromLTRB({:.1}, {:.1}, {:.1}, {:.1})",
-                slice.origin.x, slice.origin.y,
-                slice.origin.x + slice.size.width, slice.origin.y + slice.size.height,
+                slice.origin.x,
+                slice.origin.y,
+                slice.origin.x + slice.size.width,
+                slice.origin.y + slice.size.height,
             )?;
         }
         let repeat = match self.repeat {
@@ -1005,11 +1093,15 @@ impl std::fmt::Display for DecorationImage {
             FilterQuality::High => "high",
         };
         write!(
-            formatter, ", scale {:.1}, opacity {:.1}, FilterQuality.{quality}",
+            formatter,
+            ", scale {:.1}, opacity {:.1}, FilterQuality.{quality}",
             self.scale, self.opacity,
         )?;
         if self.invert_colors {
             formatter.write_str(", invert colors")?;
+        }
+        if self.is_anti_alias {
+            formatter.write_str(", use anti-aliasing")?;
         }
         formatter.write_str(")")
     }
@@ -1035,7 +1127,9 @@ pub(super) fn faded_decoration_image(
 
 pub(super) fn faded_brush(brush: &Brush, factor: f32) -> Brush {
     match brush {
-        Brush::Solid(color) => Brush::Solid(lerp_color(None, Some(*color), factor).unwrap_or(*color)),
+        Brush::Solid(color) => {
+            Brush::Solid(lerp_color(None, Some(*color), factor).unwrap_or(*color))
+        }
         Brush::LinearGradient(gradient) => {
             let mut gradient = gradient.clone();
             gradient.stops = gradient.stops.scale_opacity(factor);
@@ -1056,11 +1150,7 @@ pub(super) fn faded_brush(brush: &Brush, factor: f32) -> Brush {
 
 /// Interpolates raw absolute brushes. An incompatible shader fades out
 /// before the other family fades in; an absent endpoint scales opacity.
-pub(super) fn lerp_raw_brush(
-    a: Option<&Brush>,
-    b: Option<&Brush>,
-    t: f32,
-) -> Option<Brush> {
+pub(super) fn lerp_raw_brush(a: Option<&Brush>, b: Option<&Brush>, t: f32) -> Option<Brush> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.interpolate_same_kind(b, t).unwrap_or_else(|| {
             if t < 0.5 {
@@ -1150,7 +1240,11 @@ pub struct BoxLinearGradient {
 
 impl fmt::Display for BoxLinearGradient {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "LinearGradient(begin: {}, end: {}", self.begin, self.end)?;
+        write!(
+            formatter,
+            "LinearGradient(begin: {}, end: {}",
+            self.begin, self.end
+        )?;
         describe_gradient_colors(formatter, &self.stops, self.tile_mode)?;
         describe_gradient_rotation(formatter, self.rotation)
     }
@@ -1215,11 +1309,7 @@ impl BoxLinearGradient {
     /// Interpolates optional gradients without replacing an identical input.
     /// Two distinct inputs produce an owned gradient, even at an endpoint.
     #[must_use]
-    pub fn lerp_ref<'a>(
-        a: Option<&'a Self>,
-        b: Option<&'a Self>,
-        t: f32,
-    ) -> Option<Cow<'a, Self>> {
+    pub fn lerp_ref<'a>(a: Option<&'a Self>, b: Option<&'a Self>, t: f32) -> Option<Cow<'a, Self>> {
         lerp_gradient_ref(a, b, t, Self::scale)
     }
 
@@ -1311,13 +1401,18 @@ impl fmt::Display for BoxRadialGradient {
         write!(
             formatter,
             "RadialGradient(center: {}, radius: {}",
-            self.center, debug_format_double(Some(f64::from(self.radius))),
+            self.center,
+            debug_format_double(Some(f64::from(self.radius))),
         )?;
         describe_gradient_colors(formatter, &self.stops, self.tile_mode)?;
         if let Some(focal) = self.focal {
             write!(formatter, ", focal: {focal}")?;
         }
-        write!(formatter, ", focalRadius: {}", debug_format_double(Some(f64::from(self.focal_radius))))?;
+        write!(
+            formatter,
+            ", focalRadius: {}",
+            debug_format_double(Some(f64::from(self.focal_radius)))
+        )?;
         describe_gradient_rotation(formatter, self.rotation)
     }
 }
@@ -1393,11 +1488,7 @@ impl BoxRadialGradient {
     /// Interpolates optional gradients without replacing an identical input.
     /// Two distinct inputs produce an owned gradient, even at an endpoint.
     #[must_use]
-    pub fn lerp_ref<'a>(
-        a: Option<&'a Self>,
-        b: Option<&'a Self>,
-        t: f32,
-    ) -> Option<Cow<'a, Self>> {
+    pub fn lerp_ref<'a>(a: Option<&'a Self>, b: Option<&'a Self>, t: f32) -> Option<Cow<'a, Self>> {
         lerp_gradient_ref(a, b, t, Self::scale)
     }
 
@@ -1498,7 +1589,8 @@ impl fmt::Display for BoxSweepGradient {
         write!(
             formatter,
             "SweepGradient(center: {}, startAngle: {}, endAngle: {}",
-            self.center, debug_format_double(Some(f64::from(self.start_angle))),
+            self.center,
+            debug_format_double(Some(f64::from(self.start_angle))),
             debug_format_double(Some(f64::from(self.end_angle))),
         )?;
         describe_gradient_colors(formatter, &self.stops, self.tile_mode)?;
@@ -1570,11 +1662,7 @@ impl BoxSweepGradient {
     /// Interpolates optional gradients without replacing an identical input.
     /// Two distinct inputs produce an owned gradient, even at an endpoint.
     #[must_use]
-    pub fn lerp_ref<'a>(
-        a: Option<&'a Self>,
-        b: Option<&'a Self>,
-        t: f32,
-    ) -> Option<Cow<'a, Self>> {
+    pub fn lerp_ref<'a>(a: Option<&'a Self>, b: Option<&'a Self>, t: f32) -> Option<Cow<'a, Self>> {
         lerp_gradient_ref(a, b, t, Self::scale)
     }
 
@@ -1645,6 +1733,7 @@ impl Lerp for BoxSweepGradient {
 /// An immutable description of how to paint a box.
 #[derive(Clone, Debug, Default, PartialEq, TypedBuilder)]
 pub struct BoxDecoration {
+    /// Background fill color, or paint opacity when a gradient supplies the RGB.
     #[builder(default, setter(strip_option))]
     pub color: Option<Color>,
     #[builder(default, setter(strip_option))]
@@ -1698,19 +1787,39 @@ impl BoxDecoration {
             color: lerp_color(None, self.color, factor),
             image: faded_decoration_image(self.image.as_ref(), factor),
             border: self.border.map(|border| border.scale(factor)),
-            directional_border: self.directional_border.as_deref()
+            directional_border: self
+                .directional_border
+                .as_deref()
                 .map(|border| Arc::new(border.scale(factor))),
-            custom_border: self.custom_border.as_ref().map(|border| border.scale(factor)),
+            custom_border: self
+                .custom_border
+                .as_ref()
+                .map(|border| border.scale(factor)),
             border_radius: self.border_radius.map(|radius| radius * factor),
-            directional_border_radius: self.directional_border_radius.as_deref()
+            directional_border_radius: self
+                .directional_border_radius
+                .as_deref()
                 .map(|radius| Arc::new(*radius * factor)),
-            box_shadow: self.box_shadow.iter().map(|shadow| shadow.scale(factor)).collect(),
-            gradient: self.gradient.as_ref().map(|brush| faded_brush(brush, factor)),
-            aligned_gradient: self.aligned_gradient.as_deref()
+            box_shadow: self
+                .box_shadow
+                .iter()
+                .map(|shadow| shadow.scale(factor))
+                .collect(),
+            gradient: self
+                .gradient
+                .as_ref()
+                .map(|brush| faded_brush(brush, factor)),
+            aligned_gradient: self
+                .aligned_gradient
+                .as_deref()
                 .map(|gradient| Arc::new(gradient.scale(factor))),
-            aligned_radial_gradient: self.aligned_radial_gradient.as_deref()
+            aligned_radial_gradient: self
+                .aligned_radial_gradient
+                .as_deref()
                 .map(|gradient| Arc::new(gradient.scale(factor))),
-            aligned_sweep_gradient: self.aligned_sweep_gradient.as_deref()
+            aligned_sweep_gradient: self
+                .aligned_sweep_gradient
+                .as_deref()
                 .map(|gradient| Arc::new(gradient.scale(factor))),
             background_blend_mode: None,
             shape: self.shape,
@@ -1735,8 +1844,7 @@ impl BoxDecoration {
         }
     }
 
-    pub(crate) const LOGICAL_BORDER_NEEDS_DIRECTION: &'static str =
-        "No TextDirection found. BorderDirectional cannot resolve without a Directionality ancestor";
+    pub(crate) const LOGICAL_BORDER_NEEDS_DIRECTION: &'static str = "No TextDirection found. BorderDirectional cannot resolve without a Directionality ancestor";
 
     pub(crate) fn direction_requirement(
         &self,
@@ -1745,23 +1853,38 @@ impl BoxDecoration {
         use crate::tree::DirectionRequirement;
         if self.directional_border_radius.is_some() {
             return if layout {
-                Some(&DirectionRequirement { widget: "Container", reason: Self::DIRECTIONAL_RADIUS_NEEDS_DIRECTION })
+                Some(&DirectionRequirement {
+                    widget: "Container",
+                    reason: Self::DIRECTIONAL_RADIUS_NEEDS_DIRECTION,
+                })
             } else {
-                Some(&DirectionRequirement { widget: "DecoratedBox", reason: Self::DIRECTIONAL_RADIUS_NEEDS_DIRECTION })
+                Some(&DirectionRequirement {
+                    widget: "DecoratedBox",
+                    reason: Self::DIRECTIONAL_RADIUS_NEEDS_DIRECTION,
+                })
             };
         }
-        let needs_border_direction = self.custom_border.as_ref()
-            .map_or_else(
-                || self.directional_border.as_deref().is_some_and(|border| layout || border.needs_direction_to_paint()),
-                CustomBoxBorderHandle::needs_resolution,
-            );
+        let needs_border_direction = self.custom_border.as_ref().map_or_else(
+            || {
+                self.directional_border
+                    .as_deref()
+                    .is_some_and(|border| layout || border.needs_direction_to_paint())
+            },
+            CustomBoxBorderHandle::needs_resolution,
+        );
         if !needs_border_direction {
             return None;
         }
         if layout {
-            Some(&DirectionRequirement { widget: "Container", reason: Self::LOGICAL_BORDER_NEEDS_DIRECTION })
+            Some(&DirectionRequirement {
+                widget: "Container",
+                reason: Self::LOGICAL_BORDER_NEEDS_DIRECTION,
+            })
         } else {
-            Some(&DirectionRequirement { widget: "DecoratedBox", reason: Self::LOGICAL_BORDER_NEEDS_DIRECTION })
+            Some(&DirectionRequirement {
+                widget: "DecoratedBox",
+                reason: Self::LOGICAL_BORDER_NEEDS_DIRECTION,
+            })
         }
     }
 
@@ -1890,7 +2013,7 @@ impl BoxDecoration {
         self
     }
 
-    pub(super) fn effective_radius(&self, direction: TextDirection) -> Option<BorderRadius> {
+    pub(crate) fn effective_radius(&self, direction: TextDirection) -> Option<BorderRadius> {
         let Some(logical) = &self.directional_border_radius else {
             return self.border_radius;
         };
@@ -2107,17 +2230,16 @@ impl incular_core::Lerp for BoxDecoration {
                     .map(Arc::new),
                 )
             };
-        let (border, directional_border, custom_border) =
-            match BoxBorderOutline::lerp(
-                self.border_endpoint().as_ref(),
-                other.border_endpoint().as_ref(),
-                t,
-            ) {
-                Some(BoxBorderOutline::Physical(border)) => (Some(border), None, None),
-                Some(BoxBorderOutline::Directional(border)) => (None, Some(Arc::new(border)), None),
-                Some(BoxBorderOutline::Custom(border)) => (None, None, Some(border)),
-                None => (None, None, None),
-            };
+        let (border, directional_border, custom_border) = match BoxBorderOutline::lerp(
+            self.border_endpoint().as_ref(),
+            other.border_endpoint().as_ref(),
+            t,
+        ) {
+            Some(BoxBorderOutline::Physical(border)) => (Some(border), None, None),
+            Some(BoxBorderOutline::Directional(border)) => (None, Some(Arc::new(border)), None),
+            Some(BoxBorderOutline::Custom(border)) => (None, None, Some(border)),
+            None => (None, None, None),
+        };
         Self {
             color: lerp_color(self.color, other.color, t),
             image: DecorationImage::lerp_optional(self.image.as_ref(), other.image.as_ref(), t),
@@ -2135,7 +2257,11 @@ impl incular_core::Lerp for BoxDecoration {
             gradient: if self.has_aligned_gradient() || other.has_aligned_gradient() {
                 // A resolved brush and a box-relative shader do not share
                 // coordinates until the widget is sized.
-                if t < 0.5 { self.gradient.clone() } else { other.gradient.clone() }
+                if t < 0.5 {
+                    self.gradient.clone()
+                } else {
+                    other.gradient.clone()
+                }
             } else {
                 lerp_raw_brush(self.gradient.as_ref(), other.gradient.as_ref(), t)
             },

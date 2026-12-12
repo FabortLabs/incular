@@ -93,13 +93,19 @@ fn a_short_touch_scroll_hides_then_restores_the_toolbar_without_semantics() {
         assert_eq!(controller.selection(), selection);
         assert!(!toolbar_visible(&runtime, field));
 
-        pointer(&mut runtime, PointerPhase::Up, moved, time(1040));
-        frame(&mut runtime, time(1040));
+        // The pinned regression is a non-fling. Hold the pointer still
+        // after the sampled move so these nonzero timestamp deltas do not
+        // accidentally turn the translated fixture into a fling.
+        let at_release = runtime.tree().text_field_scroll_offset(field);
+        frame(&mut runtime, time(1080));
+        pointer(&mut runtime, PointerPhase::Up, moved, time(1090));
+        frame(&mut runtime, time(1090));
         assert!(
             runtime.frame_requested(),
             "restoration must schedule its own paint"
         );
-        frame(&mut runtime, time(1060));
+        frame(&mut runtime, time(1110));
+        assert_eq!(runtime.tree().text_field_scroll_offset(field), at_release);
         assert!(
             runtime
                 .tree()
@@ -683,6 +689,8 @@ fn an_inline_menu_builder_update_preserves_the_open_menu_child_state() {
 fn run_private_axis_drag(
     platform: TextShortcutPlatform,
     multiline: bool,
+    physics: Option<incular_scroll::ScrollPhysics>,
+    ambient: Option<incular_scroll::ScrollPhysics>,
 ) -> (Offset, f32, bool, bool) {
     use incular_config::Alignment;
     use incular_text::TextStyle;
@@ -703,15 +711,22 @@ fn run_private_axis_drag(
         .text_direction(TextDirection::Ltr)
         .max_lines(Some(if multiline { 2 } else { 1 }))
         .style(style);
+    let field_widget = match physics {
+        Some(physics) => field_widget.scroll_physics(physics),
+        None => field_widget,
+    };
     let field_widget = Widget::from(field_widget).with_key("scrolling edit");
-    let mut runtime = Runtime::new(
-        Align::new(
-            Alignment::TOP_LEFT,
-            SizedBox::new().width(100.).child(field_widget),
-        )
-        .into(),
-    )
-    .unwrap();
+    let root = Align::new(
+        Alignment::TOP_LEFT,
+        SizedBox::new().width(100.).child(field_widget),
+    );
+    let root = match ambient {
+        Some(physics) => incular_widgets::ScrollConfiguration::new(root)
+            .behavior(incular_widgets::ScrollBehavior::new().physics(physics))
+            .into(),
+        None => root.into(),
+    };
+    let mut runtime = Runtime::new(root).unwrap();
     runtime.set_text_shortcut_platform(platform);
     let start = Instant::now();
     let time = |ms| start + Duration::from_millis(ms);
@@ -755,21 +770,66 @@ fn run_private_axis_drag(
 
 #[test]
 fn ios_single_line_does_not_consume_horizontal_finger_scroll() {
-    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, false);
+    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, false, None, None);
     assert!(max > 100.);
     assert_eq!(offset, Offset::ZERO);
 }
 
 #[test]
+fn explicit_physics_can_enable_ios_single_line_finger_scrolling_without_focus() {
+    use incular_scroll::ScrollPhysics;
+    for (physics, expected) in [
+        (ScrollPhysics::NEVER_SCROLLABLE, 0.),
+        (ScrollPhysics::clamping(), 80.),
+    ] {
+        let (offset, max, focused, selected) =
+            run_private_axis_drag(TextShortcutPlatform::Ios, false, Some(physics), None);
+        assert!(max > 100.);
+        assert_eq!(offset, Offset::new(expected, 0.), "{physics:?}");
+        if expected > 0. {
+            assert!(!focused);
+            assert!(!selected);
+        }
+    }
+}
+
+#[test]
+fn editor_touch_drag_uses_local_physics_over_its_inherited_scroll_policy() {
+    use incular_scroll::ScrollPhysics;
+    let ambient = Some(ScrollPhysics::NEVER_SCROLLABLE);
+    let (offset, ..) = run_private_axis_drag(
+        TextShortcutPlatform::Ios,
+        false,
+        Some(ScrollPhysics::clamping()),
+        ambient,
+    );
+    assert_eq!(offset, Offset::ZERO, "clamping delegates drag eligibility");
+    let (offset, ..) = run_private_axis_drag(TextShortcutPlatform::Ios, true, None, ambient);
+    assert_eq!(offset, Offset::ZERO, "multiline inherits drag eligibility");
+    let (offset, _, focused, selected) = run_private_axis_drag(
+        TextShortcutPlatform::Ios,
+        false,
+        Some(ScrollPhysics::ALWAYS_SCROLLABLE),
+        ambient,
+    );
+    assert_eq!(
+        offset,
+        Offset::new(80., 0.),
+        "the local always-scroll policy wins"
+    );
+    assert!(!focused && !selected);
+}
+
+#[test]
 fn ios_two_line_editor_scrolls_its_last_line_into_view_on_finger_drag() {
-    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, true);
+    let (offset, max, _, _) = run_private_axis_drag(TextShortcutPlatform::Ios, true, None, None);
     assert_eq!(offset, Offset::new(0., max));
 }
 
 #[test]
 fn android_single_line_scrolls_horizontally_without_selecting_or_focusing() {
     let (offset, max, focused, selected) =
-        run_private_axis_drag(TextShortcutPlatform::Android, false);
+        run_private_axis_drag(TextShortcutPlatform::Android, false, None, None);
     assert!(max > 100.);
     assert_eq!(offset, Offset::new(80., 0.));
     assert!(!focused);
@@ -899,4 +959,99 @@ fn dragging_the_android_base_handle_reveals_the_base_and_not_the_stationary_exte
     assert_eq!(runtime.focused_element(), Some(field));
     assert_eq!(text.selection(), TextSelection::new(0, 600));
     assert_eq!(offset(&runtime), 0.);
+}
+
+#[test]
+fn a_projected_unfocused_horizontal_editor_scrolls_in_local_pixels() {
+    use incular_config::Alignment;
+    use incular_core::Matrix4;
+    use incular_text::TextStyle;
+    use incular_widgets::{Align, FocusNode, Transform};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH") else {
+        return;
+    };
+    const FONT: &str = "Projected editable scroll Ahem";
+    incular_text::register_application_font_as(FONT, std::fs::read(font).unwrap());
+    for (coefficient, changed, transform_hits) in [
+        (0., None, true),
+        (0.01_f64, None, true),
+        (0.01, Some(0.02), true),
+        (0.01, None, false),
+    ] {
+        let focus = FocusNode::new();
+        let controller = TextEditingController::with_text("X".repeat(40));
+        let editor = Widget::from(
+            EditableText::new(controller.clone())
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr)
+                .style(TextStyle::new().font_family(FONT).font_size(14.)),
+        )
+        .with_key("projected scroll editor");
+        let scene = |coefficient| {
+            let mut matrix = *Matrix4::IDENTITY.columns();
+            matrix[7] = coefficient;
+            let transform = Transform::from_matrix4(
+                Matrix4::from_columns(matrix),
+                SizedBox::new().width(100.).child(editor.clone()),
+            )
+            .unwrap()
+            .transform_hit_tests(transform_hits);
+            Widget::from(Align::new(Alignment::TOP_LEFT, transform))
+        };
+        let mut runtime = Runtime::new(scene(coefficient)).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+        let now = Instant::now();
+        frame(&mut runtime, now);
+        let field = runtime
+            .tree()
+            .element_with_key(&"projected scroll editor".into())
+            .unwrap();
+        assert!(runtime.tree().editable_max_scroll_extent(field).unwrap() > 100.);
+        let point = |x| {
+            let local = Offset::new(x, 7.);
+            if transform_hits {
+                runtime
+                    .tree()
+                    .element_local_to_global(field, local, None)
+                    .unwrap()
+            } else {
+                local
+            }
+        };
+        let [down, first, second] = [85., 50., 30.].map(point);
+        let time = |ms| now + Duration::from_millis(ms);
+        let offset = |runtime: &Runtime| runtime.tree().text_field_scroll_offset(field).unwrap();
+        pointer(&mut runtime, PointerPhase::Down, down, time(10));
+        pointer(&mut runtime, PointerPhase::Move, first, time(40));
+        frame(&mut runtime, time(40));
+        let after_slop = offset(&runtime);
+        if let Some(changed) = changed {
+            runtime
+                .schedule_update(runtime.tree().root().unwrap(), scene(changed))
+                .unwrap();
+            frame(&mut runtime, time(55));
+            assert_eq!(
+                runtime
+                    .tree()
+                    .element_with_key(&"projected scroll editor".into()),
+                Some(field)
+            );
+            let now_projected = runtime
+                .tree()
+                .element_local_to_global(field, Offset::new(30., 7.), None)
+                .unwrap();
+            assert!((now_projected.x - second.x).abs() > 0.01);
+        }
+        pointer(&mut runtime, PointerPhase::Move, second, time(70));
+        frame(&mut runtime, time(70));
+        let delta = offset(&runtime) - after_slop;
+        assert!(
+            (delta.x - 20.).abs() < 0.001 && delta.y == 0.,
+            "{coefficient}: {delta:?}"
+        );
+        assert!(!focus.has_primary_focus());
+        assert!(controller.selection_if_set().is_none());
+        pointer(&mut runtime, PointerPhase::Up, second, time(100));
+    }
 }

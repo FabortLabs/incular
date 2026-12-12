@@ -73,14 +73,17 @@ fn off_cache_kept_alive_row_does_not_paint_outside_an_unclipped_viewport() {
             "parked pixels do not leave an accessibility label",
         );
 
-        list.commands().iter().any(|command| match command {
-            PaintCommand::Rect { color, .. }
-            | PaintCommand::RRect {
-                brush: Brush::Solid(color),
-                ..
-            } => *color == MARKER,
-            _ => false,
-        })
+        list.expanded()
+            .commands()
+            .iter()
+            .any(|command| match command {
+                PaintCommand::Rect { color, .. }
+                | PaintCommand::RRect {
+                    brush: Brush::Solid(color),
+                    ..
+                } => *color == MARKER,
+                _ => false,
+            })
     });
     assert_eq!(painted, [true, false, true], "paint before, away, and back");
 }

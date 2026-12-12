@@ -68,6 +68,7 @@ fn zero_sized_grid_has_no_onstage_tiles_and_recovers() {
     assert!(runtime.tree().element_with_key(&Key::Value(1)).is_none());
     assert!(
         !hidden
+            .expanded()
             .commands()
             .iter()
             .any(|paint| matches!(paint, PaintCommand::GlyphRun { .. }))
@@ -89,6 +90,7 @@ fn zero_sized_grid_has_no_onstage_tiles_and_recovers() {
     );
     assert!(
         visible
+            .expanded()
             .commands()
             .iter()
             .any(|paint| matches!(paint, PaintCommand::GlyphRun { .. }))
@@ -140,6 +142,7 @@ fn a_zero_stride_grid_keeps_explicitly_retained_siblings_without_materializing_o
     assert!(find(&runtime, 2).is_none());
     assert!(
         !hidden
+            .expanded()
             .commands()
             .iter()
             .any(|paint| matches!(paint, PaintCommand::GlyphRun { .. }))
@@ -166,6 +169,7 @@ fn zero_main_axis_cache_window_samples_one_tile_even_when_stride_is_positive() {
     assert!(runtime.tree().element_with_key(&Key::Value(1)).is_none());
     assert!(
         !hidden
+            .expanded()
             .commands()
             .iter()
             .any(|paint| matches!(paint, PaintCommand::GlyphRun { .. }))

@@ -1,5 +1,5 @@
 use incular_config::{Constraints, TextDirection};
-use incular_core::{Size, time::Instant};
+use incular_core::{Offset, Rect, Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_semantics::{SemanticAction, SemanticActionKind};
 use incular_widgets::{
@@ -140,6 +140,33 @@ fn cache_defaults_follow_the_implicit_scrolling_switch_and_keep_the_live_page() 
 }
 
 #[test]
+fn changing_the_implicit_policy_replaces_the_live_physics_snapshot() {
+    let controller = PageController::new();
+    let mut host = Host::new(build(&controller, false, None));
+    let position = controller.try_page_position().unwrap();
+    let lease = position.attachment_id();
+    assert!(lease.is_some());
+    let initial_physics = position.attached_physics();
+    assert!(!initial_physics.allows_implicit_scrolling());
+    assert_eq!(host.mounted(), [0]);
+
+    host.update(build(&controller, true, None));
+
+    let updated_physics = position.attached_physics();
+    assert_ne!(initial_physics, updated_physics);
+    assert!(!initial_physics.allows_implicit_scrolling());
+    assert!(updated_physics.allows_implicit_scrolling());
+    assert_eq!(
+        controller.try_page_position().unwrap().attachment_id(),
+        lease
+    );
+    assert_eq!(host.mounted(), [0, 1]);
+    assert!(host.reveal(1));
+    host.settle();
+    assert_eq!(controller.try_page(), Ok(Some(1.)));
+}
+
+#[test]
 fn viewport_cache_grows_and_shrinks_without_leaving_a_stale_page() {
     let controller = PageController::new();
     let build_extent = |extent| build(&controller, true, Some(ScrollCacheExtent::viewport(extent)));
@@ -200,6 +227,18 @@ fn a_partial_neighbor_moves_immediately_and_then_snaps_back_when_enabled() {
     assert_eq!(controller.offset(), 0.);
 
     host.update(build(&controller, true, None));
+    let (_, neighbor) = host
+        .runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("Page 1"))
+        .expect("partially visible neighbor");
+    assert_eq!(
+        neighbor.bounds,
+        Rect::from_origin_size(Offset::new(250., 0.), Size::new(150., 200.)),
+        "accessibility bounds stay clipped despite the full reveal target"
+    );
     assert!(host.reveal(1));
     assert_eq!(controller.offset(), 100.);
     assert!(host.runtime.frame_requested());
@@ -243,4 +282,87 @@ fn cached_semantics_cease_to_be_hidden_when_the_page_is_revealed() {
     host.frame();
     assert_eq!(exposed(&host, 0), (first, false));
     assert_eq!(exposed(&host, 1), (second, true));
+}
+
+#[test]
+fn rebuilding_with_the_same_implicit_policy_keeps_the_position_and_live_drive() {
+    use incular_animation::Curve;
+    use incular_scroll::ScrollNotificationType;
+    use std::{cell::RefCell, rc::Rc};
+
+    let position = PageController::new();
+    let scene = || build(&position, true, None);
+    let mut host = Host::new(scene());
+    let lease = position.attachment_id().unwrap();
+    let physics = position.attached_physics();
+    assert!(physics.allows_implicit_scrolling());
+    let cached_neighbor = Key::Value(1);
+    let cached = host
+        .runtime
+        .tree()
+        .element_with_key(&cached_neighbor)
+        .unwrap();
+    let notifications = Rc::new(RefCell::new(Vec::new()));
+    let _listener = position.add_notification_listener({
+        let notifications = notifications.clone();
+        move |note| {
+            notifications
+                .borrow_mut()
+                .push((note.kind, note.metrics.pixels));
+            false
+        }
+    });
+    let initial_revision = position.revision();
+    host.update(scene());
+    assert_eq!(position.attachment_id(), Some(lease));
+    assert_eq!(position.attached_physics(), physics);
+    assert_eq!(position.revision(), initial_revision);
+    assert!(notifications.borrow().is_empty());
+
+    let starts_at = host.now;
+    let completion = position.animate_to_completion(400., Duration::from_secs(1), Curve::Linear);
+    host.frame();
+    host.now = starts_at + Duration::from_millis(250);
+    host.frame();
+    assert_eq!(position.offset(), 100.);
+    let revision = position.revision();
+    host.now = starts_at + Duration::from_millis(250);
+    host.update(scene());
+    assert_eq!(position.offset(), 100.);
+    assert_eq!(position.revision(), revision);
+    assert_eq!(position.attachment_id(), Some(lease));
+    assert_eq!(position.attached_physics(), physics);
+    assert_eq!(
+        host.runtime.tree().element_with_key(&cached_neighbor),
+        Some(cached)
+    );
+    assert!(!completion.is_complete());
+
+    host.now = starts_at + Duration::from_millis(500);
+    host.frame();
+    assert_eq!(position.offset(), 200.);
+    host.now = starts_at + Duration::from_secs(1);
+    host.frame();
+    assert_eq!((position.page(), position.offset()), (Some(1.), 400.));
+    assert!(completion.is_complete());
+    let important: Vec<_> = notifications
+        .borrow()
+        .iter()
+        .copied()
+        .filter(|(kind, _)| {
+            matches!(
+                kind,
+                ScrollNotificationType::Start
+                    | ScrollNotificationType::End
+                    | ScrollNotificationType::Metrics
+            )
+        })
+        .collect();
+    assert_eq!(
+        important,
+        [
+            (ScrollNotificationType::Start, 0.),
+            (ScrollNotificationType::End, 400.)
+        ]
+    );
 }

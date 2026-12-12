@@ -26,7 +26,8 @@ fn active_editor(animates: bool) -> Runtime {
 }
 
 fn alpha(list: &DisplayList) -> u8 {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .find_map(|paint| match paint {
             PaintCommand::Rect { color, .. }

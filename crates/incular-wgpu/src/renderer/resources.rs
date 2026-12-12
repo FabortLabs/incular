@@ -2,6 +2,36 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+fn paint_path_instance(
+    path: &Path,
+    brush: &Brush,
+    kind: PathMeshKind,
+    placement: PathPlacement,
+    surface: [f32; 2],
+    is_anti_alias: bool,
+) -> GpuPathInstance {
+    let instance = path_instance(brush, kind, placement, surface);
+    if is_anti_alias {
+        instance
+    } else {
+        instance.hard_edges(crate::render_plan::snap_hard_path(path, kind, placement))
+    }
+}
+
+/// Whether `instance` is a plain (neither hairline nor projected) mesh
+/// under a similarity: `[a, b, c, d]` is a rotation times a uniform scale,
+/// up to the rounding a chain of rotations leaves.
+fn plain_mesh(instance: &GpuPathInstance) -> bool {
+    let [a, b, c, d] = instance.affine;
+    let scale = a.hypot(b);
+    let tolerance = scale * 1e-5;
+    instance.options[1] == 0.
+        && scale > 0.
+        && scale.is_finite()
+        && (a - d).abs() <= tolerance
+        && (b + c).abs() <= tolerance
+}
+
 impl WgpuRenderer {
     pub(super) fn append_path(
         &mut self,
@@ -12,9 +42,184 @@ impl WgpuRenderer {
         brush: &Brush,
         placement: PathPlacement,
     ) {
-        if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
+        let slot = self.lowering_slot;
+        // Slot content may move into the clip: the scene culled it already.
+        if clip == ClipState::Empty || (slot == 0 && !path_visible(path, kind, placement, clip)) {
             return;
         }
+        let surface = [self.target_width as f32, self.target_height as f32];
+        // The device-space fast paths below bake the current placement:
+        // slot content takes the mesh path, which the slot table moves.
+        if slot == 0
+            && let (
+                PathMeshKind::Stroke {
+                    width,
+                    cap,
+                    device_linear: None,
+                    ..
+                },
+                Brush::Solid(color),
+            ) = (kind, brush)
+            && let Some(instances) = crate::render_plan::disjoint_stroke_instances(
+                path,
+                f32::from_bits(width),
+                cap,
+                *color,
+                placement,
+                surface,
+                clip,
+            )
+            && self.append_convex_paths(batches, clip, instances.into_iter().flatten())
+        {
+            return;
+        }
+        let convex = match (kind, brush) {
+            _ if slot != 0 => None,
+            (PathMeshKind::Fill(_), Brush::Solid(color)) => {
+                convex_path_instance(path, *color, placement, surface, clip)
+            }
+            (PathMeshKind::Fill(_), Brush::LinearGradient(gradient)) => {
+                convex_gradient_triangle_instance(path, gradient, placement, surface)
+            }
+            (
+                PathMeshKind::Stroke {
+                    width,
+                    cap,
+                    device_linear: None,
+                    ..
+                },
+                Brush::Solid(color),
+            ) if color.alpha == 255 => diagonal_stroke_corners(path, f32::from_bits(width), cap)
+                .and_then(|corners| {
+                    let transform = placement.transform.to_kurbo();
+                    let scale = f64::from(placement.scale);
+                    let polygon = corners.map(|p| {
+                        let p = transform * p;
+                        kurbo::Point::new(p.x * scale, p.y * scale)
+                    });
+                    convex_solid_instance(polygon, 4, *color, surface)
+                }),
+            _ => None,
+        };
+        if let Some(instance) = convex
+            && self.append_convex_path(batches, clip, instance)
+        {
+            return;
+        }
+        #[cfg(not(incular_d3d11))]
+        if slot == 0
+            && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
+            && color.alpha == 255
+            && (5..=9).contains(&path.bez_path().elements().len())
+            && let Some(outline) =
+                crate::convex_clip::ConvexClip::new(path, placement.transform, placement.scale)
+            && outline.scan.is_some()
+        {
+            // Draw one device-aligned cover quad with the same analytic
+            // scan we use for the clip. This adds no mask pass, stores no
+            // tessellation, and leaves curved or complex paths untouched.
+            let bounds = outline.bounds;
+            let scale = placement.scale;
+            let outer = [
+                (bounds.origin.x * scale).floor() - 1.,
+                (bounds.origin.y * scale).floor() - 1.,
+                ((bounds.origin.x + bounds.size.width) * scale).ceil() + 1.,
+                ((bounds.origin.y + bounds.size.height) * scale).ceil() + 1.,
+            ];
+            let [left, top, right, bottom] = outer.map(|edge| edge / scale);
+            let clip = self.push_convex_clip(clip, outline, scale);
+            if clip != ClipState::Empty {
+                append_rectangle(
+                    batches,
+                    clip,
+                    RectangleInstance {
+                        rect: Rect::from_origin_size(
+                            Offset::new(left, top),
+                            Size::new(right - left, bottom - top),
+                        ),
+                        color: *color,
+                    },
+                    scale,
+                );
+            }
+            return;
+        }
+        self.append_mesh_path(batches, clip, path, kind, brush, placement, true);
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "path lowering shares the frame's placement and batch state"
+    )]
+    pub(super) fn append_mesh_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        path: &Path,
+        kind: PathMeshKind,
+        brush: &Brush,
+        placement: PathPlacement,
+        is_anti_alias: bool,
+    ) {
+        let slot = self.lowering_slot;
+        if !is_anti_alias
+            && (clip == ClipState::Empty
+                || (slot == 0 && !path_visible(path, kind, placement, clip)))
+        {
+            return;
+        }
+        if !is_anti_alias && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush) {
+            let surface = [self.target_width as f32, self.target_height as f32];
+            if let Some(instance) = crate::render_plan::hard_convex_path_instance(
+                path, *color, placement, surface, clip,
+            ) && self.append_convex_path(batches, clip, instance)
+            {
+                return;
+            }
+            #[cfg(not(incular_d3d11))]
+            if color.alpha == 255
+                && let Some((clip, bounds)) = path
+                    .axis_aligned_oval_bounds()
+                    .and_then(|oval| {
+                        let bounds = placement.transform.try_transform_rect_bbox(oval)?;
+                        let clip = self.push_hard_oval_clip(
+                            clip,
+                            oval,
+                            placement.transform,
+                            placement.scale,
+                        )?;
+                        Some((clip, bounds))
+                    })
+                    .or_else(|| {
+                        self.push_hard_rounded_rect_fill_clip(
+                            clip,
+                            path.elliptical_rrect_clip()?,
+                            placement.transform,
+                            placement.scale,
+                        )
+                    })
+            {
+                // The binary curve scan supplies all coverage. A
+                // padded color field supplies only source ink, as for a
+                // clipped solid rectangle, without an offscreen mask.
+                if clip != ClipState::Empty {
+                    append_rectangle(
+                        batches,
+                        clip,
+                        RectangleInstance {
+                            rect: crate::compositor::uniform_outset(bounds, 1. / placement.scale),
+                            color: *color,
+                        },
+                        placement.scale,
+                    );
+                }
+                return;
+            }
+        }
+        let kind = match kind {
+            PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
+            _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
+        };
         let key = PathMeshKey {
             path: path.id(),
             kind,
@@ -23,18 +228,301 @@ impl WgpuRenderer {
             return;
         }
         let gradient_id = self.ensure_gradient(brush);
-        batches.push(DrawBatch::Path {
+        let surface = [self.target_width as f32, self.target_height as f32];
+        let mut instance =
+            paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
+        if slot != 0 {
+            instance.slot = slot;
+            // Gradients are evaluated in device space: they would stay behind.
+            self.slots.note(
+                slot,
+                if gradient_id.is_some()
+                    || instance.options[2] != 0.
+                    || key.kind == PathMeshKind::VertexList
+                {
+                    SlotReach::FIXED
+                } else {
+                    SlotReach::MOVES
+                },
+            );
+        }
+        let batch = DrawBatch::Path {
             clip,
             key,
             gradient: gradient_id,
-            instance: path_instance(
-                brush,
-                kind,
-                placement,
-                [self.target_width as f32, self.target_height as f32],
-            ),
-        });
+            filter: None,
+            more: Vec::new(),
+            instance,
+            bounds: BatchBounds::UNKNOWN,
+        };
+        self.push_path(batches, batch);
     }
+
+    /// Pushes a path batch. A path whose paint has known bounds joins the
+    /// last identical path among the batches before it when it may move
+    /// ahead of the batches since ([`joined_batch`]): its instance joins
+    /// that batch's, so rows that pair an icon with a background and a
+    /// label draw their icons as one instanced draw from one batch, and
+    /// later draws may move past it in turn.
+    fn push_path(&self, batches: &mut Vec<DrawBatch>, mut batch: DrawBatch) {
+        let DrawBatch::Path {
+            clip,
+            key,
+            gradient,
+            filter: None,
+            instance,
+            bounds,
+            ..
+        } = &mut batch
+        else {
+            batches.push(batch);
+            return;
+        };
+        let Some(device) = self.path_paint_bounds(*key, instance) else {
+            batches.push(batch);
+            return;
+        };
+        *bounds = BatchBounds::new(device, instance.slot);
+        let convex = instance.options[2] != 0.;
+        let joined = joined_batch(batches, device, PATH_FRINGE, instance.slot, |previous| {
+            matches!(
+                previous,
+                DrawBatch::Path {
+                    clip: previous_clip,
+                    key: previous_key,
+                    gradient: previous_gradient,
+                    filter: None,
+                    instance: previous,
+                    ..
+                } if previous_clip == clip
+                    && previous_key == key
+                    && previous_gradient == gradient
+                    // Convex scans and meshes never share a draw.
+                    && (previous.options[2] != 0.) == convex
+            )
+        });
+        let Some(index) = joined else {
+            batches.push(batch);
+            return;
+        };
+        let DrawBatch::Path {
+            more,
+            bounds: joined_bounds,
+            ..
+        } = &mut batches[index]
+        else {
+            unreachable!("joined_batch returns a batch `joins` accepted");
+        };
+        more.push(*instance);
+        joined_bounds.extend(bounds);
+    }
+
+    /// Device bounds of `instance`'s paint, for the paths whose paint stays
+    /// within [`PATH_FRINGE`] of them. A convex scan keeps its antialiased
+    /// edge inside its cover quad. A mesh qualifies only as a plain fill or
+    /// stroke under a similarity (rotation and uniform scale): the vertex
+    /// stage moves each outline vertex half its miter divided by the scale,
+    /// so the antialiasing fringe reaches at most two device pixels past
+    /// the mesh at any angle, as it does unrotated. A skew or non-uniform
+    /// scale stretches the fringe in one direction, so those get no bounds.
+    fn path_paint_bounds(&self, key: PathMeshKey, instance: &GpuPathInstance) -> Option<[f32; 4]> {
+        let convex = instance.options[2] != 0.;
+        if key.kind == PathMeshKind::VertexList || !(convex || plain_mesh(instance)) {
+            return None;
+        }
+        let mesh = self.gpu_path_cache.get(&key)?;
+        let bounds = quad_bounds(mesh.bounds, instance.affine, &instance.translation);
+        (!bounds.iter().any(|edge| edge.is_nan())).then_some(bounds)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "path lowering shares the frame's placement and batch state"
+    )]
+    pub(super) fn append_filtered_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        path: &Path,
+        kind: PathMeshKind,
+        brush: &Brush,
+        placement: PathPlacement,
+        filter: ColorFilter,
+        coverage_blend: incular_painting::PathCoverageBlend,
+        is_anti_alias: bool,
+    ) {
+        if clip == ClipState::Empty || !path_visible(path, kind, placement, clip) {
+            return;
+        }
+        let kind = match kind {
+            PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
+            _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
+        };
+        let key = PathMeshKey {
+            path: path.id(),
+            kind,
+        };
+        if !self.ensure_path_mesh(key, path) {
+            return;
+        }
+        let gradient = self.ensure_gradient(brush);
+        let make_binding = |params| {
+            let texture = if let Some(gradient) = gradient {
+                let key = GradientResourceKey {
+                    gradient,
+                    format: self.window_gpu.config.format,
+                };
+                &self.gradient_cache.get(&key)?.resource.resource._texture
+            } else {
+                &self.solid_gradient._texture
+            };
+            let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+            Some(self.source_filter_bind_group(&view, &self.gradient_sampler, params))
+        };
+        let ([stage, mode], color) = filter.stage().encoded();
+        let mask = match coverage_blend {
+            incular_painting::PathCoverageBlend::DestinationIn => 1,
+            incular_painting::PathCoverageBlend::Clear => 2,
+            incular_painting::PathCoverageBlend::DestinationOver
+            | incular_painting::PathCoverageBlend::SourceAtop
+            | incular_painting::PathCoverageBlend::Xor => 3,
+            incular_painting::PathCoverageBlend::Source => 5,
+            incular_painting::PathCoverageBlend::SourceIn => 6,
+            incular_painting::PathCoverageBlend::DestinationAtop => 8,
+            _ => 0,
+        };
+        let params = GpuColorMatrixParams {
+            matrix: filter.to_matrix(),
+            stage: [stage, mode, 0, mask],
+            color,
+        };
+        let source_filter = if let Some(DrawBatch::Path {
+            gradient: previous_gradient,
+            filter: Some(previous_filter),
+            ..
+        }) = batches.last()
+            && *previous_gradient == gradient
+            && !previous_filter.alpha_only
+            && previous_filter.params == params
+            && previous_filter.coverage_blend == coverage_blend
+        {
+            previous_filter.clone()
+        } else {
+            let Some(binding) = make_binding(params) else {
+                return;
+            };
+            std::sync::Arc::new(SourcePaintFilter {
+                params,
+                binding,
+                coverage_blend,
+                alpha_only: false,
+            })
+        };
+        let surface = [self.target_width as f32, self.target_height as f32];
+        let instance = paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
+        use incular_painting::PathCoverageBlend as Blend;
+        let extra_filter = |params, coverage_blend, alpha_only| {
+            Some(std::sync::Arc::new(SourcePaintFilter {
+                binding: make_binding(params)?,
+                params,
+                coverage_blend,
+                alpha_only,
+            }))
+        };
+        let mut append = |filter| {
+            batches.push(DrawBatch::Path {
+                clip,
+                key,
+                gradient,
+                filter: Some(filter),
+                more: Vec::new(),
+                instance,
+                bounds: BatchBounds::UNKNOWN,
+            });
+        };
+        let mask = GpuColorMatrixParams {
+            matrix: ColorFilter::identity().to_matrix(),
+            stage: [0, 0, 0, 4],
+            color: [0.; 4],
+        };
+        match coverage_blend {
+            Blend::Source => {
+                // D' = D(1 - coverage), then add S * coverage. Both
+                // draws share one cached mesh, placement, and clip.
+                let Some(erase) = extra_filter(mask, Blend::Clear, false) else {
+                    return;
+                };
+                append(erase);
+                append(source_filter);
+            }
+            Blend::SourceIn => {
+                // RGB must read the original destination alpha; update
+                // alpha separately without touching the RGB already written.
+                let mut alpha = params;
+                alpha.stage[3] = 7;
+                let Some(retain) = extra_filter(alpha, Blend::SourceIn, true) else {
+                    return;
+                };
+                append(source_filter);
+                append(retain);
+            }
+            Blend::DestinationAtop => {
+                // Keep the original destination alpha available to RGB,
+                // then interpolate alpha between destination and source.
+                let mut alpha = params;
+                alpha.stage[3] = 5;
+                let (Some(erase), Some(add)) = (
+                    extra_filter(mask, Blend::Clear, true),
+                    extra_filter(alpha, Blend::Source, true),
+                ) else {
+                    return;
+                };
+                append(source_filter);
+                append(erase);
+                append(add);
+            }
+            _ => append(source_filter),
+        }
+    }
+
+    pub(super) fn append_convex_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        instance: GpuPathInstance,
+    ) -> bool {
+        self.append_convex_paths(batches, clip, [instance])
+    }
+
+    fn append_convex_paths(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        instances: impl IntoIterator<Item = GpuPathInstance>,
+    ) -> bool {
+        let unit = self.shape_path(false, Size::new(1., 1.));
+        let key = PathMeshKey {
+            path: unit.id(),
+            kind: PathMeshKind::HardEdgeRect,
+        };
+        if !self.ensure_path_mesh(key, &unit) {
+            return false;
+        }
+        for instance in instances {
+            let batch = DrawBatch::Path {
+                clip,
+                key,
+                gradient: None,
+                more: Vec::new(),
+                instance,
+                filter: None,
+                bounds: BatchBounds::UNKNOWN,
+            };
+            self.push_path(batches, batch);
+        }
+        true
+    }
+
     /// The retained path of a rectangle or oval of `size` at the origin.
     pub(super) fn shape_path(&mut self, oval: bool, size: Size) -> std::sync::Arc<Path> {
         let frame = self.counters.frames;
@@ -73,13 +561,19 @@ impl WgpuRenderer {
                         self.counters.path_fill_tessellations += 1;
                         tessellate_path(path, rule, None)
                     }
+                    PathMeshKind::DetailedFill(rule) => {
+                        self.counters.path_fill_tessellations += 1;
+                        crate::geometry::tessellate_detailed_fill(path, rule)
+                    }
                     PathMeshKind::HardEdgeRect => path.tight_bounds().map(PathMesh::hard_edge_rect),
+                    PathMeshKind::VertexList => None,
                     PathMeshKind::Stroke {
                         width,
                         cap,
                         join,
                         miter_limit,
                         device_linear,
+                        extend_concave_fringe,
                     } => {
                         self.counters.path_stroke_tessellations += 1;
                         let stroke = Stroke {
@@ -95,7 +589,12 @@ impl WgpuRenderer {
                                 hairline_transform(matrix),
                             )
                         } else {
-                            tessellate_path(path, FillRule::NonZero, Some(stroke))
+                            crate::geometry::tessellate_path_with_fringe(
+                                path,
+                                FillRule::NonZero,
+                                Some(stroke),
+                                extend_concave_fringe,
+                            )
                         }
                     }
                 };
@@ -135,6 +634,7 @@ impl WgpuRenderer {
                 vertices,
                 indices,
                 index_count: mesh.indices.len() as u32,
+                bounds: mesh_bounds(&mesh.vertices),
                 last_used_frame: self.counters.frames,
             },
         );
@@ -142,6 +642,95 @@ impl WgpuRenderer {
         self.counters.path_gpu_uploads += 1;
         true
     }
+    /// The Canvas has already validated and assembled these triangles. Use
+    /// the normal retained GPU path buffers without allocating a second CPU
+    /// geometry copy or running a tessellator.
+    pub(super) fn ensure_vertex_mesh(
+        &mut self,
+        key: PathMeshKey,
+        geometry: &incular_painting::Vertices,
+    ) -> bool {
+        let triangles = geometry.triangle_indices();
+        let triangle_count = triangles.len() / 3;
+        let buffer_limit = self.device.limits().max_buffer_size;
+        if triangle_count as u64 * 4 * std::mem::size_of::<crate::pipelines::GpuVertexMesh>() as u64
+            > buffer_limit
+            || triangle_count as u64 * 6 * std::mem::size_of::<u32>() as u64 > buffer_limit
+            || triangle_count > (u32::MAX / 6) as usize
+        {
+            return false;
+        }
+        if let Some(mesh) = self.gpu_path_cache.get_mut(&key) {
+            mesh.last_used_frame = self.counters.frames;
+            self.counters.path_gpu_cache_hits += 1;
+            return true;
+        }
+        // Each retained quad carries its original triangle to the vertex
+        // stage. The fragment shader applies the hard fixed-point span.
+        let mut packed = Vec::with_capacity(triangle_count * 4);
+        let mut raster_indices = Vec::<u32>::with_capacity(triangle_count * 6);
+        for triangle in triangles.as_chunks::<3>().0 {
+            let a = geometry.positions()[triangle[0] as usize];
+            let b = geometry.positions()[triangle[1] as usize];
+            let c = geometry.positions()[triangle[2] as usize];
+            let base = packed.len() as u32;
+            let colors = geometry.colors().map_or([0; 3], |colors| {
+                [triangle[0], triangle[1], triangle[2]].map(|i| {
+                    let c = colors[i as usize];
+                    u32::from_le_bytes([c.red, c.green, c.blue, c.alpha])
+                })
+            });
+            let texture = geometry
+                .texture_coordinates()
+                .unwrap_or(geometry.positions());
+            let texture = [triangle[0], triangle[1], triangle[2]].map(|i| {
+                let p = texture[i as usize];
+                [p.x, p.y]
+            });
+            for corner in [[0., 0.], [1., 0.], [1., 1.], [0., 1.]] {
+                packed.push(crate::pipelines::GpuVertexMesh {
+                    corner,
+                    points: [[a.x, a.y], [b.x, b.y], [c.x, c.y]],
+                    colors,
+                    texture,
+                });
+            }
+            raster_indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+        let vertices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("incular solid mesh vertices"),
+                contents: bytemuck::cast_slice(&packed),
+                usage: wgpu::BufferUsages::VERTEX,
+            });
+        let indices = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("incular solid mesh indices"),
+                contents: bytemuck::cast_slice(&raster_indices),
+                usage: wgpu::BufferUsages::INDEX,
+            });
+        self.gpu_path_cache.insert(
+            key,
+            GpuPathMesh {
+                vertices,
+                indices,
+                index_count: raster_indices.len() as u32,
+                bounds: mesh_bounds(
+                    &packed
+                        .iter()
+                        .flat_map(|vertex| vertex.points)
+                        .collect::<Vec<_>>(),
+                ),
+                last_used_frame: self.counters.frames,
+            },
+        );
+        self.counters.path_gpu_cache_misses += 1;
+        self.counters.path_gpu_uploads += 1;
+        true
+    }
+
     /// Makes the paint lookup retained independently from all geometry.
     /// The local key spans the stops identity and this window's surface
     /// format, matching the shared key exactly; a surface reconfiguration
@@ -171,14 +760,12 @@ impl WgpuRenderer {
             Brush::SweepGradient(g) => &g.stops,
             Brush::Solid(_) => unreachable!("solid has no gradient id"),
         };
-        // LUT texels are premultiplied encoded-sRGB working-space RGB. The shader unpremultiplies
-        // before the renderer's straight-alpha source-over blend, avoiding
-        // dark fringes across transparent stops.
-        let pixels = gradient_lut_pixels(stops);
+        // Both texture encodings preserve straight encoded-sRGB and alpha.
+        let upload = gradient_texture_upload(stops, self.device.limits().max_texture_dimension_2d);
         let acquisition = self.shared.gradient_resource(
             id,
             self.window_gpu.config.format,
-            &pixels,
+            &upload,
             &self.gradient_bind_group_layout,
             &self.gradient_sampler,
         );
@@ -242,6 +829,7 @@ impl WgpuRenderer {
             id,
             GpuImage {
                 resource,
+                mips: None,
                 bind_groups: HashMap::new(),
             },
             retention,
@@ -273,6 +861,7 @@ impl WgpuRenderer {
         // Textures of images nothing can draw any more go first, so the sync
         // below drops their local bindings in the same pass.
         shared.release_dropped_images();
+        shared.end_texture_frame();
         self.image_cache
             .sync_with_shared(&mut shared.image_textures);
         self.gradient_cache
@@ -350,8 +939,30 @@ impl WgpuRenderer {
             .evict_unused(self.counters.frames, GRADIENT_CACHE_MAX_UNUSED_FRAMES);
         self.counters.gradient_resource_evictions += dropped as u64;
     }
+    pub(super) fn release_opacity_sources(&mut self, layers: &[incular_painting::LayerId]) {
+        for layer in layers {
+            if let Some(entry) = self.offscreen_cache.remove(layer) {
+                self.counters.offscreen_cached_bytes = self
+                    .counters
+                    .offscreen_cached_bytes
+                    .saturating_sub(entry.bytes);
+                // Remove this layer's pixels and binding immediately. The
+                // underlying allocation can still be reused by the pool.
+                self.offscreen_target_pool.recycle(entry.target);
+                self.counters.offscreen_texture_evictions += 1;
+            }
+        }
+    }
+
     pub(super) fn evict_offscreen_cache(&mut self) {
         let frame = self.counters.frames;
+        let (sources, effects) = (&self.offscreen_cache, &self.effect_cache);
+        if self.offscreen_budget.settle(frame, |layer| {
+            sources.contains_key(&layer) || effects.contains_key(&layer)
+        }) {
+            self.counters.offscreen_budget_growths += 1;
+        }
+        self.counters.offscreen_cache_budget_bytes = self.offscreen_budget.bytes();
         loop {
             // Oldest timestamp across both caches; the bool only identifies
             // ownership.
@@ -373,8 +984,11 @@ impl WgpuRenderer {
                 break;
             };
             let stale = frame.saturating_sub(last_used) > OFFSCREEN_CACHE_MAX_UNUSED_FRAMES;
-            if self.counters.offscreen_cached_bytes <= self.offscreen_cache_budget && !stale {
+            if self.counters.offscreen_cached_bytes <= self.offscreen_budget.bytes() && !stale {
                 break;
+            }
+            if !stale {
+                self.offscreen_budget.note_budget_eviction(layer, frame);
             }
             if is_source {
                 let Some(entry) = self.offscreen_cache.remove(&layer) else {
@@ -399,7 +1013,10 @@ impl WgpuRenderer {
     pub(super) fn prepare_image_bind_groups(&mut self, batches: BatchSpan<'_>) {
         for batch in batches.iter() {
             if let DrawBatch::Images {
-                image, sampling, ..
+                image,
+                sampling,
+                filter: None,
+                ..
             } = batch
             {
                 let already_bound = self
@@ -409,11 +1026,13 @@ impl WgpuRenderer {
                 if already_bound {
                     continue;
                 }
-                let Some(view) = self
-                    .image_cache
-                    .get(image)
-                    .map(|entry| &entry.resource.resource.view)
-                else {
+                let Some(view) = self.image_cache.get(image).and_then(|entry| {
+                    if *sampling == ImageSampling::LinearMipmap {
+                        entry.resource.mips.as_ref().map(|mips| &mips.view)
+                    } else {
+                        Some(&entry.resource.resource.view)
+                    }
+                }) else {
                     continue;
                 };
                 let Some(sampler) = self.image_samplers.get(sampling) else {
@@ -439,6 +1058,64 @@ impl WgpuRenderer {
             }
         }
     }
+    pub(super) fn filtered_image_bind_group(
+        &self,
+        image: ImageId,
+        sampling: ImageSampling,
+        params: GpuImageColorParams,
+    ) -> Option<wgpu::BindGroup> {
+        let image = &self.image_cache.get(&image)?.resource;
+        let view = if sampling == ImageSampling::LinearMipmap {
+            &image.mips.as_ref()?.view
+        } else {
+            &image.resource.view
+        };
+        let sampler = self.image_samplers.get(&sampling)?;
+        Some(self.source_filter_bind_group_bytes(view, sampler, bytemuck::bytes_of(&params)))
+    }
+
+    pub(super) fn source_filter_bind_group(
+        &self,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        params: GpuColorMatrixParams,
+    ) -> wgpu::BindGroup {
+        self.source_filter_bind_group_bytes(view, sampler, bytemuck::bytes_of(&params))
+    }
+
+    fn source_filter_bind_group_bytes(
+        &self,
+        view: &wgpu::TextureView,
+        sampler: &wgpu::Sampler,
+        params: &[u8],
+    ) -> wgpu::BindGroup {
+        let uniform = self
+            .device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("incular source paint filter parameters"),
+                contents: params,
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("incular source paint filter"),
+            layout: &self.color_matrix_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: uniform.as_entire_binding(),
+                },
+            ],
+        })
+    }
+
     pub(super) fn image_bind_group(
         &self,
         image: ImageId,
@@ -488,4 +1165,35 @@ impl crate::ReclaimStaleTextures for WgpuRenderer {
     fn reclaim_stale_textures(&mut self) -> usize {
         WgpuRenderer::reclaim_stale_textures(self)
     }
+}
+
+/// `[x, y, width, height]` of `vertices`; NaN when there are none or any is
+/// not finite, so overlap tests treat the mesh as covering everything.
+fn mesh_bounds(vertices: &[[f32; 2]]) -> [f32; 4] {
+    let mut bounds = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for &[x, y] in vertices {
+        if !x.is_finite() || !y.is_finite() {
+            return [f32::NAN; 4];
+        }
+        bounds = [
+            bounds[0].min(x),
+            bounds[1].min(y),
+            bounds[2].max(x),
+            bounds[3].max(y),
+        ];
+    }
+    if bounds[0] > bounds[2] {
+        return [f32::NAN; 4];
+    }
+    [
+        bounds[0],
+        bounds[1],
+        bounds[2] - bounds[0],
+        bounds[3] - bounds[1],
+    ]
 }

@@ -85,6 +85,40 @@ fn fresh_composition_observers_receive_the_published_layer_once() {
 }
 
 #[test]
+fn a_callback_registered_during_recording_only_observes_the_composed_root() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_root(root);
+    let delivered = Rc::new(RefCell::new(Vec::new()));
+    let _remove = tree
+        .add_flutter_composition_callback(root, {
+            let delivered = delivered.clone();
+            move |layer| delivered.borrow_mut().push(layer)
+        })
+        .unwrap();
+    assert!(delivered.borrow().is_empty());
+
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(4., 3.));
+    let mut picture = DisplayList::new();
+    picture.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::WHITE,
+    });
+    let layer = tree.create_picture(picture, bounds);
+    tree.set_children(root, vec![layer]);
+    assert!(
+        delivered.borrow().is_empty(),
+        "recording does not publish a scene"
+    );
+
+    let scene = tree.flatten();
+    assert_eq!(&*delivered.borrow(), &[root]);
+    assert!(scene.expanded().commands().iter().any(|command| {
+        matches!(command, PaintCommand::Rect { rect, color: Color::WHITE } if *rect == bounds)
+    }));
+}
+
+#[test]
 fn reused_scene_buffers_still_notify_composition_observers() {
     let (mut tree, [_, _, _, descendant]) = layer_tree();
     let first = tree.flatten();
@@ -269,4 +303,157 @@ fn moving_a_live_layer_into_a_detached_tree_is_a_real_detachment() {
     assert_eq!(count.get(), 2);
     let _ = tree.flatten();
     assert_eq!(count.get(), 3);
+}
+
+#[test]
+fn image_recording_notifies_only_the_captured_subtree_in_paint_order() {
+    let (mut tree, [window, boundary, sibling, descendant]) = layer_tree();
+    let picture = tree.layer(descendant).unwrap().1[0];
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _observers = [window, boundary, picture, sibling].map(|id| {
+        tree.add_composition_callback(id, {
+            let seen = seen.clone();
+            move |id| seen.borrow_mut().push(id)
+        })
+        .unwrap()
+    });
+    let frame = tree.flatten();
+    assert_eq!(seen.take(), [window, boundary, picture, sibling]);
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.));
+    for _ in 0..3 {
+        let recorded = tree
+            .record_offset_layer_for_image(boundary, bounds, 1.)
+            .unwrap();
+        assert_eq!(recorded.physical_size(), (10, 10));
+        assert_eq!(seen.take(), [boundary, picture]);
+    }
+    let next = tree.flatten();
+    assert!(frame.shares_buffer(&next));
+    assert_eq!(seen.take(), [window, boundary, picture, sibling]);
+}
+
+#[test]
+fn a_composition_callback_cannot_reenter_layer_mutation() {
+    let (tree, [root, first, second, observed]) = layer_tree();
+    let tree = Rc::new(RefCell::new(tree));
+    let weak_tree = Rc::downgrade(&tree);
+    let count = Rc::new(Cell::new(0));
+    let completed = count.clone();
+    let _observer = tree
+        .borrow_mut()
+        .add_composition_callback(observed, move |layer| {
+            assert_eq!(layer, observed);
+            let tree = weak_tree.upgrade().unwrap();
+            // Equivalent native write routes: remove/dispose, dirty/republish,
+            // reparent, clear the current attachment, or replace properties.
+            type Mutation = fn(&mut LayerTree, LayerId, LayerId, LayerId);
+            let mutations: [Mutation; 7] = [
+                |tree, layer, _, _| {
+                    tree.remove(layer);
+                },
+                |tree, _, _, _| {
+                    tree.detach_root();
+                },
+                |tree, _, _, _| {
+                    let _ = tree.flatten();
+                },
+                |tree, layer, first, _| {
+                    tree.set_children(first, vec![layer]);
+                },
+                |tree, layer, _, second| {
+                    tree.set_children(layer, vec![second]);
+                },
+                |tree, layer, _, _| {
+                    tree.set_root(layer);
+                },
+                |tree, layer, _, _| {
+                    tree.update_transform(layer, Transform::translation(Offset::new(7., 0.)));
+                },
+            ];
+            for mutate in mutations {
+                let attempted = tree.try_borrow_mut().map(|mut tree| {
+                    mutate(&mut tree, observed, first, second);
+                });
+                assert!(
+                    attempted.is_err(),
+                    "a callback must not acquire a mutable tree"
+                );
+            }
+            completed.set(completed.get() + 1);
+        })
+        .unwrap();
+
+    assert_eq!(count.get(), 0);
+    let normal = tree.borrow_mut().flatten();
+    assert_eq!(count.get(), 1);
+    assert_eq!(tree.borrow().layer(root).unwrap().1, [first, second]);
+    assert_eq!(tree.borrow().layer(first).unwrap().1, [observed]);
+    assert!(normal.shares_buffer(&tree.borrow_mut().flatten()));
+    assert_eq!(count.get(), 2);
+}
+
+#[test]
+fn explicit_flutter_removal_reports_duplicate_only_while_the_layer_exists() {
+    use incular_rendering::CompositionCallbackAlreadyRemoved;
+
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let remover = tree.add_flutter_composition_callback(root, |_| {}).unwrap();
+    assert!(tree.subtree_has_composition_callbacks(root));
+    assert_eq!(remover.remove(), Ok(()));
+    assert!(!tree.subtree_has_composition_callbacks(root));
+    assert_eq!(remover.remove(), Err(CompositionCallbackAlreadyRemoved));
+
+    // Pruning weak registrations must keep the live layer's identity.
+    tree.set_root(root);
+    let _ = tree.flatten();
+    assert_eq!(remover.remove(), Err(CompositionCallbackAlreadyRemoved));
+
+    tree.remove(root);
+    assert_eq!(remover.remove(), Ok(()));
+}
+
+#[test]
+fn explicit_removal_after_disposal_is_a_no_op() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let remover = tree.add_flutter_composition_callback(root, |_| {}).unwrap();
+
+    tree.remove(root);
+    assert_eq!(remover.remove(), Ok(()));
+}
+
+#[test]
+fn discarding_a_flutter_remover_does_not_drop_the_registered_callback() {
+    let (mut tree, [_, _, _, leaf]) = layer_tree();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let native = tree
+        .add_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.borrow_mut().push("native first")
+        })
+        .unwrap();
+    let remover = tree
+        .add_flutter_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.borrow_mut().push("flutter second")
+        })
+        .unwrap();
+    drop(remover);
+    let later_native = tree
+        .add_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.borrow_mut().push("native last")
+        })
+        .unwrap();
+
+    let _ = tree.flatten();
+    assert_eq!(
+        &*calls.borrow(),
+        &["native first", "flutter second", "native last"]
+    );
+    drop((native, later_native));
+    calls.borrow_mut().clear();
+    let _ = tree.flatten();
+    assert_eq!(&*calls.borrow(), &["flutter second"]);
 }

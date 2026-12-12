@@ -4,8 +4,8 @@ use incular_config::Constraints;
 use incular_core::{Rect, Size, time::Instant};
 use incular_runtime::Runtime;
 use incular_widgets::{
-    Center, Directionality, PageController, PageView, SizedBox, Text, TextDirection, Widget,
-    internal::Key,
+    Center, Directionality, PageController, PageReadError, PageView, SizedBox, Text, TextDirection,
+    Widget, internal::Key,
 };
 use std::time::Duration;
 
@@ -149,18 +149,58 @@ fn animate_then_jump_at_zero_width_records_latest_page_and_page_getter() {
     );
 }
 #[test]
-fn expanding_viewport_can_resize_from_zero_to_nonzero_host_surface() {
+fn expanding_viewport_resizes_with_the_same_media_query_change() {
+    use incular_config::RuntimeEnvironment;
+    use incular_widgets::{Builder, MediaQuery};
+    use std::{cell::RefCell, rc::Rc};
+
     let c = PageController::new().with_initial_page(1);
-    let w = content(Some(&c), Size::ZERO, true);
-    let mut h = Host::new(w.clone(), Size::ZERO);
-    assert_eq!(h.bounds(VIEW).unwrap().size, Size::ZERO);
-    h.size = Size::new(500., 400.);
-    h.update(w);
-    assert_eq!(h.bounds(VIEW).unwrap().size, Size::new(500., 400.));
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let build = |size| {
+        let view = content(Some(&c), Size::ZERO, true);
+        MediaQuery::new(
+            RuntimeEnvironment {
+                viewport: size,
+                ..Default::default()
+            },
+            Builder::new({
+                let observed = observed.clone();
+                move |context| {
+                    observed.borrow_mut().push(MediaQuery::size_of(context));
+                    view.clone()
+                }
+            }),
+        )
+        .into()
+    };
+    let mut host = Host::new(build(Size::ZERO), Size::ZERO);
+    assert_eq!(host.bounds(VIEW).unwrap().size, Size::ZERO);
+    assert_eq!(observed.borrow().last(), Some(&Size::ZERO));
+
+    host.size = Size::new(500., 400.);
+    host.update(build(host.size));
+    assert_eq!(host.bounds(VIEW).unwrap().size, host.size);
+    assert_eq!(observed.borrow().last(), Some(&host.size));
+    assert_eq!(c.page(), Some(1.));
+    assert_eq!(host.visible(), [1]);
 }
+
 #[test]
-fn unattached_controller_does_not_invent_a_page_number() {
-    assert_eq!(PageController::new().page(), None);
+fn unattached_controller_rejects_checked_reads_but_accepts_a_live_zero_size_view() {
+    let controller = PageController::new();
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| controller.page()));
+    assert_eq!(result.unwrap(), None);
+    assert_eq!(
+        controller.try_page(),
+        Err(PageReadError::NoAttachedPageView)
+    );
+    let mut host = Host::new(content(Some(&controller), Size::ZERO, true), Size::ZERO);
+    assert_eq!(controller.try_page(), Ok(Some(0.)));
+    host.update(Directionality::new(TextDirection::Ltr, SizedBox::shrink()).into());
+    assert_eq!(
+        controller.try_page(),
+        Err(PageReadError::NoAttachedPageView)
+    );
 }
 #[test]
 fn next_and_previous_page_survive_wide_to_narrow_resize() {

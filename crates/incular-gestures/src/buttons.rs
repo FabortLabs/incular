@@ -23,7 +23,7 @@ pub const fn nth_stylus_button(number: u32) -> Option<u32> {
 /// Least significant set bit, or zero for an empty button chord.
 #[must_use]
 pub const fn smallest_button(buttons: u32) -> u32 {
-    buttons & buttons.wrapping_neg()
+    buttons.isolate_lowest_one()
 }
 
 /// Whether exactly one button is down. Zero and chords both return false.

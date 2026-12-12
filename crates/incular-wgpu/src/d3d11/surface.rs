@@ -23,12 +23,23 @@ pub struct WindowSurface {
 }
 struct SwapChain {
     chain: IDXGISwapChain1,
-    _composition: IDCompositionDevice,
-    _target: IDCompositionTarget,
-    _visual: IDCompositionVisual,
+    _composition: Composition,
     width: u32,
     height: u32,
 }
+/// The DirectComposition tree that shows a swapchain in its window, kept
+/// alive for as long as the swapchain is.
+struct Composition {
+    _device: IDCompositionDevice,
+    _target: IDCompositionTarget,
+    _visual: IDCompositionVisual,
+}
+// SAFETY: the DirectComposition API is thread-safe: any method may be called
+// from any thread (Microsoft, "DirectComposition architecture and
+// components"). These objects are only built, committed once and released,
+// always under the surface's state lock, so a renderer may present on a
+// compositor thread.
+unsafe impl Send for Composition {}
 impl Instance {
     pub fn create_surface(
         &self,
@@ -73,6 +84,14 @@ impl WindowSurface {
         })
     }
     pub fn configure(&self, device: &Device, config: &SurfaceConfiguration) {
+        // Without this, DXGI lets three frames queue ahead of the display,
+        // up to two frames of input lag the other backends do not have.
+        if let Ok(dxgi) = device.0.raw.cast::<IDXGIDevice1>() {
+            let latency = config.desired_maximum_frame_latency.clamp(1, 16);
+            // SAFETY: a setting on the live device; it fails only for an
+            // out-of-range value, which the clamp rules out.
+            let _ = unsafe { dxgi.SetMaximumFrameLatency(latency) };
+        }
         let mut state = self.state.lock().expect("swapchain lock");
         // SAFETY: the surface owns the window, and the device and composition tree outlive all acquired buffers.
         let configure = || -> windows::core::Result<SwapChain> {
@@ -118,9 +137,11 @@ impl WindowSurface {
                 composition.Commit()?;
                 Ok(SwapChain {
                     chain,
-                    _composition: composition,
-                    _target: target,
-                    _visual: visual,
+                    _composition: Composition {
+                        _device: composition,
+                        _target: target,
+                        _visual: visual,
+                    },
                     width: config.width,
                     height: config.height,
                 })

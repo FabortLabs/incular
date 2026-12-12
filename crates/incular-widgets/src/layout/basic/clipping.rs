@@ -7,7 +7,7 @@ use std::sync::Arc;
 use incular_config::Clip;
 use incular_core::reactivity::ReactiveCell;
 use incular_core::{Offset, Rect, Size};
-use incular_rendering::{Path, RRect};
+use incular_rendering::{Path, RRect, RSuperellipse};
 use typed_builder::TypedBuilder;
 
 use crate::{BorderRadius, Widget, WidgetKind, macros::widget_from_kind};
@@ -20,6 +20,10 @@ pub enum ClipShape {
     Rect(Rect),
     /// A rounded rectangle.
     RRect(RRect),
+    /// An ellipse inscribed in the supplied rectangle.
+    Oval(Rect),
+    /// A rounded superellipse with independent per-axis corner radii.
+    RSuperellipse(RSuperellipse),
     /// An arbitrary path, filled with the non-zero rule.
     Path(Arc<Path>),
 }
@@ -29,8 +33,9 @@ impl ClipShape {
     #[must_use]
     pub(crate) fn bounds(&self) -> Rect {
         match self {
-            Self::Rect(rect) => *rect,
+            Self::Rect(rect) | Self::Oval(rect) => *rect,
             Self::RRect(rrect) => rrect.rect,
+            Self::RSuperellipse(shape) => shape.rect,
             Self::Path(path) => path
                 .bounds()
                 .unwrap_or(Rect::from_origin_size(Offset::ZERO, Size::ZERO)),
@@ -131,6 +136,13 @@ fn should_reclip_erased<C: CustomClipper>(new: &dyn Any, old: &dyn Any) -> bool 
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClipHitBoundary {
+    Shape,
+    OuterRect,
+    LayoutBox,
+}
+
 /// A type-erased [`CustomClipper`] retained by a clip widget.
 #[derive(Clone)]
 pub struct ClipDelegate {
@@ -140,7 +152,7 @@ pub struct ClipDelegate {
     should_reclip: fn(&dyn Any, &dyn Any) -> bool,
     reclip: Option<ClipReclip>,
     reclip_revision: u64,
-    clip_hit_tests: bool,
+    hit_boundary: ClipHitBoundary,
 }
 
 impl ClipDelegate {
@@ -155,7 +167,7 @@ impl ClipDelegate {
             should_reclip: should_reclip_erased::<C>,
             reclip,
             reclip_revision: 0,
-            clip_hit_tests: true,
+            hit_boundary: ClipHitBoundary::Shape,
         }
     }
 
@@ -166,12 +178,29 @@ impl ClipDelegate {
     }
 
     pub(crate) fn with_hit_testing(mut self, clip_hit_tests: bool) -> Self {
-        self.clip_hit_tests = clip_hit_tests;
+        self.hit_boundary = if clip_hit_tests {
+            ClipHitBoundary::Shape
+        } else {
+            ClipHitBoundary::LayoutBox
+        };
+        self
+    }
+
+    pub(crate) fn with_outer_rect_hit_testing(mut self) -> Self {
+        self.hit_boundary = ClipHitBoundary::OuterRect;
         self
     }
 
     pub(crate) fn clips_hit_tests(&self) -> bool {
-        self.clip_hit_tests
+        self.hit_boundary != ClipHitBoundary::LayoutBox
+    }
+
+    pub(crate) fn clips_hit_tests_to_outer_rect(&self) -> bool {
+        self.hit_boundary == ClipHitBoundary::OuterRect
+    }
+
+    pub(crate) fn downcast_ref<C: CustomClipper>(&self) -> Option<&C> {
+        self.clipper.downcast_ref()
     }
 
     /// Resolves the clip for `size`.
@@ -204,7 +233,7 @@ impl ClipDelegate {
             .as_ref()
             .zip(old.reclip.as_ref())
             .is_some_and(|(new, old)| Rc::ptr_eq(&new.0, &old.0));
-        self.clip_hit_tests != old.clip_hit_tests
+        self.hit_boundary != old.hit_boundary
             || (same_source && self.reclip_revision != old.reclip_revision)
             || (self.should_reclip)(&*self.clipper, &*old.clipper)
     }
@@ -220,7 +249,7 @@ impl PartialEq for ClipDelegate {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.clipper, &other.clipper)
             && self.reclip_revision == other.reclip_revision
-            && self.clip_hit_tests == other.clip_hit_tests
+            && self.hit_boundary == other.hit_boundary
     }
 }
 
@@ -314,6 +343,18 @@ impl ClipRRect {
         self
     }
 
+    // A PhysicalModel can switch to an ellipse without changing the
+    // mounted clip widget type or clipping its child's hit tests.
+    pub(crate) fn analytic_physical_oval(mut self) -> Self {
+        thread_local! {
+            static PAINT_ONLY_OVAL: ClipDelegate = ClipDelegate::from_fn(|size| {
+                ClipShape::Oval(Rect::from_origin_size(Offset::ZERO, size))
+            }).with_hit_testing(false);
+        }
+        self.clipper = Some(PAINT_ONLY_OVAL.with(Clone::clone));
+        self
+    }
+
     /// Clips to a rounded rectangle derived from the laid-out size. A
     /// returned rectangle takes this widget's radius; a rounded rectangle
     /// takes its own radii.
@@ -355,17 +396,6 @@ impl ClipOval {
     #[must_use]
     pub fn clip_behavior(mut self, clip: Clip) -> Self {
         self.clip_behavior = clip;
-        self
-    }
-
-    /// PhysicalModel's default oval is a paint clip, not a custom hit clip.
-    pub(crate) fn retain_rectangular_hit_test(mut self) -> Self {
-        thread_local! {
-            static PAINT_ONLY_OVAL: ClipDelegate = ClipDelegate::from_fn(|size| {
-                ClipShape::Rect(Rect::from_origin_size(Offset::ZERO, size))
-            }).with_hit_testing(false);
-        }
-        self.clipper = Some(PAINT_ONLY_OVAL.with(Clone::clone));
         self
     }
 

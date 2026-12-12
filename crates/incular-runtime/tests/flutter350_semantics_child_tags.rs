@@ -48,7 +48,10 @@ fn child_tags_accumulate_through_layout_but_stop_at_semantic_boundaries() {
         .schedule_update(runtime.tree().root().unwrap(), build(Some(new_tag.clone())))
         .unwrap();
     runtime.run_frame(bounds).unwrap();
-    assert_eq!(semantics(&runtime, "child"), (id, vec![new_tag, through.clone()]));
+    assert_eq!(
+        semantics(&runtime, "child"),
+        (id, vec![new_tag, through.clone()])
+    );
     assert!(semantics(&runtime, "leaf").1.is_empty());
 
     runtime

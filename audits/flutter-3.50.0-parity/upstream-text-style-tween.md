@@ -5,9 +5,8 @@ Flutter 3.50.0's pinned `painting/text_style_test.dart` originals at
 between mixed `inherit` values if an interpolated field is missing
 on both sides. The diagnostic identifies the missing fields, and a
 style providing every needed value on either side animates normally.
-This pairs the original :717 and :724 behavior. The :711 value
-behavior passes, but remains partial because the Rust trait returns
-a style value, not a nullable Dart object with reference identity.
+This pairs the original :717 and :724 behavior. The optional identity-preserving interpolation API separately
+pairs :711; see [the original-object comparison](upstream-text-style-height-and-identity.md).
 
 For two present style descriptors, a font size, word or letter
 spacing, line height or decoration thickness specified only on one
@@ -35,3 +34,14 @@ nullable whole-style interpolation are not claimed.
 cargo test --locked -j 1 -p incular-text --test text_style_nullable_tween --test style -p incular-widgets --test flutter350_text_style_tween --test flutter350_text_foreground --test flutter350_text_background --test implicit_animations --test explicit_transitions -- --test-threads=1
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe text_style_nullable_tween_test.dart
 ```
+
+## Font weight under overshooting curves
+
+The pinned Flutter engine rounds the extrapolated weight and clamps the
+result to 100–900, even though constructing a weight permits 1–1000.
+Its optional rule preserves two absent weights; with one absent weight
+it interpolates from or to w400. An authored pinned test verifies
+both nullable directions, first/last clamping, an exact half-weight
+rounding case, and actual TextStyle interpolation at -2, -0.5, 1.5
+and 2. The native weight, style, nullable-style and apply controls passed.
+The authored case does not add upstream registration credit.

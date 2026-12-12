@@ -54,7 +54,7 @@ fn a_binary_mock_observes_bytes_and_removing_it_restores_the_fallback() {
         finish(messenger.send_platform_message("test1", bytes.clone())).unwrap(),
         None
     );
-    assert_eq!(captured.borrow().as_slice(), &[bytes.clone()]);
+    assert_eq!(captured.borrow().as_slice(), std::slice::from_ref(&bytes));
     captured.borrow_mut().clear();
     messenger.set_mock_message_handler("test1", None);
     assert_eq!(

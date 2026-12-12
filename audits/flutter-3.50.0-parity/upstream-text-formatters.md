@@ -98,3 +98,57 @@ drops a composing span that collapses. A valid collapsed composing
 range can still defer the length limit until a committed update.
 The built-in fixed-width OTP control retains immediate enforcement
 explicitly, independent of the general host default.
+
+## UTF-16 selection inside a scalar
+
+The exact :328 original passed. The Flutter-facing length formatter now
+uses FlutterTextEditingValue, so truncating "🦄 " to "🦄" preserves
+the raw caret at UTF-16 offset 1 instead of snapping to a different
+position. The original "XY" fixture keeps the same offset after
+truncating to "X". Both use the same grapheme enforcement decision
+as the byte-addressed formatter. Applying the returned caret to the
+native controller also preserves its wire coordinate without slicing
+through a UTF-8 scalar.
+
+Two authored Flutter and native controls pass: the rainbow flag and
+combining mark are not split, reversed signed endpoints are sorted and
+clamped while preserving affinity and direction, the invalid selection
+stays invalid, and active IME composition is retained or deferred under
+the same policy before commit. The existing byte-addressed editor
+continues to normalize UTF-8 ranges. All focused formatter targets passed.
+
+## Unselected and interior ranges in pattern filters
+
+The exact :62 original now pairs through the Flutter UTF-16 editing API.
+The four literal and regular-expression substitutions produce the same
+strings, preserve the signed -1 selection when absent, and remap the
+explicit 11–14 selection to the exact original ranges. Pattern
+partitioning is shared with the byte-native implementation; the ordinary
+scalar-deletion fast path is unchanged.
+
+The pinned equal-length Unicode probe preserves its raw offsets and
+composing range, including an endpoint that lands inside a replacement
+surrogate pair. The byte-native counterpart still uses safe Rust scalar
+boundaries. All 33 targeted pattern, filtering-edge, and length tests passed.
+
+
+## Reusing a constant formatter in mounted editors
+
+The pinned :22 original confirms Dart's two const expressions are the
+same object. In Rust, two const references to a single static formatter
+keep that formatter's address, and the editor can now borrow it
+directly. The authored Flutter and native mounted controls use the
+same two-grapheme limit on separate input connections. They truncate
+a mixed emoji edit to a😀 and a CJK edit to 你好, keep the corresponding
+caret boundaries, and leave the other field untouched by a direct
+controller write. The pinned original, authored Flutter probe, and
+39 focused native tests passed.
+
+A second native control declares two separately constructed constants
+of a custom formatter type and stores their values in live, distinct
+array slots. Both mount and filter the same emoji input identically.
+One editor retains its old full value on an over-limit edit, then
+accepts a CJK edit after clearing, without changing the other editor.
+Ten focused native editor tests passed. The original is a paired
+language difference: Dart canonicalizes the two const objects while
+Rust supplies two values, or shares explicitly named static storage.

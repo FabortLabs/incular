@@ -181,3 +181,54 @@ fn safe_area_at_zero_size_is_finite() {
     let child: Widget = Center::new(SizedBox::shrink().child(SafeArea::new(leaf()))).into();
     assert_eq!(mount(child, RuntimeEnvironment::default()).size, Size::ZERO);
 }
+
+#[test]
+fn box_and_sliver_diagnostics_report_enabled_edge_flags_only() {
+    use incular_core::{DiagnosticLevel, DiagnosticsNode};
+    use incular_widgets::{SizedBox, SliverSafeArea, SliverToBoxAdapter};
+
+    let check = |node: DiagnosticsNode, want: &[&str]| {
+        let properties = node.properties();
+        assert_eq!(properties.len(), 4);
+        assert!(
+            properties
+                .iter()
+                .all(|flag| flag.node_type() == "FlagProperty")
+        );
+        let visible = properties
+            .iter()
+            .map(ToString::to_string)
+            .filter(|description| description.starts_with("avoid "))
+            .collect::<Vec<_>>();
+        assert_eq!(visible, want);
+        let summary = node.to_string_shallow(DiagnosticLevel::Info);
+        for edge in ["left", "top", "right", "bottom"] {
+            let label = format!("avoid {edge} padding");
+            assert_eq!(summary.contains(&label), want.contains(&label.as_str()));
+        }
+    };
+    let sliver = || SliverToBoxAdapter::new(SizedBox::shrink());
+    let enabled = ["avoid left padding", "avoid top padding"];
+    let all = [
+        "avoid left padding",
+        "avoid top padding",
+        "avoid right padding",
+        "avoid bottom padding",
+    ];
+    check(
+        SafeArea::new(SizedBox::shrink())
+            .right(false)
+            .bottom(false)
+            .diagnostics(),
+        &enabled,
+    );
+    check(
+        SliverSafeArea::new(sliver())
+            .right(false)
+            .bottom(false)
+            .diagnostics(),
+        &enabled,
+    );
+    check(SafeArea::new(SizedBox::shrink()).diagnostics(), &all);
+    check(SliverSafeArea::new(sliver()).diagnostics(), &all);
+}

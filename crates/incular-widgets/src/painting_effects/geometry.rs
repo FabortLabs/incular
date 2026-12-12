@@ -47,7 +47,10 @@ impl Radius {
     pub fn trunc_div(self, rhs: f32) -> Self {
         let x = self.x / rhs;
         let y = self.y / rhs;
-        assert!(x.is_finite() && y.is_finite(), "radius quotient must be finite");
+        assert!(
+            x.is_finite() && y.is_finite(),
+            "radius quotient must be finite"
+        );
         Self::elliptical(x.trunc(), y.trunc())
     }
 
@@ -286,9 +289,14 @@ impl BorderRadius {
     }
 
     pub(crate) fn has_elliptical_corners(self) -> bool {
-        [self.top_left, self.top_right, self.bottom_right, self.bottom_left]
-            .iter()
-            .any(|radius| radius.x != radius.y)
+        [
+            self.top_left,
+            self.top_right,
+            self.bottom_right,
+            self.bottom_left,
+        ]
+        .iter()
+        .any(|radius| radius.x != radius.y)
     }
 
     #[must_use]
@@ -792,13 +800,33 @@ impl BorderRadiusGeometry {
     }
 
     #[must_use]
-    pub const fn only(top_left: Radius, top_right: Radius, bottom_right: Radius, bottom_left: Radius) -> Self {
-        Self::Physical(BorderRadius::only(top_left, top_right, bottom_right, bottom_left))
+    pub const fn only(
+        top_left: Radius,
+        top_right: Radius,
+        bottom_right: Radius,
+        bottom_left: Radius,
+    ) -> Self {
+        Self::Physical(BorderRadius::only(
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        ))
     }
 
     #[must_use]
-    pub const fn directional(top_start: Radius, top_end: Radius, bottom_end: Radius, bottom_start: Radius) -> Self {
-        Self::Directional(BorderRadiusDirectional::only(top_start, top_end, bottom_end, bottom_start))
+    pub const fn directional(
+        top_start: Radius,
+        top_end: Radius,
+        bottom_end: Radius,
+        bottom_start: Radius,
+    ) -> Self {
+        Self::Directional(BorderRadiusDirectional::only(
+            top_start,
+            top_end,
+            bottom_end,
+            bottom_start,
+        ))
     }
 
     #[must_use]
@@ -820,7 +848,10 @@ impl BorderRadiusGeometry {
         match self {
             Self::Physical(r) => Self::Physical(physical(r)),
             Self::Directional(r) => Self::Directional(directional(r)),
-            Self::Mixed { physical: p, directional: d } => Self::Mixed {
+            Self::Mixed {
+                physical: p,
+                directional: d,
+            } => Self::Mixed {
                 physical: physical(p),
                 directional: directional(d),
             },

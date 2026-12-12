@@ -45,7 +45,7 @@ fn layout_tight(tree: &mut WidgetTree, width: f32, height: f32) {
 fn glyph_edges(list: &incular_rendering::DisplayList) -> Vec<(f32, f32)> {
     let mut shift = Offset::ZERO;
     let mut edges = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 shift = shift + transform.translation_offset();
@@ -75,7 +75,8 @@ fn ink_bounds(edges: &[(f32, f32)]) -> (f32, f32) {
 }
 
 fn colored_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
@@ -211,20 +212,26 @@ fn mixed_direction_partial_selection_matches_cluster_spans() {
     let painted = tree.paint();
     let rects = colored_rects(&painted, highlight);
     // Bytes 2..12 tile the space (ink 12.93..17.31), the Hebrew run,
-    // and the next space (ink 54.07..58.45) with no visual gap: one
-    // merged span, in field coordinates (+8 area offset).
-    assert_eq!(
-        rects.len(),
-        1,
-        "contiguous visual coverage merges: {rects:?}"
-    );
+    // and the next space (ink 54.07..58.45), in field coordinates (+8 area
+    // offset). Flutter's getBoxesForSelection returns one box per bidi run
+    // and RenderEditable paints each, so the boxes abut with no gap.
+    assert_eq!(rects.len(), 3, "one box per bidi run: {rects:?}");
+    let mut sorted = rects.clone();
+    sorted.sort_by(|a, b| a.origin.x.total_cmp(&b.origin.x));
+    for pair in sorted.windows(2) {
+        assert!(
+            ((pair[0].origin.x + pair[0].size.width) - pair[1].origin.x).abs() < 0.01,
+            "contiguous visual coverage: {rects:?}"
+        );
+    }
+    let last = sorted.last().unwrap();
     assert!(
-        (rects[0].origin.x - 20.93).abs() < 2.0,
+        (sorted[0].origin.x - 20.93).abs() < 2.0,
         "span starts at the first space ink, got {}",
-        rects[0].origin.x
+        sorted[0].origin.x
     );
     assert!(
-        ((rects[0].origin.x + rects[0].size.width) - 66.45).abs() < 2.0,
+        ((last.origin.x + last.size.width) - 66.45).abs() < 2.0,
         "span ends at the second space ink: {rects:?}"
     );
 }

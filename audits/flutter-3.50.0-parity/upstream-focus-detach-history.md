@@ -104,10 +104,94 @@ both an active Focus and its owning FocusScope clears primary focus,
 the retained parent and descendant links, and the scope's remembered
 child.
 
-These cases remain partial. Incular's scope-level autofocus by design
-finds the first traversal stop, so the test requests the shell scope
-itself rather than relying on that convenience. The second scope is
-selected after mounting it, not via Flutter's early FocusAttachment.
-The native runtime's host focus tree also does not use the same two
-synthetic root descendants or diagnostic text as Flutter. All ten
-focused ancestry and removal checks passed.
+:128 is a paired mismatch. The retained test now selects the newly
+registered empty scope before its first layout. History records it
+immediately, the old leaf still owns primary focus until the frame
+boundary, and the new scope owns primary focus after the frame. Moving
+the existing leaf in and out retains its element and updates its parent
+without stealing focus. Flutter can register a detached scope via a
+BuildContext before mounting its widget; Incular registers the retained
+scope descriptor first. The native host also uses different root
+diagnostics. The exact original and ten focused native checks passed.
+
+:1331 is a paired difference. The unchanged original verifies that
+only Flutter's two synthetic root descendants survive complete removal.
+The native snapshot of the whole mounted tree has no focus descendants,
+and the retired node and scope have no remaining links or history.
+The separate pinned `focus_removed_listener_test.dart` and matching
+native fixture also verify that the removed widget gets exactly one
+focus callback before removal and no callback after disposal. All ten
+focused Rust checks passed.
+
+## Scope-level autofocus target
+
+The retained :128 fixture now uses scope autofocus itself, rather than
+requesting the scope directly to work around the old first-child policy.
+Pinned authored controls independently establish that the scope takes
+primary focus when no child opts in, an explicit second child can take
+primary focus, and blocking descendant focus does not block the scope.
+The first and third cases failed in the native baseline and pass after
+the repair, including with focus semantics disabled.
+
+The old traversal-first convenience remains opt-in. Its direct consumer
+was migrated without changing ListTile's behavior, and its neutral
+tests still select the first eligible control by the scope's traversal
+policy. The authored probes do not increase the upstream count.
+
+All three authored Flutter checks and the exact :128 original passed.
+Thirty-four focused runtime tests and six action-focus checks passed.
+The existing pointer wrapper target passes 17 cases and repeats its
+three failures at the unchanged parent (scope wrapper lookup, row
+order fixture ancestry, and keyboard-listener semantic node lookup).
+The existing ListTile native control reaches the same selected action
+and activates it once on Enter; its later Tab assertion reproduces
+at the unchanged parent with the same element IDs. No design-system
+comparison or claim was added.
+
+## Enabling autofocus on a retained scope
+
+The authored pinned Flutter probe starts with autofocus disabled, then
+turns it on while preserving the same scope and child. An idle enclosing
+focus context grants primary focus to the scope, not its ordinary leaf.
+A focused sibling is not disturbed, and the skipped attempt still
+consumes the one-shot request so another off/on update cannot steal
+later focus. Before this repair the idle native scope failed to focus
+at all. The mounted runtime now queues the scope's actual retained
+anchor with the same identity and enclosing-scope checks as an
+ordinary autofocus request. Twenty-five focused runtime controls and
+both authored pinned scenarios passed; no upstream count was added.
+
+## Reactivating a skipped autofocus during a keyed move
+
+A focus request can be skipped because the original scope already has
+an active child. The pinned authored test moves that same globally
+keyed element into another scope. An empty destination grants its
+primary focus and records the moved child. A destination with a
+remembered child does not steal the current focus. A normal rebuild
+does not revive a spent request, and a keyed move that turns autofocus
+off in the same update cannot queue the old request. Turning it on
+later still works.
+
+Incular previously retained the spent flag through the physical graft.
+The fix resets it only during actual GlobalKey reactivation, in the
+existing inherited-context walk, and resolves the current descriptor
+and scope after reconciliation. All four pinned authored scenarios,
+both original :1825/:1874 reparent controls, and 65 focused native
+checks passed. No new original registration was counted.
+
+## Inserting and removing scopes around focused content
+
+Pinned widgets/focus_scope_test.dart:394, :611, :941 and :1105
+passed. Inserting an intermediate scope keeps the same focused
+element and child scope, updates both parent links and scope
+history, and sends no transient blur. Nearest-focus lookup skips
+the element being queried, respects the scope boundary, and finds
+the correct outer or inner Focus from each of six keyed positions.
+
+Removing the branch detaches both externally and widget-owned scope
+nodes, clears their histories, and leaves no focusable descendants
+of the retained application scope. Requesting that idle root scope
+focuses it directly, not its ordinary Focus child. A raw Incular
+runtime has no synthetic Flutter test-binding view scope and
+traversal group, so counts and implicit root lookup from :611 and
+:941 are paired differences. All 15 selected native tests passed.

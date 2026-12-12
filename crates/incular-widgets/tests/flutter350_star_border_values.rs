@@ -166,7 +166,7 @@ fn degenerate_positioned_decoration_never_produces_nonfinite_path_geometry() {
             tree.element_bounds(child).expect("positioned bounds").size,
             Size::new(expected_size, expected_size)
         );
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let paths: Vec<_> = list
             .commands()
             .iter()

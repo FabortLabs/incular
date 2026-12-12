@@ -1,3 +1,5 @@
+//! Wrap layout of tag chips: an empty run (fixed overhead) and 1,000 chips
+//! of mixed widths wrapping across many lines.
 use criterion::{Criterion, criterion_group, criterion_main};
 use incular_layout::{Constraints, Size, Wrap, WrapChild, layout_wrap};
 use std::hint::black_box;

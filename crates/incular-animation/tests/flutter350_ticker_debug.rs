@@ -41,8 +41,7 @@ fn active_ticker_rejects_duplicate_start_without_disturbing_muting_or_run() {
     state(true, true, 0);
     let error = ticker
         .try_start()
-        .err()
-        .expect("duplicate start has a typed diagnostic");
+        .expect_err("duplicate start has a typed diagnostic");
     let [
         TickerStartDiagnostic::Summary(summary),
         TickerStartDiagnostic::Description(detail),
@@ -60,8 +59,7 @@ fn active_ticker_rejects_duplicate_start_without_disturbing_muting_or_run() {
     assert_eq!(affected.debug_description(false), "Ticker()");
     state(true, true, 0);
     let failed = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| ticker.start()))
-        .err()
-        .expect("duplicate start must be rejected");
+        .expect_err("duplicate start must be rejected");
     let error = failed.downcast_ref::<String>().expect("debug diagnostic");
     assert!(error.starts_with("A ticker was started twice."));
     assert!(error.contains("first stopping it."));

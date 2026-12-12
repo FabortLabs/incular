@@ -131,3 +131,30 @@ route now waits for release on precise iOS devices, and a mouse drag
 beyond tap slop cannot later turn back into a tap. Three pinned
 authored cases and 40 native pointer, spelling, focus and handle tests
 passed. No original registrations were added for these cases.
+
+## Native editing requests after focus changes
+
+A pinned authored Flutter run sends actions to the actual SemanticsOwner
+for two mounted editors. Both SetText and SetSelection are ignored before
+the first editor takes focus and again after it blurs, even when the same
+semantic node ID is reused. While focused, both commands work. The read-only
+second editor accepts range selection, but not replacement text.
+
+The native regression starts at the window's accessibility dispatch
+boundary and obtains both IDs from the published projection. Before the
+fix, a SetText request changed a never-focused editor. Built-in host edits
+now check the current keyboard target, including the period after focus
+moves and before a frame publishes the updated action inventory. Explicit
+semantic callbacks retain their own admission checks; the application-facing
+direct Runtime method still supports programmatic selection of an unfocused
+or disabled field. No device screen reader or additional upstream
+registration was counted for this authored case.
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe \
+  platform_editor_action_focus_test.dart
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_multi_view_binding --test semantic_action_dispatch \
+  --test semantic_set_text_user_edit --test flutter350_upstream_merge_semantics \
+  -- --test-threads=1
+```

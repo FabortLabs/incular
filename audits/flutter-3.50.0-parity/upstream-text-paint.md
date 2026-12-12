@@ -17,18 +17,19 @@ render object and layout count. The authored Dart probe checks actual
 opaque glyph pixels at six representative merge and tween states.
 Forty-five focused Rust tests passed.
 
-The original registration remains partial because Flutter exposes
-nullable simple color and a general engine Paint object. Incular's
-foreground descriptor is a solid color, not the full Paint API.
-This does not compare Incular GPU pixels.
+This first pass did not compare Incular GPU pixels. Flutter exposes
+a nullable simple color and a general engine Paint object; Incular
+represents explicitly configured paint separately from its effective
+color. The mounted raster follow-up below uses the public Paint input.
 
 ## Solid run backgrounds
 
 Pinned `painting/text_style_test.dart:547,562` pass. Solid paint wins
 over plain background color in both merge directions and apply. A
 paint tween switches halfway, while simple colors interpolate and
-may fade from or to absent. The :562 solid assertions pair; :547 is
-partial because Flutter also checks its exact diagnostic strings.
+may fade from or to absent. The :562 solid assertions pair. The
+[run-style comparison](upstream-text-run-style-projection.md) pairs
+:547 with the background paint's diagnostic output.
 
 The authored Flutter pixel probe checks a right-aligned 90-pixel
 paragraph: the first Ahem line paints x=57–96 and the shorter
@@ -124,3 +125,40 @@ cargo test --locked -j 1 -p incular-wgpu --test variable_glyphs -- --include-ign
 export INCULAR_FLUTTER_VARIABLE_FONT="$PWD/.tmp/flutter/engine/src/flutter/testing/resources/RobotoSlab-VariableFont_wght.ttf"
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh probe font_variation_pixels_test.dart
 ```
+
+
+## Mounted foreground color readback
+
+The exact pinned :506 case and the authored Flutter pixel probe
+passed. The native replay builds each solid foreground with the
+public Paint input and applies the twelve original merge, apply,
+and interpolation combinations to one mounted text node. It
+reads back all 48 × 48 RGBA pixels per step on Vulkan/wgpu.
+Every opaque glyph pixel has the selected color, and fractional
+pixels have the same premultiplied color within one byte. A
+plain color tween reaches (191, 0, 64) at 0.25; a foreground
+paint switches endpoints at the midpoint rather than blending.
+
+The retained text node reuses its measured geometry across all
+foreground-only updates, and all twelve coverage masks within
+the native replay are identical. These are paint and geometry
+checks, not a claim of identical cross-renderer glyph outlines.
+Dart exposes null for an unaffiliated color, while Incular stores
+an effective fallback color and separate explicit paint state.
+The original becomes a paired value-representation difference.
+The native readback and nine focused neighboring checks passed.
+
+### The declared color is nullable
+
+`TextStyle::specified_color` now exposes the optional plain color
+without changing the existing Rust storage field. It returns
+`None` when a foreground paint wins or the style specifies no color,
+and distinguishes an explicitly white color from the default
+fallback. The run-style projection reads the same accessor.
+
+The unchanged pinned :506 case and its Rust counterpart check the
+actual nullable color and foreground paint for each original
+merge, apply, and interpolation case. The inks are checked separately
+through the existing mounted wgpu replay. The original now has a
+paired match for the asserted public values, not for Rust/Dart
+storage layout or full cross-renderer text outlines.

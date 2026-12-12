@@ -810,7 +810,7 @@ fn a_live_two_x_y_transform_doubles_the_global_line_jump_distance() {
 fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     use incular_config::Alignment;
     use incular_text::{TextStyle, register_application_font_as};
-    use incular_widgets::Align;
+    use incular_widgets::{Align, GlobalKey, Positioned, SelectionHandleType, Stack, StackFit};
 
     let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
         return;
@@ -818,13 +818,31 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     const FAMILY: &str = "Pinned editable handle relayout FlutterTest";
     register_application_font_as(FAMILY, std::fs::read(font).unwrap());
     let controller = TextEditingController::with_text("initial value");
+    let leading_key = GlobalKey::new();
+    let trailing_key = GlobalKey::new();
     let widget = |font_size| {
         Align::new(
             Alignment::TOP_LEFT,
             EditableText::new(controller.clone())
                 .text_direction(TextDirection::Ltr)
                 .style(TextStyle::new().font_family(FAMILY).font_size(font_size))
-                .selection_handles_builder(|_, _| SizedBox::shrink().into()),
+                .selection_handle_builder(move |_, handle| {
+                    // Real neutral boxes follow the endpoints; the Material
+                    // artwork and its absolute padding are out of scope.
+                    let key = match handle.handle_type {
+                        SelectionHandleType::Left => leading_key,
+                        SelectionHandleType::Right => trailing_key,
+                        SelectionHandleType::Collapsed => unreachable!("a range has two handles"),
+                    };
+                    Stack::new([
+                        Positioned::new(Widget::from(SizedBox::square(8.)).with_key(key))
+                            .left(handle.anchor.x)
+                            .top(handle.anchor.y),
+                    ])
+                    .fit(StackFit::Passthrough)
+                    .clip_behavior(incular_config::Clip::None)
+                    .into()
+                }),
         )
         .into()
     };
@@ -860,6 +878,14 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     let before = shown_handles(&runtime).expect("original handles");
     let before_end = before.end.unwrap();
     assert_eq!([before.start.anchor.x, before_end.anchor.x], [0., 126.]);
+    let mounted_handles = [leading_key, trailing_key].map(|key| {
+        let element = runtime
+            .tree()
+            .element_with_key(&key.into())
+            .expect("visible handle");
+        let origin = runtime.tree().element_bounds(element).unwrap().origin;
+        (element, origin)
+    });
 
     let root = runtime.tree().root().unwrap();
     runtime.schedule_update(root, widget(30.)).unwrap();
@@ -874,4 +900,425 @@ fn visible_touch_handles_follow_the_retained_editors_larger_font() {
     assert_eq!([after.start.anchor.x, after_end.anchor.x], [0., 210.]);
     assert_eq!(after.start.anchor.y - before.start.anchor.y, 12.);
     assert_eq!(after_end.anchor.y - before_end.anchor.y, 12.);
+    // Both Flutter's follower overlay and the native portal must settle.
+    runtime
+        .run_frame_at(bounds, held + Duration::from_millis(32))
+        .unwrap();
+    runtime
+        .run_frame_at(bounds, held + Duration::from_millis(48))
+        .unwrap();
+    for ((key, (element, origin)), delta) in [leading_key, trailing_key]
+        .into_iter()
+        .zip(mounted_handles)
+        .zip([Offset::new(0., 12.), Offset::new(84., 12.)])
+    {
+        assert_eq!(runtime.tree().element_with_key(&key.into()), Some(element));
+        assert_eq!(
+            runtime.tree().element_bounds(element).unwrap().origin - origin,
+            delta
+        );
+    }
+}
+
+#[test]
+fn drag_device_controls_whether_an_editor_extends_a_range_or_moves_the_caret() {
+    use PointerDeviceKind::{Mouse, Stylus, Touch, Unknown};
+    use incular_config::TargetPlatform::{Android, Fuchsia, Linux, MacOs, Windows};
+    use incular_widgets::TextSelectionGestureDetectorBuilder;
+
+    for (os, kind, renderer_ignores_pointer, expected) in [
+        (Android, Mouse, false, TextSelection::new(4, 10)),
+        (Android, Touch, false, TextSelection::collapsed(10)),
+        (Android, Touch, true, TextSelection::new(2, 14)),
+        (Android, Unknown, false, TextSelection::collapsed(10)),
+        (Android, Stylus, false, TextSelection::new(4, 10)),
+        (Fuchsia, Stylus, false, TextSelection::new(4, 10)),
+        (Linux, Stylus, false, TextSelection::new(4, 10)),
+        (MacOs, Stylus, false, TextSelection::new(4, 10)),
+        (Windows, Stylus, false, TextSelection::new(4, 10)),
+    ] {
+        let controller = TextEditingController::with_text("I love flutter!");
+        let field = EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .size(Size::new(400., 32.))
+            .renderer_ignores_pointer(renderer_ignores_pointer)
+            .selection_handles_builder(|_, _| SizedBox::shrink().into())
+            .context_menu_builder(|_, _| IgnorePointer::new(SizedBox::shrink()).into());
+        let field = TextSelectionGestureDetectorBuilder::new().build_gesture_detector(field);
+        let mut runtime = Runtime::new(field.into()).unwrap();
+        runtime.set_text_target_platform(os);
+        runtime.run_frame(bounds()).unwrap();
+        let id = runtime.tree().text_field_at(Offset::new(12., 10.)).unwrap();
+        let [from, middle, to] = [4, 7, 10].map(|offset| {
+            controller.set_selection(TextSelection::collapsed(offset));
+            runtime.run_frame(bounds()).unwrap();
+            let rect = runtime
+                .tree()
+                .text_field_input_geometry(id)
+                .unwrap()
+                .caret_rect;
+            Offset::new(rect.origin.x, rect.origin.y + rect.size.height / 2.)
+        });
+        controller.clear_selection();
+        runtime.run_frame(bounds()).unwrap();
+        assert!(controller.selection_if_set().is_none(), "{os:?} {kind:?}");
+
+        let start = Instant::now();
+        let up = tap(&mut runtime, from, Touch, start);
+        assert_eq!(
+            controller.selection(),
+            TextSelection::collapsed(4),
+            "{os:?} {kind:?}"
+        );
+        let delay = if kind == Mouse { 301 } else { 1 };
+        let down = up + Duration::from_millis(delay);
+        for (phase, at, elapsed) in [
+            (PointerPhase::Down, from, 0),
+            (PointerPhase::Move, middle, 16),
+            (PointerPhase::Move, to, 32),
+            (PointerPhase::Up, to, 48),
+        ] {
+            let at_time = down + Duration::from_millis(elapsed);
+            pointer(&mut runtime, phase, at, kind, at_time);
+            runtime.run_frame_at(bounds(), at_time).unwrap();
+        }
+        assert_eq!(controller.selection(), expected, "{os:?} {kind:?}");
+        if kind == Mouse {
+            assert!(shown_handles(&runtime).is_none());
+            assert!(!toolbar_open(&runtime));
+        }
+    }
+}
+
+#[test]
+fn a_read_only_mouse_drag_leaves_mobile_handles_and_toolbar_hidden() {
+    let controller = TextEditingController::with_text("I love Flutter!");
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .size(Size::new(400., 32.))
+        .read_only(true)
+        .selection_handles_builder(|_, _| SizedBox::shrink().into())
+        .context_menu_builder(|_, _| IgnorePointer::new(SizedBox::shrink()).into());
+    let mut runtime = Runtime::new(Widget::from(field)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    runtime.run_frame(bounds()).unwrap();
+    let field = runtime.tree().text_field_at(Offset::new(1., 1.)).unwrap();
+    let handles = runtime.tree().text_field_selection_handles(field).unwrap();
+    let menu = runtime.tree().text_field_context_menu(field).unwrap();
+    drag(
+        &mut runtime,
+        Offset::new(1., 1.),
+        Offset::new(51., 1.),
+        PointerDeviceKind::Mouse,
+        Instant::now(),
+    );
+    assert!(!controller.selection().is_collapsed());
+    assert!(!handles.is_showing());
+    assert!(!menu.is_showing());
+}
+
+#[test]
+fn an_ios_selection_handle_does_not_steal_taps_outside_its_local_hit_box() {
+    use incular_widgets::{Column, GestureDetector, HitTestBehavior, TextSelectionHandleLayout};
+    use std::{cell::Cell, rc::Rc};
+
+    let handle_taps = Rc::new(Cell::new(0));
+    let sibling_taps = Rc::new(Cell::new(0));
+    let editor = TextEditingController::with_text("a");
+    let layout = TextSelectionHandleLayout::new(Size::new(20., 20.), Offset::new(10., 0.));
+    let field = EditableText::new(editor.clone())
+        .autofocus(true)
+        .size(Size::new(200., 80.))
+        .text_direction(TextDirection::Ltr)
+        .selection_handles_builder(|_, _| SizedBox::square(20.).into())
+        .collapsed_selection_handle_layout(layout)
+        .on_selection_handle_tapped({
+            let taps = handle_taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+    let sibling = GestureDetector::new(SizedBox::new().width(200.).height(40.))
+        .behavior(HitTestBehavior::Opaque)
+        .on_tap({
+            let taps = sibling_taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+    let mut runtime =
+        Runtime::new(Column::new([Widget::from(field), sibling.into()]).into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Ios);
+    let constraints = Constraints::tight(Size::new(400., 200.));
+    runtime.run_frame(constraints).unwrap();
+    let focused = runtime.focused_element().expect("autofocused editor");
+    let field_bounds = runtime.tree().element_bounds(focused).unwrap();
+    let point = field_bounds.origin + Offset::new(6., 7.);
+    let start = Instant::now();
+    pointer(
+        &mut runtime,
+        PointerPhase::Down,
+        point,
+        PointerDeviceKind::Touch,
+        start,
+    );
+    let held = start + Duration::from_millis(520);
+    runtime.run_frame_at(constraints, held).unwrap();
+    pointer(
+        &mut runtime,
+        PointerPhase::Up,
+        point,
+        PointerDeviceKind::Touch,
+        held,
+    );
+    runtime.run_frame_at(constraints, held).unwrap();
+
+    let state = runtime
+        .tree()
+        .text_field_selection_handles(focused)
+        .unwrap();
+    let handles = state.handles().expect("long press shows a handle");
+    assert!(handles.end.is_none());
+    let hit = layout.interactive_rect(handles.start.anchor);
+    assert!(hit.size.width <= field_bounds.size.width);
+    assert!(hit.size.height <= field_bounds.size.height);
+    assert_eq!(hit.size, Size::new(48., 48.));
+    let inside = knob_centre(handles.start);
+    let outside = Offset::new(200., field_bounds.origin.y + field_bounds.size.height + 20.);
+    assert!(state.hit_test(inside).is_some());
+    assert!(state.hit_test(outside).is_none());
+    for (point, elapsed) in [(inside, 700), (outside, 1050)] {
+        for (phase, extra) in [(PointerPhase::Down, 0), (PointerPhase::Up, 40)] {
+            let time = start + Duration::from_millis(elapsed + extra);
+            pointer(&mut runtime, phase, point, PointerDeviceKind::Touch, time);
+            runtime.run_frame_at(constraints, time).unwrap();
+        }
+    }
+    assert_eq!(handle_taps.get(), 1);
+    assert_eq!(sibling_taps.get(), 1);
+}
+
+#[test]
+fn escape_and_toolbar_only_hide_keep_both_handles_until_explicit_full_hide() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey};
+
+    let (mut runtime, controller) =
+        mount_with_toolbar("hello world", TextShortcutPlatform::Android);
+    long_press(
+        &mut runtime,
+        Offset::new(12., 10.),
+        PointerDeviceKind::Touch,
+    );
+    let selection = TextSelection::new(0, 5);
+    assert_eq!(controller.selection(), selection);
+    assert!(toolbar_open(&runtime));
+    let field = runtime.focused_element().unwrap();
+    let before = shown_handles(&runtime).expect("a mounted selection handle overlay");
+    assert!(before.end.is_some());
+
+    let escape = KeyboardKey::Named(NamedKey::Escape);
+    assert!(runtime.dispatch_keyboard_event(KeyboardEvent::key_down(escape.clone(), Code::Escape)));
+    runtime.dispatch_keyboard_event(KeyboardEvent::key_up(escape, Code::Escape));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(!toolbar_open(&runtime));
+    assert_eq!(shown_handles(&runtime), Some(before));
+    assert_eq!(controller.selection(), selection);
+
+    assert!(runtime.show_editable_text_toolbar(field));
+    runtime.run_frame(bounds()).unwrap();
+    assert!(toolbar_open(&runtime));
+    runtime.hide_editable_text_toolbar(field, false);
+    runtime.run_frame(bounds()).unwrap();
+    assert!(!toolbar_open(&runtime));
+    assert_eq!(shown_handles(&runtime), Some(before));
+    assert_eq!(controller.selection(), selection);
+
+    runtime.hide_editable_text_toolbar(field, true);
+    runtime.run_frame(bounds()).unwrap();
+    assert!(shown_handles(&runtime).is_none());
+    assert_eq!(runtime.focused_element(), Some(field));
+    assert_eq!(controller.selection(), selection);
+}
+
+#[test]
+fn tapping_either_range_handle_calls_the_explicit_callback_without_changing_selection() {
+    use incular_core::Color;
+    use incular_rendering::PaintCommand;
+    use incular_widgets::SelectionHandleType;
+    use std::{cell::Cell, rc::Rc};
+
+    const LEFT: Color = Color::rgba(128, 19, 34, 255);
+    const RIGHT: Color = Color::rgba(56, 142, 42, 255);
+    let selection = TextSelection::new(8, 20);
+    let controller = TextEditingController::with_text("01234567abcdefghijklmno more text");
+    controller.set_selection(selection);
+    let taps = Rc::new(Cell::new(0));
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .autofocus(true)
+        .select_all_on_focus(false)
+        .show_selection_handles(true)
+        .selection_handle_builder(|_, handle| {
+            Widget::box_(
+                Size::new(22., 22.),
+                match handle.handle_type {
+                    SelectionHandleType::Left => LEFT,
+                    SelectionHandleType::Right => RIGHT,
+                    _ => Color::BLACK,
+                },
+            )
+        })
+        .context_menu_builder(|_, _| Widget::from(SizedBox::square(5.)).with_key("handle-tap-menu"))
+        .on_selection_handle_tapped({
+            let taps = taps.clone();
+            move || taps.set(taps.get() + 1)
+        });
+    let mut runtime = Runtime::new(Widget::from(field)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    let now = Instant::now();
+    runtime.run_frame_at(bounds(), now).unwrap();
+    let (paint, _) = runtime
+        .run_frame_at(bounds(), now + Duration::from_millis(250))
+        .unwrap();
+    for marker in [LEFT, RIGHT] {
+        assert_eq!(
+            paint
+                .expanded()
+                .commands()
+                .iter()
+                .filter(|cmd| match cmd {
+                    PaintCommand::Rect { color, .. } => *color == marker,
+                    _ => false,
+                })
+                .count(),
+            1
+        );
+    }
+    let field = runtime.focused_element().unwrap();
+    let handles = shown_handles(&runtime).unwrap();
+    assert_eq!(handles.start.handle_type, SelectionHandleType::Left);
+    assert_eq!(handles.end.unwrap().handle_type, SelectionHandleType::Right);
+    assert_eq!(taps.get(), 0);
+
+    for (index, handle) in [handles.start, handles.end.unwrap()]
+        .into_iter()
+        .enumerate()
+    {
+        tap(
+            &mut runtime,
+            knob_centre(handle),
+            PointerDeviceKind::Touch,
+            now + Duration::from_millis(350 + index as u64 * 400),
+        );
+        assert_eq!(taps.get(), index + 1, "{:?}", handle.handle_type);
+        assert_eq!(runtime.focused_element(), Some(field));
+        assert_eq!(controller.selection(), selection);
+        assert_eq!(shown_handles(&runtime), Some(handles));
+        assert!(
+            runtime
+                .tree()
+                .element_with_key(&"handle-tap-menu".into())
+                .is_none()
+        );
+    }
+}
+
+const OVERLAY_LEFT: incular_core::Color = incular_core::Color::rgba(113, 27, 142, 255);
+const OVERLAY_RIGHT: incular_core::Color = incular_core::Color::rgba(105, 62, 20, 255);
+const OVERLAY_CARET: incular_core::Color = incular_core::Color::rgba(11, 127, 75, 255);
+const OVERLAY_TOOLBAR: incular_core::Color = incular_core::Color::rgba(142, 128, 16, 255);
+
+fn mounted_overlay_controls(selection: TextSelection) -> (Runtime, TextEditingController) {
+    use incular_widgets::{Positioned, SelectionHandleType, Stack};
+    let controller = TextEditingController::with_text("01234567abcdefghijklmno more text");
+    controller.set_selection(selection);
+    let editor = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .autofocus(true)
+        .select_all_on_focus(false)
+        .selection_handles_builder(|_, handles| {
+            let painted = |handle: TextSelectionHandle| {
+                let color = match handle.handle_type {
+                    SelectionHandleType::Left => OVERLAY_LEFT,
+                    SelectionHandleType::Right => OVERLAY_RIGHT,
+                    SelectionHandleType::Collapsed => OVERLAY_CARET,
+                };
+                let rect = handle.rect();
+                Widget::from(
+                    Positioned::builder()
+                        .left(rect.origin.x)
+                        .top(rect.origin.y)
+                        .width(rect.size.width)
+                        .height(rect.size.height)
+                        .child(Widget::box_(rect.size, color))
+                        .build(),
+                )
+            };
+            Stack::new(std::iter::once(painted(handles.start)).chain(handles.end.map(painted)))
+                .into()
+        })
+        .context_menu_builder(|_, _| Widget::box_(Size::new(17., 8.), OVERLAY_TOOLBAR));
+    let mut runtime = Runtime::new(Widget::from(editor)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Android);
+    (runtime, controller)
+}
+
+fn drawn_overlay(runtime: &mut Runtime) -> [usize; 4] {
+    use incular_rendering::PaintCommand;
+    let mut counts = [0; 4];
+    let (paint, _) = runtime.run_frame(bounds()).unwrap();
+    for command in paint.expanded().commands() {
+        if let PaintCommand::Rect { color, .. } = command
+            && let Some(index) = [OVERLAY_LEFT, OVERLAY_RIGHT, OVERLAY_CARET, OVERLAY_TOOLBAR]
+                .iter()
+                .position(|shade| color == shade)
+        {
+            counts[index] += 1;
+        }
+    }
+    counts
+}
+
+#[test]
+fn selection_endpoints_and_toolbar_can_be_shown_and_hidden_independently() {
+    let selection = TextSelection::new(8, 20);
+    let (mut runtime, controller) = mounted_overlay_controls(selection);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+    let field = runtime.focused_element().unwrap();
+    let state = runtime.tree().text_field_selection_handles(field).unwrap();
+    let geometry = runtime
+        .tree()
+        .text_field_selection_handle_geometry(field)
+        .unwrap();
+    state.show(geometry);
+    assert_eq!(drawn_overlay(&mut runtime), [1, 1, 0, 0]);
+    assert!(state.hide());
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+
+    assert!(runtime.show_editable_text_toolbar(field));
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 1]);
+    runtime.hide_editable_text_toolbar(field, false);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+
+    state.show(geometry);
+    assert!(runtime.show_editable_text_toolbar(field));
+    assert_eq!(drawn_overlay(&mut runtime), [1, 1, 0, 1]);
+    runtime.hide_editable_text_toolbar(field, true);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+    assert_eq!(controller.selection(), selection);
+    assert_eq!(runtime.focused_element(), Some(field));
+}
+
+#[test]
+fn mounting_a_collapsed_selection_paints_exactly_one_handle() {
+    let selection = TextSelection::collapsed(14);
+    let (mut runtime, controller) = mounted_overlay_controls(selection);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 0, 0]);
+    let field = runtime.focused_element().unwrap();
+    let state = runtime.tree().text_field_selection_handles(field).unwrap();
+    let geometry = runtime
+        .tree()
+        .text_field_selection_handle_geometry(field)
+        .unwrap();
+    state.show(geometry);
+    assert_eq!(drawn_overlay(&mut runtime), [0, 0, 1, 0]);
+    let handles = shown_handles(&runtime).expect("painted collapsed selection");
+    assert!(handles.end.is_none());
+    assert_eq!(controller.selection(), selection);
 }

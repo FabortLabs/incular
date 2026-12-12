@@ -17,13 +17,16 @@ use crate::{
 };
 
 mod live_streams;
+mod provider_cache;
+pub use provider_cache::ProviderImageCache;
 
 type Pending = Arc<PendingDecode>;
 
 struct PendingDecode {
     state: Mutex<PendingImage>,
     loader_returned: AtomicBool,
-    retain_decode_error: AtomicBool,
+    retain_stream_error: AtomicBool,
+    detached: AtomicBool,
 }
 
 /// Decode jobs are Send, but their UI stream cells are not. Intern weak
@@ -42,19 +45,20 @@ struct PendingStreamMemo {
 
 impl PendingStreamMemo {
     fn get(&self, job: &Pending) -> Option<ImageStream> {
-        self.entries.get(&(Arc::as_ptr(job) as usize)).and_then(|entry| {
-            // The weak job protects its allocation identity even after the
-            // caller evicts it; a replacement cannot alias this view.
-            debug_assert_eq!(entry.job.as_ptr(), Arc::as_ptr(job));
-            entry.stream.upgrade()
-        })
+        self.entries
+            .get(&(Arc::as_ptr(job) as usize))
+            .and_then(|entry| {
+                // The weak job protects its allocation identity even after the
+                // caller evicts it; a replacement cannot alias this view.
+                debug_assert_eq!(entry.job.as_ptr(), Arc::as_ptr(job));
+                entry.stream.upgrade()
+            })
     }
 
     fn remember(&mut self, job: &Pending, stream: &ImageStream) {
         if self.entries.len() >= self.next_sweep {
-            self.entries.retain(|_, entry| {
-                entry.job.strong_count() != 0 && entry.stream.is_live()
-            });
+            self.entries
+                .retain(|_, entry| entry.job.strong_count() != 0 && entry.stream.is_live());
             self.next_sweep = self.entries.len().saturating_mul(2).max(32);
         }
         self.entries.insert(
@@ -94,10 +98,7 @@ enum PendingImage {
 
 fn attach(pending: &Pending, done: ImageLoadCallback) {
     let completed = {
-        let mut pending = pending
-            .state
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut pending = pending.state.lock().unwrap_or_else(PoisonError::into_inner);
         match &mut *pending {
             PendingImage::Loading(waiters) => {
                 waiters.push(done);
@@ -121,6 +122,7 @@ pub(crate) struct PreparedBundleStream {
 enum DecodeSource {
     Bundle(AssetBundleImageKey),
     File(FileImage),
+    Provider(provider_cache::ProviderKey),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -131,11 +133,17 @@ struct BundleDecodeKey {
 
 impl BundleDecodeKey {
     fn bundle(asset: AssetBundleImageKey, resize: Option<ImageResizeOptions>) -> Self {
-        Self { source: DecodeSource::Bundle(asset), resize }
+        Self {
+            source: DecodeSource::Bundle(asset),
+            resize,
+        }
     }
 
     fn file(file: FileImage, resize: Option<ImageResizeOptions>) -> Self {
-        Self { source: DecodeSource::File(file), resize }
+        Self {
+            source: DecodeSource::File(file),
+            resize,
+        }
     }
 
     fn plain(asset: AssetBundleImageKey) -> Self {
@@ -146,6 +154,7 @@ impl BundleDecodeKey {
         let image = match &self.source {
             DecodeSource::Bundle(asset) => asset.read_uncached()?,
             DecodeSource::File(file) => file.load()?,
+            DecodeSource::Provider(_) => return Err(provider_loader_required()),
         };
         match self.resize {
             Some(size) => size.resize(image, &ImageConfiguration::empty()),
@@ -159,12 +168,19 @@ impl BundleDecodeKey {
             (DecodeSource::Bundle(asset), None) => asset.read_uncached_async(done),
             (DecodeSource::Bundle(asset), Some(size)) => {
                 asset.read_uncached_async(Box::new(move |outcome| {
-                    done(outcome.and_then(|image| size.resize(image, &ImageConfiguration::empty())));
+                    done(
+                        outcome.and_then(|image| size.resize(image, &ImageConfiguration::empty())),
+                    );
                 }));
             }
             (DecodeSource::File(file), resize) => FileImageWorker::load(file, resize, done),
+            (DecodeSource::Provider(_), _) => done(Err(provider_loader_required())),
         }
     }
+}
+
+fn provider_loader_required() -> ImageError {
+    ImageError::Provider("a custom image cache key requires its provider's loader".into())
 }
 
 thread_local! {
@@ -217,6 +233,19 @@ pub struct BundleImageCacheStatus {
     pub live: bool,
 }
 
+pub(crate) fn status_or_report(
+    status: Result<BundleImageCacheStatus, ImageError>,
+    report: impl FnOnce(ImageError),
+) -> Option<BundleImageCacheStatus> {
+    match status {
+        Ok(status) => Some(status),
+        Err(error) => {
+            report(error);
+            None
+        }
+    }
+}
+
 struct State {
     limits: ImageCacheLimits,
     pending: HashMap<BundleDecodeKey, Pending>,
@@ -265,6 +294,13 @@ impl Drop for BlockingRead<'_> {
 }
 
 impl State {
+    fn detach_pending(&mut self) -> HashMap<BundleDecodeKey, Pending> {
+        for job in self.pending.values() {
+            job.detached.store(true, Ordering::Release);
+        }
+        std::mem::take(&mut self.pending)
+    }
+
     fn fits(&self, bytes: usize) -> bool {
         self.limits.max_entries != 0 && self.limits.max_bytes != 0 && bytes <= self.limits.max_bytes
     }
@@ -335,10 +371,7 @@ impl BundleImageCache {
             let mut removed = Vec::new();
             state.evict_excess(&mut removed);
             let detached = if limits.max_entries == 0 || limits.max_bytes == 0 {
-                (
-                    std::mem::take(&mut state.pending),
-                    std::mem::take(&mut state.blocking),
-                )
+                (state.detach_pending(), std::mem::take(&mut state.blocking))
             } else {
                 Default::default()
             };
@@ -448,6 +481,9 @@ impl BundleImageCache {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let removed = state.ready.pop_entry(&key);
             let detached = state.pending.remove_entry(&key);
+            if let Some((_, job)) = &detached {
+                job.detached.store(true, Ordering::Release);
+            }
             let blocking = state.blocking.remove_entry(&key);
             if let Some((_, image)) = &removed {
                 state.bytes -= image.size_bytes();
@@ -464,7 +500,7 @@ impl BundleImageCache {
             state.bytes = 0;
             (
                 std::mem::replace(&mut state.ready, LruCache::unbounded()),
-                std::mem::take(&mut state.pending),
+                state.detach_pending(),
                 std::mem::take(&mut state.blocking),
             )
         };
@@ -523,6 +559,20 @@ impl BundleImageCache {
         Ok(image)
     }
 
+    /// Keeps decoded pixels someone else supplied for this exact asset.
+    /// Existing resolved or pending work remains authoritative.
+    pub(crate) fn retain_resolved_asset(&self, asset: AssetBundleImageKey, image: &ImageHandle) {
+        let key = BundleDecodeKey::plain(asset);
+        let mut removed = Vec::new();
+        {
+            let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if !state.pending.contains_key(&key) && !state.blocking.contains_key(&key) {
+                let _ = state.admit(key, image, &mut removed);
+            }
+        }
+        drop(removed);
+    }
+
     /// Reuses retained pixels or joins the already-started load for a
     /// selected key. This never starts I/O on a cache miss.
     pub(crate) fn resolve_cached(
@@ -539,7 +589,7 @@ impl BundleImageCache {
             let ready = state.ready.get(key).cloned();
             let pending = state.pending.get(key).cloned();
             if let Some(pending) = &pending {
-                pending.retain_decode_error.store(true, Ordering::Release);
+                pending.retain_stream_error.store(true, Ordering::Release);
             }
             (ready, pending)
         };
@@ -624,7 +674,8 @@ impl BundleImageCache {
         resize: Option<ImageResizeOptions>,
     ) -> ImageStream {
         let key = BundleDecodeKey::file(file.clone(), resize);
-        self.resolve_cached_key(&key).unwrap_or_else(|| self.start_stream(key))
+        self.resolve_cached_key(&key)
+            .unwrap_or_else(|| self.start_stream(key))
     }
 
     pub(crate) fn resolve_cached_file(
@@ -636,17 +687,26 @@ impl BundleImageCache {
     }
 
     fn start_stream(&self, key: BundleDecodeKey) -> ImageStream {
+        self.start_stream_with_loader(key, BundleDecodeKey::read_uncached_async)
+    }
+
+    fn start_stream_with_loader(
+        &self,
+        key: BundleDecodeKey,
+        load: impl FnOnce(BundleDecodeKey, ImageLoadCallback),
+    ) -> ImageStream {
         let (send, result) = futures_channel::oneshot::channel();
-        let pending = self.start_async_with_key(
+        let pending = self.start_async_with_loader(
             key.clone(),
             true,
             Box::new(move |outcome| {
                 let _ = send.send(outcome);
             }),
+            load,
         );
-        let existing = pending.as_ref().and_then(|pending| {
-            PENDING_STREAMS.with(|memo| memo.borrow().get(pending))
-        });
+        let existing = pending
+            .as_ref()
+            .and_then(|pending| PENDING_STREAMS.with(|memo| memo.borrow().get(pending)));
         // A reentrant provider can resolve the same key while it starts.
         // Keep the already-published view instead of replacing it.
         let stream = existing.unwrap_or_else(|| {
@@ -656,7 +716,7 @@ impl BundleImageCache {
             }
             stream
         });
-        live_streams::remember(self, &key, &stream, pending.as_ref());
+        self.remember_current_stream(&key, &stream, pending.as_ref());
         stream
     }
 
@@ -670,7 +730,7 @@ impl BundleImageCache {
             let ticket = Arc::downgrade(ticket);
             let cache = Arc::downgrade(&self.0);
             let key = key.clone();
-            Box::new(move || {
+            Box::new(move |_: &ImageError| {
                 // ResizeImage schedules eviction after the error listener.
                 // Match the job as well as the key so reentrant replacement
                 // cannot be removed by an old failure.
@@ -685,7 +745,11 @@ impl BundleImageCache {
                             .get(&key)
                             .is_some_and(|active| Arc::as_ptr(active) == ticket.as_ptr())
                         {
-                            state.pending.remove_entry(&key)
+                            let removed = state.pending.remove_entry(&key);
+                            if let Some((_, job)) = &removed {
+                                job.detached.store(true, Ordering::Release);
+                            }
+                            removed
                         } else {
                             None
                         }
@@ -694,7 +758,7 @@ impl BundleImageCache {
                         live_streams::remove(&cache, &key);
                     }
                 });
-            }) as Box<dyn FnOnce()>
+            }) as Box<dyn FnOnce(&ImageError)>
         });
         ImageStream::from_load_receiver_with_failure(result, cleanup)
     }
@@ -709,16 +773,27 @@ impl BundleImageCache {
         let pending = self.start_async_with_key(
             key.clone(),
             true,
-            Box::new(move |result| { let _ = send.send(result); }),
+            Box::new(move |result| {
+                let _ = send.send(result);
+            }),
         );
-        PreparedBundleStream { key, pending, result }
+        PreparedBundleStream {
+            key,
+            pending,
+            result,
+        }
     }
 
     pub(crate) fn install_prepared_stream(&self, prepared: PreparedBundleStream) -> ImageStream {
-        let PreparedBundleStream { key, pending, result } = prepared;
-        let stream = if let Some(existing) = pending.as_ref().and_then(|pending| {
-            PENDING_STREAMS.with(|memo| memo.borrow().get(pending))
-        }) {
+        let PreparedBundleStream {
+            key,
+            pending,
+            result,
+        } = prepared;
+        let stream = if let Some(existing) = pending
+            .as_ref()
+            .and_then(|pending| PENDING_STREAMS.with(|memo| memo.borrow().get(pending)))
+        {
             existing
         } else {
             let stream = self.stream_for_result(&key, pending.as_ref(), result);
@@ -727,24 +802,39 @@ impl BundleImageCache {
             }
             stream
         };
-        // A worker may complete a detached job while its UI handoff
-        // waits. Never let that old view replace the new job's tracking.
+        self.remember_current_stream(&key, &stream, pending.as_ref());
+        stream
+    }
+
+    fn remember_current_stream(
+        &self,
+        key: &BundleDecodeKey,
+        stream: &ImageStream,
+        pending: Option<&Pending>,
+    ) {
+        // Eviction during a provider callback or a delayed worker handoff
+        // must not let the old view replace a newer job's tracking.
         let resolved = stream.untracked_state();
         let current = {
             let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            match state.pending.get(&key) {
-                Some(active) => pending.as_ref().is_some_and(|work| Arc::ptr_eq(work, active)),
-                None => match (state.ready.peek(&key), resolved) {
+            match state.pending.get(key) {
+                Some(active) => pending.is_some_and(|work| Arc::ptr_eq(work, active)),
+                None => match (state.ready.peek(key), resolved) {
                     (Some(current), crate::ImageLoadState::Ready(result)) => *current == result,
-                    (None, _) => pending.is_none(),
+                    (None, outcome) => pending.map_or(
+                        !matches!(&outcome, crate::ImageLoadState::Failed(_)),
+                        |job| {
+                            matches!(outcome, crate::ImageLoadState::Ready(_))
+                                && !job.detached.load(Ordering::Acquire)
+                        },
+                    ),
                     _ => false,
                 },
             }
         };
         if current {
-            live_streams::remember(self, &key, &stream, pending.as_ref());
+            live_streams::remember(self, key, stream, pending);
         }
-        stream
     }
 
     /// Joins an already pending load for the exact key, or starts one. A
@@ -766,8 +856,23 @@ impl BundleImageCache {
     fn start_async_with_key(
         &self,
         key: BundleDecodeKey,
-        retain_decode_error: bool,
+        retain_stream_error: bool,
         done: ImageLoadCallback,
+    ) -> Option<Pending> {
+        self.start_async_with_loader(
+            key,
+            retain_stream_error,
+            done,
+            BundleDecodeKey::read_uncached_async,
+        )
+    }
+
+    fn start_async_with_loader(
+        &self,
+        key: BundleDecodeKey,
+        retain_stream_error: bool,
+        done: ImageLoadCallback,
+        load: impl FnOnce(BundleDecodeKey, ImageLoadCallback),
     ) -> Option<Pending> {
         let pending = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -778,14 +883,14 @@ impl BundleImageCache {
             }
             if !state.fits(0) {
                 drop(state);
-                key.read_uncached_async(done);
+                load(key, done);
                 return None;
             }
             match state.pending.entry(key.clone()) {
                 Entry::Occupied(entry) => {
                     let pending = entry.get().clone();
-                    if retain_decode_error {
-                        pending.retain_decode_error.store(true, Ordering::Release);
+                    if retain_stream_error {
+                        pending.retain_stream_error.store(true, Ordering::Release);
                     }
                     drop(state);
                     attach(&pending, done);
@@ -795,7 +900,8 @@ impl BundleImageCache {
                     let pending = Arc::new(PendingDecode {
                         state: Mutex::new(PendingImage::Loading(vec![done])),
                         loader_returned: AtomicBool::new(false),
-                        retain_decode_error: AtomicBool::new(retain_decode_error),
+                        retain_stream_error: AtomicBool::new(retain_stream_error),
+                        detached: AtomicBool::new(false),
                     });
                     entry.insert(pending.clone());
                     pending
@@ -805,7 +911,7 @@ impl BundleImageCache {
         let work = pending.clone();
         let cache = Arc::downgrade(&self.0);
         let completed = key.clone();
-        key.read_uncached_async(Box::new(move |mut result| {
+        let complete = Box::new(move |mut result| {
             let mut removed = Vec::new();
             let mut detached = None;
             if let Some(cache) = cache.upgrade() {
@@ -814,12 +920,22 @@ impl BundleImageCache {
                 // ResizeImage keeps its failed key only through delivery;
                 // its UI callback schedules a generation-specific eviction.
                 // Never restore an already detached job.
-                let keep_failed = (matches!(result, Err(ImageError::Decode(_)))
-                    || (completed.resize.is_some() && result.is_err()))
+                let retainable_error = match &result {
+                    Err(ImageError::Decode(_)) => true,
+                    Err(_) => {
+                        completed.resize.is_some()
+                            || matches!(&completed.source, DecodeSource::Provider(_))
+                    }
+                    Ok(_) => false,
+                };
+                let keep_failed = retainable_error
                     && pending.loader_returned.load(Ordering::Acquire)
-                    && pending.retain_decode_error.load(Ordering::Acquire);
+                    && pending.retain_stream_error.load(Ordering::Acquire);
                 if !keep_failed
-                    && state.pending.get(&completed).is_some_and(|p| Arc::ptr_eq(p, &pending))
+                    && state
+                        .pending
+                        .get(&completed)
+                        .is_some_and(|p| Arc::ptr_eq(p, &pending))
                 {
                     detached = state.pending.remove_entry(&completed);
                     if let Ok(image) = &result {
@@ -829,10 +945,7 @@ impl BundleImageCache {
             }
             drop((detached, removed));
             let previous = {
-                let mut pending = pending
-                    .state
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
+                let mut pending = pending.state.lock().unwrap_or_else(PoisonError::into_inner);
                 std::mem::replace(&mut *pending, PendingImage::Completed(result.clone()))
             };
             if let PendingImage::Loading(callbacks) = previous {
@@ -840,7 +953,8 @@ impl BundleImageCache {
                     callback(result.clone());
                 }
             }
-        }));
+        });
+        load(key, complete);
         work.loader_returned.store(true, Ordering::Release);
         Some(work)
     }

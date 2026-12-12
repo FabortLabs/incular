@@ -19,6 +19,167 @@ impl PaneChild {
 }
 
 impl WidgetTree {
+    /// Keep the scrolling pane's point dispatch in paint order without
+    /// changing its reading order or its logical first-visible index.
+    pub(super) fn remember_viewport_pane_point_order(
+        &mut self,
+        viewport: ElementId,
+        pane: SemanticNodeId,
+        edges: &[(u32, u32, ElementId)],
+    ) {
+        let Some(node) = self.semantics.node(pane) else {
+            return;
+        };
+        let children = &node.children;
+        let entry = self.element_live(viewport, "semantic viewport remains live");
+        let scopes = if let RenderKind::SliverViewport { config } = self
+            .render_live(entry.render, "semantic viewport render remains live")
+            .object
+            .kind()
+            && config.paint_order == crate::SliverPaintOrder::FirstIsTop
+            && let Some(first) = entry.sliver_child_ids().first()
+            && entry
+                .sliver_child_ids()
+                .iter()
+                .any(|id| id.scope() != first.scope())
+        {
+            Some(
+                entry
+                    .children
+                    .iter()
+                    .copied()
+                    .zip(entry.sliver_child_ids().iter().map(|id| id.scope()))
+                    .collect::<FastHashMap<_, _>>(),
+            )
+        } else {
+            None
+        };
+        if scopes.is_none() && children.len() == edges.len() {
+            self.remember_semantic_point_order(Some(pane), edges);
+            return;
+        }
+
+        // An excluded header is a sibling of the pane, not eligible inside
+        // this permutation. The remaining descendants inherit their sliver
+        // rank even when the actual semantic node is a box inside it.
+        let selected = (children.len() != edges.len())
+            .then(|| children.iter().copied().collect::<FastHashSet<_>>());
+        let mut physical: Vec<_> = edges
+            .iter()
+            .filter_map(|&(_, sequence, element)| {
+                let id = *self.semantic_ids.get(&element)?;
+                if selected.as_ref().is_some_and(|set| !set.contains(&id)) {
+                    return None;
+                }
+                let mut direct = element;
+                let mut rank = 0;
+                if let Some(scopes) = &scopes {
+                    loop {
+                        if let Some(&scope) = scopes.get(&direct) {
+                            rank = scope;
+                            break;
+                        }
+                        let Some(parent) = self.elements.get(direct.0)?.parent else {
+                            break;
+                        };
+                        if parent == viewport {
+                            break;
+                        }
+                        direct = parent;
+                    }
+                }
+                Some((std::cmp::Reverse(rank), sequence, id))
+            })
+            .collect();
+        physical.sort_unstable_by_key(|&(rank, sequence, _)| (rank, sequence));
+        if physical.len() != children.len()
+            || physical
+                .iter()
+                .map(|&(_, _, id)| id)
+                .eq(children.iter().copied())
+        {
+            self.semantic_point_order.remove(&Some(pane));
+            return;
+        }
+        let order = self.semantic_point_order.entry(Some(pane)).or_default();
+        order.clear();
+        order.extend(physical.into_iter().map(|(_, sequence, id)| (sequence, id)));
+    }
+
+    /// A mounted grid publishes a vertical boundary around an independent
+    /// horizontal boundary. Both positions are backed by the same render
+    /// element; cells belong to the inner node, not to both.
+    pub(super) fn assemble_grid_semantic_pane(
+        &mut self,
+        element: ElementId,
+        outer: SemanticNodeId,
+        build: &Collected,
+        children: &mut Vec<SemanticNodeId>,
+        detached: &mut Vec<SemanticNodeId>,
+    ) {
+        let render = self
+            .render_id(element)
+            .and_then(|id| self.renders.get(id.0));
+        let Some(RenderKind::TwoDimensionalScrollView { config }) =
+            render.map(|render| render.object.kind())
+        else {
+            return;
+        };
+        let (role, bounds, hidden) = match build {
+            Collected::Full(build) => (build.role, build.bounds, build.state.hidden),
+            Collected::Bounds { bounds, hidden, .. } => {
+                let Some(old) = self.semantics.node(outer) else {
+                    return;
+                };
+                (old.role, *bounds, hidden.unwrap_or(old.state.hidden))
+            }
+        };
+        if role != SemanticRole::ScrollView || config.exclude_from_semantics {
+            if let Some(inner) = self.viewport_semantic_panes.remove(&element) {
+                detached.push(inner);
+            }
+            return;
+        }
+        let previous = self.viewport_semantic_panes.get(&element).copied();
+        if let (Some(inner), Collected::Bounds { hidden, .. }) = (previous, build) {
+            self.semantics
+                .update_geometry_and_visibility(inner, bounds, children, *hidden);
+            children.clear();
+            children.push(inner);
+            return;
+        }
+        let [(controller, axis, reverse, physics), _] = config.scroll_interactions();
+        let (mut state, mut actions) =
+            semantic_scroll_position(controller, axis, reverse, None, physics);
+        state.hidden = hidden;
+        if self.pointer_actions_blocked(element) {
+            for action in actions.drain(..) {
+                state.blocked_user_actions.add(action);
+            }
+        }
+        let node = SemanticNode {
+            id: previous.unwrap_or(outer),
+            role: SemanticRole::ScrollView,
+            label: None,
+            value: None,
+            description: None,
+            bounds,
+            state,
+            actions,
+            children: children.clone(),
+        };
+        let inner = if let Some(id) = previous {
+            self.semantics.update(id, node);
+            id
+        } else {
+            let id = self.semantics.insert(node);
+            self.viewport_semantic_panes.insert(element, id);
+            id
+        };
+        children.clear();
+        children.push(inner);
+    }
+
     /// Assemble the viewport boundary separately from its scrolling pane.
     /// The outer ID stays attached to the parent; the inner ID serves
     /// scroll actions and survives changes to the visible child list.
@@ -39,7 +200,9 @@ impl WidgetTree {
             Collected::Bounds { .. } => self.semantics.node(old_content).unwrap().role,
         };
         let is_sliver = matches!(
-            self.element_live(element, "semantic scroll element remains live").widget.kind(),
+            self.element_live(element, "semantic scroll element remains live")
+                .widget
+                .kind(),
             WidgetKind::SliverViewport { .. }
         );
         let indexed_state = match &build {
@@ -47,7 +210,9 @@ impl WidgetTree {
             Collected::Bounds { .. } => &self.semantics.node(outer).unwrap().state,
         };
         let indexed_item = indexed_state.item_index.is_some()
-            && indexed_state.tags.contains(crate::Viewport::use_two_pane_semantics_tag());
+            && indexed_state
+                .tags
+                .contains(crate::Viewport::use_two_pane_semantics_tag());
         // A sliver viewport can introduce two panes. Separately, an indexed
         // item that is itself a scroll boundary needs an outer node for the
         // enclosing viewport's index and tags, not for its scrolling flags.
@@ -147,7 +312,9 @@ impl WidgetTree {
                     let outer_state = &self.semantics.node(outer).unwrap().state;
                     node.state.tags.clone_from(&outer_state.tags);
                     node.state.sort_key.clone_from(&outer_state.sort_key);
-                    node.state.custom_sort_key.clone_from(&outer_state.custom_sort_key);
+                    node.state
+                        .custom_sort_key
+                        .clone_from(&outer_state.custom_sort_key);
                     if indexed_item {
                         node.state.item_index = outer_state.item_index;
                         node.state.set_size = outer_state.set_size;
@@ -175,8 +342,16 @@ impl WidgetTree {
             tags: std::mem::take(&mut content.state.tags),
             sort_key: content.state.sort_key.take(),
             custom_sort_key: content.state.custom_sort_key.take(),
-            item_index: if indexed_item { content.state.item_index.take() } else { None },
-            set_size: if indexed_item { content.state.set_size.take() } else { None },
+            item_index: if indexed_item {
+                content.state.item_index.take()
+            } else {
+                None
+            },
+            set_size: if indexed_item {
+                content.state.set_size.take()
+            } else {
+                None
+            },
             ..SemanticState::default()
         };
         let inner = if let Some(inner) = old_inner {

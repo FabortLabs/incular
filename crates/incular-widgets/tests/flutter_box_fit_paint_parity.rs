@@ -92,7 +92,7 @@ fn painted_image_rects(case: Case, mirror_rtl: bool) -> (Rect, Rect) {
         .expect("layout image");
     tree.update_compositor(incular_core::time::Instant::now())
         .expect("composite image");
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let mut images = list.commands().iter().filter_map(|command| match command {
         PaintCommand::Image {
             source,

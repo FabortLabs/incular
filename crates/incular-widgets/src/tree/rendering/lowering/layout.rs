@@ -37,9 +37,32 @@ fn resolve_stack_alignment(
 
 pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
-        WidgetKind::Padding { padding, .. } => RenderKind::Padding { padding: *padding },
-        WidgetKind::Constrained { constraints, .. } => RenderKind::Constrained {
+        WidgetKind::Padding {
+            padding,
+            custom_border,
+            ..
+        } => {
+            let mut padding = match padding {
+                incular_config::EdgeInsetsGeometry::Physical(value) => *value,
+                value => value.resolve(resolve_layout_direction(None, context)),
+            };
+            if let Some(border) = custom_border {
+                let direction = if border.needs_resolution() {
+                    context.depend::<TextDirection>()
+                } else {
+                    None
+                };
+                padding += border.dimensions(direction);
+            }
+            RenderKind::Padding { padding }
+        }
+        WidgetKind::Constrained {
+            constraints,
+            fill_axes,
+            ..
+        } => RenderKind::Constrained {
             constraints: *constraints,
+            fill_axes: *fill_axes,
         },
         WidgetKind::Limited {
             max_width,
@@ -103,10 +126,18 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             height_factor: *height_factor,
             alignment: resolve_box_alignment(*alignment, context),
         },
-        WidgetKind::Baseline { baseline, .. } => RenderKind::Baseline {
+        WidgetKind::Baseline {
+            baseline,
+            baseline_type,
+            ..
+        } => RenderKind::Baseline {
             baseline: *baseline,
+            baseline_type: *baseline_type,
         },
-        WidgetKind::RepaintBoundary { .. } => RenderKind::RepaintBoundary,
+        WidgetKind::RepaintBoundary { enabled, .. } => enabled
+            .map_or(RenderKind::RepaintBoundary, |enabled| {
+                RenderKind::ConditionalRepaintBoundary { enabled }
+            }),
         WidgetKind::AnimationTicker {
             controller,
             auto_start,
@@ -133,7 +164,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             height_factor,
             ..
         } => RenderKind::Align {
-            alignment: *alignment,
+            alignment: resolve_box_alignment(*alignment, context),
             width_factor: *width_factor,
             height_factor: *height_factor,
         },
@@ -143,12 +174,14 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             main_axis_size,
             cross_axis_alignment,
             text_direction,
+            text_baseline,
             vertical_direction,
             spacing,
             clip_behavior,
             ..
         } => RenderKind::Flex {
             clip_behavior: *clip_behavior,
+            text_baseline: *text_baseline,
             flex: incular_layout::Flex {
                 direction: *axis,
                 main_axis_alignment: *main_axis_alignment,
@@ -159,9 +192,15 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
                 spacing: *spacing,
             },
         },
-        WidgetKind::Flexible { flex, fit, .. } => RenderKind::Flexible {
+        WidgetKind::Flexible {
+            flex,
+            fit,
+            is_expanded,
+            ..
+        } => RenderKind::Flexible {
             flex: *flex,
             fit: *fit,
+            is_expanded: *is_expanded,
         },
         WidgetKind::ListBody { axis, reverse, .. } => {
             let direction = match axis {
@@ -232,6 +271,9 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             default_column_width,
             default_vertical_alignment,
             text_direction,
+            text_baseline,
+            row_decoration_slots,
+            sparse_grid,
             ..
         } => RenderKind::Table {
             columns: *columns,
@@ -239,9 +281,12 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             row_spacing: *row_spacing,
             column_widths: column_widths.clone(),
             border: border.clone(),
-            default_column_width: *default_column_width,
+            default_column_width: default_column_width.clone(),
             default_vertical_alignment: *default_vertical_alignment,
             text_direction: resolve_layout_direction(*text_direction, context),
+            text_baseline: *text_baseline,
+            row_decoration_slots: row_decoration_slots.clone(),
+            sparse_grid: sparse_grid.clone(),
         },
         WidgetKind::Stack {
             alignment,
@@ -298,7 +343,16 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
         } => RenderKind::ClipPath {
             path: path.clone(),
             clip_behavior: *clip_behavior,
-            clipper: clipper.as_ref().map(crate::layout::ClipDelegate::tracked),
+            clipper: clipper.as_ref().map(|clipper| {
+                crate::painting_effects::resolve_container_shape_clip(clipper, || {
+                    context.depend::<TextDirection>()
+                })
+                .unwrap_or_else(|| {
+                    crate::painting_effects::resolve_box_decoration_clip(clipper, || {
+                        resolve_layout_direction(None, context)
+                    })
+                })
+            }),
         },
         WidgetKind::CustomLayout { delegate, .. } => RenderKind::CustomLayout {
             delegate: delegate.tracked(),
@@ -339,6 +393,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
         } => RenderKind::Visibility {
             visible: *visible,
             maintain_size: hidden.layout == HiddenLayout::PreserveSpace,
+            skip_hidden_measure: hidden.layout == HiddenLayout::SkipMeasure,
             interactive: hidden.interactivity,
         },
         WidgetKind::AspectRatio { ratio, .. } => RenderKind::AspectRatio { ratio: *ratio },

@@ -1,11 +1,12 @@
 //! One retained paint layer for the sliver, not a decoration on each box row.
 
-use super::{layout::SingleInnerSliver, sliver_paint_geometry::SliverPaintBounds, *};
+use super::{layout::SingleInnerSliver, *};
 use crate::{
     CustomPaint, CustomPainter, DecorationPosition, ExcludeSemantics, IgnorePointer, SizedBox,
 };
 use incular_config::TextDirection;
 use incular_rendering::{Canvas, DisplayList};
+use incular_scroll::SliverPaintBounds;
 use std::any::Any;
 use std::rc::Weak;
 
@@ -101,19 +102,42 @@ impl DecoratedRenderSliver {
 }
 
 impl RenderSliver for DecoratedRenderSliver {
+    fn packed_grids(&self, out: &mut Vec<super::PackedGridReport>) {
+        super::geometry::append_scoped_packed_grids(&**self.inner.borrow(), 0, out);
+    }
+
+    fn has_open_trailing_extent(&self) -> bool {
+        self.inner.borrow().has_open_trailing_extent()
+    }
+
+    fn append_padding_hit_path(
+        &self,
+        child: SliverChildId,
+        path: &mut Vec<super::SliverPaddingExtents>,
+    ) {
+        if let Some(child) = Self::content_id(child)
+            && let Ok(inner) = self.inner.try_borrow()
+        {
+            inner.append_padding_hit_path(child, path);
+        }
+    }
+
     fn perform_layout(&mut self, constraints: SliverConstraints) -> SliverLayout {
         if self.painter.is_none()
             && let Some(factory) = &self.factory
         {
             self.painter = Some(Rc::new(PainterLease(RefCell::new(factory()))));
         }
-        let mut layout = self.inner.get_mut().perform_layout(constraints);
+        let inner = self.inner.get_mut();
+        let mut layout = inner.perform_layout(constraints);
         let geometry = layout.geometry;
+        let open_trailing_extent = inner.has_open_trailing_extent();
         for child in &mut layout.children {
             child.id = SliverChildId::scoped(0, child.id);
         }
-        self.scroll_dependent =
-            !geometry.max_paint_extent.is_finite() || geometry.max_scroll_obstruction_extent > 0.;
+        self.scroll_dependent = open_trailing_extent
+            || !geometry.max_paint_extent.is_finite()
+            || geometry.max_scroll_obstruction_extent > 0.;
         // A cached sliver can enter the clipped viewport by compositor
         // translation alone; keep its one decoration in that same cache.
         if (!geometry.visible && geometry.cache_extent <= 0.)
@@ -121,9 +145,12 @@ impl RenderSliver for DecoratedRenderSliver {
         {
             return layout;
         }
-        let Some(bounds) =
-            SliverPaintBounds::new(constraints, geometry, self.reported_cross_axis_extent())
-        else {
+        let Some(bounds) = SliverPaintBounds::new(
+            constraints,
+            geometry,
+            self.reported_cross_axis_extent(),
+            open_trailing_extent,
+        ) else {
             return layout;
         };
         let size = bounds.size();
@@ -146,7 +173,7 @@ impl RenderSliver for DecoratedRenderSliver {
             id: SliverChildId::scoped(1, SliverChildId(0)),
             widget,
             semantic_index: None,
-            offset: bounds.content_offset(constraints),
+            offset: f64::from(bounds.content_offset(constraints)),
             cross_offset: 0.,
             constraints: Constraints::tight(size),
             extent: constraints.axis.main_extent(size),
@@ -210,8 +237,11 @@ impl RenderSliver for DecoratedRenderSliver {
         source: super::SliverKeepAliveSource,
         keep: bool,
     ) -> bool {
-        Self::content_id(child)
-            .is_some_and(|child| self.inner.get_mut().update_child_retention(child, tile, source, keep))
+        Self::content_id(child).is_some_and(|child| {
+            self.inner
+                .get_mut()
+                .update_child_retention(child, tile, source, keep)
+        })
     }
 
     fn revision(&self) -> u64 {

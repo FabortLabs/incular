@@ -210,6 +210,17 @@ pub type OptionalSizeTween = OptionalTween<Size>;
 pub type OptionalRectTween = OptionalTween<Rect>;
 
 /// A typed interval with an optional timing curve.
+///
+/// An arbitrary value without an interpolation policy is rejected at
+/// compile time, rather than failing when the first animation frame runs:
+///
+/// ```compile_fail,E0277
+/// use incular_animation::TweenValue;
+///
+/// #[derive(Clone, Copy)]
+/// struct Opaque;
+/// let _ = TweenValue::new(Opaque, Opaque);
+/// ```
 #[derive(Clone, Debug, PartialEq)]
 pub struct TweenValue<T: Tween> {
     pub begin: T,

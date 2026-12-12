@@ -70,7 +70,7 @@ fn selection_origin(read_only: bool, keyboard: bool) {
         if keyboard {
             let _ =
                 runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
-                    text: value.clone(),
+                    text: value.clone().into(),
                     selection_start: next,
                     selection_end: next,
                     composing: None,

@@ -98,3 +98,50 @@ fn grid_delegates_reject_negative_main_axis_extent_but_allow_zero() {
         assert_eq!(find(&runtime, Key::Value(0)).size.height, 0.);
     }
 }
+
+#[test]
+fn shrink_wrapped_grid_resizes_in_place_when_maximum_tile_extent_changes() {
+    use incular_widgets::{Center, SizedBox};
+    const GRID: Key = Key::Value(900);
+    let scene = |cap| {
+        let children = (0..4_u64).map(|i| Widget::from(SizedBox::shrink()).with_key(i));
+        let grid = Widget::from(GridView::extent(cap, children).shrink_wrap(true)).with_key(GRID);
+        Directionality::new(
+            TextDirection::Ltr,
+            Center::new(SizedBox::new().width(200.).child(grid)),
+        )
+        .into()
+    };
+
+    let mut runtime = Runtime::new(scene(100.)).unwrap();
+    let view = Constraints::tight(BOUNDS);
+    runtime.run_frame(view).unwrap();
+    let grid = runtime.tree().element_with_key(&GRID).unwrap();
+    let render = runtime.tree().render_id(grid).unwrap();
+    assert_eq!(find(&runtime, GRID).size, Size::new(200., 200.));
+    assert_eq!(runtime.tree().render_needs_layout(render), Some(false));
+    for index in 0..4 {
+        assert_eq!(
+            find(&runtime, Key::Value(index)).size,
+            Size::new(100., 100.)
+        );
+    }
+
+    runtime
+        .schedule_update(runtime.tree().root().unwrap(), scene(60.))
+        .unwrap();
+    runtime.run_frame(view).unwrap();
+    assert_eq!(runtime.tree().element_with_key(&GRID), Some(grid));
+    assert_eq!(runtime.tree().render_id(grid), Some(render));
+    assert_eq!(find(&runtime, GRID).size, Size::new(200., 50.));
+    assert_eq!(runtime.tree().render_needs_layout(render), Some(false));
+    for index in 0..4 {
+        assert_eq!(
+            find(&runtime, Key::Value(index)),
+            Rect::from_origin_size(
+                Offset::new(300. + index as f32 * 50., 275.),
+                Size::new(50., 50.),
+            )
+        );
+    }
+}

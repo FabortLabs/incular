@@ -9,12 +9,13 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-windows"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true
@@ -34,7 +35,7 @@ incular-platform = { workspace = true }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
 winit = { workspace = true }
-windows-sys = { workspace = true }
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_Debug"] }
 windows = { workspace = true }
 raw-window-handle = { workspace = true }
 sys-locale = { workspace = true }
@@ -48,31 +49,6 @@ hot-reload = ["incular-desktop/hot-reload"]
 
 [dev-dependencies]
 incular-core = { workspace = true }
-
-[[test]]
-name = "display_placement"
-path = "tests/display_placement.rs"
-harness = false
-
-[[test]]
-name = "transient_surface"
-path = "tests/transient_surface.rs"
-harness = false
-
-[[test]]
-name = "platform_menu"
-path = "tests/platform_menu.rs"
-harness = false
-
-[[test]]
-name = "system_environment"
-path = "tests/system_environment.rs"
-harness = false
-
-[[test]]
-name = "application_shell"
-path = "tests/application_shell.rs"
-harness = false
 
 [package.metadata.docs.rs]
 all-features = true

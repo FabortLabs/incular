@@ -1,4 +1,6 @@
 use super::*;
+use incular_core::{ChangeNotifier, ChangeNotifierSubscription};
+use incular_scroll::ScrollMetricsNotification;
 
 /// Flutter's `NotificationListener`: listens for notifications bubbling up
 /// the widget tree.
@@ -38,7 +40,9 @@ impl NotificationListener {
     }
 
     /// Receives scroll notifications from descendant viewports. Returning
-    /// `true` stops the notification from reaching an outer listener.
+    /// `true` stops the notification from reaching an outer listener. This
+    /// normalized stream includes geometry changes as `Metrics`; use
+    /// [`Self::on`] for separate typed metrics and activity notifications.
     #[must_use]
     pub fn on_notification(
         mut self,
@@ -58,6 +62,7 @@ impl From<NotificationListener> for Widget {
             .iter()
             .filter(|handler| {
                 handler.handles::<ScrollNotification>()
+                    || handler.handles::<ScrollMetricsNotification>()
                     || handler.handles::<LayoutChangedNotification>()
             })
             .cloned()
@@ -68,6 +73,16 @@ impl From<NotificationListener> for Widget {
             callback = Some(Rc::new(move |scroll| {
                 if direct.as_ref().is_some_and(|direct| direct(scroll)) {
                     return true;
+                }
+                if scroll.kind == ScrollNotificationType::Metrics {
+                    let metrics = ScrollMetricsNotification {
+                        metrics: scroll.metrics,
+                        depth: scroll.depth,
+                        context: scroll.context,
+                    };
+                    return scroll_handlers
+                        .iter()
+                        .any(|handler| handler.notify(&metrics, None));
                 }
                 let layout_change = LayoutChangedNotification::for_notification(&scroll);
                 scroll_handlers
@@ -98,10 +113,106 @@ impl ScrollNotificationObserver {
             child: child.into(),
         }
     }
+
+    /// The nearest mounted observer, tracked as an inherited dependency.
+    #[must_use]
+    pub fn maybe_of(
+        context: &crate::BuildContext<'_>,
+    ) -> Option<Rc<ScrollNotificationObserverState>> {
+        context.depend_on_shared::<ScrollNotificationObserverState>()
+    }
+
+    /// The nearest mounted observer. Panics when no observer encloses the context.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> Rc<ScrollNotificationObserverState> {
+        Self::maybe_of(context)
+            .expect("ScrollNotificationObserver::of requires an ancestor observer")
+    }
 }
 
 impl From<ScrollNotificationObserver> for Widget {
     fn from(value: ScrollNotificationObserver) -> Self {
-        value.child
+        Widget::retained_builder(
+            |_| RetainedScrollObserver::default(),
+            move |state, _, _| {
+                let observer = state.0.clone();
+                let child = Widget::shared_environment_scope(observer.clone(), value.child.clone());
+                NotificationListener::new(child)
+                    .on_notification(move |notification| {
+                        observer.dispatch(notification);
+                        false
+                    })
+                    .into()
+            },
+            false,
+        )
     }
+}
+
+/// Listener state for a mounted [`ScrollNotificationObserver`].
+#[derive(Default)]
+pub struct ScrollNotificationObserverState {
+    listeners: ChangeNotifier,
+    current: Cell<Option<ScrollNotification>>,
+}
+
+impl ScrollNotificationObserverState {
+    /// Registers an ordered callback. Drop the returned subscription to remove
+    /// only that registration. Observer callbacks never stop bubbling.
+    pub fn add_listener(
+        self: &Rc<Self>,
+        callback: impl Fn(ScrollNotification) + 'static,
+    ) -> ChangeNotifierSubscription {
+        let observer = Rc::downgrade(self);
+        self.listeners.add_listener(move || {
+            if let Some(notification) = observer.upgrade().and_then(|state| state.current.get()) {
+                callback(notification);
+            }
+        })
+    }
+
+    fn dispatch(&self, notification: ScrollNotification) {
+        let notification = if notification.kind == ScrollNotificationType::Metrics {
+            // Flutter's ScrollMetricsNotification.asScrollUpdate gives an
+            // observer a geometry snapshot even when no scrolling occurred.
+            ScrollMetricsNotification {
+                metrics: notification.metrics,
+                depth: notification.depth,
+                context: notification.context,
+            }
+            .as_scroll_update()
+        } else {
+            notification
+        };
+        let previous = self.current.replace(Some(notification));
+        let _reset = ObserverDelivery {
+            current: &self.current,
+            previous,
+        };
+        self.listeners.notify_listeners();
+    }
+}
+
+struct ObserverDelivery<'a> {
+    current: &'a Cell<Option<ScrollNotification>>,
+    previous: Option<ScrollNotification>,
+}
+
+impl Drop for ObserverDelivery<'_> {
+    fn drop(&mut self) {
+        self.current.set(self.previous);
+    }
+}
+
+#[derive(Default)]
+struct RetainedScrollObserver(Rc<ScrollNotificationObserverState>);
+
+impl crate::tree::RetainedState for RetainedScrollObserver {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.0.listeners.dispose();
+    }
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }

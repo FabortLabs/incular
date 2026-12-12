@@ -64,7 +64,7 @@ now pair, and the six focused Rust tests pass.
 
 Rust still limits minimums to finite values and uses a safe nearer
 endpoint for incompatible bounded/unbounded maxima rather than asserting.
-The separate Flutter cases using infinite minimums stay open.
+The separate raw-constraint cases using infinite minima are compared below.
 
 ## Constraint normalization and empty sizes
 
@@ -295,14 +295,19 @@ the same, the changed copy does not, and equivalent signed zeros
 share a hash. Three focused constraint tests passed. Numeric hash
 values remain language-specific.
 
-For `:95` and `:114`, the unbounded maximum and interpolation in
-the other axis match, but the original uses a tight infinite
-minimum. Rust deliberately excludes that value from layout
-constraints. For `:121`, the new checked interpolation rejects
-finite/infinite changes in either direction; the infallible
-animation trait keeps its existing nearer-endpoint fallback.
-The exact Dart assertion and its tight-infinite endpoints
-therefore remain unpaired.
+The unchanged :95 and :114 originals now match at the raw bound
+boundary. `ViewConstraints::try_lerp` preserves the tight infinite
+width or height and interpolates the other axis from (10,20) and
+(20,30) to (15,25). Raw overshoot normalizes the finite axis. Neither
+raw result can be converted into live finite-minimum `Constraints`.
+
+The unchanged :121 original rejects each of the three mixed pairs.
+Incular's checked raw API rejects those same pairs in both directions
+and also rejects a mixed minimum under two equal infinity maxima.
+The typed error replaces Dart's debug assertion, so :121 is a paired
+mismatch. The infallible layout animation trait still chooses the
+nearer valid endpoint. Fifteen focused native tests passed, including
+invalid endpoints, nonfinite time and finite overflow controls.
 
 ## Reverified negative extrapolation
 
@@ -365,6 +370,13 @@ the numeric hash itself is Rust-specific.
 
 ## Border-side diagnostics
 
+The unchanged :105 original and the native borrowed interpolation
+now both preserve the exact shared endpoint. The start/end controls
+also return their original references, while two separately stored
+but value-equal sides return an owned result at the midpoint. No
+layout, paint or existing by-value interpolation behavior changed.
+Thirteen focused border tests passed.
+
 Exact pinned `painting/border_side_test.dart:119` passed. A side whose
 paint width is 1.2345 now describes it as `1.2`, together with the
 exact sRGB channel proportions. Both width and stroke alignment follow
@@ -373,7 +385,3 @@ half-way rounding. The authored reference pairs default one-place
 formatting with the two-significant-digit override. This is display
 only: physical stroke geometry keeps its original width and alignment.
 Twelve focused native border tests passed.
-
-The pinned :105 identity case also ran. Native lerp preserves the
-equal value, but a copyable Rust border side has no Dart wrapper-object
-identity, so it stays partial.

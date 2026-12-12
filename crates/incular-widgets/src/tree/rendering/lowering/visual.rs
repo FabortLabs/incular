@@ -26,14 +26,20 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         WidgetKind::CustomPaint {
             size,
             display_list,
+            tight_bounds,
             painter,
             ..
         } => RenderKind::CustomPaint {
             desired: *size,
             display_list: display_list.clone(),
+            tight_bounds: *tight_bounds,
             painter: painter.clone(),
         },
-        WidgetKind::Colored { color, is_anti_alias, .. } => RenderKind::Colored {
+        WidgetKind::Colored {
+            color,
+            is_anti_alias,
+            ..
+        } => RenderKind::Colored {
             color: *color,
             is_anti_alias: *is_anti_alias,
         },
@@ -42,17 +48,34 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             background,
             border,
             radius,
+            resolve_paint_radius,
+            paint_position,
             hit_decoration,
-            ..
+            child,
+            paint_child,
         } => RenderKind::Decorated {
             desired: *size,
             background: background.clone(),
             border: *border,
-            radius: *radius,
+            radius: match hit_decoration {
+                Some(DecorationHitGeometry::Box { decoration, .. }) if *resolve_paint_radius => {
+                    let direction = context
+                        .depend::<TextDirection>()
+                        .unwrap_or(TextDirection::Ltr);
+                    decoration
+                        .effective_radius(direction)
+                        .map_or(*radius, |radii| radii.to_corner_radii())
+                }
+                _ => *radius,
+            },
+            paint_position: *paint_position,
+            has_content: child.is_some(),
+            has_paint_child: paint_child.is_some(),
             // Only the canonical Flutter decoration path has the opaque
             // outline fill adjustment. Keep the low-level brush API intact.
             background_inset: if hit_decoration.is_some() {
-                border.filter(|border| border.color.alpha == 255)
+                border
+                    .filter(|border| border.color.alpha == 255)
                     .map_or(0., |border| border.width / 2.)
             } else {
                 0.
@@ -94,10 +117,14 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         WidgetKind::Text {
             text,
             style,
+            style_source,
             align,
+            text_width_basis,
             soft_wrap,
             max_lines,
             overflow,
+            selection_color,
+            device_pixel_ratio,
             text_direction,
             text_height_behavior,
             hyphens,
@@ -110,13 +137,57 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             // Unstated paragraph options inherit the nearest DefaultTextStyle.
             // Flutter: `textScaler ?? MediaQuery.textScalerOf(context)`.
             let scaler = text_scaler.unwrap_or_else(|| environment_text_scaler(context));
-            let defaults = context.depend::<DefaultTextParagraph>().unwrap_or_default();
+            let uses_ambient = *style_source == crate::tree::specs::TextStyleSource::Inherited;
+            let (defaults, mut resolved_style) = if uses_ambient {
+                (
+                    context.depend::<DefaultTextParagraph>().unwrap_or_default(),
+                    shared_text_style(style, context, Some(scaler)),
+                )
+            } else {
+                // Raw RichText already specifies next-to-engine spans.
+                // Only the higher-level Text widget applies inherited typography.
+                let scaled = if scaler.scale(style.size).to_bits() == style.size.to_bits() {
+                    Arc::clone(style)
+                } else {
+                    Arc::new(style.scaled(scaler))
+                };
+                (DefaultTextParagraph::default(), scaled)
+            };
+            if resolved_style.locale.is_none()
+                && let Some(locale) =
+                    crate::Localizations::maybe_locale_of(&BuildContext::new(context))
+            {
+                Arc::make_mut(&mut resolved_style).locale = Some(locale.to_string());
+            }
+            let spans = spans.as_ref().map(|runs| {
+                runs.iter()
+                    .map(|run| {
+                        let mut style = if uses_ambient {
+                            resolve_text_style(&run.style, context).scaled(scaler)
+                        } else {
+                            run.style.scaled(scaler)
+                        };
+                        if style.locale.is_none() {
+                            style.locale = resolved_style.locale.clone();
+                        }
+                        StyledTextRun {
+                            text: run.text.clone(),
+                            style,
+                            range: run.range.clone(),
+                        }
+                    })
+                    .collect::<Arc<[_]>>()
+            });
+            let resolved_overflow = overflow
+                .or_else(|| uses_ambient.then_some(resolved_style.overflow).flatten())
+                .or(defaults.overflow)
+                .unwrap_or(TextOverflow::Clip);
             let direction = text_direction
                 .or_else(|| context.depend::<TextDirection>())
                 .unwrap_or(TextDirection::Ltr);
             RenderKind::Text {
                 text: text.clone(),
-                style: shared_text_style(style, context, Some(scaler)),
+                style: resolved_style,
                 // Start/End are direction-relative; the paragraph's resolved
                 // text direction (explicit, else the ambient `Directionality`,
                 // which build validation requires) makes them physical.
@@ -125,28 +196,50 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                     direction,
                 ),
                 text_direction: direction,
-                soft_wrap: soft_wrap.or(defaults.soft_wrap).unwrap_or(true),
+                width_policy: ParagraphWidthPolicy::new(
+                    soft_wrap.or(defaults.soft_wrap).unwrap_or(true),
+                    text_width_basis
+                        .or(defaults.width_basis)
+                        .unwrap_or_default(),
+                ),
                 max_lines: max_lines.unwrap_or(defaults.max_lines),
-                overflow: overflow.or(defaults.overflow).unwrap_or(TextOverflow::Clip),
+                overflow: resolved_overflow,
+                device_pixel_ratio: device_pixel_ratio.unwrap_or_else(|| {
+                    let context = crate::BuildContext::new(context);
+                    context.media_query_device_pixel_ratio().unwrap_or_else(|| {
+                        crate::View::maybe_of(&context)
+                            .map_or(1.0, |view| view.metrics.scale_factor())
+                    })
+                }),
+                selection_color: selection_color
+                    .or_else(|| {
+                        context
+                            .depend::<crate::environment::DefaultSelectionData>()
+                            .and_then(|style| style.selection_color)
+                    })
+                    .unwrap_or(crate::DefaultSelectionStyle::DEFAULT_COLOR),
                 hyphens: *hyphens,
                 height_behavior: text_height_behavior
                     .or(defaults.height_behavior)
-                    .or_else(|| context.depend::<TextHeightBehavior>())
+                    .or_else(|| {
+                        uses_ambient
+                            .then(|| context.depend::<TextHeightBehavior>())
+                            .flatten()
+                    })
                     .unwrap_or_default(),
-                spans: spans.as_ref().map(|runs| {
-                    runs.iter()
-                        .map(|run| StyledTextRun {
-                            text: run.text.clone(),
-                            style: resolve_text_style(&run.style, context).scaled(scaler),
-                            range: run.range.clone(),
-                        })
-                        .collect::<Arc<[_]>>()
-                }),
+                spans,
                 inline: inline.as_ref().map(|inline| Arc::new(inline.0.clone())),
                 // TextPainter scales the strut font size with the text scaler;
                 // an unset size is SkParagraph's 14.
                 strut: strut.as_ref().map(|strut| {
                     let mut strut = (**strut).clone();
+                    if uses_ambient
+                        && let Some(height) = context
+                            .depend::<crate::tree::context::RuntimeLineHeightScaleFactorOverride>()
+                            .and_then(|value| value.0)
+                    {
+                        strut.height = Some(height);
+                    }
                     strut.font_size = Some(scaler.scale(strut.font_size.unwrap_or(14.)));
                     Box::new(strut)
                 }),
@@ -171,6 +264,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         },
         WidgetKind::Image {
             image,
+            debug_image_label,
             width,
             height,
             scale,
@@ -178,20 +272,31 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             repeat,
             alignment,
             sampling,
+            is_anti_alias,
             blend_mode,
             center_slice,
             match_text_direction,
             source_effects,
+            opacity_animation,
         } => {
+            let mut source_effects = *source_effects;
+            if let Some(opacity) = opacity_animation {
+                use incular_animation::AnimationSource;
+                opacity.changes().track();
+                source_effects.opacity = incular_rendering::normalize_opacity(opacity.value());
+            }
             let direction = if *match_text_direction
                 || !matches!(alignment, crate::AlignmentGeometry::Physical(_))
             {
-                context.depend::<TextDirection>().unwrap_or(TextDirection::Ltr)
+                context
+                    .depend::<TextDirection>()
+                    .unwrap_or(TextDirection::Ltr)
             } else {
                 TextDirection::Ltr
             };
             RenderKind::Image {
                 image: image.clone(),
+                debug_image_label: debug_image_label.clone(),
                 width: *width,
                 height: *height,
                 scale: *scale,
@@ -199,12 +304,13 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 repeat: *repeat,
                 alignment: alignment.resolve(direction),
                 sampling: *sampling,
+                is_anti_alias: *is_anti_alias,
                 blend_mode: *blend_mode,
                 center_slice: *center_slice,
                 flip_horizontally: *match_text_direction && direction == TextDirection::Rtl,
-                source_effects: *source_effects,
+                source_effects,
             }
-        },
+        }
         WidgetKind::TextField(spec) => {
             let direction = spec
                 .text_direction
@@ -214,10 +320,13 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 "validated EditableText requires a direction"
             );
             let direction = direction.unwrap_or(TextDirection::Ltr);
-            let resolved_locale = spec.locale.clone().or_else(|| {
-                crate::Localizations::maybe_locale_of(&BuildContext::new(context))
-            });
-            let scaler = spec.text_scaler.unwrap_or_else(|| environment_text_scaler(context));
+            let resolved_locale = spec
+                .locale
+                .clone()
+                .or_else(|| crate::Localizations::maybe_locale_of(&BuildContext::new(context)));
+            let scaler = spec
+                .text_scaler
+                .unwrap_or_else(|| environment_text_scaler(context));
             let resolve_field_style = |style: &incular_text::TextStyle| {
                 let (mut style, input_font_size) = text_field_style(style, context, scaler);
                 if style.locale.is_none() {
@@ -228,6 +337,9 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             let (style, input_font_size) = resolve_field_style(&spec.style);
             let strut = match spec.strut.as_deref() {
                 Some(strut) if strut.font_size == Some(0.) => None,
+                // Raw RenderEditable inline content uses its actual child
+                // heights unless the caller explicitly requests a strut.
+                None if spec.inline.is_some() => None,
                 authored => {
                     let mut strut = authored.cloned().unwrap_or_else(|| {
                         incular_text::StrutStyle::new().force_strut_height(true)
@@ -253,6 +365,9 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             };
             RenderKind::TextField(Box::new(TextFieldRender {
                 controller: spec.controller.clone(),
+                literal_spans: spec.literal_spans.clone(),
+                inline: spec.inline.as_ref().map(|inline| inline.0.clone()),
+                has_editable_overlays: spec.mounted_overlays.is_some(),
                 desired: spec.size,
                 style,
                 input_font_size,
@@ -264,8 +379,11 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 content_padding: spec.content_padding,
                 clip_behavior: spec.clip_behavior,
                 fixed_scroll_offset: spec.fixed_scroll_offset,
+                scroll_controller: spec.scroll_controller.clone(),
+                scroll_physics: spec.scroll_physics,
                 allow_implicit_caret_scrolling: spec.allow_implicit_caret_scrolling,
                 multiline: spec.multiline,
+                center_single_line: spec.center_single_line,
                 min_lines: spec.min_lines,
                 max_lines: spec.max_lines,
                 expands: spec.expands,
@@ -286,6 +404,8 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 cursor_opacity_animates: spec.cursor_opacity_animates,
                 show_cursor: spec.show_cursor,
                 paint_cursor_above_text: spec.paint_cursor_above_text,
+                painters: spec.painters.clone(),
+                selection_handle_links: spec.selection_handle_links.clone(),
                 cursor_color: spec.cursor_color,
                 background_cursor_color: spec.background_cursor_color,
                 selection_color: spec.selection_color,

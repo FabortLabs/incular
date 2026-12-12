@@ -152,15 +152,7 @@ fn tap_families_preserve_count_device_and_axis_metadata_in_order() {
         properties(SerialTapCancelDetails { count: 1 }),
         ["count: 1"]
     );
-    positioned(
-        SerialTapUpDetails {
-            global_position: ZERO,
-            local_position: ZERO,
-            kind: UNKNOWN,
-            count: 1,
-        },
-        &["kind: unknown", "count: 1"],
-    );
+    positioned(SerialTapUpDetails::default(), &["kind: null", "count: 1"]);
     positioned(
         TapDownDetails {
             global_position: ZERO,
@@ -181,10 +173,10 @@ fn tap_families_preserve_count_device_and_axis_metadata_in_order() {
         TapDragDownDetails {
             global_position: ZERO,
             local_position: ZERO,
-            kind: UNKNOWN,
+            kind: None,
             consecutive_tap_count: 1,
         },
-        &["kind: unknown", "consecutiveTapCount: 1"],
+        &["kind: null", "consecutiveTapCount: 1"],
     );
     positioned(
         TapDragUpDetails {
@@ -199,13 +191,13 @@ fn tap_families_preserve_count_device_and_axis_metadata_in_order() {
         TapDragStartDetails {
             global_position: ZERO,
             local_position: ZERO,
-            kind: UNKNOWN,
+            kind: None,
             source_time: None,
             consecutive_tap_count: 1,
         },
         &[
             "sourceTimeStamp: null",
-            "kind: unknown",
+            "kind: null",
             "consecutiveTapCount: 1",
         ],
     );
@@ -213,7 +205,7 @@ fn tap_families_preserve_count_device_and_axis_metadata_in_order() {
         TapDragUpdateDetails {
             global_position: ZERO,
             local_position: ZERO,
-            kind: UNKNOWN,
+            kind: None,
             source_time: None,
             delta: ZERO,
             primary_delta: None,
@@ -225,7 +217,7 @@ fn tap_families_preserve_count_device_and_axis_metadata_in_order() {
             "sourceTimeStamp: null",
             "delta: Offset(0.0, 0.0)",
             "primaryDelta: null",
-            "kind: unknown",
+            "kind: null",
             "offsetFromOrigin: Offset(0.0, 0.0)",
             "localOffsetFromOrigin: Offset(0.0, 0.0)",
             "consecutiveTapCount: 1",
@@ -282,4 +274,71 @@ fn callback_properties_read_nondefault_coordinates_pressure_and_primary_velocity
     });
     assert_eq!(stamp[2], format!("sourceTimeStamp: {at:?}"));
     assert_eq!(stamp[3], "kind: stylus");
+}
+
+#[test]
+fn recognizers_keep_a_reported_unknown_device_distinct_from_unspecified_details() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_gestures::{
+        RawPointerEvent, SerialTapGestureRecognizer, TapAndDragGestureRecognizer,
+    };
+    use std::{cell::RefCell, rc::Rc, time::Duration};
+
+    let base = Instant::now();
+    let event = |phase, ms, x, buttons| {
+        RawPointerEvent::new(
+            1,
+            0,
+            UNKNOWN,
+            buttons,
+            Offset::new(x, 0.),
+            phase,
+            base + Duration::from_millis(ms),
+        )
+    };
+    let serial_kind = Rc::new(RefCell::new(Vec::new()));
+    let mut serial = SerialTapGestureRecognizer::new().on_serial_tap_up({
+        let serial_kind = serial_kind.clone();
+        move |details| {
+            serial_kind
+                .borrow_mut()
+                .push((details.kind, properties(details)))
+        }
+    });
+    serial.handle_raw(event(Down, 0, 0., 1));
+    serial.handle_raw(event(Up, 20, 0., 0));
+    let serial = serial_kind.borrow();
+    assert_eq!(serial.len(), 1);
+    assert_eq!(serial[0].0, Some(UNKNOWN));
+    assert!(serial[0].1.iter().any(|prop| prop == "kind: unknown"));
+    assert!(!serial[0].1.iter().any(|prop| prop == "kind: null"));
+
+    let live = Rc::new(RefCell::new(Vec::new()));
+    let mut recognizer = TapAndDragGestureRecognizer::pan()
+        .on_tap_down({
+            let live = live.clone();
+            move |d| live.borrow_mut().push(("down", d.kind))
+        })
+        .on_drag_start({
+            let live = live.clone();
+            move |d| live.borrow_mut().push(("start", d.kind))
+        })
+        .on_drag_update({
+            let live = live.clone();
+            move |d| live.borrow_mut().push(("update", d.kind))
+        });
+    recognizer.handle_raw(event(Down, 0, 0., 1));
+    recognizer.handle_raw(event(Move, 10, 20., 1));
+    recognizer.handle_raw(event(Move, 20, 40., 1));
+    recognizer.handle_raw(event(Move, 30, 50., 1));
+    recognizer.handle_raw(event(Up, 40, 50., 0));
+    assert_eq!(
+        live.borrow().as_slice(),
+        [
+            ("down", Some(UNKNOWN)),
+            ("start", Some(UNKNOWN)),
+            ("update", Some(UNKNOWN)),
+            ("update", Some(UNKNOWN))
+        ]
+    );
 }

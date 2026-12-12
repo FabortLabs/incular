@@ -49,14 +49,18 @@ fn the_stretch_anchors_at_the_pulled_edge() {
         stretched(-0.5, Axis::Vertical, ltr),
         Rect::from_origin_size(Offset::new(0., -50.), Size::new(100., 150.))
     );
-    // Horizontal follows the reading direction: start is left in LTR...
+    // A signed horizontal stretch anchors at a physical edge in either direction.
     assert_eq!(
         stretched(0.5, Axis::Horizontal, ltr),
         Rect::from_origin_size(Offset::ZERO, Size::new(150., 100.))
     );
-    // ...and right in RTL.
+    // Resolving centerEnd in RTL gives the same physical left pivot.
     assert_eq!(
         stretched(0.5, Axis::Horizontal, TextDirection::Rtl),
+        Rect::from_origin_size(Offset::ZERO, Size::new(150., 100.))
+    );
+    assert_eq!(
+        stretched(-0.5, Axis::Horizontal, TextDirection::Rtl),
         Rect::from_origin_size(Offset::new(-50., 0.), Size::new(150., 100.))
     );
     // No strength, no transform.

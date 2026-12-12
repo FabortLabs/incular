@@ -3,10 +3,10 @@
 All six associated pinned Flutter originals passed. The focused Rust target now passes eight checks.
 
 - :413 now pairs via the awaitable variants described below.
-- :953 partially matches. Page 2 is restored, an independent keep-offset-disabled controller starts on 0, and a detached controller exposes no page. Flutter asserts where Incular returns None. A fresh controller reads page 2 from the same bucket.
+- :953 is a paired timing difference. Both restore page 2 and start a separate keep-page-disabled controller at page 0. Checked reads reject before the first mount and after detachment with the pinned message. Flutter's jump settles after two pumps; Incular settles after one native frame.
 - :1030 fully matches. At selected pages 0, 1, 2 the genuine framework semantics tree exposes only the corresponding Page # label.
 - :1069 matches. A PageMetrics snapshot yields page 6; copying it with pixels reduced from 150 to 50 yields page 4 after clamping to [100,200]. The original stays unchanged.
-- :1084 partially matches; converting the exact Dart 799.99999999999 input to Rust's f32 coalesces to 800, so the retained controller reports 1. This does not independently verify Flutter's f64 near-boundary tolerance.
+- :1084 matches. Dart jumps to 799.99999999999 and reads page 1. The exact decimal would already be 800 in f32, so the mounted Incular control uses the representable value immediately below 800. The physical offset remains distinct from 800 while the logical page reports exactly 1. At 799 the page remains genuinely fractional.
 - :1104 matches. The scroll semantics node advertises implicit scrolling. The visible page, hidden adjacent labels, and absence of uncached labels agree at pages 0, 1, and 2 after two 150ms Ease animations. This is a framework semantics check, not a native screen reader run.
 
 Run cargo test --locked -p incular-runtime --test flutter350_upstream_page_storage_semantics -- --nocapture.
@@ -14,9 +14,14 @@ Run cargo test --locked -p incular-runtime --test flutter350_upstream_page_stora
 ## Restore pages rather than pixels
 
 The repaired Rust `:953` behavior no longer reports obsolete page
-metrics after detachment. Flutter asserts when detached; Incular uses
-`None`. A remount reads the logical page from PageStorage, and changing
-the typed PageStorage key distinguishes its mounted widget identity.
+metrics after detachment. `try_page()` returns a typed read error with
+Flutter's diagnostic rather than asserting, while the compatibility
+`page()` still returns `None`. A remount reads the logical page from
+PageStorage, and changing the typed PageStorage key distinguishes its
+mounted widget identity. After the programmatic jump to page 2, the
+Rust frame reports no further work on its first pump. The unchanged
+Flutter :953 explicitly requires two pumps. No extra redraw was
+introduced just to reproduce that count.
 
 Both frameworks pass an authored width/fraction comparison: page 2
 saved at 600px under a 400px, 0.75-fraction viewport is restored at
@@ -56,3 +61,13 @@ of queued motion by a same-position jump, and viewport teardown.
 Detached Rust controllers return `None`, rather than asserting.
 
 Forty-five focused native animation, controller, ownership, and attachment tests passed.
+
+## Custom page indexes
+
+The pinned `sliver_delegate_optional_indexes_test.dart` probe and native
+`sliver_child_delegates` test jump through three mounted pages with implicit
+scrolling enabled and generated indexes disabled. Only the selected
+page's label is exposed at each stop. The scroll owner reports indexes
+none → 42 → none, retains no explicit child-count announcement, and
+reports offsets 0, 100 and 200. This supplementary comparison does not
+add a separate original registration.

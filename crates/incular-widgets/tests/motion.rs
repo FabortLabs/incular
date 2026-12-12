@@ -328,13 +328,13 @@ fn filter_poses_reach_compositor_layers() {
     assert!(
         kinds
             .iter()
-            .any(|k| matches!(k, LayerKind::Opacity { alpha } if (*alpha - 0.5).abs() < 1e-3)),
-        "opacity layer at 0.5"
+            .any(|k| matches!(k, LayerKind::Opacity { alpha } if *alpha == 128. / 255.)),
+        "opacity layer at 128/255 after quantizing 0.5"
     );
     assert!(
         kinds
             .iter()
-            .any(|k| matches!(k, LayerKind::Blur { blur } if (blur.sigma_x - 4.).abs() < 1e-3)),
+            .any(|k| matches!(k, LayerKind::Blur { blur, .. } if (blur.sigma_x - 4.).abs() < 1e-3)),
         "blur layer at sigma 4"
     );
     assert!(
@@ -517,13 +517,20 @@ fn reduced_motion_snaps_geometry_and_shortens_fades() {
     h.run(ms(16));
     assert!(close(h.translation(0).x, 50.), "geometry snaps");
     h.run(ms(200));
-    let kinds = layers(&h.tree);
     assert!(
-        kinds
+        !layers(&h.tree)
             .iter()
-            .any(|k| matches!(k, incular_rendering::LayerKind::Opacity { alpha } if *alpha < 0.01)),
-        "fade finished within 150 ms"
+            .any(|kind| matches!(kind, incular_rendering::LayerKind::Opacity { .. })),
+        "fade finished and released its layer within 150 ms"
     );
+    let display = h.tree.paint();
+    assert!(!display.commands().iter().any(|op| matches!(
+        op,
+        incular_rendering::PaintCommand::Rect {
+            color: Color::WHITE,
+            ..
+        }
+    )));
 }
 
 #[test]

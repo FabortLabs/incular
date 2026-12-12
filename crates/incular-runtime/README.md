@@ -62,6 +62,14 @@ motion, and input capability. `BuildContext` records typed field reads so an
 unrelated environment change does not rebuild the root just because, for
 example, it only reads text scale.
 
+## Flutter system channel
+
+Opt-in Flutter-compatible embedders can register a fully constructed
+application with `Application::bind_flutter_system_channel`. Pass the existing
+`FlutterInboundMessenger` so packets buffered before startup drain on the
+host's microtask queue. The messenger does not keep the application alive.
+Use the normal native host events when no Flutter channel is needed.
+
 ## Multi-window runtime
 
 An `Application` owns exactly one Tokio runtime and can own many retained

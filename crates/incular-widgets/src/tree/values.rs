@@ -12,9 +12,39 @@ pub struct ElementId(pub(crate) ArenaId);
 /// Shared layout constraint callback used by a retained overflow proxy.
 #[doc(hidden)]
 #[derive(Clone)]
-pub struct ConstraintMapper(
-    pub(crate) Rc<dyn Fn(Constraints) -> Result<Constraints, incular_config::ConstraintError>>,
-);
+pub struct ConstraintMapper(Rc<dyn Fn(Constraints) -> Result<Constraints, ConstraintMappingError>>);
+
+#[derive(Debug)]
+pub(crate) struct ConstraintMappingError {
+    pub(super) cause: incular_config::ConstraintError,
+    pub(super) input: Constraints,
+    pub(super) declared_at: Option<&'static std::panic::Location<'static>>,
+}
+
+impl ConstraintMapper {
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub(crate) fn new(
+        apply: impl Fn(Constraints) -> Result<Constraints, incular_config::ConstraintError> + 'static,
+    ) -> Self {
+        let declared_at = if cfg!(debug_assertions) {
+            Some(std::panic::Location::caller())
+        } else {
+            None
+        };
+        Self(Rc::new(move |input| {
+            apply(input).map_err(|cause| ConstraintMappingError {
+                cause,
+                input,
+                declared_at,
+            })
+        }))
+    }
+
+    pub(super) fn apply(&self, input: Constraints) -> Result<Constraints, ConstraintMappingError> {
+        (self.0)(input)
+    }
+}
+
 impl std::fmt::Debug for ConstraintMapper {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ConstraintMapper").finish_non_exhaustive()
@@ -31,6 +61,25 @@ impl PartialEq for ConstraintMapper {
 pub struct ElementAddress {
     pub(super) tree: u64,
     pub(super) element: ElementId,
+}
+
+impl ElementAddress {
+    pub(crate) fn element_in(self, tree: &WidgetTree) -> Option<ElementId> {
+        (self.tree == tree.tree_id()).then_some(self.element)
+    }
+}
+
+/// Why a retained element does not currently expose a render object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ElementRenderLookupError {
+    #[error(
+        "Cannot get render object of inactive element {element:?}; it is awaiting reattachment."
+    )]
+    AwaitingReattachment { element: ElementId },
+    #[error(
+        "Cannot get render object of inactive element {element:?}; it was unmounted. Check the mounted state before using an element retained across an asynchronous callback."
+    )]
+    Unmounted { element: ElementId },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -81,7 +130,7 @@ pub struct TextFieldInputSnapshot {
     /// Stable for the lifetime of the mounted text field and opaque to the
     /// application. Native input bridges use it to reject stale updates.
     pub client_id: u64,
-    pub text: String,
+    pub text: std::sync::Arc<str>,
     pub selection: TextSelection,
     pub composing: Option<TextRange>,
     pub multiline: bool,
@@ -152,20 +201,60 @@ pub struct StackParentData {
     pub offset: incular_core::Offset,
 }
 
-/// A widget identity. `Value` and `String` keys are local: they match only
-/// among the children of one parent. A `Global` key is unique in the whole
+/// A widget identity. Value, object, string and unique keys are local: they match
+/// only among the children of one parent. A `Global` key is unique in the whole
 /// tree, so its element (state, controllers and render object) moves with
 /// it to a new parent within one build (Flutter `GlobalKey`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     Value(u64),
+    Unique(incular_core::UniqueKey),
+    Object(incular_core::ObjectKey),
+    #[doc(hidden)]
+    TypedValue(TypedWidgetValueKey),
     #[doc(hidden)]
     GridCell(usize),
     #[doc(hidden)]
+    TableDecoration(usize),
+    #[doc(hidden)]
     SwitcherEntry(u64),
+    #[doc(hidden)]
+    WidgetsAppEntry(u64),
+    #[doc(hidden)]
+    VisibilityRetention(u8),
+    #[doc(hidden)]
+    SliverDelegateGlobal(GlobalKey),
+    #[doc(hidden)]
+    SliverDelegateGlobalObject(super::GlobalObjectKey),
     String(String),
     PageStorage(crate::PageStorageKey),
     Global(GlobalKey),
+    GlobalObject(super::GlobalObjectKey),
+}
+
+/// Shared identity for a typed local value without a specialized key variant.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct TypedWidgetValueKey(Rc<dyn incular_core::Key>);
+
+impl std::fmt::Debug for TypedWidgetValueKey {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, out)
+    }
+}
+
+impl PartialEq for TypedWidgetValueKey {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.eq_key(&*other.0)
+    }
+}
+
+impl Eq for TypedWidgetValueKey {}
+
+impl std::hash::Hash for TypedWidgetValueKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.0.key_id(), state);
+    }
 }
 
 /// A key unique across the whole tree (Flutter `GlobalKey`).
@@ -176,8 +265,22 @@ pub enum Key {
 /// values are re-resolved from the new position. Using one global key on
 /// two widgets in one build fails with
 /// [`TreeError::DuplicateGlobalKey`](super::TreeError::DuplicateGlobalKey).
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GlobalKey(u64);
+#[derive(Clone, Copy)]
+pub struct GlobalKey(u64, Option<&'static str>);
+
+impl PartialEq for GlobalKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for GlobalKey {}
+
+impl std::hash::Hash for GlobalKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0);
+    }
+}
 
 static NEXT_GLOBAL_KEY: IdGenerator = IdGenerator::new();
 
@@ -185,7 +288,20 @@ impl GlobalKey {
     /// Creates a new, distinct global key.
     #[must_use]
     pub fn new() -> Self {
-        Self(NEXT_GLOBAL_KEY.next())
+        Self(NEXT_GLOBAL_KEY.next(), None)
+    }
+
+    /// Creates a distinct global key with a label for diagnostics.
+    /// Labels do not participate in equality or hashing.
+    #[must_use]
+    pub fn with_debug_label(label: &'static str) -> Self {
+        Self(NEXT_GLOBAL_KEY.next(), Some(label))
+    }
+
+    /// The diagnostic label, if configured.
+    #[must_use]
+    pub const fn debug_label(self) -> Option<&'static str> {
+        self.1
     }
 
     /// The process-local identity of this key.
@@ -212,6 +328,22 @@ impl From<GlobalKey> for Key {
         Self::Global(value)
     }
 }
+impl From<super::GlobalObjectKey> for Key {
+    fn from(value: super::GlobalObjectKey) -> Self {
+        Self::GlobalObject(value)
+    }
+}
+
+impl Key {
+    pub(crate) fn global_identity(&self) -> Option<GlobalKey> {
+        match self {
+            Self::Global(key) => Some(*key),
+            Self::GlobalObject(key) => Some(key.identity()),
+            _ => None,
+        }
+    }
+}
+
 impl std::hash::Hash for Key {
     // Discriminant is folded into the hashed payload so cross-variant
     // collisions stay impossible while hashing becomes one `write_u64`
@@ -221,13 +353,49 @@ impl std::hash::Hash for Key {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
             Key::Value(value) => state.write_u64(*value),
+            Key::Unique(key) => {
+                state.write_u64(key.id());
+                state.write_u8(0x55);
+            }
+            Key::Object(key) => {
+                state.write_u8(0x4f);
+                key.hash(state);
+            }
+            Key::TypedValue(key) => {
+                state.write_u8(0x59);
+                key.hash(state);
+            }
             Key::SwitcherEntry(index) => {
                 state.write_u64(*index);
                 state.write_u8(0x53);
             }
+            Key::WidgetsAppEntry(index) => {
+                state.write_u64(*index);
+                state.write_u8(0x57);
+            }
+            Key::VisibilityRetention(topology) => {
+                state.write_u8(0x56);
+                state.write_u8(*topology);
+            }
             Key::GridCell(index) => {
                 state.write_usize(*index);
                 state.write_u8(0x43);
+            }
+            Key::TableDecoration(index) => {
+                state.write_usize(*index);
+                state.write_u8(0x54);
+            }
+            Key::SliverDelegateGlobal(key) => {
+                state.write_u64(key.0);
+                state.write_u8(0x4c);
+            }
+            Key::SliverDelegateGlobalObject(key) => {
+                state.write_u8(0x49);
+                key.hash(state);
+            }
+            Key::GlobalObject(key) => {
+                state.write_u8(0x48);
+                key.hash(state);
             }
             Key::Global(key) => {
                 state.write_u64(key.0);
@@ -254,6 +422,34 @@ impl From<crate::PageStorageKey> for Key {
 impl From<u64> for Key {
     fn from(value: u64) -> Self {
         Self::Value(value)
+    }
+}
+impl<T> From<incular_core::ValueKey<T>> for Key
+where
+    T: std::any::Any + Clone + Eq + std::hash::Hash + std::fmt::Debug,
+{
+    fn from(mut key: incular_core::ValueKey<T>) -> Self {
+        // Explicit value keys with the same concrete type as an existing
+        // shorthand share its identity and keep the compact hot path.
+        let value = &mut key.0 as &mut dyn std::any::Any;
+        if let Some(&integer) = value.downcast_ref::<u64>() {
+            Self::Value(integer)
+        } else if let Some(text) = value.downcast_mut::<String>() {
+            Self::String(std::mem::take(text))
+        } else {
+            Self::TypedValue(TypedWidgetValueKey(Rc::new(key)))
+        }
+    }
+}
+
+impl From<incular_core::ObjectKey> for Key {
+    fn from(key: incular_core::ObjectKey) -> Self {
+        Self::Object(key)
+    }
+}
+impl From<incular_core::UniqueKey> for Key {
+    fn from(key: incular_core::UniqueKey) -> Self {
+        Self::Unique(key)
     }
 }
 impl From<&str> for Key {
@@ -559,6 +755,16 @@ pub struct OpacityController {
     animation: Rc<RefCell<AnimationController>>,
     from: Rc<Cell<f32>>,
     to: Rc<Cell<f32>>,
+    /// A fade waiting to be handed to the compositor; see
+    /// [`Self::fade_on_gpu`].
+    gpu_fade: Rc<Cell<Option<GpuFade>>>,
+}
+
+/// A fade [`OpacityController::fade_on_gpu`] asked for.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GpuFade {
+    pub(super) to: f32,
+    pub(super) timing: incular_rendering::SlotTiming,
 }
 impl std::fmt::Debug for OpacityController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -582,6 +788,7 @@ impl Default for OpacityController {
             ))),
             from: Rc::new(Cell::new(1.)),
             to: Rc::new(Cell::new(1.)),
+            gpu_fade: Rc::new(Cell::new(None)),
         }
     }
 }
@@ -634,6 +841,64 @@ impl OpacityController {
         self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
         restart_animation(&self.animation, curve, now);
     }
+    /// Fades to `target` over `duration` along `curve` from `now`, with the
+    /// renderer evaluating the fade on the GPU when it can: the runtime then
+    /// neither ticks the controller nor touches the scene until the fade
+    /// ends, and only presents frames.
+    ///
+    /// The renderer can fade between two opacities strictly between zero and
+    /// one along a linear or cubic curve, when the opacity's subtree may be
+    /// composited as a slot (see [`incular_rendering::LayerTree::animate_opacity`]).
+    /// Other fades run as [`Self::animate_to_curved`] does. Once the next
+    /// frame hands a GPU fade over, [`Self::opacity`] reports `target`.
+    pub fn fade_on_gpu(&self, target: f32, duration: Duration, curve: Curve, now: Instant) {
+        let target = normalize_opacity(target);
+        let slot_curve = match curve {
+            Curve::Linear => Some(incular_rendering::SlotCurve::Linear),
+            _ => curve
+                .cubic_points()
+                .map(|(x1, y1, x2, y2)| incular_rendering::SlotCurve::Cubic { x1, y1, x2, y2 }),
+        };
+        let fractional = |alpha: f32| alpha > 0. && alpha < 1.;
+        match slot_curve {
+            Some(slot_curve) if fractional(self.opacity()) && fractional(target) => {
+                // Stop a running fade where it is; the tree hands this one over.
+                *self.animation.borrow_mut() = AnimationController::new(duration);
+                self.gpu_fade.set(Some(GpuFade {
+                    to: target,
+                    timing: incular_rendering::SlotTiming {
+                        start: now,
+                        duration,
+                        curve: slot_curve,
+                    },
+                }));
+                incular_animation::scheduler::schedule_frame();
+            }
+            _ => self.animate_to_curved(target, duration, curve, Some(now)),
+        }
+    }
+
+    /// Takes the fade waiting for the compositor.
+    pub(super) fn take_gpu_fade(&self) -> Option<GpuFade> {
+        self.gpu_fade.take()
+    }
+
+    /// Runs a fade the compositor could not take on the CPU instead.
+    pub(super) fn fall_back(&self, fade: GpuFade) {
+        let curve = match fade.timing.curve {
+            incular_rendering::SlotCurve::Linear => Curve::Linear,
+            incular_rendering::SlotCurve::Cubic { x1, y1, x2, y2 } => {
+                Curve::cubic_bezier(x1, y1, x2, y2)
+            }
+        };
+        self.animate_to_curved(
+            fade.to,
+            fade.timing.duration,
+            curve,
+            Some(fade.timing.start),
+        );
+    }
+
     pub(super) fn tick(&self, now: Instant) -> bool {
         let animation = self.animation.borrow();
         if !animation.tick(now) {

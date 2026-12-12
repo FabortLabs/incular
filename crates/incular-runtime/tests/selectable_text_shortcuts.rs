@@ -17,15 +17,18 @@ fn mount(platform: TextShortcutPlatform, text: &str) -> (Runtime, SelectionAreaC
             text,
             incular_text::TextStyle::default(),
             incular_text::TextAlign::Start,
-        ),
+        )
+        .with_key("selectable_label"),
     ))
     .unwrap();
     runtime.set_text_shortcut_platform(platform);
     runtime
         .run_frame(Constraints::tight(Size::new(400., 40.)))
         .unwrap();
-    let area = runtime.tree().root().unwrap();
-    let label = runtime.tree().children(area).unwrap()[0];
+    let label = runtime
+        .tree()
+        .element_with_key(&"selectable_label".into())
+        .unwrap();
     let bounds = runtime.tree().element_bounds(label).unwrap();
     // A click at the start places a caret there and focuses the text.
     let start = bounds.origin + incular_core::Offset::new(0.5, bounds.size.height * 0.5);

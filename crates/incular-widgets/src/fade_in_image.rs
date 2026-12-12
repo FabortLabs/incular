@@ -17,6 +17,16 @@ use crate::provider_image::ImageErrorBuilder;
 use crate::tree::{ImageFit, ImageOptions, ImageRepeat, RetainedState};
 use crate::{BuildContext, Image, Opacity, ProviderImage, Semantics, Stack, StackFit, Widget};
 
+/// How the target replaces the placeholder after its first frame loads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FadeInImageTransition {
+    /// Fade the placeholder out before fading the target in.
+    #[default]
+    Sequential,
+    /// Fade the target in over the still-opaque placeholder.
+    FadeInOver,
+}
+
 /// Where a [`FadeInImage`] image comes from.
 #[derive(Clone)]
 enum Source {
@@ -34,6 +44,8 @@ struct Look {
     color: Option<Color>,
     color_blend_mode: Option<BlendMode>,
     error_builder: Option<ImageErrorBuilder>,
+    cache_width: Option<u32>,
+    cache_height: Option<u32>,
 }
 
 /// Flutter's `FadeInImage`: a placeholder shows while the target image
@@ -48,10 +60,11 @@ struct Look {
 pub struct FadeInImage {
     placeholder: Source,
     image: Source,
-    fade_out_duration: Duration,
-    fade_out_curve: Curve,
+    fade_out_duration: Option<Duration>,
+    fade_out_curve: Option<Curve>,
     fade_in_duration: Duration,
     fade_in_curve: Curve,
+    transition: FadeInImageTransition,
     width: Option<f32>,
     height: Option<f32>,
     alignment: Alignment,
@@ -61,6 +74,7 @@ pub struct FadeInImage {
     placeholder_look: Look,
     image_semantic_label: Option<String>,
     exclude_from_semantics: bool,
+    use_logical_cache_size: bool,
 }
 
 impl FadeInImage {
@@ -84,14 +98,41 @@ impl FadeInImage {
         )
     }
 
+    /// Uses an encoded memory placeholder while a shared loader fetches
+    /// the target. Explicit provider scales can also be supplied through
+    /// [Self::from_providers]; the request carries the target scale.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn memory_network(
+        loader: &crate::NetworkImageLoader,
+        request: crate::NetworkImageRequest,
+        placeholder: impl Into<std::sync::Arc<[u8]>>,
+    ) -> Self {
+        Self::from_providers(crate::MemoryImage::new(placeholder), loader.image(request))
+    }
+
+    /// Uses a resolution-aware asset placeholder and the shared network
+    /// loader. Use [Self::from_providers] with ExactAssetImage when the
+    /// placeholder should not select a density variant.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn asset_network(
+        loader: &crate::NetworkImageLoader,
+        request: crate::NetworkImageRequest,
+        placeholder: impl Into<std::path::PathBuf>,
+    ) -> Self {
+        Self::from_providers(crate::AssetImage::new(placeholder), loader.image(request))
+    }
+
     fn with_sources(placeholder: Source, image: Source) -> Self {
         Self {
             placeholder,
             image,
-            fade_out_duration: Duration::from_millis(300),
-            fade_out_curve: Curve::EaseOut,
+            fade_out_duration: None,
+            fade_out_curve: None,
             fade_in_duration: Duration::from_millis(700),
             fade_in_curve: Curve::EaseIn,
+            transition: FadeInImageTransition::Sequential,
             width: None,
             height: None,
             alignment: Alignment::CENTER,
@@ -101,20 +142,47 @@ impl FadeInImage {
             placeholder_look: Look::default(),
             image_semantic_label: None,
             exclude_from_semantics: false,
+            use_logical_cache_size: false,
         }
+    }
+
+    /// Limits the decoded placeholder cache dimensions for a provider
+    /// without changing the widget's layout constraints.
+    #[must_use]
+    pub fn placeholder_cache_size(mut self, width: Option<u32>, height: Option<u32>) -> Self {
+        self.placeholder_look.cache_width = width;
+        self.placeholder_look.cache_height = height;
+        self
+    }
+
+    /// Limits the decoded target cache dimensions for a provider.
+    #[must_use]
+    pub fn image_cache_size(mut self, width: Option<u32>, height: Option<u32>) -> Self {
+        self.image_look.cache_width = width;
+        self.image_look.cache_height = height;
+        self
+    }
+
+    /// Interprets both provider cache sizes as logical pixels. With the
+    /// default false they are physical pixels. No requested dimensions
+    /// means no resize for that provider.
+    #[must_use]
+    pub fn use_logical_cache_size(mut self, logical: bool) -> Self {
+        self.use_logical_cache_size = logical;
+        self
     }
 
     /// Defaults to 300 ms.
     #[must_use]
     pub fn fade_out_duration(mut self, duration: Duration) -> Self {
-        self.fade_out_duration = duration;
+        self.fade_out_duration = Some(duration);
         self
     }
 
     /// Defaults to ease-out.
     #[must_use]
     pub fn fade_out_curve(mut self, curve: Curve) -> Self {
-        self.fade_out_curve = curve;
+        self.fade_out_curve = Some(curve);
         self
     }
 
@@ -129,6 +197,14 @@ impl FadeInImage {
     #[must_use]
     pub fn fade_in_curve(mut self, curve: Curve) -> Self {
         self.fade_in_curve = curve;
+        self
+    }
+
+    /// Selects the transition. Defaults to sequential. Omit both fade-out
+    /// settings for `FadeInOver`; the placeholder does not fade in that mode.
+    #[must_use]
+    pub fn transition(mut self, transition: FadeInImageTransition) -> Self {
+        self.transition = transition;
         self
     }
 
@@ -177,14 +253,14 @@ impl FadeInImage {
         self
     }
 
-    /// Flutter `imageFilterQuality`; `None` keeps the default sampling.
+    /// Flutter `filterQuality`. Defaults to medium.
     #[must_use]
     pub fn image_filter_quality(mut self, quality: FilterQuality) -> Self {
         self.image_look.filter_quality = Some(quality);
         self
     }
 
-    /// Flutter `placeholderFilterQuality`; `None` keeps the default sampling.
+    /// Flutter `placeholderFilterQuality`; defaults to the target's quality.
     #[must_use]
     pub fn placeholder_filter_quality(mut self, quality: FilterQuality) -> Self {
         self.placeholder_look.filter_quality = Some(quality);
@@ -220,7 +296,8 @@ impl FadeInImage {
     }
 
     /// Flutter `imageErrorBuilder`: replaces the whole fade when the target
-    /// provider fails. Without one, the placeholder stays.
+    /// provider fails. Without one, debug builds show the image error and
+    /// release builds retain the placeholder or previously loaded image.
     #[must_use]
     pub fn image_error_builder<W: Into<Widget>>(
         mut self,
@@ -268,7 +345,9 @@ impl FadeInImage {
             alignment: self.alignment.into(),
             sampling: look
                 .filter_quality
-                .map_or(ImageOptions::default().sampling, Into::into),
+                .or(self.image_look.filter_quality)
+                .unwrap_or(FilterQuality::Medium)
+                .into(),
             match_text_direction: self.match_text_direction,
             color: look.color,
             color_blend_mode: look.color_blend_mode,
@@ -287,6 +366,28 @@ impl FadeInImage {
         self.options(&self.image_look, self.image_look.fit)
     }
 
+    fn provider_widget(
+        &self,
+        provider: &AnyImageProvider,
+        look: &Look,
+        options: ImageOptions,
+    ) -> ProviderImage {
+        let mut image = ProviderImage::from_erased(provider.clone(), options)
+            .gapless_playback(true)
+            .exclude_from_semantics(true)
+            .use_logical_cache_size(self.use_logical_cache_size);
+        if let Some(width) = look.cache_width {
+            image = image.cache_width(width);
+        }
+        if let Some(height) = look.cache_height {
+            image = image.cache_height(height);
+        }
+        if let Some(builder) = &look.error_builder {
+            image = image.with_error_builder(builder.clone());
+        }
+        image
+    }
+
     /// Flutter `_image(placeholder, placeholderErrorBuilder, ..)`.
     fn placeholder(&self) -> Widget {
         match &self.placeholder {
@@ -296,14 +397,22 @@ impl FadeInImage {
                 }
                 None => crate::SizedBox::new().into(),
             },
-            Source::Provider(provider) => {
-                let mut image =
-                    ProviderImage::from_erased(provider.clone(), self.placeholder_options());
-                if let Some(builder) = &self.placeholder_look.error_builder {
-                    image = image.with_error_builder(builder.clone());
-                }
-                image.into()
-            }
+            Source::Provider(provider) => self
+                .provider_widget(provider, &self.placeholder_look, self.placeholder_options())
+                .into(),
+        }
+    }
+
+    fn placeholder_fade_duration(&self) -> Duration {
+        self.fade_out_duration.unwrap_or(Duration::from_millis(300))
+    }
+
+    fn duration(&self) -> Duration {
+        match self.transition {
+            FadeInImageTransition::Sequential => self
+                .placeholder_fade_duration()
+                .saturating_add(self.fade_in_duration),
+            FadeInImageTransition::FadeInOver => self.fade_in_duration,
         }
     }
 }
@@ -333,10 +442,13 @@ impl FadeState {
     /// takes it from whether the target was loaded on the first build.
     fn update(&self, config: &Rc<FadeInImage>, loaded: bool, synchronous: Option<bool>) {
         let first = self.config.replace(Some(config.clone())).is_none();
-        self.controller
-            .set_duration(config.fade_out_duration + config.fade_in_duration);
+        let duration = config.duration();
+        self.controller.set_duration(duration);
+        // ProviderImage retains the old handle while a replacement loads.
+        // Once the first target has arrived, do not replay the placeholder.
+        let loaded = loaded || (matches!(config.image, Source::Provider(_)) && self.loaded.get());
         if first {
-            self.synchronous.set(synchronous.unwrap_or(loaded));
+            self.synchronous.set(synchronous.unwrap_or(false) || loaded);
             self.loaded.set(loaded);
             return;
         }
@@ -346,8 +458,12 @@ impl FadeState {
         // `ImplicitlyAnimatedWidget.didUpdateWidget`: a new target restarts
         // the animation from zero.
         if loaded != self.loaded.replace(loaded) && !self.synchronous.get() {
-            self.controller.set_value(0.0);
-            self.controller.forward_on_next_tick();
+            if loaded && duration.is_zero() {
+                self.controller.set_value(1.0);
+            } else {
+                self.controller.set_value(0.0);
+                self.controller.forward_on_next_tick();
+            }
         }
     }
 
@@ -356,16 +472,36 @@ impl FadeState {
         if !self.loaded.get() {
             return (1., 0.);
         }
-        let out = config.fade_out_duration.as_secs_f32();
-        let total = out + config.fade_in_duration.as_secs_f32();
-        let split = if total > 0. { out / total } else { 0. };
         let t = self.controller.value();
-        let placeholder = if t < split {
-            1. - config.fade_out_curve.apply(t / split)
+        let fade_in = config.fade_in_duration.as_millis() as f64;
+        if config.transition == FadeInImageTransition::FadeInOver {
+            return (
+                1.,
+                if fade_in > 0. {
+                    config.fade_in_curve.apply(t)
+                } else {
+                    1.
+                },
+            );
+        }
+
+        // Flutter drops phases whose whole-millisecond weight is zero.
+        let fade_out = config.placeholder_fade_duration().as_millis() as f64;
+        let fade_out_curve = config.fade_out_curve.as_ref().unwrap_or(&Curve::EaseOut);
+        let total = fade_out + fade_in;
+        let split = if total > 0. {
+            (fade_out / total) as f32
         } else {
             0.
         };
-        let target = if t <= split {
+        let placeholder = if fade_out > 0. && t < split {
+            1. - fade_out_curve.apply(t / split)
+        } else {
+            0.
+        };
+        let target = if fade_in == 0. {
+            1.
+        } else if t <= split {
             0.
         } else {
             config.fade_in_curve.apply((t - split) / (1. - split))
@@ -384,12 +520,16 @@ impl FadeState {
                 target.unwrap_or(placeholder)
             } else {
                 let (placeholder_opacity, target_opacity) = self.opacities(&config);
-                let mut children: Vec<Widget> = Vec::new();
-                if let Some(target) = target {
-                    children.push(Opacity::new(target_opacity, target).into());
-                }
-                children.push(Opacity::new(placeholder_opacity, placeholder).into());
-                Stack::new(children)
+                let placeholder = Widget::from(Opacity::new(placeholder_opacity, placeholder))
+                    .with_key("fade.placeholder");
+                let target = target.map(|target| {
+                    Widget::from(Opacity::new(target_opacity, target)).with_key("fade.target")
+                });
+                let children = match config.transition {
+                    FadeInImageTransition::Sequential => [target, Some(placeholder)],
+                    FadeInImageTransition::FadeInOver => [Some(placeholder), target],
+                };
+                Stack::new(children.into_iter().flatten())
                     .fit(StackFit::Passthrough)
                     .alignment(Alignment::CENTER)
                     .into()
@@ -439,6 +579,11 @@ fn fade(
 
 impl From<FadeInImage> for Widget {
     fn from(value: FadeInImage) -> Self {
+        debug_assert!(
+            value.transition != FadeInImageTransition::FadeInOver
+                || (value.fade_out_duration.is_none() && value.fade_out_curve.is_none()),
+            "fadeOutDuration and fadeOutCurve must be omitted for FadeInOver"
+        );
         let config = Rc::new(value);
         let result = match &config.image {
             Source::Handle(handle) => {
@@ -451,13 +596,9 @@ impl From<FadeInImage> for Widget {
             // builder: the first frame (or a synchronous load) marks the
             // target loaded.
             Source::Provider(provider) => {
-                let mut image =
-                    ProviderImage::from_erased(provider.clone(), config.image_options());
-                if let Some(builder) = &config.image_look.error_builder {
-                    image = image.with_error_builder(builder.clone());
-                }
                 let fade_config = config.clone();
-                image
+                config
+                    .provider_widget(provider, &config.image_look, config.image_options())
                     .frame_builder(move |_, child, frame, synchronous| {
                         fade(
                             fade_config.clone(),
@@ -472,7 +613,9 @@ impl From<FadeInImage> for Widget {
         if config.exclude_from_semantics {
             return result;
         }
-        let mut semantics = Semantics::new(result).image(true);
+        let mut semantics = Semantics::new(result)
+            .image(true)
+            .container(config.image_semantic_label.is_some());
         if let Some(label) = &config.image_semantic_label {
             semantics = semantics.label(label.clone());
         }

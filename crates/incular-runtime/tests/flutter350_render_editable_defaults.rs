@@ -11,7 +11,7 @@ fn ahem_style(size: f32) -> Option<TextStyle> {
     let path = std::env::var_os("INCULAR_FLUTTER_AHEM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
                 .join("../../.tmp/flutter/packages/flutter_tools/static/Ahem.ttf")
         });
     if !path.is_file() {
@@ -86,10 +86,13 @@ fn translated_raw_editor_moves_its_collapsed_selection_anchor_by_the_paint_offse
         let controller = TextEditingController::with_text("text");
         controller.set_selection(TextSelection::collapsed(0));
         let key = GlobalKey::new();
+        let start = incular_rendering::LayerLink::new();
+        let end = incular_rendering::LayerLink::new();
         let editor = Widget::from(
             EditableText::new(controller)
                 .text_direction(TextDirection::Ltr)
                 .cursor_width(1.)
+                .selection_handle_links(start.clone(), end.clone())
                 .style(style.clone().height(Some(1.))),
         )
         .with_key(key);
@@ -101,7 +104,32 @@ fn translated_raw_editor_moves_its_collapsed_selection_anchor_by_the_paint_offse
             .tree()
             .text_field_selection_handle_geometry(id)
             .unwrap();
-        assert!(handles.end.is_none());
+        assert!(
+            handles.end.is_none(),
+            "a collapsed selection still shows only one handle"
+        );
+        let layers = runtime.tree().compositor_layers();
+        let root = layers.root().unwrap();
+        let mut pending = vec![root];
+        let mut leader_order = Vec::new();
+        while let Some(id) = pending.pop() {
+            let (layer, children) = layers.layer(id).unwrap();
+            if let incular_rendering::LayerKind::Leader { link, .. } = layer {
+                leader_order.push(link.clone());
+            }
+            pending.extend(children.iter().rev());
+        }
+        assert_eq!(leader_order, [start.clone(), end.clone()]);
+        for link in [&start, &end] {
+            let (transform, size) = layers
+                .leader_placement(link)
+                .expect("published editable leader");
+            assert_eq!(size, Size::ZERO);
+            assert_eq!(
+                transform.transform_point(Offset::ZERO),
+                handles.start.anchor
+            );
+        }
         handles.start.anchor
     };
     assert_eq!(anchor(Offset::ZERO), Offset::new(0., 20.));
@@ -117,7 +145,7 @@ fn a_mounted_caret_can_change_color_radius_width_text_scale_and_visibility() {
 }
 
 fn flutter_test_style(family: &str, size: f32) -> Option<TextStyle> {
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    let path = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-runtime"))
         .join("../../.tmp/flutter/engine/src/flutter/runtime/test_font_data.cc");
     let Ok(source) = std::fs::read_to_string(path) else {
         eprintln!("Pinned engine test font unavailable; ideographic font comparison not run");
@@ -186,7 +214,8 @@ fn check_live_caret_configuration(style: TextStyle, text: &str, offset: usize) {
     };
 
     let rectangles = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::Rect { rect, color } if *color == RED || *color == BLUE => {
@@ -197,7 +226,8 @@ fn check_live_caret_configuration(style: TextStyle, text: &str, offset: usize) {
             .collect::<Vec<_>>()
     };
     let rounded = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::RRect {
@@ -272,20 +302,23 @@ fn the_rendered_floating_prototype_ignores_the_text_viewport_offset() {
     runtime.set_debug_deterministic_cursor(true);
     let (initial, _) = runtime.run_frame(constraints).unwrap();
     assert!(
-        !initial.commands().iter().any(|command| {
+        !initial.expanded().commands().iter().any(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == RED)
         })
     );
     let field = runtime.focused_element().unwrap();
     let affinity = TextAffinity::Upstream;
     let floating = |list: &DisplayList| {
-        list.commands().iter().find_map(|command| match command {
-            PaintCommand::RRect {
-                rrect,
-                brush: Brush::Solid(color),
-            } if *color == Color { alpha: 191, ..RED } => Some(*rrect),
-            _ => None,
-        })
+        list.expanded()
+            .commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::RRect {
+                    rrect,
+                    brush: Brush::Solid(color),
+                } if *color == Color { alpha: 191, ..RED } => Some(*rrect),
+                _ => None,
+            })
     };
     let (y, height) = if TargetPlatform::current().is_apple() {
         (49., 14.)
@@ -534,4 +567,197 @@ fn mounted_editor_resolves_inherited_and_explicit_height_behavior_independently(
         heights.push(runtime.tree().element_bounds(id).unwrap().size.height);
     }
     assert_eq!(heights, [25., 20., 40., 25.]);
+}
+
+#[test]
+fn editable_leaders_rebind_and_retire_with_the_live_selection() {
+    use incular_rendering::LayerLink;
+
+    let Some(style) = ahem_style(20.) else {
+        return;
+    };
+    let controller = TextEditingController::with_text("text");
+    let key = GlobalKey::new();
+    let first = [LayerLink::new(), LayerLink::new()];
+    let replacement = [LayerLink::new(), LayerLink::new()];
+    let build = |links: Option<&[LayerLink; 2]>| {
+        let mut editor = EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .style(style.clone().height(Some(1.)));
+        if let Some([start, end]) = links {
+            editor = editor.selection_handle_links(start.clone(), end.clone());
+        }
+        let editor = Widget::from(editor).with_key(key);
+        Widget::from(Padding::new(EdgeInsets::only(100., 200., 0., 0.), editor))
+    };
+    let mut runtime = Runtime::new(build(Some(&first))).unwrap();
+    let positioned = |runtime: &Runtime, links: &[LayerLink; 2]| {
+        links.each_ref().map(|link| {
+            runtime
+                .tree()
+                .compositor_layers()
+                .leader_placement(link)
+                .map(|(transform, _)| transform.transform_point(Offset::ZERO))
+        })
+    };
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let original_editor = runtime.tree().element_with_key(&key.into()).unwrap();
+    assert_eq!(positioned(&runtime, &first), [None; 2]);
+    controller.set_selection(TextSelection::new(4, 1));
+    frame(&mut runtime);
+    let points = [Some(Offset::new(120., 220.)), Some(Offset::new(180., 220.))];
+    assert_eq!(positioned(&runtime, &first), points);
+
+    runtime
+        .schedule_update(root, build(Some(&replacement)))
+        .unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.tree().element_with_key(&key.into()),
+        Some(original_editor)
+    );
+    assert_eq!(positioned(&runtime, &first), [None; 2]);
+    assert_eq!(positioned(&runtime, &replacement), points);
+
+    controller.clear_selection();
+    frame(&mut runtime);
+    assert_eq!(positioned(&runtime, &replacement), [None; 2]);
+
+    controller.set_selection(TextSelection::collapsed(0));
+    frame(&mut runtime);
+    assert_eq!(
+        positioned(&runtime, &replacement),
+        [Some(Offset::new(100., 220.)); 2]
+    );
+    runtime.schedule_update(root, build(None)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(positioned(&runtime, &replacement), [None; 2]);
+}
+
+#[test]
+fn dry_layout_recomputes_width_after_force_line_changes_without_touching_live_geometry() {
+    use incular_text::TextHeightBehavior;
+    use incular_widgets::Widget;
+    let Some(style) = ahem_style(10.) else {
+        return;
+    };
+    let controller = TextEditingController::with_text("A");
+    let scene = |force| -> Widget {
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .style(style.clone().height(Some(1.)))
+            .text_height_behavior(TextHeightBehavior::default())
+            .fixed_scroll_offset(10.)
+            .force_line(force)
+            .into()
+    };
+    let mut runtime = Runtime::new(scene(true)).unwrap();
+    let constraints = Constraints::new(100., 500., 0., f32::INFINITY);
+    runtime.run_frame(constraints).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let render = runtime.tree().render_id(root).unwrap();
+    assert_eq!(
+        runtime.tree().dry_layout_size(render, constraints),
+        Some(Size::new(500., 10.))
+    );
+    let layouts = runtime.tree().diagnostics().layouts;
+
+    runtime.tree_mut().update(root, scene(false)).unwrap();
+    assert_eq!(runtime.tree().render_id(root), Some(render));
+    assert_eq!(
+        runtime.tree().dry_layout_size(render, constraints),
+        Some(Size::new(103., 10.))
+    );
+    assert_eq!(
+        runtime.tree().element_layout_size(root),
+        Some(Size::new(500., 10.))
+    );
+    assert_eq!(runtime.tree().diagnostics().layouts, layouts);
+
+    runtime.run_frame(constraints).unwrap();
+    assert_eq!(
+        runtime.tree().element_layout_size(root),
+        Some(Size::new(103., 10.))
+    );
+    assert_eq!(
+        runtime.tree().dry_layout_size(render, constraints),
+        Some(Size::new(103., 10.))
+    );
+}
+
+#[test]
+fn editable_word_query_preserves_signed_utf16_affinity_and_selection() {
+    use incular_runtime::TextShortcutPlatform;
+    use incular_text::{FlutterTextSelection, TextAffinity};
+
+    let value = TextEditingController::with_text("ab 😀 cd");
+    value.set_selection(TextSelection::collapsed(1));
+    let scene = |obscure| {
+        Widget::from(
+            EditableText::new(value.clone())
+                .text_direction(TextDirection::Ltr)
+                .obscure_text(obscure),
+        )
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    let word = |offset, affinity| {
+        runtime
+            .editable_word_at_utf16_offset(root, offset, affinity)
+            .unwrap()
+    };
+    let up = TextAffinity::Upstream;
+    let down = TextAffinity::Downstream;
+    for (position, affinity) in [(-1, up), (-1, down), (0, up), (i64::MIN, up)] {
+        if cfg!(debug_assertions) {
+            assert!(
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    word(position, affinity)
+                }))
+                .is_err()
+            );
+        } else {
+            let fallback = if cfg!(target_arch = "wasm32") { 0 } else { 8 };
+            assert_eq!(
+                word(position, affinity),
+                FlutterTextSelection::new(fallback, fallback)
+            );
+        }
+    }
+    let at_end = FlutterTextSelection {
+        affinity: up,
+        ..FlutterTextSelection::new(8, 8)
+    };
+    for (position, affinity, expected) in [
+        (0, down, FlutterTextSelection::new(0, 2)),
+        (2, down, FlutterTextSelection::new(2, 3)),
+        (2, up, FlutterTextSelection::new(0, 2)),
+        (4, down, FlutterTextSelection::new(3, 5)),
+        (4, up, FlutterTextSelection::new(3, 5)),
+        (6, down, FlutterTextSelection::new(6, 8)),
+        (8, down, at_end),
+        (99, down, at_end),
+    ] {
+        assert_eq!(
+            word(position, affinity),
+            expected,
+            "{position} {affinity:?}"
+        );
+    }
+    assert_eq!(value.selection(), TextSelection::collapsed(1));
+
+    runtime.tree_mut().update(root, scene(true)).unwrap();
+    frame(&mut runtime);
+    assert_eq!(
+        runtime.editable_word_at_utf16_offset(root, -1, down),
+        Some(FlutterTextSelection::new(0, 8))
+    );
+    assert_eq!(
+        runtime.editable_word_at_utf16_offset(root, 8, down),
+        Some(at_end)
+    );
+    assert_eq!(value.selection(), TextSelection::collapsed(1));
 }

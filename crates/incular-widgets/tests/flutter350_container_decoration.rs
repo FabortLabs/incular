@@ -28,14 +28,18 @@ fn builder_and_fluent_plain_decoration_fill_the_same_sized_box() {
             .expect("layout");
         let bounds = Rect::from_origin_size(Offset::ZERO, size);
         assert!(
-            tree.paint().commands().iter().any(|command| match command {
-                PaintCommand::Rect { rect, color } => *rect == bounds && *color == Color::WHITE,
-                PaintCommand::RRect {
-                    rrect,
-                    brush: Brush::Solid(color),
-                } => rrect.rect == bounds && *color == Color::WHITE,
-                _ => false,
-            }),
+            tree.paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| match command {
+                    PaintCommand::Rect { rect, color } => *rect == bounds && *color == Color::WHITE,
+                    PaintCommand::RRect {
+                        rrect,
+                        brush: Brush::Solid(color),
+                    } => rrect.rect == bounds && *color == Color::WHITE,
+                    _ => false,
+                }),
             "constructor {index} did not paint its 40×40 decoration"
         );
     }
@@ -60,7 +64,8 @@ fn a_nonsquare_circle_clips_only_the_child_and_only_when_requested() {
                 .clip_behavior(mode)
                 .decoration(BoxDecoration::new().shape(BoxShape::Circle))
                 .child(Widget::box_(size, Color::WHITE)),
-        );
+        )
+        .expanded();
         let clips: Vec<_> = commands
             .commands()
             .iter()
@@ -112,7 +117,8 @@ fn child_clip_does_not_clip_the_decoration_shadow() {
             .clip_behavior(Clip::HardEdge)
             .child(Widget::box_(size, child_color))
             .margin(EdgeInsets::all(30.0)),
-    );
+    )
+    .expanded();
     let commands = list.commands();
     let shadow = commands
         .iter()
@@ -167,7 +173,7 @@ fn control_container_paints_background_child_and_foreground_in_reference_order()
         .unwrap();
     let mut transforms = vec![Transform::IDENTITY];
     let mut fills = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         let current = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(current.then(*transform)),
@@ -226,7 +232,7 @@ fn missing_directionality_for_directional_container_radii_is_a_detailed_error() 
 }
 
 #[test]
-fn directional_decoration_reads_the_local_scope_and_cannot_cross_a_lookup_boundary() {
+fn directional_decoration_crosses_lookup_only_boundaries_but_not_isolation() {
     use incular_widgets::{
         BorderRadiusDirectional, DecoratedBox, Directionality, LookupBoundary, SizedBox,
         TextDirection, internal::TreeError,
@@ -244,7 +250,7 @@ fn directional_decoration_reads_the_local_scope_and_cannot_cross_a_lookup_bounda
     tree.mount(root).unwrap();
     tree.layout(Constraints::tight(Size::new(80., 80.)))
         .unwrap();
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::RRect { rrect, .. }
             if rrect.radii.top_left == 4.)
     }));
@@ -252,9 +258,23 @@ fn directional_decoration_reads_the_local_scope_and_cannot_cross_a_lookup_bounda
     let mut tree = WidgetTree::new();
     let root: Widget =
         Directionality::new(TextDirection::Rtl, LookupBoundary::new(decorate())).into();
+    tree.mount(root).unwrap();
+    tree.layout(Constraints::tight(Size::new(80., 80.)))
+        .unwrap();
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
+        matches!(command, PaintCommand::RRect { rrect, .. }
+            if rrect.radii.top_left == 4.)
+    }));
+
+    let mut tree = WidgetTree::new();
+    let root: Widget = Directionality::new(
+        TextDirection::Rtl,
+        Widget::environment_boundary(decorate().into()),
+    )
+    .into();
     let error = tree
         .mount(root)
-        .expect_err("the boundary hides the outer direction");
+        .expect_err("environment isolation hides the outer direction");
     assert!(matches!(
         error,
         TreeError::MissingDirectionality {
@@ -262,4 +282,119 @@ fn directional_decoration_reads_the_local_scope_and_cannot_cross_a_lookup_bounda
             ..
         }
     ));
+}
+
+#[test]
+fn only_an_explicit_clip_mounts_a_clip_path_under_the_decoration() {
+    use incular_widgets::{SizedBox, internal::RenderKind};
+
+    for mode in [Clip::None, Clip::HardEdge] {
+        let container = Container::new()
+            .decoration(BoxDecoration::new().border_radius(BorderRadius::circular(1.)))
+            .clip_behavior(mode)
+            .child(SizedBox::new());
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(container.into()).unwrap();
+        tree.layout(Constraints::tight(Size::new(100., 80.)))
+            .unwrap();
+        let mut stack = vec![root];
+        let mut clips = Vec::new();
+        while let Some(element) = stack.pop() {
+            if let Some(render) = tree.render_id(element)
+                && let Some(RenderKind::ClipPath { clip_behavior, .. }) =
+                    tree.render_object_kind(render)
+            {
+                clips.push(*clip_behavior);
+            }
+            stack.extend(tree.children(element).unwrap_or_default().iter().copied());
+        }
+        let paint = tree.paint();
+        if mode == Clip::None {
+            assert!(clips.is_empty());
+            assert!(!paint.expanded().commands().iter().any(is_clip));
+        } else {
+            assert_eq!(clips, [Clip::HardEdge]);
+            assert!(matches!(
+                paint.expanded().commands().iter().filter(|cmd| is_clip(cmd)).collect::<Vec<_>>().as_slice(),
+                [PaintCommand::PushClipRRect { rrect, .. }]
+                    if rrect.radii == incular_rendering::CornerRadii::uniform(1.)
+            ));
+        }
+    }
+}
+
+#[test]
+fn a_retained_path_clipper_can_switch_between_analytic_and_path_geometry() {
+    use incular_rendering::{CornerRadii, Path, RRect};
+    use incular_widgets::{ClipPath, ClipShape, CustomClipper};
+    use std::sync::Arc;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Outline {
+        Rect,
+        Round,
+        Oval,
+        Triangle,
+    }
+
+    impl CustomClipper for Outline {
+        fn get_clip(&self, size: Size) -> ClipShape {
+            let rect = Rect::from_origin_size(Offset::ZERO, size);
+            match self {
+                Self::Rect => ClipShape::Rect(rect),
+                Self::Round => ClipShape::RRect(RRect::new(rect, CornerRadii::uniform(10.))),
+                Self::Oval => ClipShape::Oval(rect),
+                Self::Triangle => {
+                    let mut builder = Path::builder();
+                    builder
+                        .move_to(Offset::ZERO)
+                        .line_to(Offset::new(size.width, 0.))
+                        .line_to(Offset::new(size.width / 2., size.height))
+                        .close();
+                    ClipShape::Path(Arc::new(builder.build()))
+                }
+            }
+        }
+
+        fn should_reclip(&self, previous: &Self) -> bool {
+            self != previous
+        }
+    }
+
+    let size = Size::new(100., 80.);
+    let widget = |outline| -> Widget {
+        ClipPath::builder()
+            .clip_behavior(Clip::HardEdge)
+            .child(Widget::box_(size, Color::WHITE))
+            .build()
+            .custom_clipper(outline)
+            .into()
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(widget(Outline::Rect)).unwrap();
+    let retained = tree.render_id(root).unwrap();
+    for shape in [
+        Outline::Rect,
+        Outline::Round,
+        Outline::Oval,
+        Outline::Triangle,
+        Outline::Rect,
+    ] {
+        tree.update(root, widget(shape)).unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert_eq!(tree.render_id(root), Some(retained));
+        let paint = tree.paint().expanded();
+        let commands = paint
+            .commands()
+            .iter()
+            .filter(|cmd| is_clip(cmd))
+            .collect::<Vec<_>>();
+        assert!(matches!(
+            (shape, commands.as_slice()),
+            (Outline::Rect, [PaintCommand::PushClip { .. }])
+                | (Outline::Round, [PaintCommand::PushClipRRect { .. }])
+                | (Outline::Oval, [PaintCommand::PushClipOval { .. }])
+                | (Outline::Triangle, [PaintCommand::PushClipPath { .. }]),
+        ));
+    }
 }

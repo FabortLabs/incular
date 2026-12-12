@@ -6,6 +6,7 @@
 //! state independent of a particular retained render node.
 
 use std::{
+    any::Any,
     cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap},
     rc::{Rc, Weak},
@@ -14,7 +15,10 @@ use std::{
 use incular_core::{RestorationKey, RestorationScope};
 use incular_semantics::{SemanticRole, SemanticValidationResult};
 
-use crate::Widget;
+use crate::{
+    Widget,
+    navigation::{FormPopConfiguration, MountedFormPop},
+};
 use incular_text::{TextEditingController, TextEditingValue};
 
 /// Stable identity for a field registered with a [`Form`].
@@ -60,6 +64,12 @@ type SubmitCallback = Rc<dyn Fn(String)>;
 trait FormEntry {
     /// Runs the field's validator and records the resulting error.
     fn validate_entry(&self) -> bool;
+    fn is_valid_entry(&self) -> bool;
+    fn value_entry(&self) -> Option<Box<dyn Any>>;
+    fn key_entry(&self) -> Option<crate::tree::Key> {
+        None
+    }
+    fn change_entry(&self, value: Box<dyn Any>, form: Rc<RefCell<FormRegistry>>) -> bool;
     /// Invokes the field's save callback with its current value. Never
     /// validates and never checks the recorded error.
     fn save_entry(&self);
@@ -72,7 +82,8 @@ trait FormEntry {
 }
 
 struct FieldState {
-    controller: TextEditingController,
+    controller: RefCell<TextEditingController>,
+    controller_generation: Cell<u64>,
     initial_text: String,
     validator: RefCell<Option<Validator>>,
     on_submit: RefCell<Option<SubmitCallback>>,
@@ -88,15 +99,32 @@ impl FormEntry for FieldState {
         validate_field(self)
     }
 
+    fn is_valid_entry(&self) -> bool {
+        query_field(self, false)
+    }
+
+    fn value_entry(&self) -> Option<Box<dyn Any>> {
+        Some(Box::new(self.controller().text()))
+    }
+
+    fn change_entry(&self, value: Box<dyn Any>, form: Rc<RefCell<FormRegistry>>) -> bool {
+        let Ok(value) = value.downcast::<String>() else {
+            return false;
+        };
+        self.controller().set_text(*value);
+        self.record_user_interaction(Some(form));
+        true
+    }
+
     fn save_entry(&self) {
         let callback = self.on_submit.borrow().clone();
         if let Some(callback) = callback {
-            callback(self.controller.text());
+            callback(self.controller().text());
         }
     }
 
     fn reset_entry(&self) {
-        self.controller.set_text(self.initial_text.clone());
+        self.controller().set_text(self.initial_text.clone());
         self.clear_error_entry();
     }
 
@@ -114,6 +142,145 @@ impl FormEntry for FieldState {
     }
 }
 
+impl FieldState {
+    fn controller(&self) -> TextEditingController {
+        self.controller.borrow().clone()
+    }
+
+    fn observe_controller(self: &Rc<Self>, form: Weak<RefCell<FormRegistry>>) {
+        let controller = self.controller();
+        let generation = self
+            .controller_generation
+            .get()
+            .checked_add(1)
+            .expect("form controller generation exhausted");
+        self.controller_generation.set(generation);
+        let field = Rc::downgrade(self);
+        let listener = controller.observe(move |_| {
+            let Some(field) = field.upgrade() else {
+                return;
+            };
+            if field.controller_generation.get() != generation {
+                return;
+            }
+            if field.autovalidate.get().validates_on_edit(false) {
+                let _ = validate_field(&field);
+            }
+            if let Some(form) = form.upgrade() {
+                notify_form_listeners(&form);
+            }
+        });
+        self.controller_listener.replace(Some(listener));
+    }
+
+    fn record_user_interaction(&self, form: Option<Rc<RefCell<FormRegistry>>>) {
+        let first = !self.interacted.replace(true);
+        let form_validated = form
+            .as_ref()
+            .is_some_and(|form| auto_validate_form_after_edit(form));
+        let local_validation = !form_validated
+            && self
+                .autovalidate
+                .get()
+                .validates_on_edit(self.has_error_entry());
+        if local_validation {
+            let _ = validate_field(self);
+        }
+        if let Some(form) = form
+            && (local_validation || first || form_validated)
+        {
+            notify_form_listeners(&form);
+        }
+    }
+}
+
+type LiveFormEntry = (Rc<RefCell<FormRegistry>>, Rc<dyn FormEntry>);
+
+/// A live, type-erased view of a field in a form's registry. It does not hold
+/// the field mounted. Read or update its value using the field's Rust type.
+#[derive(Clone)]
+pub struct RegisteredFormField {
+    id: FormFieldId,
+    form: Weak<RefCell<FormRegistry>>,
+}
+
+impl RegisteredFormField {
+    #[must_use]
+    pub const fn id(&self) -> FormFieldId {
+        self.id
+    }
+
+    fn live_entry(&self) -> Option<LiveFormEntry> {
+        let form = self.form.upgrade()?;
+        let field = {
+            let registry = form.borrow();
+            registry.changes.track();
+            registry.fields.get(&self.id)?.upgrade()?
+        };
+        Some((form, field))
+    }
+
+    /// The mounted field widget's key, if it was given one.
+    #[must_use]
+    pub fn key(&self) -> Option<crate::tree::Key> {
+        self.live_entry()?.1.key_entry()
+    }
+
+    /// Returns the current value when it is present and of type `T`.
+    #[must_use]
+    pub fn value<T: 'static>(&self) -> Option<T> {
+        let (_, field) = self.live_entry()?;
+        field
+            .value_entry()?
+            .downcast::<T>()
+            .ok()
+            .map(|value| *value)
+    }
+
+    /// Updates a matching field as an edit, applying its validation policy.
+    /// Returns false if its value has a different type or it is detached.
+    pub fn did_change<T: 'static>(&self, value: T) -> bool {
+        let Some((form, field)) = self.live_entry() else {
+            return false;
+        };
+        field.change_entry(Box::new(value), form)
+    }
+
+    /// Runs the validator without updating error presentation, or returns
+    /// `None` when the field is no longer registered.
+    #[must_use]
+    pub fn is_valid(&self) -> Option<bool> {
+        self.live_entry().map(|(_, field)| field.is_valid_entry())
+    }
+
+    #[must_use]
+    pub fn error_text(&self) -> Option<String> {
+        self.live_entry()?.1.error_entry()
+    }
+}
+
+type FormAnnouncementTarget = (
+    crate::semantics_announcement_host::AnnouncementTarget,
+    incular_config::TextDirection,
+);
+
+#[derive(Default)]
+struct MountedForm {
+    announcement: Rc<RefCell<Option<FormAnnouncementTarget>>>,
+    pop: MountedFormPop,
+}
+
+impl crate::tree::RetainedState for MountedForm {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.announcement.replace(None);
+        self.pop.clear();
+    }
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+}
+
 #[derive(Default)]
 struct FormRegistry {
     changes: incular_core::reactivity::DependencySource,
@@ -121,6 +288,7 @@ struct FormRegistry {
     fields: HashMap<FormFieldId, Weak<dyn FormEntry>>,
     autovalidate_mode: AutovalidateMode,
     auto_validating: bool,
+    announcement: Weak<RefCell<Option<FormAnnouncementTarget>>>,
     /// Ordered by token, so listeners run in registration order.
     listeners: BTreeMap<usize, Rc<dyn Fn()>>,
     /// Rebuilt when listeners change, so notifications do not copy the set.
@@ -152,6 +320,7 @@ pub struct Form {
     state: Rc<RefCell<FormRegistry>>,
     child: Option<Widget>,
     autovalidate_mode: AutovalidateMode,
+    pop: FormPopConfiguration,
 }
 
 /// Rust-native replacement for Flutter's mutable `FormState` lookup handle.
@@ -172,9 +341,9 @@ impl Form {
     #[must_use]
     pub fn of_child(child: impl Into<Widget>) -> Self {
         Self {
-            state: Rc::new(RefCell::new(FormRegistry::default())),
             child: Some(child.into()),
             autovalidate_mode: AutovalidateMode::Disabled,
+            ..Self::default()
         }
     }
 
@@ -193,6 +362,61 @@ impl Form {
         self
     }
 
+    /// Controls whether the enclosing route can pop. Unspecified forms allow
+    /// the route to pop. Cannot be combined with [Self::on_will_pop].
+    #[must_use]
+    pub fn can_pop(mut self, can_pop: bool) -> Self {
+        self.pop.set_can_pop(can_pop);
+        self
+    }
+
+    /// Observes attempted route pops and their portable (JSON) results.
+    #[must_use]
+    pub fn on_pop_invoked_with_result(
+        mut self,
+        callback: impl Fn(bool, Option<serde_json::Value>) + 'static,
+    ) -> Self {
+        self.pop.set_callback(
+            false,
+            Rc::new(move |did_pop, result| {
+                callback(
+                    did_pop,
+                    result.and_then(|value| value.downcast_ref()).cloned(),
+                );
+            }),
+        );
+        self
+    }
+
+    /// Observes the original route result, including opaque typed results.
+    #[must_use]
+    pub fn on_pop_invoked_with_any_result(
+        mut self,
+        callback: impl Fn(bool, Option<&dyn std::any::Any>) + 'static,
+    ) -> Self {
+        self.pop.set_callback(false, Rc::new(callback));
+        self
+    }
+
+    /// Legacy result observer. Prefer [Self::on_pop_invoked_with_result].
+    #[must_use]
+    pub fn on_pop_invoked(mut self, callback: impl Fn(bool) + 'static) -> Self {
+        self.pop
+            .set_callback(true, Rc::new(move |did_pop, _| callback(did_pop)));
+        self
+    }
+
+    /// Legacy asynchronous confirmation. Prefer [Self::can_pop] for
+    /// predictive Back, which requires a synchronous answer.
+    #[must_use]
+    pub fn on_will_pop<F>(mut self, callback: impl Fn() -> F + 'static) -> Self
+    where
+        F: std::future::Future<Output = bool> + 'static,
+    {
+        self.pop.set_legacy(callback);
+        self
+    }
+
     /// Registers an editor with this form.  Keep the returned handle alive for
     /// as long as the corresponding UI field is mounted; dropping it removes
     /// the registration automatically.
@@ -201,7 +425,8 @@ impl Form {
         let id = next_field_id(&self.state);
         let field = Rc::new(FieldState {
             initial_text: controller.text(),
-            controller: controller.clone(),
+            controller: RefCell::new(controller),
+            controller_generation: Cell::new(0),
             validator: RefCell::new(None),
             on_submit: RefCell::new(None),
             autovalidate: Cell::new(AutovalidateMode::Disabled),
@@ -210,21 +435,7 @@ impl Form {
             controller_listener: RefCell::new(None),
             validating: Cell::new(false),
         });
-        let field_weak = Rc::downgrade(&field);
-        let form_weak = Rc::downgrade(&self.state);
-        let listener = controller.observe(move |_| {
-            if let Some(field) = field_weak.upgrade()
-                // Conditional auto-validation is for user edits, not
-                // arbitrary programmatic changes to the text controller.
-                && field.autovalidate.get().validates_on_edit(false)
-            {
-                let _ = validate_field(&field);
-            }
-            if let Some(form) = form_weak.upgrade() {
-                notify_form_listeners(&form);
-            }
-        });
-        *field.controller_listener.borrow_mut() = Some(listener);
+        field.observe_controller(Rc::downgrade(&self.state));
         let entry: Rc<dyn FormEntry> = field.clone();
         self.state
             .borrow_mut()
@@ -238,6 +449,13 @@ impl Form {
         }
     }
 
+    /// Registers a text field with an internally owned editor initialized to
+    /// the supplied text. Access the editor through FormField::controller.
+    #[must_use]
+    pub fn register_text(&self, initial_text: impl Into<String>) -> FormField {
+        self.register(TextEditingController::with_text(initial_text))
+    }
+
     /// Creates a typed field state registered with this form. The form
     /// validates, saves and resets the field alongside text-backed fields.
     ///
@@ -245,16 +463,8 @@ impl Form {
     /// is dropped the form prunes the field on its next pass.
     #[must_use]
     pub fn register_value<T: Clone + 'static>(&self, initial: Option<T>) -> FormFieldState<T> {
-        let id = next_field_id(&self.state);
         let state = FormFieldState::new(initial);
-        state.inner.registration.set(Some(id));
-        state.inner.form.replace(Some(Rc::downgrade(&self.state)));
-        let entry: Rc<dyn FormEntry> = state.inner.clone();
-        self.state
-            .borrow_mut()
-            .fields
-            .insert(id, Rc::downgrade(&entry));
-        notify_form_listeners(&self.state);
+        state.attach(Some(self));
         state
     }
 
@@ -289,22 +499,45 @@ impl Form {
     /// additional notifications through their own mutations.
     #[must_use]
     pub fn validate(&self) -> bool {
-        let valid = validate_fields(&self.live_fields());
-        notify_form_listeners(&self.state);
-        valid
+        self.validate_registered_fields(|_| {})
     }
 
     /// Validates the whole form and returns the stable IDs of exactly the
     /// invalid fields. All attached fields have their error state updated.
     #[must_use]
     pub fn validate_granularly(&self) -> BTreeSet<FormFieldId> {
-        let invalid = self
-            .live_fields()
-            .into_iter()
-            .filter_map(|(id, field)| (!field.validate_entry()).then_some(id))
-            .collect();
-        notify_form_listeners(&self.state);
+        let mut invalid = BTreeSet::new();
+        self.validate_registered_fields(|id| {
+            invalid.insert(id);
+        });
         invalid
+    }
+
+    fn validate_registered_fields(&self, mut invalid: impl FnMut(FormFieldId)) -> bool {
+        let target = self.state.borrow().announcement.upgrade();
+        let mut valid = true;
+        let mut message = None;
+        for (id, field) in self.live_fields() {
+            if !field.validate_entry() {
+                valid = false;
+                invalid(id);
+            }
+            if target.is_some() && message.is_none() {
+                message = field.error_entry().filter(|error| !error.is_empty());
+            }
+        }
+        if let (Some(target), Some(message)) = (target, message) {
+            let pair = target.borrow().clone();
+            if let Some((target, direction)) = pair {
+                target.announce(
+                    message,
+                    direction,
+                    incular_platform::Assertiveness::Assertive,
+                );
+            }
+        }
+        notify_form_listeners(&self.state);
+        valid
     }
 
     /// Restores every live field to the value it had when registered.
@@ -364,6 +597,20 @@ impl Form {
         self.live_fields()
             .into_iter()
             .filter_map(|(id, field)| field.error_entry().map(|error| (id, error)))
+            .collect()
+    }
+
+    /// Returns handles to the currently registered fields in registration
+    /// order. A handle stops resolving as soon as its field detaches.
+    #[must_use]
+    pub fn fields(&self) -> Vec<RegisteredFormField> {
+        self.state.borrow().changes.track();
+        self.live_fields()
+            .into_iter()
+            .map(|(id, _)| RegisteredFormField {
+                id,
+                form: Rc::downgrade(&self.state),
+            })
             .collect()
     }
 
@@ -436,7 +683,10 @@ fn auto_validate_form_after_edit(registry: &RefCell<FormRegistry>) -> bool {
         }
         state.autovalidate_mode
     };
-    if matches!(mode, AutovalidateMode::Disabled | AutovalidateMode::OnUnfocus) {
+    if matches!(
+        mode,
+        AutovalidateMode::Disabled | AutovalidateMode::OnUnfocus
+    ) {
         return false;
     }
     let fields = live_form_fields(registry);
@@ -508,33 +758,44 @@ impl FormField {
         self.on_submit(callback)
     }
 
+    /// The editor currently supplying this field's value.
+    #[must_use]
+    pub fn controller(&self) -> TextEditingController {
+        self.field.controller()
+    }
+
+    /// Rebinds this registered field without changing its identity. An
+    /// explicit controller supplies the new value. Passing `None` takes
+    /// an independent snapshot of the current editing value, including
+    /// selection and composing range, and stops observing the old editor.
+    /// The supplied editor should use the returned controller on its next
+    /// build. The field's registered reset default is unchanged.
+    pub fn replace_controller(
+        &self,
+        controller: Option<TextEditingController>,
+    ) -> TextEditingController {
+        let previous = self.controller();
+        let next =
+            controller.unwrap_or_else(|| TextEditingController::from_value(previous.value()));
+        if previous != next {
+            self.field.controller.replace(next.clone());
+            self.field.observe_controller(self.form.clone());
+            self.notify_form();
+        }
+        next
+    }
+
     /// Updates the backing editor and records user interaction for
     /// autovalidation.  Direct controller mutation remains supported for
     /// programmatic changes and does not imply user interaction.
     pub fn set_text(&self, text: impl Into<String>) {
-        self.field.controller.set_text(text);
+        self.field.controller().set_text(text);
         self.notify_user_interaction();
     }
 
     /// Records an edit made through an externally-owned editor.
     pub fn notify_user_interaction(&self) {
-        let first = !self.field.interacted.replace(true);
-        let form = self.form.upgrade();
-        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
-        let local_validation = !form_validated
-            && self
-                .field
-                .autovalidate
-                .get()
-                .validates_on_edit(self.field.has_error_entry());
-        if local_validation {
-            let _ = validate_field(&self.field);
-        }
-        if let Some(form) = form
-            && (local_validation || first || form_validated)
-        {
-            notify_form_listeners(&form);
-        }
+        self.field.record_user_interaction(self.form.upgrade());
     }
 
     #[must_use]
@@ -570,13 +831,13 @@ impl FormField {
     /// stable key. Validation errors are derived from the current validator
     /// and are intentionally not persisted.
     pub fn bind_restoration(&self, scope: RestorationScope, key: RestorationKey) {
-        self.field.controller.bind_restoration(scope, key);
+        self.field.controller().bind_restoration(scope, key);
     }
 
     /// Stops persisting subsequent editor changes without removing the saved
     /// value from the restoration manager.
     pub fn unbind_restoration(&self) {
-        self.field.controller.unbind_restoration();
+        self.field.controller().unbind_restoration();
     }
 
     pub fn reset(&self) {
@@ -650,7 +911,7 @@ fn validate_field(field: &FieldState) -> bool {
 fn query_field(field: &FieldState, commit_error: bool) -> bool {
     run_validation(&field.validating, &field.error, commit_error, || {
         let validator = field.validator.borrow().clone();
-        validator.and_then(|validator| validator(&field.controller.text()))
+        validator.and_then(|validator| validator(&field.controller().text()))
     })
 }
 
@@ -681,12 +942,40 @@ impl From<Form> for Widget {
             .take()
             .unwrap_or_else(|| crate::SizedBox::shrink().into());
         // The mounted widget owns the registry even when the application
-        // has discarded its last controller handle.
+        // has discarded its last controller handle. Only that mount can
+        // route validation feedback to the owning view's accessibility host.
+        let registry = Rc::downgrade(&value.state);
+        let pop = value.pop.clone();
+        let child = Widget::mount_scoped_builder(
+            |_| MountedForm::default(),
+            move |mounted, context| {
+                let target =
+                    crate::semantics_announcement_host::AnnouncementTarget::for_context(context);
+                let can_announce = target.is_some();
+                mounted.pop.update(context, &pop);
+                mounted.announcement.replace(target.map(|target| {
+                    (
+                        target,
+                        context
+                            .text_direction()
+                            .unwrap_or(incular_config::TextDirection::Ltr),
+                    )
+                }));
+                if let Some(registry) = registry.upgrade() {
+                    registry.borrow_mut().announcement = if can_announce {
+                        Rc::downgrade(&mounted.announcement)
+                    } else {
+                        Weak::new()
+                    };
+                }
+                child.clone()
+            },
+        );
         crate::Semantics::new(Widget::environment_scope(FormValidationScope(value), child))
-        .role(SemanticRole::Form)
-        .container(true)
-        .explicit_child_nodes(true)
-        .into()
+            .role(SemanticRole::Form)
+            .container(true)
+            .explicit_child_nodes(true)
+            .into()
     }
 }
 
@@ -713,7 +1002,9 @@ fn wrap_form_field_semantics(
     if let Some(wrapper) = wrapper {
         wrapper(child, result)
     } else {
-        crate::Semantics::new(child).validation_result(result).into()
+        crate::Semantics::new(child)
+            .validation_result(result)
+            .into()
     }
 }
 
@@ -724,8 +1015,8 @@ fn wrap_form_field_semantics(
 /// [`Form::register_value`] through [`Self::state`]. When a state is attached,
 /// `initial_value` is ignored (the state owns its initial value) and the
 /// configured validator, save callback and autovalidate mode are installed on
-/// it. Without a state the field is value-only: those settings have no
-/// retained identity to run from.
+/// it. Without an explicit state, each mounted field retains its own
+/// state and registers with its nearest form.
 #[derive(Clone)]
 #[allow(clippy::type_complexity)]
 pub struct GenericFormField<T: Clone + 'static> {
@@ -858,22 +1149,48 @@ impl<T: Clone + 'static> GenericFormField<T> {
     }
 }
 
+struct MountedFormField<T: Clone + 'static>(FormFieldState<T>);
+
+impl<T: Clone + 'static> crate::tree::RetainedState for MountedFormField<T> {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.0.attach(None);
+    }
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
+}
+
 impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
     fn from(value: GenericFormField<T>) -> Self {
-        let Some(state) = value.state else {
-            let child = (value.builder)(value.initial_value.as_ref());
-            return wrap_form_field_semantics(
-                value.semantics_wrapper.as_ref(),
-                child,
-                value.force_error_text.is_some(),
-            );
-        };
-        if let Some(validator) = value.validator {
-            state.inner.validator.replace(Some(validator));
+        if let Some(state) = value.state.clone() {
+            return value.widget_with_state(state, true);
+        }
+        let initial = value.initial_value.clone();
+        Widget::mount_scoped_builder(
+            move |_| MountedFormField(FormFieldState::new(initial.clone())),
+            move |mounted, context| {
+                let scope = context.depend_on::<FormValidationScope>();
+                mounted.0.read_mounted_key(context);
+                mounted.0.attach(scope.as_ref().map(|scope| &scope.0));
+                value.clone().widget_with_state(mounted.0.clone(), false)
+            },
+        )
+    }
+}
+
+impl<T: Clone + 'static> GenericFormField<T> {
+    fn widget_with_state(self, state: FormFieldState<T>, externally_owned: bool) -> Widget {
+        let value = self;
+        // Mounted fields accept the full new configuration, including the
+        // removal of a validator. An explicitly shared state preserves its
+        // caller-owned callbacks unless the widget replaces them.
+        if value.validator.is_some() || !externally_owned {
+            state.inner.validator.replace(value.validator);
         }
         state.inner.update_forced_error(value.force_error_text);
-        if let Some(on_saved) = value.on_saved {
-            state.inner.on_saved.replace(Some(on_saved));
+        if value.on_saved.is_some() || !externally_owned {
+            state.inner.on_saved.replace(value.on_saved);
         }
         state.inner.on_reset.replace(value.on_reset);
         state.inner.widget_autovalidate.set(value.autovalidate_mode);
@@ -884,6 +1201,9 @@ impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
         let mounted = Rc::new(());
         let last_inherited_mode = Cell::new(None);
         Widget::stateful_builder(state.inner.view_revision.clone(), move |context| {
+            if externally_owned {
+                state.read_mounted_key(context);
+            }
             let current = state.value();
             let child = wrap_form_field_semantics(
                 value.semantics_wrapper.as_ref(),
@@ -946,6 +1266,10 @@ impl<T: Clone + 'static> From<GenericFormField<T>> for Widget {
 
 /// Flutter `AutocompleteOptionsBuilder`: the options for the field's value.
 pub type AutocompleteOptionsBuilder<T> = Rc<dyn Fn(&TextEditingValue) -> Vec<T>>;
+/// An options lookup completed on the UI thread. Errors may be handled by
+/// the caller before completing the source with choices or an empty list.
+pub type AutocompleteAsyncOptionsBuilder<T> =
+    Rc<dyn Fn(&TextEditingValue) -> crate::UiFuture<Vec<T>, std::convert::Infallible>>;
 /// Flutter `AutocompleteOnSelected`: selects an option from the options view.
 pub type AutocompleteOnSelected<T> = Rc<dyn Fn(T)>;
 /// Flutter `AutocompleteOptionsViewBuilder`: builds the options view from the
@@ -966,9 +1290,51 @@ pub type AutocompleteFieldViewBuilder = Rc<
 >;
 
 type SelectedCallback<T> = Rc<dyn Fn(&T)>;
+type AutocompleteSubmitCallback = Rc<dyn Fn()>;
+type WeakSubmitCallback = std::rc::Weak<dyn Fn()>;
+
+/// A submission bridge from an external editor to a mounted autocomplete.
+/// Unlike a global-key lookup, it addresses one explicit widget lifetime.
+/// Use one controller per mounted autocomplete.
+#[derive(Clone, Default)]
+pub struct AutocompleteSubmitController(Rc<RefCell<Option<WeakSubmitCallback>>>);
+
+impl AutocompleteSubmitController {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Forwards submission to the current field callback, if mounted.
+    /// As for a normal field, nothing is selected if the options are closed.
+    /// Returns false when no autocomplete is bound.
+    pub fn submit(&self) -> bool {
+        let callback = self.0.borrow().as_ref().and_then(std::rc::Weak::upgrade);
+        if let Some(callback) = callback {
+            callback();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn bind(&self, submit: &AutocompleteSubmitCallback) {
+        self.0.replace(Some(Rc::downgrade(submit)));
+    }
+}
 
 /// Flutter `RawAutocomplete._pageSize`: options a page key moves.
 const AUTOCOMPLETE_PAGE_SIZE: usize = 4;
+
+/// Where a RawAutocomplete places its options relative to the editor.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OptionsViewOpenDirection {
+    Up,
+    #[default]
+    Down,
+    /// Uses the side with more available height; ties open downward.
+    MostSpace,
+}
 
 /// Flutter's `RawAutocomplete` (`widgets/autocomplete.dart`): a text field
 /// whose options, built from the field's value, show in an overlay under the
@@ -983,11 +1349,15 @@ pub struct RawAutocomplete<T: Clone + 'static> {
     display_string_for_option: Rc<dyn Fn(&T) -> String>,
     child: Option<Widget>,
     options_builder: Option<AutocompleteOptionsBuilder<T>>,
+    async_options_builder: Option<AutocompleteAsyncOptionsBuilder<T>>,
     options_view_builder: Option<AutocompleteOptionsViewBuilder<T>>,
+    options_view_open_direction: OptionsViewOpenDirection,
     field_view_builder: Option<AutocompleteFieldViewBuilder>,
     controller: Option<TextEditingController>,
+    initial_value: Option<TextEditingValue>,
     focus_node: Option<crate::FocusNode>,
     on_selected: Option<SelectedCallback<T>>,
+    split_submit: Option<AutocompleteSubmitController>,
 }
 
 impl<T: Clone + 'static> RawAutocomplete<T> {
@@ -1003,11 +1373,15 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
             display_string_for_option: Rc::new(display_string_for_option),
             child: None,
             options_builder: None,
+            async_options_builder: None,
             options_view_builder: None,
+            options_view_open_direction: OptionsViewOpenDirection::default(),
             field_view_builder: None,
             controller: None,
+            initial_value: None,
             focus_node: None,
             on_selected: None,
+            split_submit: None,
         }
     }
 
@@ -1020,6 +1394,27 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
         self
     }
 
+    /// Shares the supplied editor controller and focus node with a field
+    /// mounted elsewhere. The external field's submit handler can call
+    /// `submit.submit()`. Without an explicit child or field builder, this
+    /// widget renders only a full-width, zero-height popup anchor.
+    #[must_use]
+    pub fn split_field(
+        mut self,
+        controller: TextEditingController,
+        focus_node: crate::FocusNode,
+        submit: AutocompleteSubmitController,
+    ) -> Self {
+        assert!(
+            self.initial_value.is_none(),
+            "RawAutocomplete.initialValue and textEditingController cannot both be set"
+        );
+        self.controller = Some(controller);
+        self.focus_node = Some(focus_node);
+        self.split_submit = Some(submit);
+        self
+    }
+
     /// Flutter `optionsBuilder`, run whenever the field text changes.
     #[must_use]
     pub fn options_builder(
@@ -1027,6 +1422,20 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
         builder: impl Fn(&TextEditingValue) -> Vec<T> + 'static,
     ) -> Self {
         self.options_builder = Some(Rc::new(builder));
+        self.async_options_builder = None;
+        self
+    }
+
+    /// Supplies a UI future for each text query. An older result cannot
+    /// replace the current query's options, even if it finishes later.
+    #[must_use]
+    pub fn async_options_builder(
+        mut self,
+        builder: impl Fn(&TextEditingValue) -> crate::UiFuture<Vec<T>, std::convert::Infallible>
+        + 'static,
+    ) -> Self {
+        self.options_builder = None;
+        self.async_options_builder = Some(Rc::new(builder));
         self
     }
 
@@ -1038,6 +1447,13 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
         + 'static,
     ) -> Self {
         self.options_view_builder = Some(Rc::new(builder));
+        self
+    }
+
+    /// Flutter `optionsViewOpenDirection`; defaults to downward.
+    #[must_use]
+    pub fn options_view_open_direction(mut self, direction: OptionsViewOpenDirection) -> Self {
+        self.options_view_open_direction = direction;
         self
     }
 
@@ -1058,9 +1474,28 @@ impl<T: Clone + 'static> RawAutocomplete<T> {
     }
 
     /// Flutter `textEditingController`; an internal one is used otherwise.
+    ///
+    /// Panics if an initial value was also supplied.
     #[must_use]
     pub fn text_editing_controller(mut self, controller: TextEditingController) -> Self {
+        assert!(
+            self.initial_value.is_none(),
+            "RawAutocomplete.initialValue and textEditingController cannot both be set"
+        );
         self.controller = Some(controller);
+        self
+    }
+
+    /// Seeds the internally owned editor once when it mounts.
+    ///
+    /// Panics if an external editing controller was also supplied.
+    #[must_use]
+    pub fn initial_value(mut self, value: TextEditingValue) -> Self {
+        assert!(
+            self.controller.is_none(),
+            "RawAutocomplete.initialValue and textEditingController cannot both be set"
+        );
+        self.initial_value = Some(value);
         self
     }
 
@@ -1103,6 +1538,8 @@ struct RawAutocompleteState<T> {
     controller: TextEditingController,
     focus_node: crate::FocusNode,
     options: RefCell<Rc<[T]>>,
+    pending_options: RefCell<Option<crate::UiFuture<Vec<T>, std::convert::Infallible>>>,
+    async_initial_revision: Cell<Option<u64>>,
     /// `_lastFieldText`: options are rebuilt only when the text changes.
     last_text: RefCell<Option<String>>,
     had_focus: Cell<bool>,
@@ -1111,6 +1548,9 @@ struct RawAutocompleteState<T> {
     showing: Cell<bool>,
     /// `_selecting`: the field change a selection makes builds no options.
     selecting: Cell<bool>,
+    semantics_results_available: Cell<bool>,
+    /// The external handle is weak; this mounted state owns the callback.
+    split_callback: RefCell<Option<AutocompleteSubmitCallback>>,
 }
 
 impl<T: 'static> crate::tree::RetainedState for RawAutocompleteState<T> {
@@ -1163,32 +1603,85 @@ impl<T: Clone + 'static> RawAutocompleteState<T> {
         config: &RawAutocomplete<T>,
         controller: &TextEditingController,
         focus: &crate::FocusNode,
-    ) {
+    ) -> Option<bool> {
         let focused = focus.has_focus();
+        // The initial native build may precalculate synchronous choices
+        // before user interaction. Announce availability on first focus
+        // or a real query change, not during that initial layout.
+        let received_text_before = self.last_text.borrow().is_some();
+        let mut accepted_autocomplete_result = false;
         let text_changed = controller
             .with_value(|value| self.last_text.borrow().as_deref() != Some(value.text.as_str()));
-        if text_changed && !self.selecting.get() {
+        let initial_async_unchanged = if config.async_options_builder.is_some()
+            && !focused
+            && self.last_text.borrow().is_none()
+        {
+            // An untouched, unfocused editor hasn't issued its first
+            // asynchronous lookup. Actual edits or focus can start one.
+            let current = controller.editing_revision();
+            let initial = self.async_initial_revision.get().unwrap_or_else(|| {
+                self.async_initial_revision.set(Some(current));
+                current
+            });
+            current == initial
+        } else {
+            false
+        };
+        if text_changed && !self.selecting.get() && !initial_async_unchanged {
             let value = controller.value();
             *self.last_text.borrow_mut() = Some(value.text.clone());
-            *self.options.borrow_mut() = config.build_options(&value);
-            // Building already rebuilds: no revision bump here.
-            let count = self.options.borrow().len();
-            self.highlighted
-                .set(self.highlighted.get().min(count.saturating_sub(1)));
-            self.showing.set(self.can_show(focus));
-        } else if text_changed {
+            if let Some(builder) = &config.async_options_builder {
+                // A retained builder observes exactly one future. Old
+                // completions cannot mutate the state or replace its query.
+                self.pending_options.replace(Some(builder(&value)));
+            } else {
+                self.pending_options.take();
+                self.install_options(config.build_options(&value), focus);
+                accepted_autocomplete_result = received_text_before || focused;
+            }
+        } else if text_changed && self.selecting.get() {
             let value = controller.value();
             *self.last_text.borrow_mut() = Some(value.text);
         }
-        if self.had_focus.replace(focused) != focused {
+        if config.async_options_builder.is_some() {
+            let outcome = self
+                .pending_options
+                .borrow()
+                .as_ref()
+                .and_then(crate::UiFuture::outcome);
+            if let Some(Ok(options)) = outcome {
+                self.pending_options.take();
+                self.install_options(options.into(), focus);
+                accepted_autocomplete_result = true;
+            }
+        }
+        let focus_changed = self.had_focus.replace(focused) != focused;
+        if focus_changed {
             // Gaining focus can open the options view; losing it closes it.
             self.showing.set(self.can_show(focus));
         }
+        if accepted_autocomplete_result || (focus_changed && focused) {
+            let available = !self.options.borrow().is_empty();
+            if self.semantics_results_available.replace(available) != available {
+                return Some(available);
+            }
+        }
+        None
+    }
+
+    fn install_options(&self, options: Rc<[T]>, focus: &crate::FocusNode) {
+        let count = options.len();
+        self.options.replace(options);
+        self.highlighted
+            .set(self.highlighted.get().min(count.saturating_sub(1)));
+        // Called while building; no separate revision bump is needed.
+        self.showing.set(self.can_show(focus));
     }
 
     /// `_select`.
     fn select(&self, config: &RawAutocomplete<T>, controller: &TextEditingController, option: T) {
         self.selecting.set(true);
+        self.pending_options.take();
         let text = config.display_string(&option);
         // The listener skips this change while `_selecting`: the options
         // stay and the view does not reopen.
@@ -1251,14 +1744,23 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 let config = config.clone();
                 move |revision| RawAutocompleteState::<T> {
                     revision: RefCell::new(revision),
-                    controller: config.controller.clone().unwrap_or_default(),
+                    controller: config.controller.clone().unwrap_or_else(|| {
+                        config.initial_value.clone().map_or_else(
+                            TextEditingController::new,
+                            TextEditingController::from_value,
+                        )
+                    }),
                     focus_node: config.focus_node.clone().unwrap_or_default(),
                     options: RefCell::new(Rc::from([])),
+                    pending_options: RefCell::new(None),
+                    async_initial_revision: Cell::new(None),
                     last_text: RefCell::new(None),
                     had_focus: Cell::new(false),
                     highlighted: Cell::new(0),
                     showing: Cell::new(false),
                     selecting: Cell::new(false),
+                    semantics_results_available: Cell::new(false),
+                    split_callback: RefCell::new(None),
                 }
             },
             move |state, context, _| {
@@ -1270,7 +1772,12 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     .focus_node
                     .clone()
                     .unwrap_or_else(|| state.focus_node.clone());
-                state.sync(&config, &controller, &focus);
+                if let Some(results_available) = state.sync(&config, &controller, &focus) {
+                    crate::semantics_announcement_host::announce_autocomplete_results(
+                        context,
+                        results_available,
+                    );
+                }
 
                 let weak = Rc::downgrade(state);
                 let select: AutocompleteOnSelected<T> = Rc::new({
@@ -1285,7 +1792,7 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                 });
                 // `_onFieldSubmitted`: selects the highlighted option while
                 // the options view shows.
-                let submitted: Rc<dyn Fn()> = Rc::new({
+                let submitted: AutocompleteSubmitCallback = Rc::new({
                     let select = select.clone();
                     let weak = weak.clone();
                     move || {
@@ -1301,9 +1808,19 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                         }
                     }
                 });
+                if let Some(handle) = &config.split_submit {
+                    handle.bind(&submitted);
+                    state.split_callback.replace(Some(submitted.clone()));
+                } else {
+                    state.split_callback.take();
+                }
                 let field = match (&config.field_view_builder, &config.child) {
                     (Some(builder), _) => builder(context, &controller, &focus, submitted),
                     (None, Some(child)) => child.clone(),
+                    (None, None) if config.split_submit.is_some() => crate::SizedBox::new()
+                        .width(f32::INFINITY)
+                        .height(0.)
+                        .into(),
                     (None, None) => {
                         let submitted = submitted.clone();
                         crate::Focus::new(
@@ -1326,10 +1843,20 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                     .into();
 
                 let showing = state.showing.get() && config.options_view_builder.is_some();
-                let mut portal = crate::OverlayPortal::new(field).show(showing);
+                // RawAutocomplete follows the editor's focus. In particular,
+                // a mobile touch outside keeps that focus while scrolling
+                // the field back into view; a generic popup dismissal must
+                // not erase the options before the field returns.
+                let mut portal = crate::OverlayPortal::new(field)
+                    .show(showing)
+                    .dismiss_policy(crate::TransientDismissPolicy {
+                        outside_pointer: false,
+                        ..crate::TransientDismissPolicy::interactive()
+                    });
                 if showing && let Some(view) = config.options_view_builder.clone() {
                     let options = Rc::clone(&state.options.borrow());
                     let highlighted = state.highlighted.get();
+                    let direction = config.options_view_open_direction;
                     let dismiss = weak.clone();
                     portal = portal
                         .on_dismiss(move |_| {
@@ -1339,13 +1866,65 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                 state.bump();
                             }
                         })
-                        .overlay_child_layout_builder(move |_, info| {
-                            // `_buildOptionsView` opening down: the field's
-                            // width, from its bottom edge.
-                            let anchor = info.anchor_rect;
-                            let below = (info.overlay_size.height
-                                - (anchor.origin.y + anchor.size.height))
-                                .max(48.);
+                        .overlay_child_geometry_builder(move |context, geometry| {
+                            const MIN_OPTIONS_HEIGHT: f32 = 48.;
+                            // A regenerated portal may not have received
+                            // its next layout yet. Retain the options subtree
+                            // with zero bounds rather than remounting it.
+                            let waiting_for_layout = geometry.is_none();
+                            let geometry = geometry.unwrap_or_else(|| {
+                                crate::transient::OverlayLayoutGeometry {
+                                    anchor_transform: incular_core::Transform::IDENTITY,
+                                    anchor_projectable: true,
+                                    anchor_in_paint_viewport: true,
+                                    ..Default::default()
+                                }
+                            });
+                            if !geometry.anchor_projectable || !geometry.anchor_in_paint_viewport {
+                                return crate::SizedBox::shrink().into();
+                            }
+                            let transform = geometry.anchor_transform;
+                            let Some(to_field) = transform.inverse() else {
+                                return crate::SizedBox::shrink().into();
+                            };
+                            let size = geometry.info.overlay_size;
+                            let padding = context.media_query_padding().unwrap_or_default();
+                            let insets = context.media_query_view_insets().unwrap_or_default();
+                            let start = incular_core::Offset::new(
+                                padding.left + insets.left,
+                                padding.top + insets.top,
+                            );
+                            let usable = incular_core::Size::new(
+                                (size.width - start.x - padding.right - insets.right).max(0.),
+                                (size.height - start.y - padding.bottom - insets.bottom).max(0.),
+                            );
+                            let viewport = incular_core::Rect::from_origin_size(start, usable);
+                            let Some(local) = to_field.try_transform_rect_bbox(viewport) else {
+                                return crate::SizedBox::shrink().into();
+                            };
+                            let top = local.origin.y;
+                            let bottom = top + local.size.height;
+                            let above = -top;
+                            let below = bottom - geometry.info.child_size.height;
+                            let opens_up = match direction {
+                                OptionsViewOpenDirection::Up => true,
+                                OptionsViewOpenDirection::Down => false,
+                                OptionsViewOpenDirection::MostSpace => above > below,
+                            };
+                            let available = if opens_up { above } else { below };
+                            let height = if waiting_for_layout {
+                                0.
+                            } else {
+                                available.max(MIN_OPTIONS_HEIGHT)
+                            };
+                            // Keep the minimum usable height on the screen,
+                            // even if the menu must overlap the field.
+                            let y = if opens_up { top } else { bottom - height };
+                            let alignment = if opens_up {
+                                incular_config::AlignmentDirectional::BOTTOM_START
+                            } else {
+                                incular_config::AlignmentDirectional::TOP_START
+                            };
                             // The view builds below the highlight scope, so
                             // `AutocompleteHighlightedOption::of` reads it.
                             let (view, select, options) =
@@ -1356,18 +1935,30 @@ impl<T: Clone + 'static> From<RawAutocomplete<T>> for Widget {
                                     view(context, select.clone(), &options)
                                 }),
                             );
-                            crate::Stack::new([crate::Positioned::builder()
-                                .left(anchor.origin.x)
-                                .top(anchor.origin.y + anchor.size.height)
-                                .width(anchor.size.width)
-                                .height(below)
-                                .child(crate::Align::new(
+                            // The popup root already lives in view space.
+                            // Compose the local placement with the same field
+                            // transform for both painting and pointer hits.
+                            let placement = transform.then(incular_core::Transform::translation(
+                                incular_core::Offset::new(0., y),
+                            ));
+                            crate::Transform::new(
+                                placement,
+                                crate::Align::new(
                                     incular_config::Alignment::TOP_LEFT,
-                                    crate::TextFieldTapRegion::new(content),
-                                ))
-                                .build()])
+                                    crate::SizedBox::new()
+                                        .width(geometry.info.child_size.width)
+                                        .height(height)
+                                        .child(crate::Align::new(
+                                            alignment,
+                                            crate::TextFieldTapRegion::new(
+                                                crate::ExcludeFocus::new(content),
+                                            ),
+                                        )),
+                                ),
+                            )
                             .into()
-                        });
+                        })
+                        .suspend_layout_overlay_outside_viewport();
                 }
                 portal.into()
             },
@@ -1433,7 +2024,10 @@ impl AutofillGroup {
     /// Controls whether the outermost context is saved or cancelled when
     /// the group is removed. Defaults to commit.
     #[must_use]
-    pub fn on_dispose_action(mut self, action: incular_platform::autofill::AutofillContextAction) -> Self {
+    pub fn on_dispose_action(
+        mut self,
+        action: incular_platform::autofill::AutofillContextAction,
+    ) -> Self {
         self.action = action;
         self
     }
@@ -1443,38 +2037,6 @@ impl From<AutofillGroup> for Widget {
     fn from(value: AutofillGroup) -> Self {
         struct GroupScope;
         Widget::environment_scope(GroupScope, value.child).with_autofill_group(value.action)
-    }
-}
-
-/// Manages undo and redo history for editable text input.
-#[derive(Clone, Debug, PartialEq)]
-pub struct UndoHistory {
-    child: Widget,
-    max_entries: usize,
-}
-
-impl UndoHistory {
-    #[must_use]
-    pub fn new(child: impl Into<Widget>) -> Self {
-        Self {
-            child: child.into(),
-            max_entries: 100,
-        }
-    }
-
-    /// Limits the number of committed editor states retained by the runtime
-    /// history controller. Zero disables recording while leaving editing
-    /// enabled.
-    #[must_use]
-    pub fn max_entries(mut self, max_entries: usize) -> Self {
-        self.max_entries = max_entries;
-        self
-    }
-}
-
-impl From<UndoHistory> for Widget {
-    fn from(value: UndoHistory) -> Self {
-        value.child.with_undo_history_max_entries(value.max_entries)
     }
 }
 
@@ -1490,6 +2052,7 @@ pub struct FormFieldState<T> {
 }
 
 struct GenericFieldState<T> {
+    widget_key: RefCell<Option<crate::tree::Key>>,
     initial: Option<T>,
     value: RefCell<Option<T>>,
     error: RefCell<Option<String>>,
@@ -1509,7 +2072,9 @@ struct GenericFieldState<T> {
 
 impl<T: Clone + 'static> GenericFieldState<T> {
     fn autovalidate_mode(&self) -> AutovalidateMode {
-        self.widget_autovalidate.get().unwrap_or_else(|| self.autovalidate.get())
+        self.widget_autovalidate
+            .get()
+            .unwrap_or_else(|| self.autovalidate.get())
     }
 
     fn invalidate_view(&self) {
@@ -1563,6 +2128,28 @@ impl<T: Clone + 'static> GenericFieldState<T> {
         }
     }
 
+    fn change_value(&self, value: T) {
+        self.value.replace(Some(value));
+        self.interacted.set(true);
+        let form = self.form.borrow().as_ref().and_then(Weak::upgrade);
+        let form_validated = form
+            .as_ref()
+            .is_some_and(|form| auto_validate_form_after_edit(form));
+        if !form_validated {
+            if self
+                .autovalidate_mode()
+                .validates_on_edit(self.has_error_entry())
+            {
+                let _ = self.validate_value();
+            } else {
+                self.invalidate_view();
+            }
+        }
+        if let Some(form) = form {
+            notify_form_listeners(&form);
+        }
+    }
+
     fn notify_form(&self) {
         let form = self.form.borrow().clone();
         if let Some(form) = form {
@@ -1574,6 +2161,29 @@ impl<T: Clone + 'static> GenericFieldState<T> {
 impl<T: Clone + 'static> FormEntry for GenericFieldState<T> {
     fn validate_entry(&self) -> bool {
         self.validate_value()
+    }
+
+    fn is_valid_entry(&self) -> bool {
+        self.query_validity(false)
+    }
+
+    fn value_entry(&self) -> Option<Box<dyn Any>> {
+        self.value
+            .borrow()
+            .clone()
+            .map(|value| Box::new(value) as Box<dyn Any>)
+    }
+
+    fn key_entry(&self) -> Option<crate::tree::Key> {
+        self.widget_key.borrow().clone()
+    }
+
+    fn change_entry(&self, value: Box<dyn Any>, _form: Rc<RefCell<FormRegistry>>) -> bool {
+        let Ok(value) = value.downcast::<T>() else {
+            return false;
+        };
+        self.change_value(*value);
+        true
     }
 
     fn save_entry(&self) {
@@ -1606,6 +2216,7 @@ impl<T: Clone + 'static> FormFieldState<T> {
     pub fn new(initial: Option<T>) -> Self {
         Self {
             inner: Rc::new(GenericFieldState {
+                widget_key: RefCell::new(None),
                 value: RefCell::new(initial.clone()),
                 initial,
                 error: RefCell::new(None),
@@ -1622,6 +2233,44 @@ impl<T: Clone + 'static> FormFieldState<T> {
                 view_revision: Rc::new(Cell::new(0)),
                 form: RefCell::new(None),
             }),
+        }
+    }
+
+    fn read_mounted_key(&self, context: &crate::BuildContext<'_>) {
+        let key = context.current_widget().and_then(Widget::key).cloned();
+        if *self.inner.widget_key.borrow() != key {
+            self.inner.widget_key.replace(key);
+            self.inner.notify_form();
+        }
+    }
+
+    fn attach(&self, form: Option<&Form>) {
+        let prior = self.inner.form.borrow().as_ref().and_then(Weak::upgrade);
+        if prior
+            .as_ref()
+            .zip(form)
+            .is_some_and(|(prior, form)| Rc::ptr_eq(prior, &form.state))
+        {
+            return;
+        }
+        let prior_id = self.inner.registration.take();
+        self.inner.form.replace(None);
+        if let Some(prior) = prior
+            && let Some(id) = prior_id
+        {
+            prior.borrow_mut().fields.remove(&id);
+            notify_form_listeners(&prior);
+        }
+        if let Some(form) = form {
+            let id = next_field_id(&form.state);
+            self.inner.registration.set(Some(id));
+            self.inner.form.replace(Some(Rc::downgrade(&form.state)));
+            let entry: Rc<dyn FormEntry> = self.inner.clone();
+            form.state
+                .borrow_mut()
+                .fields
+                .insert(id, Rc::downgrade(&entry));
+            notify_form_listeners(&form.state);
         }
     }
 
@@ -1688,20 +2337,7 @@ impl<T: Clone + 'static> FormFieldState<T> {
     /// Records a new value (Flutter `FormFieldState.didChange`) and revalidates
     /// when autovalidation is enabled.
     pub fn did_change(&self, value: T) {
-        self.inner.value.replace(Some(value));
-        self.inner.interacted.set(true);
-        let form = self.inner.form.borrow().as_ref().and_then(Weak::upgrade);
-        let form_validated = form.as_ref().is_some_and(|form| auto_validate_form_after_edit(form));
-        if !form_validated {
-            if self.inner.autovalidate_mode().validates_on_edit(self.has_error()) {
-                let _ = self.inner.validate_value();
-            } else {
-                self.inner.invalidate_view();
-            }
-        }
-        if let Some(form) = form {
-            notify_form_listeners(&form);
-        }
+        self.inner.change_value(value);
     }
 
     /// Validates the current value, records any error and returns validity.

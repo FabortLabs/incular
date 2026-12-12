@@ -32,7 +32,11 @@ impl std::fmt::Debug for WidgetKind {
                 .field("size", size)
                 .field("command_count", &display_list.len())
                 .finish(),
-            Self::Colored { color, is_anti_alias, .. } => f
+            Self::Colored {
+                color,
+                is_anti_alias,
+                ..
+            } => f
                 .debug_struct("ColoredBox")
                 .field("color", color)
                 .field("is_anti_alias", is_anti_alias)
@@ -79,10 +83,14 @@ impl std::fmt::Debug for WidgetKind {
             Self::Text {
                 text,
                 style,
+                style_source,
                 align,
+                text_width_basis,
                 soft_wrap,
                 max_lines,
                 overflow,
+                selection_color,
+                device_pixel_ratio,
                 text_direction,
                 text_height_behavior,
                 hyphens,
@@ -92,19 +100,26 @@ impl std::fmt::Debug for WidgetKind {
                 inline,
                 strut,
             } => f
-                .debug_struct("Text")
+                .debug_struct(self.structure().widget_type.name())
                 .field("text", text)
                 .field("style", style)
+                .field("style_source", style_source)
                 .field("text_direction", text_direction)
                 .field("align", align)
+                .field("text_width_basis", text_width_basis)
                 .field("soft_wrap", soft_wrap)
                 .field("max_lines", max_lines)
                 .field("overflow", overflow)
+                .field("selection_color", selection_color)
+                .field("device_pixel_ratio", device_pixel_ratio)
                 .field("text_height_behavior", text_height_behavior)
                 .field("hyphens", hyphens)
                 .field("text_scaler", text_scaler)
                 .field("spans", &spans.as_ref().map(|runs| runs.len()))
-                .field("pointer_spans", &pointer_spans.as_ref().map(|spans| spans.ranges.len()))
+                .field(
+                    "pointer_spans",
+                    &pointer_spans.as_ref().map(|spans| spans.ranges.len()),
+                )
                 .field(
                     "inline",
                     &inline.as_ref().map(|inline| inline.0.placeholders.len()),
@@ -113,6 +128,7 @@ impl std::fmt::Debug for WidgetKind {
                 .finish(),
             Self::Image {
                 image,
+                debug_image_label,
                 width,
                 height,
                 scale,
@@ -120,13 +136,16 @@ impl std::fmt::Debug for WidgetKind {
                 repeat,
                 alignment,
                 sampling: _,
+                is_anti_alias,
                 blend_mode,
                 center_slice,
                 match_text_direction,
                 source_effects,
+                opacity_animation,
             } => f
                 .debug_struct("Image")
                 .field("id", &image.as_ref().map(incular_image::ImageHandle::id))
+                .field("debug_image_label", debug_image_label)
                 .field("width", width)
                 .field("height", height)
                 .field("scale", scale)
@@ -135,21 +154,33 @@ impl std::fmt::Debug for WidgetKind {
                 .field("alignment", alignment)
                 .field("blend_mode", blend_mode)
                 .field("center_slice", center_slice)
+                .field("is_anti_alias", is_anti_alias)
                 .field("match_text_direction", match_text_direction)
                 .field("source_effects", source_effects)
+                .field("opacity_animation", opacity_animation)
                 .finish(),
             Self::TextField(spec) => f
                 .debug_struct("TextField")
                 .field("placeholder", &spec.placeholder)
                 .finish(),
-            Self::Padding { padding, child } => f
+            Self::Padding { padding, child, .. } => f
                 .debug_struct("Padding")
                 .field("padding", padding)
                 .field("child", child)
                 .finish(),
-            Self::Constrained { constraints, child } => f
-                .debug_struct("ConstrainedBox")
+            Self::Constrained {
+                constraints,
+                fill_axes,
+                is_sized_box,
+                child,
+            } => f
+                .debug_struct(if *is_sized_box {
+                    "SizedBox"
+                } else {
+                    "ConstrainedBox"
+                })
                 .field("constraints", constraints)
+                .field("fill_axes", fill_axes)
                 .field("child", child)
                 .finish(),
             Self::Limited {
@@ -208,7 +239,11 @@ impl std::fmt::Debug for WidgetKind {
                 clip_behavior,
                 child,
             } => f
-                .debug_struct(if transform.is_some() { "ConstraintsTransformBox" } else { "UnconstrainedBox" })
+                .debug_struct(if transform.is_some() {
+                    "ConstraintsTransformBox"
+                } else {
+                    "UnconstrainedBox"
+                })
                 .field("clip_behavior", clip_behavior)
                 .field("constrained_axis", constrained_axis)
                 .field("alignment", alignment)
@@ -232,14 +267,25 @@ impl std::fmt::Debug for WidgetKind {
                 .field("mode", mode)
                 .field("child", child)
                 .finish(),
-            Self::Baseline { baseline, child } => f
+            Self::Baseline {
+                baseline,
+                baseline_type,
+                child,
+            } => f
                 .debug_struct("Baseline")
                 .field("baseline", baseline)
+                .field("baseline_type", baseline_type)
                 .field("child", child)
                 .finish(),
-            Self::RepaintBoundary { child } => f
+            Self::RepaintBoundary {
+                child,
+                enabled,
+                snapshot,
+            } => f
                 .debug_struct("RepaintBoundary")
                 .field("child", child)
+                .field("enabled", &enabled.unwrap_or(true))
+                .field("snapshot", snapshot)
                 .finish(),
             Self::AnimationTicker {
                 controller,
@@ -287,9 +333,10 @@ impl std::fmt::Debug for WidgetKind {
                 alignment,
                 width_factor,
                 height_factor,
+                is_center,
                 child,
             } => f
-                .debug_struct("Align")
+                .debug_struct(if *is_center { "Center" } else { "Align" })
                 .field("alignment", alignment)
                 .field("width_factor", width_factor)
                 .field("height_factor", height_factor)
@@ -301,24 +348,32 @@ impl std::fmt::Debug for WidgetKind {
                 main_axis_size,
                 cross_axis_alignment,
                 text_direction,
+                text_baseline,
                 vertical_direction,
                 spacing,
                 clip_behavior,
                 children,
+                ..
             } => f
-                .debug_struct("Flex")
+                .debug_struct(self.structure().widget_type.name())
                 .field("clip_behavior", clip_behavior)
                 .field("axis", axis)
                 .field("main_axis_alignment", main_axis_alignment)
                 .field("main_axis_size", main_axis_size)
                 .field("cross_axis_alignment", cross_axis_alignment)
                 .field("text_direction", text_direction)
+                .field("text_baseline", text_baseline)
                 .field("vertical_direction", vertical_direction)
                 .field("spacing", spacing)
                 .field("children", children)
                 .finish(),
-            Self::Flexible { flex, fit, child } => f
-                .debug_struct("Flexible")
+            Self::Flexible {
+                flex,
+                fit,
+                is_expanded,
+                child,
+            } => f
+                .debug_struct(if *is_expanded { "Expanded" } else { "Flexible" })
                 .field("flex", flex)
                 .field("fit", fit)
                 .field("child", child)
@@ -383,7 +438,11 @@ impl std::fmt::Debug for WidgetKind {
                 default_column_width,
                 default_vertical_alignment,
                 text_direction,
+                text_baseline,
                 border,
+                explicit_row_keys,
+                row_decoration_slots,
+                sparse_grid,
                 children,
             } => f
                 .debug_struct("Table")
@@ -394,7 +453,11 @@ impl std::fmt::Debug for WidgetKind {
                 .field("default_vertical_alignment", default_vertical_alignment)
                 .field("row_spacing", row_spacing)
                 .field("text_direction", text_direction)
+                .field("text_baseline", text_baseline)
                 .field("border", border)
+                .field("explicit_row_keys", explicit_row_keys)
+                .field("row_decoration_slots", row_decoration_slots)
+                .field("sparse_grid", sparse_grid)
                 .field("children", children)
                 .finish(),
             Self::CustomLayout { delegate, children } => f
@@ -503,6 +566,7 @@ impl std::fmt::Debug for WidgetKind {
                 inherited_ticker,
                 hidden,
                 child,
+                ..
             } => f
                 .debug_struct("Visibility")
                 .field("visible", visible)
@@ -528,6 +592,7 @@ impl std::fmt::Debug for WidgetKind {
                 cursor,
                 shape,
                 child,
+                ..
             } => f
                 .debug_struct("RawScrollbar")
                 .field("controller", controller)
@@ -592,6 +657,16 @@ impl std::fmt::Debug for WidgetKind {
                 .debug_struct("MotionTransform")
                 .field("controller", controller)
                 .finish(),
+            Self::InlineScale {
+                font_size,
+                scaler,
+                child,
+            } => f
+                .debug_struct("InlineScale")
+                .field("font_size", font_size)
+                .field("scaler", scaler)
+                .field("child", child)
+                .finish(),
             Self::Scale {
                 controller, origin, ..
             } => f
@@ -622,6 +697,8 @@ impl std::fmt::Debug for WidgetKind {
                 sigma_x,
                 sigma_y,
                 controller,
+                tile_mode,
+                sample_bounds,
                 enabled,
                 ..
             } => f
@@ -629,13 +706,21 @@ impl std::fmt::Debug for WidgetKind {
                 .field("sigma_x", sigma_x)
                 .field("sigma_y", sigma_y)
                 .field("controller", controller)
+                .field("tile_mode", tile_mode)
+                .field("sample_bounds", sample_bounds)
                 .field("enabled", enabled)
+                .finish(),
+            Self::ViewportStretch { axis, strength, .. } => f
+                .debug_struct("StretchEffect")
+                .field("axis", axis)
+                .field("strength", strength)
                 .finish(),
             Self::DropShadow {
                 offset,
                 sigma_x,
                 sigma_y,
                 color,
+                shadow_only,
                 controller,
                 ..
             } => f
@@ -644,7 +729,15 @@ impl std::fmt::Debug for WidgetKind {
                 .field("sigma_x", sigma_x)
                 .field("sigma_y", sigma_y)
                 .field("color", color)
+                .field("shadow_only", shadow_only)
                 .field("controller", controller)
+                .finish(),
+            Self::ImageFilterChain {
+                stages, enabled, ..
+            } => f
+                .debug_struct("ImageFiltered")
+                .field("stages", stages)
+                .field("enabled", enabled)
                 .finish(),
             Self::ColorFiltered {
                 filter, controller, ..
@@ -665,6 +758,7 @@ impl std::fmt::Debug for WidgetKind {
                 matrix,
                 filter_config,
                 backdrop_key,
+                grouped,
                 ..
             } => f
                 .debug_struct("BackdropFilter")
@@ -674,6 +768,7 @@ impl std::fmt::Debug for WidgetKind {
                 .field("matrix", matrix)
                 .field("filter_config", filter_config)
                 .field("backdrop_key", backdrop_key)
+                .field("grouped", grouped)
                 .finish(),
             Self::AnnotatedRegion { sized, .. } => f
                 .debug_struct("AnnotatedRegion")
@@ -745,6 +840,7 @@ impl PartialEq for ButtonSpec {
             && self.disabled_color == other.disabled_color
             && self.enabled == other.enabled
             && self.focusable_when_disabled == other.focusable_when_disabled
+            && self.autofocus == other.autofocus
             && self.action == other.action
             && self.hover_action == other.hover_action
             && self.exit_action == other.exit_action
@@ -762,6 +858,9 @@ impl PartialEq for ButtonSpec {
 impl PartialEq for TextFieldSpec {
     fn eq(&self, other: &Self) -> bool {
         self.controller == other.controller
+            && same_rc(&self.overlay_config, &other.overlay_config)
+            && self.literal_spans == other.literal_spans
+            && self.inline == other.inline
             && self.group_id == other.group_id
             && self.focus_node == other.focus_node
             && self.autofocus == other.autofocus
@@ -778,8 +877,11 @@ impl PartialEq for TextFieldSpec {
             && self.clip_behavior == other.clip_behavior
             && self.drag_start_behavior == other.drag_start_behavior
             && self.fixed_scroll_offset == other.fixed_scroll_offset
+            && self.scroll_controller == other.scroll_controller
+            && self.scroll_physics == other.scroll_physics
             && self.allow_implicit_caret_scrolling == other.allow_implicit_caret_scrolling
             && self.multiline == other.multiline
+            && self.center_single_line == other.center_single_line
             && self.min_lines == other.min_lines
             && self.max_lines == other.max_lines
             && self.expands == other.expands
@@ -790,6 +892,10 @@ impl PartialEq for TextFieldSpec {
             && self.enabled == other.enabled
             && self.read_only == other.read_only
             && self.renderer_ignores_pointer == other.renderer_ignores_pointer
+            && self.platform_tap_selection == other.platform_tap_selection
+            && self.has_selection_gesture_builder == other.has_selection_gesture_builder
+            && self.selection_gesture_builder_enabled == other.selection_gesture_builder_enabled
+            && self.selection_force_press_enabled == other.selection_force_press_enabled
             && self.obscure_text == other.obscure_text
             && self.obscuring_character == other.obscuring_character
             && self.keyboard_selection_enabled == other.keyboard_selection_enabled
@@ -798,6 +904,8 @@ impl PartialEq for TextFieldSpec {
             && self.cursor_radius == other.cursor_radius
             && self.show_cursor == other.show_cursor
             && self.paint_cursor_above_text == other.paint_cursor_above_text
+            && self.painters == other.painters
+            && self.selection_handle_links == other.selection_handle_links
             && self.cursor_color == other.cursor_color
             && self.mouse_cursor == other.mouse_cursor
             && self.background_cursor_color == other.background_cursor_color
@@ -808,6 +916,7 @@ impl PartialEq for TextFieldSpec {
             && self.text_direction == other.text_direction
             && self.locale == other.locale
             && self.paragraph_layout == other.paragraph_layout
+            && self.infer_autocorrect == other.infer_autocorrect
             && self.traits == other.traits
             && self.scroll_padding == other.scroll_padding
             && self.cursor_opacity_animates == other.cursor_opacity_animates
@@ -815,7 +924,10 @@ impl PartialEq for TextFieldSpec {
             && same_rc(&self.on_submit, &other.on_submit)
             && same_rc(&self.on_tap_outside, &other.on_tap_outside)
             && same_rc(&self.on_tap_up_outside, &other.on_tap_up_outside)
-            && same_rc(&self.on_selection_handle_tapped, &other.on_selection_handle_tapped)
+            && same_rc(
+                &self.on_selection_handle_tapped,
+                &other.on_selection_handle_tapped,
+            )
             && same_rc(&self.on_app_private_command, &other.on_app_private_command)
             && self.content_insertion == other.content_insertion
             && same_rc(&self.edit_transform, &other.edit_transform)
@@ -825,6 +937,7 @@ impl PartialEq for TextFieldSpec {
             && self.legacy_selection_controls == other.legacy_selection_controls
             && self.toolbar_options == other.toolbar_options
             && same_rc(&self.context_menu, &other.context_menu)
+            && self.show_selection_handles == other.show_selection_handles
             && same_rc(&self.selection_handles, &other.selection_handles)
             && self.spell_check == other.spell_check
             && self.spell_check_suppressed == other.spell_check_suppressed
@@ -855,16 +968,24 @@ impl PartialEq for WidgetKind {
                 Self::CustomPaint {
                     size: a,
                     display_list: b,
+                    tight_bounds: left_bounds,
                     painter: p,
                     foreground: left_foreground,
                 },
                 Self::CustomPaint {
                     size: c,
                     display_list: d,
+                    tight_bounds: right_bounds,
                     painter: q,
                     foreground: right_foreground,
                 },
-            ) => a == c && b == d && p == q && left_foreground == right_foreground,
+            ) => {
+                a == c
+                    && b == d
+                    && left_bounds == right_bounds
+                    && p == q
+                    && left_foreground == right_foreground
+            }
             (
                 Self::Limited {
                     max_width: a,
@@ -906,13 +1027,23 @@ impl PartialEq for WidgetKind {
                     controller: a,
                     child: b,
                     context_menu: e,
+                    focus_node: g,
+                    selection_handles: i,
                 },
                 Self::SelectionArea {
                     controller: c,
                     child: d,
                     context_menu: f,
+                    focus_node: h,
+                    selection_handles: j,
                 },
-            ) => a == c && b == d && crate::util::same_rc(e, f),
+            ) => {
+                a == c
+                    && b == d
+                    && g == h
+                    && crate::util::same_rc(e, f)
+                    && crate::util::same_rc(i, j)
+            }
             (
                 Self::SelectionContainer {
                     delegate: a,
@@ -946,13 +1077,15 @@ impl PartialEq for WidgetKind {
                     label_style: a,
                     max_nodes: b,
                     child: c,
+                    input,
                 },
                 Self::SemanticsDebugger {
                     label_style: d,
                     max_nodes: e,
                     child: f,
+                    input: newer,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && Rc::ptr_eq(input, newer),
             (
                 Self::Overflow {
                     min_width: a,
@@ -994,7 +1127,18 @@ impl PartialEq for WidgetKind {
             (Self::ProxyLayout { mode: a, child: b }, Self::ProxyLayout { mode: c, child: d }) => {
                 a == c && b == d
             }
-            (Self::RepaintBoundary { child: a }, Self::RepaintBoundary { child: b }) => a == b,
+            (
+                Self::RepaintBoundary {
+                    child: a,
+                    enabled: ae,
+                    snapshot: ar,
+                },
+                Self::RepaintBoundary {
+                    child: b,
+                    enabled: be,
+                    snapshot: br,
+                },
+            ) => a == b && ae == be && ar == br,
             (
                 Self::AnimationTicker {
                     controller: a,
@@ -1098,7 +1242,11 @@ impl PartialEq for WidgetKind {
                     default_column_width: dcw,
                     default_vertical_alignment: dva,
                     text_direction: tda,
+                    text_baseline: tba,
                     border: ba,
+                    explicit_row_keys: row_a,
+                    row_decoration_slots: decor_a,
+                    sparse_grid: grid_a,
                     children: d,
                 },
                 Self::Table {
@@ -1109,11 +1257,27 @@ impl PartialEq for WidgetKind {
                     default_column_width: dcx,
                     default_vertical_alignment: dvb,
                     text_direction: tdb,
+                    text_baseline: tbb,
                     border: bb,
+                    explicit_row_keys: row_b,
+                    row_decoration_slots: decor_b,
+                    sparse_grid: grid_b,
                     children: h,
                 },
             ) => {
-                a == e && b == f && c == g && cw == cx && dcw == dcx && dva == dvb && tda == tdb && ba == bb && d == h
+                a == e
+                    && b == f
+                    && c == g
+                    && cw == cx
+                    && dcw == dcx
+                    && dva == dvb
+                    && tda == tdb
+                    && tba == tbb
+                    && ba == bb
+                    && row_a == row_b
+                    && decor_a == decor_b
+                    && grid_a == grid_b
+                    && d == h
             }
             (
                 Self::Colored {
@@ -1133,7 +1297,10 @@ impl PartialEq for WidgetKind {
                     background: b,
                     border: c,
                     radius: d,
+                    resolve_paint_radius: source_directional_radius,
                     child: e,
+                    paint_child: source_painter,
+                    paint_position: source_position,
                     hit_decoration: source_hit,
                 },
                 Self::Decorated {
@@ -1141,10 +1308,23 @@ impl PartialEq for WidgetKind {
                     background: g,
                     border: h,
                     radius: i,
+                    resolve_paint_radius: target_directional_radius,
                     child: j,
+                    paint_child: target_painter,
+                    paint_position: target_position,
                     hit_decoration: target_hit,
                 },
-            ) => a == f && b == g && c == h && d == i && e == j && source_hit == target_hit,
+            ) => {
+                a == f
+                    && b == g
+                    && c == h
+                    && d == i
+                    && e == j
+                    && source_directional_radius == target_directional_radius
+                    && source_painter == target_painter
+                    && source_position == target_position
+                    && source_hit == target_hit
+            }
             (
                 Self::Banner {
                     message: a,
@@ -1172,10 +1352,14 @@ impl PartialEq for WidgetKind {
                 Self::Text {
                     text: a,
                     style: b,
+                    style_source: left_style_source,
                     align: c,
+                    text_width_basis: left_width_basis,
                     soft_wrap: d,
                     max_lines: e,
                     overflow: f,
+                    selection_color: source_selection_color,
+                    device_pixel_ratio: source_pixel_ratio,
                     text_direction: m,
                     text_height_behavior: q,
                     hyphens: left_hyphens,
@@ -1188,10 +1372,14 @@ impl PartialEq for WidgetKind {
                 Self::Text {
                     text: g,
                     style: h,
+                    style_source: right_style_source,
                     align: i,
+                    text_width_basis: right_width_basis,
                     soft_wrap: j,
                     max_lines: k,
                     overflow: l,
+                    selection_color: target_selection_color,
+                    device_pixel_ratio: target_pixel_ratio,
                     text_direction: n,
                     text_height_behavior: r,
                     hyphens: right_hyphens,
@@ -1208,6 +1396,10 @@ impl PartialEq for WidgetKind {
                     && d == j
                     && e == k
                     && f == l
+                    && left_style_source == right_style_source
+                    && left_width_basis == right_width_basis
+                    && source_selection_color == target_selection_color
+                    && source_pixel_ratio == target_pixel_ratio
                     && m == n
                     && q == r
                     && left_hyphens == right_hyphens
@@ -1220,16 +1412,19 @@ impl PartialEq for WidgetKind {
             (
                 Self::Baseline {
                     baseline: a,
+                    baseline_type: at,
                     child: b,
                 },
                 Self::Baseline {
                     baseline: c,
+                    baseline_type: ct,
                     child: d,
                 },
-            ) => a == c && b == d,
+            ) => a == c && at == ct && b == d,
             (
                 Self::Image {
                     image: a,
+                    debug_image_label: a_label,
                     width: b,
                     height: c,
                     scale: s,
@@ -1237,13 +1432,16 @@ impl PartialEq for WidgetKind {
                     repeat: e,
                     alignment: k,
                     sampling: m,
+                    is_anti_alias: aa,
                     blend_mode: o,
                     center_slice: q,
                     match_text_direction: u,
                     source_effects: m_effects,
+                    opacity_animation: old_opacity,
                 },
                 Self::Image {
                     image: f,
+                    debug_image_label: f_label,
                     width: g,
                     height: h,
                     scale: t,
@@ -1251,10 +1449,12 @@ impl PartialEq for WidgetKind {
                     repeat: j,
                     alignment: l,
                     sampling: n,
+                    is_anti_alias: aa_next,
                     blend_mode: p,
                     center_slice: r,
                     match_text_direction: v,
                     source_effects: n_effects,
+                    opacity_animation: new_opacity,
                 },
             ) => {
                 a == f
@@ -1266,21 +1466,31 @@ impl PartialEq for WidgetKind {
                     && k == l
                     && m == n
                     && o == p
+                    && aa == aa_next
                     && q == r
                     && u == v
+                    && a_label == f_label
                     && m_effects == n_effects
+                    && old_opacity == new_opacity
             }
             (Self::TextField(left), Self::TextField(right)) => left == right,
             (
                 Self::Padding {
                     padding: a,
+                    custom_border: a_border,
                     child: b,
                 },
                 Self::Padding {
                     padding: c,
+                    custom_border: c_border,
                     child: d,
                 },
-            ) => a == c && b == d,
+            ) => {
+                a == c
+                    && std::mem::discriminant(a) == std::mem::discriminant(c)
+                    && a_border == c_border
+                    && b == d
+            }
             (
                 Self::Fractional {
                     width_factor: a,
@@ -1367,13 +1577,17 @@ impl PartialEq for WidgetKind {
             (
                 Self::Constrained {
                     constraints: a,
+                    fill_axes: a_fill,
+                    is_sized_box: sized_a,
                     child: b,
                 },
                 Self::Constrained {
                     constraints: c,
+                    fill_axes: b_fill,
+                    is_sized_box: sized_b,
                     child: d,
                 },
-            ) => a == c && b == d,
+            ) => a == c && a_fill == b_fill && b == d && sized_a == sized_b,
             (
                 Self::Unconstrained {
                     constrained_axis: a,
@@ -1395,6 +1609,9 @@ impl PartialEq for WidgetKind {
             (
                 Self::Scroll {
                     controller: a,
+                    restoration_id: restoration_a,
+                    primary_selection: primary_a,
+                    owns_scroll_position: owns_position_a,
                     axis: e,
                     reverse: f,
                     physics: g,
@@ -1408,6 +1625,9 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Scroll {
                     controller: c,
+                    restoration_id: restoration_b,
+                    primary_selection: primary_b,
+                    owns_scroll_position: owns_position_b,
                     axis: h,
                     reverse: i,
                     physics: j,
@@ -1421,6 +1641,9 @@ impl PartialEq for WidgetKind {
                 },
             ) => {
                 a == c
+                    && restoration_a == restoration_b
+                    && primary_a == primary_b
+                    && owns_position_a == owns_position_b
                     && e == h
                     && f == i
                     && g == j
@@ -1438,6 +1661,7 @@ impl PartialEq for WidgetKind {
                     style: b,
                     cursor: c,
                     shape: i,
+                    notification_snapshot: snapshot_a,
                     child: d,
                 },
                 Self::RawScrollbar {
@@ -1445,9 +1669,10 @@ impl PartialEq for WidgetKind {
                     style: f,
                     cursor: g,
                     shape: j,
+                    notification_snapshot: snapshot_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && d == h && i == j,
+            ) => a == e && b == f && c == g && d == h && i == j && snapshot_a == snapshot_b,
             (Self::ListWheelScrollView { config: a }, Self::ListWheelScrollView { config: b }) => {
                 a == b
             }
@@ -1506,6 +1731,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::Transform {
                     transform: a,
+                    source_matrix: source_a,
                     origin: b,
                     alignment: aa,
                     fraction: c,
@@ -1516,6 +1742,7 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Transform {
                     transform: f,
+                    source_matrix: source_b,
                     origin: g,
                     alignment: af,
                     fraction: h,
@@ -1524,7 +1751,17 @@ impl PartialEq for WidgetKind {
                     filter_quality: r,
                     child: j,
                 },
-            ) => a == f && b == g && aa == af && c == h && d == i && k == l && q == r && e == j,
+            ) => {
+                a == f
+                    && source_a == source_b
+                    && b == g
+                    && aa == af
+                    && c == h
+                    && d == i
+                    && k == l
+                    && q == r
+                    && e == j
+            }
             (
                 Self::CustomLayout {
                     delegate: a,
@@ -1548,6 +1785,18 @@ impl PartialEq for WidgetKind {
                     child: d,
                 },
             ) => a == c && b == d,
+            (
+                Self::InlineScale {
+                    font_size: a,
+                    scaler: b,
+                    child: c,
+                },
+                Self::InlineScale {
+                    font_size: d,
+                    scaler: e,
+                    child: f,
+                },
+            ) => a == d && b == e && c == f,
             (
                 Self::Scale {
                     controller: a,
@@ -1611,6 +1860,9 @@ impl PartialEq for WidgetKind {
                     sigma_x: a,
                     sigma_y: b,
                     controller: c,
+                    profile: mask,
+                    tile_mode: t,
+                    sample_bounds: r,
                     enabled: active,
                     child: d,
                 },
@@ -1618,10 +1870,34 @@ impl PartialEq for WidgetKind {
                     sigma_x: e,
                     sigma_y: f,
                     controller: g,
+                    profile: next_mask,
+                    tile_mode: next_t,
+                    sample_bounds: next_r,
                     enabled: next_active,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && active == next_active && d == h,
+            ) => {
+                a == e
+                    && b == f
+                    && c == g
+                    && mask == next_mask
+                    && t == next_t
+                    && r == next_r
+                    && active == next_active
+                    && d == h
+            }
+            (
+                Self::ViewportStretch {
+                    axis,
+                    strength,
+                    child,
+                },
+                Self::ViewportStretch {
+                    axis: next_axis,
+                    strength: next_strength,
+                    child: next_child,
+                },
+            ) => axis == next_axis && strength == next_strength && child == next_child,
             (
                 Self::DropShadow {
                     offset: a,
@@ -1630,6 +1906,7 @@ impl PartialEq for WidgetKind {
                     color: d,
                     controller: e,
                     child: f,
+                    shadow_only: a_only,
                 },
                 Self::DropShadow {
                     offset: g,
@@ -1638,20 +1915,35 @@ impl PartialEq for WidgetKind {
                     color: j,
                     controller: k,
                     child: l,
+                    shadow_only: b_only,
                 },
-            ) => a == g && b == h && c == i && d == j && e == k && f == l,
+            ) => a == g && b == h && c == i && d == j && e == k && f == l && a_only == b_only,
+            (
+                Self::ImageFilterChain {
+                    stages: before,
+                    enabled: was_enabled,
+                    child: old_child,
+                },
+                Self::ImageFilterChain {
+                    stages: after,
+                    enabled,
+                    child,
+                },
+            ) => before == after && was_enabled == enabled && old_child == child,
             (
                 Self::ColorFiltered {
                     filter: a,
                     controller: b,
                     child: c,
+                    source_bounded: bounded_a,
                 },
                 Self::ColorFiltered {
                     filter: d,
                     controller: e,
                     child: f,
+                    source_bounded: bounded_b,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && bounded_a == bounded_b,
             (Self::Blend { mode: a, child: b }, Self::Blend { mode: c, child: d }) => {
                 a == c && b == d
             }
@@ -1675,6 +1967,7 @@ impl PartialEq for WidgetKind {
                     matrix: m,
                     filter_config: p,
                     backdrop_key: k,
+                    grouped: grouped_a,
                     child: d,
                 },
                 Self::BackdropFilter {
@@ -1684,9 +1977,19 @@ impl PartialEq for WidgetKind {
                     matrix: n,
                     filter_config: q,
                     backdrop_key: l,
+                    grouped: grouped_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && m == n && p == q && k == l && d == h,
+            ) => {
+                a == e
+                    && b == f
+                    && c == g
+                    && m == n
+                    && p == q
+                    && k == l
+                    && grouped_a == grouped_b
+                    && d == h
+            }
             (
                 Self::AnnotatedRegion {
                     annotation: a,
@@ -1726,22 +2029,26 @@ impl PartialEq for WidgetKind {
                     alignment: a,
                     width_factor: b,
                     height_factor: c,
+                    is_center: center_a,
                     child: d,
                 },
                 Self::Align {
                     alignment: e,
                     width_factor: f,
                     height_factor: g,
+                    is_center: center_b,
                     child: h,
                 },
-            ) => a == e && b == f && c == g && d == h,
+            ) => a == e && b == f && c == g && d == h && center_a == center_b,
             (
                 Self::Flex {
                     axis: a,
+                    fixed_axis: fixed_a,
                     main_axis_alignment: b,
                     main_axis_size: c,
                     cross_axis_alignment: d,
                     text_direction: e,
+                    text_baseline: s,
                     vertical_direction: f,
                     spacing: g,
                     clip_behavior: q,
@@ -1749,10 +2056,12 @@ impl PartialEq for WidgetKind {
                 },
                 Self::Flex {
                     axis: i,
+                    fixed_axis: fixed_b,
                     main_axis_alignment: j,
                     main_axis_size: k,
                     cross_axis_alignment: l,
                     text_direction: m,
+                    text_baseline: t,
                     vertical_direction: n,
                     spacing: o,
                     clip_behavior: r,
@@ -1768,19 +2077,23 @@ impl PartialEq for WidgetKind {
                     && g == o
                     && h == p
                     && q == r
+                    && s == t
+                    && fixed_a == fixed_b
             }
             (
                 Self::Flexible {
                     flex: a,
                     fit: b,
+                    is_expanded: expanded_a,
                     child: c,
                 },
                 Self::Flexible {
                     flex: d,
                     fit: e,
+                    is_expanded: expanded_b,
                     child: f,
                 },
-            ) => a == d && b == e && c == f,
+            ) => a == d && b == e && c == f && expanded_a == expanded_b,
 
             (
                 Self::Stack {
@@ -1900,6 +2213,7 @@ impl PartialEq for WidgetKind {
             (
                 Self::LayoutBuilder {
                     builder: a,
+                    rebuild_key: rebuild_a,
                     environment: c,
                     environment_boundary: g,
                     revision: e,
@@ -1907,9 +2221,12 @@ impl PartialEq for WidgetKind {
                     retained: k,
                     static_child: _,
                     direction_requirement: m,
+                    preview_layout: policy_a,
+                    ..
                 },
                 Self::LayoutBuilder {
                     builder: b,
+                    rebuild_key: rebuild_b,
                     environment: d,
                     environment_boundary: h,
                     revision: f,
@@ -1917,9 +2234,12 @@ impl PartialEq for WidgetKind {
                     retained: l,
                     static_child: _,
                     direction_requirement: n,
+                    preview_layout: policy_b,
+                    ..
                 },
             ) => {
                 Rc::ptr_eq(a, b)
+                    && rebuild_a == rebuild_b
                     && match (c, d) {
                         (Some(x), Some(y)) => Rc::ptr_eq(&x.value, &y.value),
                         (None, None) => true,
@@ -1930,6 +2250,7 @@ impl PartialEq for WidgetKind {
                     && i == j
                     && same_rc(k, l)
                     && m == n
+                    && policy_a == policy_b
             }
             (
                 Self::Visibility {
@@ -1937,6 +2258,7 @@ impl PartialEq for WidgetKind {
                     visible: a,
                     reported_visible: report_a,
                     inherited_ticker: ticker_a,
+                    sliver_topology: topology_a,
                     child: b,
                 },
                 Self::Visibility {
@@ -1944,9 +2266,17 @@ impl PartialEq for WidgetKind {
                     visible: c,
                     reported_visible: report_b,
                     inherited_ticker: ticker_b,
+                    sliver_topology: topology_b,
                     child: d,
                 },
-            ) => a == c && b == d && policy_a == policy_b && report_a == report_b && ticker_a == ticker_b,
+            ) => {
+                a == c
+                    && b == d
+                    && policy_a == policy_b
+                    && report_a == report_b
+                    && ticker_a == ticker_b
+                    && topology_a == topology_b
+            }
             (
                 Self::AspectRatio { ratio: a, child: b },
                 Self::AspectRatio { ratio: c, child: d },
@@ -2038,6 +2368,7 @@ fn gesture_callbacks_eq(left: &GestureCallbacks, right: &GestureCallbacks) -> bo
         && same_rc(&left.on_focus_raw_key, &right.on_focus_raw_key)
         && left.focus_key_handler_owner == right.focus_key_handler_owner
         && left.focus_node_widget_properties == right.focus_node_widget_properties
+        && left.focus_scope_directional_edge == right.focus_scope_directional_edge
         && left.focus_parent_node == right.focus_parent_node
         && same_rc(&left.on_key_repeat, &right.on_key_repeat)
         && same_rc(&left.on_key_up, &right.on_key_up)
@@ -2050,6 +2381,7 @@ fn gesture_callbacks_eq(left: &GestureCallbacks, right: &GestureCallbacks) -> bo
             &left.on_shortcut_with_keyboard_state,
             &right.on_shortcut_with_keyboard_state,
         )
+        && left.application_shortcut_registrar == right.application_shortcut_registrar
         && same_rc(&left.shortcut_scope, &right.shortcut_scope)
         && same_rc(&left.action_scope, &right.action_scope)
         && same_rc(&left.mount_action_listener, &right.mount_action_listener)
@@ -2078,6 +2410,8 @@ fn gesture_callbacks_eq(left: &GestureCallbacks, right: &GestureCallbacks) -> bo
 pub(crate) enum WidgetType {
     CustomSingleChildLayout,
     CustomMultiChildLayout,
+    SlottedRenderObjectWidget,
+    RenderObjectWidget,
     Flow,
     LayoutId,
     Box,
@@ -2089,6 +2423,7 @@ pub(crate) enum WidgetType {
     Image,
     Button,
     Text,
+    RichText,
     SelectableText,
     SelectionArea,
     SelectionContainer,
@@ -2098,6 +2433,7 @@ pub(crate) enum WidgetType {
     TextField,
     Padding,
     Constrained,
+    SizedBox,
     Limited,
     Placeholder,
     Overflow,
@@ -2130,8 +2466,12 @@ pub(crate) enum WidgetType {
     IgnorePointer,
     AbsorbPointer,
     Align,
+    Center,
     Flex,
+    Row,
+    Column,
     Flexible,
+    Expanded,
     Wrap,
     ListBody,
     OverflowBar,
@@ -2145,7 +2485,11 @@ pub(crate) enum WidgetType {
     ClipPath,
     LayoutBuilder,
     StatefulBuilder,
+    Title,
     Visibility,
+    SliverVisibilitySized,
+    SliverVisibilityOffstage,
+    SliverVisibilityTickerOffstage,
     AspectRatio,
     SizeObserver,
     Scroll,
@@ -2161,12 +2505,14 @@ pub(crate) enum WidgetType {
     SliverViewport,
     Translate,
     Transform,
+    InlineScale,
     Scale,
     Affine,
     Rotation,
     FittedBox,
     Opacity,
     Blur,
+    ViewportStretch,
     DropShadow,
     ColorFiltered,
     Blend,
@@ -2188,6 +2534,7 @@ impl WidgetType {
             Self::Image => "Image",
             Self::Button => "Button",
             Self::Text => "Text",
+            Self::RichText => "RichText",
             Self::SelectableText => "SelectableText",
             Self::SelectionArea => "SelectionArea",
             Self::SelectionContainer => "SelectionContainer",
@@ -2197,6 +2544,7 @@ impl WidgetType {
             Self::TextField => "TextField",
             Self::Padding => "Padding",
             Self::Constrained => "ConstrainedBox",
+            Self::SizedBox => "SizedBox",
             Self::Limited => "LimitedBox",
             Self::Placeholder => "Placeholder",
             Self::Overflow => "OverflowBox",
@@ -2229,8 +2577,12 @@ impl WidgetType {
             Self::IgnorePointer => "IgnorePointer",
             Self::AbsorbPointer => "AbsorbPointer",
             Self::Align => "Align",
+            Self::Center => "Center",
             Self::Flex => "Flex",
+            Self::Row => "Row",
+            Self::Column => "Column",
             Self::Flexible => "Flexible",
+            Self::Expanded => "Expanded",
             Self::Wrap => "Wrap",
             Self::ListBody => "ListBody",
             Self::OverflowBar => "OverflowBar",
@@ -2239,6 +2591,8 @@ impl WidgetType {
             Self::CustomSingleChildLayout => "CustomSingleChildLayout",
             Self::CustomMultiChildLayout => "CustomMultiChildLayout",
             Self::Flow => "Flow",
+            Self::SlottedRenderObjectWidget => "SlottedRenderObjectWidget",
+            Self::RenderObjectWidget => "RenderObjectWidget",
             Self::LayoutId => "LayoutId",
             Self::Positioned => "Positioned",
             Self::IndexedStack => "IndexedStack",
@@ -2248,7 +2602,11 @@ impl WidgetType {
             Self::ClipPath => "ClipPath",
             Self::LayoutBuilder => "LayoutBuilder",
             Self::StatefulBuilder => "StatefulBuilder",
-            Self::Visibility => "Visibility",
+            Self::Title => "Title",
+            Self::Visibility
+            | Self::SliverVisibilitySized
+            | Self::SliverVisibilityOffstage
+            | Self::SliverVisibilityTickerOffstage => "Visibility",
             Self::AspectRatio => "AspectRatio",
             Self::SizeObserver => "SizeObserver",
             Self::Scroll => "ScrollView",
@@ -2264,12 +2622,14 @@ impl WidgetType {
             Self::SliverViewport => "SliverViewport",
             Self::Translate => "Translate",
             Self::Transform => "Transform",
+            Self::InlineScale => "InlineScale",
             Self::Scale => "ScaleTransition",
             Self::Affine => "MotionTransform",
             Self::Rotation => "RotationTransition",
             Self::FittedBox => "FittedBox",
             Self::Opacity => "Opacity",
             Self::Blur => "ImageFiltered",
+            Self::ViewportStretch => "StretchEffect",
             Self::DropShadow => "DropShadow",
             Self::ColorFiltered => "ColorFiltered",
             Self::Blend => "Blend",
@@ -2312,7 +2672,9 @@ pub(crate) enum WidgetChildren<'a> {
     None,
     Optional(Option<&'a Widget>),
     Single(&'a Widget),
+    Pair(&'a Widget, &'a Widget),
     Many(&'a [Widget]),
+    ManyWithTail(&'a [Widget], &'a Widget),
     Dynamic,
 }
 
@@ -2322,7 +2684,7 @@ impl WidgetChildren<'_> {
             Self::None => ChildShape::None,
             Self::Optional(_) => ChildShape::Optional,
             Self::Single(_) => ChildShape::Single,
-            Self::Many(_) => ChildShape::Many,
+            Self::Pair(..) | Self::Many(_) | Self::ManyWithTail(..) => ChildShape::Many,
             Self::Dynamic => ChildShape::Dynamic,
         }
     }
@@ -2336,7 +2698,9 @@ impl WidgetChildren<'_> {
             Self::None | Self::Dynamic => 0,
             Self::Optional(child) => usize::from(child.is_some()),
             Self::Single(_) => 1,
+            Self::Pair(..) => 2,
             Self::Many(children) => children.len(),
+            Self::ManyWithTail(children, _) => children.len() + 1,
         }
     }
 }
@@ -2344,7 +2708,9 @@ impl WidgetChildren<'_> {
 pub(crate) enum WidgetChildrenIter<'a> {
     None,
     One(Option<&'a Widget>),
+    Pair(Option<&'a Widget>, Option<&'a Widget>),
     Many(std::slice::Iter<'a, Widget>),
+    ManyWithTail(std::slice::Iter<'a, Widget>, Option<&'a Widget>),
 }
 
 impl<'a> Iterator for WidgetChildrenIter<'a> {
@@ -2354,7 +2720,9 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
         match self {
             Self::None => None,
             Self::One(child) => child.take(),
+            Self::Pair(first, second) => first.take().or_else(|| second.take()),
             Self::Many(children) => children.next(),
+            Self::ManyWithTail(children, tail) => children.next().or_else(|| tail.take()),
         }
     }
 
@@ -2362,9 +2730,25 @@ impl<'a> Iterator for WidgetChildrenIter<'a> {
         let len = match self {
             Self::None => 0,
             Self::One(child) => usize::from(child.is_some()),
+            Self::Pair(first, second) => {
+                usize::from(first.is_some()) + usize::from(second.is_some())
+            }
             Self::Many(children) => children.len(),
+            Self::ManyWithTail(children, tail) => children.len() + usize::from(tail.is_some()),
         };
         (len, Some(len))
+    }
+}
+
+impl DoubleEndedIterator for WidgetChildrenIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::None => None,
+            Self::One(child) => child.take(),
+            Self::Pair(first, second) => second.take().or_else(|| first.take()),
+            Self::Many(children) => children.next_back(),
+            Self::ManyWithTail(children, tail) => tail.take().or_else(|| children.next_back()),
+        }
     }
 }
 
@@ -2379,7 +2763,11 @@ impl<'a> IntoIterator for WidgetChildren<'a> {
             Self::None | Self::Dynamic => WidgetChildrenIter::None,
             Self::Optional(child) => WidgetChildrenIter::One(child),
             Self::Single(child) => WidgetChildrenIter::One(Some(child)),
+            Self::Pair(first, second) => WidgetChildrenIter::Pair(Some(first), Some(second)),
             Self::Many(children) => WidgetChildrenIter::Many(children.iter()),
+            Self::ManyWithTail(children, tail) => {
+                WidgetChildrenIter::ManyWithTail(children.iter(), Some(tail))
+            }
         }
     }
 }
@@ -2408,12 +2796,15 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Decorated { child, .. } => (
-                WidgetType::Decorated,
-                Visual,
-                Single,
-                WidgetChildren::Single(child),
-            ),
+            WidgetKind::Decorated {
+                child, paint_child, ..
+            } => {
+                let children = match (child.as_ref(), paint_child.as_ref()) {
+                    (Some(child), Some(painter)) => WidgetChildren::Pair(child, painter),
+                    (child, painter) => WidgetChildren::Optional(child.or(painter)),
+                };
+                (WidgetType::Decorated, Visual, children.shape(), children)
+            }
             WidgetKind::Banner { child, .. } => (
                 WidgetType::Banner,
                 Visual,
@@ -2426,11 +2817,22 @@ impl WidgetKind {
                 Optional,
                 WidgetChildren::Optional(spec.child.as_ref()),
             ),
-            WidgetKind::Text { inline, .. } => match inline {
-                // A rich paragraph's `WidgetSpan` children (Flutter `RichText`).
-                Some(inline) => (WidgetType::Text, Visual, Many, ManyChildren(&inline.1)),
-                Option::None => (WidgetType::Text, Visual, None, NoChildren),
-            },
+            WidgetKind::Text {
+                inline,
+                style_source,
+                ..
+            } => {
+                // Text.rich uses Text's inherited descriptor. Raw RichText
+                // still uses the same render path but owns a separate element.
+                let widget_type = match style_source {
+                    crate::tree::specs::TextStyleSource::Inherited => WidgetType::Text,
+                    crate::tree::specs::TextStyleSource::Explicit => WidgetType::RichText,
+                };
+                match inline {
+                    Some(inline) => (widget_type, Visual, Many, ManyChildren(&inline.1)),
+                    Option::None => (widget_type, Visual, None, NoChildren),
+                }
+            }
             WidgetKind::SelectableText { .. } => {
                 (WidgetType::SelectableText, Visual, None, NoChildren)
             }
@@ -2465,16 +2867,41 @@ impl WidgetKind {
                 WidgetChildren::Single(child),
             ),
             WidgetKind::Image { .. } => (WidgetType::Image, Visual, None, NoChildren),
-            WidgetKind::TextField(_) => (WidgetType::TextField, Visual, None, NoChildren),
+            WidgetKind::TextField(spec) => match (&spec.inline, &spec.mounted_overlays) {
+                (Some(inline), Some(overlays)) => (
+                    WidgetType::TextField,
+                    Visual,
+                    Many,
+                    WidgetChildren::ManyWithTail(&inline.1, &overlays.child),
+                ),
+                (Some(inline), Option::None) => {
+                    (WidgetType::TextField, Visual, Many, ManyChildren(&inline.1))
+                }
+                (Option::None, Some(overlays)) => (
+                    WidgetType::TextField,
+                    Visual,
+                    Single,
+                    WidgetChildren::Single(&overlays.child),
+                ),
+                (Option::None, Option::None) => (WidgetType::TextField, Visual, None, NoChildren),
+            },
 
             WidgetKind::Padding { child, .. } => (
                 WidgetType::Padding,
                 Layout,
-                Single,
-                WidgetChildren::Single(child),
+                Optional,
+                WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Constrained { child, .. } => (
-                WidgetType::Constrained,
+            WidgetKind::Constrained {
+                child,
+                is_sized_box,
+                ..
+            } => (
+                if *is_sized_box {
+                    WidgetType::SizedBox
+                } else {
+                    WidgetType::Constrained
+                },
                 Layout,
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
@@ -2524,9 +2951,21 @@ impl WidgetKind {
                     (
                         ChildLayoutMode::IntrinsicWidth { .. } | ChildLayoutMode::IntrinsicHeight,
                         child,
-                    ) => (widget_type, Layout, Optional, WidgetChildren::Optional(child)),
-                    (_, Some(child)) => (widget_type, Layout, Single, WidgetChildren::Single(child)),
-                    (_, child) => (widget_type, Layout, Optional, WidgetChildren::Optional(child)),
+                    ) => (
+                        widget_type,
+                        Layout,
+                        Optional,
+                        WidgetChildren::Optional(child),
+                    ),
+                    (_, Some(child)) => {
+                        (widget_type, Layout, Single, WidgetChildren::Single(child))
+                    }
+                    (_, child) => (
+                        widget_type,
+                        Layout,
+                        Optional,
+                        WidgetChildren::Optional(child),
+                    ),
                 }
             }
             WidgetKind::Fractional { child, .. } => (
@@ -2541,7 +2980,7 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::RepaintBoundary { child } => (
+            WidgetKind::RepaintBoundary { child, .. } => (
                 WidgetType::RepaintBoundary,
                 Layout,
                 Single,
@@ -2589,17 +3028,40 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Align { child, .. } => (
-                WidgetType::Align,
+            WidgetKind::Align {
+                is_center, child, ..
+            } => (
+                if *is_center {
+                    WidgetType::Center
+                } else {
+                    WidgetType::Align
+                },
                 Layout,
                 Optional,
                 WidgetChildren::Optional(child.as_ref()),
             ),
-            WidgetKind::Flex { children, .. } => {
-                (WidgetType::Flex, Layout, Many, ManyChildren(children))
+            WidgetKind::Flex {
+                axis,
+                fixed_axis,
+                children,
+                ..
+            } => {
+                // Flex can change direction without changing descriptor type.
+                let widget_type = match (fixed_axis, axis) {
+                    (true, Axis::Horizontal) => WidgetType::Row,
+                    (true, Axis::Vertical) => WidgetType::Column,
+                    (false, _) => WidgetType::Flex,
+                };
+                (widget_type, Layout, Many, ManyChildren(children))
             }
-            WidgetKind::Flexible { child, .. } => (
-                WidgetType::Flexible,
+            WidgetKind::Flexible {
+                child, is_expanded, ..
+            } => (
+                if *is_expanded {
+                    WidgetType::Expanded
+                } else {
+                    WidgetType::Flexible
+                },
                 Layout,
                 Single,
                 WidgetChildren::Single(child),
@@ -2631,8 +3093,14 @@ impl WidgetKind {
                         WidgetType::CustomMultiChildLayout
                     }
                     crate::custom_layout::CustomLayoutDelegate::Flow(_) => WidgetType::Flow,
+                    crate::custom_layout::CustomLayoutDelegate::Slotted(_) => {
+                        WidgetType::SlottedRenderObjectWidget
+                    }
                     crate::custom_layout::CustomLayoutDelegate::ChildSized(_) => {
                         WidgetType::CustomSingleChildLayout
+                    }
+                    crate::custom_layout::CustomLayoutDelegate::RenderBox(_) => {
+                        WidgetType::RenderObjectWidget
                     }
                 };
                 (widget_type, Layout, Many, ManyChildren(children))
@@ -2684,17 +3152,36 @@ impl WidgetKind {
                     slot.is_state::<crate::stateful_builder::StatefulBuilderState>()
                 }) {
                     WidgetType::StatefulBuilder
+                } else if retained
+                    .as_ref()
+                    .is_some_and(|slot| slot.is_state::<crate::app_shell::MountedTitle>())
+                {
+                    WidgetType::Title
                 } else {
                     WidgetType::LayoutBuilder
                 };
                 (kind, Layout, Dynamic, DynamicChildren)
             }
-            WidgetKind::Visibility { child, .. } => (
-                WidgetType::Visibility,
-                Layout,
-                Single,
-                WidgetChildren::Single(child),
-            ),
+            WidgetKind::Visibility {
+                child,
+                sliver_topology,
+                ..
+            } => {
+                use crate::tree::VisibilityRetentionTopology;
+                let kind = match sliver_topology {
+                    Option::None => WidgetType::Visibility,
+                    Some(VisibilityRetentionTopology::MaintainedSize) => {
+                        WidgetType::SliverVisibilitySized
+                    }
+                    Some(VisibilityRetentionTopology::Offstage) => {
+                        WidgetType::SliverVisibilityOffstage
+                    }
+                    Some(VisibilityRetentionTopology::OffstageWithTickerGate) => {
+                        WidgetType::SliverVisibilityTickerOffstage
+                    }
+                };
+                (kind, Layout, Single, WidgetChildren::Single(child))
+            }
             WidgetKind::AspectRatio { child, .. } => (
                 WidgetType::AspectRatio,
                 Layout,
@@ -2784,6 +3271,12 @@ impl WidgetKind {
             WidgetKind::Transform { child, .. } => (
                 WidgetType::Transform,
                 Effects,
+                Optional,
+                WidgetChildren::Optional(child.as_ref()),
+            ),
+            WidgetKind::InlineScale { child, .. } => (
+                WidgetType::InlineScale,
+                Effects,
                 Single,
                 WidgetChildren::Single(child),
             ),
@@ -2817,8 +3310,14 @@ impl WidgetKind {
                 Single,
                 WidgetChildren::Single(child),
             ),
-            WidgetKind::Blur { child, .. } => (
+            WidgetKind::Blur { child, .. } | WidgetKind::ImageFilterChain { child, .. } => (
                 WidgetType::Blur,
+                Effects,
+                Single,
+                WidgetChildren::Single(child),
+            ),
+            WidgetKind::ViewportStretch { child, .. } => (
+                WidgetType::ViewportStretch,
                 Effects,
                 Single,
                 WidgetChildren::Single(child),

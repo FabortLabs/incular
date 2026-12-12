@@ -126,9 +126,9 @@ fn train_notifies_status_listener_on_direction_start_and_immediate_return() {
     let _subscription = animation.observe_status(move |status| recorded.borrow_mut().push(status));
     assert!(statuses.borrow().is_empty());
 
-    let _ = parent.forward_on_next_tick();
+    parent.forward_on_next_tick();
     let forward = statuses.take();
-    let _ = parent.reverse_on_next_tick();
+    parent.reverse_on_next_tick();
     let reverse = statuses.take();
     assert_eq!(
         (forward, reverse),
@@ -147,8 +147,8 @@ fn proxy_channels_follow_only_changed_values_and_statuses_when_swapping_parents(
     let equal = controller(0.5);
     let backwards = controller(0.5);
     let changed = controller(0.75);
-    let _ = backwards.reverse_on_next_tick();
-    let _ = changed.reverse_on_next_tick();
+    backwards.reverse_on_next_tick();
+    changed.reverse_on_next_tick();
 
     let first: DoubleAnimation = first.into();
     let proxy = ProxyAnimation::new(Some(first.clone()));
@@ -236,7 +236,7 @@ fn a_hop_publishes_new_status_then_value_before_switch_callback() {
     }
     let first = controller(0.5);
     let next = controller(0.75);
-    let _ = next.reverse_on_next_tick();
+    next.reverse_on_next_tick();
     let log = Rc::new(RefCell::new(Vec::new()));
     let train = TrainHoppingAnimation::new(&first, Some((&next).into())).on_switched_train({
         let log = log.clone();

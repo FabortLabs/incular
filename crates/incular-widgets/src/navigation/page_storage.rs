@@ -61,10 +61,12 @@ impl Key for PageStorageKey {
 
 impl LocalKey for PageStorageKey {}
 
-/// The ancestor-key chain used to address one page-storage value.
+/// The address of one page-storage value, either a widget-key chain or an
+/// explicit typed identifier. The two namespaces never overlap.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PageStorageIdentifier {
     keys: Vec<PageStorageKey>,
+    explicit: Option<KeyHandle>,
 }
 
 impl PageStorageIdentifier {
@@ -73,6 +75,7 @@ impl PageStorageIdentifier {
     pub fn new(keys: impl IntoIterator<Item = PageStorageKey>) -> Self {
         Self {
             keys: keys.into_iter().collect(),
+            explicit: None,
         }
     }
 
@@ -82,7 +85,24 @@ impl PageStorageIdentifier {
         Self::new([key.into()])
     }
 
-    /// Borrows the ordered key chain.
+    /// Creates an address independent of any widget key or ancestor.
+    #[must_use]
+    pub fn explicit(key: impl Into<KeyHandle>) -> Self {
+        Self {
+            keys: Vec::new(),
+            explicit: Some(key.into()),
+        }
+    }
+
+    /// Computes the nearest page-storage address from a mounted context.
+    /// The context itself participates, and ancestors above the closest
+    /// storage scope do not. Ordinary widget keys are ignored.
+    #[must_use]
+    pub fn from_context(context: &crate::BuildContext<'_>) -> Option<Self> {
+        context.page_storage_identifier()
+    }
+
+    /// Borrows the ordered key chain, empty for an explicit identifier.
     #[must_use]
     pub fn keys(&self) -> &[PageStorageKey] {
         &self.keys
@@ -92,11 +112,18 @@ impl PageStorageIdentifier {
     /// state.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.keys.is_empty()
+        self.explicit.is_none() && self.keys.is_empty()
     }
 
-    /// Appends one nested ancestor key.
+    /// Appends one nested ancestor key to a computed address.
+    ///
+    /// # Panics
+    /// Panics if this is an explicit identifier, which has no key chain.
     pub fn push(&mut self, key: impl Into<PageStorageKey>) {
+        assert!(
+            self.explicit.is_none(),
+            "explicit identifier has no key chain"
+        );
         self.keys.push(key.into());
     }
 }
@@ -178,6 +205,35 @@ impl PageStorageBucket {
             self.bump_revision();
         }
         changed
+    }
+
+    /// Saves state at the context's computed address, or at the explicit
+    /// typed identifier when provided. A keyless context cannot save state
+    /// without an explicit identifier.
+    pub fn write_state_for_context<V: Into<Value>>(
+        &self,
+        context: &crate::BuildContext<'_>,
+        identifier: Option<KeyHandle>,
+        value: V,
+    ) -> bool {
+        identifier
+            .map(PageStorageIdentifier::explicit)
+            .or_else(|| PageStorageIdentifier::from_context(context))
+            .is_some_and(|address| self.write_state(address, value))
+    }
+
+    /// Reads state from the same address selected by
+    /// [`Self::write_state_for_context`].
+    #[must_use]
+    pub fn read_state_for_context(
+        &self,
+        context: &crate::BuildContext<'_>,
+        identifier: Option<KeyHandle>,
+    ) -> Option<Value> {
+        let address = identifier
+            .map(PageStorageIdentifier::explicit)
+            .or_else(|| PageStorageIdentifier::from_context(context))?;
+        self.read_state(address)
     }
 
     /// Reads a previously stored JSON value.

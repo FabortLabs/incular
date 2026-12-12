@@ -37,13 +37,23 @@ fn changing_the_ambient_base_direction_reshapes_a_retained_mixed_paragraph() {
 
     tree.update(root, scene(TextDirection::Ltr, None)).unwrap();
     tree.layout(constraints).unwrap();
-    assert_eq!(tree.element_with_key(&"mixed paragraph".into()), Some(label));
+    assert_eq!(
+        tree.element_with_key(&"mixed paragraph".into()),
+        Some(label)
+    );
     assert_eq!(tree.render_id(label), render);
     let (hebrew, latin) = visual_order(&tree);
-    assert!(hebrew < latin, "RTL shaping was retained in the LTR paragraph");
+    assert!(
+        hebrew < latin,
+        "RTL shaping was retained in the LTR paragraph"
+    );
 
-    tree.update(root, scene(TextDirection::Ltr, Some(TextDirection::Rtl))).unwrap();
+    tree.update(root, scene(TextDirection::Ltr, Some(TextDirection::Rtl)))
+        .unwrap();
     tree.layout(constraints).unwrap();
     let (hebrew, latin) = visual_order(&tree);
-    assert!(latin < hebrew, "explicit direction must override the ambient one");
+    assert!(
+        latin < hebrew,
+        "explicit direction must override the ambient one"
+    );
 }

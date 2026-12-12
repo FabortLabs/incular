@@ -154,15 +154,40 @@ pub trait DesktopPlatformServices {
 
     fn unregister_platform_menu_window(&self, _system: NativeWindowSystem, _window: &Window) {}
 
+    /// Returns the operating system's alert for this native window, if supported.
+    /// This callback runs on the UI thread. Click and Tick are not desktop sounds.
+    fn window_system_alert(&self, _window: &Arc<Window>) -> Option<Box<dyn Fn()>> {
+        None
+    }
+
     /// Clipboard for a new application window. `None` uses the host's own
     /// clipboard; a browser host supplies the page clipboard.
     fn window_clipboard(&self) -> Option<Box<dyn incular_platform::Clipboard>> {
         None
     }
 
+    /// A browser host can expose canvas selections to its native context menu.
+    fn window_browser_selection(
+        &self,
+        _window: &Arc<Window>,
+    ) -> Option<Box<dyn incular_platform::BrowserSelection>> {
+        None
+    }
+
+    /// Installs a host that can hand Tab traversal back to its embedding UI.
+    fn install_keyboard_traversal(&self, _window: &Arc<Window>) {}
+
+    /// A Tab at a retained route edge released focus to the native host.
+    fn release_keyboard_traversal(&self, _window: &Window) {}
+
     /// An application window is live. `title` is its requested title, which
     /// some backends (browsers) cannot report back through Winit.
     fn window_created(&self, _window: &Window, _title: &str) {}
+
+    /// A web surface's render attempt presented or failed terminally.
+    /// Deferred scenes and retriable surface skips have not settled yet.
+    #[cfg(target_arch = "wasm32")]
+    fn window_render_settled(&self, _window: &Window) {}
 
     /// The application changed a window's title.
     fn window_title_changed(&self, _window: &Window, _title: &str) {}
@@ -210,9 +235,28 @@ pub trait DesktopPlatformServices {
     ) {
     }
 
+    /// Applies a platform view command, optionally returning a synchronous
+    /// host acknowledgement. Existing adapters can keep the one-way hook.
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.apply_platform_view_command(window, command);
+        None
+    }
+
     /// Text input that arrived outside Winit, in order, for the windows it
     /// targets. The service wakes the host through its environment watch.
     fn take_text_input_events(&self) -> Vec<(winit::window::WindowId, incular_core::InputEvent)> {
+        Vec::new()
+    }
+
+    /// Text events which retain their platform connection identity through
+    /// the event-loop queue. Legacy ownerless input uses the method above.
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
         Vec::new()
     }
 
@@ -330,6 +374,21 @@ pub trait DesktopPlatformServices {
         _role: TransientRole,
     ) {
     }
+}
+
+/// Binds a window's system sounds to a desktop alert. Flutter ignores
+/// `Click` and `Tick` on desktop, so only `Alert` reaches `alert`; keeping
+/// this policy in the shared host prevents individual desktop shells from
+/// substituting sounds.
+pub fn bind_desktop_system_alert(
+    sound: &incular_platform::SystemSound,
+    alert: impl Fn() + 'static,
+) {
+    sound.bind_host(move |effect| {
+        if effect == incular_platform::SystemSoundType::Alert {
+            alert();
+        }
+    });
 }
 
 #[derive(Clone, Copy, Debug, Default)]

@@ -146,3 +146,88 @@ A tap on an initially unfocused editor paints precisely one red caret
 with the configured 140/255 alpha rather than opaque red. The caret is
 absent before the tap. All 19 focused native color, cursor cadence and
 floating-caret checks passed.
+
+## Direct gesture origin, edge reversal, and blink
+
+Pinned `widgets/editable_text_cursor_test.dart:449,557,615,662,790` passed on
+Flutter and were replayed against the mounted Incular editor with the pinned
+Flutter test font and explicit frame times. The direct Start at (20, 20) now
+records the gesture origin; subsequent absolute Update coordinates are
+relative to it. This is distinct from Flutter's keyboard wire adapter, which
+normalizes Start and End offsets to zero before dispatch. The nine existing
+native floating-caret wire cases still pass.
+
+The replays verify exact selection 29 → 8 → 10 after excursions past both
+horizontal bounds, exact selection 29 → 10 for a nonzero-origin drag only
+after settling, no selection change for an unmoved drag, a steady painted
+floating caret that resumes blinking after the drag, and another Start
+interrupting a previous settle without losing the caret. Focus in these
+fixtures is acquired by a real input tap. The separate local-start-location
+case at :1405 is not covered by these tests.
+
+## Caret rectangle and actual paint
+
+The pinned :1355 registration passed separately on Android, Fuchsia, iOS,
+Linux, macOS, and Windows. Native
+`flutter350_cursor_rect_affinities` uses the same centered text with 50
+trailing spaces before a newline and two final blank-line boundaries. It
+compares the reported local caret rectangle to the actual rectangle from
+retained paint at every offset and both affinities on all six target
+platforms. This is a geometry comparison, not a golden image claim.
+
+## Explicit local start location
+
+Pinned `widgets/editable_text_cursor_test.dart:1405` passed. Native
+`start_floating_cursor_at` takes the local position and the initial text
+offset and affinity without changing the keyboard wire format. The local
+origin does not rebase after crossing an edge, unlike keyboard dragging.
+The retained paint commands match the original 3×12 rounded rectangles at
+(-0.5, -3), (50.5, -3), (799.5, 4), and (800.5, 14), with radius one.
+The native regression checks that a reversal still outside the edge stays
+clamped and that returning inside tracks the original local origin. All 15
+focused native tests passed with the pinned font.
+
+## Intermediate reset frames and completion boundary
+
+The pinned authored `editor_floating_caret_settle_curve_test.dart` probe
+records the actual rounded caret paint from a drag across a hard line break.
+The same native test samples every 25 ms with both sparse 25 ms frames
+and dense 5 ms frames. It checks all four rectangle coordinates while the
+cursor centers and shrinks. Both implementations still paint the floating
+prototype and retain the old selection at exactly 125 ms, then commit to
+offset 29 and restore ordinary painting after the boundary (126 ms in the
+probe). Incular previously committed one sample early at exactly 125 ms.
+All 16 focused native tests passed. This authored case does not increase
+the original upstream paired count.
+
+## Apple floating and background caret paint
+
+Both pinned Apple variants of `widgets/editable_text_cursor_test.dart:890`
+pass. The native replay uses the same 0.25 logical pixel top inset, 3× view,
+16 px test font, text, and gesture origin. It compares every actual rounded
+rectangle: the floating cursor is 3×20 with radius one and alpha 191, and
+the distant background cursor is 2×18 with radius two. The regular Apple
+caret now uses the taller Apple prototype, snaps to the view's physical
+grid, and keeps the geometry API and retained paint in agreement. A
+separate native regression changes view scale from 3× to 2× and back
+without changing the editor's size or focus; both paint and reported
+geometry follow. This change does not assert equivalence for the
+uncompared cursor goldens or non-Apple fractional pixel snapping.
+
+## Focus handoff during a reset: observed behavior difference
+
+The authored `editor_floating_caret_focus_handoff_test.dart` probe keeps
+both editors mounted. At 60 ms, editor B has primary focus and owns the
+platform editing connection. At 126 ms, Flutter's reset on editor A
+changes its collapsed selection from offset 0 to 4, sends a force-press
+callback, takes primary focus back, and replaces and shows the platform
+keyboard for A. If A instead has an extended range, its range and B's
+focus and client are preserved.
+
+The matching native timeline verifies that Incular's existing cancellation
+keeps the new editor focused in both cases, with the old selection
+untouched and no late callback, floating paint, client replacement, or
+keyboard show. This difference is preserved to avoid a stale animation
+stealing input from a newly focused editor. The two pinned authored
+variants and the native regression pass; this is not counted as parity
+for an original registration.

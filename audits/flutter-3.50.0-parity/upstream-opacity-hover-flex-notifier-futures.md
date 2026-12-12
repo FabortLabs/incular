@@ -66,9 +66,8 @@ listeners in that batch. Rust now reaches the same remaining callbacks,
 preserves typed panic payloads and their order, and keeps the existing
 snapshot behavior for adds/removes. `notify_collecting_panics` lets
 the caller report all failures without rethrowing them; plain `notify`
-resumes the first failure after completing delivery. The original stays
-partial because Flutter's normal path reports to its global error
-reporter rather than unwinding Rust application code.
+resumes the first failure after completing delivery. This is a paired reporting difference: Flutter's normal path reports
+to its global error reporter rather than unwinding Rust application code.
 
 The exact :83, :168, and :457 originals and 21 focused Rust checks
 passed. Panic-abort builds cannot recover from an observer panic.
@@ -85,10 +84,15 @@ inside that frame's timestamp. No sleeping or time tolerance is used.
 
 :122 now records a partial match after the cancellation recheck,
 keeping the explicit disposal versus last-owner release distinction.
-:185 is partial: a completed ticker drives a normal generic Rust Future
-continuation, but the Dart-only asStream, timeout, and promise methods
-aren't reproduced. All four selected originals and the seven focused
-Rust ticker-future tests passed. The adjacent run-semantics precision discrepancy was subsequently
+Pinned :185 now pairs the completed ticker as a composable future:
+the new stream yields once and closes, a mapped continuation returns
+true, a completion handler runs once, and the host timeout accepts an
+already completed future. Success does not travel through the
+cancellation path; a canceled bare ticker and its stream remain
+pending, while `or_cancel` reports the error. Native Rust future and
+executor combinators model the Dart promise operations without
+binding ticker code to the executor. All 12 focused native tests and
+the original fixture passed. The adjacent run-semantics precision discrepancy was subsequently
 [repaired](upstream-animated-size-overflow-controller-and-navigation.md#double-precision-linear-controller-values).
 
 
@@ -101,13 +105,42 @@ returns to the following statement in that callback, and still allows
 ordinary disposal after dispatch. The new Rust collector returns the
 original payloads in notification order for an embedder's reporter; the
 ordinary Rust entry point still resumes the first failure. The broader
-:83 case stays partial because it uses Flutter's automatic global error
+:83 case records a paired difference because it uses Flutter's automatic global error
 reporting and removal by callback identity rather than Rust ownership.
 
 The merged-listenable diagnostic now preserves empty, absent, ordered
 and repeated source slots without moving absent entries into dispatch.
 It prints the Rust source type, not a Dart subclass instance name, so
-:415 is partial. The Rust composition control matches the notification
+:415 is a paired formatting difference. The Rust composition control matches the notification
 and owner's state change in :480, but doesn't emulate Dart inheritance
 or mixin syntax. All 26 focused Rust notifier, observer and allocation
 tests passed.
+
+The three exact Foundation originals and focused native dispatch,
+composition, and disposal controls were rerun. Listener failures preserve
+registration order; composition preserves the order of the owner's state
+change and its callback without Dart mixin inheritance. These are
+explicit native contracts, not Dart source compatibility claims.
+
+## Full originals: opacity, semantics, padded stripes and empty capture
+
+Three unchanged pinned originals ran and passed twice: `opacity_test.dart`
+:19, :152 and :179. The first run regenerated a local offset PNG
+for :152; the second compared it again. The official remote baseline
+was not fetched.
+
+Incular's mounted :19 comparison now checks its actual paragraph paint
+and semantic label in every original step. Zero opacity emits no glyph
+paint, including with semantics explicitly retained; at 0.1 painting
+returns. Whenever the label is present, its 800 × 600 bounds and RTL
+direction match. The focused child-work target also confirms initial
+custom painting is skipped at effective alpha zero.
+
+The mounted :152 counterpart captures the original ten padded blue
+stripes with real Vulkan wgpu. Every one of the 480,000 RGBA pixels
+matches local Flutter 3.50.0, including 395,000 blue pixels at
+alpha 128 and 85,000 transparent pixels. :179 captures the actual
+empty mounted opacity scene in a 1 × 1 retained offset-layer region:
+transparent, with no crash. The three originals pair for the observed
+behavior, not backend-private layer identities. All four child-work
+and two original GPU tests passed.

@@ -45,12 +45,12 @@ fn can_set_value_during_status_callback() {
                 _ => return,
             }
             controller.set_value(0.0);
-            let _ = controller.forward_on_next_tick();
+            controller.forward_on_next_tick();
         }
     });
     let seen = || (completed.get(), dismissed.get());
 
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     let before_ticks = seen();
     frame(Duration::from_secs(1));
     let after_first_tick = seen();
@@ -85,19 +85,19 @@ fn receives_status_callbacks_for_forward_and_reverse() {
     let snapshot = || (statuses.borrow().clone(), values.borrow().clone());
     let mut trace = vec![snapshot()];
 
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     trace.push(snapshot());
-    let _ = controller.reverse_on_next_tick();
+    controller.reverse_on_next_tick();
     trace.push(snapshot());
-    let _ = controller.reverse_on_next_tick();
+    controller.reverse_on_next_tick();
     trace.push(snapshot());
 
     statuses.borrow_mut().clear();
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     trace.push(snapshot());
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     trace.push(snapshot());
-    let _ = controller.reverse_on_next_tick();
+    controller.reverse_on_next_tick();
     statuses.borrow_mut().clear();
 
     for elapsed in [10, 20, 30, 40] {
@@ -133,7 +133,7 @@ fn last_elapsed_duration_is_measured_from_first_tick() {
     // Upstream registration at line 415.
     let mut frame = frame_driver();
     let controller = vsync_controller();
-    let _ = controller.forward_on_next_tick();
+    controller.forward_on_next_tick();
     for elapsed in [20, 30, 40] {
         frame(Duration::from_millis(elapsed));
     }

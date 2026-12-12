@@ -20,6 +20,7 @@ fn paint(widget: Widget) -> DisplayList {
 fn circular_indicator() {
     let painted = paint(CircularProgressIndicator::new().value(0.5).into());
     let (bounds, width) = painted
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {
@@ -36,6 +37,7 @@ fn circular_indicator() {
 fn linear_indicator() {
     let painted = paint(LinearProgressIndicator::new().value(0.5).into());
     let heights: Vec<f32> = painted
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {

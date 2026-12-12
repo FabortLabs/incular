@@ -17,7 +17,7 @@ fn chip_shape_and_label_inset() {
     let mut stack = vec![Offset::ZERO];
     let mut surface = None;
     let mut text = None;
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().unwrap();
@@ -26,7 +26,9 @@ fn chip_shape_and_label_inset() {
             PaintCommand::PopTransform => {
                 stack.pop();
             }
-            PaintCommand::RRect { rrect, .. } if surface.is_none() => {
+            // The outline's outer edge is the chip's edge; the fill sits half
+            // a stroke inside it, as Flutter's inside-aligned border does.
+            PaintCommand::Border { rrect, .. } if surface.is_none() => {
                 surface = Some((
                     *stack.last().unwrap() + rrect.rect.origin,
                     rrect.radii.top_left,

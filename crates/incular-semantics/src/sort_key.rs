@@ -1,4 +1,9 @@
-use std::{any::Any, cmp::Ordering, fmt::{self, Debug}, sync::Arc};
+use std::{
+    any::Any,
+    cmp::Ordering,
+    fmt::{self, Debug},
+    sync::Arc,
+};
 
 use crate::OrdinalSortKey;
 
@@ -77,7 +82,6 @@ impl PartialEq for CustomSemanticsSortKey {
 
 impl Eq for CustomSemanticsSortKey {}
 
-
 /// A borrowed, dynamically typed Flutter-style semantics sort key.
 #[derive(Clone, Copy, Debug)]
 pub enum SemanticsSortKeyRef<'a> {
@@ -112,7 +116,8 @@ impl SemanticsSortKeyRef<'_> {
                 if names != Ordering::Equal {
                     return Ok(names);
                 }
-                left.compare_to(right).ok_or(IncompatibleSemanticsSortKeyTypes)
+                left.compare_to(right)
+                    .ok_or(IncompatibleSemanticsSortKeyTypes)
             }
             _ => Err(IncompatibleSemanticsSortKeyTypes),
         }
@@ -133,9 +138,7 @@ pub(super) fn compare_names(left: Option<&str>, right: Option<&str>) -> Ordering
     match (left, right) {
         (None, Some(_)) => Ordering::Less,
         (Some(_), None) => Ordering::Greater,
-        (Some(left), Some(right)) if left != right => {
-            left.encode_utf16().cmp(right.encode_utf16())
-        }
+        (Some(left), Some(right)) if left != right => left.encode_utf16().cmp(right.encode_utf16()),
         _ => Ordering::Equal,
     }
 }

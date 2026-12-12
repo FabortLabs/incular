@@ -559,6 +559,8 @@ fn request_kind(request: &incular_devtools_protocol::RequestMethod) -> &'static 
     match request {
         RequestMethod::GetTargetInfo => "GetTargetInfo",
         RequestMethod::GetWidgetTree { .. } => "GetWidgetTree",
+        RequestMethod::GetParentChain { .. } => "GetParentChain",
+        RequestMethod::GetChildren { .. } => "GetChildren",
         RequestMethod::GetNodeDetails { .. } => "GetNodeDetails",
         RequestMethod::EditProperty { .. } => "EditProperty",
         RequestMethod::StartInspectMode { .. } => "StartInspectMode",

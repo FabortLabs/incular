@@ -71,6 +71,7 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `desktop` | Native runner with Direct3D 11 on Windows, Metal on macOS, or Vulkan on Linux | Yes |
 | `desktop-host` | Native desktop runner; pair it with at least one backend below | Via `desktop` |
 | `d3d11`, `dx12`, `metal`, `vulkan`, `gl` | Select desktop backends. On Windows, enabling DX12, Vulkan, OpenGL or DevTools selects WGPU. | Optional |
+| `static-dxc` | Bundle DXC for the DX12 backend, so first frames compile shaders in about a second on machines without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC and needs the Visual Studio component "C++ ATL for latest build tools". | No |
 | `web` | Experimental browser runner for `wasm32-unknown-unknown` with both browser backends; build with default features disabled ([setup](https://github.com/FabortLabs/incular/blob/master/crates/incular-web/README.md)) | No |
 | `web-host`, `webgpu`, `webgl` | Browser runner and its WebGPU / WebGL2 backends; each backend enables `web-host` | Via `web` |
 | `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Windows uses system ICU by default (Windows 10 version 1903 or later). | No |

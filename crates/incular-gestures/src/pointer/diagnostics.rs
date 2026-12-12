@@ -31,7 +31,9 @@ impl PointerGestureRecognizer {
         let release = self.pending_tap_release.get();
         let active = self.down.is_some() || release.is_some();
         TapRecognizerDiagnostics {
-            state: if !active {
+            // The physical pointer has stopped being tracked on Up, even
+            // when its completed details still wait for the arena decision.
+            state: if self.down.is_none() {
                 TapTrackingState::Ready
             } else if self.tap_rejected {
                 TapTrackingState::Defunct

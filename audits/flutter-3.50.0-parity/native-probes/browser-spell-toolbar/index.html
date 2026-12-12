@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Incular web spelling toolbar parity</title>
+<pre id="results">running</pre>
+<script type="module">
+  const out = document.getElementById("results");
+  try {
+    const {default: init, toolbar_is_absent_for_active_web_results} = await import("./browser_spell_toolbar.js");
+    await init();
+    toolbar_is_absent_for_active_web_results();
+    out.textContent = "PASS\nFocused editor has real spelling results but never mounts its custom suggestions toolbar on the web.";
+  } catch (error) {
+    out.textContent = `FAIL: ${error}`;
+  } finally {
+    await fetch("/result", {method: "POST", body: out.textContent});
+  }
+</script>

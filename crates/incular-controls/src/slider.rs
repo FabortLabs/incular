@@ -780,8 +780,9 @@ impl Root {
                     let next = match &event.key {
                         KeyboardKey::Named(NamedKey::Home) => keyboard_range.min,
                         KeyboardKey::Named(NamedKey::End) => keyboard_range.max,
-                        _ => keyboard_range
-                            .clamp(current + action.unwrap_or(1.0) * interaction_step),
+                        _ => {
+                            keyboard_range.clamp(current + action.unwrap_or(1.0) * interaction_step)
+                        }
                     };
                     if (next - current).abs() > f32::EPSILON {
                         keyboard_value.set(next);

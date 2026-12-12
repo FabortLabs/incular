@@ -36,7 +36,7 @@ fn toolbar(anchor_above: Offset, anchor_below: Offset) -> Widget {
 fn solid_rects(list: &incular_rendering::DisplayList) -> Vec<(Rect, Color)> {
     let mut stack = vec![Transform::IDENTITY];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let current = *stack.last().expect("transform stack");

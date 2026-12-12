@@ -4,6 +4,7 @@
 //! behind or in front of the child.
 
 use std::{
+    borrow::Cow,
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
@@ -11,16 +12,19 @@ use std::{
 
 use incular_config::{Clip, EdgeInsets, EdgeInsetsGeometry, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{BlendMode, Brush, Canvas, CornerRadii, DisplayList, FillRule, Path, RRect};
+use incular_rendering::{
+    BlendMode, Brush, Canvas, CornerRadii, DisplayList, FillRule, Path, RRect,
+};
 
 use super::decoration::{
     Border, BorderDirectional, BorderSide, BorderStyle, BoxDecoration, BoxShadow, BoxShape,
     DecorationImage, DecorationImageSource, faded_decoration_image,
 };
 use super::geometry::{BorderRadius, Radius};
+use crate::layout::ClipDelegate;
 use crate::{
-    ClipPath, ClipRRect, ClipRect, ClipShape, CustomClipper, CustomPaint, IgnorePointer, Image,
-    LayoutBuilder, Opacity, Positioned, Stack, StackFit, Widget,
+    ClipPath, ClipShape, CustomClipper, CustomPaint, IgnorePointer, Image, LayoutBuilder,
+    Positioned, Stack, StackFit, Widget,
 };
 
 /// Flutter `DecorationPosition`: whether a decoration paints behind or in
@@ -32,6 +36,11 @@ pub enum DecorationPosition {
     Foreground,
 }
 
+/// Host debug switch for box-decoration masks. The underlying painted
+/// shape, offset, spread and color remain unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DebugDisableBoxShadowBlur(pub(crate) bool);
+
 impl BoxDecoration {
     /// Whether painting this decoration needs more than a fill and one
     /// uniform positive-width inside border: shadows, a circle, an
@@ -41,21 +50,20 @@ impl BoxDecoration {
         !self.box_shadow.is_empty()
             || self.background_blend_mode.is_some()
             || self.has_aligned_gradient()
+            || (self.gradient.is_some() && self.color.is_some_and(|color| color.alpha != 255))
             || self.directional_border.is_some()
             || self.custom_border.is_some()
             || self.shape == BoxShape::Circle
             || self.image.is_some()
             || self.has_elliptical_corners()
-            || self
-                .border
-                .is_some_and(|border| {
-                    !border.is_uniform()
+            || self.border.is_some_and(|border| {
+                !border.is_uniform()
                         || border.top.stroke_align != -1.0
                         // A solid width-zero side is a physical-pixel
                         // hairline, not a fill or an omitted outline. The
                         // analytic inside-border command cannot encode it.
                         || border.top.style == BorderStyle::Solid && border.top.width == 0.
-                })
+            })
     }
 
     /// Returns the space reserved by the border inside this decoration.
@@ -116,9 +124,14 @@ impl BoxDecoration {
         rect: Rect,
         aligned: Option<Brush>,
     ) -> Option<DisplayList> {
-        let brush = aligned
-            .or_else(|| self.gradient.clone())
-            .or_else(|| self.color.map(Brush::Solid))?;
+        let gradient = aligned.or_else(|| self.gradient.clone());
+        // With a shader Flutter ignores the paint's RGB, but its alpha
+        // fades the interpolated source. Do not prequantize each stop.
+        let alpha = gradient
+            .as_ref()
+            .and(self.color)
+            .map_or(255, |color| color.alpha);
+        let brush = gradient.or_else(|| self.color.map(Brush::Solid))?;
         let adjusted = match self.border.filter(|_| self.custom_border.is_none()) {
             Some(border) => {
                 let adjusted_side = |side: BorderSide| {
@@ -141,7 +154,13 @@ impl BoxDecoration {
             None => rect,
         };
         let mut canvas = Canvas::default();
+        if alpha != 255 {
+            canvas.save_opacity_layer(Some(adjusted), f32::from(alpha) / 255.);
+        }
         self.fill_box(&mut canvas, adjusted, brush);
+        if alpha != 255 {
+            canvas.restore();
+        }
         Some(canvas.finish())
     }
 
@@ -189,41 +208,31 @@ impl BoxDecoration {
     }
 
     fn has_elliptical_corners(&self) -> bool {
+        let elliptical = |direction| {
+            self.effective_radius(direction)
+                .is_some_and(BorderRadius::has_elliptical_corners)
+        };
         self.shape == BoxShape::Rectangle
-            && self
-                .effective_radius(TextDirection::Ltr)
-                .is_some_and(|radius| {
-                    clockwise_radii(radius)
-                        .iter()
-                        .any(|radius| radius.x != radius.y)
-                })
+            && (elliptical(TextDirection::Ltr)
+                || self.directional_border_radius.is_some() && elliptical(TextDirection::Rtl))
     }
 
     /// Clip the child, not the container's foreground, background, or shadow.
     pub(crate) fn clip_child(&self, mode: Clip, child: Widget) -> Widget {
-        if self.shape == BoxShape::Rectangle
-            && self.border_radius.unwrap_or_default() == BorderRadius::default()
-        {
-            return ClipRect::new(child).clip_behavior(mode).into();
-        }
-        let clipper = BoxDecorationClipper(BoxDecoration {
-            shape: self.shape,
-            border_radius: self.border_radius,
-            ..BoxDecoration::default()
-        });
-        if self.has_elliptical_corners() {
-            ClipPath::builder()
-                .clip_behavior(mode)
-                .child(child)
-                .build()
-                .custom_clipper(clipper)
-                .into()
-        } else {
-            ClipRRect::new(CornerRadii::ZERO, child)
-                .clip_behavior(mode)
-                .custom_clipper(clipper)
-                .into()
-        }
+        // Keep the framework's observable ClipPath widget. The delegate
+        // still gives the renderer direct rectangle or rounded geometry
+        // when it can avoid building and tessellating a path.
+        ClipPath::builder()
+            .clip_behavior(mode)
+            .child(child)
+            .build()
+            .custom_clipper(BoxDecorationClipper(BoxDecoration {
+                shape: self.shape,
+                border_radius: self.border_radius,
+                directional_border_radius: self.directional_border_radius.clone(),
+                ..BoxDecoration::default()
+            }))
+            .into()
     }
 
     fn rounded_box(&self, rect: Rect) -> Option<RRect> {
@@ -355,12 +364,34 @@ impl BoxDecoration {
 
 struct BoxDecorationClipper(BoxDecoration);
 
+/// The retained ClipPath resolves a Container's logical corners in the
+/// same scope as its painter, not in a builder around the authored child.
+pub(crate) fn resolve_box_decoration_clip(
+    clipper: &ClipDelegate,
+    direction: impl FnOnce() -> TextDirection,
+) -> ClipDelegate {
+    if let Some(box_clipper) = clipper.downcast_ref::<BoxDecorationClipper>()
+        && box_clipper.0.directional_border_radius.is_some()
+    {
+        return ClipDelegate::new(BoxDecorationClipper(
+            box_clipper.0.clone().resolved_for_direction(direction()),
+        ));
+    }
+    clipper.tracked()
+}
+
 impl CustomClipper for BoxDecorationClipper {
     fn get_clip(&self, size: Size) -> ClipShape {
         let rect = Rect::from_origin_size(Offset::ZERO, size);
         self.0.rounded_box(rect).map_or_else(
             || ClipShape::Path(Arc::new(self.0.clip_path(rect))),
-            ClipShape::RRect,
+            |rounded| {
+                if rounded.radii.is_zero() {
+                    ClipShape::Rect(rounded.rect)
+                } else {
+                    ClipShape::RRect(rounded)
+                }
+            },
         )
     }
 
@@ -380,8 +411,8 @@ fn weighted_decoration_image(image: &DecorationImage, weight: f32, mode: BlendMo
         let weight = weight * blend.opacity;
         let from = weighted_decoration_image(&blend.from, weight * (1. - blend.t), mode);
         let to = weighted_decoration_image(&blend.to, weight * blend.t, BlendMode::Plus);
-        let images = Stack::new([Positioned::fill(from), Positioned::fill(to)])
-            .clip_behavior(Clip::None);
+        let images =
+            Stack::new([Positioned::fill(from), Positioned::fill(to)]).clip_behavior(Clip::None);
         // Flutter passes the incoming mode to the first painter inside a
         // saveLayer. Restoring an already-blended endpoint is source-over
         // even if its parent asked the endpoint to add to the destination.
@@ -411,12 +442,27 @@ fn leaf_decoration_image(image: &DecorationImage) -> Widget {
     if !has_logical_alignment && !image.match_text_direction {
         return resolved_decoration_image(image, None);
     }
-    let required = has_logical_alignment || cfg!(debug_assertions) && image.match_text_direction;
     let image = image.clone();
-    let builder = Builder::new(move |context| {
-        resolved_decoration_image(&image, context.text_direction())
-    });
-    if required {
+    if cfg!(debug_assertions) && image.match_text_direction {
+        return crate::LayoutBuilder::new(move |context, constraints| {
+            let direction = context.text_direction();
+            if direction.is_none() {
+                let size = constraints.biggest();
+                let configuration = crate::provider_image::local_image_configuration(
+                    context,
+                    (size.width.is_finite() && size.height.is_finite()).then_some(size),
+                );
+                if let Err(error) = image.validate_paint_configuration(&configuration) {
+                    return Widget::layout_diagnostic_failure(error);
+                }
+            }
+            resolved_decoration_image(&image, direction)
+        })
+        .into();
+    }
+    let builder =
+        Builder::new(move |context| resolved_decoration_image(&image, context.text_direction()));
+    if has_logical_alignment {
         builder
             .require_directionality(&DirectionRequirement {
                 widget: "DecorationImage",
@@ -446,15 +492,20 @@ fn resolved_decoration_image(image: &DecorationImage, direction: Option<TextDire
                     let retained = state.last_image_for(&image);
                     let fallback_stream = match &image.placeholder {
                         Some(DecorationImageSource::Provider(fallback))
-                            if retained.is_none() && !state.primary_is_ready(&provider, &configuration) =>
+                            if retained.is_none()
+                                && !state.primary_is_ready(&provider, &configuration) =>
                         {
                             Some(DecorationProviderState::stream(
-                                &state.placeholder, fallback, configuration.clone(), image.on_error.as_ref(),
+                                &state.placeholder,
+                                fallback,
+                                configuration.clone(),
+                                image.on_error.as_ref(),
                             ))
                         }
                         _ => None,
                     };
-                    let primary = state.primary_stream(&provider, configuration, image.on_error.as_ref());
+                    let primary =
+                        state.primary_stream(&provider, configuration, image.on_error.as_ref());
                     let ready = match primary.frame_state() {
                         incular_image::ImageLoadState::Ready(bitmap) => {
                             state.remember_image(&image, &bitmap);
@@ -473,7 +524,9 @@ fn resolved_decoration_image(image: &DecorationImage, direction: Option<TextDire
                         }
                         (_, Some(stream)) => {
                             state.watch_primary(&primary);
-                            if let incular_image::ImageLoadState::Ready(bitmap) = stream.frame_state() {
+                            if let incular_image::ImageLoadState::Ready(bitmap) =
+                                stream.frame_state()
+                            {
                                 let source_scale = bitmap.scale() as f32;
                                 paint_decoration_bitmap(&image, bitmap, direction, source_scale)
                             } else {
@@ -526,7 +579,9 @@ impl ResolvedDecorationImage {
         let active = Rc::downgrade(&lifetime);
         let callback = handler.clone();
         let subscription = self.stream.listen_frame(move |result, synchronous| {
-            let Err(error) = result else { return; };
+            let Err(error) = result else {
+                return;
+            };
             if synchronous {
                 // Never call user code while materializing the painter.
                 // The token also suppresses a replay on a replaced painter.
@@ -566,9 +621,10 @@ impl DecorationProviderState {
     // available, but never carry pixels into a different image description.
     fn last_image_for(&self, image: &Rc<DecorationImage>) -> Option<incular_image::ImageHandle> {
         let mut last = self.last_ready.borrow_mut();
-        if last.as_ref().is_some_and(|(owner, _)| {
-            !Rc::ptr_eq(owner, image) && owner.as_ref() != image.as_ref()
-        }) {
+        if last
+            .as_ref()
+            .is_some_and(|(owner, _)| !Rc::ptr_eq(owner, image) && owner.as_ref() != image.as_ref())
+        {
             last.take();
         }
         last.as_ref().map(|(_, bitmap)| bitmap.clone())
@@ -588,7 +644,8 @@ impl DecorationProviderState {
         provider: &crate::AnyImageProvider,
         configuration: &incular_image::ImageConfiguration,
     ) -> Option<incular_image::ImageStream> {
-        slot.borrow().as_ref()
+        slot.borrow()
+            .as_ref()
             .filter(|active| active.provider == *provider && active.configuration == *configuration)
             .map(|active| active.stream.clone())
     }
@@ -598,8 +655,12 @@ impl DecorationProviderState {
         provider: &crate::AnyImageProvider,
         configuration: &incular_image::ImageConfiguration,
     ) -> bool {
-        Self::current_stream(&self.current, provider, configuration)
-            .is_some_and(|stream| matches!(stream.frame_state(), incular_image::ImageLoadState::Ready(_)))
+        Self::current_stream(&self.current, provider, configuration).is_some_and(|stream| {
+            matches!(
+                stream.frame_state(),
+                incular_image::ImageLoadState::Ready(_)
+            )
+        })
     }
 
     fn primary_stream(
@@ -645,13 +706,14 @@ impl DecorationProviderState {
         }
         let state = Rc::downgrade(self);
         let subscription = primary.listen_frame(move |result, _| {
-            if result.is_ok() && let Some(state) = state.upgrade() {
+            if result.is_ok()
+                && let Some(state) = state.upgrade()
+            {
                 state.placeholder.borrow_mut().take();
             }
         });
         self.primary_completion.replace(Some(subscription));
     }
-
 }
 
 fn paint_decoration_bitmap(
@@ -661,23 +723,49 @@ fn paint_decoration_bitmap(
     source_scale: f32,
 ) -> Widget {
     let scale = image.scale * source_scale;
-    let alignment = image.alignment_geometry.map_or(image.alignment, |alignment| {
-        alignment.resolve(direction.unwrap_or(TextDirection::Ltr))
-    });
+    let alignment = image
+        .alignment_geometry
+        .map_or(image.alignment, |alignment| {
+            alignment.resolve(direction.unwrap_or(TextDirection::Ltr))
+        });
     let flip = image.match_text_direction && direction == Some(TextDirection::Rtl);
-    let mut painted: Widget = if image.center_slice.is_some() || flip {
-        painted_image(
-            ImagePaint {
-                image: bitmap,
-                scale,
-                fit: image.fit,
-                alignment,
-                center_slice: image.center_slice,
-                repeat: image.repeat,
-                flip_horizontally: flip,
-                sampling: image.filter_quality.sampling(),
-            },
+    // Paint.invertColors subtracts straight RGB from alpha, and puts
+    // alpha + RGB into the output alpha. This is not an ordinary RGB invert.
+    let filter = if image.invert_colors {
+        Some(
+            image
+                .color_filter
+                .unwrap_or_else(incular_rendering::ColorFilter::identity)
+                .then(incular_rendering::ColorFilter::matrix([
+                    -1., 0., 0., 1., 0., 0., -1., 0., 1., 0., 0., 0., -1., 1., 0., 1., 1., 1., 1.,
+                    0.,
+                ])),
         )
+    } else {
+        image.color_filter
+    }
+    .filter(|filter| !filter.is_identity());
+    // Flutter's image-paint opacity modulates the source before filtering.
+    // A source-replacing filter can replace even a zero incoming alpha.
+    // Do not put an opacity layer around the filtered result.
+    let opacity = if image.opacity.is_nan() {
+        1.
+    } else {
+        image.opacity.clamp(0., 1.)
+    };
+    let painted: Widget = if image.center_slice.is_some() || flip {
+        painted_image(ImagePaint {
+            image: bitmap,
+            scale,
+            fit: image.fit,
+            alignment,
+            center_slice: image.center_slice,
+            repeat: image.repeat,
+            flip_horizontally: flip,
+            sampling: image.filter_quality.sampling(),
+            is_anti_alias: image.is_anti_alias,
+            opacity,
+        })
     } else {
         Image::new(bitmap)
             .fit(image.resolved_fit())
@@ -685,22 +773,15 @@ fn paint_decoration_bitmap(
             .repeat(image.repeat)
             .scale(scale)
             .filter_quality(image.filter_quality)
+            .is_anti_alias(image.is_anti_alias)
+            .paint_opacity(opacity)
             .into()
     };
-    let filter = if image.invert_colors {
-        Some(image.color_filter
-            .unwrap_or_else(incular_rendering::ColorFilter::identity)
-            .then(incular_rendering::ColorFilter::invert(1.0)))
+    if let Some(filter) = filter {
+        Widget::source_color_filter(filter, painted)
     } else {
-        image.color_filter
-    };
-    if let Some(filter) = filter.filter(|filter| !filter.is_identity()) {
-        painted = crate::ColorFiltered::new(filter, painted).into();
+        painted
     }
-    if image.opacity < 1.0 {
-        painted = Opacity::new(image.opacity, painted).into();
-    }
-    painted
 }
 
 #[derive(Default)]
@@ -757,16 +838,53 @@ pub(crate) fn decorated(
     child: Widget,
 ) -> Widget {
     let decoration = Rc::new(decoration);
-    decorated_with_source(decoration.clone(), decoration, position, child)
+    decorated_with_source(
+        decoration.clone(),
+        decoration,
+        position,
+        PainterContent::Stack(child),
+    )
+}
+
+pub(crate) fn decorated_box(
+    decoration: BoxDecoration,
+    position: DecorationPosition,
+    size: Option<Size>,
+    child: Option<Widget>,
+) -> Widget {
+    let decoration = Rc::new(decoration);
+    decorated_with_source(
+        decoration.clone(),
+        decoration,
+        position,
+        PainterContent::Direct { size, child },
+    )
+}
+
+#[derive(Clone)]
+enum PainterContent {
+    Stack(Widget),
+    Direct {
+        size: Option<Size>,
+        child: Option<Widget>,
+    },
+}
+
+thread_local! {
+    // This local key belongs only to the internal painter, never to app content.
+    static DECORATION_PAINTER_KEY: incular_core::UniqueKey = incular_core::UniqueKey::new();
 }
 
 fn decorated_with_source(
     decoration: Rc<BoxDecoration>,
     source: Rc<BoxDecoration>,
     position: DecorationPosition,
-    child: Widget,
+    content: PainterContent,
 ) -> Widget {
-    if let Some(requirement) = decoration.direction_requirement(false) {
+    let needs_direction = decoration.direction_requirement(false);
+    if let Some(requirement) = needs_direction
+        && matches!(&content, PainterContent::Stack(_))
+    {
         return crate::Builder::new(move |context| {
             let direction = context
                 .text_direction()
@@ -780,39 +898,70 @@ fn decorated_with_source(
                 ),
                 source.clone(),
                 position,
-                child.clone(),
+                content.clone(),
             )
         })
         .require_directionality(requirement)
         .into();
     }
     // A uniform logical border does not require direction to paint.
-    let decoration = if decoration.directional_border.is_some() {
-        Rc::new(decoration.as_ref().clone().resolved_for_direction(TextDirection::Ltr))
+    let decoration = if needs_direction.is_none() && decoration.directional_border.is_some() {
+        Rc::new(
+            decoration
+                .as_ref()
+                .clone()
+                .resolved_for_direction(TextDirection::Ltr),
+        )
     } else {
         decoration
     };
     let hit_decoration = decoration.clone();
-    // Filling the stack, which takes the child's size, the builder sees
-    // tight constraints of exactly that size.
+    // Whether hosted by a stack or the decorated render object, painting
+    // gets tight constraints of exactly the content box's final size.
     let has_aligned_gradient = decoration.has_aligned_gradient();
     let build_paint = move |cache: Option<&DecorationGradientCache>,
                             context: &crate::BuildContext<'_>,
                             constraints: incular_config::Constraints| {
+        // Scope-dependent paint belongs in the painter, not in a wrapper
+        // that would replace the independently mounted content subtree.
+        let decoration = if needs_direction.is_some() {
+            let direction = context
+                .text_direction()
+                .expect("validated directional DecoratedBox");
+            Cow::Owned(
+                decoration
+                    .as_ref()
+                    .clone()
+                    .resolved_for_direction(direction),
+            )
+        } else {
+            Cow::Borrowed(decoration.as_ref())
+        };
         let size = constraints.biggest();
+        let rect = Rect::from_origin_size(Offset::ZERO, size);
+        let rectangular = !decoration.box_shadow.is_empty()
+            && decoration.shape == BoxShape::Rectangle
+            && decoration
+                .rounded_box(rect)
+                .is_some_and(|rrect| rrect.radii.is_zero());
+        let disable_shadow_blur = cfg!(debug_assertions)
+            && !decoration.box_shadow.is_empty()
+            && context
+                .depend_on::<DebugDisableBoxShadowBlur>()
+                .is_some_and(|setting| setting.0);
         // Shadows plus at most three layers pushed below: background, image, border.
         let mut layers = Vec::with_capacity(decoration.box_shadow.len() + 3);
-        layers.extend(
-            decoration
-                .box_shadow
-                .iter()
-                .map(|shadow| {
-                    super::box_shadow_values::styled_shadow(size, shadow, |paint| {
-                        decoration.paint_shadow(size, paint)
-                    })
-                }),
-        );
-        let rect = Rect::from_origin_size(Offset::ZERO, size);
+        layers.extend(decoration.box_shadow.iter().map(|shadow| {
+            if disable_shadow_blur {
+                return CustomPaint::new(size, decoration.paint_shadow(size, shadow)).into();
+            }
+            let mask_bounds = rectangular
+                .then(|| shadow.paint_bounds(rect))
+                .filter(|bounds| bounds.size.width > 0. && bounds.size.height > 0.);
+            super::box_shadow_values::styled_shadow(size, shadow, mask_bounds, |paint| {
+                decoration.paint_shadow(size, paint)
+            })
+        }));
         let aligned = cache.and_then(|cache| {
             let direction = context.text_direction().unwrap_or(TextDirection::Ltr);
             cache.resolve(&source, rect, direction)
@@ -855,23 +1004,70 @@ fn decorated_with_source(
         LayoutBuilder::new(move |context, constraints| build_paint(None, context, constraints))
             .into()
     };
+    match content {
+        PainterContent::Stack(child) => Widget::decorated_with_hit(
+            None,
+            None,
+            None,
+            CornerRadii::ZERO,
+            Some(retained_paint_order_stack(painted, child, position)),
+            Some(hit_decoration),
+        ),
+        PainterContent::Direct { size, child } => attach_decoration_painter(
+            Widget::decorated_with_hit(
+                size,
+                None,
+                None,
+                CornerRadii::ZERO,
+                child,
+                Some(hit_decoration),
+            ),
+            painted,
+            position,
+        ),
+    }
+}
+
+/// A decoration painter is kept apart from the application child, so moving
+/// it between foreground and background cannot remount the content.
+pub(crate) fn attach_decoration_painter(
+    mut widget: Widget,
+    painted: Widget,
+    position: DecorationPosition,
+) -> Widget {
+    let painter =
+        Widget::from(IgnorePointer::new(painted)).with_key(DECORATION_PAINTER_KEY.with(|key| *key));
+    if let crate::tree::WidgetKind::Decorated {
+        paint_child,
+        paint_position,
+        ..
+    } = widget.kind_mut()
+    {
+        *paint_child = Some(painter);
+        *paint_position = position;
+    }
+    widget
+}
+
+/// The paint and content slots belong to this private stack. Stable slot
+/// keys keep an app's unkeyed content mounted when only paint order changes,
+/// without replacing or claiming an app-supplied key.
+pub(super) fn retained_paint_order_stack(
+    painted: Widget,
+    child: Widget,
+    position: DecorationPosition,
+) -> Widget {
     // The decoration never takes a hit from the child it decorates.
-    let layer: Widget = Positioned::fill(IgnorePointer::new(painted)).into();
+    let layer = Widget::from(Positioned::fill(IgnorePointer::new(painted))).with_key(0_u64);
+    let content = Widget::from(crate::SizedBox::new().child(child)).with_key(1_u64);
     let children = match position {
-        DecorationPosition::Background => [layer, child],
-        DecorationPosition::Foreground => [child, layer],
+        DecorationPosition::Background => [layer, content],
+        DecorationPosition::Foreground => [content, layer],
     };
-    let stack = Stack::new(children)
+    Stack::new(children)
         .fit(StackFit::Passthrough)
-        .clip_behavior(Clip::None);
-    Widget::decorated_with_hit(
-        None,
-        None,
-        None,
-        CornerRadii::ZERO,
-        stack.into(),
-        Some(hit_decoration),
-    )
+        .clip_behavior(Clip::None)
+        .into()
 }
 
 impl Border {
@@ -1166,7 +1362,7 @@ fn circle_rect(center: Offset, radius: f32) -> Rect {
 
 fn circle_path(center: Offset, radius: f32) -> Path {
     let mut builder = Path::builder();
-    builder.rounded_rect(circle_rect(center, radius), CornerRadii::uniform(radius));
+    builder.add_oval(circle_rect(center, radius));
     builder.build()
 }
 
@@ -1202,7 +1398,10 @@ fn deflate_sides(rect: Rect, insets: EdgeInsets) -> Rect {
 
 /// `BorderRadius.toRRect(rect)` as a path with elliptical corners.
 pub(crate) fn rrect_path(rect: Rect, radius: BorderRadius) -> Path {
-    elliptical_rrect_path(rect, clockwise_radii(radius))
+    Path::elliptical_rounded_rect(
+        rect,
+        clockwise_radii(radius).map(|radius| [radius.x, radius.y]),
+    )
 }
 
 fn clockwise_radii(radius: BorderRadius) -> [Radius; 4] {
@@ -1243,45 +1442,6 @@ fn normalized_radii(size: Size, radii: [Radius; 4]) -> [(f32, f32); 4] {
     [tl, tr, br, bl].map(|(x, y)| (x * scale, y * scale))
 }
 
-/// A closed rounded rectangle with elliptical corners (top-left first,
-/// clockwise), each corner a quarter conic. Radii that overflow a side are
-/// scaled down together, as Skia's `SkRRect` does.
-fn elliptical_rrect_path(rect: Rect, radii: [Radius; 4]) -> Path {
-    let (left, top) = (rect.origin.x, rect.origin.y);
-    let (width, height) = (rect.size.width.max(0.0), rect.size.height.max(0.0));
-    let (right, bottom) = (left + width, top + height);
-    let [tl, tr, br, bl] = normalized_radii(rect.size, radii);
-    let weight = std::f32::consts::FRAC_1_SQRT_2;
-    let mut builder = Path::builder();
-    builder.move_to(Offset::new(left + tl.0, top));
-    builder.line_to(Offset::new(right - tr.0, top));
-    builder.conic_to(
-        Offset::new(right, top),
-        Offset::new(right, top + tr.1),
-        weight,
-    );
-    builder.line_to(Offset::new(right, bottom - br.1));
-    builder.conic_to(
-        Offset::new(right, bottom),
-        Offset::new(right - br.0, bottom),
-        weight,
-    );
-    builder.line_to(Offset::new(left + bl.0, bottom));
-    builder.conic_to(
-        Offset::new(left, bottom),
-        Offset::new(left, bottom - bl.1),
-        weight,
-    );
-    builder.line_to(Offset::new(left, top + tl.1));
-    builder.conic_to(
-        Offset::new(left, top),
-        Offset::new(left + tl.0, top),
-        weight,
-    );
-    builder.close();
-    builder.build()
-}
-
 /// The inputs of Flutter's `paintImage` (`painting/decoration_image.dart`)
 /// that the plain image widget does not cover: a nine-slice center and a
 /// horizontal flip.
@@ -1296,6 +1456,8 @@ pub(crate) struct ImagePaint {
     pub(crate) repeat: crate::ImageRepeat,
     pub(crate) flip_horizontally: bool,
     pub(crate) sampling: incular_rendering::ImageSampling,
+    pub(crate) is_anti_alias: bool,
+    pub(crate) opacity: f32,
 }
 
 /// Flutter `_generateImageTileRects`.
@@ -1335,82 +1497,6 @@ fn image_tile_rects(output: Rect, fundamental: Rect, repeat: crate::ImageRepeat)
         }
     }
     tiles
-}
-
-/// Skia `drawImageNine`: corners unscaled (one decoded pixel is `1 / scale`
-/// logical pixels), edges stretched along one axis, the center along both.
-/// Corners that do not fit shrink proportionally.
-fn paint_nine(
-    canvas: &mut Canvas,
-    paint: &ImagePaint,
-    center: Rect,
-    destination: Rect,
-    pixels: Size,
-) {
-    let scale = paint.scale.max(0.001);
-    // Flutter rounds the scaled center's four edges to decoded pixels.
-    let left = (center.origin.x * scale).round();
-    let top = (center.origin.y * scale).round();
-    let right = ((center.origin.x + center.size.width) * scale).round();
-    let bottom = ((center.origin.y + center.size.height) * scale).round();
-    if left < 0.0 || top < 0.0 || right > pixels.width || bottom > pixels.height {
-        // The pinned Flutter software rasterizer falls back to a whole-image
-        // draw when any edge of the center is outside the decoded bitmap.
-        canvas.image_with_sampling(
-            paint.image.clone(),
-            Rect::from_origin_size(Offset::ZERO, pixels),
-            destination,
-            paint.sampling,
-        );
-        return;
-    }
-    let split = |start: f32, end: f32, total: f32, origin: f32, extent: f32| {
-        let (low, high) = (start / scale, (total - end) / scale);
-        let edge = origin + extent;
-        let (first, second) = if low + high >= extent && low + high > 0.0 {
-            // The borders meet at one shared edge. Computing each side
-            // separately can put them out of order by a rounding unit.
-            let split = origin + extent * (low / (low + high));
-            (split, split)
-        } else {
-            let first = origin + low;
-            (first, (edge - high).max(first))
-        };
-        ([0.0, start, end, total], [origin, first, second, edge])
-    };
-    let (sx, dx) = split(
-        left,
-        right,
-        pixels.width,
-        destination.origin.x,
-        destination.size.width,
-    );
-    let (sy, dy) = split(
-        top,
-        bottom,
-        pixels.height,
-        destination.origin.y,
-        destination.size.height,
-    );
-    for row in 0..3 {
-        for column in 0..3 {
-            let source = Rect::from_origin_size(
-                Offset::new(sx[column], sy[row]),
-                Size::new(sx[column + 1] - sx[column], sy[row + 1] - sy[row]),
-            );
-            let target = Rect::from_origin_size(
-                Offset::new(dx[column], dy[row]),
-                Size::new(dx[column + 1] - dx[column], dy[row + 1] - dy[row]),
-            );
-            if source.size.width > 0.0
-                && source.size.height > 0.0
-                && target.size.width > 0.0
-                && target.size.height > 0.0
-            {
-                canvas.image_with_sampling(paint.image.clone(), source, target, paint.sampling);
-            }
-        }
-    }
 }
 
 /// Flutter `paintImage` into `rect`, with nine-slicing and the horizontal
@@ -1490,7 +1576,9 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
     );
     let mut saves = 0;
     if repeat != crate::ImageRepeat::NoRepeat {
-        canvas.save_clip(rect);
+        // Flutter's paintImage uses Canvas.clipRect's antialiased default
+        // independently of the sample's own geometric coverage.
+        canvas.save_clip_rrect(RRect::uniform(rect, 0.0));
         saves += 1;
     }
     if paint.flip_horizontally {
@@ -1514,9 +1602,27 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
     );
     let mut paint_tile = |tile: Rect| match paint.center_slice {
         None => {
-            canvas.image_with_sampling(paint.image.clone(), source_rect, tile, paint.sampling);
+            canvas.image_with_paint(
+                paint.image.clone(),
+                source_rect,
+                tile,
+                paint.sampling,
+                paint.is_anti_alias,
+                paint.opacity,
+            );
         }
-        Some(center) => paint_nine(&mut canvas, paint, center, tile, pixels),
+        Some(center) => canvas.draw_image_nine_scaled(
+            paint.image.clone(),
+            center,
+            tile,
+            scale,
+            incular_rendering::CanvasImagePaint {
+                sampling: paint.sampling,
+                is_anti_alias: false,
+                opacity: paint.opacity,
+                color_filter: None,
+            },
+        ),
     };
     if repeat == crate::ImageRepeat::NoRepeat {
         paint_tile(destination_rect);
@@ -1535,11 +1641,9 @@ pub(crate) fn paint_image(paint: &ImagePaint, rect: Rect) -> DisplayList {
 fn painted_image(paint: ImagePaint) -> Widget {
     LayoutBuilder::new(move |_, constraints| {
         let size = constraints.biggest();
-        CustomPaint::new(
-            size,
-            paint_image(&paint, Rect::from_origin_size(Offset::ZERO, size)),
-        )
-        .into()
+        let list = paint_image(&paint, Rect::from_origin_size(Offset::ZERO, size));
+        let bounds = crate::tree::image_picture_bounds(list.commands());
+        Widget::tight_picture(size, list, bounds)
     })
     .into()
 }

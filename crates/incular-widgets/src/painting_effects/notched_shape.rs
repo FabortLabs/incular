@@ -1,11 +1,58 @@
 //! Neutral, renderer-independent notched paths.
 
 use incular_core::{Offset, Rect};
-use incular_rendering::{Path, PathBuilder};
+use incular_rendering::{Path, PathBuilder, PathOperation};
+use std::rc::Rc;
+
+use super::ShapeBorder;
 
 /// The outline of a host that can make room for an optional guest.
 pub trait NotchedShape {
     fn outer_path(&self, host: Rect, guest: Option<Rect>) -> Path;
+}
+
+/// Subtracts a guest shape border from a host shape border. Only their
+/// filled outer paths participate; border paint and text direction do not.
+#[derive(Clone)]
+pub struct AutomaticNotchedShape {
+    host: Rc<dyn ShapeBorder>,
+    guest: Option<Rc<dyn ShapeBorder>>,
+}
+
+impl AutomaticNotchedShape {
+    #[must_use]
+    pub fn new(host: impl ShapeBorder + 'static) -> Self {
+        Self {
+            host: Rc::new(host),
+            guest: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_guest(mut self, guest: impl ShapeBorder + 'static) -> Self {
+        self.guest = Some(Rc::new(guest));
+        self
+    }
+}
+
+impl NotchedShape for AutomaticNotchedShape {
+    fn outer_path(&self, host: Rect, guest: Option<Rect>) -> Path {
+        assert!(
+            !self.host.needs_text_direction(),
+            "AutomaticNotchedShape cannot resolve a directional host border",
+        );
+        let host = self.host.outer_path(host);
+        let Some((guest, guest_rect)) = self.guest.as_ref().zip(guest) else {
+            return host;
+        };
+        assert!(
+            !guest.needs_text_direction(),
+            "AutomaticNotchedShape cannot resolve a directional guest border",
+        );
+        let guest = guest.outer_path(guest_rect);
+        Path::combine(PathOperation::Difference, &host, &guest)
+            .expect("cannot subtract the guest path from the notch host")
+    }
 }
 
 /// A rectangular outline with a smooth circular notch in its top edge,

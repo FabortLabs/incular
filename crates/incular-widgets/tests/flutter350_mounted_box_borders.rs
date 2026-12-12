@@ -33,6 +33,7 @@ fn picture(size: Size, decoration: BoxDecoration) -> DisplayList {
         Constraints::tight(size),
     )
     .paint()
+    .expanded()
 }
 
 fn border_commands(list: &DisplayList) -> Vec<&PaintCommand> {
@@ -237,6 +238,6 @@ fn logical_corner_radii_resolve_for_a_mounted_uniform_border() {
         .into(),
         Constraints::tight(Size::new(100., 100.)),
     );
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     assert_eq!(border_commands(&list).len(), 1);
 }

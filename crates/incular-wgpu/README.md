@@ -20,10 +20,42 @@ through Incular's public API.
 The default `incular` desktop build on Windows executes the same retained renderer
 through Direct3D 11 and DirectComposition. Layout, glyph caches, paint batching,
 clip stencils, effects and multi-window resource ownership are shared with WGPU.
-The build translates each built-in shader to Shader Model 5 HLSL. The system
-shader compiler compiles each shader on first use and the device caches it.
+The build translates each built-in shader to Shader Model 5 HLSL and, on a
+Windows build host, compiles every entry point to bytecode with the system
+FXC, the way Impeller compiles its shaders offline. Apps then create
+pipelines without compiling anything. Builds from other hosts embed only the
+HLSL and compile each shader on first use.
 Enable the facade's `dx12`, `vulkan` or `gl` feature to use WGPU on Windows.
-DevTools enables the WGPU DX12 path for GPU timestamp profiling.
+DevTools enables the WGPU DX12 path for GPU timestamp profiling. On DX12,
+when no `dxcompiler.dll` sits beside the executable or on `PATH` and
+`WGPU_DX12_COMPILER` is unset, the renderer uses the newest Windows SDK's
+DXC rather than FXC, which takes up to half a minute per pipeline.
+The `static-dxc` feature links DXC into the binary instead (~22 MB more,
+and the build needs the Visual Studio ATL component), for apps that ship
+on DX12 to machines without the SDK.
+
+The built-in DX12 pipelines (including image mips and the AMD bootstrap)
+need no compiler at runtime at all: the build writes the HLSL wgpu would
+generate for each pipeline's layout (`dxil.rs`, from the layouts in
+`src/bind_layouts.rs`), compiles it to Shader Model 6.0 DXIL with DXC, and
+the renderer passes the bytecode to wgpu as a passthrough shader (~0.75 MB
+of the binary). DXC comes from `INCULAR_DXC` (a path to `dxc.exe`) or the
+newest Windows SDK; builds without either compile at runtime as before.
+The `precompiled_shaders` test checks the build's HLSL against what wgpu
+generates for the same pipelines, so a wgpu upgrade that changes its
+register layout fails the test instead of binding wrong resources.
+
+Metal builds do the same with Metal libraries (`metallib.rs`): the build
+writes the MSL wgpu would generate for each pipeline's slots and, on a
+macOS build host with Xcode, compiles it for MSL 2.3 with `xcrun metal`.
+Vertex stages read their attributes as stage inputs, so the libraries do
+not depend on vertex buffer layouts. macOS 11 and iOS 14 or newer load
+them; older systems, and builds made without Xcode, compile at runtime.
+This path has only been checked from Windows so far, not run on a Mac.
+
+wgpu's indirect-call validation is off, since the renderer never draws
+indirectly; it would compile two compute shaders at device creation. Set
+`WGPU_VALIDATION_INDIRECT_CALL=1` to turn it back on.
 
 The WGPU device requests a manual memory allocator policy starting at 4 MiB
 blocks and growing to 64 MiB (the same upper bound as `MemoryUsage`):
@@ -51,7 +83,11 @@ reproducer, startup tradeoff, applicability and measured remaining memory gap.
 
 Pipelines compile and validate on first use, once per shared target format.
 Unused effects and blend variants therefore do not allocate shader/pipeline
-objects. First use can incur compilation latency; validation errors are labeled
+objects. On wgpu backends the pipelines every frame draws with (rectangles, text,
+images, paths, composites) start compiling on worker threads when a target
+format's resources are created, so a window's first frame waits for the
+slowest of them rather than their sum. Other first uses can still incur
+compilation latency; validation errors are labeled
 `RendererError::PipelineCreation` values and are cached along with successes.
 Pipeline diagnostics count compiled objects, not the number of descriptors.
 
@@ -154,9 +190,10 @@ only requested variants are created. This does not add an idle redraw loop.
 `GlyphAtlas::debug_glyph` reports the zero-phase mask's whole and fractional
 physical size, bitmap dimensions, bearing and atlas allocation.
 
-This is grayscale, unhinted outline rendering. It does not yet reproduce
-Chromium's Windows DirectWrite hinting, LCD masks or Skia gamma/contrast policy.
-See [the font comparison](../../benchmarks/desktop/FONT-RENDERING.md).
+Masks are grayscale. TrueType outlines use upstream Skrifa's vertical
+hinting with linear horizontal metrics. Small text on Linux and Android
+can differ from Flutter, which uses FreeType v35 there. See
+[the font comparison](../../benchmarks/desktop/FONT-RENDERING.md).
 
 Fresh masks are staged atomically with shared atlas admission. Sparse glyph
 rectangles share a mapped upload buffer (at most 4 MiB pending), instead of
@@ -310,6 +347,55 @@ reports cache hits/misses, rerenders, target creation/reuse/eviction, cached
 bytes and peak bytes, render passes, composite draws, fast paths, and maximum
 nested depth.
 
+## Slot tables and GPU-driven animation
+
+Draws inside a scene slot (`PaintCommand::PushSlot`) carry the slot's index
+in their instance data. The content vertex shaders read a 16 KiB uniform
+table of up to 256 slots (`slot_table.wgsl`: group 1 binding 13 on WGPU,
+register `b13` on Direct3D 11) and offset or fade each draw by it. Lowering
+bakes every draw where the scene's table placed it, so the GPU table holds
+only the difference to that: zero after a full lowering.
+
+When the next frame brings the same scene revision with a different table,
+the renderer keeps the batches of the last lowering and rewrites only the
+table entries that changed, provided each moved slot's draws allow it.
+Clips pushed inside a slot, effects, gradients, filtered images and layer
+images hold still, so moving their slot lowers the scene again; pixel-snapped
+glyphs move only by whole device pixels horizontally, and opacity group
+composites only fade. Batch reordering and glyph merging never cross slots.
+
+A translation slot's content is recorded half a clip past its clip, so most
+of it lies outside the clip at any moment. Every instance drawn still runs
+the vertex shader, which costs a small GPU as much as drawing it: a Radeon
+610M pays about 250 ns per glyph instance, seen or not. Each frame therefore
+trims a glyph or rectangle batch to the instances between the first and the
+last that the table places within the batch's scissor
+(`GpuCounters::slot_instances_skipped` counts the rest). Instances follow
+the content's layout, so the trimmed ends are nearly everything outside the
+clip, and finding them tests only the instances skipped. Instances of a
+slot that animates on the GPU are always drawn.
+
+A slot animation (`incular_rendering::SlotAnimation`) is written once: both
+ends, start, duration and curve. Each frame then only writes the frame time,
+and the vertex shader evaluates Flutter's linear or cubic `Curve.transform`.
+A frame of a running animation is never reported `Unchanged`. Images
+rendered apart from the window (`capture_layer_image`) bake slots where they
+are at that moment. `GpuCounters::slot_table_frames` counts frames drawn
+from kept batches; `slot_table_upload_bytes` counts table bytes written.
+
+## Kept picture batches
+
+A scene that changed anywhere is lowered again, but most of its shared
+pictures are unchanged. The renderer keeps the batches of each picture that
+holds text and draws only rectangles, solid rounded rectangles, borders, text
+and unfiltered images under transforms and rectangular clips. They are keyed
+by the recording, its transform, clip, scale, target size, slot and enclosing
+opacity. A picture drawn again under the same key is appended from those
+batches, through the same batching rules as a fresh lowering, after checking
+that the atlas pages its glyphs sit on still hold them. Kept pictures that no
+frame drew for 64 lowered frames are dropped, and an idle trim keeps only
+those the last frame drew. `GpuCounters::pictures_reused` counts reuses.
+
 ## Gaussian blur and drop shadows
 
 Effect lowering keeps two retained stages: an isolated source texture keyed by
@@ -357,6 +443,16 @@ offset and drawn before the normal source quad, so changing offset or color
 does not rerun the blur. Internal clips are already present in the source
 texture; ancestor clips are applied to each final quad. Nested effects retain
 their ordered boundaries rather than algebraically flattening them.
+
+Because the composite reads only alpha, a shadow's blur runs on
+single-channel `R8Unorm` targets. The pass that reads the colour source writes
+its alpha into red, and every later pass blurs that one channel through
+`R8Unorm` variants of the blur and resample pipelines. The retained result
+and every temporary take a quarter of the bytes and bandwidth of an RGBA blur
+while every pixel stays the same (all blur intermediates were already eight
+bits per channel). The shadow's composite instance marks such a result
+(`options.z = 1`), and the composite shader reads coverage from red. An
+unblurred shadow still composites its colour source directly.
 
 Effect targets use the existing exact-size target pool. Source and filtered
 entries participate in the same 64 MiB retained offscreen budget, while pooled

@@ -147,3 +147,110 @@ fn duplicate_local_names_do_not_overwrite_an_existing_scaffold() {
     ));
     assert_eq!(fs::read_to_string(generated).unwrap(), TEMPLATE);
 }
+
+#[test]
+fn a_local_sdk_keeps_the_hosts_requested_features_and_builds_web_only() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("Cargo.toml");
+    fs::write(
+        &root,
+        "[workspace]\nmembers=['sdk','example']\nresolver='3'\n",
+    )
+    .unwrap();
+    let sdk = package(
+        &temp.path().join("sdk"),
+        "incular",
+        "[features]\ndefault=['desktop']\ndesktop=[]\nweb=[]\n",
+    );
+    fs::write(
+        sdk.parent().unwrap().join("src/lib.rs"),
+        "#[cfg(all(feature = \"web\", not(feature = \"desktop\")))]\n\
+         pub fn browser_marker() -> &'static str { \"web-only\" }\n",
+    )
+    .unwrap();
+    let example = package(&temp.path().join("example"), "example", "");
+    fs::write(
+        example.parent().unwrap().join("src/lib.rs"),
+        "pub fn marker() -> &'static str { \"example\" }",
+    )
+    .unwrap();
+    let scaffold = temp.path().join("scaffold");
+    let template = format!(
+        "{TEMPLATE}\n[dependencies]\n\
+         incular={{git='https://example.invalid/sdk', rev='old', version='0.1', default-features=false, features=['web']}}\n\
+         example='0.1'\n"
+    );
+    PreviewManifest::new(&scaffold, "sdk", &root)
+        .workspace_members([sdk, example])
+        .write_scaffold_dependencies(&template)
+        .unwrap();
+
+    let generated: toml::Table = fs::read_to_string(scaffold.join("Cargo.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let dependency = &generated["dependencies"]["incular"];
+    assert_eq!(
+        dependency
+            .get("default-features")
+            .and_then(toml::Value::as_bool),
+        Some(false)
+    );
+    let features = dependency["features"].as_array().unwrap();
+    assert_eq!(features.len(), 1);
+    assert_eq!(features[0].as_str(), Some("web"));
+    assert_eq!(dependency["version"].as_str(), Some("0.1"));
+    assert!(dependency.get("git").is_none());
+    assert!(dependency.get("rev").is_none());
+    assert!(
+        dependency["path"]
+            .as_str()
+            .is_some_and(|path| path.ends_with("/sdk"))
+    );
+    assert_eq!(
+        generated["dependencies"]["example"]["version"].as_str(),
+        Some("0.1")
+    );
+
+    fs::create_dir_all(scaffold.join("src")).unwrap();
+    fs::write(
+        scaffold.join("src/main.rs"),
+        "fn main() { assert_eq!(incular::browser_marker(), \"web-only\"); \
+         assert_eq!(example::marker(), \"example\"); }",
+    )
+    .unwrap();
+    let executable = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let result = Command::new(executable)
+        .current_dir(scaffold)
+        .env("CARGO_TARGET_DIR", temp.path().join("target"))
+        .args(["run", "--offline", "--quiet", "-j1"])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
+fn a_same_named_local_package_cannot_replace_an_unrelated_dependency_alias() {
+    use incular_devtools::preview_dependencies::PreviewDependenciesError;
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = package(&temp.path().join("local"), "incular", "");
+    let scaffold = temp.path().join("scaffold");
+    fs::create_dir_all(&scaffold).unwrap();
+    let generated = scaffold.join("Cargo.toml");
+    fs::write(&generated, TEMPLATE).unwrap();
+    let collision =
+        format!("{TEMPLATE}\n[dependencies]\nincular={{package='different-sdk', version='0.1'}}\n");
+    let result =
+        PreviewManifest::new(scaffold, "sdk", root).write_scaffold_dependencies(&collision);
+    assert!(matches!(
+        result,
+        Err(PreviewDependenciesError::ConflictingDependencyAlias { name, package })
+            if name == "incular" && package == "different-sdk"
+    ));
+    assert_eq!(fs::read_to_string(generated).unwrap(), TEMPLATE);
+}

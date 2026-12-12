@@ -16,6 +16,11 @@ node, `descendants_are_traversable` omits descendants from traversal only,
 and `descendants_are_focusable` prevents descendant focus requests.
 `with_external_focus_node` leaves these settings under the node's control.
 
+Scope `autofocus(true)` starts at the scope node, not an arbitrary control.
+An explicitly autofocusing child can take focus within the scope.
+`autofocus_first_descendant(true)` opts into Incular's traversal-first
+convenience instead.
+
 `Placeholder` fills bounded axes without a child and uses its fallback
 width and height only on unbounded axes. With `.child(...)`, it paints
 behind that child without intercepting pointer input.
@@ -76,6 +81,13 @@ application build runs records that dependency, so a later `set`/`update`
 rebuilds the affected retained subtree. The Widgets crate deliberately does
 not export Flutter's `Listenable`, `ValueListenable`, `ListenableBuilder`,
 `ValueListenableBuilder`, or `StatefulBuilder` compatibility wrappers.
+
+A `StatefulBuilder` setter runs its update synchronously. If its original
+builder has unmounted, neither the closure nor the rebuild runs. In debug
+builds, a mounted callback can only invalidate itself or a descendant within
+its own tree; an ancestor or sibling setter still runs its closure but cannot
+request a build. Use `StateSetter::try_set_state` to distinguish
+`StateSetterError::Unmounted` and `StateSetterError::DuringBuild`.
 
 Asynchronous work belongs to the runtime's Tokio task scopes. Store its
 observable state in a `Signal<AsyncState<T, E>>`, start work with
@@ -141,6 +153,12 @@ building or painting a second widget tree; unsupported sessions leave it in the
 same in-view overlay. Barrier content stays in the owning view and is never
 mistaken for popup geometry.
 
+Use one `OverlayPortalController` per mounted portal, even across views. A
+controller can queue a show before mount; another show raises its existing
+in-view popup among controlled siblings. Removing the portal releases the
+controller and clears the old popup's visibility. A detached controller can
+then queue a new show.
+
 Transient geometry is view-local logical geometry. Moving/resizing the native
 host therefore does not contribute to root content sizing, and paint overflow
 from a popup cannot grow a `WindowSizePolicy::Content` top-level. Placement,
@@ -188,6 +206,14 @@ accept either logical pixels or a viewport multiple. The retained cache
 uses the current main-axis extent for a multiple. The same cache window
 sets the reach of offscreen semantics.
 
+## Sparse tables
+
+Use `Table::sparse(rows, columns, cells)` to lay out occupied
+`(row, column, child)` entries in a fixed grid without mounting empty slots.
+Unkeyed cells retain state at their coordinates; explicitly keyed cells can
+retain state when moved to another coordinate. Invalid coordinates return
+`SparseTableError`. For ordinary packed rows, use `Table::new` or `Table::from_rows`.
+
 ## Focused editable text
 
 `EditableText` is the renderer-neutral Widgets primitive. Its retained editing
@@ -222,6 +248,14 @@ including wrapped, mixed-font, and bidirectional text; selection changes only
 repaint the highlight and never reshape or rerasterize glyphs. Keep the
 optional `SelectionAreaController` when application code needs the copied
 selection.
+Custom toolbars can call `SelectableRegion::get_selectable_button_items`
+with their selection geometry, target platform, and callbacks to reuse
+the mounted toolbar's action order. Pass `None::<fn()>` to omit Share.
+
+Low-level paragraph selection commands can target one inline text fragment.
+`SelectionEvent::SelectParagraph` selects the logical paragraph at the
+view-space point except where a WidgetSpan separates fragments. With
+`absorb: true`, it selects the addressed fragment regardless of the point.
 
 ## Opt-in editor and form restoration
 
@@ -248,13 +282,31 @@ destination offset without materializing intermediate rows. The
 same viewport is used by `ListView`, `GridView`, `PageView`, and
 `CustomScrollView`; applications do not need a separate lazy-list primitive.
 
+To give independently painted rows or tiles their own retained layers,
+use `ListView::add_repaint_boundaries(true)` or
+`GridView::add_repaint_boundaries(true)`. Built-in lists and grids share
+layers by default; custom views use their delegate's policy.
+
 For mounted children, `Scrollable::get_offset_to_reveal` reports an
 unclamped viewport offset and projected rectangle without moving the
 scroll position. Use `Scrollable::ensure_visible` to apply a clamped
 explicit alignment, or `Scrollable::show_on_screen` to reveal the
 requested rectangle using the least movement in each enclosing viewport.
 
+A mounted `TwoDimensionalScrollView` inherits scroll physics independently
+for each position. Use `scrollable_mut().set_axis_physics(axis, Some(physics))`
+to override only one axis, or pass `None` to inherit it again. An explicit
+low-level viewport override takes precedence only on the same axis.
+The mounted view exposes both scroll positions to assistive technology.
+Use `scrollable_mut().set_exclude_from_semantics(true)` to suppress those
+scroll actions without hiding cells or locking the scroll positions.
+
 ## Lazy sliver viewports
+
+Use `SliverLayoutBuilder::reactive_sliver` for a nested render sliver driven
+by signals. A dependency change requests layout without changing the viewport
+or its center key. The box-builder and constraint-only APIs are unchanged.
+
 
 `SliverFloatingHeader` measures its child and starts returning as soon as
 scrolling reverses, including after scrolling far beyond the header.
@@ -386,6 +438,18 @@ jumping near row 900,000 of one million items does not construct the preceding
 rows. `SliverVariedExtentList` provides Flutter-shaped item extent builders
 when the application has a deterministic extent function.
 
+Use `SliverList::builder_unbounded` or an uncounted child delegate to
+discover the end during layout. An omitted count does not call the
+builder at construction; returning `None` ends the contiguous rows.
+
+When a lazy source can reorder, supply
+`SliverChildBuilderDelegate::find_child_index_callback` to
+`SliverList::delegate`. Resolve a retained key to its new index, or return
+`None` when the row was removed. The callback avoids searching or building
+unrelated rows to identify a moved key.
+Use `SliverList::semantic_index_offset` when an earlier sliver has
+already contributed items to the same accessibility collection.
+
 The sliver viewport owns an outer layout layer, local clip, and inner
 `-scroll_offset` content transform, just like `ScrollView`. A scroll inside the
 same materialized range updates only that retained transform. Crossing a cache
@@ -414,6 +478,25 @@ nearest mounted route outlet to pop. Both barriers can react to an
 `EdgeInsets` notifier through `clip_details_notifier`: the accessibility
 bounds change without changing layout, paint, or the pointer region.
 
+## Application render boxes
+
+Implement `RenderBox` to write a render object the way a Flutter
+`RenderBox` subclass does. `perform_layout` lays out each child once
+through `RenderBoxChildren`, positions it and returns a size inside the
+constraints (anything else is a layout error). `compute_dry_layout`, the
+four intrinsics and `compute_dry_baseline` measure through
+`RenderBoxDryChildren` and never see the latest layout. `paint` draws a
+display list behind the children, and `hit_test_self` runs after every
+child missed.
+
+A `RenderObjectWidget` creates the box once per element and updates it in
+place on each rebuild. Mount it with `LeafRenderObjectWidget`,
+`SingleChildRenderObjectWidget` or `MultiChildRenderObjectWidget`.
+`update_render_object` returns `RenderObjectUpdate::{None, Paint, Layout}`,
+so an unchanged configuration costs nothing. In debug builds,
+`WidgetTree::set_debug_check_intrinsic_sizes(true)` reports a dry baseline
+that disagrees with the actual one, like Flutter's `debugCheckIntrinsicSizes`.
+
 ## Retained layout closure
 
 `LimitedBox` supplies maxima only when its incoming axis is unbounded, never
@@ -428,8 +511,11 @@ its configured fraction on bounded axes.
 
 `Positioned` resolves edge pairs or explicit dimensions against a `Stack`.
 `IndexedStack` retains and lays out every child but attaches only the selected
-layer branch, hit-test branch, and semantic branch. `LayoutBuilder` rebuilds
-and reconciles one retained child only when its incoming `Constraints` change.
+layer branch, hit-test branch, and semantic branch. Use
+`try_signed_index` when a selection comes from a signed input; a negative
+index is rejected and `None` deliberately hides every child.
+`LayoutBuilder` rebuilds and reconciles one retained child only when its
+incoming `Constraints` change.
 
 ## Coordinate spaces and transform composition
 
@@ -482,6 +568,13 @@ builder and use `Opacity::controlled(controller, child)` (or
 compositor property. Once the isolated child is warm, changing alpha does not
 rebuild, relayout, repaint, rerasterize text, upload images, or retessellate
 paths.
+
+`OpacityController::fade_on_gpu(target, duration, curve, now)` goes further
+for fades between two opacities strictly between 0 and 1 along a linear or
+cubic curve: the next frame hands the whole fade to the compositor, and the
+renderer evaluates it on the GPU. The controller does not tick, and the
+scene is not touched again until the fade ends; frames only present. Other
+fades run as `animate_to_curved` does.
 
 ## Gaussian blur and subtree shadows
 
@@ -538,3 +631,21 @@ Custom `ShapeBorder` implementations can override `lerp_from` and
 `lerp_to`. `lerp_shape_border` tries both forward hooks, then the reversed
 timeline. ShapeDecoration uses the resulting outline for both hit testing
 and paint.
+
+
+Text fields can accept a borrowed formatter through `input_formatter`.
+Use a `static` formatter when multiple editors should share immutable
+configuration but keep separate controllers and selections.
+
+`DisableWidgetInspectorScope` hides implementation widgets from DevTools'
+detailed child query. Nest `EnableWidgetInspectorScope` to show user content
+again without affecting layout, painting, or input.
+
+Implement `Notification` for a custom event to get a short diagnostic
+description and to dispatch from a widget's optional build context.
+`NotificationDispatcher` also accepts typed events that do not implement
+the trait.
+
+
+`RawImage` accepts `debug_image_label` and `opacity_animation`. The label is
+diagnostic only; animated alpha does not replace or resize the decoded source.

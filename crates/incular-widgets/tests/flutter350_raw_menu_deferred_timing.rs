@@ -55,6 +55,7 @@ fn panel_visible(tree: &mut WidgetTree) -> bool {
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == PANEL))

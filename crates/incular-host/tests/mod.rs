@@ -1,0 +1,8 @@
+//! Integration tests of `incular-host`, compiled into the workspace test binary
+//! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
+//! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
+
+#[path = "compositor.rs"]
+mod compositor;
+#[path = "presentation_retry.rs"]
+mod presentation_retry;

@@ -22,11 +22,13 @@ the axis changes.
 
 Pinned `:62` verifies all Flex clip modes. Incular now records the
 same default/no-clip, hard-edge, antialias and isolated save-layer
-coverages at the actual 100×100 bounds. Tests inspect that the
-child painting is inside the clip rather than only querying the
-descriptor. The pinned debug warning and striped overflow
-indicator are not claimed by this test, so the registration
-remains partial.
+coverages at the actual 100×100 bounds. A fresh retained tree for
+each of the five clip settings paints the actual oversized child and
+reports one 100-pixel bottom overflow. The diagnostic's 100×10 stripe
+and text are painted after the child and outside the child clip. The
+clip still begins and ends around only the actual child paint, with
+save-layer isolation in the requested mode. The exact pinned case
+and all eight focused native overflow tests passed.
 
 An authored paired reference resizes one retained overflowing flex
 from 100px to 250px and back. The clip disappears once content fits
@@ -91,8 +93,12 @@ measure how far the parent moves it in real layout. A nested
 Column uses the first real child baseline in logical order,
 even when the vertical direction is reversed. The observed
 baselines are 110, 210, 310 and 410px across the pinned alignment
-sequence. The original registration remains partial because it
-also calls the Dart dry-baseline API directly.
+sequence. The native test now calls the dry-baseline API directly
+under the original 800×600 bounds, before each live layout, and
+compares both repeated dry measurements and the subsequent actual
+baseline. The query leaves the retained size, prior baseline, and
+layout count unchanged. Both pinned originals and the focused
+native dry-baseline and Flex intrinsic targets passed.
 
 A nested Row uses the highest real baseline after child
 placement, not simply the first raw child metric. The second
@@ -111,7 +117,14 @@ when the Flex changes axis, and when stretch takes the full 800px
 cross-axis allocation. The original three element identities persist
 throughout. The pinned no-baselines case also matches the retained
 geometry: baseline alignment leaves both boxes at the top, regardless
-of vertical direction. Its existing partial API disposition is unchanged.
+of vertical direction. The native fixture uses the explicit alphabetic
+selector from the pinned case. A retained Row control switches between
+alphabetic and ideographic policies, reads the typed renderer selection,
+and compares dry and actual baseline 40 and child y offsets 0, 30, 0.
+Supported built-in paragraph boxes use the alphabetic metric for both
+policies, as the pinned RenderParagraph does. Legacy Incular callers
+that omit the selector keep their existing alphabetic fallback.
+Seventeen focused native tests passed.
 
 ## Negative spacing
 
@@ -138,3 +151,108 @@ geometry, since the original never asserts logo painting. Removing
 that child restores 114 px in the retained runtime. All three tests
 in the focused Flex baseline target passed with
 `INCULAR_FLUTTER_TEST_FONT_PATH` set to the extracted pinned face.
+
+
+## Baseline in a zero-area view
+
+The exact `widgets/baseline_test.dart:115` and the LayoutBuilder
+baseline control both passed. The native runtime drives physical
+view metrics to zero, then to 800×600, then back to zero. One retained
+Baseline with an explicit alphabetic selector sees sizes 0×0,
+800×180, and 0×0 for its Placeholder child. A direct native check
+also selects each policy on a real paragraph and compares dry size
+and baseline with actual layout. The selector never invents a
+baseline for a child that lacks one. All 24 focused native tests
+passed, including seven zero-area runtime cases.
+
+The two pinned Baseline font controls (`widgets/baseline_test.dart:14,26`)
+also pair. The test loads Ahem and the actual FlutterTest face embedded in
+the pinned engine. The plain X measures 100×100; a 175-pixel alphabetic
+Baseline with the FlutterTest face keeps the X at 100×100, measures
+100×200, and places the child at y=100 in the Baseline's coordinates.
+Both layouts use inherited text style, not a manually substituted size.
+
+## Center in an unbounded or zero-area view
+
+Both pinned `widgets/center_test.dart:9,18` originals passed. A native
+childless Center mounts in a real ListView, fills the 800-pixel cross
+axis, and has zero extent on the list's unbounded main axis. A Center
+with a Placeholder also follows an actual 0×0 physical view metric:
+both boxes lay out at zero size. Eight focused baseline tests and nine
+zero-area/runtime tests passed.
+
+## Flexible defaults, zero area, and fractional allocation
+
+Pinned widget cases :73, :85, :100, :115 and :181 passed. The
+mounted default Flexible lets the child retain its 100 × 200 size.
+Both loose Flexible and tight Expanded, with a real Placeholder,
+lay out their wrapper and Row at zero view area without overflow.
+Six Expanded children at heights 400 and 199 receive their actual
+fractional shares and positions without emitting an overflow
+diagnostic or a clip, even with a native hard-edge policy enabled
+as a positive detector. The empty Flex updates from no clip to
+antialiasing while keeping the same render object.
+
+Five new native checks and seven adjacent clip/overflow checks passed.
+
+## Positioned touch, spacing changes, and empty overflow paint
+
+Pinned :35, :196, :203 and :381 passed. A real touch at the center
+of text inside a positioned Column reaches the intended callback.
+The empty mounted Flex reports spacing zero. A separate retained
+Flex changes from 8 px to 18 px spacing and grows from 100 × 316
+to 100 × 336, with all three child positions measured.
+
+At zero view area an overflowing non-flex Placeholder used to
+submit a stroke even though the Flex itself measured zero. The
+retained paint walk and compositor now skip those child pictures
+without dropping layout. The original zero-area case passes, and
+the authored pinned `empty_overflowing_flex_paint_test.dart` proves
+the child still measures 400 × 0; its paint callback runs only in
+the visible middle frame of a collapse/grow/collapse sequence.
+The native counterpart checks the actual stroke disappears,
+returns, and disappears again on the same retained render object.
+Twenty-five focused native layout, clip and semantics checks passed.
+
+## Overconstraint detection with all six alignments
+
+Pinned :237, :261, :285, :309, :333 and :357 passed. For each
+alignment the mounted native Flex fits three 50 px children and
+two 50 px spaces in 300 px without reporting an overflow. At
+100 px spacing, it keeps exact child geometry and reports a real
+50 px bottom overflow. The debug failure is surfaced as Incular's
+typed paint diagnostic rather than a Dart test-binding exception.
+All six focused native cases passed.
+
+## Const empty constructors and unbounded layout guidance
+
+Pinned :155 and :190 passed. Empty Flex, Row and Column now have
+allocation-free const constructors. Their defaults match the
+existing builders, and all three values mount with no overflow.
+The nested invalid layout starts valid, replaces the inner Column
+with a tight Expanded child under an unbounded height, and produces
+one typed error naming the render and first affected child. The
+`See also:` line gives both valid recovery paths. Restoring the
+valid child layout works without replacing the inner render object.
+Fifteen focused native checks passed.
+
+## Attached defaults and the first meaningful overflow
+
+The exact :194 default-diagnostics registration was rerun. The fresh
+native Flex starts with no layout size and pending layout and paint.
+An actual default LTR row under 200×100 loose constraints measures
+200×30 and places 30×10 and 20×30 children at (0,10) and (30,0).
+The authored Flutter geometry matches. The observed defaults, dirty
+flags and initial placement are compared; Dart's detached render
+dump has no exact portable counterpart.
+
+The exact :33 rounding regression was rerun as well. Its two Dart
+64-bit values remain distinguishable in layout, without painting an
+overflow clip. The same two source literals collapse to one native
+single-precision value. A pinned authored control and native control
+then use adjacent f32-representable widths 438.857147216796875 and
+438.85711669921875. Both clamp the Flex and issue a hard clip when
+the child exceeds the smaller limit. Both original registrations
+are paired differences, for detached diagnostic format and numeric
+representation respectively. Both originals, both authored Flutter
+probes and 16 focused native tests passed.

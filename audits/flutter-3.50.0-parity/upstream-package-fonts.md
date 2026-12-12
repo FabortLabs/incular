@@ -4,9 +4,9 @@ The three exact pinned originals at `painting/text_style_test.dart:340,
 375,400` pass. Rust keeps the `packages/p/` family identity through
 cloning, apply, merge, and both animation endpoints. Absent, ordered
 and explicitly empty fallback lists remain distinguishable. The package
-merge registration pairs. The other two are partial because Flutter
-also checks its engine TextStyle debug strings and nullable family
-descriptors, rather than Rust's typed shaping inputs.
+merge registration pairs. The [run-style projection](upstream-text-run-style-projection.md)
+also checks the engine debug strings and nullable family descriptors,
+closing the other two comparisons.
 
 The authored Dart probe registers a real Inter fixture under a named
 package alias. After loading, the primary family changes measured

@@ -60,3 +60,21 @@ has a different identity. The tracking field is absent in release
 builds. The native baseline had emitted no ScrollController event;
 all 33 focused native allocation, attachment and activity checks
 passed after adding lifetime tracking.
+
+## Unbounded variable-height list at 3× device scale
+
+The unchanged :249 original and an authored explicit 2400 × 1800
+physical, 800 × 600 logical comparison both passed. This native
+replay uses an unbounded builder with no item-extent hint; each
+actual child requests a height of 500. Both engines initially build
+only rows 0 and 1 without deferral. At position 50,000, Flutter calls
+the factory for rows 2–101 and recommends deferral for each. Incular
+calls the factory only for 99–101, and all three mounted contexts
+recommend deferral. A further 1,000-pixel jump reaches 51,000 and
+builds exactly 102–103 without deferral on both. A later settled
+native frame invokes no additional factories or content builds.
+
+This is a paired workload difference: both preserve the intended
+policy and position, but the native list avoids 97 intermediate
+factory calls in this scenario. It is a measured call count, not a
+wall-clock benchmark. All 12 focused native cases passed.

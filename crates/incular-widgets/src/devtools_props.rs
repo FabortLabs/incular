@@ -5,7 +5,8 @@
 //! the DevTools wire; sensitive content is excluded at the source.
 
 use crate::devtools_edit::{
-    ALIGNMENTS, CROSS_AXIS_ALIGNMENTS, MAIN_AXIS_ALIGNMENTS, MAIN_AXIS_SIZES, alignment_name,
+    ALIGNMENTS, CROSS_AXIS_ALIGNMENTS, FLEX_FITS, MAIN_AXIS_ALIGNMENTS, MAIN_AXIS_SIZES,
+    alignment_name,
 };
 use crate::tree::WidgetKind;
 use crate::util::truncate;
@@ -64,22 +65,23 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             text,
             style,
             align,
+            text_width_basis,
             soft_wrap,
             max_lines,
             overflow,
             text_direction,
-            text_height_behavior: _,
-            hyphens: _,
-            text_scaler: _,
-            spans: _,
-            inline: _,
-            strut: _,
-            pointer_spans: _,
+            ..
         } => {
             if let Some(direction) = text_direction {
                 out.push(prop(
                     "textDirection",
                     DebugValue::Enum(format!("{direction:?}")),
+                ));
+            }
+            if let Some(basis) = text_width_basis {
+                out.push(prop(
+                    "textWidthBasis",
+                    DebugValue::Enum(format!("{basis:?}")),
                 ));
             }
             let mut text_property = prop("text", DebugValue::Str(truncate(text, 120)));
@@ -136,7 +138,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             ));
             summarize_child(&mut out, child);
         }
-        WidgetKind::SelectionContainer { delegate, child, .. } => {
+        WidgetKind::SelectionContainer {
+            delegate, child, ..
+        } => {
             out.push(prop("enabled", DebugValue::Bool(delegate.is_enabled())));
             out.push(prop(
                 "selectionRevision",
@@ -162,6 +166,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             label_style,
             max_nodes,
             child,
+            ..
         } => {
             out.push(prop("maxNodes", DebugValue::Uint(*max_nodes as u64)));
             out.push(prop(
@@ -176,9 +181,16 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             main_axis_alignment,
             main_axis_size,
             cross_axis_alignment,
+            text_baseline,
             spacing,
             ..
         } => {
+            if let Some(baseline) = text_baseline {
+                out.push(prop(
+                    "textBaseline",
+                    DebugValue::Enum(format!("{baseline:?}")),
+                ));
+            }
             out.push(prop("direction", DebugValue::Enum(format!("{axis:?}"))));
             out.push(choice(
                 "mainAxisAlignment",
@@ -198,17 +210,90 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(number("spacing", *spacing, 0., 200., 1.));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
+        WidgetKind::Flexible {
+            flex,
+            fit,
+            is_expanded,
+            ..
+        } => {
+            let mut factor = editable("flexFactor", DebugValue::Uint(u64::from(*flex)));
+            factor.min = Some(0.);
+            factor.max = Some(f64::from(u32::MAX));
+            factor.step = Some(1.);
+            out.push(factor);
+            if *is_expanded {
+                out.push(prop("flexFit", DebugValue::Enum(format!("{fit:?}"))));
+            } else {
+                out.push(choice("flexFit", format!("{fit:?}"), FLEX_FITS));
+            }
+        }
         WidgetKind::Wrap {
             axis,
+            alignment,
             spacing,
+            run_alignment,
             run_spacing,
+            cross_axis_alignment,
             children,
             ..
         } => {
             out.push(prop("direction", DebugValue::Enum(format!("{axis:?}"))));
+            out.push(prop(
+                "alignment",
+                DebugValue::Enum(format!("{alignment:?}")),
+            ));
             out.push(number("spacing", *spacing, 0., 200., 1.));
+            out.push(prop(
+                "runAlignment",
+                DebugValue::Enum(format!("{run_alignment:?}")),
+            ));
             out.push(number("runSpacing", *run_spacing, 0., 200., 1.));
+            out.push(prop(
+                "crossAxisAlignment",
+                DebugValue::Enum(format!("{cross_axis_alignment:?}")),
+            ));
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
+        }
+        WidgetKind::Table {
+            columns,
+            children,
+            row_decoration_slots,
+            sparse_grid,
+            default_column_width,
+            ..
+        } => {
+            use incular_layout::TableColumnWidth;
+            // The leading decoration slots are visual siblings, never cells.
+            let count = children
+                .len()
+                .saturating_sub(row_decoration_slots.as_deref().map_or(0, Vec::len));
+            let configured = (*columns).max(1);
+            let grid =
+                crate::layout::table::TableSlots::new(configured, count, sparse_grid.as_deref());
+            let layout_columns = if grid.row_count() == 0 { 0 } else { configured };
+            for (name, count) in [
+                ("configuredColumns", configured),
+                ("columnCount", layout_columns),
+                ("rowCount", grid.row_count()),
+                ("cellCount", count),
+            ] {
+                out.push(prop(name, DebugValue::Uint(count as u64)));
+            }
+            let (policy, value) = match default_column_width {
+                TableColumnWidth::Fixed(px) => ("Fixed", Some(*px)),
+                TableColumnWidth::Fraction(factor) => ("Fraction", Some(*factor)),
+                TableColumnWidth::Intrinsic => ("Intrinsic", None),
+                TableColumnWidth::Flex(weight) => ("Flex", Some(*weight)),
+                TableColumnWidth::Min(_) => ("Min", None),
+                TableColumnWidth::Max(_) => ("Max", None),
+            };
+            out.push(prop("defaultColumnWidth", DebugValue::Enum(policy.into())));
+            if let Some(value) = value.filter(|value| value.is_finite()) {
+                out.push(prop(
+                    "defaultColumnWidthValue",
+                    DebugValue::Float(f64::from(value)),
+                ));
+            }
         }
         WidgetKind::Stack {
             alignment,
@@ -237,22 +322,38 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             }
             out.push(prop("childCount", DebugValue::Uint(children.len() as u64)));
         }
-        WidgetKind::Padding { padding, child } => {
-            let mut property = editable(
-                "padding",
-                DebugValue::Insets([padding.left, padding.top, padding.right, padding.bottom]),
-            );
-            property.min = Some(0.);
-            property.max = Some(200.);
-            property.step = Some(1.);
-            out.push(property);
-            summarize_child(&mut out, child);
+        WidgetKind::Padding { padding, child, .. } => {
+            if let incular_config::EdgeInsetsGeometry::Physical(padding) = padding {
+                let mut property = editable(
+                    "padding",
+                    DebugValue::Insets([padding.left, padding.top, padding.right, padding.bottom]),
+                );
+                property.min = Some(0.);
+                property.max = Some(200.);
+                property.step = Some(1.);
+                out.push(property);
+            } else {
+                out.push(prop("padding", DebugValue::Enum(format!("{padding:?}"))));
+            }
+            if let Some(child) = child {
+                summarize_child(&mut out, child);
+            }
         }
         WidgetKind::Align {
-            alignment, child, ..
+            alignment,
+            is_center,
+            child,
+            ..
         } => {
-            match alignment_name(*alignment) {
-                Some(name) => out.push(choice("alignment", name.to_owned(), ALIGNMENTS)),
+            let physical_name = match alignment {
+                crate::AlignmentGeometry::Physical(value) => alignment_name(*value),
+                _ => None,
+            };
+            match physical_name {
+                Some(name) if !is_center => {
+                    out.push(choice("alignment", name.to_owned(), ALIGNMENTS));
+                }
+                Some(name) => out.push(prop("alignment", DebugValue::Enum(name.to_owned()))),
                 None => out.push(prop(
                     "alignment",
                     DebugValue::Enum(format!("{alignment:?}")),
@@ -271,6 +372,19 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(prop("isAntiAlias", DebugValue::Bool(*is_anti_alias)));
             if let Some(child) = child {
                 summarize_child(&mut out, child);
+            }
+        }
+        WidgetKind::Unconstrained {
+            alignment,
+            text_direction,
+            ..
+        } => {
+            out.push(prop("alignment", DebugValue::Enum(alignment.to_string())));
+            if let Some(direction) = text_direction {
+                out.push(prop(
+                    "textDirection",
+                    DebugValue::Enum(format!("{direction:?}")),
+                ));
             }
         }
         WidgetKind::Decorated {
@@ -299,7 +413,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
                 out.push(editable("borderColor", color_value(border.color)));
             }
             out.push(number("radius", radius.top_left, 0., 200., 1.));
-            summarize_child(&mut out, child);
+            if let Some(child) = child {
+                summarize_child(&mut out, child);
+            }
         }
         WidgetKind::Opacity {
             alpha,
@@ -319,6 +435,20 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
         } => {
             out.push(prop("sigmaX", DebugValue::Float(f64::from(*sigma_x))));
             out.push(prop("sigmaY", DebugValue::Float(f64::from(*sigma_y))));
+            summarize_child(&mut out, child);
+        }
+        WidgetKind::ImageFilterChain {
+            stages,
+            enabled,
+            child,
+        } => {
+            let filter = stages
+                .iter()
+                .map(incular_rendering::ImageFilter::debug_short_description)
+                .collect::<Vec<_>>()
+                .join(" -> ");
+            out.push(prop("imageFilter", DebugValue::Str(filter)));
+            out.push(prop("enabled", DebugValue::Bool(*enabled)));
             summarize_child(&mut out, child);
         }
         WidgetKind::Translate {
@@ -458,7 +588,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             out.push(prop("size", size_value(*size)));
             out.push(editable("color", color_value(*color)));
         }
-        WidgetKind::Constrained { constraints, child } => {
+        WidgetKind::Constrained {
+            constraints, child, ..
+        } => {
             out.push(prop(
                 "constraints",
                 DebugValue::Constraints {
@@ -568,11 +700,5 @@ fn brush_summary(brush: &incular_rendering::Brush) -> DebugValue {
 
 /// Display name for any widget kind (single source used by tree + props).
 pub fn kind_display_name(kind: &WidgetKind) -> String {
-    match kind {
-        WidgetKind::Flex { axis, .. } => match axis {
-            incular_config::Axis::Vertical => "Column".to_owned(),
-            incular_config::Axis::Horizontal => "Row".to_owned(),
-        },
-        _ => kind.structure().widget_type.name().to_owned(),
-    }
+    kind.structure().widget_type.name().to_owned()
 }

@@ -15,6 +15,14 @@ deterministic scrollbar geometry. `incular-widgets` owns `ScrollView`, lazy
 viewports, and sliver descriptions, adapting them to these values without a
 reverse dependency.
 
+## Attachment-aware commands
+
+`try_position`, `try_offset`, `try_jump_to`, and `try_animate_to`
+require a live viewport. They return
+`ScrollControllerError::NoAttachedPosition` before attachment and after
+detachment. A controller with headless metrics still has no viewport.
+The position-level methods remain available for headless use.
+
 ## Opt-in restoration
 
 `ScrollController::restored(scope, key)` and
@@ -49,6 +57,12 @@ then opt into `always_scrollable`, `never_scrollable`, `bouncing`, page snap,
 or fixed-extent snap. Bouncing is finite and resistant; applications advance
 its `spring_step` with monotonic frame elapsed time and apply the result to a
 controller, so policy code never sleeps or owns an executor.
+
+`apply_to` composes a policy with an ancestor. An explicit clamping
+receiver keeps its bounds and ballistic simulation, while a bouncing
+ancestor can supply drag resistance, fling limits, momentum, and the
+spring. Use `ALWAYS_SCROLLABLE` or `NEVER_SCROLLABLE` when you only mean
+to override whether user input is accepted.
 
 Use `FlingSimulation::bouncing` when the caller already owns the scroll's
 explicit spring, extents, and stopping tolerance. This is the direct

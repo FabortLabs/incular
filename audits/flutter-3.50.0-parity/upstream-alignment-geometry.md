@@ -21,8 +21,11 @@ Exact pinned Flutter 3.50.0 `painting/alignment_test.dart` cases:
   resolves with no ambient direction, while even a zero relative component
   retains the requirement of its original directional type.
 
-The three original identity cases :38, :44, :50 also ran. Null and numeric
-endpoints compare, but Rust's copyable value types intentionally have no
-observable wrapper object identity. They remain partial. The original
-:117 directional-coordinate comparison remains credited separately.
-Nine focused geometry tests and fifteen mounted widget controls passed.
+The original identity cases :38, :44 and :50 pair through `lerp_ref`.
+Two references to the same instance return that exact borrowed endpoint,
+while distinct equal values return an owned result. Two absent endpoints
+stay absent; nullable, physical/directional and mixed interpolation keep
+their existing values and direction resolution. The original :117
+directional-coordinate comparison remains credited separately.
+The three exact originals and 29 focused configuration tests passed in the
+shared geometry identity run.

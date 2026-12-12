@@ -12,6 +12,14 @@ centering offset.
 The scaled sibling fixture matches the planar offset (-216,-192) and a
 singular destination returns the zero affine projection or a NaN point.
 The algorithm stops at the actual common ancestor rather than multiplying
-full window transforms. :217 remains partial because Incular's
-renderer-neutral ordinary geometry is affine in two dimensions; the
-original also asserts the z component of a 4×4 matrix.
+full window transforms.
+
+The unchanged :217 original now also matches via the full
+`element_paint_matrix_to` query. The real mounted branches keep
+the scaled translation (−216, −192, −96), including depth, and a
+rank-one destination returns the entire homogeneous zero matrix.
+The full inverse round-trips a depth/perspective transform and
+rejects nonfinite or singular input. Same-node and cross-tree guards
+also passed. This does not replace the existing affine and XY hit
+test paths. All 39 focused inverse, coordinate, singular-placement
+and adjacent texture tests passed.

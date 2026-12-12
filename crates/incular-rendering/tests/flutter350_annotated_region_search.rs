@@ -1,5 +1,7 @@
 use incular_core::{Offset, Rect, Size, Transform};
-use incular_rendering::{Annotation, LayerId, LayerTree, RRect};
+use incular_rendering::{
+    Annotation, AnnotationEntry, FollowerLayer, LayerAnchor, LayerId, LayerLink, LayerTree, RRect,
+};
 
 fn region(tree: &mut LayerTree, value: i32, size: Option<Size>) -> LayerId {
     tree.create_annotated_region(
@@ -197,19 +199,104 @@ fn opposing_clips_can_share_an_included_edge_without_absorbing_neighbors() {
 }
 
 #[test]
-fn an_annotated_root_reports_children_before_its_own_value() {
+fn an_annotated_subtree_reports_children_before_its_own_value() {
     let mut tree = LayerTree::new();
     let container = tree.create_transform(Transform::IDENTITY);
     let parent = region(&mut tree, 1, None);
     let child = region(&mut tree, 2, None);
-    tree.set_children(container, vec![parent]);
+    let unrelated = region(&mut tree, 99, None);
+    tree.set_children(container, vec![parent, unrelated]);
     tree.set_children(parent, vec![child]);
-    publish(&mut tree, parent);
-    assert_integer_results(&tree, Offset::ZERO, &[2, 1]);
+    publish(&mut tree, container);
+    assert_eq!(
+        tree.find_annotation_in_layer::<i32>(parent, Offset::ZERO),
+        Some(2)
+    );
+    assert_integer_results(&tree, Offset::ZERO, &[99, 2, 1]);
 
     let middle = region(&mut tree, 3, None);
     let front = region(&mut tree, 4, None);
     tree.set_children(parent, vec![child, middle, front]);
-    publish(&mut tree, parent);
-    assert_integer_results(&tree, Offset::ZERO, &[4, 3, 2, 1]);
+    assert_eq!(
+        tree.find_annotations_in_layer::<i32>(parent, Offset::ZERO),
+        [4, 3, 2, 1]
+    );
+    assert_integer_results(&tree, Offset::ZERO, &[99, 2, 1]);
+}
+
+#[test]
+fn live_annotations_see_transform_repairs_without_republishing_the_scene() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::translation(Offset::new(100., 0.)));
+    let parent = tree.create_transform(Transform::scale_non_uniform(0., 1.));
+    let child = region(&mut tree, 1, Some(Size::new(10., 10.)));
+    tree.set_children(root, vec![parent]);
+    tree.set_children(parent, vec![child]);
+    publish(&mut tree, root);
+    assert_eq!(
+        tree.find_annotation_in_layer::<i32>(parent, Offset::ZERO),
+        None
+    );
+    assert!(
+        tree.find_annotations_in_layer::<i32>(parent, Offset::ZERO)
+            .is_empty()
+    );
+
+    assert!(tree.update_transform(parent, Transform::IDENTITY));
+    assert_eq!(
+        tree.find_annotation_in_layer::<i32>(parent, Offset::ZERO),
+        Some(1)
+    );
+    assert_eq!(
+        tree.find_annotations_in_layer::<i32>(parent, Offset::ZERO),
+        [1]
+    );
+    assert!(
+        tree.find_annotations_in_layer::<i32>(parent, Offset::new(100., 0.))
+            .is_empty()
+    );
+    assert_integer_results(&tree, Offset::new(100., 0.), &[]);
+    publish(&mut tree, root);
+    assert_integer_results(&tree, Offset::new(100., 0.), &[1]);
+}
+
+#[test]
+fn live_subtrees_convert_published_follower_positions_to_their_own_parent_space() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let link = LayerLink::new();
+    let size = Size::new(10., 10.);
+    let leader = tree.create_leader_at(link.clone(), size, Offset::new(132., 20.));
+    let container = tree.create_transform(Transform::translation(Offset::new(100., 0.)));
+    let subtree = tree.create_transform(Transform::translation(Offset::new(10., 0.)));
+    let follower = tree.create_follower(FollowerLayer {
+        link,
+        show_when_unlinked: false,
+        offset: Offset::ZERO,
+        target_anchor: LayerAnchor::TOP_LEFT,
+        follower_anchor: LayerAnchor::TOP_LEFT,
+        size,
+    });
+    let annotation = region(&mut tree, 1, Some(size));
+    tree.set_children(root, vec![leader, container]);
+    tree.set_children(container, vec![subtree]);
+    tree.set_children(subtree, vec![follower]);
+    tree.set_children(follower, vec![annotation]);
+    publish(&mut tree, root);
+    assert_eq!(
+        tree.find_annotation_in_layer::<i32>(subtree, Offset::new(33., 21.)),
+        Some(1)
+    );
+    assert_eq!(
+        tree.find_annotation_entries_in_layer::<i32>(subtree, Offset::new(33., 21.)),
+        [AnnotationEntry {
+            annotation: 1,
+            local_position: Offset::new(1., 1.)
+        }]
+    );
+    assert_eq!(
+        tree.find_annotation_in_layer::<i32>(subtree, Offset::new(133., 21.)),
+        None
+    );
+    assert_integer_results(&tree, Offset::new(133., 21.), &[1]);
 }

@@ -1,7 +1,7 @@
 //! Flutter's `SystemChrome.setSystemUIOverlayStyle` and annotation-driven
 //! system bar styles, as the runtime hands them to the host once per frame.
 
-use incular_config::{Brightness, Constraints, EdgeInsets, RuntimeEnvironment};
+use incular_config::{Brightness, Constraints, EdgeInsets, RuntimeEnvironment, TargetPlatform};
 use incular_core::Size;
 use incular_platform::SystemUiOverlayStyle;
 use incular_runtime::Runtime;
@@ -14,9 +14,10 @@ fn constraints() -> Constraints {
 /// A 220x50 view whose status bar is 24 logical pixels tall.
 fn runtime(root: Widget) -> Runtime {
     let mut runtime = Runtime::new(root).expect("runtime");
+    runtime.set_text_target_platform(TargetPlatform::Android);
     runtime.set_environment(RuntimeEnvironment {
         viewport: Size::new(220., 50.),
-        view_padding: EdgeInsets {
+        safe_insets: EdgeInsets {
             left: 0.,
             top: 24.,
             right: 0.,

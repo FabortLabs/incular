@@ -82,6 +82,9 @@ pub struct PointerEvent {
 pub struct RawPointerEvent {
     /// Stable for the duration of one pointer sequence.
     pub pointer: u64,
+    /// Opaque host identity of this sample, separate from the framework
+    /// pointer. Zero means the embedder supplied no identity.
+    pub embedder_id: u64,
     /// Platform device identifier. Zero means that the source did not supply
     /// a distinct device identifier.
     pub device: u64,
@@ -137,6 +140,7 @@ impl RawPointerEvent {
     ) -> Self {
         Self {
             pointer,
+            embedder_id: 0,
             device,
             kind,
             buttons,
@@ -156,6 +160,13 @@ impl RawPointerEvent {
         }
     }
 
+    /// Attaches the host identity without changing the framework pointer.
+    #[must_use]
+    pub const fn with_embedder_id(mut self, id: u64) -> Self {
+        self.embedder_id = id;
+        self
+    }
+
     /// Creates a synthetic contact press with Flutter's primary button
     /// by default. Supply a button mask, including zero, to override it.
     /// Native adapters with explicit phase and button data can use [Self::new].
@@ -168,6 +179,7 @@ impl RawPointerEvent {
         time: Instant,
         buttons: Option<u32>,
     ) -> Self {
+        Self::debug_assert_contact_device(kind);
         let buttons = match buttons {
             Some(buttons) => buttons,
             None => PRIMARY_POINTER_BUTTON,
@@ -196,6 +208,7 @@ impl RawPointerEvent {
         time: Instant,
         buttons: Option<u32>,
     ) -> Self {
+        Self::debug_assert_contact_device(kind);
         let buttons = match buttons {
             Some(buttons) => buttons,
             None => PRIMARY_POINTER_BUTTON,
@@ -214,6 +227,40 @@ impl RawPointerEvent {
                 time,
             )
         }
+    }
+
+    /// Creates a synthetic contact release. Its default button mask and
+    /// pressure are zero; hosts may supply a mask or a pressure sample.
+    #[must_use]
+    pub const fn contact_up(
+        pointer: u64,
+        device: u64,
+        kind: PointerDeviceKind,
+        position: Offset,
+        time: Instant,
+        buttons: Option<u32>,
+    ) -> Self {
+        Self::debug_assert_contact_device(kind);
+        let buttons = match buttons {
+            Some(buttons) => buttons,
+            None => 0,
+        };
+        Self::new(
+            pointer,
+            device,
+            kind,
+            buttons,
+            position,
+            PointerPhase::Up,
+            time,
+        )
+    }
+
+    const fn debug_assert_contact_device(kind: PointerDeviceKind) {
+        debug_assert!(
+            !matches!(kind, PointerDeviceKind::Trackpad),
+            "a trackpad emits hover, scroll, or pan/zoom, not a synthetic contact",
+        );
     }
 
     /// Hover follows a physical device across contact sequences. When a
@@ -378,7 +425,8 @@ impl RawPointerEvent {
                 transform,
                 self.position + self.scroll_delta,
                 self.scroll_delta,
-            ).1;
+            )
+            .1;
         }
         self
     }
@@ -435,12 +483,9 @@ impl RawPointerEvent {
     }
 }
 
-// Used by raw routes and borrowed projections of other pointer packet types.
-pub(crate) fn project_motion(
-    transform: Matrix4,
-    position: Offset,
-    delta: Offset,
-) -> (Offset, Offset) {
+/// Maps a pointer position and displacement to the local plane. Shared by
+/// the raw widget routes and borrowed projections of physical packets.
+pub fn project_motion(transform: Matrix4, position: Offset, delta: Offset) -> (Offset, Offset) {
     if let Some(affine) = transform.affine_xy_plane() {
         return (
             affine.transform_point(position),
@@ -490,6 +535,9 @@ const fn pointer_is_down(phase: PointerPhase, buttons: u32) -> bool {
 pub enum MouseCursor {
     #[default]
     Defer,
+    /// Stops resolving cursors from widgets behind this region, without
+    /// issuing a native cursor change. The host keeps control until exit.
+    Uncontrolled,
     Basic,
     Click,
     Text,
@@ -880,6 +928,9 @@ pub struct GestureCallbacks {
     /// Optional shortcut dispatcher that can inspect held logical keys.
     #[doc(hidden)]
     pub on_shortcut_with_keyboard_state: Option<Rc<StatefulShortcutHandler>>,
+    /// Application registrar callbacks yield to the editor's own shortcuts.
+    #[doc(hidden)]
+    pub application_shortcut_registrar: bool,
     /// A typed shortcut scope retained separately from the callback above so
     /// the widget tree can resolve an intent against action ancestors.
     pub shortcut_scope: Option<Rc<ErasedShortcutScope>>,
@@ -900,6 +951,9 @@ pub struct GestureCallbacks {
     /// Keeps a mounted external scope alive alongside its node.
     #[doc(hidden)]
     pub focus_scope: Option<crate::FocusScopeNode>,
+    /// Mounted properties for a route-owned focus scope.
+    #[doc(hidden)]
+    pub focus_scope_directional_edge: Option<crate::TraversalEdgeBehavior>,
     /// A retained Focus widget without a supplied node. The tree creates
     /// one node for the mounted element and applies this focus permission.
     #[doc(hidden)]

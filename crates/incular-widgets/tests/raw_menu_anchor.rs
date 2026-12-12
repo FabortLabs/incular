@@ -19,7 +19,7 @@ const SUBMENU: Color = Color::rgba(0, 255, 0, 255);
 fn painted(list: &DisplayList, color: Color) -> Vec<Rect> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let current = *transforms.last().unwrap();

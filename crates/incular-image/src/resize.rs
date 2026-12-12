@@ -267,7 +267,10 @@ impl ResizeImage {
     ) {
         let options = self.options.physical(configuration);
         obtain_source_key(Box::new(move |result| {
-            complete(result.map(|provider_key| ResizeImageKey { provider_key, options }));
+            complete(result.map(|provider_key| ResizeImageKey {
+                provider_key,
+                options,
+            }));
         }));
     }
 
@@ -302,6 +305,15 @@ fn label_resize(stream: ImageStream, options: ImageResizeOptions) -> ImageStream
 }
 
 impl ImageProvider for ResizeImage {
+    fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        self.image_provider.configuration_key_eq(first, second)
+            && self.options.physical(first) == self.options.physical(second)
+    }
+
     fn hash_identity(&self, state: &mut impl std::hash::Hasher) {
         std::hash::Hash::hash(self, state);
     }
@@ -366,7 +378,7 @@ fn resample(input: &[u8], source: (u32, u32), output: &mut [u8], target: (u32, u
     for (row, output) in output.chunks_exact_mut(target.0 as usize * 4).enumerate() {
         let y = sample(row as u32, source.1, target.1);
         let (y0, y1) = (y.low * stride, y.high * stride);
-        for (pixel, x) in output.chunks_exact_mut(4).zip(&x) {
+        for (pixel, x) in output.as_chunks_mut::<4>().0.iter_mut().zip(&x) {
             let x0 = x.low * 4;
             let x1 = x.high * 4;
             let inputs = [

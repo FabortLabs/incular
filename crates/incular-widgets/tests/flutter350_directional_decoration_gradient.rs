@@ -112,7 +112,7 @@ fn check_frame(
 ) {
     tree.layout(Constraints::tight(Size::new(width, 40.0)))
         .unwrap();
-    let buffer = tree.paint();
+    let buffer = tree.paint().expanded();
     let (brush, rrect) = gradient(&buffer);
     assert_eq!(rrect.rect.size, Size::new(width, 40.0));
     assert_eq!(dominance(brush, width), expected);

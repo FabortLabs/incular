@@ -2,6 +2,7 @@ use crate::application_shell::ApplicationShellService;
 use crate::application_types::WindowError;
 use crate::environment::{BUILD_SCOPE, EnvironmentFields, install_focus_scope_watch};
 use crate::file_dialogs::FileDialogService;
+use crate::first_frame::FirstFrameController;
 use crate::frame::Runtime;
 use crate::global_shortcuts::GlobalShortcutService;
 use crate::restoration::{self, Restorable, RestorationHandle};
@@ -25,6 +26,7 @@ use std::{
 /// return the current value and create no dependency.
 pub struct BuildContext {
     spawner: RuntimeSpawner,
+    first_frame: FirstFrameController,
     owner_scope: TaskScope,
     environment: Rc<RefCell<RuntimeEnvironment>>,
     environment_dependencies: Rc<Cell<EnvironmentFields>>,
@@ -35,6 +37,7 @@ pub struct BuildContext {
 impl BuildContext {
     pub(crate) fn new(
         spawner: RuntimeSpawner,
+        first_frame: FirstFrameController,
         owner_scope: TaskScope,
         environment: Rc<RefCell<RuntimeEnvironment>>,
         environment_dependencies: Rc<Cell<EnvironmentFields>>,
@@ -43,6 +46,7 @@ impl BuildContext {
     ) -> Self {
         Self {
             spawner,
+            first_frame,
             owner_scope,
             environment,
             environment_dependencies,
@@ -53,6 +57,13 @@ impl BuildContext {
             window_manager,
         }
     }
+    /// Returns the presentation gate shared by this native window's
+    /// startup work. Keep a clone to balance a deferral on completion.
+    #[must_use]
+    pub fn first_frame_controller(&self) -> FirstFrameController {
+        self.first_frame.clone()
+    }
+
     /// Spawns Tokio work owned by this declarative owner. Its output must be
     /// `Send`; use [`Self::spawn_into`] to update UI-local state on completion.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
@@ -199,6 +210,21 @@ impl BuildContext {
             .as_ref()
             .cloned()
             .map(|manager| WindowOpener { manager })
+    }
+
+    /// Creates a host for a retained ViewAnchor to open real secondary
+    /// Application windows. Keep the resulting host or anchor controller in
+    /// retained state instead of replacing it on every rebuild.
+    #[must_use]
+    pub fn auxiliary_view_host(
+        &self,
+        options: WindowOptions,
+    ) -> Option<Rc<dyn incular_widgets::AuxiliaryViewHost>> {
+        let manager = self.window_manager.clone()?;
+        let parent = self.spawner.window_id()?;
+        Some(Rc::new(
+            crate::auxiliary_view_host::ApplicationAuxiliaryViewHost::new(manager, parent, options),
+        ))
     }
 
     /// Returns a command handle for the native window owning this build.

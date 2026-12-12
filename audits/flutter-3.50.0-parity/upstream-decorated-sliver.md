@@ -60,6 +60,18 @@ Release does not immediately change the offset. The actual centered
 one-pixel border then has its 300 × 225.079237 path at (0, 0).
 Seven focused Rust cases passed; the explicit-offset control remains.
 
+A later regression narrowed the outline to the measured 200-pixel
+child. The pinned original and
+`decorated_fixed_child_stretch_test.dart` show that a fixed-size
+persistent header child remains 300 × 200 while its decoration grows
+to 300 × 225 at −25 pixels, with no change in maximum scroll offset.
+Incular now keeps those extents separate. The injected-offset and
+real-drag cases passed again, along with 57 focused neighboring
+checks. Required Vulkan/wgpu also read back a separate 120 × 160
+scene: the outline moves from a 70-pixel to an 85-pixel extent and
+returns to a byte-identical starting frame. This restores the
+already-counted :558 match; the new probe adds no registration.
+
 ## Retained custom painter lifecycle
 
 Pinned :15, :43 and :81 now pair. The custom paint factory is not
@@ -74,15 +86,23 @@ BoxPainter onChanged callback.
 
 ## Infinite maximum paint extent
 
-Pinned :446 is partial. A live native custom render sliver reports
-infinite maximum paint extent while a finite lazy delegate supplies
-real rows and cache geometry. Its border ends at the same cache
-boundary before and after the 200 px jump: centered outlines
-(0.5, 0.5) × (299, 349) and (0.5, −199.5) × (299, 549). It does
-not eagerly build the delegate. This checks the unbounded paint
-extent branch without claiming a public unlimited SliverList.
+Pinned :446 and the authored finite-ending control both passed. The
+mounted native case uses the public uncounted SliverList, not a renderer
+subclass that fabricates infinite geometry. The native baseline sent a
+429,490,180,000-pixel border height to the renderer because it treated
+the finite seek estimate as a real paint boundary.
 
-Eleven focused native tests passed.
+While the end is unknown, the decoration now follows the layout cache.
+The black one-pixel stroke has exactly the pinned centered rectangles:
+(0.5, 0.5) × (299, 349) before the scroll and (0.5, −199.5) × (299, 549)
+after a 200-pixel jump. Its painted bottom stays at 349.5. With a
+delegate that returns null at index 4, the same jump discovers the
+end, reports a maximum scroll offset of 300, and draws the finite
+399-pixel border. The scroll metrics retain their infinite public
+extent until the end is found. The existing synthetic geometry
+control stays covered separately.
+
+All 34 focused native decoration and sliver clipping tests passed.
 
 ## Respecting the constrained cross axis
 
@@ -99,3 +119,19 @@ wrapper orders and axes: a capped 120 px child in a 300 px viewport
 has one centered border around its actual cross extent. Before this
 fix the native child and border could both use the full viewport.
 Fifteen focused native tests passed across the three affected targets.
+
+## Original background and foreground pixels
+
+The exact :117 golden test passed on pinned Flutter after locally
+generating both images from that unchanged source. The
+[fixture provenance](reference-probes/fixtures/decorated-sliver/README.md)
+records the commands and image hashes.
+
+Incular mounts the same three rows, 16 px sliver padding and opaque
+blue decoration and captures the mounted RepaintBoundary through the
+real WGPU backend (headless Vulkan). Both 800 × 600 images match every
+RGBA pixel: **0 of 480,000 differences in each image**. Background
+paint leaves all three rows visible; foreground paint fully covers
+them. Neither mode paints an extra border or pixel after y=331. The
+focused `decorated_sliver_original_images` test passed with
+`INCULAR_WGPU_REQUIRE_GPU=1`. No production rendering code changed.

@@ -1,6 +1,6 @@
-use crate::RendererError;
+use super::RendererError;
 #[cfg(incular_d3d11)]
-use crate::d3d11 as wgpu;
+use super::d3d11 as wgpu;
 use std::sync::{Arc, OnceLock};
 
 /// A device/format-owned pipeline compiled once, when first needed by a draw.
@@ -100,5 +100,27 @@ impl DeferredPipeline {
             .values
             .iter()
             .any(|value| matches!(value.get(), Some(Ok(_))))
+    }
+}
+
+/// Starts compiling `pipelines` on worker threads, one each, so a window's
+/// first frame waits for the slowest of them rather than their sum, the way
+/// Impeller builds its pipelines while the app starts. Both stencil forms
+/// are built; backends that cache compiled shaders compile each module once.
+/// A draw that needs a pipeline still compiling waits for that one.
+///
+/// Direct3D 11 embeds bytecode compiled at build time, and browsers cannot
+/// block, so neither warms.
+#[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+pub(crate) fn warm(pipelines: &[&DeferredPipeline]) {
+    for pipeline in pipelines {
+        let pipeline = (*pipeline).clone();
+        // Without a thread the pipeline still compiles on first use.
+        let _ = std::thread::Builder::new()
+            .name("incular-pipeline-warmup".into())
+            .spawn(move || {
+                let _ = pipeline.get_for(false);
+                let _ = pipeline.get_for(true);
+            });
     }
 }

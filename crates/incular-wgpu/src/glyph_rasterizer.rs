@@ -1,13 +1,8 @@
 //! Parse font tables once; decode outlines only for requested atlas glyphs.
 //!
-//! Glyph masks follow what Flutter's Skia produces on Windows, where
-//! DirectWrite rasterizes glyphs:
-//!
-//! - TrueType outlines are hinted vertically only, at the device size
-//!   (DirectWrite's natural symmetric mode; FreeType's v40 smooth
-//!   interpreter with linear horizontal metrics behaves the same way).
-//! - Coverage is point sampled on a 4x4 grid per pixel, so a pixel takes one
-//!   of 17 levels. The text shader applies Skia's mask gamma to them.
+//! TrueType outlines use Skrifa's smooth hinting at the device size with
+//! linear horizontal metrics. Coverage is sampled on a 4-by-4 grid per
+//! pixel, and the text shader applies Skia's mask gamma.
 use std::sync::Mutex;
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};

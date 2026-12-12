@@ -17,7 +17,8 @@ fn paragraph(style: TextStyle, contents: &str) -> Text {
 }
 
 fn rects(list: &DisplayList) -> Vec<(Rect, Color)> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color } => Some((*rect, *color)),
@@ -47,12 +48,13 @@ fn plain_text_background_covers_each_painted_line_and_stops_at_its_advance() {
     assert!(backgrounds[1].0.origin.x > backgrounds[0].0.origin.x);
     assert!(backgrounds[1].0.origin.y > backgrounds[0].0.origin.y);
     let first_glyph = list
+        .expanded()
         .commands()
         .iter()
         .position(|cmd| matches!(cmd, PaintCommand::GlyphRun { .. }))
         .unwrap();
     assert!(
-        list.commands()[..first_glyph]
+        list.expanded().commands()[..first_glyph]
             .iter()
             .any(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == RED))
     );

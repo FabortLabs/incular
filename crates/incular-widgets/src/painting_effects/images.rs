@@ -2,14 +2,17 @@
 
 use incular_config::Alignment;
 use incular_core::Color;
-use incular_image::{ImageHandle, ImageInfo};
+use incular_image::{AnyImageProvider, ImageHandle, ImageInfo, ImageProvider};
 use incular_rendering::{
-    BlendMode, ColorFilter, FilterQuality, ImageFilter, ImageFilterTarget, UnsupportedImageFilter,
+    BlendMode, ColorFilter, FilterQuality, ImageFilter, UnsupportedImageFilter,
 };
 use typed_builder::TypedBuilder;
 
 use crate::tree::{ImageFit, ImageOptions};
-use crate::{AlignmentGeometry, BlurController, ColorFiltered, Image, ImageRepeat, Widget};
+use crate::{
+    AlignmentGeometry, BlurController, Builder, IconTheme, ImageRepeat, ProviderImage, Semantics,
+    SizedBox, Widget,
+};
 
 /// A source filter and group opacity that are ready for the retained image.
 pub(crate) struct RasterPaintSources {
@@ -26,25 +29,6 @@ impl crate::tree::RasterSourceEffects {
         } else {
             self.opacity
         };
-        let preserve_coverage = matches!(
-            mode,
-            BlendMode::Clear
-                | BlendMode::Src
-                | BlendMode::SrcIn
-                | BlendMode::DstIn
-                | BlendMode::SrcOut
-                | BlendMode::DstAtop
-                | BlendMode::Modulate
-        ) && incular_rendering::opacity_is_transparent(alpha);
-        if preserve_coverage && alpha == 0.0 {
-            // A zero-alpha opacity group is culled, whereas Flutter draws
-            // transparent source pixels when the mode erases the destination.
-            return RasterPaintSources {
-                blend,
-                filter: Some(ColorFilter::opacity(0.0)),
-                opacity: None,
-            };
-        }
         let mut filter = self.color.map(|color| {
             ColorFilter::blend(color, self.color_blend_mode.unwrap_or(BlendMode::SrcIn))
         });
@@ -56,17 +40,10 @@ impl crate::tree::RasterSourceEffects {
                     .then(ColorFilter::invert(1.0)),
             );
         }
-        if preserve_coverage {
-            filter = Some(
-                filter
-                    .unwrap_or_else(ColorFilter::identity)
-                    .then(ColorFilter::opacity(alpha)),
-            );
-        }
         RasterPaintSources {
             blend,
             filter,
-            opacity: (alpha < 1.0 && !preserve_coverage).then_some(alpha),
+            opacity: (alpha < 1.0).then_some(alpha),
         }
     }
 }
@@ -76,6 +53,8 @@ impl crate::tree::RasterSourceEffects {
 pub struct RawImage {
     #[builder(default, setter(strip_option))]
     image: Option<ImageHandle>,
+    #[builder(default, setter(strip_option, into))]
+    debug_image_label: Option<std::sync::Arc<str>>,
     #[builder(
         default,
         setter(transform = |width: f32| Some(width.max(0.0)))
@@ -101,15 +80,20 @@ pub struct RawImage {
     /// Flutter `alignment`: where a fitted image sits inside its box.
     #[builder(default = AlignmentGeometry::Physical(Alignment::CENTER), setter(into))]
     pub(super) alignment: AlignmentGeometry,
-    /// Flutter `filterQuality`; `None` keeps the default sampling.
+    /// Flutter `filterQuality`; omitted values use Medium, including mipmaps
+    /// when the image is minified.
     #[builder(default, setter(strip_option))]
     pub(super) filter_quality: Option<FilterQuality>,
+    #[builder(default)]
+    is_anti_alias: bool,
     /// Flutter `opacity`, clamped to `0..=1`.
     #[builder(
         default = 1.0,
         setter(transform = |opacity: f32| opacity.clamp(0.0, 1.0))
     )]
     pub(super) opacity: f32,
+    #[builder(default, setter(strip_option, into))]
+    opacity_animation: Option<incular_animation::DoubleAnimation>,
     /// Flutter `invertColors`.
     #[builder(default = false)]
     pub(super) invert_colors: bool,
@@ -140,6 +124,7 @@ impl RawImage {
     pub fn new() -> Self {
         Self {
             image: None,
+            debug_image_label: None,
             width: None,
             height: None,
             scale: 1.0,
@@ -148,7 +133,9 @@ impl RawImage {
             repeat: ImageRepeat::NoRepeat,
             alignment: Alignment::CENTER.into(),
             filter_quality: None,
+            is_anti_alias: false,
             opacity: 1.0,
+            opacity_animation: None,
             invert_colors: false,
             color_blend_mode: None,
             blend_mode: BlendMode::SrcOver,
@@ -162,7 +149,18 @@ impl RawImage {
     #[must_use]
     pub fn from_image_info(info: ImageInfo) -> Self {
         let scale = info.scale().min(f64::from(f32::MAX)) as f32;
-        Self::new().image(info.into_image()).scale(scale)
+        let label = info.shared_debug_label();
+        let mut raw = Self::new().image(info.into_image()).scale(scale);
+        raw.debug_image_label = label;
+        raw
+    }
+
+    /// Labels this decoded image in paint diagnostics without changing its
+    /// source identity or intrinsic size.
+    #[must_use]
+    pub fn debug_image_label(mut self, label: impl Into<std::sync::Arc<str>>) -> Self {
+        self.debug_image_label = Some(label.into());
+        self
     }
 
     #[must_use]
@@ -214,15 +212,33 @@ impl RawImage {
     }
 
     #[must_use]
+    pub fn is_anti_alias(mut self, value: bool) -> Self {
+        self.is_anti_alias = value;
+        self
+    }
+
+    #[must_use]
     pub fn filter_quality(mut self, quality: FilterQuality) -> Self {
         self.filter_quality = Some(quality);
         self
     }
 
-    /// Flutter `opacity`, clamped to `0..=1`.
+    /// Fixed source opacity, clamped to `0..=1` and overridden by an
+    /// attached opacity animation.
     #[must_use]
     pub fn opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity.clamp(0.0, 1.0);
+        self
+    }
+
+    /// Drives source opacity from an animation instead of the fixed value.
+    /// Samples update paint without changing the image's layout or source.
+    #[must_use]
+    pub fn opacity_animation(
+        mut self,
+        animation: impl Into<incular_animation::DoubleAnimation>,
+    ) -> Self {
+        self.opacity_animation = Some(animation.into());
         self
     }
 
@@ -238,6 +254,12 @@ impl RawImage {
     pub fn color_blend_mode(mut self, mode: BlendMode) -> Self {
         self.color_blend_mode = Some(mode);
         self
+    }
+
+    /// The configured source tint mode, before applying the default SrcIn.
+    #[must_use]
+    pub const fn get_color_blend_mode(&self) -> Option<BlendMode> {
+        self.color_blend_mode
     }
 
     /// Composites the image against what's already painted. The default
@@ -269,6 +291,7 @@ impl From<RawImage> for Widget {
         Widget::image(
             value.image,
             ImageOptions {
+                debug_image_label: value.debug_image_label,
                 width: value.width,
                 height: value.height,
                 scale: if value.scale.is_finite() {
@@ -279,42 +302,61 @@ impl From<RawImage> for Widget {
                 fit: value.fit,
                 repeat: value.repeat,
                 alignment: value.alignment,
-                sampling: value.filter_quality.map_or(
-                    incular_rendering::ImageSampling::Linear,
-                    FilterQuality::sampling,
-                ),
+                sampling: value
+                    .filter_quality
+                    .map_or(FilterQuality::Medium.sampling(), FilterQuality::sampling),
                 center_slice: value.center_slice,
+                is_anti_alias: value.is_anti_alias,
                 match_text_direction: value.match_text_direction,
                 destination_blend_mode: value.blend_mode,
                 color: value.color,
                 color_blend_mode: value.color_blend_mode,
                 invert_colors: value.invert_colors,
                 opacity: value.opacity,
+                paint_opacity: 1.0,
+                opacity_animation: value.opacity_animation,
             },
         )
     }
 }
 
-/// An icon that comes from an [`ImageHandle`].
+/// A decoded or provider-backed image in a square icon box.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ImageIcon {
-    image: ImageHandle,
-    #[builder(
-        default,
-        setter(transform = |size: f32| Some(size.max(0.0)))
-    )]
+    #[builder(default, setter(strip_option))]
+    image: Option<ImageHandle>,
+    #[builder(default, setter(skip))]
+    provider: Option<AnyImageProvider>,
+    #[builder(default, setter(transform = |size: f32| Some(size.max(0.0))))]
     pub(super) size: Option<f32>,
     #[builder(default, setter(strip_option))]
     pub(super) color: Option<Color>,
+    #[builder(default, setter(strip_option, into))]
+    semantic_label: Option<String>,
+    #[builder(default)]
+    use_original_colors: bool,
 }
 
 impl ImageIcon {
+    /// Creates a decoded image icon, or an empty square when no image is set.
     #[must_use]
-    pub fn new(image: ImageHandle) -> Self {
+    pub fn new(image: impl Into<Option<ImageHandle>>) -> Self {
         Self {
-            image,
+            image: image.into(),
+            provider: None,
             size: None,
             color: None,
+            semantic_label: None,
+            use_original_colors: false,
+        }
+    }
+
+    /// Resolves a cache-aware image provider through the standard Image widget.
+    #[must_use]
+    pub fn provider(provider: impl ImageProvider + 'static) -> Self {
+        Self {
+            provider: Some(AnyImageProvider::new(provider)),
+            ..Self::new(None)
         }
     }
 
@@ -327,39 +369,90 @@ impl ImageIcon {
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         self.color = Some(color);
+        self.validate_color_policy();
         self
+    }
+
+    /// Supplies the accessible label for either a loaded or an empty icon.
+    #[must_use]
+    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
+        self.semantic_label = Some(label.into());
+        self
+    }
+
+    /// Keeps source pixels' colors and alpha instead of applying a tint.
+    #[must_use]
+    pub fn use_original_colors(mut self, use_original_colors: bool) -> Self {
+        self.use_original_colors = use_original_colors;
+        self.validate_color_policy();
+        self
+    }
+
+    fn validate_color_policy(&self) {
+        debug_assert!(
+            !self.use_original_colors || self.color.is_none(),
+            "ImageIcon cannot specify a tint while use_original_colors is true"
+        );
     }
 }
 
 impl From<ImageIcon> for Widget {
     fn from(value: ImageIcon) -> Self {
-        let size = value.size.unwrap_or(24.0);
-        let image: Widget = Image::new(value.image)
-            .width(size)
-            .height(size)
-            .fit(ImageFit::ScaleDown)
-            .into();
-        // Icon recolor contract: a flat constant-color tint matching the
-        // `srcIn` blend behavior, sharing RawImage's color-matrix layer;
-        // the source handle is untouched.
-        match value.color {
-            Some(color) => {
-                crate::ColorFiltered::new(incular_rendering::ColorFilter::tint(color), image).into()
+        value.validate_color_policy();
+        Builder::new(move |context| {
+            let theme = context.depend_on::<IconTheme>();
+            let size = value
+                .size
+                .or_else(|| theme.as_ref().and_then(IconTheme::icon_size))
+                .unwrap_or(24.);
+            let child = if value.image.is_some() || value.provider.is_some() {
+                let color = (!value.use_original_colors).then(|| {
+                    let mut color = value
+                        .color
+                        .or_else(|| theme.as_ref().and_then(IconTheme::icon_color))
+                        .unwrap_or(Color::BLACK);
+                    let opacity = theme.as_ref().map_or(1., IconTheme::icon_opacity);
+                    color.alpha = (f32::from(color.alpha) * opacity).round() as u8;
+                    color
+                });
+                let options = ImageOptions {
+                    width: Some(size),
+                    height: Some(size),
+                    fit: Some(ImageFit::ScaleDown),
+                    color,
+                    ..ImageOptions::default()
+                };
+                if let Some(provider) = &value.provider {
+                    ProviderImage::from_erased(provider.clone(), options)
+                        .exclude_from_semantics(true)
+                        .into()
+                } else {
+                    Widget::image(value.image.clone(), options)
+                }
+            } else {
+                SizedBox::square(size).into()
+            };
+
+            let mut semantics = Semantics::new(child).exclude_semantics(true);
+            if let Some(label) = &value.semantic_label {
+                semantics = semantics.label(label.clone());
+                if let Some(direction) = context.text_direction() {
+                    semantics = semantics.text_direction(direction);
+                }
             }
-            None => image,
-        }
+            semantics.into()
+        })
+        .into()
     }
 }
 
 /// An image filter applied directly to its child subtree.
 ///
 /// Flutter's `ImageFiltered`. [`Self::new`] accepts a general
-/// [`ImageFilter`]: blur, matrix and color filters, and compositions of
-/// them, each run as its own retained stage in application order. A matrix
-/// filter transforms the painted child about its top-left corner without
-/// moving hit testing, as Flutter's `ImageFilterLayer` does. Dilate and erode
-/// have no subtree stage yet and are refused with
-/// [`UnsupportedImageFilter`] instead of painting unfiltered.
+/// [`ImageFilter`]: blur, matrix, color, dilation, erosion, and compositions
+/// of them. Each stage runs in application order and keeps its child mounted
+/// when disabled. A matrix moves the painted child about its top-left corner
+/// without moving hit testing, as Flutter's `ImageFilterLayer` does.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ImageFiltered {
     sigma: f32,
@@ -377,25 +470,11 @@ pub struct ImageFiltered {
 }
 
 impl ImageFiltered {
-    /// Flutter `ImageFiltered(imageFilter: filter)`. Refuses a filter with a
-    /// dilate or erode stage.
+    /// Flutter `ImageFiltered(imageFilter: filter)`.
     pub fn new(
         filter: ImageFilter,
         child: impl Into<Widget>,
     ) -> Result<Self, UnsupportedImageFilter> {
-        if let Some(stage) = filter.stages().into_iter().find(|stage| {
-            matches!(
-                stage,
-                ImageFilter::Dilate { .. }
-                    | ImageFilter::Erode { .. }
-                    | ImageFilter::SampledBlur(_)
-            )
-        }) {
-            return Err(UnsupportedImageFilter {
-                filter: stage,
-                target: ImageFilterTarget::Subtree,
-            });
-        }
         Ok(Self {
             sigma: 0.0,
             controller: None,
@@ -437,48 +516,30 @@ impl ImageFiltered {
 
 impl From<ImageFiltered> for Widget {
     fn from(value: ImageFiltered) -> Self {
-        if let Some(filter) = value.filter {
-            let stages = filter.stages();
-            if !value.enabled
-                && !stages
-                    .iter()
-                    .all(|stage| matches!(stage, ImageFilter::Blur(_)))
-            {
-                return value.child;
+        match (value.filter, value.controller) {
+            (None, Some(controller)) => {
+                // Live controllers retain their compositor-only update path.
+                let sigma = controller.sigma();
+                Widget::blur_stage_with_profile(
+                    [sigma, sigma],
+                    Some(controller),
+                    incular_rendering::BlurProfile::CoverageMask,
+                    incular_rendering::TileMode::Decal,
+                    None,
+                    value.enabled,
+                    value.child,
+                )
             }
-            return stages
-                .into_iter()
-                .fold(value.child, |child, stage| match stage {
-                    ImageFilter::Blur(blur) => {
-                        Widget::blur_stage(blur.sigma_x, blur.sigma_y, None, value.enabled, child)
-                    }
-                    ImageFilter::Color(filter) => ColorFiltered::new(filter, child).into(),
-                    ImageFilter::Matrix(transform) => {
-                        Widget::from_kind(crate::tree::WidgetKind::Transform {
-                            transform,
-                            origin: Some(incular_core::Offset::ZERO),
-                            alignment: None,
-                            fraction: None,
-                            transform_hit_tests: false,
-                            slot: None,
-                            // Flutter's ImageFilter.matrix defaults to
-                            // Medium. Even affine scaling samples an
-                            // isolated child image, not transformed draws.
-                            filter_quality: Some(incular_rendering::FilterQuality::Medium),
-                            child,
-                        })
-                    }
-                    // `new` refuses these and flattens compositions.
-                    ImageFilter::Dilate { .. }
-                    | ImageFilter::Erode { .. }
-                    | ImageFilter::SampledBlur(_)
-                    | ImageFilter::Compose { .. } => child,
-                });
+            (filter, _) => Widget::from_kind(crate::tree::WidgetKind::ImageFilterChain {
+                // The static convenience constructor must use the same
+                // retained filter stage as an explicit Gaussian.
+                stages: match filter {
+                    Some(filter) => filter.stages().into(),
+                    None => [ImageFilter::blur(value.sigma, value.sigma)].into(),
+                },
+                enabled: value.enabled,
+                child: value.child,
+            }),
         }
-        let sigma = value
-            .controller
-            .as_ref()
-            .map_or(value.sigma, BlurController::sigma);
-        Widget::blur_stage(sigma, sigma, value.controller, value.enabled, value.child)
     }
 }

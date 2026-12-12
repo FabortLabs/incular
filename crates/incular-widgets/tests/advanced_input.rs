@@ -1,9 +1,13 @@
+use incular_config::TextDirection;
 use incular_core::{
     Color, Offset, PointerDeviceKind, PointerPhase, Size, TrackpadGesture, TrackpadGesturePhase,
 };
 use incular_gestures::{PointerEvent, RawPointerEvent};
 use incular_layout::Constraints;
-use incular_widgets::{GestureDetector, MouseRegion, Widget, internal::WidgetTree};
+use incular_widgets::{
+    GestureDetector, MouseRegion, Row, Widget,
+    internal::{Key, WidgetTree},
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -68,42 +72,55 @@ fn native_trackpad_stream_has_one_deterministic_deepest_owner() {
 
 #[test]
 fn equal_pointer_numbers_on_mouse_and_pen_remain_independent_streams() {
+    // A tap recognizer tracks only its primary contact (Flutter), so each
+    // device presses its own detector with the same pointer number.
+    let detector = |key: &'static str| {
+        Widget::from(
+            GestureDetector::new(Widget::box_(Size::new(50., 100.), Color::WHITE)).on_tap(|| {}),
+        )
+        .with_key(Key::from(key))
+    };
     let mut tree = WidgetTree::new();
-    let root = layout(
+    layout(
         &mut tree,
-        GestureDetector::new(Widget::box_(Size::new(100., 100.), Color::WHITE)).on_tap(|| {}),
+        Row::new([detector("left"), detector("right")]).text_direction(TextDirection::Ltr),
     );
+    let left = tree.element_with_key(&Key::from("left")).unwrap();
+    let right = tree.element_with_key(&Key::from("right")).unwrap();
     let now = Instant::now();
-    let down = PointerEvent {
+    let down = |x| PointerEvent {
         pointer: 5,
-        position: Offset::new(10., 10.),
+        position: Offset::new(x, 10.),
         phase: PointerPhase::Down,
         time: now,
     };
 
     assert_eq!(
-        tree.dispatch_device_gesture_in_window(9, 11, down),
-        Some(root)
+        tree.dispatch_device_gesture_in_window(9, 11, down(10.)),
+        Some(left)
     );
     assert_eq!(
-        tree.dispatch_device_gesture_in_window(9, 22, down),
-        Some(root)
+        tree.dispatch_device_gesture_in_window(9, 22, down(60.)),
+        Some(right)
     );
-    assert_eq!(tree.pointer_capture_target_for_device(9, 11, 5), Some(root));
-    assert_eq!(tree.pointer_capture_target_for_device(9, 22, 5), Some(root));
+    assert_eq!(tree.pointer_capture_target_for_device(9, 11, 5), Some(left));
+    assert_eq!(
+        tree.pointer_capture_target_for_device(9, 22, 5),
+        Some(right)
+    );
     assert_eq!(
         tree.pointer_capture_target(9, 5),
         None,
         "device-less lookup is intentionally ambiguous while both streams exist"
     );
 
-    for device in [11, 22] {
+    for (device, x) in [(11, 10.), (22, 60.)] {
         let _ = tree.dispatch_device_gesture_in_window(
             9,
             device,
             PointerEvent {
                 phase: PointerPhase::Up,
-                ..down
+                ..down(x)
             },
         );
     }

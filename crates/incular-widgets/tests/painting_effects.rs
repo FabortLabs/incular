@@ -37,7 +37,8 @@ fn effect_builders_preserve_defaults_and_normalize_values() {
         .size(-2.0)
         .build();
     assert_eq!(icon, ImageIcon::new(handle).size(0.0));
-    assert_eq!(Widget::from(icon).debug_type_name(), "Image");
+    // The ImageIcon keeps inherited theme resolution outside its image.
+    let _: Widget = icon.into();
 
     let grid = GridPaper::builder().build();
     assert_eq!(grid, GridPaper::default());
@@ -76,7 +77,9 @@ fn composition_builders_accept_arbitrary_widgets_and_keep_lowering_inputs() {
         .child(Text::new("physical"))
         .build();
     let expected = PhysicalModel::new(Color::WHITE, Text::new("physical"));
-    assert_eq!(Widget::from(physical), Widget::from(expected));
+    // Lowering creates a fresh retained clip closure, which is not a
+    // configuration difference. Compare the descriptors before lowering.
+    assert_eq!(physical, expected);
 
     let physical_shape = PhysicalShape::builder()
         .clipper(Arc::new(Path::builder().build()))
@@ -243,6 +246,23 @@ fn image_filter_reuses_the_same_layer_after_sigma_changes() {
     assert_eq!(
         blur_stage(&mut tree),
         Some((layer, GaussianBlur::uniform(10.)))
+    );
+
+    tree.update(root, ImageFiltered::blur(7., Placeholder::new()).into())
+        .unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.render_id(root), render);
+    assert_eq!(
+        blur_stage(&mut tree),
+        Some((layer, GaussianBlur::uniform(7.)))
+    );
+
+    tree.update(root, build(12.)).unwrap();
+    tree.layout(constraints).unwrap();
+    assert_eq!(tree.render_id(root), render);
+    assert_eq!(
+        blur_stage(&mut tree),
+        Some((layer, GaussianBlur::uniform(12.)))
     );
 }
 

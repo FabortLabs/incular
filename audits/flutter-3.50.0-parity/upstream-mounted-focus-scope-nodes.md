@@ -277,3 +277,19 @@ explicit focus parent. The child's primary focus and the containing scope's
 selection persist, the old and new ancestors' focus-path flags switch, and
 the other child stays under the old parent. The focused target does not
 report a transient blur. All 34 native focus scope cases passed.
+
+## Querying the public scope instead of its semantic wrapper
+
+A clean baseline exposed four regressions when a focus traversal query
+started from the public FocusScope element. The semantics annotation had
+become a separate wrapper; traversal started above the scope's real
+anchor, counted it as its own descendant, and stopped at that anchor
+instead of finding an explicitly reparented child.
+
+Only the wrapper produced by FocusScope now maps the query root to its
+focus anchor. Whole-tree queries still include eligible scope anchors,
+and an ordinary user-supplied Semantics container does not impersonate
+its nested FocusScope. The latter is covered by a new control. All 35
+scope-node, five scope-removal, and four focus-diagnostic tests passed.
+This restores already audited scope behavior without adding
+registration credit.

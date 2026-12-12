@@ -22,7 +22,7 @@ fn paint(root: impl Into<Widget>) -> DisplayList {
 fn painted_matrix(display: &DisplayList) -> Affine {
     let mut transforms = vec![Affine::IDENTITY];
     let mut result = None;
-    for command in display.commands() {
+    for command in display.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(transforms.last().unwrap().then(*transform));
@@ -72,6 +72,7 @@ fn translation_moves_the_child_origin_without_inserted_resampling() {
     assert_eq!(world.transform_point(Offset::ZERO), delta);
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|op| matches!(op, PaintCommand::PushMatrixFilter { .. }))

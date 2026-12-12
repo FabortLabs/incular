@@ -13,6 +13,41 @@ use crate::{
     BuildContext, ScrollNotification, ScrollNotificationType, SizeChangedLayoutNotification, Widget,
 };
 
+/// A named widget notification with the default Flutter diagnostic shape.
+///
+/// Any typed payload can still use [`NotificationDispatcher`]; implement
+/// this trait to expose an event's conventional description and allow
+/// dispatch directly from an optional source context.
+pub trait Notification: Any {
+    /// Adds event-specific diagnostic values, in display order.
+    fn debug_fill_description(&self, _description: &mut Vec<String>) {}
+
+    /// Returns `EventName(values)`, or `Notification(values)` in release.
+    #[must_use]
+    fn diagnostic_description(&self) -> String {
+        let name = if cfg!(debug_assertions) {
+            let qualified = std::any::type_name::<Self>();
+            let outer = qualified.split('<').next().unwrap_or(qualified);
+            let short = outer.rsplit("::").next().unwrap_or(outer);
+            &qualified[outer.len() - short.len()..]
+        } else {
+            "Notification"
+        };
+        let mut descriptions = Vec::new();
+        self.debug_fill_description(&mut descriptions);
+        format!("{name}({})", descriptions.join(", "))
+    }
+
+    /// Dispatches from the given context, returning whether an ancestor
+    /// consumed the notification. A missing context is an exact no-op.
+    fn dispatch(&self, context: Option<&BuildContext<'_>>) -> bool
+    where
+        Self: Sized,
+    {
+        context.is_some_and(|source| NotificationDispatcher::of(source).dispatch(self))
+    }
+}
+
 /// A layout-change notification or one of the two framework notifications
 /// that extend it in Flutter. Viewport metrics changes are not scroll
 /// activity and do not reach this listener.
@@ -105,6 +140,13 @@ impl NotificationDispatcher {
         }
     }
 
+    /// Whether this context has an enclosing notification listener.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_listeners(&self) -> bool {
+        self.nearest.is_some()
+    }
+
     pub(crate) fn route(&self) -> NotificationRoute {
         NotificationRoute(self.ancestors().collect())
     }
@@ -123,9 +165,20 @@ impl NotificationDispatcher {
     /// Layout-change listeners can receive qualifying concrete notifications.
     /// Returns whether a listener stopped propagation.
     pub fn dispatch<T: Any>(&self, notification: &T) -> bool {
+        self.dispatch_until(notification, None)
+    }
+
+    /// Dispatches from this context up to (but not including) an enclosing
+    /// context. Viewport notifications use the cutoff to attach the correct
+    /// depth to each segment of a single bubbling path.
+    pub(crate) fn dispatch_until<T: Any>(&self, notification: &T, stop: Option<&Self>) -> bool {
         let layout_change = LayoutChangedNotification::for_notification(notification);
+        let stop = stop.and_then(|dispatcher| dispatcher.nearest.as_ref());
         let mut node = self.nearest.clone();
         while let Some(current) = node {
+            if stop.is_some_and(|limit| Rc::ptr_eq(limit, &current)) {
+                break;
+            }
             let handlers = current.handlers.borrow().clone();
             for handler in handlers.iter() {
                 if handler.notify(notification, layout_change.as_ref()) {

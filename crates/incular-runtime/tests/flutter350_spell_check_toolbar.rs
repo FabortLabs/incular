@@ -62,6 +62,7 @@ fn input_with_suggestion_selection(
     collapse_suggestion_selection: bool,
 ) -> Widget {
     EditableText::new(controller.clone())
+        .platform_tap_selection(true)
         .size(Size::new(260.0, 30.0))
         .text_direction(TextDirection::Ltr)
         .focus_node(focus.clone())
@@ -227,7 +228,7 @@ fn draw_selections(runtime: &mut Runtime) -> (Vec<Rect>, Vec<Rect>) {
         .unwrap();
     let mut defaults = Vec::new();
     let mut suggestions = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         if let PaintCommand::Rect { rect, color } = command {
             match *color {
                 NORMAL_SELECTION => defaults.push(*rect),
@@ -274,7 +275,7 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
     };
     use std::time::{Duration, Instant};
 
-    let controller = TextEditingController::with_text("tset here");
+    let controller = TextEditingController::with_text("test test test");
     let focus = FocusNode::new();
     let shown = BuiltMenus::default();
     let mut runtime = Runtime::new(input(&controller, &focus, &shown, false, false)).unwrap();
@@ -282,7 +283,8 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
     layout(&mut runtime);
     let field = runtime.tree().text_field_at(Offset::new(15., 12.)).unwrap();
     controller.move_end(false);
-    controller.insert_text("!");
+    controller.insert_text("t");
+    assert_eq!(controller.text(), "test test testt");
     let mut position_at = |offset| {
         controller.set_selection(TextSelection::collapsed(offset));
         layout(&mut runtime);
@@ -291,18 +293,23 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
             .text_field_input_geometry(field)
             .unwrap()
             .caret_rect;
-        Offset::new(rect.origin.x, rect.origin.y + rect.size.height / 2.0)
+        Offset::new(
+            rect.origin.x.max(0.) + 0.01,
+            rect.origin.y + rect.size.height / 2.0,
+        )
     };
-    let good = position_at(7);
-    let misspelled = position_at(2);
+    let first_good = position_at(0);
+    let misspelled = position_at(12);
+    let last_good = position_at(5);
     controller.set_selection(TextSelection::collapsed(0));
     layout(&mut runtime);
     assert_eq!(runtime.focused_element(), None);
 
     let start = Instant::now();
-    for (index, (position, spelling)) in [(good, false), (misspelled, true), (good, false)]
-        .into_iter()
-        .enumerate()
+    for (index, (position, spelling)) in
+        [(first_good, false), (misspelled, true), (last_good, false)]
+            .into_iter()
+            .enumerate()
     {
         let at = start + Duration::from_millis(600 * index as u64);
         for (phase, buttons) in [
@@ -343,6 +350,13 @@ fn android_single_taps_switch_between_suggestions_and_selection_handles() {
                 .is_showing(),
             !spelling
         );
+        if spelling {
+            let menu = last_menu(&shown);
+            let span = menu.spell_check_span().unwrap();
+            assert_eq!(span.range, 10..15);
+            assert_eq!(menu.button_items.len(), 1);
+            assert_eq!(menu.button_items[0].resolved_label(), "test");
+        }
     }
 }
 
@@ -376,10 +390,13 @@ fn ios_touch_spelling_tap_selects_the_word_and_toggles_but_mouse_only_moves_the_
     layout(&mut runtime);
 
     let start = Instant::now();
-    for (index, (kind, showing)) in [
-        (PointerDeviceKind::Touch, true),
-        (PointerDeviceKind::Touch, false),
-        (PointerDeviceKind::Mouse, false),
+    let mut initial_spell_builds = 0;
+    for (index, (kind, spelling, toolbar)) in [
+        (PointerDeviceKind::Touch, true, None),
+        (PointerDeviceKind::Touch, false, Some(false)),
+        (PointerDeviceKind::Touch, false, Some(true)),
+        (PointerDeviceKind::Touch, false, Some(false)),
+        (PointerDeviceKind::Mouse, false, Some(false)),
     ]
     .into_iter()
     .enumerate()
@@ -414,9 +431,14 @@ fn ios_touch_spelling_tap_selects_the_word_and_toggles_but_mouse_only_moves_the_
             .run_frame_at(Constraints::tight(Size::new(300., 40.)), at)
             .unwrap();
         let state = runtime.tree().text_field_toolbar_state(field).unwrap();
-        assert_eq!(state.is_spell_check_showing(), showing);
-        if !showing {
-            assert!(!state.is_showing());
+        assert_eq!(state.is_spell_check_showing(), spelling, "tap {index}");
+        assert_eq!(runtime.focused_element(), Some(field));
+        if let Some(toolbar) = toolbar {
+            assert_eq!(state.is_showing(), toolbar, "tap {index}");
+            assert_eq!(shown.borrow().len(), initial_spell_builds);
+        } else {
+            initial_spell_builds = shown.borrow().len();
+            assert!(initial_spell_builds > 0);
         }
         if kind == PointerDeviceKind::Touch {
             assert_eq!(controller.selection().range().as_range(), 0..4);
@@ -519,6 +541,137 @@ fn suggestion_replacements_can_place_the_caret_at_the_end_of_the_new_word_on_mob
                     .unwrap()
                     .is_showing()
             );
+        }
+    }
+}
+
+#[test]
+fn visible_suggestion_buttons_apply_platform_caret_policies_and_optional_delete() {
+    use incular_core::{InputEvent, PointerPhase};
+    use incular_widgets::{
+        Align, Column, ContextMenuButtonType, GestureDetector, Text, internal::Key,
+    };
+    use std::time::{Duration, Instant};
+
+    struct ReplacementChecker;
+    impl SpellCheckService for ReplacementChecker {
+        fn fetch_spell_check_suggestions(
+            &self,
+            _: &Locale,
+            text: &str,
+            respond: SpellCheckCallback,
+        ) {
+            let spans = if text.starts_with("tset ") || text.starts_with("sets ") {
+                vec![SuggestionSpan::new(0..4, ["test", "sets", "set"])]
+            } else {
+                vec![]
+            };
+            respond(Some(spans));
+        }
+    }
+
+    for collapse in [false, true] {
+        let controller = TextEditingController::with_text("tset test test");
+        let focus = FocusNode::new();
+        let field = EditableText::new(controller.clone())
+            .size(Size::new(400., 40.))
+            .text_direction(TextDirection::Ltr)
+            .focus_node(focus.clone())
+            .context_menu_builder(|_, _| SizedBox::shrink().into())
+            .spell_check_configuration(
+                SpellCheckConfiguration::new()
+                    .spell_check_service(ReplacementChecker)
+                    .misspelled_text_style(TextStyle::new().decoration(TextDecoration::UNDERLINE))
+                    .collapse_suggestion_selection(collapse)
+                    .suggestion_delete_action(!collapse)
+                    .spell_check_suggestions_toolbar_builder(|_, menu| {
+                        Column::new(menu.button_items.iter().map(|item| {
+                            let item = item.clone();
+                            let label = item.resolved_label();
+                            let key = if item.button_type() == ContextMenuButtonType::Delete {
+                                "spell-delete".to_owned()
+                            } else {
+                                format!("spell-{label}")
+                            };
+                            let content = SizedBox::new()
+                                .width(90.)
+                                .height(24.)
+                                .child(Text::new(label).text_direction(TextDirection::Ltr));
+                            Widget::from(GestureDetector::new(content).on_tap(move || item.press()))
+                                .with_key(key.as_str())
+                        }))
+                        .into()
+                    }),
+            );
+        let mut runtime =
+            Runtime::new(Align::new(incular_config::Alignment::TOP_LEFT, field).into()).unwrap();
+        runtime.set_text_shortcut_platform(if collapse {
+            TextShortcutPlatform::Ios
+        } else {
+            TextShortcutPlatform::Android
+        });
+        let size = Constraints::tight(Size::new(800., 600.));
+        let now = Instant::now();
+        let frame = |runtime: &mut Runtime, ms| {
+            runtime
+                .run_frame_at(size, now + Duration::from_millis(ms))
+                .unwrap();
+        };
+        frame(&mut runtime, 0);
+        focus.request_focus();
+        frame(&mut runtime, 16);
+        let field = runtime.focused_element().unwrap();
+        controller.move_end(false);
+        controller.insert_text("!");
+        controller.set_text("tset test test");
+        controller.set_selection(if collapse {
+            TextSelection::collapsed(1)
+        } else {
+            TextSelection::new(0, 4)
+        });
+        if !collapse {
+            controller.set_composing(Some(TextRange::new(0, 4)));
+        }
+        frame(&mut runtime, 35);
+        assert!(
+            runtime.show_spell_check_suggestions_toolbar(field),
+            "collapse={collapse}, value={:?}, results={:?}",
+            controller.value(),
+            runtime.tree().text_field_spell_check_results(field),
+        );
+        frame(&mut runtime, 50);
+
+        let click = |runtime: &mut Runtime, key, ms| {
+            let button = runtime
+                .tree()
+                .element_with_key(&Key::from(key))
+                .expect("rendered toolbar button");
+            let (transform, size) = runtime.tree().element_geometry(button).unwrap();
+            let position =
+                transform.transform_point(Offset::new(size.width / 2., size.height / 2.));
+            for phase in [PointerPhase::Down, PointerPhase::Up] {
+                runtime.handle_input_at(
+                    InputEvent::Pointer { phase, position },
+                    now + Duration::from_millis(ms),
+                );
+            }
+        };
+        click(&mut runtime, "spell-sets", 58);
+        frame(&mut runtime, 72);
+        assert_eq!(controller.text(), "sets test test");
+        if collapse {
+            assert_eq!(controller.selection(), TextSelection::collapsed(4));
+        } else {
+            assert_eq!(controller.selection().base, 0);
+        }
+        assert_eq!(runtime.focused_element(), Some(field));
+        if !collapse {
+            assert!(runtime.show_spell_check_suggestions_toolbar(field));
+            frame(&mut runtime, 90);
+            click(&mut runtime, "spell-delete", 105);
+            frame(&mut runtime, 125);
+            assert_eq!(controller.text(), " test test");
+            assert_eq!(controller.selection(), TextSelection::collapsed(0));
         }
     }
 }

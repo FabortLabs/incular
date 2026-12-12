@@ -59,6 +59,8 @@ pub enum ImageLoadState {
 
 type FrameMap = Box<dyn FnOnce(ImageHandle) -> Result<ImageHandle, ImageError>>;
 type UnhandledErrorReporter = Rc<dyn Fn(ImageError)>;
+type LoadReceiver = oneshot::Receiver<Result<ImageHandle, ImageError>>;
+type FailureHook = Box<dyn FnOnce(&ImageError)>;
 
 #[derive(Default)]
 struct UnhandledImageErrors {
@@ -71,9 +73,12 @@ struct StreamCell {
     changes: DependencySource,
     frame_changes: OnceCell<DependencySource>,
     pending_frames: OnceCell<PendingFrameListeners>,
+    listener_groups: OnceCell<crate::listener::ListenerGroups>,
     chunks: OnceCell<ChunkListeners>,
     unhandled_errors: OnceCell<UnhandledImageErrors>,
     completed: Cell<bool>,
+    frames_published: Cell<u64>,
+    source_frame_offset: Cell<u64>,
     live_listeners: Cell<usize>,
     /// The stream this one follows after [`ImageStreamCompleter::follow`].
     source: RefCell<Option<ImageStream>>,
@@ -97,7 +102,8 @@ pub struct ImageStream {
 pub(crate) struct WeakImageStream(Weak<StreamCell>);
 
 /// An active listener group retains the stream after its first frame.
-pub(crate) struct ImageStreamLiveUse(ImageStream);
+#[doc(hidden)]
+pub struct ImageStreamLiveUse(ImageStream);
 
 impl Drop for ImageStreamLiveUse {
     fn drop(&mut self) {
@@ -111,7 +117,10 @@ impl WeakImageStream {
     }
 
     pub(crate) fn upgrade(&self) -> Option<ImageStream> {
-        self.0.upgrade().map(|cell| ImageStream { cell, debug_label: None })
+        self.0.upgrade().map(|cell| ImageStream {
+            cell,
+            debug_label: None,
+        })
     }
 }
 
@@ -138,17 +147,31 @@ impl ImageStream {
         WeakImageStream(Rc::downgrade(&self.cell))
     }
 
-    pub(crate) fn retain_listener_group(&self) -> ImageStreamLiveUse {
+    pub(crate) fn listener_groups(&self) -> &crate::listener::ListenerGroups {
+        self.cell.listener_groups.get_or_init(Default::default)
+    }
+
+    /// Keeps this stream live on behalf of an observing framework element.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn retain_listener_group(&self) -> ImageStreamLiveUse {
         self.adjust_live_listeners(1, true);
         ImageStreamLiveUse(self.clone())
     }
 
+    /// Number of actively observing listener groups, including widgets.
+    #[must_use]
+    pub fn live_listener_count(&self) -> usize {
+        self.cell.live_listeners.get()
+    }
+
     pub(crate) fn has_live_listeners(&self) -> bool {
-        self.cell.live_listeners.get() != 0
+        self.live_listener_count() != 0
     }
 
     pub(crate) fn has_live_image_observers(&self) -> bool {
-        self.has_live_listeners() && !matches!(&*self.cell.state.borrow(), ImageLoadState::Failed(_))
+        self.has_live_listeners()
+            && !matches!(&*self.cell.state.borrow(), ImageLoadState::Failed(_))
     }
 
     fn adjust_live_listeners(&self, amount: usize, add: bool) {
@@ -158,9 +181,16 @@ impl ImageStream {
             cell.live_listeners.set(if add {
                 count.checked_add(amount).expect("too many image listeners")
             } else {
-                count.checked_sub(amount).expect("active group remains registered")
+                count
+                    .checked_sub(amount)
+                    .expect("active group remains registered")
             });
-            let Some(next) = cell.source.borrow().as_ref().map(|source| source.cell.clone()) else {
+            let Some(next) = cell
+                .source
+                .borrow()
+                .as_ref()
+                .map(|source| source.cell.clone())
+            else {
                 break;
             };
             cell = next;
@@ -182,15 +212,19 @@ impl ImageStream {
 
     fn with(state: ImageLoadState) -> Self {
         let completed = !matches!(state, ImageLoadState::Loading(_));
+        let frames_published = u64::from(matches!(&state, ImageLoadState::Ready(_)));
         Self {
             cell: Rc::new(StreamCell {
                 state: RefCell::new(state),
                 changes: DependencySource::default(),
                 frame_changes: OnceCell::new(),
                 pending_frames: OnceCell::new(),
+                listener_groups: OnceCell::new(),
                 chunks: OnceCell::new(),
                 unhandled_errors: OnceCell::new(),
                 completed: Cell::new(completed),
+                frames_published: Cell::new(frames_published),
+                source_frame_offset: Cell::new(0),
                 live_listeners: Cell::new(0),
                 source: RefCell::new(None),
                 map: RefCell::new(None),
@@ -222,6 +256,18 @@ impl ImageStream {
             })
     }
 
+    /// Sets this stream's fallback error reporter. An active grouped
+    /// listener with an error handler receives the failure instead.
+    /// This does not change the failed state or other streams.
+    pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
+        let policy = self
+            .cell
+            .unhandled_errors
+            .get_or_init(UnhandledImageErrors::default);
+        let previous = policy.reporter.replace(Some(Rc::new(report)));
+        drop(previous);
+    }
+
     /// A loading stream and the completer that finishes it.
     #[must_use]
     pub fn loading() -> (Self, ImageStreamCompleter) {
@@ -242,6 +288,7 @@ impl ImageStream {
             stream: stream.clone(),
             queue: RefCell::new(VecDeque::new()),
             publishing: Cell::new(false),
+            terminal_failure: Cell::new(false),
         }));
         (stream, publisher)
     }
@@ -268,9 +315,15 @@ impl ImageStream {
     }
 
     /// Resolves a source key on a worker or inline, then attaches the
-    /// canonical stream on the UI thread. Actual loading still begins
-    /// after key resolution when the original view has been dropped.
-    pub(crate) fn from_source_key_callback<K: Send + 'static>(
+    /// canonical stream on the UI thread.
+    ///
+    /// A custom provider can use this to keep key lookup separate from
+    /// cache lookup or loading. If the key lookup fails, the returned
+    /// stream fails without calling the loader. When key lookup succeeds,
+    /// the loader runs even if the original consumer has been dropped,
+    /// so cached work can still be shared by another consumer.
+    #[must_use]
+    pub fn from_source_key_callback<K: Send + 'static>(
         start: impl FnOnce(Box<dyn FnOnce(Result<K, ImageError>) + Send>),
         resolve: impl FnOnce(K) -> ImageStream + 'static,
     ) -> Self {
@@ -289,7 +342,9 @@ impl ImageStream {
         let owner = stream.downgrade();
         drop(schedule_async_task(
             move || async move {
-                let result = receive.await.unwrap_or_else(|_| Err(abandoned_image_load()));
+                let result = receive
+                    .await
+                    .unwrap_or_else(|_| Err(abandoned_image_load()));
                 match result {
                     Ok(key) => {
                         let source = resolve(key);
@@ -329,21 +384,24 @@ impl ImageStream {
     }
 
     pub(crate) fn from_load_receiver_with_failure(
-        mut receive: oneshot::Receiver<Result<ImageHandle, ImageError>>,
-        on_failure: Option<Box<dyn FnOnce()>>,
+        mut receive: LoadReceiver,
+        on_failure: Option<FailureHook>,
     ) -> Self {
         match receive.try_recv() {
             Ok(Some(result)) => {
-                if result.is_err() && let Some(notify) = on_failure {
-                    notify();
+                if let Err(error) = &result
+                    && let Some(notify) = on_failure
+                {
+                    notify(error);
                 }
                 return Self::from_result(result);
             }
             Err(_) => {
+                let error = abandoned_image_load();
                 if let Some(notify) = on_failure {
-                    notify();
+                    notify(&error);
                 }
-                return Self::failed(abandoned_image_load());
+                return Self::failed(error);
             }
             Ok(None) => {}
         }
@@ -357,8 +415,10 @@ impl ImageStream {
                 let result = receive
                     .await
                     .unwrap_or_else(|_| Err(abandoned_image_load()));
-                if result.is_err() && let Some(notify) = on_failure {
-                    notify();
+                if let Err(error) = &result
+                    && let Some(notify) = on_failure
+                {
+                    notify(error);
                 }
                 if let Some(cell) = owner.upgrade() {
                     let state = match result {
@@ -400,6 +460,23 @@ impl ImageStream {
         mapped
     }
 
+    /// Attaches an existing decoder or completed result to this stream.
+    /// The first source wins; another completer or a cyclic source is rejected.
+    pub fn set_completer(&self, completer: &ImageStreamCompleter) -> bool {
+        ImageStreamCompleter {
+            stream: self.clone(),
+        }
+        .follow(&completer.stream)
+    }
+
+    /// Whether an explicit source has been assigned, including one that
+    /// has not delivered a frame yet.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_assigned_source(&self) -> bool {
+        self.cell.source.borrow().is_some()
+    }
+
     /// The current state. Reading it inside a build makes the build depend
     /// on this stream.
     #[must_use]
@@ -414,6 +491,31 @@ impl ImageStream {
         self.read_state(false, true)
     }
 
+    /// Number of decoded frame events seen on this stream, including events
+    /// coalesced into the same rendered frame. Errors and chunks do not count.
+    #[must_use]
+    pub fn frames_published(&self) -> u64 {
+        self.source().map_or_else(
+            || self.cell.frames_published.get(),
+            |source| {
+                source
+                    .frames_published()
+                    .saturating_sub(self.cell.source_frame_offset.get())
+            },
+        )
+    }
+
+    /// Whether a new consumer can synchronously receive a ready frame.
+    #[must_use]
+    pub fn has_ready_frame(&self) -> bool {
+        matches!(self.read_state(false, false), ImageLoadState::Ready(_))
+    }
+
+    fn record_frame(&self) {
+        let count = &self.cell.frames_published;
+        count.set(count.get().saturating_add(1));
+    }
+
     /// Listens once for a decoded frame or its error, not for download
     /// progress. The second callback argument is true if the outcome was
     /// already available when the listener was attached. Drop the token to
@@ -426,7 +528,10 @@ impl ImageStream {
         self.listen_frame_with_error_handler(false, listener)
     }
 
-    pub(crate) fn listen_frame_with_error_handler(
+    /// Registers a one-shot framework callback that can handle the stream
+    /// error itself, rather than invoking the stream's fallback reporter.
+    #[doc(hidden)]
+    pub fn listen_frame_with_error_handler(
         &self,
         handles_error: bool,
         listener: impl FnOnce(Result<ImageHandle, ImageError>, bool) + 'static,
@@ -503,7 +608,9 @@ impl ImageStream {
         *listeners.upstream.borrow_mut() = Some(upstream);
     }
 
-    pub(crate) fn untracked_state(&self) -> ImageLoadState {
+    #[doc(hidden)]
+    #[must_use]
+    pub fn untracked_state(&self) -> ImageLoadState {
         self.read_state(false, false)
     }
 
@@ -536,6 +643,9 @@ impl ImageStream {
                 }
                 self.cell.completed.set(true);
                 self.set_source(None);
+                if matches!(&outcome, ImageLoadState::Ready(_)) {
+                    self.record_frame();
+                }
                 *self.cell.state.borrow_mut() = outcome.clone();
                 if let Some(listeners) = self.cell.chunks.get() {
                     let upstream = listeners.upstream.borrow_mut().take();
@@ -577,15 +687,11 @@ impl ImageStream {
             .map_or_else(|| self.cell.completed.get(), |source| source.is_completed())
     }
 
-    fn set(&self, state: ImageLoadState) -> bool {
-        if self.cell.completed.get() || self.cell.source.borrow().is_some() {
-            return false;
-        }
-        let chunk = match &state {
-            ImageLoadState::Loading(event) => *event,
-            _ => None,
-        };
-        let unhandled = match &state {
+    fn unhandled_error_report(
+        &self,
+        state: &ImageLoadState,
+    ) -> Option<(UnhandledErrorReporter, ImageError)> {
+        match state {
             ImageLoadState::Failed(error) => self
                 .cell
                 .unhandled_errors
@@ -594,8 +700,22 @@ impl ImageStream {
                 .and_then(|policy| policy.reporter.borrow().clone())
                 .map(|report| (report, error.clone())),
             _ => None,
+        }
+    }
+
+    fn set(&self, state: ImageLoadState) -> bool {
+        if self.cell.completed.get() || self.cell.source.borrow().is_some() {
+            return false;
+        }
+        let chunk = match &state {
+            ImageLoadState::Loading(event) => *event,
+            _ => None,
         };
+        let unhandled = self.unhandled_error_report(&state);
         let completes = !matches!(state, ImageLoadState::Loading(_));
+        if matches!(&state, ImageLoadState::Ready(_)) {
+            self.record_frame();
+        }
         *self.cell.state.borrow_mut() = state;
         self.cell.completed.set(completes);
         let listeners = if completes {
@@ -786,10 +906,16 @@ fn abandoned_image_load() -> ImageError {
     ImageError::Io("image loader disconnected before delivering a result".into())
 }
 
+enum FramePublication {
+    Frame(ImageHandle),
+    RecoverableError(ImageError),
+}
+
 struct FramePublisherState {
     stream: ImageStream,
-    queue: RefCell<VecDeque<ImageHandle>>,
+    queue: RefCell<VecDeque<FramePublication>>,
     publishing: Cell<bool>,
+    terminal_failure: Cell<bool>,
 }
 
 /// Source of a provider's decoded frames. Repeating a clone of the
@@ -802,23 +928,66 @@ impl ImageFramePublisher {
     /// current one, so all first-frame callbacks see the same initial frame.
     pub fn publish(&self, image: ImageHandle) -> bool {
         let state = &*self.0;
-        {
-            let mut queue = state.queue.borrow_mut();
-            let duplicate = queue.back().map_or_else(
-                || match &*state.stream.cell.state.borrow() {
-                    ImageLoadState::Ready(current) => current == &image,
-                    ImageLoadState::Failed(_) => true,
-                    ImageLoadState::Loading(_) => false,
-                },
-                |queued| queued == &image,
-            );
-            if duplicate {
-                return false;
-            }
-            queue.push_back(image);
+        if state.terminal_failure.get() {
+            return false;
         }
+        let duplicate = match state.queue.borrow().back() {
+            Some(FramePublication::Frame(queued)) => queued == &image,
+            Some(FramePublication::RecoverableError(_)) => false,
+            None => matches!(
+                &*state.stream.cell.state.borrow(),
+                ImageLoadState::Ready(current) if current == &image
+            ),
+        };
+        if duplicate {
+            return false;
+        }
+        self.enqueue(FramePublication::Frame(image));
+        true
+    }
+
+    /// Publishes an explicit animation frame even if its pixels are shared
+    /// with the previous frame. Use [Self::publish] for deduplicated updates.
+    pub fn publish_frame(&self, image: ImageHandle) -> bool {
+        if self.0.terminal_failure.get() {
+            return false;
+        }
+        self.enqueue(FramePublication::Frame(image));
+        true
+    }
+
+    /// Reports download progress independently of published frames. Once a
+    /// frame is ready, its pixels remain ready while chunk listeners are
+    /// notified; readers that only watch frames are not invalidated.
+    pub fn report_chunk(&self, chunk: ImageChunkEvent) -> bool {
+        let state = &*self.0;
+        if state.terminal_failure.get() {
+            return false;
+        }
+        if state.stream.cell.completed.get() {
+            state.stream.cell.deliver_chunk(chunk);
+            true
+        } else {
+            state.stream.set(ImageLoadState::Loading(Some(chunk)))
+        }
+    }
+
+    /// Reports an error to current receivers without closing a frame sequence.
+    /// A later frame clears the error. First-outcome listeners remain
+    /// one-shot; continuing widgets observe the stream state instead.
+    pub fn publish_recoverable_error(&self, error: ImageError) -> bool {
+        if self.0.terminal_failure.get() {
+            return false;
+        }
+        self.enqueue(FramePublication::RecoverableError(error));
+        true
+    }
+
+    fn enqueue(&self, event: FramePublication) {
+        let state = &*self.0;
+        state.queue.borrow_mut().push_back(event);
         if state.publishing.replace(true) {
-            return true;
+            return;
         }
         struct PublishGuard<'a>(&'a FramePublisherState);
         impl Drop for PublishGuard<'_> {
@@ -830,23 +999,37 @@ impl ImageFramePublisher {
         }
         let _guard = PublishGuard(state);
         loop {
-            let frame = state.queue.borrow_mut().pop_front();
-            let Some(frame) = frame else { break };
+            let event = state.queue.borrow_mut().pop_front();
+            let Some(event) = event else { break };
+            let outcome = match event {
+                FramePublication::Frame(frame) => ImageLoadState::Ready(frame),
+                FramePublication::RecoverableError(error) => ImageLoadState::Failed(error),
+            };
             if state.stream.cell.completed.get() {
-                *state.stream.cell.state.borrow_mut() = ImageLoadState::Ready(frame);
+                let unhandled = state.stream.unhandled_error_report(&outcome);
+                if matches!(&outcome, ImageLoadState::Ready(_)) {
+                    state.stream.record_frame();
+                }
+                *state.stream.cell.state.borrow_mut() = outcome;
                 state.stream.cell.changes.notify();
                 if let Some(changes) = state.stream.cell.frame_changes.get() {
                     changes.notify();
                 }
+                if let Some((report, error)) = unhandled {
+                    report(error);
+                }
             } else {
-                state.stream.set(ImageLoadState::Ready(frame));
+                state.stream.set(outcome);
             }
         }
-        true
     }
 
-    /// Fails a sequence that has not published its first frame yet.
+    /// Permanently fails a sequence that has not published its first outcome.
     pub fn fail_before_first_frame(&self, error: ImageError) -> bool {
+        if self.0.stream.is_completed() {
+            return false;
+        }
+        self.0.terminal_failure.set(true);
         self.0.stream.set(ImageLoadState::Failed(error))
     }
 }
@@ -878,13 +1061,7 @@ impl ImageStreamCompleter {
     /// without an active grouped error callback. This is independent of
     /// the stream's typed failed state and does not redirect other streams.
     pub fn set_unhandled_error_reporter(&self, report: impl Fn(ImageError) + 'static) {
-        let policy = self
-            .stream
-            .cell
-            .unhandled_errors
-            .get_or_init(UnhandledImageErrors::default);
-        let previous = policy.reporter.replace(Some(Rc::new(report)));
-        drop(previous);
+        self.stream.set_unhandled_error_reporter(report);
     }
 
     /// Flutter `reportImageChunkEvent`.
@@ -924,6 +1101,12 @@ impl ImageStreamCompleter {
         {
             source.suppress_unhandled_errors();
         }
+        let frames_to_skip = if source.has_ready_frame() {
+            source.frames_published().saturating_sub(1)
+        } else {
+            source.frames_published()
+        };
+        stream.cell.source_frame_offset.set(frames_to_skip);
         let mut listeners = stream.cell.take_frame_listeners();
         stream.set_source(Some(source.clone()));
         if !listeners.is_empty() && !source.is_completed() {
@@ -951,6 +1134,7 @@ impl ImageStreamCompleter {
 pub struct AnyImageProvider {
     provider: Rc<dyn Any>,
     eq: fn(&dyn Any, &dyn Any) -> bool,
+    configuration_key_eq: fn(&dyn Any, &ImageConfiguration, &ImageConfiguration) -> bool,
     hash_identity: fn(&dyn Any, &mut dyn Hasher),
     resolve: fn(&dyn Any, &ImageConfiguration, Option<ImageResizeOptions>) -> ImageStream,
     load: fn(
@@ -959,6 +1143,7 @@ pub struct AnyImageProvider {
         Option<ImageResizeOptions>,
     ) -> Result<ImageHandle, ImageError>,
     cached: fn(&dyn Any, &ImageConfiguration, Option<ImageResizeOptions>) -> Option<ImageStream>,
+    retain_resolved: fn(&dyn Any, &ImageConfiguration, &ImageHandle),
     debug: fn(&dyn Any, &mut fmt::Formatter<'_>) -> fmt::Result,
 }
 
@@ -967,6 +1152,16 @@ fn eq_erased<P: ImageProvider + 'static>(left: &dyn Any, right: &dyn Any) -> boo
         (Some(left), Some(right)) => left == right,
         _ => false,
     }
+}
+
+fn configuration_key_eq_erased<P: ImageProvider + 'static>(
+    provider: &dyn Any,
+    first: &ImageConfiguration,
+    second: &ImageConfiguration,
+) -> bool {
+    provider
+        .downcast_ref::<P>()
+        .is_some_and(|provider| provider.configuration_key_eq(first, second))
 }
 
 fn hash_erased<P: ImageProvider + 'static>(provider: &dyn Any, mut state: &mut dyn Hasher) {
@@ -1013,6 +1208,16 @@ fn cached_erased<P: ImageProvider + 'static>(
         .resolve_cached(configuration, resize)
 }
 
+fn retain_resolved_erased<P: ImageProvider + 'static>(
+    provider: &dyn Any,
+    configuration: &ImageConfiguration,
+    image: &ImageHandle,
+) {
+    if let Some(provider) = provider.downcast_ref::<P>() {
+        provider.retain_resolved_frame(configuration, image);
+    }
+}
+
 fn debug_erased<P: ImageProvider + 'static>(
     provider: &dyn Any,
     formatter: &mut fmt::Formatter<'_>,
@@ -1030,12 +1235,24 @@ impl AnyImageProvider {
         Self {
             provider: Rc::new(provider),
             eq: eq_erased::<P>,
+            configuration_key_eq: configuration_key_eq_erased::<P>,
             hash_identity: hash_erased::<P>,
             resolve: resolve_erased::<P>,
             load: load_erased::<P>,
             cached: cached_erased::<P>,
+            retain_resolved: retain_resolved_erased::<P>,
             debug: debug_erased::<P>,
         }
+    }
+
+    /// Whether these configurations resolve to the same provider key.
+    #[must_use]
+    pub fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        first == second || (self.configuration_key_eq)(&*self.provider, first, second)
     }
 
     /// Returns shared bytes when this is a memory provider whose WebP
@@ -1048,6 +1265,16 @@ impl AnyImageProvider {
             && bytes.get(8..16) == Some(b"WEBPVP8X")
             && bytes.get(20).is_some_and(|flags| flags & 2 != 0))
         .then(|| bytes.clone())
+    }
+
+    /// Encoded memory bytes that may require the retained animation loader.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn animated_memory_bytes(&self) -> Option<std::sync::Arc<[u8]>> {
+        self.animated_memory_webp().or_else(|| {
+            let bytes = self.provider.downcast_ref::<crate::MemoryImage>()?.bytes();
+            crate::has_gif_signature(bytes).then(|| bytes.clone())
+        })
     }
 
     /// Resolves the provider for `configuration` (Flutter
@@ -1067,6 +1294,12 @@ impl AnyImageProvider {
     #[must_use]
     pub fn resolve_cached(&self, configuration: &ImageConfiguration) -> Option<ImageStream> {
         self.resolve_cached_with_bounds(configuration, None)
+    }
+
+    /// Retains a frame already resolved by the caller without starting a
+    /// new load. A provider without a cache may ignore this request.
+    pub fn retain_resolved_frame(&self, configuration: &ImageConfiguration, image: &ImageHandle) {
+        (self.retain_resolved)(&*self.provider, configuration, image);
     }
 
     pub(crate) fn resolve_cached_with_bounds(

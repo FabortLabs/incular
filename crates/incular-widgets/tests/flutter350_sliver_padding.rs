@@ -339,6 +339,7 @@ fn padding_trailing_extent_tracks_direction_even_far_outside_the_viewport() {
         },
     );
     let mut render = sliver.create_render_sliver(&ScrollController::new(), Axis::Vertical, false);
+    assert_eq!(render.padding_extents(), None);
     for (axis, reverse, scroll, expected_after) in [
         (Axis::Vertical, true, 0., 2.),
         (Axis::Vertical, false, 0., 8.),
@@ -351,6 +352,75 @@ fn padding_trailing_extent_tracks_direction_even_far_outside_the_viewport() {
         let layout = render.perform_layout(input);
         let before = recorded.get().unwrap().preceding_scroll_extent;
         assert_eq!(layout.geometry.scroll_extent - before, expected_after);
+        assert_eq!(render.before_padding(), Some(before));
+        assert_eq!(render.after_padding(), Some(expected_after));
+    }
+    let mut reverse = constraints(Axis::Vertical, true, 0.);
+    reverse.growth_direction = incular_scroll::SliverGrowthDirection::Reverse;
+    render.perform_layout(reverse);
+    assert_eq!(render.before_padding(), Some(2.));
+    assert_eq!(render.after_padding(), Some(8.));
+}
+
+#[test]
+fn mounted_childless_padding_reports_the_resolved_after_edge_in_each_direction() {
+    let scene = |axis, reverse, controller: ScrollController| {
+        Directionality::new(
+            TextDirection::Ltr,
+            Widget::from(
+                Viewport::new([
+                    Box::new(SliverPadding::empty(EdgeInsets::only(1., 2., 4., 8.)))
+                        as Box<dyn Sliver>,
+                ])
+                .axis_direction(axis)
+                .reverse(reverse)
+                .controller(controller),
+            ),
+        )
+        .into()
+    };
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut tree = WidgetTree::new();
+    let controller = ScrollController::new();
+    let root = tree.mount(scene(Axis::Vertical, true, controller)).unwrap();
+    tree.layout(view).unwrap();
+    let mut viewport = root;
+    let render = loop {
+        let render = tree.render_id(viewport).unwrap();
+        if matches!(
+            tree.render_object_kind(render),
+            Some(incular_widgets::internal::RenderKind::SliverViewport { .. })
+        ) {
+            break render;
+        }
+        let [child] = tree.children(viewport).unwrap() else {
+            panic!("expected an unambiguous path to the viewport");
+        };
+        viewport = *child;
+    };
+    for (axis, reverse, offset, before, after) in [
+        (Axis::Vertical, true, 0., 8., 2.),
+        (Axis::Vertical, false, 0., 2., 8.),
+        (Axis::Horizontal, false, 0., 1., 4.),
+        (Axis::Horizontal, true, 0., 4., 1.),
+        (Axis::Horizontal, true, 99999.9, 4., 1.),
+    ] {
+        let controller = ScrollController::new();
+        tree.update(root, scene(axis, reverse, controller.clone()))
+            .unwrap();
+        tree.layout(view).unwrap();
+        if offset != 0. {
+            controller.jump_to(offset);
+            tree.layout(view).unwrap();
+            assert_eq!(controller.offset(), offset);
+        }
+        assert_eq!(tree.render_id(viewport), Some(render));
+        assert!(tree.children(viewport).unwrap().is_empty());
+        assert_eq!(
+            tree.sliver_padding_extents(viewport, 0),
+            Some(incular_widgets::SliverPaddingExtents { before, after }),
+        );
+        assert_eq!(tree.sliver_padding_extents(viewport, 1), None);
     }
 }
 

@@ -47,6 +47,8 @@ pub struct FrameTimelineEvent {
 
 impl FrameTimelineEvent {
     pub const NAME: &'static str = "Incular.Frame";
+    /// Event name accepted by Flutter-compatible timeline consumers.
+    pub const FLUTTER_NAME: &'static str = "Flutter.Frame";
 }
 
 impl NativeFrameTiming {
@@ -123,6 +125,17 @@ impl FrameTimingCallbacks {
             owner: Rc::downgrade(&self.0),
             timeline: true,
         }
+    }
+
+    /// Posts the Flutter-compatible name and payload to a host, using the
+    /// same ordered native timestamps as Incular's own timeline channel.
+    /// This does not create a Dart VM or invent missing renderer timings.
+    #[must_use]
+    pub fn add_flutter_timeline(
+        &self,
+        post_event: impl Fn(&'static str, FrameTimelineEvent) + 'static,
+    ) -> FrameTimingSubscription {
+        self.add_timeline(move |event| post_event(FrameTimelineEvent::FLUTTER_NAME, event))
     }
 
     /// Observe panics raised by timing callbacks. Without an error handler,

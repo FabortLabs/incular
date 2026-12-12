@@ -3,7 +3,7 @@ use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_rendering::PaintCommand;
 use incular_widgets::{
-    AnimatedSize, SizedBox, Text, TextDirection, Widget,
+    AnimatedSize, AnimatedSizePhase, AnimatedSizeStatus, SizedBox, Text, TextDirection, Widget,
     internal::{ElementId, WidgetTree},
 };
 use std::{
@@ -138,6 +138,13 @@ fn unchanged_size_has_no_activation_or_completion_over_twenty_frames() {
     for i in 1..=20 {
         let start = 100 + 10 * i;
         assert_eq!(probe.frame(start), Size::new(100., 100.));
+        assert_eq!(
+            size_status(&probe.tree, probe.root),
+            Some(AnimatedSizeStatus {
+                phase: AnimatedSizePhase::Stable,
+                is_animating: false
+            }),
+        );
         assert!(
             !probe
                 .tree
@@ -412,26 +419,28 @@ fn unstable_child_is_followed_each_frame_then_size_animates_again() {
         tree.update_compositor(epoch + Duration::from_millis(millis))
             .unwrap();
         tree.layout(Constraints::tight(LARGE)).unwrap();
-        tree.element_bounds(tree.element_with_key(&key).unwrap())
-            .unwrap()
-            .size
+        let id = tree.element_with_key(&key).unwrap();
+        let size = tree.element_bounds(id).unwrap().size;
+        let phase = size_status(tree, id).unwrap().phase;
+        (size, phase)
     };
-    assert_eq!(frame(&mut tree, 0), Size::new(100., 100.));
+    use AnimatedSizePhase::{Changed, Stable, Unstable};
+    assert_eq!(frame(&mut tree, 0), (Size::new(100., 100.), Stable));
     tree.update(root, build(200., 100)).unwrap();
-    assert_eq!(frame(&mut tree, 1_000), Size::new(100., 100.));
+    assert_eq!(frame(&mut tree, 1_000), (Size::new(100., 100.), Stable));
     frame(&mut tree, 1_000);
-    frame(&mut tree, 1_001);
-    assert_eq!(frame(&mut tree, 1_050), Size::new(150., 150.));
-    assert_eq!(frame(&mut tree, 1_100), Size::new(200., 200.));
-    assert_eq!(frame(&mut tree, 1_150), Size::new(200., 200.));
+    assert_eq!(frame(&mut tree, 1_001).1, Changed);
+    assert_eq!(frame(&mut tree, 1_050), (Size::new(150., 150.), Unstable));
+    assert_eq!(frame(&mut tree, 1_100), (Size::new(200., 200.), Unstable));
+    assert_eq!(frame(&mut tree, 1_150), (Size::new(200., 200.), Stable));
 
     tree.update(root, build(100., 1)).unwrap();
-    assert_eq!(frame(&mut tree, 1_200), Size::new(200., 200.));
+    assert_eq!(frame(&mut tree, 1_200), (Size::new(200., 200.), Stable));
     frame(&mut tree, 1_200);
+    assert_eq!(frame(&mut tree, 1_201).1, Changed);
     frame(&mut tree, 1_201);
-    frame(&mut tree, 1_201);
-    assert_eq!(frame(&mut tree, 1_301), Size::new(150., 150.));
-    assert_eq!(frame(&mut tree, 1_401), Size::new(100., 100.));
+    assert_eq!(frame(&mut tree, 1_301), (Size::new(150., 150.), Stable));
+    assert_eq!(frame(&mut tree, 1_401), (Size::new(100., 100.), Stable));
 }
 
 #[test]
@@ -536,10 +545,22 @@ fn unmount_disposes_the_controller_even_if_debug_and_descriptor_handles_survive(
     tree.layout(constraints).unwrap();
     assert!(controller.is_disposed());
     let error = controller.try_dispose().unwrap_err();
-    assert!(
+    let (property, reported) = error.diagnostic_property();
+    assert_eq!(
+        property,
+        "The following AnimationController object was disposed multiple times"
+    );
+    assert_eq!(reported, &controller);
+    assert_eq!(
         error
             .to_string()
-            .contains("dispose() called more than once")
+            .replace("multiple\ntimes", "multiple times"),
+        concat!(
+            "AnimationController.dispose() called more than once.\n",
+            "A given AnimationController cannot be disposed more than once.\n",
+            "The following AnimationController object was disposed multiple times:\n",
+            "  AnimationController(⏮ 0.000; paused; DISPOSED)",
+        )
     );
 
     tree.update(root, Center::new(description).into()).unwrap();
@@ -613,4 +634,85 @@ fn dropping_the_tree_also_disposes_the_mounted_controller() {
         animated_size_controller(&tree, root)
     };
     assert!(controller.is_disposed());
+}
+
+fn size_status(tree: &WidgetTree, element: ElementId) -> Option<AnimatedSizeStatus> {
+    AnimatedSize::mounted_status(tree, tree.element_address(element)?)
+}
+
+#[test]
+fn mounted_size_status_rejects_foreign_and_retired_addresses() {
+    let mut first = Fixture::new(100., Constraints::loose(LARGE));
+    let second = Fixture::new(80., Constraints::loose(LARGE));
+    let current = first.tree.element_address(first.root).unwrap();
+    let foreign = second.tree.element_address(second.root).unwrap();
+    assert!(AnimatedSize::mounted_status(&first.tree, current).is_some());
+    assert!(AnimatedSize::mounted_status(&first.tree, foreign).is_none());
+    let other = first.tree.mount(SizedBox::square(20.).into()).unwrap();
+    first.tree.layout(first.constraints).unwrap();
+    let other = first.tree.element_address(other).unwrap();
+    assert!(AnimatedSize::mounted_status(&first.tree, other).is_none());
+    assert!(AnimatedSize::mounted_status(&first.tree, current).is_none());
+}
+
+#[test]
+fn removal_releases_an_in_flight_size_animation_and_its_callbacks() {
+    use incular_widgets::Center;
+
+    let ended = Rc::new(Cell::new(0));
+    let scene = |side| Widget::from(Center::new(widget(side, ended.clone())));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(100.)).unwrap();
+    let now = Instant::now();
+    let constraints = Constraints::tight(LARGE);
+    let frame = |tree: &mut WidgetTree, elapsed| {
+        tree.update_compositor(now + Duration::from_millis(elapsed))
+            .unwrap();
+        tree.layout(constraints).unwrap();
+        tree.try_paint().unwrap();
+    };
+    frame(&mut tree, 0);
+    let controller = animated_size_controller(&tree, root);
+    let ticks = Rc::new(Cell::new(0));
+    let listener_storage = Rc::new(());
+    let retained_storage = Rc::downgrade(&listener_storage);
+    controller.add_listener({
+        let ticks = ticks.clone();
+        move |_| {
+            let _storage = &listener_storage;
+            ticks.set(ticks.get() + 1);
+        }
+    });
+
+    tree.update(root, scene(200.)).unwrap();
+    frame(&mut tree, 0);
+    frame(&mut tree, 0);
+    frame(&mut tree, 100);
+    assert!(controller.is_animating());
+    assert!((controller.value() - 0.5).abs() < 0.001);
+    assert!(ticks.get() > 0);
+    assert_eq!(ended.get(), 0);
+
+    tree.update(root, Center::new(SizedBox::shrink()).into())
+        .unwrap();
+    frame(&mut tree, 100);
+    let final_value = controller.value();
+    let final_ticks = ticks.get();
+    assert!(controller.is_disposed());
+    assert!(!controller.is_animating());
+    assert!(retained_storage.upgrade().is_none());
+    assert!((final_value - 0.5).abs() < 0.001);
+    frame(&mut tree, 1100);
+    assert_eq!(controller.value(), final_value);
+    assert_eq!(ticks.get(), final_ticks);
+    assert_eq!(ended.get(), 0);
+    assert_eq!(
+        controller
+            .try_dispose()
+            .unwrap_err()
+            .diagnostic_property()
+            .1,
+        &controller
+    );
+    tree.verify_invariants().unwrap();
 }

@@ -6,7 +6,9 @@ use std::collections::{HashMap, HashSet};
 
 use std::rc::{Rc, Weak};
 
-use incular_core::{Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, Modifiers};
+use incular_core::{
+    Code, HardwareKeyboardState, KeyboardEvent, KeyboardKey, LogicalKeyboardKey, Modifiers,
+};
 
 use crate::details::{FocusKeyHandlerOwner, GestureCallbacks};
 
@@ -73,6 +75,21 @@ impl RawKeyEvent {
         &self.portable.key
     }
 
+    /// Logical identity before conversion into the portable key vocabulary.
+    /// Events without supplied platform data have no such identity.
+    #[must_use]
+    pub fn platform_logical_key(&self) -> Option<LogicalKeyboardKey> {
+        use crate::RawKeyPlatformData::*;
+        Some(match self.data()? {
+            Android(data) => data.flutter_logical_key(),
+            Apple(data) => data.flutter_logical_key(),
+            Fuchsia(data) => data.flutter_logical_key(),
+            Linux(data) => data.flutter_logical_key(),
+            Web(data) => data.flutter_logical_key(),
+            Windows(data) => data.flutter_logical_key(),
+        })
+    }
+
     #[must_use]
     pub const fn physical_key(&self) -> Code {
         self.portable.code
@@ -93,7 +110,11 @@ impl RawKeyEvent {
             Some(crate::RawKeyPlatformData::Android(_)) => {
                 self.android_character.as_deref().map(Cow::Borrowed)
             }
+            Some(crate::RawKeyPlatformData::Apple(data)) => data.character().map(Cow::Borrowed),
             Some(crate::RawKeyPlatformData::Fuchsia(data)) => {
+                data.key_label().map(|ch| Cow::Owned(ch.to_string()))
+            }
+            Some(crate::RawKeyPlatformData::Linux(data)) => {
                 data.key_label().map(|ch| Cow::Owned(ch.to_string()))
             }
             Some(crate::RawKeyPlatformData::Windows(data)) => {
@@ -445,16 +466,33 @@ impl From<bool> for ActionResult {
 
 /// A live invocation's origin and inherited values. It is borrowed for
 /// just the duration of dispatch, not retained by the action.
+#[derive(Clone, Copy)]
 pub struct ActionContext<'a> {
     origin: &'a dyn Any,
     inherited: &'a incular_core::BuildContext,
+    ancestor_scopes: Option<&'a ActionAncestorScopes<'a>>,
 }
+
+type ActionAncestorScopes<'a> = dyn Fn(&mut dyn FnMut(&ErasedActionScope) -> bool) + 'a;
 
 impl<'a> ActionContext<'a> {
     #[doc(hidden)]
     #[must_use]
     pub fn new(origin: &'a dyn Any, inherited: &'a incular_core::BuildContext) -> Self {
-        Self { origin, inherited }
+        Self {
+            origin,
+            inherited,
+            ancestor_scopes: None,
+        }
+    }
+
+    /// Installs the host's nearest-to-farthest walk above the mapping owner.
+    /// A visitor returning false stops the walk.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_ancestor_scopes(mut self, ancestor_scopes: &'a ActionAncestorScopes<'a>) -> Self {
+        self.ancestor_scopes = Some(ancestor_scopes);
+        self
     }
 
     /// The caller identity supplied by the host, such as a widget element address.
@@ -599,6 +637,92 @@ impl Drop for ActionListenerSubscription {
 type ActionCallback<C> = Rc<dyn Fn(&Intent<C>, Option<&ActionContext<'_>>) -> ActionOutput>;
 
 type ContextActionCondition<C> = dyn Fn(&Intent<C>, Option<&ActionContext<'_>>) -> bool;
+type ActionOverrideCallback<C> = dyn for<'a> Fn(ActionOverrideInvocation<'a, C>) -> ActionOutput;
+
+/// A replacement intent cannot be dispatched through the already chosen
+/// override chain because it points at a different command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "The replacement intent cannot be handled by this action override: it addresses a different command."
+)]
+pub struct ActionOverrideIntentError;
+
+#[cfg(debug_assertions)]
+#[derive(Default)]
+struct ActionCycleState {
+    enabled: Cell<bool>,
+    enabled_in_context: Cell<bool>,
+    invoking: Cell<bool>,
+}
+
+#[cfg(debug_assertions)]
+struct ActionCycleGuard<'a>(&'a Cell<bool>);
+
+#[cfg(debug_assertions)]
+impl<'a> ActionCycleGuard<'a> {
+    fn enter(flag: &'a Cell<bool>, assertion: &'static str) -> Self {
+        assert!(
+            !flag.replace(true),
+            "{assertion}: the same action override was re-entered"
+        );
+        Self(flag)
+    }
+}
+
+#[cfg(debug_assertions)]
+impl Drop for ActionCycleGuard<'_> {
+    fn drop(&mut self) {
+        self.0.set(false);
+    }
+}
+
+/// One call to an ancestor overriding a descendant action. The continuation
+/// is scoped to this invocation and uses the original caller's context.
+pub struct ActionOverrideInvocation<'a, C: CommandId = Command> {
+    intent: &'a Intent<C>,
+    context: Option<&'a ActionContext<'a>>,
+    overridden: &'a Action<C>,
+}
+
+impl<'a, C: CommandId> ActionOverrideInvocation<'a, C> {
+    #[must_use]
+    pub const fn intent(&self) -> &'a Intent<C> {
+        self.intent
+    }
+
+    #[must_use]
+    pub const fn context(&self) -> Option<&'a ActionContext<'a>> {
+        self.context
+    }
+
+    /// Runs the next action without reapplying its enabled check. Enablement
+    /// was decided by the outermost override before the chain started.
+    #[must_use]
+    pub fn invoke_default(&self) -> ActionOutput {
+        self.invoke_default_with(self.intent)
+    }
+
+    /// Delegates with a replacement intent for the same command. Data in
+    /// the intent can change, but a different command cannot run through
+    /// this already-resolved handlers chain.
+    #[must_use]
+    pub fn invoke_default_with(&self, intent: &Intent<C>) -> ActionOutput {
+        self.try_invoke_default_with(intent)
+            .unwrap_or_else(|_| ActionResult::Ignored.into())
+    }
+
+    /// Like [`Self::invoke_default_with`], but reports an incompatible
+    /// intent to the calling override instead of silently ignoring it.
+    pub fn try_invoke_default_with(
+        &self,
+        intent: &Intent<C>,
+    ) -> Result<ActionOutput, ActionOverrideIntentError> {
+        if self.intent.command() != intent.command() {
+            return Err(ActionOverrideIntentError);
+        }
+        Ok(self.overridden.invoke_enabled_output(intent, self.context))
+    }
+}
 
 #[derive(Clone)]
 pub struct Action<C: CommandId = Command> {
@@ -608,8 +732,16 @@ pub struct Action<C: CommandId = Command> {
     enabled_in_context: Option<Rc<ContextActionCondition<C>>>,
     consumes_key: bool,
     callback: ActionCallback<C>,
+    overridable: bool,
+    overridden: Option<Rc<Self>>,
+    override_callback: Option<Rc<ActionOverrideCallback<C>>>,
+    defer_override_enablement: bool,
     listeners: Rc<ActionListenerState>,
     invocation_listeners: Rc<ActionInvocationListenerState>,
+    #[cfg(debug_assertions)]
+    cycles: Option<Rc<ActionCycleState>>,
+    #[cfg(debug_assertions)]
+    debug_label: Option<Rc<str>>,
 }
 
 impl<C: CommandId + std::fmt::Debug> std::fmt::Debug for Action<C> {
@@ -671,12 +803,20 @@ impl<C: CommandId> Action<C> {
             enabled_in_context: None,
             consumes_key: true,
             callback: Rc::new(callback),
+            overridable: false,
+            overridden: None,
+            override_callback: None,
+            defer_override_enablement: false,
             listeners: Rc::new(ActionListenerState {
                 listeners: RefCell::new(Vec::new()),
             }),
             invocation_listeners: Rc::new(ActionInvocationListenerState {
                 listeners: RefCell::new(Vec::new()),
             }),
+            #[cfg(debug_assertions)]
+            cycles: None,
+            #[cfg(debug_assertions)]
+            debug_label: None,
         }
     }
 
@@ -719,9 +859,73 @@ impl<C: CommandId> Action<C> {
         self
     }
 
+    /// Allows the closest ancestor mapping for this command to override it.
+    /// A plain ancestor still overrides this action but does not continue
+    /// the search to an even farther scope.
+    #[must_use]
+    pub fn overridable(mut self) -> Self {
+        self.overridable = true;
+        #[cfg(debug_assertions)]
+        self.cycles.get_or_insert_with(Default::default);
+        self
+    }
+
+    /// Uses a different handler when invoked as an override. That handler may
+    /// run, wrap or skip the overridden action.
+    #[must_use]
+    pub fn on_override(
+        mut self,
+        handler: impl for<'a> Fn(ActionOverrideInvocation<'a, C>) -> ActionOutput + 'static,
+    ) -> Self {
+        self.override_callback = Some(Rc::new(handler));
+        #[cfg(debug_assertions)]
+        self.cycles.get_or_insert_with(Default::default);
+        self
+    }
+
+    /// Lets the overridden action decide enabled state. With no overridden
+    /// action this action is disabled.
+    #[must_use]
+    pub fn defer_enablement_to_overridden(mut self) -> Self {
+        self.defer_override_enablement = true;
+        #[cfg(debug_assertions)]
+        self.cycles.get_or_insert_with(Default::default);
+        self
+    }
+
+    /// Resolves a mounted chain without changing any registered action.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn resolve_ancestor_overrides(&self, ancestors: &ActionAncestorScopes<'_>) -> Option<Self> {
+        if !self.overridable {
+            return None;
+        }
+        let mut resolved = None;
+        ancestors(&mut |scope| {
+            let Some(mut ancestor) = scope.action(self.intent()) else {
+                return true;
+            };
+            let continue_search = ancestor.overridable;
+            ancestor.overridden = Some(Rc::new(resolved.take().unwrap_or_else(|| self.clone())));
+            resolved = Some(ancestor);
+            continue_search
+        });
+        resolved
+    }
+
     /// Returns whether the action can currently run.
     #[must_use]
     pub fn is_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        let _cycle = self.cycles.as_ref().map(|cycles| {
+            ActionCycleGuard::enter(&cycles.enabled, "debugAssertIsEnabledMutuallyRecursive")
+        });
+        if self.defer_override_enablement {
+            return self
+                .overridden
+                .as_ref()
+                .is_some_and(|action| action.is_enabled());
+        }
         self.enabled.get()
             && self
                 .enabled_when
@@ -742,6 +946,19 @@ impl<C: CommandId> Action<C> {
         intent: &Intent<C>,
         context: Option<&ActionContext<'_>>,
     ) -> bool {
+        #[cfg(debug_assertions)]
+        let _cycle = self.cycles.as_ref().map(|cycles| {
+            ActionCycleGuard::enter(
+                &cycles.enabled_in_context,
+                "debugAssertIsActionEnabledMutuallyRecursive",
+            )
+        });
+        if self.defer_override_enablement {
+            return self
+                .overridden
+                .as_ref()
+                .is_some_and(|action| action.is_action_enabled_in_context(intent, context));
+        }
         self.is_enabled()
             && self.intent.command() == intent.command()
             && self
@@ -897,8 +1114,19 @@ impl<C: CommandId> Action<C> {
         intent: &Intent<C>,
         context: Option<&ActionContext<'_>>,
     ) -> ActionOutput {
+        #[cfg(debug_assertions)]
+        let _cycle = self.cycles.as_ref().map(|cycles| {
+            ActionCycleGuard::enter(&cycles.invoking, "debugAssertMutuallyRecursive")
+        });
         self.notify_invocation(ActionInvocationPhase::Start);
-        let result = (self.callback)(intent, context);
+        let result = match (&self.overridden, &self.override_callback) {
+            (Some(overridden), Some(handler)) => handler(ActionOverrideInvocation {
+                intent,
+                context,
+                overridden,
+            }),
+            _ => (self.callback)(intent, context),
+        };
         self.notify_invocation(ActionInvocationPhase::End);
         result
     }
@@ -980,6 +1208,41 @@ impl ActionDispatcher {
     }
 }
 
+/// An ordered group of intents, potentially from different command types.
+/// The focused context invokes only the first candidate with an enabled action.
+#[derive(Clone, Default)]
+pub struct PrioritizedIntents(Rc<Vec<ErasedIntent>>);
+
+impl PrioritizedIntents {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn with_intent<C: CommandId>(mut self, intent: Intent<C>) -> Self {
+        Rc::make_mut(&mut self.0).push(ErasedIntent::from_intent(&intent));
+        self
+    }
+
+    #[must_use]
+    pub fn ordered_intents(&self) -> &[ErasedIntent] {
+        &self.0
+    }
+}
+
+impl PartialEq for PrioritizedIntents {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for PrioritizedIntents {}
+impl std::hash::Hash for PrioritizedIntents {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&Rc::as_ptr(&self.0), state);
+    }
+}
+
 /// Result of looking up one local shortcut binding during ancestor dispatch.
 #[derive(Clone)]
 pub enum ShortcutMatch {
@@ -987,20 +1250,66 @@ pub enum ShortcutMatch {
     Intent(ErasedIntent),
 }
 
-type ScopedShortcutFinder =
-    dyn Fn(&KeyboardEvent, Option<&HardwareKeyboardState>) -> Option<ShortcutMatch>;
+mod action_diagnostics;
+mod shortcut_diagnostics;
+mod shortcut_manager;
+pub use shortcut_diagnostics::ShortcutBindingDiagnostic;
+pub use shortcut_manager::ShortcutManager;
+
+type ScopedShortcutFinder = dyn Fn(
+    &KeyboardEvent,
+    Option<&HardwareKeyboardState>,
+    RawKeyDelivery<'_>,
+) -> Option<ShortcutMatch>;
 
 /// Type-erased retained shortcut scope used by the widget tree to resolve
 /// local shortcut precedence before walking to an ancestor scope.
 pub struct ErasedShortcutScope {
     finder: Rc<ScopedShortcutFinder>,
+    modal: Option<Rc<dyn Fn() -> bool>>,
 }
 
 impl ErasedShortcutScope {
     #[must_use]
     pub fn from_shortcuts<C: CommandId>(shortcuts: Rc<Shortcuts<C>>) -> Rc<Self> {
         Rc::new(Self {
-            finder: Rc::new(move |event, keyboard| shortcuts.find_match(event, keyboard)),
+            finder: Rc::new(move |event, keyboard, raw| shortcuts.find_match(event, keyboard, raw)),
+            modal: None,
+        })
+    }
+
+    /// Combines static bindings with different command types in one scope.
+    /// A matching primary binding takes precedence over the fallback set.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_shortcut_sets<A: CommandId, B: CommandId>(
+        primary: Shortcuts<A>,
+        fallback: Shortcuts<B>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            finder: Rc::new(move |event, keyboard, raw| {
+                primary
+                    .find_match(event, keyboard, raw)
+                    .or_else(|| fallback.find_match(event, keyboard, raw))
+            }),
+            modal: None,
+        })
+    }
+
+    /// Combines two shared typed maps while preserving primary precedence.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn from_shared_shortcut_sets<A: CommandId, B: CommandId>(
+        primary: Rc<Shortcuts<A>>,
+        fallback: Rc<Shortcuts<B>>,
+    ) -> Rc<Self> {
+        Rc::new(Self {
+            finder: Rc::new(move |event, keyboard, raw| {
+                primary
+                    .find_match(event, keyboard, raw)
+                    .or_else(|| fallback.find_match(event, keyboard, raw))
+            }),
+            modal: None,
         })
     }
 
@@ -1016,7 +1325,24 @@ impl ErasedShortcutScope {
         event: &KeyboardEvent,
         keyboard: Option<&HardwareKeyboardState>,
     ) -> Option<ShortcutMatch> {
-        (self.finder)(event, keyboard)
+        self.find_with_raw_keyboard(event, keyboard, RawKeyDelivery::Absent)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn find_with_raw_keyboard(
+        &self,
+        event: &KeyboardEvent,
+        keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
+    ) -> Option<ShortcutMatch> {
+        (self.finder)(event, keyboard, raw)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn is_modal(&self) -> bool {
+        self.modal.as_ref().is_some_and(|check| check())
     }
 }
 
@@ -1121,6 +1447,9 @@ impl ActionDispatcher {
 }
 
 trait ActionRegistry {
+    #[cfg(debug_assertions)]
+    fn describe_actions(&self) -> Vec<String>;
+
     fn observe_changes(
         &self,
         changed: &incular_core::reactivity::DependencySource,
@@ -1132,6 +1461,13 @@ trait ActionRegistry {
         dispatcher: &DispatcherLookup<'_>,
         context: Option<&ActionContext<'_>>,
     ) -> Option<ActionOutput>;
+    fn invoke_enabled_shortcut(
+        &self,
+        erased: &ErasedIntent,
+        dispatcher: &DispatcherLookup<'_>,
+        context: Option<&ActionContext<'_>>,
+    ) -> Option<EnabledShortcutAction>;
+
     fn invoke_shortcut(
         &self,
         erased: &ErasedIntent,
@@ -1141,6 +1477,11 @@ trait ActionRegistry {
 }
 
 impl<C: CommandId> ActionRegistry for Actions<C> {
+    #[cfg(debug_assertions)]
+    fn describe_actions(&self) -> Vec<String> {
+        self.inspector_action_entries()
+    }
+
     fn observe_changes(
         &self,
         changed: &incular_core::reactivity::DependencySource,
@@ -1174,10 +1515,38 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
     ) -> Option<ActionOutput> {
         let command = erased.downcast_command::<C>()?;
         let action = self.action_ref(command)?;
+        let resolved = context
+            .and_then(|context| context.ancestor_scopes)
+            .and_then(|ancestors| action.resolve_ancestor_overrides(ancestors));
+        let action = resolved.as_ref().unwrap_or(action);
         let intent: Intent<C> = Intent::new(command.clone());
         Some(dispatch_bound_action_output(
             action, &intent, erased, dispatcher, context,
         ))
+    }
+
+    fn invoke_enabled_shortcut(
+        &self,
+        erased: &ErasedIntent,
+        dispatcher: &DispatcherLookup<'_>,
+        context: Option<&ActionContext<'_>>,
+    ) -> Option<EnabledShortcutAction> {
+        let command = erased.downcast_command::<C>()?;
+        let action = self.action_ref(command)?;
+        let resolved = context
+            .and_then(|context| context.ancestor_scopes)
+            .and_then(|ancestors| action.resolve_ancestor_overrides(ancestors));
+        let action = resolved.as_ref().unwrap_or(action);
+        let intent: Intent<C> = Intent::new(command.clone());
+        if !action.is_action_enabled_in_context(&intent, context) {
+            return Some(EnabledShortcutAction::Disabled);
+        }
+        let result =
+            dispatch_bound_action_output(action, &intent, erased, dispatcher, context).result();
+        Some(EnabledShortcutAction::Invoked(match result {
+            ActionResult::Handled => action.to_key_event_result(&intent),
+            ActionResult::Ignored => KeyEventResult::Ignored,
+        }))
     }
 
     fn invoke_shortcut(
@@ -1188,6 +1557,10 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
     ) -> Option<KeyEventResult> {
         let command = erased.downcast_command::<C>()?;
         let action = self.action_ref(command)?;
+        let resolved = context
+            .and_then(|context| context.ancestor_scopes)
+            .and_then(|ancestors| action.resolve_ancestor_overrides(ancestors));
+        let action = resolved.as_ref().unwrap_or(action);
         let intent: Intent<C> = Intent::new(command.clone());
         let result =
             dispatch_bound_action_output(action, &intent, erased, dispatcher, context).result();
@@ -1196,6 +1569,13 @@ impl<C: CommandId> ActionRegistry for Actions<C> {
             ActionResult::Ignored => KeyEventResult::Ignored,
         })
     }
+}
+
+/// Result of selecting the nearest action for a prioritized shortcut.
+#[doc(hidden)]
+pub enum EnabledShortcutAction {
+    Disabled,
+    Invoked(KeyEventResult),
 }
 
 /// Type-erased mapping used by the retained widget tree.
@@ -1256,6 +1636,12 @@ impl ErasedActionScope {
             .cloned()
     }
 
+    #[doc(hidden)]
+    #[must_use]
+    pub fn contains_action<C: CommandId>(&self, intent: &Intent<C>) -> bool {
+        self.registry.action_for(intent.command()).is_some()
+    }
+
     #[must_use]
     pub fn invoke(&self, intent: &ErasedIntent) -> Option<ActionResult> {
         self.invoke_resolving_dispatcher(intent, || self.dispatcher())
@@ -1314,6 +1700,17 @@ impl ErasedActionScope {
         context: Option<&ActionContext<'_>>,
     ) -> Option<KeyEventResult> {
         self.registry.invoke_shortcut(intent, &find, context)
+    }
+
+    #[doc(hidden)]
+    pub fn invoke_enabled_shortcut_in_context(
+        &self,
+        intent: &ErasedIntent,
+        find: impl Fn() -> Option<Rc<ScopedActionDispatcher>>,
+        context: Option<&ActionContext<'_>>,
+    ) -> Option<EnabledShortcutAction> {
+        self.registry
+            .invoke_enabled_shortcut(intent, &find, context)
     }
 }
 
@@ -1688,6 +2085,12 @@ pub enum ShortcutActivator {
         key: LogicalShortcutKey,
         trigger: ShortcutTrigger,
     },
+    /// A logical key that needs an explicitly supplied platform identity.
+    #[doc(hidden)]
+    PlatformLogical {
+        key: LogicalKeyboardKey,
+        modifiers: Modifiers,
+    },
     Single(SingleActivator),
     Character(CharacterActivator),
     LogicalSet(LogicalKeySet),
@@ -1724,6 +2127,18 @@ impl ShortcutActivator {
     #[must_use]
     pub fn single(trigger: KeyboardKey, modifiers: Modifiers) -> Self {
         Self::Single(SingleActivator::new(trigger, modifiers))
+    }
+
+    /// A retained intent-scope binding for a down or repeat with the exact
+    /// shortcut modifiers and platform logical identity. No key is inferred
+    /// from a scan code or from an unidentified portable event.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn platform_logical(key: LogicalKeyboardKey, modifiers: Modifiers) -> Self {
+        Self::PlatformLogical {
+            key,
+            modifiers: shortcut_modifiers(modifiers),
+        }
     }
 
     /// Creates an application-defined match predicate. In a typed map,
@@ -1782,12 +2197,31 @@ impl ShortcutActivator {
         lock_modes: Modifiers,
         keyboard: Option<&HardwareKeyboardState>,
     ) -> bool {
+        self.accepts_with_key_context(event, lock_modes, keyboard, RawKeyDelivery::Absent)
+    }
+
+    fn accepts_with_key_context(
+        &self,
+        event: &KeyboardEvent,
+        lock_modes: Modifiers,
+        keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
+    ) -> bool {
         match self {
             Self::Physical { key, trigger } => {
                 key.code == event.code && key.modifiers == event.modifiers && trigger.matches(event)
             }
             Self::Logical { key, trigger } => {
                 key.key == event.key && key.modifiers == event.modifiers && trigger.matches(event)
+            }
+            Self::PlatformLogical { key, modifiers } => {
+                event.state.is_down()
+                    && shortcut_modifiers(event.modifiers) == *modifiers
+                    && matches!(raw, RawKeyDelivery::Supplied(raw)
+                        if raw.portable().state == event.state
+                            && raw.portable().code == event.code
+                            && raw.portable().key == event.key
+                            && raw.platform_logical_key() == Some(*key))
             }
             Self::Single(activator) => activator.accepts_with_lock_modes(event, lock_modes),
             Self::Character(activator) => activator.accepts(event),
@@ -2251,7 +2685,7 @@ impl<C: CommandId> Shortcuts<C> {
             }) || scope.logical.get(&logical).is_some_and(|registrations| {
                 Self::dispatch_registrations(registrations, &event, actions)
             }) || actions.is_some_and(|actions| {
-                Self::find_activator(scope, &event, keyboard)
+                Self::find_activator(scope, &event, keyboard, RawKeyDelivery::Absent)
                     .is_some_and(|intent| actions.invoke_intent(intent))
             }) {
                 return true;
@@ -2264,6 +2698,7 @@ impl<C: CommandId> Shortcuts<C> {
         &self,
         event: &KeyboardEvent,
         keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
     ) -> Option<ShortcutMatch> {
         let physical = ShortcutKey::new(event.code, event.modifiers);
         let logical = LogicalShortcutKey::new(event.key.clone(), event.modifiers);
@@ -2282,7 +2717,7 @@ impl<C: CommandId> Shortcuts<C> {
             }) {
                 return Some(Self::erase_binding(&registration.binding));
             }
-            if let Some(intent) = Self::find_activator(scope, event, keyboard) {
+            if let Some(intent) = Self::find_activator(scope, event, keyboard, raw) {
                 return Some(ShortcutMatch::Intent(ErasedIntent::from_intent(intent)));
             }
         }
@@ -2293,12 +2728,13 @@ impl<C: CommandId> Shortcuts<C> {
         scope: &'a ShortcutScope<C>,
         event: &KeyboardEvent,
         keyboard: Option<&HardwareKeyboardState>,
+        raw: RawKeyDelivery<'_>,
     ) -> Option<&'a Intent<C>> {
         let lock_modes = event.modifiers
             | keyboard.map_or_else(Modifiers::empty, HardwareKeyboardState::lock_modes_enabled);
         let eligible = |activator: &ShortcutActivator| {
             activator.accepts_trigger(&event.key)
-                && activator.accepts_with_keyboard_state(event, lock_modes, keyboard)
+                && activator.accepts_with_key_context(event, lock_modes, keyboard, raw)
         };
         scope
             .activators

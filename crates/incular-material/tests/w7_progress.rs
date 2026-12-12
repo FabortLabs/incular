@@ -17,7 +17,7 @@ fn paint(
         .expect("mount progress");
     tree.layout(Constraints::loose(Size::new(120.0, 120.0)))
         .expect("layout progress");
-    tree.paint().commands().to_vec()
+    tree.paint().expanded().commands().to_vec()
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn circular_indeterminate_progress_changes_arc_on_retained_ticks() {
         .expect("mount circular progress");
     let constraints = Constraints::loose(Size::new(120.0, 120.0));
     tree.layout(constraints).expect("layout circular progress");
-    let before = tree.paint().commands().to_vec();
+    let before = tree.paint().expanded().commands().to_vec();
 
     let now = Instant::now();
     let (_, active) = tree.update_compositor(now).expect("start circular ticker");
@@ -67,7 +67,7 @@ fn circular_indeterminate_progress_changes_arc_on_retained_ticks() {
     tree.update_compositor(now + Duration::from_millis(550))
         .expect("advance circular ticker");
     tree.layout(constraints).expect("rebuild circular progress");
-    let after = tree.paint().commands().to_vec();
+    let after = tree.paint().expanded().commands().to_vec();
     assert_ne!(
         before, after,
         "indeterminate arc must move across retained frames"

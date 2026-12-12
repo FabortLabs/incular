@@ -38,6 +38,94 @@ impl Matrix4 {
         &self.0
     }
 
+    /// Embeds the retained affine transform in a homogeneous plane.
+    #[must_use]
+    pub fn from_affine(transform: crate::Transform) -> Self {
+        let [a, b, c, d, tx, ty] = transform.to_kurbo().as_coeffs();
+        Self::from_columns([a, b, 0., 0., c, d, 0., 0., 0., 0., 1., 0., tx, ty, 0., 1.])
+    }
+
+    /// Inverts the full projective matrix, including depth and perspective.
+    /// Singular or nonfinite input (or an unrepresentable inverse) yields None.
+    #[must_use]
+    pub fn inverse(self) -> Option<Self> {
+        if !self.0.iter().all(|value| value.is_finite()) {
+            return None;
+        }
+        let mut rows = [[0.; 8]; 4];
+        for (row, values) in rows.iter_mut().enumerate() {
+            for (column, value) in values[..4].iter_mut().enumerate() {
+                *value = self.0[column * 4 + row];
+            }
+            values[row + 4] = 1.;
+        }
+        for column in 0..4 {
+            // Partial pivoting avoids dividing by a tiny diagonal when
+            // another row holds a better-conditioned pivot.
+            let index = (column..4)
+                .max_by(|&a, &b| rows[a][column].abs().total_cmp(&rows[b][column].abs()))?;
+            let pivot = rows[index][column];
+            if pivot == 0. || !pivot.is_finite() {
+                return None;
+            }
+            rows.swap(column, index);
+            for value in &mut rows[column] {
+                *value /= pivot;
+            }
+            let basis = rows[column];
+            for (row, values) in rows.iter_mut().enumerate() {
+                if row == column || values[column] == 0. {
+                    continue;
+                }
+                let weight = values[column];
+                for (value, base) in values.iter_mut().zip(basis) {
+                    *value -= weight * base;
+                }
+            }
+        }
+        let mut result = Self::ZERO;
+        for (column, values) in result.0.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            for (row, value) in values.iter_mut().enumerate() {
+                *value = rows[row][column + 4];
+            }
+        }
+        result
+            .0
+            .iter()
+            .all(|value| value.is_finite())
+            .then_some(result)
+    }
+
+    /// Inverts the local z=0 homography, discarding the unrelated depth
+    /// coefficients. Useful for a captured input route that must localize
+    /// many events with the same paint transform.
+    #[must_use]
+    pub fn inverse_xy_plane(self) -> Option<Self> {
+        let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = self.0;
+        let adjugate = [
+            d * w - ty * wy,
+            ty * wx - b * w,
+            b * wy - d * wx,
+            tx * wy - c * w,
+            a * w - tx * wx,
+            c * wx - a * wy,
+            c * ty - tx * d,
+            tx * b - a * ty,
+            a * d - b * c,
+        ];
+        let determinant = a * adjugate[0] + c * adjugate[1] + tx * adjugate[2];
+        if determinant == 0. || !determinant.is_finite() {
+            return None;
+        }
+        let [a, b, wx, c, d, wy, tx, ty, w] = adjugate.map(|value| value / determinant);
+        [a, b, wx, c, d, wy, tx, ty, w]
+            .into_iter()
+            .all(f64::is_finite)
+            .then(|| {
+                Self::from_columns([a, b, 0., wx, c, d, 0., wy, 0., 0., 1., 0., tx, ty, 0., w])
+            })
+    }
+
     /// Orthographically projects the matrix's local z=0 plane into XY.
     /// A constant nonzero homogeneous denominator is affine even when a
     /// matrix rotates out of plane. Perspective that varies X/Y's
@@ -92,7 +180,9 @@ impl Matrix4 {
     pub fn multiply(self, rhs: Self) -> Self {
         let mut result = Self::ZERO;
         let a = &self.0;
-        for (output, b) in result.0.chunks_exact_mut(4).zip(rhs.0.chunks_exact(4)) {
+        let (columns, _) = result.0.as_chunks_mut::<4>();
+        let (rhs_columns, _) = rhs.0.as_chunks::<4>();
+        for (output, b) in columns.iter_mut().zip(rhs_columns) {
             for (row, element) in output.iter_mut().enumerate() {
                 *element =
                     a[row] * b[0] + a[4 + row] * b[1] + a[8 + row] * b[2] + a[12 + row] * b[3];
@@ -143,7 +233,7 @@ impl Matrix4 {
             // A reflected matrix assigns its negative sign to the x scale.
             scale[0] = -scale[0];
         }
-        for (column, scale) in rotation.chunks_exact_mut(3).zip(scale) {
+        for (column, scale) in rotation.as_chunks_mut::<3>().0.iter_mut().zip(scale) {
             let inverse = scale.recip();
             for cell in column {
                 *cell *= inverse;
@@ -274,6 +364,27 @@ impl Matrix4 {
         } else {
             Point64::new(x / w, y / w)
         }
+    }
+
+    /// Recovers a point on the local z=0 plane from its projected XY position.
+    /// Returns `None` for a nonfinite point, singular projected plane, or a
+    /// projected point whose preimage lies at infinity. An inverse of the whole
+    /// 4×4 matrix at z=0 would instead assume a depth in projected space.
+    #[must_use]
+    pub fn unproject_xy_plane(self, point: Point64) -> Option<Point64> {
+        let [a, b, _, wx, c, d, _, wy, _, _, _, _, tx, ty, _, w] = self.0;
+        // Multiply each projected coordinate by W and solve for local X/Y.
+        let (a, b) = (a - point.x * wx, b - point.y * wx);
+        let (c, d) = (c - point.x * wy, d - point.y * wy);
+        let x = point.x * w - tx;
+        let y = point.y * w - ty;
+        let determinant = a * d - b * c;
+        if determinant == 0. || !determinant.is_finite() {
+            return None;
+        }
+        let local = Point64::new((d * x - c * y) / determinant, (a * y - b * x) / determinant);
+        let divisor = wx * local.x + wy * local.y + w;
+        (local.is_finite() && divisor.is_finite() && divisor != 0.).then_some(local)
     }
 
     /// Bounds the transformed corners. Uses the edges directly so subtracting

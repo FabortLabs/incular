@@ -255,8 +255,8 @@ fn plain_and_nested_unfocusable_groups_refuse_traversal_and_direct_requests() {
         let child = FocusNode::new();
         let callback = Rc::new(Cell::new(None));
         let content = Widget::from(SizedBox::shrink()).with_key("blocked content");
-        let inner_focus = Widget::from(Focus::new(content).node(child.clone()))
-            .with_key("blocked focus");
+        let inner_focus =
+            Widget::from(Focus::new(content).node(child.clone())).with_key("blocked focus");
         let blocked = FocusTraversalGroup::new(Focus::new(inner_focus).on_focus_change({
             let callback = callback.clone();
             move |focused| callback.set(Some(focused))

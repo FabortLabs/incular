@@ -274,3 +274,107 @@ fn dry_wrap_baseline_respects_positioned_run_order_without_measuring_live_geomet
         assert_eq!(tree.dry_alphabetic_baseline(id, bounds), Some(expected));
     }
 }
+
+#[test]
+fn a_mounted_empty_render_wrap_has_a_single_line_diagnostic_with_its_actual_alignment() {
+    use incular_config::WrapAlignment;
+    use incular_core::DiagnosticLevel;
+
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Wrap::new(Vec::<Widget>::new())
+                .alignment(WrapAlignment::Center)
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let render = tree.render_id(root).unwrap();
+    let diagnostic = tree.render_wrap_diagnostics(render).unwrap();
+    let line = diagnostic.to_string_shallow(DiagnosticLevel::Info);
+    assert!(line.starts_with("RenderWrap#"));
+    assert!(line.contains("alignment: center"));
+    assert!(line.contains("direction: horizontal"));
+    assert_eq!(line.lines().count(), 1);
+    assert_eq!(line.trim(), line);
+    assert!(!line.contains("Instance of "));
+}
+
+#[test]
+fn mounted_render_wrap_minimum_width_is_2021_for_the_original_four_vertical_runs() {
+    use incular_widgets::SizedBox;
+
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Wrap::new((0..4).map(|_| SizedBox::new().width(500.).height(400.)))
+                .direction(Axis::Vertical)
+                .text_direction(TextDirection::Ltr)
+                .run_spacing(7.)
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let render = tree.render_id(root).unwrap();
+    assert_eq!(tree.min_intrinsic_width(render, 600.), Some(2021.));
+    assert_eq!(tree.element_layout_size(root), Some(Size::new(800., 600.)));
+}
+
+#[test]
+fn real_pinned_font_matches_intrinsic_width_for_text_around_a_full_height_column() {
+    use incular_text::{TextEngine, TextStyle};
+    use incular_widgets::internal::Key;
+    use incular_widgets::{
+        Center, ColoredBox, Column, Directionality, IntrinsicWidth, SizedBox, Text,
+    };
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    const FAMILY: &str = "Pinned FlutterTest vertical Wrap";
+    let mut engine = TextEngine::with_system_fonts(false);
+    assert!(engine.register_font_bytes_as(FAMILY, std::fs::read(font).unwrap()));
+    let label = |text, key| -> Widget {
+        Widget::from(
+            Text::new(text).style(
+                TextStyle::new()
+                    .font_family(FAMILY)
+                    .font_size(16.)
+                    .height(Some(1.)),
+            ),
+        )
+        .with_key(key)
+    };
+    let wrapped = Wrap::new([
+        label("Start", 301u64),
+        Widget::from(Column::new([SizedBox::new().height(40.).width(60.)])).with_key(302u64),
+        label("End", 303u64),
+    ])
+    .direction(Axis::Vertical);
+    let intrinsic = Widget::from(IntrinsicWidth::new(ColoredBox::new(
+        Color::rgba(0, 255, 0, 255),
+        wrapped,
+    )))
+    .with_key(304u64);
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(Directionality::new(TextDirection::Ltr, Center::new(intrinsic)).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let bounds = |id| {
+        tree.element_bounds(tree.element_with_key(&Key::Value(id)).unwrap())
+            .unwrap()
+    };
+    let computed = bounds(304);
+    assert_eq!(computed.size, Size::new(188., 600.));
+    for (id, width, height, x) in [
+        (301, 80., 16., 0.),
+        (302, 60., 600., 80.),
+        (303, 48., 16., 140.),
+    ] {
+        let child = bounds(id);
+        assert_eq!(child.size, Size::new(width, height));
+        assert_eq!(child.origin - computed.origin, Offset::new(x, 0.));
+    }
+}

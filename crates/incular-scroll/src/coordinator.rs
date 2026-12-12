@@ -4,6 +4,7 @@ use std::{
 };
 
 use crate::{
+    activity::{ActivityOrigin, OwnedActivity},
     ballistic::{FlingSimulation, NestedMap},
     controller::{ScrollController, ScrollState},
     physics::{ScrollDelta, ScrollPhysics},
@@ -88,6 +89,30 @@ impl NestedScrollCoordinator {
 /// gesture calls [`ScrollController::apply_user_drag`] and
 /// [`ScrollController::delegated_ballistic`], which reach the delegate.
 pub trait ScrollDriveDelegate {
+    /// Whether the position exposes its published dimensions to consumers.
+    ///
+    /// A custom position can temporarily defer dimension-dependent behavior
+    /// while layout and drag handling continue using the measured geometry.
+    /// If this changes without scroll or layout activity, invalidate the
+    /// mounted viewport's semantics so the retained node is updated.
+    fn exposes_content_dimensions(&self) -> bool {
+        true
+    }
+
+    /// Adds the position-specific physics defaults beneath the viewport's
+    /// explicit policy. Ordinary and nested positions leave it unchanged.
+    #[doc(hidden)]
+    fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
+        physics
+    }
+
+    /// Whether this drag sample changes the position's user-scroll
+    /// direction. A custom position can consume a sample as non-scroll motion.
+    #[doc(hidden)]
+    fn publishes_user_scroll_direction(&self, _controller: &ScrollController, _delta: f32) -> bool {
+        true
+    }
+
     /// Applies one drag update of `delta` logical pixels (positive moves the
     /// offset forward) for `controller`, whose viewport resolved `physics`.
     /// The result's `unconsumed` part continues to enclosing viewports.
@@ -122,20 +147,20 @@ pub trait ScrollDriveDelegate {
 /// A weak handle to a controller, so coordinators stored in a controller's
 /// own state never keep it alive.
 #[derive(Clone)]
-struct WeakController {
+pub(crate) struct WeakController {
     state: Weak<RefCell<ScrollState>>,
     changes: incular_core::reactivity::DependencySource,
 }
 
 impl WeakController {
-    fn new(controller: &ScrollController) -> Self {
+    pub(crate) fn new(controller: &ScrollController) -> Self {
         Self {
             state: Rc::downgrade(&controller.state),
             changes: controller.changes.clone(),
         }
     }
 
-    fn upgrade(&self) -> Option<ScrollController> {
+    pub(crate) fn upgrade(&self) -> Option<ScrollController> {
         Some(ScrollController::from_shared_position(
             self.state.upgrade()?,
             self.changes.clone(),
@@ -147,10 +172,23 @@ impl WeakController {
     }
 }
 
+struct MountedBodyPosition {
+    controller: WeakController,
+    attachment: u64,
+}
+
+impl MountedBodyPosition {
+    fn current(&self) -> Option<ScrollController> {
+        let controller = self.controller.upgrade()?;
+        (controller.attachment_id() == Some(self.attachment)).then_some(controller)
+    }
+}
+
 #[derive(Default)]
 struct NestedState {
     outer: Option<WeakController>,
     inner: Option<WeakController>,
+    mounted_bodies: Vec<MountedBodyPosition>,
     float_header_slivers: bool,
 }
 
@@ -212,7 +250,20 @@ impl NestedScrollViewCoordinator {
     /// The inner (body) position, once a drag over the body bound it.
     #[must_use]
     pub fn inner(&self) -> Option<ScrollController> {
-        self.state.borrow().inner.as_ref()?.upgrade()
+        let controller = self.state.borrow().inner.as_ref()?.upgrade()?;
+        (controller.nested_scroll_coordinator().as_ref() == Some(self)).then_some(controller)
+    }
+
+    // A body-owned drag can move the outer position without giving it a
+    // separate gesture owner. Its listeners still see the shared direction.
+    pub(crate) fn active_direction_sign(&self) -> i8 {
+        [self.inner(), self.outer()]
+            .into_iter()
+            .flatten()
+            .filter(|controller| controller.has_clients())
+            .map(|controller| controller.state.borrow().activity_user_direction)
+            .find(|&direction| direction != 0)
+            .unwrap_or(0)
     }
 
     /// Makes `outer` this view's outer position, releasing a previous one.
@@ -236,17 +287,90 @@ impl NestedScrollViewCoordinator {
         state.drive_delegate = Some(Rc::new(self.clone()));
     }
 
+    /// Records a mounted vertical body separately from the selected input
+    /// target. An outer command reaches every attached primary position.
+    #[doc(hidden)]
+    pub fn mount_body_position(&self, inner: &ScrollController) {
+        if !inner.participates_in_nested_scope() {
+            return;
+        }
+        let Some(attachment) = inner.attachment_id() else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            state.mounted_bodies.retain(|body| body.current().is_some());
+            if !state
+                .mounted_bodies
+                .iter()
+                .any(|body| body.controller.is(inner))
+            {
+                state.mounted_bodies.push(MountedBodyPosition {
+                    controller: WeakController::new(inner),
+                    attachment,
+                });
+            }
+        }
+        inner.state.borrow_mut().nested_body = Some(self.clone());
+        if self.inner().is_none_or(|current| !current.has_clients()) {
+            self.bind_inner(inner);
+        }
+    }
+
+    fn has_body_position(&self, position: &ScrollController) -> bool {
+        let attachment = position.attachment_id();
+        self.state
+            .borrow()
+            .mounted_bodies
+            .iter()
+            .any(|body| body.controller.is(position) && Some(body.attachment) == attachment)
+    }
+
+    pub(crate) fn command_targets(
+        &self,
+        source: &ScrollController,
+        offset: f32,
+    ) -> Option<Vec<(ScrollController, f32)>> {
+        let outer = self.outer().filter(ScrollController::has_clients)?;
+        let bodies: Vec<_> = self
+            .state
+            .borrow()
+            .mounted_bodies
+            .iter()
+            .filter_map(MountedBodyPosition::current)
+            .collect();
+        let (min, max) = (outer.min_offset(), outer.max_offset());
+        // Flutter unnestOffset first maps the caller's coordinates into
+        // the combined range. Every position then independently nests it.
+        let combined = if source == &outer {
+            offset.clamp(min, max)
+        } else {
+            if !bodies.contains(source) {
+                return None;
+            }
+            let source_min = source.min_offset();
+            if offset < source_min {
+                min + (offset - source_min)
+            } else {
+                max + (offset - source_min)
+            }
+        };
+        let mut targets = Vec::with_capacity(bodies.len() + 1);
+        let outer_target = combined.clamp(min, max);
+        let outside_header = combined - outer_target;
+        targets.push((outer, outer_target));
+        targets.extend(bodies.into_iter().map(|body| {
+            let target = body.min_offset() + outside_header;
+            (body, target)
+        }));
+        Some(targets)
+    }
+
     /// Makes `inner` this view's inner position (Flutter's inner
     /// `PrimaryScrollController`). A controller another delegate drives
     /// (for example a draggable sheet's list) keeps that delegate.
     pub fn bind_inner(&self, inner: &ScrollController) {
-        if self
-            .state
-            .borrow()
-            .inner
-            .as_ref()
-            .is_some_and(|current| current.is(inner))
-        {
+        if self.inner().as_ref() == Some(inner) {
             return;
         }
         if inner.state.borrow().drive_delegate.is_some() {
@@ -271,6 +395,7 @@ impl NestedScrollViewCoordinator {
         let mut state = self.state.borrow_mut();
         state.inner = None;
         state.outer = None;
+        state.mounted_bodies.clear();
     }
 
     /// Removes this coordinator's delegate from `controller`, leaving any
@@ -287,9 +412,129 @@ impl NestedScrollViewCoordinator {
         }
     }
 
-    fn positions(&self) -> Option<(ScrollController, Option<ScrollController>)> {
-        Some((self.outer()?, self.inner()))
+    /// Flutter `_NestedScrollCoordinator.pointerScroll`: one wheel signal
+    /// brackets both attached positions and hands the clamped remainder to
+    /// the other position without constructing drag overscroll.
+    fn pointer_scroll(&self, delta: f32) -> bool {
+        if !delta.is_finite() || delta == 0. {
+            return false;
+        }
+        let Some((outer, inner)) = self.positions() else {
+            return false;
+        };
+        let inner = inner.filter(ScrollController::has_clients);
+        let can_move = |position: &ScrollController| {
+            let pixels = position.offset();
+            (delta > 0. && pixels < position.max_offset())
+                || (delta < 0. && pixels > position.min_offset())
+        };
+        if !can_move(&outer) && !inner.as_ref().is_some_and(can_move) {
+            return false;
+        }
+        let outer_wheel = start_coordinated_wheel(&outer, delta);
+        let inner_wheel = inner
+            .as_ref()
+            .and_then(|inner| start_coordinated_wheel(inner, delta));
+        let apply_outer =
+            |delta| apply_coordinated_wheel_delta(&outer, outer_wheel.as_ref(), delta);
+        let apply_inner = |delta| {
+            inner.as_ref().map_or(delta, |inner| {
+                apply_coordinated_wheel_delta(inner, inner_wheel.as_ref(), delta)
+            })
+        };
+        let remaining = if delta > 0. {
+            let delta = if inner
+                .as_ref()
+                .is_some_and(|position| position.offset() < position.min_offset())
+            {
+                apply_inner(delta)
+            } else {
+                delta
+            };
+            apply_inner(apply_outer(delta))
+        } else {
+            let delta = if self.float_header_slivers() {
+                apply_outer(delta)
+            } else {
+                delta
+            };
+            apply_outer(apply_inner(delta))
+        };
+        if let Some(activity) = outer_wheel {
+            activity.finish();
+        }
+        if let Some(activity) = inner_wheel {
+            activity.finish();
+        }
+        remaining != delta
     }
+
+    fn positions(&self) -> Option<(ScrollController, Option<ScrollController>)> {
+        let outer = self.outer()?;
+        let mut inner = self
+            .inner()
+            .filter(ScrollController::has_scrollbar_position);
+        if inner.is_none() {
+            // The selected body may have been removed while a sibling
+            // remained mounted. A fresh header gesture can use that sibling.
+            let fallback = self
+                .state
+                .borrow()
+                .mounted_bodies
+                .iter()
+                .filter_map(MountedBodyPosition::current)
+                .find(|body| !body.has_drive_delegate());
+            if let Some(fallback) = fallback {
+                self.bind_inner(&fallback);
+                inner = self.inner();
+            }
+        }
+        Some((outer, inner))
+    }
+}
+
+fn start_coordinated_wheel(position: &ScrollController, delta: f32) -> Option<OwnedActivity> {
+    let attachment = position.attachment_id();
+    let revision = position.revision();
+    position.end_activity();
+    if position.current_activity_id().is_some()
+        || position.attachment_id() != attachment
+        || position.revision() != revision
+    {
+        return None;
+    }
+    let token = position.start_owned_activity(ActivityOrigin::Wheel);
+    if !token.is_current()
+        || position.attachment_id() != attachment
+        || position.revision() != revision
+    {
+        token.finish();
+        return None;
+    }
+    if !position.update_activity_user_direction(delta) {
+        return None;
+    }
+    Some(token)
+}
+
+fn apply_coordinated_wheel_delta(
+    position: &ScrollController,
+    owner: Option<&OwnedActivity>,
+    delta: f32,
+) -> f32 {
+    if delta == 0. || !owner.is_some_and(OwnedActivity::is_current) {
+        return delta;
+    }
+    let pixels = position.offset();
+    let target = if delta > 0. {
+        (pixels + delta).min(position.max_offset().max(pixels))
+    } else {
+        (pixels + delta).max(position.min_offset().min(pixels))
+    };
+    if target != pixels {
+        position.commit_user_offset(target);
+    }
+    delta - (target - pixels)
 }
 
 /// Flutter `_NestedScrollPosition.applyClampedDragUpdate`, in logical offset
@@ -448,12 +693,19 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
         // boundary behavior.
         let resolve = |position: &ScrollController| {
             let mut resolved = physics;
-            resolved.boundary = physics_of(position, physics).boundary;
+            let attached = physics_of(position, physics);
+            resolved.boundary = attached.boundary;
+            resolved.inherit_ballistic_factory(attached);
             resolved
         };
+        let metrics = crate::ScrollMetrics {
+            pixels,
+            min_scroll_extent: outer_min,
+            max_scroll_extent: combined_max,
+            ..outer.metrics()
+        };
         if min_range != max_range
-            && let Some(simulation) =
-                resolve(&outer).ballistic_simulation(pixels, velocity, outer_min, combined_max)
+            && let Some(simulation) = resolve(&outer).ballistic_for_metrics(metrics, velocity)
         {
             runs.push((
                 outer.clone(),
@@ -466,9 +718,8 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
                 }),
             ));
         }
-        if let Some(simulation) =
-            resolve(&inner).ballistic_simulation(pixels, velocity, outer_min, combined_max)
-        {
+        if let Some(simulation) = resolve(&inner).ballistic_for_metrics(metrics, velocity) {
+            let allow_overscroll = simulation.may_overscroll();
             runs.push((
                 inner.clone(),
                 simulation.mapped(NestedMap::Inner {
@@ -476,6 +727,7 @@ impl ScrollDriveDelegate for NestedScrollViewCoordinator {
                     outer_max,
                     inner_min,
                     inner_max,
+                    allow_overscroll,
                     direction,
                 }),
             ));
@@ -507,15 +759,42 @@ pub(crate) fn clamped_ballistic(
         outer_max: min,
         inner_min: min,
         inner_max: max,
+        allow_overscroll: false,
         direction: velocity.signum(),
     }))
 }
 
 impl ScrollController {
+    /// The shared outer/body scope if this position participates in one.
+    #[doc(hidden)]
+    pub fn nested_scroll_coordinator(&self) -> Option<NestedScrollViewCoordinator> {
+        self.state
+            .borrow()
+            .drive_delegate
+            .as_ref()?
+            .nested_coordinator()
+    }
+
+    /// Routes a wheel sample through the nested scope, if one owns this
+    /// position. The ordinary one-controller wheel path stays independent.
+    #[doc(hidden)]
+    pub fn apply_nested_pointer_scroll(&self, delta: f32) -> Option<bool> {
+        let coordinator = self.nested_scroll_coordinator()?;
+        Some(coordinator.pointer_scroll(delta))
+    }
+
     /// Installs (or with `None` removes) the delegate that takes over this
     /// controller's user drags and release ballistics.
     pub fn set_drive_delegate(&self, delegate: Option<Rc<dyn ScrollDriveDelegate>>) {
         self.state.borrow_mut().drive_delegate = delegate;
+    }
+
+    #[doc(hidden)]
+    pub fn resolve_position_physics(&self, physics: ScrollPhysics) -> ScrollPhysics {
+        let delegate = self.state.borrow().drive_delegate.clone();
+        delegate.map_or(physics, |delegate| {
+            delegate.resolve_position_physics(physics)
+        })
     }
 
     /// Whether a [`ScrollDriveDelegate`] drives this controller.
@@ -533,14 +812,24 @@ impl ScrollController {
     /// Applies one user drag update: through the drive delegate when one is
     /// installed, otherwise [`apply_physics`](Self::apply_physics).
     pub fn apply_user_drag(&self, physics: ScrollPhysics, delta: f32) -> ScrollDelta {
-        if !self.update_activity_user_direction(delta) {
+        let delegate = self.state.borrow().drive_delegate.clone();
+        let header = delegate
+            .as_ref()
+            .and_then(|delegate| delegate.nested_coordinator())
+            .and_then(|scope| scope.outer())
+            .filter(|outer| outer != self);
+        let reports_direction = delegate
+            .as_ref()
+            .is_none_or(|delegate| delegate.publishes_user_scroll_direction(self, delta));
+        if !header.is_none_or(|outer| outer.update_activity_user_direction(delta))
+            || (reports_direction && !self.update_activity_user_direction(delta))
+        {
             return ScrollDelta {
                 position: self.offset(),
                 unconsumed: delta,
                 ..ScrollDelta::default()
             };
         }
-        let delegate = self.state.borrow().drive_delegate.clone();
         match delegate {
             Some(delegate) => delegate.apply_user_drag(self, physics, delta),
             None => self.apply_physics(physics, delta),
@@ -600,7 +889,7 @@ impl ScrollController {
         };
         for (index, controller) in chain.enumerate() {
             if let Some(coordinator) = controller.nested_outer_coordinator() {
-                if axis_of(first) != axis_of(controller) {
+                if axis_of(first) != axis_of(controller) || !coordinator.has_body_position(first) {
                     return None;
                 }
                 coordinator.bind_inner(first);
@@ -622,7 +911,7 @@ impl ScrollController {
             let in_range = (state.min_offset..=state.max_offset).contains(&value);
             (
                 value - previous,
-                in_range.then(|| state.restoration.clone()).flatten(),
+                in_range.then(|| state.restoration_for_motion()).flatten(),
             )
         };
         crate::restoration::persist_scroll_offset(persistence, value);

@@ -1,0 +1,28 @@
+//! Integration tests of `incular-controls`, compiled into the workspace test binary
+//! (`crates/incular-tests`). Every `*.rs` file in this directory is listed
+//! here; `crates/incular-tests/tests/registration.rs` fails when one is missing.
+
+#[path = "button_content_alignment.rs"]
+mod button_content_alignment;
+#[path = "checkbox_contract.rs"]
+mod checkbox_contract;
+#[path = "context_menu_pointer.rs"]
+mod context_menu_pointer;
+#[path = "controls_test.rs"]
+mod controls_test;
+#[path = "document_editor.rs"]
+mod document_editor;
+#[path = "migrated_tests.rs"]
+mod migrated_tests;
+#[path = "resize_rebuilds.rs"]
+mod resize_rebuilds;
+#[path = "theme_defaults.rs"]
+mod theme_defaults;
+#[path = "w7_compound_controls.rs"]
+mod w7_compound_controls;
+#[path = "w7_form_text.rs"]
+mod w7_form_text;
+#[path = "w7_progress_contract.rs"]
+mod w7_progress_contract;
+#[path = "w7_theme_resolution.rs"]
+mod w7_theme_resolution;

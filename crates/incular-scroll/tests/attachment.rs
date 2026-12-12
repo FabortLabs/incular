@@ -68,6 +68,34 @@ fn free_controller_attaches_and_releases() {
 }
 
 #[test]
+fn dimension_readiness_distinguishes_zero_extent_from_unpublished_or_previous_geometry() {
+    let controller = ScrollController::new();
+    assert!(!controller.has_content_dimensions());
+    controller
+        .try_publish_viewport_metrics(extents(0., 0.))
+        .unwrap();
+    assert!(controller.has_content_dimensions());
+
+    let attachment = controller.try_attach(owner(1)).unwrap();
+    assert!(controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    attachment.update_extents(extents(200., 100.)).unwrap();
+    assert!(controller.has_content_dimensions());
+    assert!(attachment.release());
+    assert_eq!(controller.metrics().max_scroll_extent, 100.);
+    assert!(!controller.has_content_dimensions());
+
+    let page = controller
+        .try_attach_position(owner(2), Some(true))
+        .unwrap();
+    page.update_extents(extents(0., 0.)).unwrap();
+    assert!(!controller.has_content_dimensions());
+    page.finish_initial_page_layout();
+    assert!(controller.has_content_dimensions());
+    assert_eq!(controller.metrics().max_scroll_extent, 0.);
+}
+
+#[test]
 fn occupied_controller_rejects_a_different_owner() {
     let controller = ScrollController::new();
     let first = controller
@@ -726,4 +754,206 @@ fn viewport_callbacks_are_lease_scoped_and_silent_during_teardown() {
     drop(second);
     assert!(!controller.has_clients());
     assert_eq!((attaches.get(), detaches.get()), (2, 1));
+}
+
+#[test]
+fn an_open_trailing_report_changes_metrics_without_removing_the_pixel_bound() {
+    let controller = ScrollController::new();
+    let (log, _guard) = notification_log(&controller);
+    let lease = controller.try_attach(owner(1)).unwrap();
+    let finite = extents(1000., 100.);
+    let open = finite.with_open_trailing_extent(true);
+
+    lease.update_extents(finite).unwrap();
+    log.borrow_mut().clear();
+    lease.update_extents(open).unwrap();
+    assert_eq!(controller.metrics().max_scroll_extent, f32::INFINITY);
+    assert_eq!(controller.max_offset(), 900.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    log.borrow_mut().clear();
+    lease.update_extents(open).unwrap();
+    assert!(log.borrow().is_empty());
+    lease.update_extents(finite).unwrap();
+    assert_eq!(controller.metrics().max_scroll_extent, 900.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    assert!(lease.release());
+    let replacement = controller.try_attach(owner(2)).unwrap();
+    replacement.update_extents(finite).unwrap();
+    log.borrow_mut().clear();
+    assert_eq!(
+        lease.update_extents(open),
+        Err(MetricWriteError::StaleAttachment)
+    );
+    assert_eq!(controller.metrics().max_scroll_extent, 900.);
+    assert!(log.borrow().is_empty());
+}
+
+#[test]
+fn a_released_list_retires_only_its_own_unmeasured_start_pixels() {
+    let controller = ScrollController::new().with_initial_scroll_offset(91.);
+    let first = controller
+        .try_attach_fresh_scroll_position(owner(1))
+        .unwrap();
+    controller.configure_initial_scroll_offset(420.);
+    first.update_extents(extents(2_000., 0.)).unwrap();
+    assert_eq!(controller.pending_initial_pixel_offset(), Some(420.));
+    assert!(first.release());
+    assert_eq!(controller.pending_initial_pixel_offset(), Some(91.));
+
+    let next = controller
+        .try_attach_fresh_scroll_position(owner(1))
+        .unwrap();
+    controller.configure_initial_scroll_offset(600.);
+    assert!(!first.release());
+    assert_eq!(controller.pending_initial_pixel_offset(), Some(600.));
+    next.update_extents(extents(2_000., 200.)).unwrap();
+    assert_eq!(controller.offset(), 600.);
+}
+
+#[test]
+fn an_unmeasured_position_can_be_dropped_without_leaking_metric_ownership() {
+    let controller = ScrollController::new();
+    let (notifications, _subscription) = notification_log(&controller);
+    let unmeasured = controller
+        .try_attach_fresh_scroll_position(owner(1))
+        .unwrap();
+    let first_id = unmeasured.id();
+    assert!(controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    assert_eq!(controller.try_offset().unwrap(), 0.);
+    assert!(notifications.borrow().is_empty());
+
+    drop(unmeasured);
+    assert!(!controller.has_clients());
+    assert!(!controller.has_content_dimensions());
+    assert!(controller.try_offset().is_err());
+    assert!(
+        notifications.borrow().is_empty(),
+        "no geometry was ever published"
+    );
+
+    let replacement = controller
+        .try_attach_fresh_scroll_position(owner(2))
+        .unwrap();
+    assert_ne!(replacement.id(), first_id);
+    replacement.update_extents(extents(120., 40.)).unwrap();
+    assert!(controller.has_content_dimensions());
+    assert_eq!(controller.max_offset(), 80.);
+    assert_eq!(controller.try_offset().unwrap(), 0.);
+    assert_eq!(&*notifications.borrow(), &[ScrollNotificationType::Metrics]);
+}
+
+#[test]
+fn centered_page_bounds_notify_without_rewriting_content_geometry() {
+    let controller = ScrollController::new();
+    let lease = controller.try_attach(owner(1)).unwrap();
+    let raw = extents(750., 100.);
+    let page = ViewportMetricsUpdate::new(750., 100., ScrollPhysics::PAGE.with_page_geometry(1.25));
+    lease.update_extents(raw).unwrap();
+    assert_eq!(
+        (controller.min_offset(), controller.max_offset()),
+        (0., 650.)
+    );
+    let (log, _guard) = notification_log(&controller);
+
+    lease.update_extents(page).unwrap();
+    assert_eq!(
+        (controller.min_offset(), controller.max_offset()),
+        (12.5, 637.5)
+    );
+    assert_eq!(controller.content_extent(), 750.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    log.borrow_mut().clear();
+    lease.update_extents(page).unwrap();
+    assert!(log.borrow().is_empty());
+
+    lease.update_extents(raw).unwrap();
+    assert_eq!(
+        (controller.min_offset(), controller.max_offset()),
+        (0., 650.)
+    );
+    assert_eq!(controller.content_extent(), 750.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+}
+
+#[test]
+fn measured_box_handoff_is_silent_and_requires_both_current_nonpage_leases() {
+    let old = ScrollController::new();
+    let next = ScrollController::new().with_initial_scroll_offset(450.);
+    let previous = old.try_attach(owner(7)).unwrap();
+    let replacement = next.try_attach(owner(7)).unwrap();
+    let (events, _subscription) = notification_log(&next);
+    assert!(!replacement.inherit_measured_box_position(&previous));
+
+    previous
+        .update_extents(ViewportMetricsUpdate::with_axis(
+            2000.,
+            600.,
+            incular_config::Axis::Horizontal,
+            true,
+            ScrollPhysics::clamping(),
+        ))
+        .unwrap();
+    old.jump_to(208.);
+    let foreign = ScrollController::new().try_attach(owner(8)).unwrap();
+    assert!(!foreign.inherit_measured_box_position(&previous));
+    let page = ScrollController::new()
+        .try_attach_position(owner(7), Some(true))
+        .unwrap();
+    assert!(!page.inherit_measured_box_position(&previous));
+    assert!(replacement.inherit_measured_box_position(&previous));
+    assert_eq!(next.metrics(), old.metrics());
+    assert!(next.has_content_dimensions());
+    assert!(events.borrow().is_empty());
+    assert!(!replacement.inherit_measured_box_position(&previous));
+
+    drop(previous);
+    next.jump_to(231.);
+    replacement
+        .update_extents(ViewportMetricsUpdate::with_axis(
+            2000.,
+            600.,
+            incular_config::Axis::Horizontal,
+            true,
+            ScrollPhysics::clamping(),
+        ))
+        .unwrap();
+    assert_eq!(next.offset(), 231.);
+    assert!(!events.borrow().contains(&ScrollNotificationType::Metrics));
+}
+
+#[test]
+fn an_open_leading_report_preserves_the_measured_forward_range() {
+    let controller = ScrollController::new();
+    let (log, _guard) = notification_log(&controller);
+    let lease = controller.try_attach(owner(1)).unwrap();
+    let estimated_leading = 171_796_070_000.;
+    let open = extents(estimated_leading + 160., 100.)
+        .with_leading(estimated_leading)
+        .with_trailing(160.)
+        .with_open_leading_extent(true);
+
+    lease.update_extents(open).unwrap();
+    assert_eq!(controller.metrics().min_scroll_extent, f32::NEG_INFINITY);
+    assert_eq!(controller.min_offset(), -estimated_leading);
+    assert_eq!(controller.metrics().max_scroll_extent, 60.);
+    log.borrow_mut().clear();
+
+    // The total is unchanged at f32 precision, but the forward edge moved.
+    lease.update_extents(open.with_trailing(180.)).unwrap();
+    assert_eq!(controller.metrics().max_scroll_extent, 80.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
+
+    log.borrow_mut().clear();
+    lease.update_extents(open.with_trailing(180.)).unwrap();
+    assert!(log.borrow().is_empty());
+    lease
+        .update_extents(open.with_trailing(180.).with_open_leading_extent(false))
+        .unwrap();
+    assert_eq!(controller.metrics().min_scroll_extent, -estimated_leading);
+    assert_eq!(controller.metrics().max_scroll_extent, 80.);
+    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Metrics]);
 }

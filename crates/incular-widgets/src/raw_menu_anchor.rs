@@ -4,19 +4,21 @@
 
 use std::{
     cell::{Cell, RefCell},
+    marker::PhantomData,
     rc::{Rc, Weak},
 };
 
 use incular_animation::scheduler::{add_post_frame_callback, schedule_frame};
 use incular_core::{
-    ChangeNotifierSubscription, IdGenerator, Offset, Rect, Size, reactivity::DependencySource,
+    ChangeNotifierSubscription, DiagnosticValue, DiagnosticsNode, DiagnosticsProperty, IdGenerator,
+    Offset, Rect, Size, reactivity::DependencySource,
 };
 use incular_gestures::{Action, ActionResult, CommandId, Intent};
 use incular_scroll::ScrollController;
 
 use crate::{
     BuildContext, Builder, FocusNode, MediaQuery, OverlayChildLayoutInfo, OverlayPortal, TapRegion,
-    TapRegionGroupId, TransientDismissPolicy, TransientRole, Widget,
+    TapRegionGroupId, TransientDismissPolicy, TransientPresentation, TransientRole, Widget,
 };
 use crate::{scroll_aware_image_provider::ScrollableScope, tree::RetainedState};
 
@@ -367,11 +369,68 @@ impl AnchorNode {
     }
 }
 
+/// Application-defined open and close behavior on a shared MenuController.
+///
+/// Each operation may invoke its normal behavior once or consume the
+/// request without doing so. Internal anchor-tree dismissal still uses
+/// the anchor's normal lifecycle callbacks.
+pub trait MenuControllerDelegate: 'static {
+    fn open(&self, request: MenuControllerOpen<'_>) {
+        request.proceed();
+    }
+
+    fn close(&self, request: MenuControllerClose<'_>) {
+        request.proceed();
+    }
+}
+
+/// One call to [MenuController::open], before its default behavior.
+pub struct MenuControllerOpen<'a> {
+    controller: &'a MenuController,
+    position: Option<Offset>,
+}
+
+impl MenuControllerOpen<'_> {
+    /// The requested position relative to the anchor, if supplied.
+    #[must_use]
+    pub const fn position(&self) -> Option<Offset> {
+        self.position
+    }
+
+    /// Opens normally, honoring the anchor's opening callback.
+    pub fn proceed(self) {
+        let position = self.position;
+        self.proceed_at(position);
+    }
+
+    /// Opens normally with a replacement position.
+    pub fn proceed_at(self, position: Option<Offset>) {
+        if let Some(node) = self.controller.node() {
+            node.request_open(position);
+        }
+    }
+}
+
+/// One call to [MenuController::close], before its default behavior.
+pub struct MenuControllerClose<'a> {
+    controller: &'a MenuController,
+}
+
+impl MenuControllerClose<'_> {
+    /// Closes normally, honoring the anchor's closing callback.
+    pub fn proceed(self) {
+        if let Some(node) = self.controller.node() {
+            node.request_close();
+        }
+    }
+}
+
 /// Flutter's `MenuController`: opens and closes the [`RawMenuAnchor`] or
 /// [`RawMenuAnchorGroup`] it is given to. Clones control the same menu.
 #[derive(Clone, Default)]
 pub struct MenuController {
     anchor: Rc<RefCell<Weak<AnchorNode>>>,
+    delegate: Option<Rc<dyn MenuControllerDelegate>>,
 }
 
 impl PartialEq for MenuController {
@@ -388,6 +447,16 @@ impl MenuController {
         Self::default()
     }
 
+    /// Creates a controller with overridable programmatic operations.
+    /// Clones and inherited lookups share the same delegate.
+    #[must_use]
+    pub fn with_delegate(delegate: impl MenuControllerDelegate) -> Self {
+        Self {
+            delegate: Some(Rc::new(delegate)),
+            ..Self::default()
+        }
+    }
+
     fn node(&self) -> Option<Rc<AnchorNode>> {
         self.anchor.borrow().upgrade()
     }
@@ -401,15 +470,24 @@ impl MenuController {
     /// Opens the menu, at `position` relative to the anchor when given.
     /// Open sibling menus close. A group cannot be opened.
     pub fn open(&self, position: Option<Offset>) {
-        if let Some(node) = self.node() {
-            node.request_open(position);
+        let request = MenuControllerOpen {
+            controller: self,
+            position,
+        };
+        if let Some(delegate) = &self.delegate {
+            delegate.open(request);
+        } else {
+            request.proceed();
         }
     }
 
     /// Closes the menu and its submenus; for a group, all of its menus.
     pub fn close(&self) {
-        if let Some(node) = self.node() {
-            node.request_close();
+        let request = MenuControllerClose { controller: self };
+        if let Some(delegate) = &self.delegate {
+            delegate.close(request);
+        } else {
+            request.proceed();
         }
     }
 
@@ -565,6 +643,44 @@ pub type RawMenuAnchorChildBuilder =
 pub type RawMenuAnchorOverlayBuilder =
     Rc<dyn for<'a> Fn(&BuildContext<'a>, &RawMenuOverlayInfo) -> Widget>;
 
+trait MenuDiagnosticObject: PartialEq {
+    const NAME: &'static str;
+}
+
+impl MenuDiagnosticObject for FocusNode {
+    const NAME: &'static str = "FocusNode";
+}
+
+impl MenuDiagnosticObject for MenuController {
+    const NAME: &'static str = "MenuController";
+}
+
+#[derive(PartialEq)]
+struct ObjectPresent<T>(PhantomData<fn() -> T>);
+
+impl<T: MenuDiagnosticObject> DiagnosticValue for ObjectPresent<T> {
+    const TYPE_NAME: &'static str = T::NAME;
+
+    fn to_diagnostic_json(&self) -> serde_json::Value {
+        serde_json::Value::Null
+    }
+
+    fn has_json_value(&self) -> bool {
+        false
+    }
+
+    fn diagnostic_text(&self) -> String {
+        T::NAME.to_owned()
+    }
+}
+
+fn object_flag<T: MenuDiagnosticObject>(name: &str, object: Option<&T>) -> DiagnosticsNode {
+    DiagnosticsNode::property(&DiagnosticsProperty::has(
+        name,
+        object.map(|_| ObjectPresent::<T>(PhantomData)),
+    ))
+}
+
 /// Flutter's `RawMenuAnchor`: an anchor whose menu overlay the application
 /// builds and positions from a [`RawMenuOverlayInfo`]. Anchors built inside
 /// an open menu are its submenus: they close with it, and opening one
@@ -609,6 +725,21 @@ impl RawMenuAnchor {
         }
     }
 
+    /// Describes the focus-node and overlay choices without retaining
+    /// or exposing the focus node itself.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("RawMenuAnchor", "RawMenuAnchor").with_properties(vec![
+            object_flag("focusNode", self.child_focus_node.as_ref()),
+            DiagnosticsNode::property(&DiagnosticsProperty::flag(
+                "useRootOverlay",
+                Some(self.use_root_overlay),
+                Some("use root overlay"),
+                Some("use nearest overlay"),
+            )),
+        ])
+    }
+
     /// Builds the anchor; without it the anchor is [`Self::child`].
     #[must_use]
     pub fn builder(
@@ -633,7 +764,10 @@ impl RawMenuAnchor {
         self
     }
 
-    /// Shows the overlay above every enclosing transient. Defaults to false.
+    /// Targets the outermost manual overlay in this view instead of the
+    /// nearest one. Without a manual overlay it also lets a menu escape
+    /// its enclosing transient. Submenus use their root menu's choice.
+    /// Defaults to false.
     #[must_use]
     pub fn use_root_overlay(mut self, root: bool) -> Self {
         self.use_root_overlay = root;
@@ -731,9 +865,15 @@ impl RawMenuAnchor {
         let overlay_builder = self.overlay_builder.clone();
         let position = node.position.get();
         let overlay_group = group.clone();
+        let presentation = if crate::navigation_scopes::has_measured_overlay(context) {
+            TransientPresentation::Overlay
+        } else {
+            TransientPresentation::Auto
+        };
         let portal = OverlayPortal::new(anchor)
             .show(node.open.get())
             .role(TransientRole::Menu)
+            .presentation(presentation)
             .root_overlay(node.resolve_overlay(self.use_root_overlay))
             .dismiss_policy(TransientDismissPolicy {
                 outside_pointer: false,
@@ -743,7 +883,7 @@ impl RawMenuAnchor {
                 focus_loss: false,
                 parent_deactivation: true,
             })
-            .overlay_child_layout_builder(move |context, layout: OverlayChildLayoutInfo| {
+            .overlay_child_bounds_builder(move |context, layout: OverlayChildLayoutInfo| {
                 let info = RawMenuOverlayInfo {
                     anchor_rect: layout.anchor_rect,
                     overlay_size: layout.overlay_size,
@@ -781,6 +921,13 @@ impl RawMenuAnchorGroup {
             controller,
             child: child.into(),
         }
+    }
+
+    /// Describes the controller binding without retaining the controller.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("RawMenuAnchorGroup", "RawMenuAnchorGroup")
+            .with_properties(vec![object_flag("controller", Some(&self.controller))])
     }
 }
 

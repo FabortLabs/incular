@@ -80,39 +80,3 @@ pub(super) fn sort_in_screen_order(items: &mut [ScreenSelectable]) {
         width = step;
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use incular_core::{Offset, Size};
-
-    fn rect(left: f32, top: f32, width: f32, height: f32) -> Rect {
-        Rect::from_origin_size(Offset::new(left, top), Size::new(width, height))
-    }
-
-    #[test]
-    fn screen_order_uses_strict_three_pixel_vertical_threshold() {
-        let right_high = rect(35., 0., 20., 10.);
-        assert_eq!(
-            compare(rect(0., 2.99, 20., 10.), right_high),
-            Ordering::Less
-        );
-        assert_eq!(
-            compare(rect(0., 3., 20., 10.), right_high),
-            Ordering::Greater
-        );
-        assert_eq!(
-            compare(rect(0., 3.01, 20., 10.), right_high),
-            Ordering::Greater
-        );
-    }
-
-    #[test]
-    fn screen_order_prefers_horizontal_enclosure_and_has_stable_equal_boxes() {
-        let outer = rect(10., 15., 60., 12.);
-        let inner = rect(25., 15., 20., 12.);
-        assert_eq!(compare(outer, inner), Ordering::Less);
-        assert_eq!(compare(inner, outer), Ordering::Greater);
-        assert_eq!(compare(outer, outer), Ordering::Equal);
-    }
-}

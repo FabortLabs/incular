@@ -157,10 +157,9 @@ fn one_quarter_turn_swaps_the_row_extent_and_reroutes_both_taps() {
 }
 
 // widgets/rotated_box_test.dart:53, "RotatedBox does not crash at zero area".
-// The required Incular child is a zero-size, nonpainting replacement for null.
 #[test]
-fn rotated_box_with_an_empty_child_can_complete_a_zero_area_frame() {
-    let rotated = Widget::from(RotatedBox::new(1, SizedBox::shrink())).with_key(SUBJECT);
+fn rotated_box_without_a_child_can_complete_a_zero_area_frame() {
+    let rotated = Widget::from(RotatedBox::without_child(1)).with_key(SUBJECT);
     let scene = Directionality::new(TextDirection::Ltr, Center::new(rotated));
     let mut runtime = Runtime::new(scene.into()).expect("mount");
     runtime

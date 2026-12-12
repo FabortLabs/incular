@@ -20,3 +20,19 @@ This is CPU-side value conversion. It does not advertise a P3
 swapchain or change the wgpu renderer's sRGBA8 color type. The
 focused native tests and the façade check without default features
 passed.
+
+## Unpacked interpolation and extrapolation
+
+The pinned authored `float_color_lerp_test.dart` matched all three
+new native checks. Missing endpoints scale only alpha. In particular
+an exact floating 0.5 has the same ARGB bytes as 128/255 but is not
+the same color before packing. Mixed sRGB and Display P3 resolves
+both endpoints in P3 in either order. Progress outside [0, 1] extends
+the interpolated values before clamping the channels; an extended
+sRGB input is rejected in debug. All seven focused native checks
+passed.
+
+This adds a precision-preserving value path without changing the
+compact color type or the WGPU paint boundary. The opt-in exact
+state-border pixel case is still open; no upstream registration
+credit was added for these authored cases.

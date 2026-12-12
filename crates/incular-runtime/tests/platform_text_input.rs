@@ -342,11 +342,14 @@ fn reattach_sends_the_same_client_and_current_value_without_showing_the_keyboard
             panic!("expected initial attach and show: {original:?}");
         };
         assert_eq!(configuration.client, *client);
-        assert_eq!(state.text, text);
+        assert_eq!(&*state.text, text);
         assert_eq!(state.composing, None);
 
         let _ = runtime.handle_platform_event(PlatformEvent::RequestExistingTextInputState);
-        assert_eq!(runtime.take_text_input_commands(), [attach.clone()]);
+        assert_eq!(
+            runtime.take_text_input_commands(),
+            std::slice::from_ref(attach)
+        );
         runtime.run_frame(constraints()).unwrap();
         assert!(runtime.take_text_input_commands().is_empty());
     }
@@ -385,7 +388,7 @@ fn reattach_reads_programmatic_edits_that_have_not_reached_the_host() {
         panic!("expected one replay without reopening the keyboard: {commands:?}");
     };
     assert_eq!(configuration, original_configuration);
-    assert_eq!(state.text, "a😀");
+    assert_eq!(&*state.text, "a😀");
     assert_eq!((state.selection_start, state.selection_end), (5, 1));
     assert_eq!(state.composing, Some((1, 5)));
 

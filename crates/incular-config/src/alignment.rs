@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use crate::TextDirection;
 use incular_core::{Offset, Rect, Size};
 
@@ -238,6 +240,17 @@ impl FractionalOffset {
         } else {
             incular_core::Lerp::lerp(&a, &b, t)
         })
+    }
+
+    /// Preserves the original reference when both endpoints are the same
+    /// value instance. Other inputs use the ordinary nullable interpolation.
+    #[must_use]
+    pub fn lerp_ref<'a>(
+        begin: Option<&'a Self>,
+        end: Option<&'a Self>,
+        t: f32,
+    ) -> Option<Cow<'a, Self>> {
+        crate::lerp_layout_ref(begin, end, t, Self::lerp_optional)
     }
 
     #[must_use]

@@ -1,29 +1,43 @@
 //! Display-list painting, compositing, hit testing, and scrollbar geometry.
 
 use super::*;
-use std::fmt::Write as _;
+use crate::advanced_scrolling::scrollbar_rect_contains;
+use incular_semantics::SemanticAction;
 
 mod behavior;
+pub(super) mod snapshot;
 
 use super::rendering::{image_fit_rects_scaled, image_repeat_destinations};
 use super::text::{
-    selection_rects, text_field_caret_geometry, text_field_content_top, text_field_display_offset,
-    with_text_field_display,
+    selection_rects, text_field_content_top, text_field_display_offset, with_text_field_display,
 };
 
-/// RenderViewport paints only slivers with a positive main-axis paint
-/// extent. Its cache may still contain children at a zero viewport extent.
-pub(super) fn viewport_has_no_paint_extent(kind: &RenderKind, size: Size) -> bool {
-    matches!(kind, RenderKind::SliverViewport { config } if config.axis.main_extent(size) <= 0.)
+/// A zero-paint viewport keeps its laid-out children but submits none.
+pub(super) fn children_hidden_by_empty_extent(node: &RenderNode) -> bool {
+    match node.object.kind() {
+        RenderKind::SliverViewport { config } => config.axis.main_extent(node.size) <= 0.,
+        RenderKind::Flex { .. } => {
+            // Flutter skips overflowing children of a zero-area RenderFlex,
+            // independently of the configured overflow clip policy.
+            (node.size.width <= 0. || node.size.height <= 0.)
+                && node.object.layers.has_layout_overflow()
+        }
+        _ => false,
+    }
 }
 
 /// The paintable subset. Hidden viewport, IndexedStack and paragraph
 /// children keep retained state and pending paint until reattached.
-fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
-    if viewport_has_no_paint_extent(node.object.kind(), node.size) {
+pub(super) fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
+    if children_hidden_by_empty_extent(node) {
         &[]
-    } else if let Some(order) = node.flow_paint_order().or_else(|| node.inline_visible_children()) {
+    } else if let Some(order) = node
+        .ordered_paint_children()
+        .or_else(|| node.inline_visible_children())
+    {
         order
+    } else if let Some(wheel) = node.wheel_state() {
+        &wheel.front_facing_children
     } else if let RenderKind::IndexedStack { index, .. } = node.object.kind() {
         index
             .and_then(|slot| node.children.get(slot))
@@ -41,6 +55,12 @@ pub(super) struct SpanPointerHit {
     raw_before: usize,
 }
 
+pub(super) struct ParagraphGestureHit {
+    pub(super) owner: ElementId,
+    pub(super) span: usize,
+    pub(super) gesture: incular_text::TextSpanGesture,
+}
+
 pub(super) enum MouseHit<'a> {
     Region(ElementId),
     Span(&'a SpanPointerHit),
@@ -53,8 +73,19 @@ pub struct PointerHitTest {
     raw: Vec<ElementId>,
     pointer_spans: Vec<SpanPointerHit>,
     target: Option<RenderObjectId>,
-    // Translucent siblings and pointer-only taps share the ordinary arena.
+    // Translucent siblings, scroll surfaces and pointer-only taps share
+    // the ordinary arena.
     coincident_gestures: Vec<ElementId>,
+}
+
+/// A retained SliverPadding participant on a box's pointer hit path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SliverPaddingHit {
+    /// Viewport owning this sliver.
+    pub viewport: ElementId,
+    /// Slot of the outermost sliver in that viewport.
+    pub sliver_index: usize,
+    pub padding: crate::SliverPaddingExtents,
 }
 
 impl PointerHitTest {
@@ -70,6 +101,27 @@ impl PointerHitTest {
     /// Mouse cursors and callbacks are not required for a span to be hit.
     pub fn text_span_targets(&self) -> impl Iterator<Item = &incular_text::TextSpan> {
         self.pointer_spans.iter().map(|hit| hit.span.text_span())
+    }
+
+    pub(super) fn paragraph_gesture(
+        &self,
+        phase: incular_core::PointerPhase,
+    ) -> Option<ParagraphGestureHit> {
+        if phase != incular_core::PointerPhase::Down {
+            return None;
+        }
+        let hit = self.pointer_spans.first()?;
+        let gesture = hit
+            .span
+            .text_span()
+            .gesture
+            .as_ref()
+            .filter(|gesture| gesture.has_handler())?;
+        Some(ParagraphGestureHit {
+            owner: hit.element,
+            span: hit.span.index,
+            gesture: gesture.clone(),
+        })
     }
 
     pub(super) fn coincident_gestures(&self) -> &[ElementId] {
@@ -139,15 +191,28 @@ impl Drop for ScrollViewRenders {
 /// Whether a transient popup's raw hit result ends the search. An overlay
 /// built from its layout info fills the view, so only its content counts:
 /// a retained target or a raw annotation.
-fn claims_overlay_hit(
-    marker: &crate::transient::TransientPortalMarker,
-    result: &RawHitResult,
-) -> bool {
-    if marker.layout_slot.is_some() {
+fn claims_overlay_hit(precise: bool, result: &RawHitResult) -> bool {
+    if precise {
         result.content_hit
     } else {
         result.subtree_hit || !result.elements.is_empty()
     }
+}
+
+fn navigation_fence(kind: &WidgetKind) -> Option<&crate::internal::RouteInputFence> {
+    let WidgetKind::RawInput { kind, .. } = kind else {
+        return None;
+    };
+    let RawInputKind::MetaData { data, .. } = &**kind else {
+        return None;
+    };
+    data.downcast_ref()
+}
+
+/// Whether a mounted route is temporarily absorbing hits before its rebuild.
+fn stale_navigation_fence(kind: Option<&WidgetKind>) -> bool {
+    kind.and_then(navigation_fence)
+        .is_some_and(|fence| !fence.is_current())
 }
 
 /// Kinds whose hit-test behavior can claim their own bounds whatever their
@@ -163,8 +228,21 @@ fn claims_own_bounds(kind: Option<&WidgetKind>) -> bool {
                 | WidgetKind::Scroll { .. }
                 | WidgetKind::SliverViewport { .. }
                 | WidgetKind::ListWheelScrollView { .. }
+                | WidgetKind::TwoDimensionalScrollView { .. }
         )
     )
+}
+
+fn scroll_view_hit_policy(kind: Option<&WidgetKind>) -> Option<crate::HitTestBehavior> {
+    match kind? {
+        WidgetKind::Scroll {
+            hit_test_behavior, ..
+        } => Some(*hit_test_behavior),
+        WidgetKind::SliverViewport { config } => Some(config.hit_test_behavior),
+        WidgetKind::ListWheelScrollView { config } => Some(config.hit_test_behavior()),
+        WidgetKind::TwoDimensionalScrollView { config } => Some(config.hit_test_behavior),
+        _ => None,
+    }
 }
 
 /// Kinds that paint a surface of their own and therefore hit themselves even
@@ -203,37 +281,40 @@ fn half_open_hit(size: Size, local: Offset) -> bool {
     local.x >= 0.0 && local.y >= 0.0 && local.x < size.width && local.y < size.height
 }
 
-fn hit_box_contains(
-    kind: &RenderKind,
-    widget: Option<&WidgetKind>,
-    size: Size,
-    origin: Offset,
-    point: Offset,
-) -> bool {
-    if matches!(
-        kind,
-        RenderKind::Colored { .. } | RenderKind::CustomPaint { .. } | RenderKind::Image { .. }
-    ) || matches!(widget, Some(WidgetKind::Draggable { .. } | WidgetKind::DragTarget { .. }))
-        || matches!(widget, Some(WidgetKind::RawInput { kind, .. }) if kind.mouse_region_opaque().is_some())
-    {
-        // Flutter's RenderBox covers its half-open layout box, even if
-        // its fill is transparent or the image has no decoded source.
-        half_open_hit(size, point - origin)
-    } else {
-        Rect::from_origin_size(origin, size).contains(point)
-    }
-}
-
 /// Whether a node whose bounds hold the point is hit itself once its
 /// children declined it: only when its hit-test behavior claims its bounds
 /// or it paints its own surface. A childless layout (an empty `Column`,
 /// `Stack` or sized placeholder) is not hit, like Flutter's render boxes
 /// whose `hitTestSelf` is false.
-fn self_hit_after_children(kind: Option<&WidgetKind>, size: Size, local: Offset) -> bool {
-    if let Some(WidgetKind::CustomPaint { painter, display_list, foreground, .. }) = kind {
-        return painter.as_ref().map_or(!display_list.is_empty(), |painter| {
-            painter.hit_test(local).unwrap_or(!foreground)
-        });
+fn self_hit_after_children(
+    kind: Option<&WidgetKind>,
+    size: Size,
+    local: Offset,
+    direction: impl FnOnce() -> Option<TextDirection>,
+) -> bool {
+    if let Some(WidgetKind::CustomPaint {
+        painter,
+        display_list,
+        foreground,
+        ..
+    }) = kind
+    {
+        return painter
+            .as_ref()
+            .map_or(!display_list.is_empty(), |painter| {
+                painter.hit_test(local).unwrap_or(!foreground)
+            });
+    }
+    if let Some(WidgetKind::CustomLayout {
+        delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(cell),
+        ..
+    }) = kind
+    {
+        // RenderBox.hitTest: the children declined, so ask hitTestSelf.
+        return half_open_hit(size, local)
+            && cell
+                .read(|render| render.hit_test_self(local, size))
+                .unwrap_or(false);
     }
     if let Some(WidgetKind::Decorated {
         hit_decoration: Some(decoration),
@@ -242,7 +323,7 @@ fn self_hit_after_children(kind: Option<&WidgetKind>, size: Size, local: Offset)
     {
         // RenderDecoratedBox.hitTestSelf is geometry, not a content clip.
         // A child can still accept a point outside the painted shape.
-        return decoration.hit_test(size, local);
+        return decoration.hit_test(size, local, direction);
     }
     retained_self_hit(kind) && (claims_own_bounds(kind) || paints_own_hit_surface(kind))
 }
@@ -252,6 +333,9 @@ pub(super) struct RawHitResult {
     elements: Vec<ElementId>,
     pointer_spans: Vec<SpanPointerHit>,
     coincident_gestures: Vec<ElementId>,
+    /// A descendant already claimed exclusive tooltip hover. Other mouse
+    /// annotations are unaffected.
+    has_tooltip_annotation: bool,
     subtree_hit: bool,
     /// A render target accepted the hit, not just a layout box containing
     /// the point or a translucent annotation adding itself to the path.
@@ -263,15 +347,50 @@ pub(super) struct RawHitResult {
     blocks_siblings: bool,
 }
 
+fn editable_pointer_annotation<'a>(
+    node: &RenderNode,
+    field: &'a TextFieldRender,
+    local: Offset,
+) -> Option<(&'a Arc<ParagraphMouseSpans>, usize)> {
+    let spans = field.literal_spans.as_ref()?;
+    if !half_open_hit(node.size, local)
+        || field.obscure_text
+        || !spans.is_current(&field.controller)
+    {
+        return None;
+    }
+    let state = node.text_field_state()?;
+    let layout = node.text_layout()?;
+    let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
+    let top = text_field_content_top(
+        field,
+        node.size.height,
+        layout.metrics.line_height,
+        field.content_padding,
+    );
+    let content = Offset::new(
+        local.x + scroll.x - field.content_padding.left,
+        local.y + scroll.y - top,
+    );
+    let index = paragraph_pointer_annotation(node, &spans.hits.ranges, content)?;
+    Some((&spans.hits, index))
+}
+
 fn paragraph_pointer_annotation(
     node: &RenderNode,
     ranges: &[ParagraphMouseRange],
     local: Offset,
 ) -> Option<usize> {
     let layout = node.text_layout()?;
-    let row = layout.lines.partition_point(|line| line.top <= local.y).checked_sub(1)?;
+    let row = layout
+        .lines
+        .partition_point(|line| line.top <= local.y)
+        .checked_sub(1)?;
     let line = &layout.lines[row];
-    let cluster = line.clusters.iter().find(|span| span.left <= local.x && local.x < span.right)?;
+    let cluster = line
+        .clusters
+        .iter()
+        .find(|span| span.left <= local.x && local.x < span.right)?;
     let byte = cluster.start as usize;
     if byte >= layout.retained_source_end() {
         return None;
@@ -284,26 +403,121 @@ fn paragraph_pointer_annotation(
 
     // Paragraph hit-testing uses glyph bounds, not the whole line box.
     // In particular, inter-line spacing should not trigger the cursor.
-    let (top, bottom) = layout.font_run_at(byte).map_or(
-        (line.top, line.top + line.height),
-        |run| {
-            let top = line.baseline - run.caret_ascent;
-            (top, top + run.caret_height)
-        },
-    );
+    let (top, bottom) =
+        layout
+            .font_run_at(byte)
+            .map_or((line.top, line.top + line.height), |run| {
+                let top = line.baseline - run.caret_ascent;
+                (top, top + run.caret_height)
+            });
     (top <= local.y && local.y < bottom).then_some(index)
 }
 
+pub(super) fn is_repaint_boundary(kind: &RenderKind) -> bool {
+    matches!(
+        kind,
+        RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { enabled: true }
+            | RenderKind::TwoDimensionalScrollView { .. }
+            | RenderKind::TwoDimensionalViewport { .. }
+    )
+}
+
+pub(super) fn repaint_boundary_layer(node: &RenderNode) -> Option<incular_rendering::LayerId> {
+    let layers = &node.object.layers;
+    match node.object.kind() {
+        RenderKind::RepaintBoundary
+        | RenderKind::TwoDimensionalScrollView { .. }
+        | RenderKind::TwoDimensionalViewport { .. } => Some(layers.root),
+        RenderKind::ConditionalRepaintBoundary { enabled: true } => {
+            layers.attachment.primary_layer()
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn effective_opacity(kind: &RenderKind) -> Option<f32> {
+    let RenderKind::Opacity { alpha, controller } = kind else {
+        return None;
+    };
+    Some(
+        controller
+            .as_ref()
+            .map_or(*alpha, OpacityController::opacity),
+    )
+}
+
 impl WidgetTree {
-    /// Paints a runtime scene and checks Flutter's invalid nested link
-    /// diagnostic in debug builds. Independent sibling links still use the
-    /// compositor's order-independent publication.
+    /// Invalidates a composited layer without recording a new picture.
+    /// A render without an active repaint boundary instead dirties its
+    /// shared paint region, including any ordinary descendants.
+    pub fn mark_composited_layer_update(&mut self, element: ElementId) -> Result<(), TreeError> {
+        let render = self
+            .render_id(element)
+            .ok_or(TreeError::MissingElement(element))?;
+        let node = self.render_live(render, "composited render must remain live");
+        if repaint_boundary_layer(node).is_none() || node.dirty.contains(DirtyFlags::PAINT) {
+            self.mark_paint(element)?;
+            self.queue_proxy_repaint(render);
+        }
+        self.composited_layer_updates.insert(render);
+        Ok(())
+    }
+
+    /// Whether a composited-layer refresh is pending for a live render.
+    #[must_use]
+    pub fn render_needs_composited_layer_update(&self, render: RenderObjectId) -> Option<bool> {
+        self.renders.get(render.0)?;
+        Some(self.composited_layer_updates.contains(&render))
+    }
+
+    fn flush_composited_layer_updates(&mut self) {
+        let mut pending = std::mem::take(&mut self.composited_layer_updates);
+        for id in pending.drain() {
+            if let Some(node) = self.renders.get(id.0)
+                && node.participates_in_paint()
+                && let Some(layer) = repaint_boundary_layer(node)
+            {
+                self.compositor.mark_layer_needs_composition(layer);
+            }
+        }
+        self.composited_layer_updates = pending;
+    }
+
+    /// Paints a runtime scene and checks Flutter's invalid nested and
+    /// unresolved duplicate leader links in debug builds. Independent
+    /// siblings still use the compositor's order-independent publication.
     pub fn try_paint(&mut self) -> Result<DisplayList, TreeError> {
-        let list = self.paint();
+        let (list, overlay_semantics) = self.paint_frame();
+        if self.has_snapshot_platform_error() {
+            return Err(TreeError::InvalidWidgetConfiguration {
+                widget: "SnapshotWidget",
+                reason: "SnapshotWidget used with a child that contains a PlatformView.".into(),
+            });
+        }
         if self.compositor.has_enclosed_linked_leader() {
             return Err(TreeError::LeaderAfterFollower);
         }
+        if self.compositor.has_duplicate_leader_link() {
+            return Err(TreeError::DuplicateLeaderLink);
+        }
+        overlay_semantics?;
         Ok(list)
+    }
+
+    /// Whether this view currently paints Flutter-style debug focus outlines.
+    #[must_use]
+    pub fn debug_paint_focus_boxes_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_focus_boxes
+                .as_ref()
+                .is_some_and(|state| state.enabled)
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
     }
 
     /// Toggles Flutter-style focus outlines in debug builds. Disabled by
@@ -311,8 +525,15 @@ impl WidgetTree {
     pub fn set_debug_paint_focus_boxes(&mut self, enabled: bool) -> bool {
         #[cfg(debug_assertions)]
         {
-            if self.debug_focus_boxes.as_ref().is_some_and(|state| state.enabled) != enabled {
-                self.debug_focus_boxes.get_or_insert_with(Box::default).enabled = enabled;
+            if self
+                .debug_focus_boxes
+                .as_ref()
+                .is_some_and(|state| state.enabled)
+                != enabled
+            {
+                self.debug_focus_boxes
+                    .get_or_insert_with(Box::default)
+                    .enabled = enabled;
                 return true;
             }
         }
@@ -321,18 +542,507 @@ impl WidgetTree {
         false
     }
 
+    /// Gets the box-decoration shadow-mask debug switch.
+    #[must_use]
+    pub fn debug_disable_box_shadow_blur(&self) -> bool {
+        cfg!(debug_assertions)
+            && self
+                .dependency_root
+                .read::<crate::painting_effects::DebugDisableBoxShadowBlur>()
+                .is_some_and(|setting| setting.0)
+    }
+
+    /// Suppresses blur on BoxDecoration shadows in debug builds. Only
+    /// mounted painters that read this switch are invalidated.
+    pub fn set_debug_disable_box_shadow_blur(&mut self, disabled: bool) -> bool {
+        if cfg!(debug_assertions) {
+            self.dependency_root
+                .set(crate::painting_effects::DebugDisableBoxShadowBlur(disabled))
+        } else {
+            false
+        }
+    }
+
+    /// Gets the debug switch for physical elevation shadows.
+    #[must_use]
+    pub fn debug_disable_physical_shadows(&self) -> bool {
+        cfg!(debug_assertions)
+            && self
+                .dependency_root
+                .read::<crate::painting_effects::DebugDisablePhysicalShadows>()
+                .is_some_and(|setting| setting.0)
+    }
+
+    /// Replaces physical shadows with hard strokes on the next debug frame.
+    pub fn set_debug_disable_physical_shadows(&mut self, disabled: bool) -> bool {
+        if cfg!(debug_assertions) {
+            self.dependency_root
+                .set(crate::painting_effects::DebugDisablePhysicalShadows(
+                    disabled,
+                ))
+        } else {
+            false
+        }
+    }
+
+    /// Changes the debug scene's fractional opacity bypass without
+    /// rebuilding, laying out, or repainting retained children.
+    pub fn set_debug_disable_opacity_layers(&mut self, disabled: bool) -> bool {
+        self.compositor.set_debug_disable_opacity_layers(disabled)
+    }
+
+    /// By-passes retained clip layers in the next debug scene without
+    /// relayout or rerecording child pictures.
+    pub fn set_debug_disable_clip_layers(&mut self, disabled: bool) -> bool {
+        self.compositor.set_debug_disable_clip_layers(disabled)
+    }
+
+    /// Toggles paint diagnostics for active explicit clip shapes. The
+    /// diagnostic outlines don't change hit testing or release rendering.
+    pub fn set_debug_paint_clip_shapes(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_clip_shapes, enabled) == enabled {
+                return false;
+            }
+            self.invalidate_debug_clip_shapes();
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
+    /// Toggles debug padding rings for mounted boxes and padding slivers.
+    /// This does not invalidate layout or apply to release painting.
+    pub fn set_debug_paint_padding(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_padding, enabled) == enabled {
+                return false;
+            }
+            let targets: Vec<_> = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    match node.object.kind() {
+                        RenderKind::Padding { .. } => true,
+                        RenderKind::SliverViewport { config } => {
+                            config.delegate.has_debug_padding_sources()
+                                || node.object.layers.has_debug_foreground_picture()
+                        }
+                        _ => false,
+                    }
+                    .then_some(RenderObjectId(id))
+                })
+                .collect();
+            for id in targets {
+                self.refresh_debug_padding_target(id);
+            }
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn refresh_debug_padding_target(&mut self, id: RenderObjectId) {
+        let stale_sliver = self.renders.get(id.0).is_some_and(|node| {
+            let RenderKind::SliverViewport { config } = node.object.kind() else {
+                return false;
+            };
+            self.viewport_needs_debug_padding(config)
+                && self
+                    .element_for_render(id)
+                    .and_then(|element| {
+                        self.elements
+                            .get(element.0)?
+                            .scrolling_state
+                            .as_ref()?
+                            .sliver_layout_offset
+                    })
+                    .is_some_and(|offset| offset != config.controller.offset())
+        });
+        if stale_sliver {
+            // While the overlay was off, the cache could have scrolled
+            // by compositor translation without updating visible insets.
+            self.mark_render_dirty(id, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
+        } else {
+            self.mark_render_paint(id);
+        }
+    }
+
+    pub(super) fn viewport_needs_debug_padding(
+        &self,
+        config: &crate::scrolling::SliverViewportConfig,
+    ) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            (self.debug_paint_padding || self.debug_paint_size)
+                && config.delegate.has_debug_padding_sources()
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = config;
+            false
+        }
+    }
+
+    /// Whether mounted boxes draw their debug size outlines.
+    #[must_use]
+    pub fn debug_paint_size_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_paint_size
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
+    /// Toggles measured render box outlines and their padding diagnostics.
+    pub fn set_debug_paint_size(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_size, enabled) == enabled {
+                return false;
+            }
+            let changed = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    (node.constraints.is_some()
+                        || node.object.layers.has_debug_foreground_picture())
+                    .then_some(RenderObjectId(id))
+                })
+                .collect::<Vec<_>>();
+            for id in changed {
+                self.refresh_debug_padding_target(id);
+            }
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
+    /// Whether the current debug scene draws measured text baselines.
+    #[must_use]
+    pub fn debug_paint_baselines_enabled(&self) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            self.debug_paint_baselines
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            false
+        }
+    }
+
+    /// Enables baseline diagrams without invalidating layout or changing
+    /// input, accessibility, or any other runtime's scene.
+    pub fn set_debug_paint_baselines(&mut self, enabled: bool) -> bool {
+        #[cfg(debug_assertions)]
+        {
+            if std::mem::replace(&mut self.debug_paint_baselines, enabled) == enabled {
+                return false;
+            }
+            let changed = self
+                .renders
+                .iter()
+                .filter_map(|(id, node)| {
+                    (node.baseline.is_some() || node.object.layers.has_debug_foreground_picture())
+                        .then_some(RenderObjectId(id))
+                })
+                .collect::<Vec<_>>();
+            for id in changed {
+                self.mark_render_paint(id);
+            }
+            true
+        }
+        #[cfg(not(debug_assertions))]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn paint_debug_baselines(&self, id: RenderObjectId, width: f32, picture: &mut DisplayList) {
+        use incular_text::TextBaseline::{Alphabetic, Ideographic};
+        let node = self.render_live(id, "debug baseline render remains live");
+        let mut canvas = incular_rendering::Canvas::default();
+        for (policy, color) in [
+            (Ideographic, Color::from_argb32(0xffff_d000)),
+            (Alphabetic, Color::from_argb32(0xff00_ff00)),
+        ] {
+            if let Some(y) = node.selected_baseline(policy).filter(|y| y.is_finite()) {
+                let mut path = incular_rendering::PathBuilder::default();
+                path.move_to(Offset::new(0., y))
+                    .line_to(Offset::new(width, y));
+                canvas.stroke_path(
+                    Arc::new(path.build()),
+                    color,
+                    incular_rendering::Stroke {
+                        width: 0.25,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
+        picture.extend_from(&canvas.finish());
+    }
+
+    #[cfg(debug_assertions)]
+    fn paint_debug_box_outline(bounds: Rect, picture: &mut DisplayList) {
+        let mut canvas = incular_rendering::Canvas::default();
+        if let Some(inset) = EdgeInsets::all(0.5).deflate_rect(bounds) {
+            let mut shape = incular_rendering::PathBuilder::default();
+            shape.rounded_rect(inset, CornerRadii::ZERO);
+            canvas.stroke_path(
+                Arc::new(shape.build()),
+                Color::rgba(0, 255, 255, 255),
+                incular_rendering::Stroke {
+                    width: 1.,
+                    ..Default::default()
+                },
+            );
+        }
+        picture.extend_from(&canvas.finish());
+    }
+
+    #[cfg(debug_assertions)]
+    fn paint_debug_padding_box(
+        &self,
+        id: RenderObjectId,
+        bounds: Rect,
+        padding: EdgeInsets,
+        picture: &mut DisplayList,
+    ) {
+        let node = self.render_live(id, "debug padding render remains live");
+        let mut canvas = incular_rendering::Canvas::default();
+        let inner = (!node.children.is_empty())
+            .then(|| padding.deflate_rect(bounds))
+            .flatten();
+        incular_rendering::debug_paint_padding(&mut canvas, bounds, inner);
+        picture.extend_from(&canvas.finish());
+    }
+
+    /// Records a painted RepaintBoundary for image rasterization. The
+    /// default Flutter pixel ratio is 1, independent of the window scale.
+    /// An unpainted, invalidated, or unmounted boundary has no recording.
+    #[must_use]
+    pub fn record_repaint_boundary_for_image(
+        &mut self,
+        boundary: ElementId,
+        pixel_ratio: f64,
+    ) -> Option<incular_rendering::LayerImageScene> {
+        let render = self.render_id(boundary)?;
+        let node = self.renders.get(render.0)?;
+        if !node.participates_in_paint()
+            || node.geometry.constraints.is_none()
+            || node.dirty.contains(DirtyFlags::LAYOUT)
+            || node.subtree_needs_paint
+            || (node.sliver_scope_hides_paint() && self.has_parked_paint(render))
+        {
+            return None;
+        }
+        let layer = repaint_boundary_layer(node)?;
+        let bounds = Rect::from_origin_size(Offset::ZERO, node.size);
+        self.compositor
+            .record_offset_layer_for_image(layer, bounds, pixel_ratio)
+    }
+
+    /// Records the entire last painted view without inserting a repaint
+    /// boundary or advancing the frame. Native surfaces outside the retained
+    /// compositor are not part of this recording.
+    #[must_use]
+    pub fn record_painted_view_for_image(
+        &mut self,
+        pixel_ratio: f64,
+    ) -> Option<incular_rendering::LayerImageScene> {
+        let render = self.render_id(self.root?)?;
+        let node = self.renders.get(render.0)?;
+        if !node.participates_in_paint()
+            || node.geometry.constraints.is_none()
+            || node.dirty.contains(DirtyFlags::LAYOUT)
+            || node.subtree_needs_paint
+        {
+            return None;
+        }
+        let viewport = self.environment().viewport;
+        let size = if viewport.width > 0. && viewport.height > 0. {
+            viewport
+        } else {
+            node.size
+        };
+        let layer = self.compositor.root()?;
+        let bounds = Rect::from_origin_size(Offset::ZERO, size);
+        self.compositor
+            .record_offset_layer_for_image(layer, bounds, pixel_ratio)
+    }
+
+    fn release_closed_detached_overlay_layers(
+        &mut self,
+        detached: &[super::retained::DetachedOverlayRoot],
+    ) {
+        let Some(mut host) = self.detached_overlay_compositor.take() else {
+            return;
+        };
+        host.popup_layers.retain(|popup, (stack, layer)| {
+            if detached.iter().any(|candidate| candidate.popup == *popup) {
+                return true;
+            }
+            self.compositor.remove(*layer);
+            if self.elements.get(stack.0).is_some() {
+                // Once visible again, the logical stack owns this layer.
+                self.sync_render_children(*stack);
+            }
+            false
+        });
+        if detached.is_empty() {
+            self.compositor.set_children(host.root, Vec::new());
+            if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
+                self.compositor
+                    .set_root(self.render_live(root, "live view root").object.layers.root);
+            }
+            self.compositor.remove(host.root);
+        } else {
+            self.detached_overlay_compositor = Some(host);
+        }
+    }
+
+    fn compose_detached_overlay_layers(
+        &mut self,
+        root: RenderObjectId,
+        detached: &[super::retained::DetachedOverlayRoot],
+    ) {
+        if detached.is_empty() {
+            return;
+        }
+        let mut host = self.detached_overlay_compositor.take().unwrap_or_else(|| {
+            Box::new(super::retained::DetachedOverlayCompositor {
+                root: self
+                    .compositor
+                    .create_transform(incular_core::Transform::IDENTITY),
+                popup_layers: std::collections::HashMap::new(),
+            })
+        });
+        let mut children = vec![self.render_live(root, "live view root").object.layers.root];
+        for entry in detached {
+            let Some(popup) = self.render_id(entry.popup) else {
+                continue;
+            };
+            self.paint_render(popup);
+            let layer = self
+                .render_live(popup, "live detached overlay")
+                .object
+                .layers
+                .root;
+            let (_, parent) = *host.popup_layers.entry(entry.popup).or_insert_with(|| {
+                (
+                    entry.stack,
+                    self.compositor.create_transform(entry.parent_world),
+                )
+            });
+            self.compositor.update_transform(parent, entry.parent_world);
+            self.compositor.set_children(parent, vec![layer]);
+            children.push(parent);
+        }
+        self.compositor.set_children(host.root, children);
+        self.compositor.set_root(host.root);
+        self.detached_overlay_compositor = Some(host);
+    }
+
+    fn graft_measured_overlay_layers(&mut self) {
+        if self.rendered_overlay_spaces.is_empty() && self.measured_overlay_declarations.is_empty()
+        {
+            return;
+        }
+        let declarations: FastHashMap<_, _> = self
+            .rendered_overlay_spaces
+            .iter()
+            .filter_map(|(&popup, space)| Some((popup, space.graft?.declaration)))
+            .collect();
+        let previous = std::mem::replace(&mut self.measured_overlay_declarations, declarations);
+        for (popup, declaration) in previous {
+            if !self.measured_overlay_declarations.contains_key(&popup)
+                && self.renders.get(popup.0).is_some()
+                && let Some(element) = self.element_for_render(declaration)
+            {
+                // Returning to an anchored/view portal restores its scene
+                // parent, without remounting the logical popup or its focus.
+                self.sync_render_children(element);
+            }
+        }
+        let roots: Vec<_> = self.measured_overlay_declarations.keys().copied().collect();
+        for popup in roots {
+            self.paint_render(popup);
+        }
+        for (&host, popups) in &self.measured_overlay_slots {
+            let Some(node) = self.renders.get(host.0) else {
+                continue;
+            };
+            let mut layers = Vec::with_capacity(node.children.len() + popups.len());
+            for &entry in &node.children {
+                if let Some(entry_node) = self.renders.get(entry.0)
+                    && entry_node.participates_in_paint()
+                {
+                    layers.push(entry_node.object.layers.root);
+                    layers.extend(popups.iter().filter_map(|(owner, popup)| {
+                        (*owner == entry)
+                            .then(|| {
+                                self.renders
+                                    .get(popup.0)
+                                    .map(|node| node.object.layers.root)
+                            })
+                            .flatten()
+                    }));
+                }
+            }
+            let overlay = super::reconciliation::editable_overlay_child_layer(&self.renders, node);
+            node.object.layers.set_render_children(
+                &mut self.compositor,
+                node.object.kind(),
+                layers,
+                overlay,
+            );
+        }
+    }
+
     #[must_use]
     pub fn paint(&mut self) -> DisplayList {
-        let _phase_guard = self.guard_phase_root(FramePhase::Paint);
+        self.paint_frame().0
+    }
+
+    fn paint_frame(&mut self) -> (DisplayList, Result<(), TreeError>) {
+        let phase_guard = self.guard_phase_root(FramePhase::Paint);
         self.flush_sliver_reclips();
         self.flush_custom_painter_repaints();
+        #[cfg(debug_assertions)]
+        self.refresh_debug_overflow_phases();
         self.flush_proxy_repaints();
         #[cfg(debug_assertions)]
         self.sync_debug_focus_boxes();
+        let detached = self.detached_overlay_roots();
+        self.release_closed_detached_overlay_layers(&detached);
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {
             self.paint_render(root);
+            self.compose_detached_overlay_layers(root, &detached);
         }
-        self.sync_transient_surface_partitions();
+        #[cfg(debug_assertions)]
+        self.finish_image_paint_diagnostics();
+        self.flush_composited_layer_updates();
+        self.graft_measured_overlay_layers();
+        let show_order = self.sync_transient_surface_partitions();
         let scene = self.compositor.flatten();
         // Open popups paint above everything after their anchors, as
         // entries of Flutter's `Overlay` do. Only a scene with a popup has
@@ -340,16 +1050,32 @@ impl WidgetTree {
         let mut output = if !self.compositor.has_surface_partitions() {
             self.lifted_scene = None;
             scene
-        } else if let Some((source, lifted)) = &self.lifted_scene
+        } else if let Some((source, lifted, previous_order)) = &self.lifted_scene
             && source.shares_buffer(&scene)
+            && previous_order == &show_order
         {
             lifted.clone()
         } else {
-            let lifted = scene.clone().lift_surface_partitions();
-            self.lifted_scene = Some((scene, lifted.clone()));
+            let lifted = match show_order.as_ref() {
+                Some(order) => scene
+                    .clone()
+                    .lift_surface_partitions_with_hoisted_order(&order.sequence, &order.hoisted),
+                None => scene.clone().lift_surface_partitions(),
+            };
+            self.lifted_scene = Some((scene, lifted.clone(), show_order));
             lifted
         };
-        self.paint_semantics_debugger_overlay(&mut output);
+        let overlay_semantics =
+            if self.has_semantics_debugger() && self.has_pending_semantics_update() {
+                // Paint-time positioning must agree with the graph that the
+                // debugger will use to route the next pointer action.
+                self.try_update_semantics()
+            } else {
+                Ok(())
+            };
+        if overlay_semantics.is_ok() {
+            self.paint_semantics_debugger_overlay(&mut output);
+        }
         if !self.view_transitions.is_empty() {
             let size = self
                 .root
@@ -362,14 +1088,29 @@ impl WidgetTree {
                 size,
             );
         }
-        output
+        // Position listeners may change widgets. Release the paint phase
+        // before notifying them of an automatic caret reveal, and discard
+        // any proposal superseded by a newer owner or position revision.
+        drop(phase_guard);
+        let mut reveals = std::mem::take(&mut self.pending_editable_scroll_reveals);
+        for (render, scroll, revision, target) in reveals.drain(..) {
+            if scroll.revision() == revision
+                && self
+                    .element_for_render(render)
+                    .is_some_and(|element| self.viewport_lease_live(element, &scroll))
+            {
+                scroll.reveal_at(target);
+            }
+        }
+        self.pending_editable_scroll_reveals = reveals;
+        (output, overlay_semantics)
     }
     /// Repaints the shared paint region containing a non-painting proxy.
     /// Deduplicated at the boundary so two updates in one frame replay it
     /// only once; deeper explicit RepaintBoundaries keep their own pictures.
     pub(super) fn queue_proxy_repaint(&mut self, mut id: RenderObjectId) {
         while let Some(node) = self.renders.get(id.0) {
-            if matches!(node.object.kind(), RenderKind::RepaintBoundary) {
+            if is_repaint_boundary(node.object.kind()) {
                 break;
             }
             let Some(parent) = node.parent else {
@@ -394,8 +1135,8 @@ impl WidgetTree {
                 let Some(node) = self.renders.get_mut(id.0) else {
                     continue;
                 };
-                if node.parked
-                    || (id != region && matches!(node.object.kind(), RenderKind::RepaintBoundary))
+                if !node.participates_in_paint()
+                    || (id != region && is_repaint_boundary(node.object.kind()))
                 {
                     continue;
                 }
@@ -418,18 +1159,26 @@ impl WidgetTree {
         // layout bounds. Test visible transient roots first so Clip::None popup
         // content remains interactive without weakening ordinary ancestor hit
         // testing for the rest of the tree.
-        for (_, marker, _, stack, _, popup) in self.transient_portal_entries().into_iter().rev() {
-            let Some(bounds) = self.element_bounds(popup) else {
-                continue;
-            };
-            if !bounds.contains(point) {
-                continue;
-            }
+        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
+        {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            let origin = self.transient_hit_parent_origin(stack, render);
-            if let Some(hit) = self.overlay_hit_target(&marker, render, point, origin) {
+            if self.popup_is_grafted(render)
+                || (!self.rendered_overlay_spaces.contains_key(&render)
+                    && !self
+                        .element_bounds(popup)
+                        .is_some_and(|bounds| bounds.contains(point)))
+            {
+                continue;
+            }
+            let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
+                continue;
+            };
+            if !self.visit_transient_pointer_ancestors(popup, |_| {}) {
+                continue;
+            }
+            if let Some(hit) = self.overlay_hit_target(render, point, origin) {
                 return Some(hit);
             }
         }
@@ -438,17 +1187,98 @@ impl WidgetTree {
             .and_then(|id| self.hit_test_render(id, point, Offset::ZERO))
     }
 
+    /// Hit-tests completed layout, distinguishing an unlaid mounted root from
+    /// an empty tree, an ordinary miss, or a valid zero-size layout.
+    pub fn try_hit_test(
+        &self,
+        point: Offset,
+    ) -> Result<Option<RenderObjectId>, incular_core::FlutterError> {
+        use incular_core::{DiagnosticLevel, ErrorDiagnostic, FlutterError};
+
+        let Some(root) = self.root.and_then(|id| self.render_id(id)) else {
+            return Ok(None);
+        };
+        if self
+            .renders
+            .get(root.0)
+            .is_some_and(|node| node.constraints.is_none())
+        {
+            return Err(FlutterError::try_from_parts([
+                ErrorDiagnostic::new(
+                    "Cannot hit test a render box that has never been laid out.",
+                    DiagnosticLevel::Summary,
+                ),
+                ErrorDiagnostic::new(
+                    format!("The mounted render root {root:?} has no layout geometry."),
+                    DiagnosticLevel::Info,
+                ),
+                ErrorDiagnostic::new(
+                    "If you are trying to perform a hit test during the layout phase itself, make sure you only hit test nodes that have completed layout (e.g. the node's children, after their layout() method has been called).",
+                    DiagnosticLevel::Hint,
+                ),
+            ])
+            .expect("hit-test diagnostics have one leading summary"));
+        }
+        Ok(self.hit_test(point))
+    }
+
+    /// The hit policy of this exact retained scroll view, excluding layout
+    /// wrappers or underlying viewports that do not own a scroll gesture.
+    #[must_use]
+    pub fn scroll_hit_test_behavior(&self, element: ElementId) -> Option<crate::HitTestBehavior> {
+        scroll_view_hit_policy(
+            self.elements
+                .get(element.0)
+                .map(|entry| entry.widget.kind()),
+        )
+    }
+
+    /// View-space popup hits start at the popup render root, bypassing
+    /// the declaration's ordinary geometry. They still respect logical
+    /// input boundaries and belong to live navigation on that path.
+    fn visit_transient_pointer_ancestors(
+        &self,
+        popup: ElementId,
+        mut visit_navigation_fence: impl FnMut(ElementId),
+    ) -> bool {
+        let mut ancestor = self.parent(popup);
+        while let Some(id) = ancestor {
+            let Some(element) = self.elements.get(id.0) else {
+                return false;
+            };
+            let kind = element.widget.kind();
+            if matches!(
+                kind,
+                WidgetKind::IgnorePointer { ignoring: true, .. }
+                    | WidgetKind::AbsorbPointer {
+                        absorbing: true,
+                        ..
+                    }
+                    | WidgetKind::SemanticsDebugger { .. }
+            ) {
+                return false;
+            }
+            if let Some(fence) = navigation_fence(kind) {
+                if !fence.is_current() {
+                    return false;
+                }
+                visit_navigation_fence(id);
+            }
+            ancestor = element.parent;
+        }
+        true
+    }
+
     /// The retained target in a transient popup. An overlay built from its
     /// layout info fills the view, so it has one only where its content is
     /// hit.
     fn overlay_hit_target(
         &self,
-        marker: &crate::transient::TransientPortalMarker,
         render: RenderObjectId,
         point: Offset,
         origin: Offset,
     ) -> Option<RenderObjectId> {
-        if marker.layout_slot.is_none() {
+        if !self.layout_overlay_popups.contains(&render) {
             return self.hit_test_render(render, point, origin);
         }
         let (result, target) = self.collect_pointer_hit_render(render, point, origin, true, true);
@@ -466,22 +1296,31 @@ impl WidgetTree {
         let mut pointer_spans = Vec::new();
         let mut target = None;
         let mut coincident_gestures = Vec::new();
-        for (_, marker, _, stack, _, popup) in self.transient_portal_entries().into_iter().rev() {
+        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
+        {
             if raw.is_some() && target.is_some() {
                 break;
-            }
-            let Some(bounds) = self.element_bounds(popup) else {
-                continue;
-            };
-            if !bounds.contains(point) {
-                continue;
             }
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            let origin = self.transient_hit_parent_origin(stack, render);
+            if self.popup_is_grafted(render)
+                || (!self.rendered_overlay_spaces.contains_key(&render)
+                    && !self
+                        .element_bounds(popup)
+                        .is_some_and(|bounds| bounds.contains(point)))
+            {
+                continue;
+            }
+            let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
+                continue;
+            };
+            let mut navigation_ancestors = Vec::new();
+            if !self.visit_transient_pointer_ancestors(popup, |id| navigation_ancestors.push(id)) {
+                continue;
+            }
             if raw.is_none() {
-                let precise = marker.layout_slot.is_some();
+                let precise = self.layout_overlay_popups.contains(&render);
                 let (result, hit) = self.collect_pointer_hit_render(
                     render,
                     point,
@@ -489,8 +1328,10 @@ impl WidgetTree {
                     target.is_none(),
                     precise,
                 );
-                if claims_overlay_hit(&marker, &result) {
-                    raw = Some(result.elements);
+                if claims_overlay_hit(precise, &result) {
+                    let mut elements = result.elements;
+                    elements.extend(navigation_ancestors);
+                    raw = Some(elements);
                     pointer_spans = result.pointer_spans;
                     coincident_gestures = result.coincident_gestures;
                     target = target.or(hit);
@@ -498,7 +1339,7 @@ impl WidgetTree {
                     target = target.or(hit);
                 }
             } else {
-                target = self.overlay_hit_target(&marker, render, point, origin);
+                target = self.overlay_hit_target(render, point, origin);
             }
         }
         if (raw.is_none() || target.is_none())
@@ -528,6 +1369,67 @@ impl WidgetTree {
         }
     }
 
+    /// Whether the frontmost real hit lies in a mounted text toolbar.
+    /// Transparent padding in its overlay does not claim an input target.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn hits_text_toolbar(&self, hit: &PointerHitTest) -> bool {
+        let mut element = hit
+            .target()
+            .and_then(|target| self.element_for_render(target));
+        while let Some(id) = element {
+            let Some(node) = self.elements.get(id.0) else {
+                break;
+            };
+            if node
+                .environment_override
+                .as_deref()
+                .is_some_and(|scope| scope.value.is::<crate::context_menu::TextToolbarSurface>())
+            {
+                return true;
+            }
+            element = node.parent;
+        }
+        false
+    }
+
+    /// Reports layout-only padding slivers on a real pointer hit, from
+    /// the deepest through the outermost padding. A padding gap gets no
+    /// entry. This is opt-in so ordinary pointer routing adds no work.
+    #[must_use]
+    pub fn sliver_padding_hit_path(&self, hit: &PointerHitTest) -> Vec<SliverPaddingHit> {
+        let Some(target) = hit
+            .target()
+            .and_then(|render| self.element_for_render(render))
+        else {
+            return Vec::new();
+        };
+        let mut entries = Vec::new();
+        let mut padding_path = Vec::new();
+        let mut ancestor = self.parent(target);
+        while let Some(viewport) = ancestor {
+            ancestor = self.parent(viewport);
+            let Some(RenderKind::SliverViewport { config }) = self
+                .render_id(viewport)
+                .and_then(|render| self.render_object_kind(render))
+            else {
+                continue;
+            };
+            let Some((_, child)) = self.viewport_sliver_child(viewport, target) else {
+                continue;
+            };
+            config
+                .delegate
+                .append_padding_hit_path(child, &mut padding_path);
+            entries.extend(padding_path.drain(..).map(|padding| SliverPaddingHit {
+                viewport,
+                sliver_index: child.scope(),
+                padding,
+            }));
+        }
+        entries
+    }
+
     /// Whether the view's pointer hit path contains a native platform
     /// surface. A translucent target in front does not hide the answer.
     #[must_use]
@@ -545,6 +1447,86 @@ impl WidgetTree {
                     if *behavior != crate::gestures::HitTestBehavior::DeferToChild
                         && data.is::<crate::platform_view::PlatformViewMarker>()
             )
+        })
+    }
+
+    /// The Darwin interceptor receives a native down even when another
+    /// framework surface covers the view. Decline that current contact
+    /// before it can reach the native gesture recognizer behind the cover.
+    #[doc(hidden)]
+    pub fn reject_unrouted_platform_view_touches(
+        &self,
+        hit: &PointerHitTest,
+        event: incular_gestures::RawPointerEvent,
+    ) {
+        if event.phase != incular_core::PointerPhase::Down
+            || event.kind != incular_core::PointerDeviceKind::Touch
+        {
+            return;
+        }
+        let point =
+            incular_core::Point64::new(f64::from(event.position.x), f64::from(event.position.y));
+        for &id in &self.tracked.platform_views {
+            let Some(element) = self.elements.get(id.0) else {
+                continue;
+            };
+            // A transparent view can leave metadata in the raw path without
+            // owning a gesture arena member or buffering the down.
+            if hit.raw().contains(&id)
+                && matches!(
+                    element.widget.kind(),
+                    WidgetKind::RawInput { kind, .. }
+                        if matches!(
+                            &**kind,
+                            RawInputKind::MetaData { behavior, .. }
+                                if *behavior != crate::gestures::HitTestBehavior::DeferToChild
+                        )
+                )
+            {
+                continue;
+            }
+            let Some(marker) = crate::platform_view::platform_view_marker(element.widget.kind())
+            else {
+                continue;
+            };
+            if !marker.presentation || !marker.controller.intercepts_native_touches() {
+                continue;
+            }
+            let Some(render) = self.renders.get(element.render.0) else {
+                continue;
+            };
+            if render.geometry.constraints.is_none() || !render.participates_in_paint() {
+                continue;
+            }
+            if self
+                .render_world_paint_matrix(element.render)
+                .unproject_xy_plane(point)
+                .is_some_and(|local| {
+                    half_open_hit(render.size, Offset::new(local.x as f32, local.y as f32))
+                })
+            {
+                marker
+                    .controller
+                    .reject_intercepted_darwin_touch(event.embedder_id);
+            }
+        }
+    }
+
+    /// Typed annotations on an already computed pointer route.
+    #[doc(hidden)]
+    pub fn pointer_hit_metadata<'a, T: std::any::Any>(
+        &'a self,
+        hit: &'a PointerHitTest,
+    ) -> impl Iterator<Item = Rc<T>> + 'a {
+        hit.raw.iter().filter_map(|element| {
+            let WidgetKind::RawInput { kind, .. } = self.elements.get(element.0)?.widget.kind()
+            else {
+                return None;
+            };
+            let RawInputKind::MetaData { data, .. } = &**kind else {
+                return None;
+            };
+            data.clone().downcast::<T>().ok()
         })
     }
 
@@ -573,25 +1555,29 @@ impl WidgetTree {
     /// visual child, while ordinary retained hit testing continues to return
     /// one target for buttons and text editing.
     pub(super) fn raw_hit_elements(&self, point: Offset) -> Vec<ElementId> {
-        for (_, marker, _, stack, _, popup) in self.transient_portal_entries().into_iter().rev() {
-            let Some(bounds) = self.element_bounds(popup) else {
-                continue;
-            };
-            if !bounds.contains(point) {
-                continue;
-            }
+        for (_, _, _, stack, _, popup) in self.ordered_transient_portal_entries().into_iter().rev()
+        {
             let Some(render) = self.render_id(popup) else {
                 continue;
             };
-            let origin = self.transient_hit_parent_origin(stack, render);
-            let (result, _) = self.collect_pointer_hit_render(
-                render,
-                point,
-                origin,
-                false,
-                marker.layout_slot.is_some(),
-            );
-            if claims_overlay_hit(&marker, &result) {
+            if self.popup_is_grafted(render)
+                || (!self.rendered_overlay_spaces.contains_key(&render)
+                    && !self
+                        .element_bounds(popup)
+                        .is_some_and(|bounds| bounds.contains(point)))
+            {
+                continue;
+            }
+            let Some((point, origin)) = self.transient_hit_geometry(stack, render, point) else {
+                continue;
+            };
+            if !self.visit_transient_pointer_ancestors(popup, |_| {}) {
+                continue;
+            }
+            let precise = self.layout_overlay_popups.contains(&render);
+            let (result, _) =
+                self.collect_pointer_hit_render(render, point, origin, false, precise);
+            if claims_overlay_hit(precise, &result) {
                 return result.elements;
             }
         }
@@ -667,9 +1653,8 @@ impl WidgetTree {
             };
         }
         let element = self.element_for_render(id);
-        let kind = element
-            .and_then(|element| self.elements.get(element.0))
-            .map(|element| element.widget.kind());
+        let mounted = element.and_then(|element| self.elements.get(element.0));
+        let kind = mounted.map(|element| element.widget.kind());
         if matches!(kind, Some(WidgetKind::IgnorePointer { ignoring: true, .. }))
             || matches!(
                 node.object.kind(),
@@ -688,13 +1673,17 @@ impl WidgetTree {
         {
             return (RawHitResult::default(), None);
         }
-        if matches!(
-            kind,
-            Some(WidgetKind::AbsorbPointer {
-                absorbing: true,
-                ..
-            })
-        ) {
+        if stale_navigation_fence(kind)
+            || matches!(
+                kind,
+                Some(
+                    WidgetKind::AbsorbPointer {
+                        absorbing: true,
+                        ..
+                    } | WidgetKind::SemanticsDebugger { .. }
+                )
+            )
+        {
             if !half_open_hit(node.size, point - self.hit_origin(id, node, origin)) {
                 return (RawHitResult::default(), None);
             }
@@ -715,7 +1704,9 @@ impl WidgetTree {
         if matches!(node.object.kind(), RenderKind::Positioned { .. }) {
             let mut result = RawHitResult::default();
             let (_, target) = self.collect_pointer_hit_children(
-                &node.children,
+                id,
+                node.children.iter().rev().copied(),
+                None,
                 point,
                 origin + node.offset,
                 want_target,
@@ -735,7 +1726,9 @@ impl WidgetTree {
                 ..RawHitResult::default()
             };
             let (child_hit, target) = self.collect_pointer_hit_children(
-                &node.children,
+                id,
+                node.children.iter().rev().copied(),
+                None,
                 local,
                 Offset::ZERO,
                 want_target,
@@ -746,44 +1739,87 @@ impl WidgetTree {
             return (result, target);
         }
         let current = self.hit_origin(id, node, origin);
-        if !hit_box_contains(node.object.kind(), kind, node.size, current, point) {
-            return (RawHitResult::default(), None);
-        }
-        let child_origin = hit_child_origin(node.object.kind(), current);
+        let child_origin = match node.object.kind() {
+            RenderKind::TextField(field) => {
+                current + super::text::editable_inline_origin(node, field).unwrap_or(Offset::ZERO)
+            }
+            kind => hit_child_origin(kind, current),
+        };
         let hit_children = self.hit_children(id, node);
+        let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
         let mut result = RawHitResult {
             subtree_hit: true,
             ..RawHitResult::default()
         };
-        let (child_hit, mut target) = self.collect_pointer_hit_children(
-            &hit_children,
-            point,
-            child_origin,
-            want_target,
-            precise,
-            &mut result,
-        );
-        if !result.accepts_hit
-            && let (Some(element), Some(WidgetKind::Text { pointer_spans: Some(ranges), .. })) =
-                (element, kind)
-            && let Some(index) = paragraph_pointer_annotation(node, &ranges.ranges, point - current)
+        let (child_hit, mut target) =
+            match self.indexed_hit_order(id, node, &hit_children, children_point - child_origin) {
+                Some(order) => self.collect_pointer_hit_children(
+                    id,
+                    order,
+                    node.wheel_state(),
+                    children_point,
+                    child_origin,
+                    want_target,
+                    precise,
+                    &mut result,
+                ),
+                None => self.collect_pointer_hit_children(
+                    id,
+                    hit_children.iter().rev().copied(),
+                    node.wheel_state(),
+                    children_point,
+                    child_origin,
+                    want_target,
+                    precise,
+                    &mut result,
+                ),
+            };
+        let local = point - current;
+        let span_hit = if result.accepts_hit {
+            None
+        } else if let Some(WidgetKind::Text {
+            pointer_spans: Some(ranges),
+            ..
+        }) = kind
         {
+            paragraph_pointer_annotation(node, &ranges.ranges, local).map(|index| (ranges, index))
+        } else if let RenderKind::TextField(field) = node.object.kind() {
+            editable_pointer_annotation(node, field, local)
+        } else {
+            None
+        };
+        if let (Some(element), Some((ranges, index))) = (element, span_hit) {
             result.pointer_spans.push(SpanPointerHit {
                 element,
-                span: MouseSpanTarget { paragraph: ranges.clone(), index },
+                span: MouseSpanTarget {
+                    paragraph: ranges.clone(),
+                    index,
+                },
                 raw_before: result.elements.len(),
             });
             // A hit on a literal span is a real paragraph child hit.
             result.blocks_siblings = true;
         }
-        let self_hit = self_hit_after_children(kind, node.size, point - current);
+        let self_hit = self_hit_after_children(kind, node.size, local, || {
+            mounted.and_then(|element| element.render_context.read::<TextDirection>())
+        });
         if want_target && target.is_none() {
             target = self_hit.then_some(id);
         }
-        // EditableText's cursor is an annotation in the same paint order as
-        // MouseRegion, not a fallback after every ancestor's mouse cursor.
-        if let (Some(element), Some(WidgetKind::TextField(_))) = (element, kind)
+        // Text cursor annotations have the same paint order as MouseRegion.
+        // A literal TextSpan cursor at this point still precedes the cursor
+        // of the enclosing selectable paragraph.
+        if let (Some(element), Some(kind)) = (element, kind)
             && half_open_hit(node.size, point - current)
+            && (matches!(kind, WidgetKind::TextField(_))
+                || matches!(kind, WidgetKind::Text { .. }) && self.is_selection_label(element))
+        {
+            result.elements.push(element);
+        }
+        // A SelectableRegion has a translucent pointer surface independent
+        // of its paragraphs. Record it even where no child accepts the hit.
+        if let (Some(element), Some(WidgetKind::SelectionArea { .. })) = (element, kind)
+            && half_open_hit(node.size, local)
         {
             result.elements.push(element);
         }
@@ -803,8 +1839,7 @@ impl WidgetTree {
                     RawInputKind::TapRegionSurface
                         | RawInputKind::TapRegion { .. }
                         | RawInputKind::TextFieldTapRegion { .. }
-                )
-            {
+                ) {
                 // These annotations defer to a child that actually
                 // accepted the hit, not to a proxy that only occupies
                 // the point over a non-hitting child.
@@ -814,7 +1849,11 @@ impl WidgetTree {
             };
             let include = kind.is_enabled() && (behavior != DeferToChild || annotation_child_hit);
             if include {
-                result.elements.push(element);
+                let tooltip = kind.is_tooltip_region();
+                if !tooltip || !result.has_tooltip_annotation {
+                    result.elements.push(element);
+                    result.has_tooltip_annotation |= tooltip;
+                }
                 let hit_target = annotation_child_hit || behavior == Opaque;
                 result.content_hit |= behavior != DeferToChild;
                 result.blocks_siblings = match kind.mouse_region_opaque() {
@@ -834,14 +1873,31 @@ impl WidgetTree {
             }
         } else {
             use crate::gestures::HitTestBehavior::{Opaque, Translucent};
-            if let (Some(element), Some(WidgetKind::Gesture { behavior, callbacks, .. })) =
-                (element, kind)
+            let scroll_behavior = scroll_view_hit_policy(kind);
+            if let (
+                Some(element),
+                Some(WidgetKind::Gesture {
+                    behavior,
+                    callbacks,
+                    ..
+                }),
+            ) = (element, kind)
                 && (*behavior == Translucent || callbacks.on_any_tap.is_some())
             {
                 result.coincident_gestures.push(element);
             }
-            if let (Some(element), Some(WidgetKind::Draggable { behavior: Translucent, .. })) =
-                (element, kind)
+            if let (
+                Some(element),
+                Some(WidgetKind::Draggable {
+                    behavior: Translucent,
+                    ..
+                }),
+            ) = (element, kind)
+            {
+                result.coincident_gestures.push(element);
+            }
+            if let Some(element) = element
+                && scroll_behavior == Some(Translucent)
             {
                 result.coincident_gestures.push(element);
             }
@@ -850,19 +1906,36 @@ impl WidgetTree {
             // contender without blocking the hit behind an empty child.
             result.blocks_siblings |= matches!(
                 kind,
-                Some(WidgetKind::Gesture { behavior: Opaque, .. }
-                    | WidgetKind::Draggable { behavior: Opaque, .. }
-                    | WidgetKind::DragTarget { behavior: Opaque, .. })
+                Some(
+                    WidgetKind::Gesture {
+                        behavior: Opaque,
+                        ..
+                    } | WidgetKind::Draggable {
+                        behavior: Opaque,
+                        ..
+                    } | WidgetKind::DragTarget {
+                        behavior: Opaque,
+                        ..
+                    }
+                )
             );
-            result.accepts_hit |= match kind {
-                Some(WidgetKind::Gesture { behavior, .. })
-                | Some(WidgetKind::Scroll {
-                    hit_test_behavior: behavior,
-                    ..
-                }) => *behavior == Opaque,
-                Some(WidgetKind::SliverViewport { config }) => config.hit_test_behavior == Opaque,
-                _ => self_hit,
+            result.accepts_hit |= if let Some(policy) = scroll_behavior {
+                policy == Opaque
+            } else {
+                match kind {
+                    Some(WidgetKind::Gesture { behavior, .. }) => *behavior == Opaque,
+                    _ => self_hit,
+                }
             };
+            result.blocks_siblings |= scroll_behavior.is_some() && result.accepts_hit;
+            // RenderColoredBox uses an opaque hit surface, even at zero
+            // paint alpha. A filled primitive Box is the same; a layout-only
+            // transparent Box does not claim a hit in the first place.
+            result.blocks_siblings |= self_hit
+                && matches!(
+                    kind,
+                    Some(WidgetKind::Colored { .. } | WidgetKind::Box { .. })
+                );
         }
         // Flutter's rule for overlays: leaves hit themselves, and a widget
         // with children only through them unless its hit-test behavior
@@ -875,9 +1948,15 @@ impl WidgetTree {
     /// child that blocks its siblings; the retained target keeps searching
     /// the children behind it until one claims the point. Returns whether
     /// any child's bounds held the point, and the retained target.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the recursive hit walk threads its target, wheel, origin and precision state"
+    )]
     fn collect_pointer_hit_children(
         &self,
-        children: &[RenderObjectId],
+        parent: RenderObjectId,
+        children: impl Iterator<Item = RenderObjectId>,
+        wheel: Option<&crate::render_object::RenderWheelState>,
         point: Offset,
         origin: Offset,
         mut want_target: bool,
@@ -887,29 +1966,46 @@ impl WidgetTree {
         let mut child_hit = false;
         let mut target = None;
         let mut coincident_path_blocked = false;
-        let mut children = children
-            .iter()
-            .rev()
-            .filter(|child| !self.view_space_overlay_roots.contains(*child));
+        let mut children = children;
         for child in children.by_ref() {
-            let (child_result, child_target) =
-                self.collect_pointer_hit_render(*child, point, origin, want_target, precise);
-            child_hit |= if precise {
+            let grafted_here = self.popup_is_grafted_in(child, parent);
+            if !grafted_here && self.view_space_overlay_roots.contains(&child) {
+                continue;
+            }
+            let Some(child_point) = wheel_child_hit_point(wheel, child, point, origin) else {
+                continue;
+            };
+            let (child_result, child_target) = self.collect_pointer_hit_render(
+                child,
+                child_point,
+                origin,
+                want_target,
+                precise || grafted_here,
+            );
+            if grafted_here && !child_result.content_hit {
+                continue;
+            }
+            child_hit |= if precise || grafted_here {
                 child_result.content_hit
             } else {
                 child_result.subtree_hit
             };
             if !coincident_path_blocked {
-                result.coincident_gestures.extend(child_result.coincident_gestures);
+                result
+                    .coincident_gestures
+                    .extend(child_result.coincident_gestures);
                 coincident_path_blocked = child_result.accepts_hit;
             }
             result.content_hit |= child_result.content_hit;
             result.accepts_hit |= child_result.accepts_hit;
+            result.has_tooltip_annotation |= child_result.has_tooltip_annotation;
             let before = result.elements.len();
-            result.pointer_spans.extend(child_result.pointer_spans.into_iter().map(|mut span| {
-                span.raw_before += before;
-                span
-            }));
+            result
+                .pointer_spans
+                .extend(child_result.pointer_spans.into_iter().map(|mut span| {
+                    span.raw_before += before;
+                    span
+                }));
             result.elements.extend(child_result.elements);
             if child_target.is_some() {
                 target = child_target;
@@ -921,7 +2017,10 @@ impl WidgetTree {
             }
         }
         if want_target {
-            target = children.find_map(|child| self.hit_test_render(*child, point, origin));
+            target = children.find_map(|child| {
+                let child_point = wheel_child_hit_point(wheel, child, point, origin)?;
+                self.hit_test_render(child, child_point, origin)
+            });
         }
         (child_hit, target)
     }
@@ -932,18 +2031,108 @@ impl WidgetTree {
     }
 
     fn hides_render_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        matches!(kind, RenderKind::Visibility { visible: false, .. })
-            || flow_child_hidden(kind)
-            || matches!(kind, RenderKind::Opacity { alpha, controller }
-                if incular_rendering::opacity_is_transparent(
-                    controller.as_ref().map_or(*alpha, OpacityController::opacity)
-                ))
-            || (matches!(kind, RenderKind::FittedBox { .. }) && !self.fitted_content_is_visible(id))
-            || (matches!(
-                kind,
-                RenderKind::Transform { .. } | RenderKind::Affine { .. }
-                    | RenderKind::Scale { .. } | RenderKind::Rotation { .. }
-            ) && self.hides_transform_paint(id))
+        self.parks_hidden_child_paint(id, kind)
+    }
+
+    pub(super) fn parks_hidden_child_paint(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
+        match kind {
+            RenderKind::Visibility { visible, .. } => !visible,
+            RenderKind::Opacity { .. } => {
+                effective_opacity(kind).is_some_and(incular_rendering::opacity_is_transparent)
+            }
+            RenderKind::FittedBox { .. } => !self.fitted_content_is_visible(id),
+            RenderKind::Transform { .. } => {
+                flow_child_hidden(kind)
+                    || kind.collapses_source_matrix_paint()
+                    || self.hides_transform_paint(id)
+            }
+            RenderKind::Affine { .. } | RenderKind::Scale { .. } | RenderKind::Rotation { .. } => {
+                self.hides_transform_paint(id)
+            }
+            _ => false,
+        }
+    }
+
+    pub(super) fn resume_geometry_paint(&mut self, id: RenderObjectId, kind: &RenderKind) {
+        if !matches!(
+            kind,
+            RenderKind::Transform { .. }
+                | RenderKind::Affine { .. }
+                | RenderKind::Scale { .. }
+                | RenderKind::Rotation { .. }
+        ) {
+            // FittedBox geometry changes go through layout, which already
+            // schedules the branch and reconnects its pictures.
+            return;
+        }
+        if self.has_parked_paint(id) && !self.parks_hidden_child_paint(id, kind) {
+            // A compositor-only change can make deferred child paint
+            // visible without ever dirtying layout or replacing its painter.
+            self.propagate_subtree_paint(id);
+        }
+    }
+
+    pub(super) fn resume_parked_paint(&mut self, id: RenderObjectId) {
+        if self.has_parked_paint(id) {
+            self.propagate_subtree_paint(id);
+        }
+    }
+
+    fn has_parked_paint(&self, id: RenderObjectId) -> bool {
+        let node = self.render_live(id, "deferred paint render remains live");
+        !node.subtree_needs_paint
+            && (node.dirty.contains(DirtyFlags::PAINT)
+                || visible_paint_children(node).iter().any(|child| {
+                    self.renders.get(child.0).is_some_and(|child| {
+                        child.participates_in_paint() && child.subtree_needs_paint
+                    })
+                }))
+    }
+
+    pub(super) fn update_render_opacity(&mut self, id: RenderObjectId, alpha: f32) -> bool {
+        let alpha = incular_rendering::flutter_layer_opacity(alpha);
+        let layer = self
+            .render_live(id, "opacity render remains live")
+            .object
+            .layers
+            .opacity();
+        match (layer, alpha == 0.) {
+            (None, true) => return false,
+            (Some(layer), false) => return self.compositor.update_opacity(layer, alpha),
+            _ => {}
+        }
+        let next = (alpha != 0.).then(|| self.compositor.create_opacity(alpha));
+        self.render_live_mut(id, "opacity render remains live")
+            .object
+            .layers
+            .set_opacity_layer(next);
+        let element = self
+            .element_for_render(id)
+            .expect("opacity has a live element");
+        self.sync_render_children(element);
+        if let Some(retired) = layer {
+            // Detach its children, not their retained pictures. The next
+            // frame releases the renderer's cached source for this layer.
+            self.compositor.set_children(retired, Vec::new());
+            self.compositor.remove(retired);
+        }
+        if next.is_some() {
+            let node = self.render_live(id, "revealed opacity remains live");
+            if node.dirty.contains(DirtyFlags::PAINT) {
+                // Sync already restores descendant dirt; the opacity proxy
+                // itself can still have pending work from its first frame.
+                self.propagate_subtree_paint(id);
+            }
+            #[cfg(debug_assertions)]
+            {
+                let widget = self
+                    .element_live(element, "opacity remains live")
+                    .widget
+                    .clone();
+                self.register_layer_debug_creator(element, &widget);
+            }
+        }
+        true
     }
 
     fn hides_transform_paint(&self, id: RenderObjectId) -> bool {
@@ -958,12 +2147,20 @@ impl WidgetTree {
         }
         // A finite singular ImageFilter.matrix has no raster output, but
         // Flutter still records its untransformed child in the filter layer.
-        !self.renders.get(id.0)
+        !self
+            .renders
+            .get(id.0)
             .and_then(|node| node.object.layers.content())
             .and_then(|layer| self.compositor.layer(layer))
-            .is_some_and(|(kind, _)| matches!(
-                kind, incular_rendering::LayerKind::Transform { sampling: Some(_), .. }
-            ))
+            .is_some_and(|(kind, _)| {
+                matches!(
+                    kind,
+                    incular_rendering::LayerKind::Transform {
+                        sampling: Some(_),
+                        ..
+                    }
+                )
+            })
     }
 
     /// Whether a render object paints the given direct child at its
@@ -973,10 +2170,19 @@ impl WidgetTree {
     pub fn paints_child(&self, parent: RenderObjectId, child: RenderObjectId) -> bool {
         self.renders.get(parent.0).is_some_and(|node| {
             let visible = match node.object.kind() {
-                RenderKind::Opacity { controller: Some(controller), .. } => controller.opacity() > 0.,
+                RenderKind::Opacity {
+                    controller: Some(controller),
+                    ..
+                } => controller.opacity() > 0.,
                 kind => !self.hides_render_paint(parent, kind),
             };
-            !node.parked && visible && visible_paint_children(node).contains(&child)
+            node.participates_in_paint()
+                && visible
+                && visible_paint_children(node).contains(&child)
+                && self
+                    .renders
+                    .get(child.0)
+                    .is_some_and(RenderNode::participates_in_paint)
         })
     }
 
@@ -986,7 +2192,7 @@ impl WidgetTree {
     /// skipped whole: its retained pictures stay attached as they are.
     pub(super) fn paint_render_inner(&mut self, id: RenderObjectId) {
         let node = self.render_live(id, "retained render must remain live");
-        if node.parked || !node.subtree_needs_paint {
+        if !node.participates_in_paint() || !node.subtree_needs_paint {
             self.diagnostics.display_lists_reused += 1;
             return;
         }
@@ -994,12 +2200,31 @@ impl WidgetTree {
         let _node_guard = self.guard_render(FramePhase::Paint, id, constraints);
         self.diagnostics.paint_visits += 1;
         let node = self.render_live(id, "retained render must remain live");
-        if self.hides_render_paint(id, node.object.kind())
-            || node.parent_sliver_layers.as_ref().is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
+        if self.parks_hidden_child_paint(id, node.object.kind()) || node.sliver_scope_hides_paint()
         {
-            // Hidden or singular content keeps its pending paint until it is shown.
+            // Keep the branch's dirty flags for reveal, but do not
+            // leave visible ancestor boundaries waiting on it.
+            self.render_live_mut(id, "hidden render must remain live")
+                .subtree_needs_paint = false;
             return;
         }
+        let needs_snapshot = matches!(node.object.kind(), RenderKind::RepaintBoundary)
+            && ((!self.snapshot_boundaries.is_empty() && self.snapshot_boundaries.contains(&id))
+                || (!self.frozen_snapshots.is_empty() && self.frozen_snapshots.contains_key(&id)));
+        let capture = if needs_snapshot {
+            match self.begin_snapshot_paint(id) {
+                snapshot::SnapshotPaint::Retained => return,
+                snapshot::SnapshotPaint::Live(Some(painter)) => {
+                    self.paint_snapshot_live(id, &painter);
+                    return;
+                }
+                snapshot::SnapshotPaint::Live(None) => None,
+                snapshot::SnapshotPaint::Capture(config) => Some(config),
+            }
+        } else {
+            None
+        };
+        let node = self.render_live(id, "retained render must remain live");
         if node.dirty.contains(DirtyFlags::PAINT) {
             if node.flow_paint_order().is_some() {
                 self.paint_flow(id);
@@ -1011,16 +2236,16 @@ impl WidgetTree {
             self.repaint_pictures(id);
             #[cfg(feature = "devtools")]
             self.devtools_trace_end(trace);
+        } else if self.editable_paint_pending(id) {
+            self.repaint_editable_painter_parts(id);
         } else {
             self.diagnostics.display_lists_reused += 1;
         }
         // Invoke child painters in the same back-to-front order that the
         // compositor uses for their layers. Only mixed sliver viewports
         // whose children need reordering allocate a slot list.
-        let slots = self.viewport_paint_slots(
-            id,
-            self.render_live(id, "retained render must remain live"),
-        );
+        let slots =
+            self.viewport_paint_slots(id, self.render_live(id, "retained render must remain live"));
         for index in 0.. {
             let slot = match &slots {
                 Some(slots) => match slots.get(index) {
@@ -1035,16 +2260,30 @@ impl WidgetTree {
             else {
                 break;
             };
+            // A clean child returns at once; skip the recursion guard for
+            // it, since a long list repaints one row among thousands.
+            if self
+                .renders
+                .get(child.0)
+                .is_some_and(|child| !child.participates_in_paint() || !child.subtree_needs_paint)
+            {
+                self.diagnostics.display_lists_reused += 1;
+                continue;
+            }
             self.paint_render(child);
+        }
+        if let Some(config) = capture {
+            self.finish_snapshot_paint(id, config);
         }
         // Read the children again rather than trusting their returns: paint
         // callbacks may request paint on a sibling that was already visited.
         let node = self.render_live(id, "retained render must remain live");
         let pending = node.dirty.contains(DirtyFlags::PAINT)
+            || self.editable_paint_pending(id)
             || visible_paint_children(node).iter().any(|child| {
                 self.renders
                     .get(child.0)
-                    .is_some_and(|child| !child.parked && child.subtree_needs_paint)
+                    .is_some_and(|child| child.participates_in_paint() && child.subtree_needs_paint)
             });
         self.render_live_mut(id, "retained render must remain live")
             .subtree_needs_paint = pending;
@@ -1067,11 +2306,252 @@ impl WidgetTree {
         else {
             return;
         };
-        for rect in selection_rects(layout, selection, 0., 0., 0.) {
+        let RenderKind::Text {
+            selection_color,
+            text,
+            ..
+        } = self.render_live(id, "selected paragraph").object.kind()
+        else {
+            return;
+        };
+        for rect in self
+            .paragraph_fragment_ranges(id, text.len())
+            .filter_map(|fragment| super::text::intersect_paragraph_selection(fragment, selection))
+            .flat_map(|range| selection_rects(layout, range, 0., 0., 0.))
+        {
             cache.push(PaintCommand::Rect {
                 rect,
-                color: Color::rgba(72, 120, 220, 150),
+                color: *selection_color,
             });
+        }
+    }
+
+    fn editable_paint_pending(&self, id: RenderObjectId) -> bool {
+        let node = self.render_live(id, "retained render must remain live");
+        node.text_field_state()
+            .and_then(|state| state.editable_paint.as_ref())
+            .is_some_and(|record| record.pending != 0)
+    }
+
+    fn repaint_editable_painter_parts(&mut self, id: RenderObjectId) {
+        use incular_rendering::LayerKind;
+        let node = self.render_live(id, "retained editor must remain live");
+        let kind = node.object.shared_kind();
+        let size = node.size;
+        let layer = node.object.layers.picture.expect("editor picture layer");
+        let Some((LayerKind::Picture { display_list, .. }, _)) = self.compositor.layer(layer)
+        else {
+            self.repaint_pictures(id);
+            return;
+        };
+        let source = display_list.clone();
+        let RenderKind::TextField(field) = &*kind else {
+            unreachable!()
+        };
+        let Some(painters) = &field.painters else {
+            self.repaint_pictures(id);
+            return;
+        };
+        let state = self.text_field_state_live_mut(id);
+        let mut recording = state
+            .editable_paint
+            .take()
+            .expect("recorded editor painter passes");
+        let generation = recording.isolated_clip.map(|_| {
+            state.clip_picture_generation = state.clip_picture_generation.wrapping_add(1);
+            state.clip_picture_generation
+        });
+        let mut picture = std::mem::take(&mut self.paint_scratch);
+        picture.clear();
+        let copy = |target: &mut DisplayList, range: std::ops::Range<usize>| {
+            for i in range {
+                let mut command = source.commands()[i].clone();
+                if recording.isolated_clip == Some(i)
+                    && let Some(generation) = generation
+                    && let PaintCommand::PushClipRRect {
+                        isolation: Some(ref mut clip),
+                        ..
+                    } = command
+                {
+                    clip.generation = generation;
+                }
+                target.push(command);
+            }
+        };
+        let old = recording.slots.clone();
+        copy(&mut picture, 0..old[0].start);
+        for (slot, delegate) in [painters.background.as_ref(), painters.foreground.as_ref()]
+            .into_iter()
+            .enumerate()
+        {
+            let start = picture.commands().len();
+            if recording.pending & (1 << slot) == 0 {
+                copy(&mut picture, old[slot].clone());
+            } else if let Some(delegate) = delegate {
+                delegate.record(recording.context, &mut picture);
+            }
+            recording.slots[slot] = start..picture.commands().len();
+            let next = if slot == 0 {
+                old[1].start
+            } else {
+                source.commands().len()
+            };
+            copy(&mut picture, old[slot].end..next);
+        }
+        recording.pending = 0;
+        self.text_field_state_live_mut(id).editable_paint = Some(recording);
+        let bounds = painted_bounds(picture.commands(), size);
+        self.compositor
+            .update_picture_if_changed(layer, &picture, bounds);
+        self.paint_scratch = picture;
+    }
+
+    fn update_editable_handle_leaders(
+        &mut self,
+        id: RenderObjectId,
+        field: &TextFieldRender,
+        size: Size,
+    ) {
+        let Some(element) = self.element_for_render(id) else {
+            return;
+        };
+        let links = field.selection_handle_links.as_deref();
+        let positions = links
+            .and_then(|_| {
+                let selection = field.controller.selection_if_set()?;
+                let points = self.editable_selection_endpoints(
+                    element,
+                    selection,
+                    field.controller.caret_affinity(),
+                )?;
+                let clamp = |point: crate::TextSelectionPoint| {
+                    Offset::new(
+                        point.point.x.clamp(0., size.width),
+                        point.point.y.clamp(0., size.height),
+                    )
+                };
+                let start = points.first().copied().map(clamp);
+                let end = if selection.is_collapsed() {
+                    start
+                } else {
+                    points.get(1).copied().map(clamp)
+                };
+                Some([start, end])
+            })
+            .unwrap_or([None; 2]);
+        let node = self
+            .renders
+            .get_mut(id.0)
+            .expect("editable remains live during painting");
+        if node
+            .object
+            .layers
+            .update_editable_handle_leaders(&mut self.compositor, links, positions)
+        {
+            self.sync_render_children(element);
+        }
+    }
+
+    fn update_paragraph_handle_leaders(&mut self, id: RenderObjectId) {
+        use crate::render_object::RenderFeatureState;
+        use incular_text::{TextAffinity, TextSelection};
+
+        let node = self.render_live(id, "paragraph remains live during paint");
+        let RenderFeatureState::Text(state) = &node.object.feature else {
+            return;
+        };
+        let bindings = state.paragraph_handle_bindings().cloned();
+        if bindings.is_none()
+            && node
+                .object
+                .layers
+                .paragraph_handle_layer_ids()
+                .next()
+                .is_none()
+        {
+            return;
+        }
+        let Some(element) = self.element_for_render(id) else {
+            return;
+        };
+        let retired = bindings.as_ref().is_some_and(|bindings| {
+            self.paragraph_handle_owner(element).as_ref() != Some(&bindings.owner)
+        });
+        let selections = self.retained_paragraph_selections(element);
+        let logical_edges = self
+            .selection_area_ancestor(element)
+            .and_then(|area| self.static_selections.get(&area).copied());
+        let mut endpoints = Vec::new();
+        for binding in bindings
+            .as_deref()
+            .filter(|_| !retired)
+            .into_iter()
+            .flat_map(|bindings| &bindings.ranges)
+        {
+            let range = binding.range;
+            let Some(selection) = selections.iter().find_map(|selection| {
+                if selection.is_collapsed() {
+                    (range.start..=range.end)
+                        .contains(&selection.extent)
+                        .then_some(*selection)
+                } else {
+                    let intersection = super::text::intersect_paragraph_selection(
+                        range,
+                        TextRange::new(selection.start(), selection.end()),
+                    )?;
+                    Some(if selection.base <= selection.extent {
+                        TextSelection::new(intersection.start, intersection.end)
+                    } else {
+                        TextSelection::new(intersection.end, intersection.start)
+                    })
+                }
+            }) else {
+                continue;
+            };
+            let fallbacks = if selection.base <= selection.extent {
+                [TextAffinity::Downstream, TextAffinity::Upstream]
+            } else {
+                [TextAffinity::Upstream, TextAffinity::Downstream]
+            };
+            for (index, (link, byte)) in binding
+                .links
+                .iter()
+                .zip([selection.base, selection.extent])
+                .enumerate()
+            {
+                let Some(link) = link else {
+                    continue;
+                };
+                let affinity = logical_edges
+                    .and_then(|edges| {
+                        let point = if index == 0 || selection.is_collapsed() {
+                            edges.anchor
+                        } else {
+                            edges.extent
+                        };
+                        (point.element == element && point.byte == byte).then_some(point.affinity)
+                    })
+                    .unwrap_or(fallbacks[if selection.is_collapsed() { 0 } else { index }]);
+                if let Some((point, height)) =
+                    self.paragraph_caret_metrics(element, byte, affinity, 0.)
+                {
+                    endpoints.push((link.clone(), point + Offset::new(0., height)));
+                }
+            }
+        }
+        let node = self
+            .renders
+            .get_mut(id.0)
+            .expect("paragraph remains live during painting");
+        if retired && let RenderFeatureState::Text(state) = &mut node.object.feature {
+            state.set_paragraph_handle_bindings(None);
+        }
+        if node
+            .object
+            .layers
+            .update_paragraph_handle_leaders(&mut self.compositor, endpoints)
+        {
+            self.sync_render_children(element);
         }
     }
 
@@ -1086,21 +2566,92 @@ impl WidgetTree {
         // node, which then records into a fresh buffer.
         let mut picture = std::mem::take(&mut self.paint_scratch);
         picture.clear();
+        #[cfg(debug_assertions)]
+        let debug_image_flip = match kind.as_ref() {
+            RenderKind::Image {
+                image: Some(image),
+                debug_image_label,
+                ..
+            } if self.report_image_paint(image, size, debug_image_label.as_ref()) => Some(
+                CoreTransform::translation(Offset::new(0., size.height))
+                    .then(CoreTransform::scale_non_uniform(1., -1.)),
+            ),
+            _ => None,
+        };
+        #[cfg(debug_assertions)]
+        if let Some(transform) = debug_image_flip {
+            picture.push(PaintCommand::PushTransform { transform });
+        }
         let focus_ring = self.paint_kind(id, &kind, size, &mut picture);
+        #[cfg(debug_assertions)]
+        if debug_image_flip.is_some() {
+            picture.push(PaintCommand::PopTransform);
+        }
         // A picture may paint past its box (an offset box shadow, a stroke on
         // the edge); effect layers above it size their input from these
         // bounds, so they cover what was painted, as Flutter's layers do.
-        let bounds = if matches!(&*kind, RenderKind::Image { .. }) {
-            image_picture_bounds(picture.commands())
+        let bounds = if let RenderKind::CustomPaint {
+            tight_bounds: Some(bounds),
+            ..
+        } = &*kind
+        {
+            // Static framework masks specify what they paint independently
+            // of the layout size their siblings use.
+            *bounds
+        } else if matches!(&*kind, RenderKind::Image { .. }) {
+            #[cfg(debug_assertions)]
+            let bounds = if let Some(transform) = debug_image_flip {
+                let commands = picture.commands();
+                transform
+                    .transform_rect_bbox(image_picture_bounds(&commands[1..commands.len() - 1]))
+            } else {
+                image_picture_bounds(picture.commands())
+            };
+            #[cfg(not(debug_assertions))]
+            let bounds = image_picture_bounds(picture.commands());
+            bounds
         } else {
             painted_bounds(picture.commands(), size)
         };
         self.render_live_mut(id, "retained render must remain live")
             .dirty
             .remove(DirtyFlags::PAINT);
-        if let Some(layer) = picture_layer {
+        if matches!(&*kind, RenderKind::TwoDimensionalScrollView { .. }) {
+            let node = self
+                .renders
+                .get_mut(id.0)
+                .expect("painted grid must remain live");
+            if node
+                .object
+                .layers
+                .update_grid_edge_picture(&mut self.compositor, &picture, bounds)
+                && let Some(element) = self.element_for_render(id)
+            {
+                self.sync_render_children(element);
+            }
+        } else if let Some(layer) = picture_layer {
             self.compositor
                 .update_picture_if_changed(layer, &picture, bounds);
+        }
+        match &*kind {
+            RenderKind::TextField(field) => self.update_editable_handle_leaders(id, field, size),
+            RenderKind::Text { .. } => self.update_paragraph_handle_leaders(id),
+            _ => {}
+        }
+        #[cfg(debug_assertions)]
+        if matches!(&*kind, RenderKind::Image { .. }) {
+            let node = self
+                .renders
+                .get_mut(id.0)
+                .expect("image remains live while painting");
+            if node
+                .object
+                .layers
+                .update_debug_image_filter(&mut self.compositor, debug_image_flip.is_some())
+                && let Some(element) = self.element_for_render(id)
+            {
+                self.sync_render_children(element);
+            }
         }
         let node = self.render_live(id, "retained render must remain live");
         if let Some(layer) = node.object.layers.paragraph_selection_picture()
@@ -1115,7 +2666,8 @@ impl WidgetTree {
             if picture.commands().len() == 2 {
                 picture.clear();
             }
-            self.compositor.update_picture_if_changed(layer, &picture, bounds);
+            self.compositor
+                .update_picture_if_changed(layer, &picture, bounds);
         }
         if let Some(layer) = foreground_layer {
             picture.clear();
@@ -1174,10 +2726,57 @@ impl WidgetTree {
                 .object
                 .layers
                 .has_debug_foreground_picture();
-            if overflow || focus_color.is_some() || existing {
+            let clip_outline = self.debug_clip_outline(id);
+            let debug_padding = match kind.as_ref() {
+                RenderKind::Padding { padding }
+                    if self.debug_paint_padding || self.debug_paint_size =>
+                {
+                    Some(*padding)
+                }
+                _ => None,
+            };
+            let debug_sliver_padding = matches!(
+                kind.as_ref(),
+                RenderKind::SliverViewport { config } if self.viewport_needs_debug_padding(config)
+            );
+            let debug_size = self.debug_paint_size && size.width > 1. && size.height > 1.;
+            let debug_baselines = self.debug_paint_baselines
+                && size.width > 0.
+                && self
+                    .render_live(id, "debug baseline render remains live")
+                    .baseline
+                    .is_some();
+            if overflow
+                || focus_color.is_some()
+                || existing
+                || clip_outline.is_some()
+                || debug_padding.is_some()
+                || debug_sliver_padding
+                || debug_size
+                || debug_baselines
+            {
                 picture.clear();
+                let clip_label =
+                    clip_outline.map(|outline| self.paint_debug_clip_shape(outline, &mut picture));
+                if debug_size || debug_padding.is_some() {
+                    Self::paint_debug_box_outline(bounds, &mut picture);
+                }
+                if let Some(padding) = debug_padding {
+                    self.paint_debug_padding_box(id, bounds, padding, &mut picture);
+                }
+                if debug_sliver_padding && let RenderKind::SliverViewport { config } = kind.as_ref()
+                {
+                    let mut canvas = incular_rendering::Canvas::default();
+                    config.delegate.visit_debug_padding(&mut |outer, inner| {
+                        incular_rendering::debug_paint_padding(&mut canvas, outer, inner);
+                    });
+                    picture.extend_from(&canvas.finish());
+                }
                 if overflow {
                     self.paint_debug_overflow_indicator(id, &kind, size, &mut picture);
+                }
+                if debug_baselines {
+                    self.paint_debug_baselines(id, size.width, &mut picture);
                 }
                 if let Some(color) = focus_color
                     && size.width > 0.0
@@ -1188,8 +2787,23 @@ impl WidgetTree {
                         border: Border::new(3.0, color),
                     });
                 }
-                let bounds = painted_bounds(picture.commands(), size);
-                let node = self.renders.get_mut(id.0).expect("render remains live while painting");
+                let mut bounds = painted_bounds(picture.commands(), size);
+                if let Some(label) = clip_label {
+                    let left = bounds.origin.x.min(label.origin.x);
+                    let top = bounds.origin.y.min(label.origin.y);
+                    let right = (bounds.origin.x + bounds.size.width)
+                        .max(label.origin.x + label.size.width);
+                    let bottom = (bounds.origin.y + bounds.size.height)
+                        .max(label.origin.y + label.size.height);
+                    bounds = Rect::from_origin_size(
+                        Offset::new(left, top),
+                        Size::new(right - left, bottom - top),
+                    );
+                }
+                let node = self
+                    .renders
+                    .get_mut(id.0)
+                    .expect("render remains live while painting");
                 let resync = node.object.layers.update_debug_foreground_picture(
                     &mut self.compositor,
                     &picture,
@@ -1240,6 +2854,7 @@ impl WidgetTree {
             Color::rgba(145, 65, 190, 230),
             Color::rgba(20, 155, 155, 230),
         ];
+        let platform = incular_config::TargetPlatform::current();
         let mut message = String::new();
         while let Some((id, depth)) = stack.pop() {
             if painted >= limit {
@@ -1249,23 +2864,47 @@ impl WidgetTree {
                 continue;
             };
             painted = painted.saturating_add(1);
-            let color = colors[depth % colors.len()];
             let bounds = node.bounds;
-            if bounds.size.width > 0.0 || bounds.size.height > 0.0 {
-                output.push(PaintCommand::Border {
-                    rrect: RRect::uniform(bounds, 2.0),
-                    border: Border::new(1.0, color),
-                });
-            }
-            message.clear();
-            semantics_debug_message(node, &mut message);
             for child in node.children.iter().rev() {
                 stack.push((*child, depth.saturating_add(1)));
             }
+            if bounds.size.width <= 0. || bounds.size.height <= 0. {
+                continue;
+            }
+            let color = colors[depth % colors.len()];
+            output.push(PaintCommand::Border {
+                rrect: RRect::uniform(bounds, 2.0),
+                border: Border::new(1.0, color),
+            });
+            message.clear();
+            crate::semantics_debugger::write_message(node, platform, &mut message);
             if !message.is_empty() {
                 self.paint_semantics_debug_label(output, &label_style, bounds, &message);
             }
         }
+    }
+
+    /// Whether a debugger is mounted and needs an accessibility owner.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_semantics_debugger(&self) -> bool {
+        !self.tracked.semantics_debuggers.is_empty()
+    }
+
+    /// Returns actions from recognised debugger gestures, without holding
+    /// references into the widget arena while callbacks are dispatched.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn take_semantics_debugger_actions(&self) -> Vec<(Offset, SemanticAction)> {
+        let mut actions = Vec::new();
+        for &id in &self.tracked.semantics_debuggers {
+            if let Some(element) = self.elements.get(id.0)
+                && let WidgetKind::SemanticsDebugger { input, .. } = element.widget.kind()
+            {
+                input.drain_into(&mut actions);
+            }
+        }
+        actions
     }
 
     pub(super) fn semantics_debugger_config(&self) -> Option<(TextStyle, usize)> {
@@ -1277,6 +2916,10 @@ impl WidgetTree {
                 ..
             } = element.widget.kind()
             {
+                let render = self.renders.get(element.render.0)?;
+                if render.size.width <= 0. || render.size.height <= 0. {
+                    return None;
+                }
                 let mut parent = element.parent;
                 while let Some(ancestor) = parent {
                     if self.elements.get(ancestor.0).is_some_and(|element| {
@@ -1350,39 +2993,68 @@ impl WidgetTree {
         indicator.paint_glow(cache, size);
     }
 
-    pub(super) fn paint_scrollbar(&self, id: RenderObjectId, cache: &mut DisplayList) {
+    /// A scroll view's scrollbar as it paints now: geometry and the faded
+    /// track and thumb colors.
+    fn scrollbar_paint(&self, id: RenderObjectId) -> Option<(ScrollbarGeometry, Color, Color)> {
         // The same geometry pointer handling uses: along the scroll axis, and
         // absent where the scroll behavior gives the view no scrollbar.
-        let Some((controller, geometry)) = self.scrollbar_local_geometry(id) else {
-            return;
-        };
-        let style = controller.scrollbar_style();
+        let (controller, geometry) = self.scrollbar_local_geometry(id)?;
         if !geometry.visible {
-            return;
+            return None;
         }
         // Flutter's ScrollbarPainter paints nothing at opacity 0 and scales
         // the track and thumb colors by the fade otherwise.
         let opacity = self.scroll_state_live(id).fade.opacity();
         if opacity <= 0.0 {
-            return;
+            return None;
         }
+        let style = controller.scrollbar_style();
         let faded = |color: Color| Color {
             alpha: (f32::from(color.alpha) * opacity).round() as u8,
             ..color
         };
-        let thumb = faded(style.thumb_color);
-        let track = faded(style.track_color);
-        if track.alpha > 0 {
-            cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.track, style.width * 0.5),
-                brush: track.into(),
+        Some((geometry, faded(style.track_color), faded(style.thumb_color)))
+    }
+
+    /// Paints a scroll view's scrollbar track into its picture. The thumb
+    /// lives on its own layer ([`Self::sync_scrollbar_thumb`]).
+    ///
+    /// The neutral desktop ScrollBehavior creates a RawScrollbar without a
+    /// radius or shape. Rounded thumbs belong to explicitly styled controls
+    /// and must not change this decoration's edges.
+    pub(super) fn paint_scrollbar(&self, id: RenderObjectId, cache: &mut DisplayList) {
+        if let Some((geometry, track, _)) = self.scrollbar_paint(id)
+            && track.alpha > 0
+        {
+            cache.push(PaintCommand::Rect {
+                rect: geometry.track,
+                color: track,
             });
         }
-        if thumb.alpha > 0 {
-            cache.push(PaintCommand::RRect {
-                rrect: RRect::uniform(geometry.thumb, style.width * 0.5),
-                brush: thumb.into(),
-            });
+    }
+
+    /// Whether a scroll view's scrollbar paints a track now.
+    pub(super) fn scrollbar_track_visible(&self, id: RenderObjectId) -> bool {
+        self.scrollbar_paint(id)
+            .is_some_and(|(_, track, _)| track.alpha > 0)
+    }
+
+    /// Moves a scroll view's scrollbar thumb layer to where the thumb is
+    /// now. A thumb that only moves leaves every picture as it is.
+    pub(super) fn sync_scrollbar_thumb(&mut self, id: RenderObjectId) {
+        let thumb = self
+            .scrollbar_paint(id)
+            .filter(|(.., thumb)| thumb.alpha > 0)
+            .map(
+                |(geometry, _, color)| crate::render_object::ScrollbarThumbPaint {
+                    rect: geometry.thumb,
+                    color,
+                },
+            );
+        if let Some(node) = self.renders.get_mut(id.0) {
+            node.object
+                .layers
+                .update_scrollbar_thumb(&mut self.compositor, thumb);
         }
     }
 
@@ -1406,65 +3078,167 @@ impl WidgetTree {
             return;
         }
         let style = scrollbar.style();
-        let faded = |mut color: Color| {
-            color.alpha = (f32::from(color.alpha) * geometry.opacity).round() as u8;
-            color
-        };
-        let (track, border) = scrollbar.track_paint_colors();
-        let paint_fill = |cache: &mut DisplayList, rect, radius: Option<crate::Radius>, color| {
-            let color = faded(color);
-            if color.alpha == 0 {
-                return;
-            }
-            match radius {
-                None => cache.push(PaintCommand::Rect { rect, color }),
-                Some(radius) if radius.x == radius.y => cache.push(PaintCommand::RRect {
-                    rrect: RRect::uniform(rect, radius.x),
-                    brush: color.into(),
-                }),
-                Some(radius) => cache.push(PaintCommand::FillPath {
-                    path: Arc::new(crate::painting_effects::rrect_path(
-                        rect,
-                        crate::BorderRadius::all(radius),
-                    )),
-                    brush: color.into(),
-                    fill_rule: FillRule::NonZero,
-                }),
-            }
-        };
-        paint_fill(cache, geometry.track, style.track_radius, track);
-        let border = faded(border);
-        if border.alpha > 0 {
-            let (start, end) = scrollbar.track_inner_edge(geometry.track);
-            let mut line = Path::builder();
-            line.move_to(start);
-            line.line_to(end);
-            cache.push(PaintCommand::StrokePath {
-                path: Arc::new(line.build()),
-                brush: border.into(),
-                stroke: Stroke::default(),
-            });
+        crate::advanced_scrolling::paint_scrollbar(
+            cache,
+            geometry,
+            style,
+            scrollbar.track_paint_colors(),
+            scrollbar.track_inner_edge(geometry.track),
+            shape,
+        );
+    }
+    /// Finds all paint-visible candidates for an explicit inspector pick.
+    /// This is deliberately separate from pointer hit testing: an ignored
+    /// gesture target can still draw and should be inspectable.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_inspector_candidates(&self, point: Offset) -> Vec<(ElementId, Rect, f64)> {
+        use incular_core::{Matrix4, Point64, Rect64};
+
+        enum Walk {
+            Enter(RenderObjectId, Matrix4),
+            Exit {
+                element: Option<ElementId>,
+                start: usize,
+                size: Size,
+                paint: Matrix4,
+                own_hit: bool,
+                edge: bool,
+            },
         }
-        if let Some(shape) = shape.filter(|_| style.radius.is_none()) {
-            let mut canvas = incular_rendering::Canvas::default();
-            let fill = faded(style.thumb_color);
-            if fill.alpha > 0 {
-                let paint = incular_rendering::Paint::default().color(fill);
-                if shape.prefer_paint_interior() {
-                    shape.paint_interior(&mut canvas, geometry.thumb, &paint, None);
-                } else {
-                    let path = Arc::new(shape.outer_path(geometry.thumb));
-                    canvas.draw_path(path, &paint, FillRule::NonZero);
+
+        let Some(root) = self.root.and_then(|root| self.render_id(root)) else {
+            return Vec::new();
+        };
+        let point = Point64::new(f64::from(point.x), f64::from(point.y));
+        let mut work = vec![Walk::Enter(root, self.render_world_paint_matrix(root))];
+        let mut candidates = Vec::new();
+        while let Some(work_item) = work.pop() {
+            match work_item {
+                Walk::Enter(id, world) => {
+                    let Some(node) = self.renders.get(id.0) else {
+                        continue;
+                    };
+                    let kind = node.object.kind();
+                    if node.constraints.is_none()
+                        || !node.participates_in_paint()
+                        || self.hides_render_paint(id, kind)
+                        || (matches!(kind, RenderKind::Follower { .. })
+                            && !self.follower_content_visible(id))
+                    {
+                        continue;
+                    }
+                    let Some(inverse) = world.inverse_xy_plane() else {
+                        continue;
+                    };
+                    let projected = inverse.transform_point(point);
+                    let local = Offset::new(projected.x as f32, projected.y as f32);
+                    if !local.x.is_finite()
+                        || !local.y.is_finite()
+                        || !node.object.layers.accepts_clip_hit(kind, node.size, local)
+                        || node
+                            .parent_sliver_layers
+                            .as_ref()
+                            .is_some_and(|clips| clips.iter().any(|clip| !clip.contains(local)))
+                    {
+                        continue;
+                    }
+                    let own_hit = half_open_hit(node.size, local);
+                    // Flutter gives the two logical pixels nearest each edge
+                    // priority so a larger widget can still be selected.
+                    let edge = own_hit
+                        && (local.x < 2.
+                            || local.y < 2.
+                            || local.x >= node.size.width - 2.
+                            || local.y >= node.size.height - 2.);
+                    work.push(Walk::Exit {
+                        element: self.element_for_render(id),
+                        start: candidates.len(),
+                        size: node.size,
+                        paint: world,
+                        own_hit,
+                        edge,
+                    });
+                    let parent_content = world.multiply(self.inspector_content_paint_matrix(id));
+                    let child = |child| {
+                        Walk::Enter(
+                            child,
+                            self.inspector_child_paint_matrix(id, child, parent_content),
+                        )
+                    };
+                    if let Some(slots) = self.viewport_paint_slots(id, node) {
+                        work.extend(
+                            slots
+                                .into_iter()
+                                .filter_map(|slot| node.children.get(slot))
+                                .copied()
+                                .map(child),
+                        );
+                    } else {
+                        // Stack traversal is last-in, first-out: topmost
+                        // paint children are considered first.
+                        work.extend(visible_paint_children(node).iter().copied().map(child));
+                    }
+                }
+                Walk::Exit {
+                    element,
+                    start,
+                    size,
+                    paint,
+                    own_hit,
+                    edge,
+                } => {
+                    if let Some(element) = element
+                        && (own_hit || start != candidates.len())
+                    {
+                        let (width, height) = (f64::from(size.width), f64::from(size.height));
+                        let coefficients = paint.columns();
+                        let w = coefficients[15];
+                        if [
+                            w,
+                            w + coefficients[3] * width,
+                            w + coefficients[7] * height,
+                            w + coefficients[3] * width + coefficients[7] * height,
+                        ]
+                        .iter()
+                        .any(|&weight| !weight.is_finite() || weight <= 0.)
+                        {
+                            continue;
+                        }
+                        let rect = paint.transform_rect(Rect64::new(0., 0., width, height));
+                        let origin = Offset::new(rect.x0 as f32, rect.y0 as f32);
+                        if origin.x.is_finite()
+                            && origin.y.is_finite()
+                            && let Some(size) =
+                                Size::maybe_new(rect.width() as f32, rect.height() as f32)
+                        {
+                            candidates.push((
+                                element,
+                                edge,
+                                width * height,
+                                Rect::from_origin_size(origin, size),
+                            ));
+                        }
+                    }
                 }
             }
-            // Flutter fades the fill, but leaves a configured side unchanged
-            // while the scrollbar is visible.
-            shape.paint(&mut canvas, geometry.thumb);
-            cache.extend_from(&canvas.finish());
-        } else {
-            paint_fill(cache, geometry.thumb, style.radius, style.thumb_color);
         }
+        // Stable sort retains paint traversal among edges and among equal
+        // areas. The primary key is edge priority; other hits sort by area.
+        candidates.sort_by(|(_, edge_a, area_a, _), (_, edge_b, area_b, _)| {
+            edge_b.cmp(edge_a).then_with(|| {
+                if *edge_a && *edge_b {
+                    std::cmp::Ordering::Equal
+                } else {
+                    area_a.total_cmp(area_b)
+                }
+            })
+        });
+        candidates
+            .into_iter()
+            .map(|(element, _, area, bounds)| (element, bounds, area))
+            .collect()
     }
+
     pub(super) fn hit_test_render(
         &self,
         id: RenderObjectId,
@@ -1482,15 +3256,22 @@ impl WidgetTree {
             let (result, target) = self.collect_pointer_hit_render(id, point, origin, true, true);
             return result.content_hit.then_some(target).flatten();
         }
-        let kind = self
+        let mounted = self
             .element_for_render(id)
-            .and_then(|element| self.elements.get(element.0))
-            .map(|element| element.widget.kind());
+            .and_then(|element| self.elements.get(element.0));
+        let kind = mounted.map(|element| element.widget.kind());
+        if stale_navigation_fence(kind) {
+            return half_open_hit(node.size, point - self.hit_origin(id, node, origin))
+                .then_some(id);
+        }
         match kind {
             Some(WidgetKind::IgnorePointer { ignoring: true, .. }) => return None,
-            Some(WidgetKind::AbsorbPointer {
-                absorbing: true, ..
-            }) => {
+            Some(
+                WidgetKind::AbsorbPointer {
+                    absorbing: true, ..
+                }
+                | WidgetKind::SemanticsDebugger { .. },
+            ) => {
                 return half_open_hit(node.size, point - self.hit_origin(id, node, origin))
                     .then_some(id);
             }
@@ -1523,9 +3304,6 @@ impl WidgetTree {
             return None;
         }
         let current = self.hit_origin(id, node, origin);
-        if !hit_box_contains(node.object.kind(), kind, node.size, current, point) {
-            return None;
-        }
         if matches!(
             node.object.kind(),
             RenderKind::Visibility {
@@ -1536,20 +3314,68 @@ impl WidgetTree {
         ) {
             return None;
         }
-        let child_origin = hit_child_origin(node.object.kind(), current);
+        let child_origin = match node.object.kind() {
+            RenderKind::TextField(field) => {
+                current + super::text::editable_inline_origin(node, field).unwrap_or(Offset::ZERO)
+            }
+            kind => hit_child_origin(kind, current),
+        };
         let hit_children = self.hit_children(id, node);
-        for child in hit_children.iter().rev() {
-            if let Some(hit) = self.hit_test_render(*child, point, child_origin) {
+        let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
+        let child_hit =
+            match self.indexed_hit_order(id, node, &hit_children, children_point - child_origin) {
+                Some(order) => {
+                    self.hit_test_children(id, node, order, children_point, child_origin)
+                }
+                None => self.hit_test_children(
+                    id,
+                    node,
+                    hit_children.iter().rev().copied(),
+                    children_point,
+                    child_origin,
+                ),
+            };
+        if child_hit.is_some() {
+            return child_hit;
+        }
+        self_hit_after_children(kind, node.size, point - current, || {
+            mounted.and_then(|element| element.render_context.read::<TextDirection>())
+        })
+        .then_some(id)
+    }
+    /// The first of `children` (last painted first) that takes a hit at
+    /// `point`, given in `node`'s child space.
+    fn hit_test_children(
+        &self,
+        id: RenderObjectId,
+        node: &RenderNode,
+        children: impl Iterator<Item = RenderObjectId>,
+        point: Offset,
+        origin: Offset,
+    ) -> Option<RenderObjectId> {
+        for child in children {
+            let Some(child_point) = wheel_child_hit_point(node.wheel_state(), child, point, origin)
+            else {
+                continue;
+            };
+            if self.popup_is_grafted_in(child, id) {
+                let (result, target) =
+                    self.collect_pointer_hit_render(child, child_point, origin, true, true);
+                if result.content_hit && target.is_some() {
+                    return target;
+                }
+            } else if let Some(hit) = self.hit_test_render(child, child_point, origin) {
                 return Some(hit);
             }
         }
-        self_hit_after_children(kind, node.size, point - current).then_some(id)
+        None
     }
+
     /// Whether `point` lies outside `node`'s box and that alone rules out a
     /// hit anywhere in its subtree. Most children of a long list are rejected
     /// here, before any widget lookup. Nodes that hit-test through a
-    /// transform can place their content elsewhere. Gesture nodes defer
-    /// their bounds check to the actual widget's hit behavior.
+    /// transform can place their content elsewhere. A normal RenderBox
+    /// includes its top and left edges but not its right or bottom edges.
     fn misses_outside_bounds(
         &self,
         id: RenderObjectId,
@@ -1557,7 +3383,7 @@ impl WidgetTree {
         point: Offset,
         origin: Offset,
     ) -> bool {
-        if node.parked {
+        if !node.participates_in_paint() {
             return true;
         }
         if let Some(clips) = &node.parent_sliver_layers {
@@ -1566,19 +3392,40 @@ impl WidgetTree {
                 return true;
             }
         }
-        if matches!(
-            node.object.kind(),
-            RenderKind::Gesture | RenderKind::Positioned { .. }
-        ) || delegates_transformed_hits(node.object.kind())
+        if matches!(node.object.kind(), RenderKind::Positioned { .. })
+            || (delegates_transformed_hits(node.object.kind())
+                && !matches!(node.object.kind(), RenderKind::FittedBox { .. }))
         {
             return false;
         }
-        let current = self.hit_origin(id, node, origin);
-        !Rect::from_origin_size(current, node.size).contains(point)
-            || !node
-                .object
-                .layers
-                .accepts_clip_hit(node.object.kind(), node.size, point - current)
+        let local = point - self.hit_origin(id, node, origin);
+        let outside = !half_open_hit(node.size, local);
+        if outside
+            && matches!(node.object.kind(), RenderKind::LayoutBuilder)
+            && self.element_for_render(id).is_some_and(|element| {
+                matches!(
+                    self.elements
+                        .get(element.0)
+                        .map(|entry| entry.widget.kind()),
+                    Some(WidgetKind::LayoutBuilder {
+                        constraint_dependent: false,
+                        environment: None,
+                        ..
+                    })
+                )
+            })
+        {
+            // A component builder has no Flutter render box of its own.
+            // Its synthetic geometry must not block a transformed child
+            // outside the component's untransformed layout bounds.
+            return false;
+        }
+        outside
+            || (!matches!(node.object.kind(), RenderKind::Gesture)
+                && !node
+                    .object
+                    .layers
+                    .accepts_clip_hit(node.object.kind(), node.size, local))
     }
 
     fn transformed_hit_position(
@@ -1591,16 +3438,48 @@ impl WidgetTree {
         let kind = node.object.kind();
         let local = point - (origin + node.offset);
         let local = if hit_test_transforms_children(kind) {
-            self.child_content_transform(id).inverse_transform_point(local)?
+            if let Some(matrix) = kind.projective_content(node.size) {
+                let position = matrix.unproject_xy_plane(incular_core::Point64::new(
+                    f64::from(local.x),
+                    f64::from(local.y),
+                ))?;
+                // Like Flutter's inverse planar hit map, either finite
+                // nonzero divisor is valid. Camera clipping is paint-only;
+                // unproject_xy_plane already rejects the inverse horizon.
+                let local = Offset::new(position.x as f32, position.y as f32);
+                return (local.x.is_finite() && local.y.is_finite()).then_some((local, false));
+            }
+            let transform = self.child_content_transform(id);
+            let unprojected = transform.inverse_transform_point(local)?;
+            if matches!(kind, RenderKind::Transform { .. })
+                && (unprojected.x < 0. || unprojected.y < 0.)
+                && local == transform.transform_point(Offset::ZERO)
+            {
+                // The reported top-left is rounded to a view-space Offset.
+                // Its inverse can be just below zero on either axis. Preserve
+                // the actual inclusive corner without expanding any hit box.
+                Offset::ZERO
+            } else {
+                unprojected
+            }
         } else {
             local
         };
-        // Flutter RenderTransform forwards the hit without testing its
-        // own box, even when transformHitTests is false. A child Transform
-        // can move its real target outside that box. Other specialized
-        // render objects keep their explicit box/overflow policy.
-        if matches!(kind, RenderKind::Transform { .. }) {
+        // Flutter's RenderTransform and RenderFollowerLayer delegate the
+        // hit to the child without imposing a layout rectangle. A nested
+        // transform can move its actual target outside that rectangle.
+        if matches!(
+            kind,
+            RenderKind::Transform { .. } | RenderKind::Follower { .. }
+        ) {
             return Some((local, false));
+        }
+        if matches!(kind, RenderKind::FittedBox { .. }) {
+            let child = self.renders.get(node.children.first()?.0)?;
+            // FittedBox first gates on its own layout rectangle, then lets
+            // the child decide the hit in mapped coordinates. The child
+            // can itself transform content beyond its ordinary rectangle.
+            return (child.size.width > 0. && child.size.height > 0.).then_some((local, false));
         }
         let child_size = node
             .children
@@ -1612,44 +3491,221 @@ impl WidgetTree {
             .then_some((local, true))
     }
 
+    /// Reaches the target Overlay through its real hit-test ancestors,
+    /// not through its popup's declaration or its painted rectangle.
+    pub(super) fn hit_point_in_measured_overlay(
+        &self,
+        host: RenderObjectId,
+        mut point: Offset,
+    ) -> Option<Offset> {
+        let mut path = vec![host];
+        let mut current = host;
+        while !self.view_space_overlay_roots.contains(&current) {
+            let Some(parent) = self.renders.get(current.0)?.parent else {
+                break;
+            };
+            path.push(parent);
+            current = parent;
+        }
+        if let Some(space) = self.rendered_overlay_spaces.get(&current) {
+            point = self.hit_point_in_measured_overlay(space.host, point)?;
+        }
+        let mut origin = Offset::ZERO;
+        while let Some(id) = path.pop() {
+            let node = self.renders.get(id.0)?;
+            let kind = node.object.kind();
+            if self.misses_outside_bounds(id, node, point, origin)
+                || flow_child_hidden(kind)
+                || matches!(kind, RenderKind::Follower { .. }) && !self.follower_content_visible(id)
+                || matches!(
+                    kind,
+                    RenderKind::Visibility {
+                        visible: false,
+                        interactive: false,
+                        ..
+                    }
+                )
+            {
+                return None;
+            }
+            let widget = self
+                .element_for_render(id)
+                .and_then(|element| self.elements.get(element.0))
+                .map(|element| element.widget.kind());
+            if stale_navigation_fence(widget)
+                || matches!(
+                    widget,
+                    Some(
+                        WidgetKind::IgnorePointer { ignoring: true, .. }
+                            | WidgetKind::AbsorbPointer {
+                                absorbing: true,
+                                ..
+                            }
+                    )
+                )
+            {
+                return None;
+            }
+            let Some(&next) = path.last() else {
+                return Some(point - self.hit_origin(id, node, origin));
+            };
+            if !self.hit_children(id, node).contains(&next) {
+                return None;
+            }
+            if delegates_transformed_hits(kind) {
+                (point, _) = self.transformed_hit_position(id, node, point, origin)?;
+                origin = Offset::ZERO;
+            } else if matches!(kind, RenderKind::Positioned { .. }) {
+                origin = origin + node.offset;
+            } else {
+                let current = self.hit_origin(id, node, origin);
+                origin = match kind {
+                    RenderKind::TextField(field) => {
+                        current
+                            + super::text::editable_inline_origin(node, field)
+                                .unwrap_or(Offset::ZERO)
+                    }
+                    _ => hit_child_origin(kind, current),
+                };
+                point = self.matrix_scroll_child_point(node, point, current, origin);
+                point = wheel_child_hit_point(node.wheel_state(), next, point, origin)?;
+            }
+        }
+        None
+    }
+
+    /// Keep the ordinary viewport's own hit surface stationary, but give
+    /// its child visitor the inverse of the affine transform used by paint.
+    /// The shader-based warp deliberately never takes this path.
+    fn matrix_scroll_child_point(
+        &self,
+        node: &RenderNode,
+        point: Offset,
+        viewport: Offset,
+        plain_child_origin: Offset,
+    ) -> Offset {
+        self.automatic_matrix_content(node)
+            .and_then(|matrix| matrix.inverse_transform_point(point - viewport))
+            .map_or(point, |local| local + plain_child_origin)
+    }
+
     /// The same coordinate path used by hit testing, not by paint.
     /// Accumulating upwards avoids allocating a path for each listener.
     pub(super) fn pointer_world_to_local(&self, id: RenderObjectId) -> Option<CoreTransform> {
+        match self.pointer_local_mapping(id, false)? {
+            PointerLocalTransform::Affine(transform) => Some(transform),
+            PointerLocalTransform::Projective(_) => None,
+        }
+    }
+
+    pub(super) fn pointer_listener_mapping(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<PointerLocalTransform> {
+        self.pointer_local_mapping(id, true)
+    }
+
+    fn pointer_local_mapping(
+        &self,
+        id: RenderObjectId,
+        allow_projective: bool,
+    ) -> Option<PointerLocalTransform> {
+        use incular_core::Matrix4;
+
         let mut node = self.renders.get(id.0)?;
-        let mut local_to_world =
-            CoreTransform::translation(self.hit_origin(id, node, Offset::ZERO));
+        let mut affine = CoreTransform::translation(self.hit_origin(id, node, Offset::ZERO));
+        let mut projective: Option<Matrix4> = None;
         let mut current = id;
         while !self.view_space_overlay_roots.contains(&current) {
+            let child = current;
             let Some(parent) = node.parent else { break };
             current = parent;
             node = self.renders.get(parent.0)?;
             let origin = self.hit_origin(parent, node, Offset::ZERO);
-            let to_parent = if hit_test_transforms_children(node.object.kind()) {
+            let to_parent = if let Some(matrix) = self.automatic_matrix_content(node) {
+                CoreTransform::translation(origin).then(matrix)
+            } else if hit_test_transforms_children(node.object.kind()) {
                 CoreTransform::translation(origin).then(self.child_content_transform(parent))
             } else {
                 CoreTransform::translation(hit_child_origin(node.object.kind(), origin))
             };
-            local_to_world = to_parent.then(local_to_world);
+            if let Some(projection) = node
+                .object
+                .kind()
+                .projective_content(node.size)
+                .filter(|_| hit_test_transforms_children(node.object.kind()))
+            {
+                if !allow_projective {
+                    return None;
+                }
+                let projection =
+                    incular_gestures::RawPointerEvent::remove_perspective_transform(projection);
+                projective = Some(
+                    Matrix4::translation(f64::from(origin.x), f64::from(origin.y), 0.)
+                        .multiply(projection)
+                        .multiply(projective.unwrap_or_else(|| Matrix4::from_affine(affine))),
+                );
+            } else if allow_projective
+                && let Some(row) = node
+                    .wheel_state()
+                    .and_then(|wheel| wheel.projected_rows.iter().find(|row| row.render == child))
+            {
+                let row_projection =
+                    incular_gestures::RawPointerEvent::remove_perspective_transform(
+                        Matrix4::from_columns(row.flat_to_paint.values.map(f64::from)),
+                    );
+                projective = Some(
+                    Matrix4::from_affine(to_parent)
+                        .multiply(row_projection)
+                        .multiply(projective.unwrap_or_else(|| Matrix4::from_affine(affine))),
+                );
+            } else if let Some(projected) = &mut projective {
+                *projected = Matrix4::from_affine(to_parent).multiply(*projected);
+            } else {
+                affine = to_parent.then(affine);
+            }
         }
-        incular_gestures::HitTestTransform::Paint(local_to_world).resolve()
+        if let Some(space) = self.rendered_overlay_spaces.get(&current) {
+            let world = self.pointer_world_to_local(space.host)?.inverse()?;
+            if let Some(projected) = &mut projective {
+                *projected = Matrix4::from_affine(world).multiply(*projected);
+            } else {
+                affine = world.then(affine);
+            }
+        }
+        if let Some(projective) = projective {
+            if let Some(projected_affine) = projective.affine_xy_plane() {
+                affine = projected_affine;
+            } else {
+                return Some(PointerLocalTransform::Projective(Rc::new(
+                    projective.inverse_xy_plane()?,
+                )));
+            }
+        }
+        incular_gestures::HitTestTransform::Paint(affine)
+            .resolve()
+            .map(PointerLocalTransform::Affine)
     }
 
     /// Position of `node` in its parent's hit-test space, including the
     /// translations that place translated and persistent-header content.
     fn hit_origin(&self, id: RenderObjectId, node: &RenderNode, origin: Offset) -> Offset {
+        let placed = self.precise_sliver_placement(id, node).map_or_else(
+            || origin + node.offset,
+            |placement| placement.transform_point(origin),
+        );
         match node.object.kind() {
-            RenderKind::Translate { controller } => origin + node.offset + controller.offset(),
+            RenderKind::Translate { controller } => placed + controller.offset(),
             RenderKind::PersistentHeader {
                 controller,
                 axis,
                 reverse,
                 pinned,
             } => {
-                origin
-                    + node.offset
+                placed
                     + self.persistent_header_translation(id, controller, *axis, *reverse, *pinned)
             }
-            _ => origin + node.offset,
+            _ => placed,
         }
     }
 
@@ -1674,27 +3730,157 @@ impl WidgetTree {
         crate::scrolling::sliver_paint_slots(element.sliver_child_ids(), config.paint_order)
     }
 
-    /// A moving Flutter Scrollable can ignore pointer hits on its content
-    /// without taking the viewport's own recognizer out of the hit path. A
-    /// stop tap ends the old ballistic; that contact never hits a child.
+    /// A drag, ballistic or driven scroll can ignore hits on its content
+    /// without taking the viewport recognizer out of the hit path.
+    /// A press that is only holding remains interactive.
     fn viewport_ignores_child_pointers(&self, id: RenderObjectId, kind: &RenderKind) -> bool {
-        if self.input.scroll_flings.is_empty() {
-            return false;
-        }
         let controller = match kind {
             RenderKind::Scroll { controller, .. } => controller,
             RenderKind::SliverViewport { config } => &config.controller,
             RenderKind::ListWheelScrollView { config } => config.scroll_interaction().0,
+            RenderKind::TwoDimensionalScrollView { config } => {
+                return config
+                    .scroll_interactions()
+                    .iter()
+                    .any(|(controller, _, _, _)| {
+                        self.scroll_position_ignores_child_pointers(id, controller)
+                    });
+            }
             _ => return false,
         };
-        self.input.scroll_flings.iter().any(|driver| {
-            driver.ignores_child_pointers
-                && driver.controller == *controller
-                && driver.activity.is_current()
-                && driver.expected_revision == controller.revision()
-        }) && self
-            .element_for_render(id)
-            .is_some_and(|element| self.viewport_lease_live(element, controller))
+        self.scroll_position_ignores_child_pointers(id, controller)
+    }
+
+    fn scroll_position_ignores_child_pointers(
+        &self,
+        id: RenderObjectId,
+        controller: &ScrollController,
+    ) -> bool {
+        (controller.has_announced_pending_drive()
+            || (!self.input.scroll_brackets.is_empty() && controller.drag_suppresses_child_hits())
+            || self.input.scroll_flings.iter().any(|driver| {
+                driver.ignores_child_pointers
+                    && driver.controller == *controller
+                    && driver.activity.is_current()
+                    && driver.expected_revision == controller.revision()
+            }))
+            && self
+                .element_for_render(id)
+                .is_some_and(|element| self.viewport_lease_live(element, controller))
+    }
+
+    fn popup_is_grafted_in(&self, popup: RenderObjectId, parent: RenderObjectId) -> bool {
+        self.rendered_overlay_spaces
+            .get(&popup)
+            .and_then(|space| space.graft)
+            .is_some_and(|graft| graft.stack == parent)
+    }
+
+    /// The children of `node` (`children`, from [`Self::hit_children`]) that
+    /// can take a hit at `point`, given in the children's coordinate space,
+    /// last painted first; `None` when every child must be visited. A long
+    /// Flex visits only the children its [`ChildHitIndex`] places under the
+    /// point, plus those that can be hit outside their box.
+    ///
+    /// Callers walk the plain child list on `None` rather than through one
+    /// iterator type for both cases: the common short walk stays a slice
+    /// iteration.
+    ///
+    /// [`ChildHitIndex`]: super::hit_index::ChildHitIndex
+    #[inline]
+    fn indexed_hit_order<'a>(
+        &self,
+        id: RenderObjectId,
+        node: &'a RenderNode,
+        children: &[RenderObjectId],
+        point: Offset,
+    ) -> Option<impl Iterator<Item = RenderObjectId> + 'a> {
+        if children.len() < super::hit_index::MIN_INDEXED_CHILDREN {
+            return None;
+        }
+        self.child_hit_index(id, node, children)?
+            .candidates(point.x, point.y)
+            .map(|candidates| candidates.map(|index| node.children[index]))
+    }
+
+    /// The index over a long Flex's children, built on first use, or `None`
+    /// when `children` are not its whole child list in child order: grafted
+    /// popups and wheel projections place children elsewhere.
+    fn child_hit_index<'a>(
+        &self,
+        id: RenderObjectId,
+        node: &'a RenderNode,
+        children: &[RenderObjectId],
+    ) -> Option<&'a super::hit_index::ChildHitIndex> {
+        let RenderKind::Flex { flex, .. } = node.object.kind() else {
+            return None;
+        };
+        if children.len() != node.children.len()
+            || node.wheel_state().is_some()
+            || self
+                .rendered_overlay_spaces
+                .values()
+                .any(|space| space.graft.is_some_and(|graft| graft.stack == id))
+        {
+            return None;
+        }
+        let horizontal = flex.direction == Axis::Horizontal;
+        Some(node.hit_index.get_or_init(|| {
+            let children = node
+                .children
+                .iter()
+                .map(|&child| self.child_hit_extent(child, horizontal));
+            // An index dropped by an invalidation lends its buffers.
+            match self.spare_hit_index.take() {
+                Some(mut index) => {
+                    index.rebuild(horizontal, children);
+                    index
+                }
+                None => Box::new(super::hit_index::ChildHitIndex::build(horizontal, children)),
+            }
+        }))
+    }
+
+    /// `child`'s layout box along its parent's main axis, or `None` when it
+    /// can take hits outside that box.
+    ///
+    /// A layout builder with one child (every component's root) spans its
+    /// own box and its child's: a component builder hit-tests through its
+    /// synthetic box, so its child decides where it can be hit.
+    /// [`Self::invalidate_child_hit_index`] drops the index above such a
+    /// builder when its child moves.
+    fn child_hit_extent(&self, child: RenderObjectId, horizontal: bool) -> Option<(f32, f32)> {
+        let node = self.renders.get(child.0)?;
+        let kind = node.object.kind();
+        if matches!(
+            kind,
+            RenderKind::Positioned { .. }
+                | RenderKind::Translate { .. }
+                | RenderKind::PersistentHeader { .. }
+                | RenderKind::Follower { .. }
+        ) || delegates_transformed_hits(kind)
+            || self.precise_sliver_placement(child, node).is_some()
+        {
+            return None;
+        }
+        let (start, size) = if horizontal {
+            (node.offset.x, node.size.width)
+        } else {
+            (node.offset.y, node.size.height)
+        };
+        if !matches!(kind, RenderKind::LayoutBuilder) {
+            return Some((start, size));
+        }
+        let [inner] = node.children[..] else {
+            return None;
+        };
+        if self.measured_overlay_slots.contains_key(&child) {
+            return None;
+        }
+        let (inner_start, inner_size) = self.child_hit_extent(inner, horizontal)?;
+        let lowest = start.min(start + inner_start);
+        let highest = (start + size).max(start + inner_start + inner_size);
+        Some((lowest, highest - lowest))
     }
 
     /// Children in paint order, hit-tested in reverse. Sliver viewports paint
@@ -1704,10 +3890,33 @@ impl WidgetTree {
         id: RenderObjectId,
         node: &'a RenderNode,
     ) -> std::borrow::Cow<'a, [RenderObjectId]> {
-        if viewport_has_no_paint_extent(node.object.kind(), node.size)
+        if children_hidden_by_empty_extent(node)
             || self.viewport_ignores_child_pointers(id, node.object.kind())
         {
             return std::borrow::Cow::Borrowed(&[]);
+        }
+        if let Some(popups) = self.measured_overlay_slots.get(&id) {
+            let visible = visible_paint_children(node);
+            let mut combined = Vec::with_capacity(visible.len() + popups.len());
+            for &entry in visible {
+                combined.push(entry);
+                combined.extend(
+                    popups
+                        .iter()
+                        .filter_map(|&(owner, popup)| (owner == entry).then_some(popup)),
+                );
+            }
+            return std::borrow::Cow::Owned(combined);
+        }
+        if matches!(node.object.kind(), RenderKind::Stack { .. })
+            && let Some(popup) = self.independent_overlay_popup_child(id)
+        {
+            return visible_paint_children(node)
+                .iter()
+                .copied()
+                .filter(|&child| child != popup)
+                .collect::<Vec<_>>()
+                .into();
         }
         if let Some(slots) = self.viewport_paint_slots(id, node) {
             slots
@@ -1753,13 +3962,54 @@ impl WidgetTree {
         // The thumb runs along the scroll axis: a horizontal view gets a
         // horizontal thumb on its bottom edge, a reversed one starts at the
         // far end of the track.
-        let mut geometry = scrollbar_geometry_for_axis(
-            node.size,
-            &controller,
-            controller.scrollbar_style(),
-            axis,
-            reverse,
-        );
+        let style = controller.scrollbar_style();
+        let padding = behavior.automatic_scrollbar_padding;
+        let mut geometry = if padding == incular_config::EdgeInsets::ZERO {
+            let mut geometry =
+                scrollbar_geometry_for_axis(node.size, &controller, style, axis, reverse);
+            if behavior.vertical_scrollbar_on_left {
+                geometry.track.origin.x = 0.;
+                geometry.thumb.origin.x = 0.;
+            }
+            geometry
+        } else {
+            use crate::advanced_scrolling::raw_scrollbar::{RawScrollbarStyle, scrollbar_geometry};
+            use incular_config::AxisDirection;
+            let mut metrics = controller.metrics();
+            metrics.axis_direction = match (axis, reverse) {
+                (incular_config::Axis::Vertical, false) => AxisDirection::Down,
+                (incular_config::Axis::Vertical, true) => AxisDirection::Up,
+                (incular_config::Axis::Horizontal, false) => AxisDirection::Right,
+                (incular_config::Axis::Horizontal, true) => AxisDirection::Left,
+            };
+            let padded = scrollbar_geometry(
+                metrics,
+                controller.content_extent(),
+                RawScrollbarStyle {
+                    thickness: style.width.min(axis.cross_extent(node.size)).max(0.),
+                    min_thumb_extent: style.min_thumb_extent,
+                    min_overscroll_thumb_extent: style.min_thumb_extent,
+                    padding: Some(padding.into()),
+                    ..RawScrollbarStyle::default()
+                },
+                if behavior.vertical_scrollbar_on_left {
+                    TextDirection::Rtl
+                } else {
+                    TextDirection::Ltr
+                },
+                node.size,
+            );
+            ScrollbarGeometry {
+                visible: padded.visible,
+                track: padded.track,
+                thumb: padded.thumb,
+                min_scroll_extent: padded.min_scroll_extent,
+                max_scroll_extent: padded.max_scroll_extent,
+                thumb_travel: padded.thumb_travel,
+                axis,
+                reverse,
+            }
+        };
         // Flutter's `ScrollBehavior.buildScrollbar`: only desktop platforms,
         // and only while the behavior keeps scrollbars, get one; Material's
         // gives horizontal scroll views none.
@@ -1804,28 +4054,69 @@ impl WidgetTree {
         point: Offset,
         kind: crate::raw_input::PointerDeviceKind,
         for_hover: bool,
+        hit: &PointerHitTest,
     ) -> Option<RenderObjectId> {
         use crate::raw_input::PointerDeviceKind;
-        self.scroll_view_renders().into_iter().find(|&render| {
-            let Some((_, geometry)) = self.scrollbar_local_geometry(render) else {
-                return false;
+        if self.tracked.scroll_views.is_empty() {
+            return None;
+        }
+        // Start on the real frontmost path, not at the first allocated
+        // scroll viewport. An ancestor's foreground still paints over its
+        // descendants and takes precedence when their tracks overlap.
+        let mut found = None;
+        let mut current = hit.target();
+        while let Some(render) = current {
+            let Some(node) = self.renders.get(render.0) else {
+                break;
             };
-            if !geometry.visible {
-                return false;
+            if !node.parked
+                && let Some((_, geometry)) = self.scrollbar_local_geometry(render)
+                && geometry.visible
+                && let Some(local) = self.scrollbar_local_point(render, point)
+            {
+                let padded = scrollbar_min_interactive_rect(geometry.track, geometry.thumb);
+                let over = if self.scroll_state_live(render).fade.opacity() == 0.0 {
+                    for_hover
+                        && kind == PointerDeviceKind::Mouse
+                        && scrollbar_rect_contains(padded, local)
+                } else {
+                    match kind {
+                        PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => {
+                            scrollbar_rect_contains(padded, local)
+                        }
+                        _ => scrollbar_rect_contains(geometry.track, local),
+                    }
+                };
+                if over {
+                    found = Some(render);
+                }
             }
-            let Some(local) = self.scrollbar_local_point(render, point) else {
-                return false;
-            };
-            let padded = scrollbar_min_interactive_rect(geometry.track, geometry.thumb);
-            if self.scroll_state_live(render).fade.opacity() == 0.0 {
-                return for_hover && kind == PointerDeviceKind::Mouse && padded.contains(local);
-            }
-            match kind {
-                PointerDeviceKind::Touch | PointerDeviceKind::Trackpad => padded.contains(local),
-                _ => geometry.track.contains(local),
-            }
-        })
+            current = node.parent;
+        }
+        found
     }
+}
+
+/// Maps the contact back into the flat viewport coordinates expected
+/// by the live child's normal hit walk. The child still applies its own
+/// offset, bounds, clipping and pointer behavior after this projection.
+fn wheel_child_hit_point(
+    wheel: Option<&crate::render_object::RenderWheelState>,
+    child: RenderObjectId,
+    point: Offset,
+    viewport_origin: Offset,
+) -> Option<Offset> {
+    let Some(wheel) = wheel else {
+        return Some(point);
+    };
+    let row = wheel
+        .projected_rows
+        .iter()
+        .find(|row| row.render == child)?;
+    let flat = row
+        .flat_to_paint
+        .inverse_transform_point(point - viewport_origin)?;
+    Some(viewport_origin + flat)
 }
 
 /// `rect` expanded to include the `_kMinInteractiveSize` (48) square centred
@@ -1847,125 +4138,12 @@ pub(super) fn scrollbar_min_interactive_rect(rect: Rect, thumb: Rect) -> Rect {
     )
 }
 
-/// Writes the debugger's one-line description of `node` into `out`.
-fn semantics_debug_message(node: &SemanticNode, out: &mut String) {
-    out.push_str(semantic_role_name(node.role));
-    if let Some(label) = node.label.as_deref().filter(|label| !label.is_empty()) {
-        let _ = write!(out, " label={:?}", bounded_debug_text(label, 120));
-    }
-    if let Some(value) = node.value.as_deref().filter(|value| !value.is_empty()) {
-        let _ = write!(out, " value={:?}", bounded_debug_text(value, 120));
-    }
-    if let Some(description) = node
-        .description
-        .as_deref()
-        .filter(|description| !description.is_empty())
-    {
-        let _ = write!(
-            out,
-            " description={:?}",
-            bounded_debug_text(description, 120)
-        );
-    }
-    if let Some(checked) = node.state.checked {
-        let _ = write!(out, " checked={checked}");
-    }
-    if semantic_role_is_interactive(node.role) && !node.state.enabled {
-        out.push_str(" disabled");
-    }
-    if node.state.read_only {
-        out.push_str(" readOnly");
-    }
-    if let Some(index) = node.state.item_index {
-        let position = index.saturating_add(1);
-        let _ = match node.state.set_size {
-            Some(size) => write!(out, " position={position}/{size}"),
-            None => write!(out, " position={position}"),
-        };
-    }
-    if !node.actions.is_empty() {
-        let _ = write!(out, " actions={:?}", node.actions);
-    }
-}
-
-fn semantic_role_name(role: SemanticRole) -> &'static str {
-    match role {
-        SemanticRole::Button => "button",
-        SemanticRole::Text => "text",
-        SemanticRole::TextField => "text field",
-        SemanticRole::TextArea => "text area",
-        SemanticRole::List => "list",
-        SemanticRole::ListItem => "list item",
-        SemanticRole::Table => "table",
-        SemanticRole::Row => "row",
-        SemanticRole::Cell => "cell",
-        SemanticRole::ColumnHeader => "column header",
-        SemanticRole::ScrollView => "scroll view",
-        SemanticRole::GenericContainer => "container",
-        SemanticRole::Checkbox => "checkbox",
-        SemanticRole::Radio => "radio",
-        SemanticRole::RadioGroup => "radio group",
-        SemanticRole::Switch => "switch",
-        SemanticRole::Slider => "slider",
-        SemanticRole::Menu => "menu",
-        SemanticRole::MenuBar => "menu bar",
-        SemanticRole::Dialog => "dialog",
-        SemanticRole::AlertDialog => "alert dialog",
-        SemanticRole::Alert => "alert",
-        SemanticRole::Status => "status",
-        SemanticRole::Form => "form",
-        SemanticRole::Complementary => "complementary",
-        SemanticRole::ContentInfo => "content information",
-        SemanticRole::Main => "main",
-        SemanticRole::Navigation => "navigation",
-        SemanticRole::Region => "region",
-        SemanticRole::Image => "image",
-        SemanticRole::Heading => "heading",
-        SemanticRole::Link => "link",
-        SemanticRole::Group => "group",
-        SemanticRole::Tab => "tab",
-        SemanticRole::TabList => "tab list",
-        SemanticRole::TabPanel => "tab panel",
-        SemanticRole::MenuItem => "menu item",
-        SemanticRole::MenuItemCheckbox => "menu item checkbox",
-        SemanticRole::MenuItemRadio => "menu item radio",
-        SemanticRole::ProgressBar => "progress bar",
-        SemanticRole::Meter => "meter",
-        SemanticRole::SearchField => "search field",
-    }
-}
-
-fn semantic_role_is_interactive(role: SemanticRole) -> bool {
-    matches!(
-        role,
-        SemanticRole::Button
-            | SemanticRole::TextField
-            | SemanticRole::TextArea
-            | SemanticRole::Checkbox
-            | SemanticRole::Radio
-            | SemanticRole::Switch
-            | SemanticRole::Slider
-            | SemanticRole::Link
-            | SemanticRole::Tab
-            | SemanticRole::MenuItem
-            | SemanticRole::MenuItemCheckbox
-            | SemanticRole::MenuItemRadio
-            | SemanticRole::SearchField
-    )
-}
-
-fn bounded_debug_text(text: &str, limit: usize) -> std::borrow::Cow<'_, str> {
-    if text.chars().count() <= limit {
-        return text.into();
-    }
-    let mut result = text.chars().take(limit).collect::<String>();
-    result.push('…');
-    result.into()
-}
-
 /// Whether a render none of whose children claimed the point is itself the
 /// retained hit target.
 fn retained_self_hit(kind: Option<&WidgetKind>) -> bool {
+    if let Some(policy) = scroll_view_hit_policy(kind) {
+        return policy == crate::HitTestBehavior::Opaque;
+    }
     match kind {
         Some(WidgetKind::Gesture { behavior, .. }) => {
             *behavior != crate::gestures::HitTestBehavior::DeferToChild
@@ -1980,15 +4158,14 @@ fn retained_self_hit(kind: Option<&WidgetKind>) -> bool {
             // no hit child, must not intercept the retained tap target.
             match kind.mouse_region_opaque() {
                 Some(opaque) => opaque && kind.hit_test_behavior() == Opaque,
+                // A translucent RawGestureDetector still gets its raw
+                // entry, but with no hit child it does not block a painted
+                // sibling's ordinary gesture (e.g. the route barrier).
+                None if matches!(kind.as_ref(), RawInputKind::RawGestureDetector { .. }) => {
+                    kind.hit_test_behavior() == Opaque
+                }
                 None => kind.hit_test_behavior() != DeferToChild,
             }
-        }
-        // Flutter `Scrollable.hitTestBehavior` (default opaque).
-        Some(WidgetKind::Scroll {
-            hit_test_behavior, ..
-        }) => *hit_test_behavior != crate::gestures::HitTestBehavior::DeferToChild,
-        Some(WidgetKind::SliverViewport { config }) => {
-            config.hit_test_behavior != crate::gestures::HitTestBehavior::DeferToChild
         }
         // Positioned supplies parent layout data; it has no independent
         // hit surface when its child (for example IgnorePointer) declines.
@@ -2008,6 +4185,7 @@ fn hit_test_transforms_children(kind: &RenderKind) -> bool {
             transform_hit_tests: true,
             ..
         } | RenderKind::Scale { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::Follower { .. }
@@ -2025,9 +4203,7 @@ fn hit_child_origin(kind: &RenderKind, current: Offset) -> Offset {
             reverse,
             ..
         } => current + scroll_translation(controller, *axis, *reverse),
-        RenderKind::SliverViewport { config } => {
-            current + scroll_translation(&config.controller, config.axis, config.reverse)
-        }
+        RenderKind::SliverViewport { config } => current + sliver_scroll_translation(config),
         _ => current,
     }
 }
@@ -2060,16 +4236,27 @@ fn flow_child_hidden(kind: &RenderKind) -> bool {
 
 /// Destination blending can replace the destination even for transparent
 /// source pixels, but never in the space around a fitted image or tile.
-fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
+pub(crate) fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
     let zero = Rect::from_origin_size(Offset::ZERO, Size::ZERO);
     let (images, clip) = match commands {
-        [PaintCommand::PushClip { rect }, images @ .., PaintCommand::PopClip] => (images, Some(*rect)),
+        [
+            PaintCommand::PushClip { rect },
+            images @ ..,
+            PaintCommand::PopClip,
+        ] => (images, Some(*rect)),
+        [
+            PaintCommand::PushClipRRect { rrect, .. },
+            images @ ..,
+            PaintCommand::PopClip,
+        ] if rrect.radii == incular_rendering::CornerRadii::ZERO => (images, Some(rrect.rect)),
         _ => (commands, None),
     };
     let (images, transform) = match images {
-        [PaintCommand::PushTransform { transform }, images @ .., PaintCommand::PopTransform] => {
-            (images, Some(*transform))
-        }
+        [
+            PaintCommand::PushTransform { transform },
+            images @ ..,
+            PaintCommand::PopTransform,
+        ] => (images, Some(*transform)),
         _ => (images, None),
     };
     images
@@ -2092,7 +4279,10 @@ fn image_picture_bounds(commands: &[PaintCommand]) -> Rect {
             let top = a.origin.y.min(b.origin.y);
             let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
             let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
-            Rect::from_origin_size(Offset::new(left, top), Size::new(right - left, bottom - top))
+            Rect::from_origin_size(
+                Offset::new(left, top),
+                Size::new(right - left, bottom - top),
+            )
         })
         .unwrap_or(zero)
 }
@@ -2105,17 +4295,28 @@ fn painted_bounds(commands: &[PaintCommand], size: Size) -> Rect {
     const MAX_DEPTH: usize = 32;
     let mut transforms = [incular_core::Transform::IDENTITY; MAX_DEPTH];
     let mut depth = 0usize;
-    for command in commands {
+    // A copied scene may share pictures; walk their commands in place.
+    for command in incular_rendering::expand_pictures(commands) {
         let transform = transforms[depth];
         let local = match command {
-            PaintCommand::Rect { rect, .. } | PaintCommand::HardEdgeRect { rect, .. } => {
-                Some(*rect)
-            }
+            PaintCommand::Rect { rect, .. }
+            | PaintCommand::CanvasRect { rect, .. }
+            | PaintCommand::HardEdgeRect { rect, .. }
+            | PaintCommand::ClipBacking { bounds: rect, .. } => Some(*rect),
             PaintCommand::RRect { rrect, .. } | PaintCommand::Border { rrect, .. } => {
                 Some(rrect.rect)
             }
-            PaintCommand::FillPath { path, .. } => path.tight_bounds(),
-            PaintCommand::StrokePath { path, stroke, .. } => path.tight_bounds().map(|rect| {
+            PaintCommand::LayerImage { destination, .. } => Some(*destination),
+            PaintCommand::FillPath { path, .. }
+            | PaintCommand::HardEdgePath {
+                path, stroke: None, ..
+            } => path.tight_bounds(),
+            PaintCommand::StrokePath { path, stroke, .. }
+            | PaintCommand::HardEdgePath {
+                path,
+                stroke: Some(stroke),
+                ..
+            } => path.tight_bounds().map(|rect| {
                 let margin = stroke.width.max(0.) * 0.5 * stroke.miter_limit.max(1.);
                 Rect::from_origin_size(
                     Offset::new(rect.origin.x - margin, rect.origin.y - margin),

@@ -1,6 +1,7 @@
 use super::prelude::*;
 use super::resources::SharedGpuImage;
 use super::*;
+pub(crate) use crate::bind_layouts::{BindingKind, Layout, ResourceSet, SLOT_TABLE_BINDING};
 #[cfg(not(incular_d3d11))]
 use crate::built_in_shaders::*;
 #[cfg(incular_d3d11)]
@@ -12,17 +13,22 @@ use crate::d3d11::shaders::*;
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuInstance {
     pub(crate) rect: [f32; 4],
-    pub(crate) color: [f32; 4],
+    /// sRGB channels as recorded; the vertex fetch normalizes them.
+    pub(crate) color: [u8; 4],
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuGlyphInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
-    pub(crate) translation: [f32; 4],
+    pub(crate) translation: [f32; 2],
     pub(crate) surface: [f32; 4],
     pub(crate) uv: [f32; 4],
-    pub(crate) color: [f32; 4],
+    /// sRGB channels as recorded; the vertex fetch normalizes them.
+    pub(crate) color: [u8; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -32,41 +38,92 @@ pub(crate) struct GpuImageInstance {
     pub(crate) translation: [f32; 4],
     pub(crate) surface: [f32; 4],
     pub(crate) uv: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuRRectInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
-    pub(crate) translation: [f32; 4],
-    /// Target width/height and the square shader’s hard-coverage flag (z).
+    pub(crate) translation: [f32; 2],
+    /// Target width/height, hard coverage (z), and device-space mode (w):
+    /// 1 for exact filled-rectangle coverage, 2 for a translated sweep sample.
     pub(crate) surface: [f32; 4],
     /// Radii in physical pixels, TL/TR/BR/BL.
     pub(crate) radii: [f32; 4],
-    pub(crate) color_a: [f32; 4],
-    pub(crate) color_b: [f32; 4],
+    /// Solid fill as recorded sRGB bytes; the vertex fetch normalizes them
+    /// to exactly the `byte / 255` working values. Gradients ignore it.
+    pub(crate) color: [u8; 4],
     /// Gradient start/end in physical pixels, or radial center/radius.
     pub(crate) gradient: [f32; 4],
     /// x=kind (0 solid, 1 linear, 2 radial, 3 full sweep, 4 focal radial, 5 sweep sector),
     /// y=inside border width.
     pub(crate) options: [f32; 4],
-    /// x=tile mode; yzw=focal center/radius or y=sweep sector rotation.
+    /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
+}
+/// A solid-filled rounded rectangle as the GPU reads it: a
+/// [`GpuRRectInstance`] without the gradient lanes, which a solid fill never
+/// reads. 96 instead of 128 bytes per instance; solid batches, the common
+/// case, upload this form and draw through the `vs_solid` entry points.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct GpuSolidRRectInstance {
+    pub(crate) rect: [f32; 4],
+    pub(crate) affine: [f32; 4],
+    pub(crate) translation: [f32; 2],
+    pub(crate) surface: [f32; 4],
+    pub(crate) radii: [f32; 4],
+    pub(crate) color: [u8; 4],
+    pub(crate) options: [f32; 4],
+    pub(crate) slot: u32,
+}
+impl From<&GpuRRectInstance> for GpuSolidRRectInstance {
+    fn from(instance: &GpuRRectInstance) -> Self {
+        debug_assert_eq!(instance.options[0], 0., "solid rounded rectangle");
+        Self {
+            rect: instance.rect,
+            affine: instance.affine,
+            translation: instance.translation,
+            surface: instance.surface,
+            radii: instance.radii,
+            color: instance.color,
+            options: instance.options,
+            slot: instance.slot,
+        }
+    }
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuPathInstance {
     /// Physical-space affine linear matrix `[a, b, c, d]`.
     pub(crate) affine: [f32; 4],
-    /// Physical-space affine translation `[e, f]`.
+    /// Physical-space translation `[e, f]`; `zw` hold homogeneous W coefficients for a projected stroke.
     pub(crate) translation: [f32; 4],
+    /// Target width/height; z is the hard-edge flag (or W's constant term on projected strokes), w is the sweep sample scale.
     pub(crate) surface: [f32; 4],
     pub(crate) color: [f32; 4],
     pub(crate) gradient: [f32; 4],
     pub(crate) options: [f32; 4],
-    /// x=tile mode, yzw=focal center and radius.
+    /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
     pub(crate) gradient_ext: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
+impl GpuPathInstance {
+    pub(crate) fn hard_edges(mut self, snap_device_coordinates: bool) -> Self {
+        debug_assert!(self.options[1] >= 0.);
+        self.surface[2] = if snap_device_coordinates { 2. } else { 1. };
+        self
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuCompositeInstance {
@@ -80,6 +137,9 @@ pub(crate) struct GpuCompositeInstance {
     /// Optional rounded clip in framebuffer pixels (x, y, width, height).
     pub(crate) clip_rect: [f32; 4],
     pub(crate) clip_radii: [f32; 4],
+    /// Slot of the scene's slot table that moves or fades this draw;
+    /// zero outside every slot.
+    pub(crate) slot: u32,
 }
 
 #[repr(C)]
@@ -89,10 +149,24 @@ pub(crate) struct GpuSoftClip {
     pub(crate) rect: [f32; 4],
     /// Corner radii, or inverse unit-ellipse matrix for an affine ellipse.
     pub(crate) radii: [f32; 4],
-    /// Parent index and shape tag (0 rounded, 1 ellipse, 2 rect, 3 affine ellipse).
+    /// Parent index and shape tag (0 rounded, 1 ellipse, 2 rect,
+    /// 3 affine ellipse, 4 convex half-planes, 5 elliptical rounded rect,
+    /// 6 scan-converted convex path, 7 simple polygon, 8 rectangle pair,
+    /// 9 fixed straight scan, 10â€“12 rectangle holes, 13 fixed oval scan).
     pub(crate) link: [u32; 4],
 }
 
+/// Clip nodes per row of the clip table texture. Each node is three
+/// `Rgba32Uint` texels, so a row is 768 texels wide: within the 2048-texel
+/// minimum that WebGL2 adapters guarantee. Must match `soft_clip.wgsl`.
+#[cfg(not(incular_d3d11))]
+const SOFT_CLIPS_PER_ROW: usize = 256;
+#[cfg(not(incular_d3d11))]
+const SOFT_CLIP_TEXELS: usize = size_of::<GpuSoftClip>() / 16;
+
+/// Per-draw bindings for the clip table and its index uniforms. The table is
+/// a `Rgba32Uint` texture rather than a storage buffer because WebGL2 has no
+/// fragment storage buffers; `textureLoad` returns the exact bits.
 #[cfg(not(incular_d3d11))]
 #[derive(Clone)]
 pub(crate) struct SoftClipBindings {
@@ -100,23 +174,138 @@ pub(crate) struct SoftClipBindings {
     pub(crate) stride: u32,
 }
 
+/// The renderer's persistent clip table. Every pass is submitted right
+/// after it is encoded, so queue writes land in order and the table can be
+/// updated in place: only nodes that differ from what the texture already
+/// holds are written, and the texture and bind group are reallocated only
+/// when a frame needs more nodes than ever before.
 #[cfg(not(incular_d3d11))]
-impl SoftClipBindings {
-    pub(crate) fn create(
+pub(crate) struct SoftClipTable {
+    pub(crate) bindings: SoftClipBindings,
+    texture: wgpu::Texture,
+    /// The renderer's slot table, bound alongside the clips.
+    slots: wgpu::Buffer,
+    /// Nodes the texture holds, including the empty stack at index zero.
+    capacity: usize,
+    /// Nodes `1..` as last written to the texture.
+    uploaded: Vec<GpuSoftClip>,
+}
+
+#[cfg(not(incular_d3d11))]
+impl SoftClipTable {
+    /// An all-zero table. Node zero, the empty stack, is all zeros, so a new
+    /// texture needs no upload until a clip is pushed.
+    pub(crate) fn new(
         device: &wgpu::Device,
         layout: &wgpu::BindGroupLayout,
+        capacity: usize,
+        slots: &wgpu::Buffer,
+    ) -> Self {
+        let row = capacity.min(SOFT_CLIPS_PER_ROW);
+        let rows = capacity.div_ceil(SOFT_CLIPS_PER_ROW);
+        let capacity = row * rows;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("incular rounded clip stack"),
+            size: wgpu::Extent3d {
+                width: (row * SOFT_CLIP_TEXELS) as u32,
+                height: rows as u32,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba32Uint,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let bindings = SoftClipBindings::create(device, layout, &texture, capacity, slots);
+        Self {
+            bindings,
+            texture,
+            slots: slots.clone(),
+            capacity,
+            uploaded: Vec::new(),
+        }
+    }
+
+    /// Room for `nodes` plus the empty stack, rounded up so a stack that
+    /// grows by a few clips per frame does not reallocate every frame.
+    pub(crate) fn capacity_for(nodes: usize) -> usize {
+        (nodes + 1).next_power_of_two().max(SOFT_CLIPS_PER_ROW)
+    }
+
+    /// Makes the texture hold `nodes` at indices `1..`, writing only the
+    /// nodes that changed. Returns whether the table had to be reallocated.
+    pub(crate) fn update(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
         nodes: &[GpuSoftClip],
+        uploaded_bytes: &mut u64,
+    ) -> bool {
+        let grown = nodes.len() + 1 > self.capacity;
+        if grown {
+            let slots = self.slots.clone();
+            *self = Self::new(device, layout, Self::capacity_for(nodes.len()), &slots);
+        }
+        let unchanged = self
+            .uploaded
+            .iter()
+            .zip(nodes)
+            .take_while(|(held, node)| bytemuck::bytes_of(*held) == bytemuck::bytes_of(*node))
+            .count();
+        let mut first = unchanged;
+        while first < nodes.len() {
+            // Node `n` lives at table index `n + 1`; write one row segment.
+            let index = first + 1;
+            let row_end = (index / SOFT_CLIPS_PER_ROW + 1) * SOFT_CLIPS_PER_ROW;
+            let last = nodes.len().min(row_end - 1);
+            let bytes = bytemuck::cast_slice(&nodes[first..last]);
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: (index % SOFT_CLIPS_PER_ROW * SOFT_CLIP_TEXELS) as u32,
+                        y: (index / SOFT_CLIPS_PER_ROW) as u32,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytes,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes.len() as u32),
+                    rows_per_image: None,
+                },
+                wgpu::Extent3d {
+                    width: ((last - first) * SOFT_CLIP_TEXELS) as u32,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+            *uploaded_bytes += bytes.len() as u64;
+            first = last;
+        }
+        self.uploaded.truncate(unchanged);
+        self.uploaded.extend_from_slice(&nodes[unchanged..]);
+        grown
+    }
+}
+
+#[cfg(not(incular_d3d11))]
+impl SoftClipBindings {
+    fn create(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        texture: &wgpu::Texture,
+        count: usize,
+        slots: &wgpu::Buffer,
     ) -> Self {
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
-        let mut storage = Vec::with_capacity(nodes.len() + 1);
-        storage.push(GpuSoftClip::zeroed());
-        storage.extend_from_slice(nodes);
-        let masks = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("incular rounded clip stack"),
-            contents: bytemuck::cast_slice(&storage),
-            usage: wgpu::BufferUsages::STORAGE,
-        });
-        let mut indices = vec![0; storage.len() * stride as usize];
+        let masks = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut indices = vec![0; count * stride as usize];
         for (index, block) in indices.chunks_exact_mut(stride as usize).enumerate() {
             block[..4].copy_from_slice(&(index as u32).to_le_bytes());
         }
@@ -131,7 +320,7 @@ impl SoftClipBindings {
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: masks.as_entire_binding(),
+                    resource: wgpu::BindingResource::TextureView(&masks),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
@@ -140,6 +329,10 @@ impl SoftClipBindings {
                         offset: 0,
                         size: wgpu::BufferSize::new(16),
                     }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: SLOT_TABLE_BINDING,
+                    resource: slots.as_entire_binding(),
                 },
             ],
         });
@@ -168,19 +361,32 @@ pub(crate) struct GpuBlurParams {
     pub(crate) weights: [f32; BLUR_WEIGHT_SLOTS],
 }
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub(crate) struct GpuColorMatrixParams {
     pub(crate) matrix: [f32; 20],
-    /// `ColorFilterStage::encoded`: stage code, blend mode code, padding.
+    /// Stage code, blend mode, shader-specific opacity bits, and a
+    /// shader-specific mask.
     pub(crate) stage: [u32; 4],
     /// The premultiplied blend source of a blend stage.
     pub(crate) color: [f32; 4],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
+pub(crate) struct GpuImageColorParams {
+    /// For image draws, stage.w encodes the atlas blend mode plus one.
+    pub(crate) paint: GpuColorMatrixParams,
+    /// The premultiplied destination of a sprite's pre-paint color blend.
+    pub(crate) atlas_color: [f32; 4],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct BlurKernelKey {
-    pub(crate) sigma_bits: u32,
+    pub(crate) profile: BlurProfile,
+    /// Quantized Gaussian sigma bits or the integer coverage-mask window.
+    pub(crate) strength: u32,
     pub(crate) downsample_factor: u32,
+    pub(crate) radius: Option<u32>,
 }
 #[derive(Clone, Debug)]
 pub(crate) struct BlurKernel {
@@ -192,7 +398,10 @@ pub(crate) struct BlurKernel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum PathMeshKind {
     Fill(FillRule),
+    /// A finer outline for fills drawn above two device pixels per path unit.
+    DetailedFill(FillRule),
     HardEdgeRect,
+    VertexList,
     Stroke {
         width: u32,
         cap: LineCap,
@@ -201,6 +410,7 @@ pub(crate) enum PathMeshKind {
         // Linear local-to-device transform for one-pixel hairlines.
         // Translation cannot change the stroke mesh.
         device_linear: Option<[u64; 4]>,
+        extend_concave_fringe: bool,
     },
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -224,6 +434,9 @@ pub(crate) struct GpuPathMesh {
     pub(crate) vertices: wgpu::Buffer,
     pub(crate) indices: wgpu::Buffer,
     pub(crate) index_count: u32,
+    /// Local bounds of the mesh vertices before antialiasing extrusion,
+    /// `[x, y, width, height]`.
+    pub(crate) bounds: [f32; 4],
     pub(crate) last_used_frame: u64,
 }
 #[derive(Clone)]
@@ -236,8 +449,13 @@ pub(crate) struct GpuAtlasPage {
     pub(crate) _texture: wgpu::Texture,
     pub(crate) bind_group: wgpu::BindGroup,
 }
+pub(crate) struct GpuImageMips {
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) bytes: u64,
+}
 pub(crate) struct GpuImage {
     pub(crate) resource: Arc<SharedGpuImage>,
+    pub(crate) mips: Option<GpuImageMips>,
     pub(crate) bind_groups: HashMap<ImageSampling, wgpu::BindGroup>,
 }
 /// Resources that are immutable for a target format and can therefore be
@@ -247,15 +465,30 @@ pub(crate) struct GpuImage {
 pub(crate) struct SharedPipelineResources {
     pub(crate) rectangle_pipeline: DeferredPipeline,
     pub(crate) text_pipeline: DeferredPipeline,
+    pub(crate) clear_text_pipeline: DeferredPipeline,
     pub(crate) image_pipeline: DeferredPipeline,
+    pub(crate) filtered_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
     pub(crate) square_rect_pipeline: DeferredPipeline,
+    pub(crate) solid_rounded_rect_pipeline: DeferredPipeline,
+    pub(crate) solid_square_rect_pipeline: DeferredPipeline,
     pub(crate) path_pipeline: DeferredPipeline,
+    pub(crate) vertex_mesh_pipeline: DeferredPipeline,
+    pub(crate) filtered_path_pipeline: DeferredPipeline,
+    pub(crate) erase_path_pipeline: DeferredPipeline,
+    pub(crate) src_in_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) erase_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) dst_atop_rgb_path_pipeline: DeferredPipeline,
+    pub(crate) add_alpha_path_pipeline: DeferredPipeline,
+    pub(crate) covered_path_blend_pipelines: [DeferredPipeline; 4],
+    pub(crate) convex_path_pipeline: DeferredPipeline,
     pub(crate) composite_pipeline: DeferredPipeline,
     pub(crate) straight_alpha_present_pipeline: DeferredPipeline,
     pub(crate) fixed_blend_pipelines: Vec<DeferredPipeline>,
     pub(crate) blur_pipeline: DeferredPipeline,
     pub(crate) resample_pipeline: DeferredPipeline,
+    pub(crate) alpha_blur_pipeline: DeferredPipeline,
+    pub(crate) alpha_resample_pipeline: DeferredPipeline,
     pub(crate) color_matrix_pipeline: DeferredPipeline,
     pub(crate) blend_pipeline: DeferredPipeline,
     pub(crate) stencil_rrect_increment_pipeline: DeferredPipeline,
@@ -273,11 +506,10 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) composite_bind_group_layout: wgpu::BindGroupLayout,
     #[cfg(not(incular_d3d11))]
     pub(crate) soft_clip_layout: wgpu::BindGroupLayout,
-    #[cfg(not(incular_d3d11))]
-    pub(crate) no_soft_clip: SoftClipBindings,
     pub(crate) composite_sampler: wgpu::Sampler,
     pub(crate) blur_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) blur_sampler: wgpu::Sampler,
+    pub(crate) matrix_mip_sampler: wgpu::Sampler,
     pub(crate) tiled_blur_samplers: [wgpu::Sampler; 2],
     pub(crate) color_matrix_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) color_matrix_sampler: wgpu::Sampler,
@@ -289,14 +521,28 @@ impl SharedPipelineResources {
         [
             &self.rectangle_pipeline,
             &self.text_pipeline,
+            &self.clear_text_pipeline,
             &self.image_pipeline,
+            &self.filtered_image_pipeline,
             &self.rounded_rect_pipeline,
             &self.square_rect_pipeline,
+            &self.solid_rounded_rect_pipeline,
+            &self.solid_square_rect_pipeline,
             &self.path_pipeline,
+            &self.vertex_mesh_pipeline,
+            &self.filtered_path_pipeline,
+            &self.erase_path_pipeline,
+            &self.src_in_rgb_path_pipeline,
+            &self.erase_alpha_path_pipeline,
+            &self.dst_atop_rgb_path_pipeline,
+            &self.add_alpha_path_pipeline,
+            &self.convex_path_pipeline,
             &self.composite_pipeline,
             &self.straight_alpha_present_pipeline,
             &self.blur_pipeline,
             &self.resample_pipeline,
+            &self.alpha_blur_pipeline,
+            &self.alpha_resample_pipeline,
             &self.color_matrix_pipeline,
             &self.blend_pipeline,
             &self.stencil_rrect_increment_pipeline,
@@ -306,6 +552,7 @@ impl SharedPipelineResources {
         ]
         .into_iter()
         .chain(self.fixed_blend_pipelines.iter())
+        .chain(self.covered_path_blend_pipelines.iter())
         .filter(|pipeline| pipeline.is_created())
         .count()
     }
@@ -325,6 +572,14 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
     }
 }
 
+// Plus is used internally to add the covered source after a Src mask pass.
+pub(crate) const COVERED_PATH_BLEND_MODES: [BlendMode; 4] = [
+    BlendMode::DstOver,
+    BlendMode::SrcAtop,
+    BlendMode::Xor,
+    BlendMode::Plus,
+];
+
 /// Identifies exactly one production render pipeline class. This enum is the
 /// registry of deferred descriptors the renderer retains per target format.
 /// Each entry in [`pipeline_contracts`] supplies the complete GPU state used
@@ -333,13 +588,29 @@ impl From<ClipStencilDirection> for wgpu::StencilOperation {
 pub(crate) enum PipelineClass {
     Rectangle,
     Text,
+    ClearText,
     Image,
+    FilteredImage,
     RoundedRect,
     /// Rounded-rectangle instances without corner radii: the same streams
     /// and bindings through a fragment stage with no rounded distance field.
     SquareRect,
+    /// [`Self::RoundedRect`] and [`Self::SquareRect`] over compact solid
+    /// instances.
+    SolidRoundedRect,
+    SolidSquareRect,
     /// Retained tessellated geometry: Kurbo paths filled/stroked through Lyon.
     Path,
+    FilteredPath,
+    ErasePath,
+    SrcInRgbPath,
+    EraseAlphaPath,
+    DstAtopRgbPath,
+    AddAlphaPath,
+    CoveredPathBlend(BlendMode),
+    /// Analytic device-pixel coverage of a small solid convex polygon.
+    ConvexPath,
+    VertexMesh,
     /// Offscreen group composite (opacity, drop shadows).
     Composite,
     /// Premultiplied retained scene -> straight-alpha native presentation.
@@ -350,6 +621,11 @@ pub(crate) enum PipelineClass {
     Blur,
     /// Multi-scale blur resampling pass (downsample/upsample).
     Resample,
+    /// [`Self::Blur`] into a single-channel coverage target: drop-shadow
+    /// blurs keep only alpha, in the red channel.
+    AlphaBlur,
+    /// [`Self::Resample`] into a single-channel coverage target.
+    AlphaResample,
     /// Color-matrix filter pass.
     ColorMatrix,
     /// Shader-based artistic blend modes reading source and destination.
@@ -358,17 +634,23 @@ pub(crate) enum PipelineClass {
     PathClipMask(ClipStencilDirection),
 }
 
-/// Which shared bind-group layout the pipeline binds at `@group(0)`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ResourceSet {
-    None,
-    GlyphAtlas,
-    Images,
-    Gradients,
-    Composite,
-    BlurUniforms,
-    ColorMatrixUniforms,
-    DestinationBlend,
+/// The format of drop-shadow coverage targets: one byte per texel, the
+/// blurred alpha in the red channel.
+pub(crate) const COVERAGE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::R8Unorm;
+
+/// `GpuBlurParams::sampling_mode` bit of an effect pass that reads a colour
+/// source into a [`COVERAGE_FORMAT`] target: the shader writes the alpha it
+/// computed into every channel, so the target's red channel keeps it.
+pub(crate) const COVERAGE_OUTPUT: u32 = 256;
+
+impl PipelineClass {
+    /// The color target this class renders into, given the window format.
+    pub(crate) fn target_format(self, window: wgpu::TextureFormat) -> wgpu::TextureFormat {
+        match self {
+            Self::AlphaBlur | Self::AlphaResample => COVERAGE_FORMAT,
+            _ => window,
+        }
+    }
 }
 
 /// Which vertex/instance streams feed the vertex stage. Every pipeline binds
@@ -381,8 +663,21 @@ pub(crate) enum VertexStreams {
     GlyphInstances,
     ImageInstances,
     RRectInstances,
+    /// [`GpuSolidRRectInstance`]s, read by the shader's `vs_solid` entry.
+    SolidRRectInstances,
     PathInstances,
+    VertexMeshInstances,
     CompositeInstances,
+}
+
+impl VertexStreams {
+    /// The shader's vertex entry point that reads these streams.
+    pub(crate) const fn vertex_entry(self) -> &'static str {
+        match self {
+            Self::SolidRRectInstances => "vs_solid",
+            _ => "vs_main",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -423,8 +718,6 @@ pub(crate) struct PipelineContract {
     pub(crate) color_writes: wgpu::ColorWrites,
 }
 impl PipelineContract {
-    #[cfg(not(incular_d3d11))]
-    pub(crate) const VERTEX_ENTRY: &'static str = "vs_main";
     #[cfg(not(incular_d3d11))]
     pub(crate) const FRAGMENT_ENTRY: &'static str = "fs_main";
 }
@@ -490,13 +783,37 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
         PipelineContract {
+            class: PipelineClass::ClearText,
+            label: "incular glyph coverage clear pipeline",
+            shader_module_label: "incular text pipeline",
+            shader: TEXT_SHADER,
+            resources: ResourceSet::GlyphAtlas,
+            streams: VertexStreams::GlyphInstances,
+            // With an opaque input, source alpha is precisely the glyph
+            // coverage. DstOut multiplies destination by its complement.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
             class: PipelineClass::Image,
             label: "incular image pipeline",
             shader_module_label: "incular image pipeline",
             shader: IMAGE_SHADER,
             resources: ResourceSet::Images,
             streams: VertexStreams::ImageInstances,
-            blend: ColorBlend::StraightAlpha,
+            blend: ColorBlend::PremultipliedAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::FilteredImage,
+            label: "incular filtered image pipeline",
+            shader_module_label: "incular filtered image pipeline",
+            shader: FILTERED_IMAGE_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::ImageInstances,
+            blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },
@@ -523,10 +840,128 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
         PipelineContract {
+            class: PipelineClass::SolidRoundedRect,
+            label: "incular analytic solid rounded rectangle pipeline",
+            shader_module_label: "incular analytic rounded rectangle pipeline",
+            shader: RRECT_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::SolidRRectInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SolidSquareRect,
+            label: "incular analytic solid square rectangle pipeline",
+            shader_module_label: "incular analytic square rectangle pipeline",
+            shader: SQUARE_RECT_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::SolidRRectInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::VertexMesh,
+            label: "incular Canvas triangle mesh",
+            shader_module_label: "incular Canvas triangle scan",
+            shader: VERTEX_MESH_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::VertexMeshInstances,
+            blend: ColorBlend::PremultipliedAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
             class: PipelineClass::Path,
             label: "incular retained path pipeline",
             shader_module_label: "incular retained path shader",
             shader: PATH_SHADER,
+            resources: ResourceSet::Gradients,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::FilteredPath,
+            label: "incular filtered path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::ErasePath,
+            label: "incular destination-out path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            // DstOut ignores source RGB, so the shared straight-color
+            // shader is suitable. Its alpha already includes coverage.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SrcInRgbPath,
+            label: "incular source-in RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            // SrcAtop's RGB factors are DstAlpha, OneMinusSrcAlpha.
+            // Shader alpha here represents coverage, not source opacity.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::SrcAtop),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED
+                | wgpu::ColorWrites::GREEN
+                | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::EraseAlphaPath,
+            label: "incular erase alpha-only path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
+        },
+        PipelineContract {
+            class: PipelineClass::DstAtopRgbPath,
+            label: "incular destination-atop RGB path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstAtop),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::RED
+                | wgpu::ColorWrites::GREEN
+                | wgpu::ColorWrites::BLUE,
+        },
+        PipelineContract {
+            class: PipelineClass::AddAlphaPath,
+            label: "incular add alpha-only path pipeline",
+            shader_module_label: "incular filtered path shader",
+            shader: FILTERED_PATH_SHADER,
+            resources: ResourceSet::ColorMatrixUniforms,
+            streams: VertexStreams::PathInstances,
+            blend: ColorBlend::FixedPorterDuff(BlendMode::Plus),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALPHA,
+        },
+        PipelineContract {
+            class: PipelineClass::ConvexPath,
+            label: "incular analytic convex path pipeline",
+            shader_module_label: "incular analytic convex path shader",
+            shader: CONVEX_PATH_SHADER,
             resources: ResourceSet::Gradients,
             streams: VertexStreams::PathInstances,
             blend: ColorBlend::StraightAlpha,
@@ -578,6 +1013,28 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
         PipelineContract {
+            class: PipelineClass::AlphaBlur,
+            label: "incular coverage blur pipeline",
+            shader_module_label: "incular separable gaussian blur pipeline",
+            shader: BLUR_SHADER,
+            resources: ResourceSet::BlurUniforms,
+            streams: VertexStreams::EffectQuad,
+            blend: ColorBlend::Replace,
+            stencil: StencilRequirement::Disabled,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::AlphaResample,
+            label: "incular coverage resample pipeline",
+            shader_module_label: "incular effect resample pipeline",
+            shader: RESAMPLE_SHADER,
+            resources: ResourceSet::BlurUniforms,
+            streams: VertexStreams::EffectQuad,
+            blend: ColorBlend::Replace,
+            stencil: StencilRequirement::Disabled,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
             class: PipelineClass::ColorMatrix,
             label: "incular color matrix pipeline",
             shader_module_label: "incular color matrix pipeline",
@@ -600,6 +1057,17 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             color_writes: wgpu::ColorWrites::ALL,
         },
     ];
+    contracts.extend(COVERED_PATH_BLEND_MODES.map(|mode| PipelineContract {
+        class: PipelineClass::CoveredPathBlend(mode),
+        label: "incular covered path blend pipeline",
+        shader_module_label: "incular filtered path shader",
+        shader: FILTERED_PATH_SHADER,
+        resources: ResourceSet::ColorMatrixUniforms,
+        streams: VertexStreams::PathInstances,
+        blend: ColorBlend::FixedPorterDuff(mode),
+        stencil: StencilRequirement::ContentEqualKeep,
+        color_writes: wgpu::ColorWrites::ALL,
+    }));
     contracts.extend(PORTER_DUFF_BLEND_MODES.map(|mode| PipelineContract {
         class: PipelineClass::FixedBlend(mode),
         label: "incular fixed-function blend pipeline",
@@ -673,114 +1141,48 @@ pub(crate) struct SharedBindGroupLayoutsOwned {
 }
 impl SharedBindGroupLayoutsOwned {
     pub(crate) fn create(device: &wgpu::Device) -> Self {
-        let texture_float_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Texture {
-                sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                view_dimension: wgpu::TextureViewDimension::D2,
-                multisampled: false,
-            },
-            count: None,
-        };
-        let sampler_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-            count: None,
-        };
-        let uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        // Effect passes bind one parameter block of a ring with a dynamic
-        // offset, so a whole blur records into one encoder.
-        let dynamic_uniform_entry = |binding: u32| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: true,
-                min_binding_size: wgpu::BufferSize::new(std::mem::size_of::<GpuBlurParams>() as u64),
-            },
-            count: None,
-        };
-        let create = |label: &'static str, entries: &[wgpu::BindGroupLayoutEntry]| {
+        let create = |label: &'static str, layout: Layout| {
+            let entries: Vec<_> = layout
+                .iter()
+                .map(|&(binding, kind)| layout_entry(binding, kind))
+                .collect();
             device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some(label),
-                entries,
+                entries: &entries,
             })
         };
+        let layout =
+            |resources: ResourceSet| resources.layout().expect("the resource set binds group 0");
         Self {
             atlas: create(
                 "incular glyph atlas layout",
-                &[texture_float_entry(0), sampler_entry(1)],
+                layout(ResourceSet::GlyphAtlas),
             ),
-            images: create(
-                "incular image layout",
-                &[texture_float_entry(0), sampler_entry(1)],
-            ),
+            images: create("incular image layout", layout(ResourceSet::Images)),
             gradients: create(
                 "incular gradient lookup layout",
-                &[texture_float_entry(0), sampler_entry(1)],
+                layout(ResourceSet::Gradients),
             ),
             composite: create(
                 "incular opacity composite layout",
-                &[texture_float_entry(0), sampler_entry(1)],
+                layout(ResourceSet::Composite),
             ),
             blur: create(
                 "incular gaussian effect layout",
-                &[
-                    texture_float_entry(0),
-                    sampler_entry(1),
-                    dynamic_uniform_entry(2),
-                ],
+                layout(ResourceSet::BlurUniforms),
             ),
             color_matrix: create(
                 "incular color matrix layout",
-                &[texture_float_entry(0), sampler_entry(1), uniform_entry(2)],
+                layout(ResourceSet::ColorMatrixUniforms),
             ),
             destination_blend: create(
                 "incular destination blend layout",
-                &[
-                    texture_float_entry(0),
-                    texture_float_entry(1),
-                    sampler_entry(2),
-                ],
+                layout(ResourceSet::DestinationBlend),
             ),
             #[cfg(not(incular_d3d11))]
             soft_clip: create(
                 "incular rounded clip state layout",
-                &[
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 0,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Storage { read_only: true },
-                            has_dynamic_offset: false,
-                            min_binding_size: wgpu::BufferSize::new(
-                                std::mem::size_of::<GpuSoftClip>() as u64,
-                            ),
-                        },
-                        count: None,
-                    },
-                    wgpu::BindGroupLayoutEntry {
-                        binding: 1,
-                        visibility: wgpu::ShaderStages::FRAGMENT,
-                        ty: wgpu::BindingType::Buffer {
-                            ty: wgpu::BufferBindingType::Uniform,
-                            has_dynamic_offset: true,
-                            min_binding_size: wgpu::BufferSize::new(16),
-                        },
-                        count: None,
-                    },
-                ],
+                crate::bind_layouts::SOFT_CLIP,
             ),
         }
     }
@@ -812,8 +1214,17 @@ pub(crate) fn stream_layouts(
         VertexStreams::RRectInstances => {
             vec![Some(quad_layout()), Some(rrect_layout())]
         }
+        VertexStreams::SolidRRectInstances => {
+            vec![Some(quad_layout()), Some(solid_rrect_layout())]
+        }
         VertexStreams::PathInstances => {
             vec![Some(path_vertex_layout()), Some(path_instance_layout())]
+        }
+        VertexStreams::VertexMeshInstances => {
+            vec![
+                Some(vertex_mesh_layout()),
+                Some(vertex_mesh_instance_layout()),
+            ]
         }
         VertexStreams::CompositeInstances => {
             vec![Some(quad_layout()), Some(composite_layout())]
@@ -914,6 +1325,7 @@ pub(crate) fn create_contract_pipeline(
         ResourceSet::BlurUniforms => Some(layouts.blur),
         ResourceSet::ColorMatrixUniforms => Some(layouts.color_matrix),
         ResourceSet::DestinationBlend => Some(layouts.destination_blend),
+        ResourceSet::RawImageMip => unreachable!("the mip pass builds its own pipelines"),
     };
     #[cfg(incular_d3d11)]
     {
@@ -925,11 +1337,25 @@ pub(crate) fn create_contract_pipeline(
             contract.class,
             PipelineClass::Rectangle
                 | PipelineClass::Text
+                | PipelineClass::ClearText
                 | PipelineClass::Image
+                | PipelineClass::FilteredImage
                 | PipelineClass::RoundedRect
                 | PipelineClass::SquareRect
+                | PipelineClass::SolidRoundedRect
+                | PipelineClass::SolidSquareRect
                 | PipelineClass::Path
+                | PipelineClass::FilteredPath
+                | PipelineClass::ErasePath
+                | PipelineClass::SrcInRgbPath
+                | PipelineClass::EraseAlphaPath
+                | PipelineClass::DstAtopRgbPath
+                | PipelineClass::AddAlphaPath
+                | PipelineClass::CoveredPathBlend(_)
+                | PipelineClass::ConvexPath
+                | PipelineClass::VertexMesh
                 | PipelineClass::Composite
+                | PipelineClass::DestinationBlend
         );
         let bindings = [bind_group, Some(layouts.soft_clip)];
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -937,17 +1363,27 @@ pub(crate) fn create_contract_pipeline(
             bind_group_layouts: &bindings[..if uses_coverage { 2 } else { 1 }],
             immediate_size: 0,
         });
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some(contract.shader_module_label),
-            source: crate::built_in_shaders::decode(contract.shader),
-        });
+        let vertex_entry = contract.streams.vertex_entry();
+        let fragment_entry = if uses_coverage {
+            "fs_clipped"
+        } else {
+            PipelineContract::FRAGMENT_ENTRY
+        };
+        let (vertex_module, fragment_module) = shader_modules(
+            device,
+            contract.shader_module_label,
+            contract.shader,
+            contract.resources,
+            vertex_entry,
+            fragment_entry,
+        );
         let buffers = stream_layouts(contract.streams);
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(contract.label),
             layout: Some(&pipeline_layout),
             vertex: wgpu::VertexState {
-                module: &shader,
-                entry_point: Some(PipelineContract::VERTEX_ENTRY),
+                module: &vertex_module,
+                entry_point: Some(vertex_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 buffers: &buffers,
             },
@@ -955,12 +1391,8 @@ pub(crate) fn create_contract_pipeline(
             depth_stencil: depth_stencil_state(contract.stencil, stenciled),
             multisample: wgpu::MultisampleState::default(),
             fragment: Some(wgpu::FragmentState {
-                module: &shader,
-                entry_point: Some(if uses_coverage {
-                    "fs_clipped"
-                } else {
-                    PipelineContract::FRAGMENT_ENTRY
-                }),
+                module: &fragment_module,
+                entry_point: Some(fragment_entry),
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
                 targets: &[Some(color_target_state(
                     format,
@@ -976,8 +1408,9 @@ pub(crate) fn create_contract_pipeline(
 
 /// Creates every device-level render resource for one target format: shared
 /// bind-group layouts, samplers, the unit quad mesh, the solid-gradient LUT,
-/// and deferred production pipeline descriptors. Shader modules and pipelines
-/// are compiled on first use and shared by all windows using this format.
+/// and deferred production pipeline descriptors. Pipelines every frame uses
+/// start compiling on worker threads now; the rest compile on first use. All
+/// are shared by every window using this format.
 pub(crate) async fn create_shared_pipeline_resources(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -1007,8 +1440,6 @@ pub(crate) async fn create_shared_pipeline_resources(
         #[cfg(not(incular_d3d11))]
             soft_clip: soft_clip_layout,
     } = owned_bind_group_layouts.clone();
-    #[cfg(not(incular_d3d11))]
-    let no_soft_clip = SoftClipBindings::create(device, &soft_clip_layout, &[]);
     let atlas_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
         label: Some("incular glyph atlas sampler"),
         address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -1037,6 +1468,13 @@ pub(crate) async fn create_shared_pipeline_resources(
         mag_filter: wgpu::FilterMode::Linear,
         min_filter: wgpu::FilterMode::Linear,
         mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+        ..Default::default()
+    });
+    let matrix_mip_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("incular matrix trilinear sampler"),
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
         ..Default::default()
     });
     let tiled_blur_samplers =
@@ -1083,10 +1521,13 @@ pub(crate) async fn create_shared_pipeline_resources(
         &gradient_bind_group_layout,
         &gradient_sampler,
         &[[255, 255, 255, 255]; 1],
+        [1, 1],
     );
     let mut image_samplers = HashMap::new();
     for (sampling, filter) in [
         (ImageSampling::Linear, wgpu::FilterMode::Linear),
+        (ImageSampling::LinearMipmap, wgpu::FilterMode::Linear),
+        (ImageSampling::MatrixCubic, wgpu::FilterMode::Linear),
         (ImageSampling::Nearest, wgpu::FilterMode::Nearest),
     ] {
         image_samplers.insert(
@@ -1111,6 +1552,7 @@ pub(crate) async fn create_shared_pipeline_resources(
             let label = contract.label;
             let pipeline_device = device.clone();
             let layouts = layouts.clone();
+            let format = contract.class.target_format(format);
             let stencil_optional = contract.stencil == StencilRequirement::ContentEqualKeep;
             let pipeline =
                 DeferredPipeline::new(device, label, stencil_optional, move |stenciled| {
@@ -1132,10 +1574,24 @@ pub(crate) async fn create_shared_pipeline_resources(
     };
     let rectangle_pipeline = take_pipeline(PipelineClass::Rectangle);
     let text_pipeline = take_pipeline(PipelineClass::Text);
+    let clear_text_pipeline = take_pipeline(PipelineClass::ClearText);
     let image_pipeline = take_pipeline(PipelineClass::Image);
+    let filtered_image_pipeline = take_pipeline(PipelineClass::FilteredImage);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
     let square_rect_pipeline = take_pipeline(PipelineClass::SquareRect);
+    let solid_rounded_rect_pipeline = take_pipeline(PipelineClass::SolidRoundedRect);
+    let solid_square_rect_pipeline = take_pipeline(PipelineClass::SolidSquareRect);
     let path_pipeline = take_pipeline(PipelineClass::Path);
+    let vertex_mesh_pipeline = take_pipeline(PipelineClass::VertexMesh);
+    let filtered_path_pipeline = take_pipeline(PipelineClass::FilteredPath);
+    let erase_path_pipeline = take_pipeline(PipelineClass::ErasePath);
+    let src_in_rgb_path_pipeline = take_pipeline(PipelineClass::SrcInRgbPath);
+    let erase_alpha_path_pipeline = take_pipeline(PipelineClass::EraseAlphaPath);
+    let dst_atop_rgb_path_pipeline = take_pipeline(PipelineClass::DstAtopRgbPath);
+    let add_alpha_path_pipeline = take_pipeline(PipelineClass::AddAlphaPath);
+    let covered_path_blend_pipelines =
+        COVERED_PATH_BLEND_MODES.map(|mode| take_pipeline(PipelineClass::CoveredPathBlend(mode)));
+    let convex_path_pipeline = take_pipeline(PipelineClass::ConvexPath);
     let composite_pipeline = take_pipeline(PipelineClass::Composite);
     let straight_alpha_present_pipeline = take_pipeline(PipelineClass::StraightAlphaPresent);
     let fixed_blend_pipelines: Vec<_> = PORTER_DUFF_BLEND_MODES
@@ -1144,6 +1600,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         .collect();
     let blur_pipeline = take_pipeline(PipelineClass::Blur);
     let resample_pipeline = take_pipeline(PipelineClass::Resample);
+    let alpha_blur_pipeline = take_pipeline(PipelineClass::AlphaBlur);
+    let alpha_resample_pipeline = take_pipeline(PipelineClass::AlphaResample);
     let color_matrix_pipeline = take_pipeline(PipelineClass::ColorMatrix);
     let blend_pipeline = take_pipeline(PipelineClass::DestinationBlend);
     let stencil_rrect_increment_pipeline = take_pipeline(PipelineClass::RoundedClipMask(
@@ -1156,18 +1614,33 @@ pub(crate) async fn create_shared_pipeline_resources(
         take_pipeline(PipelineClass::PathClipMask(ClipStencilDirection::Increment));
     let stencil_path_decrement_pipeline =
         take_pipeline(PipelineClass::PathClipMask(ClipStencilDirection::Decrement));
-    Ok(SharedPipelineResources {
+    let resources = SharedPipelineResources {
         rectangle_pipeline,
         text_pipeline,
+        clear_text_pipeline,
         image_pipeline,
+        filtered_image_pipeline,
         rounded_rect_pipeline,
         square_rect_pipeline,
+        solid_rounded_rect_pipeline,
+        solid_square_rect_pipeline,
         path_pipeline,
+        vertex_mesh_pipeline,
+        filtered_path_pipeline,
+        erase_path_pipeline,
+        src_in_rgb_path_pipeline,
+        erase_alpha_path_pipeline,
+        dst_atop_rgb_path_pipeline,
+        add_alpha_path_pipeline,
+        covered_path_blend_pipelines,
+        convex_path_pipeline,
         composite_pipeline,
         straight_alpha_present_pipeline,
         fixed_blend_pipelines,
         blur_pipeline,
         resample_pipeline,
+        alpha_blur_pipeline,
+        alpha_resample_pipeline,
         color_matrix_pipeline,
         blend_pipeline,
         stencil_rrect_increment_pipeline,
@@ -1185,22 +1658,43 @@ pub(crate) async fn create_shared_pipeline_resources(
         composite_bind_group_layout,
         #[cfg(not(incular_d3d11))]
         soft_clip_layout,
-        #[cfg(not(incular_d3d11))]
-        no_soft_clip,
         composite_sampler,
         blur_bind_group_layout,
         blur_sampler,
+        matrix_mip_sampler,
         tiled_blur_samplers,
         color_matrix_bind_group_layout,
         color_matrix_sampler,
         blend_bind_group_layout,
         blend_sampler,
-    })
+    };
+    // Every frame draws with these: compile them while the window opens.
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    crate::deferred_pipeline::warm(&[
+        &resources.rectangle_pipeline,
+        &resources.text_pipeline,
+        &resources.image_pipeline,
+        &resources.solid_square_rect_pipeline,
+        &resources.solid_rounded_rect_pipeline,
+        &resources.path_pipeline,
+        &resources.convex_path_pipeline,
+        &resources.composite_pipeline,
+    ]);
+    Ok(resources)
 }
+
+/// Clip stencils use only the stencil aspect. `Stencil8` is one byte per texel
+/// where the backend has it (Vulkan, Metal, GL); wgpu substitutes a combined
+/// depth-stencil format where it does not (D3D12). D3D11 has no stencil-only
+/// format.
+#[cfg(not(incular_d3d11))]
+pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Stencil8;
+#[cfg(incular_d3d11)]
+pub(crate) const STENCIL_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth24PlusStencil8;
 
 pub(crate) fn stencil_state(operation: wgpu::StencilOperation) -> wgpu::DepthStencilState {
     wgpu::DepthStencilState {
-        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        format: STENCIL_FORMAT,
         depth_write_enabled: Some(false),
         depth_compare: Some(wgpu::CompareFunction::Always),
         stencil: wgpu::StencilState {
@@ -1240,7 +1734,7 @@ pub(crate) fn create_stencil_attachment(
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: wgpu::TextureFormat::Depth24PlusStencil8,
+        format: STENCIL_FORMAT,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
         view_formats: &[],
     });
@@ -1261,6 +1755,33 @@ macro_rules! f32x4_attr {
         }
     };
 }
+macro_rules! f32x2_attr {
+    ($instance:ty, $field:ident, $location:expr) => {
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Float32x2,
+            offset: ::std::mem::offset_of!($instance, $field) as u64,
+            shader_location: $location,
+        }
+    };
+}
+macro_rules! unorm8x4_attr {
+    ($instance:ty, $field:ident, $location:expr) => {
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Unorm8x4,
+            offset: ::std::mem::offset_of!($instance, $field) as u64,
+            shader_location: $location,
+        }
+    };
+}
+macro_rules! slot_attr {
+    ($instance:ty, $location:expr) => {
+        wgpu::VertexAttribute {
+            format: wgpu::VertexFormat::Uint32,
+            offset: ::std::mem::offset_of!($instance, slot) as u64,
+            shader_location: $location,
+        }
+    };
+}
 pub(crate) fn quad_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<[f32; 2]>() as u64,
@@ -1270,6 +1791,23 @@ pub(crate) fn quad_layout() -> wgpu::VertexBufferLayout<'static> {
             offset: 0,
             shader_location: 0,
         }],
+    }
+}
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+pub(crate) struct GpuVertexMesh {
+    pub(crate) corner: [f32; 2],
+    pub(crate) points: [[f32; 2]; 3],
+    pub(crate) colors: [u32; 3],
+    pub(crate) texture: [[f32; 2]; 3],
+}
+
+pub(crate) fn vertex_mesh_layout() -> wgpu::VertexBufferLayout<'static> {
+    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![0 => Float32x2, 8 => Float32x2, 9 => Float32x2, 10 => Float32x2, 11 => Uint32x3, 12 => Float32x4, 13 => Float32x2];
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuVertexMesh>() as u64,
+        step_mode: wgpu::VertexStepMode::Vertex,
+        attributes: &ATTRIBUTES,
     }
 }
 /// Retained path vertices: position, antialiasing extrusion and coverage
@@ -1305,7 +1843,7 @@ pub(crate) fn rectangle_layout() -> wgpu::VertexBufferLayout<'static> {
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
             f32x4_attr!(GpuInstance, rect, 1),
-            f32x4_attr!(GpuInstance, color, 2),
+            unorm8x4_attr!(GpuInstance, color, 2),
         ],
     }
 }
@@ -1316,10 +1854,11 @@ pub(crate) fn glyph_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &[
             f32x4_attr!(GpuGlyphInstance, rect, 1),
             f32x4_attr!(GpuGlyphInstance, affine, 2),
-            f32x4_attr!(GpuGlyphInstance, translation, 3),
+            f32x2_attr!(GpuGlyphInstance, translation, 3),
             f32x4_attr!(GpuGlyphInstance, surface, 4),
             f32x4_attr!(GpuGlyphInstance, uv, 5),
-            f32x4_attr!(GpuGlyphInstance, color, 6),
+            unorm8x4_attr!(GpuGlyphInstance, color, 6),
+            slot_attr!(GpuGlyphInstance, 7),
         ],
     }
 }
@@ -1333,6 +1872,7 @@ pub(crate) fn image_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuImageInstance, translation, 3),
             f32x4_attr!(GpuImageInstance, surface, 4),
             f32x4_attr!(GpuImageInstance, uv, 5),
+            slot_attr!(GpuImageInstance, 6),
         ],
     }
 }
@@ -1343,14 +1883,30 @@ pub(crate) fn rrect_layout() -> wgpu::VertexBufferLayout<'static> {
         attributes: &[
             f32x4_attr!(GpuRRectInstance, rect, 1),
             f32x4_attr!(GpuRRectInstance, affine, 2),
-            f32x4_attr!(GpuRRectInstance, translation, 3),
+            f32x2_attr!(GpuRRectInstance, translation, 3),
             f32x4_attr!(GpuRRectInstance, surface, 4),
             f32x4_attr!(GpuRRectInstance, radii, 5),
-            f32x4_attr!(GpuRRectInstance, color_a, 6),
-            f32x4_attr!(GpuRRectInstance, color_b, 7),
+            unorm8x4_attr!(GpuRRectInstance, color, 6),
             f32x4_attr!(GpuRRectInstance, gradient, 8),
             f32x4_attr!(GpuRRectInstance, options, 9),
             f32x4_attr!(GpuRRectInstance, gradient_ext, 10),
+            slot_attr!(GpuRRectInstance, 11),
+        ],
+    }
+}
+pub(crate) fn solid_rrect_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuSolidRRectInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            f32x4_attr!(GpuSolidRRectInstance, rect, 1),
+            f32x4_attr!(GpuSolidRRectInstance, affine, 2),
+            f32x2_attr!(GpuSolidRRectInstance, translation, 3),
+            f32x4_attr!(GpuSolidRRectInstance, surface, 4),
+            f32x4_attr!(GpuSolidRRectInstance, radii, 5),
+            unorm8x4_attr!(GpuSolidRRectInstance, color, 6),
+            f32x4_attr!(GpuSolidRRectInstance, options, 9),
+            slot_attr!(GpuSolidRRectInstance, 11),
         ],
     }
 }
@@ -1359,6 +1915,25 @@ pub(crate) fn rrect_layout() -> wgpu::VertexBufferLayout<'static> {
 /// linear / radial / sweep lookup, so omitting it breaks validation even when
 /// only solid fills are drawn.
 pub(crate) fn path_instance_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: std::mem::size_of::<GpuPathInstance>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            f32x4_attr!(GpuPathInstance, affine, 1),
+            f32x4_attr!(GpuPathInstance, translation, 2),
+            f32x4_attr!(GpuPathInstance, surface, 3),
+            f32x4_attr!(GpuPathInstance, color, 4),
+            f32x4_attr!(GpuPathInstance, gradient, 5),
+            f32x4_attr!(GpuPathInstance, options, 6),
+            f32x4_attr!(GpuPathInstance, gradient_ext, 7),
+            slot_attr!(GpuPathInstance, 10),
+        ],
+    }
+}
+/// The path instance stream without its slot: the Canvas triangle mesh
+/// uses locations 8 and up for its own vertices and never moves with a
+/// compositor slot.
+pub(crate) fn vertex_mesh_instance_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuPathInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
@@ -1385,6 +1960,7 @@ pub(crate) fn composite_layout() -> wgpu::VertexBufferLayout<'static> {
             f32x4_attr!(GpuCompositeInstance, options, 5),
             f32x4_attr!(GpuCompositeInstance, clip_rect, 6),
             f32x4_attr!(GpuCompositeInstance, clip_radii, 7),
+            slot_attr!(GpuCompositeInstance, 8),
         ],
     }
 }
@@ -1442,13 +2018,14 @@ pub(crate) fn create_gradient_resource(
     layout: &wgpu::BindGroupLayout,
     sampler: &wgpu::Sampler,
     pixels: &[[u8; 4]],
+    [width, height]: [u32; 2],
 ) -> GpuGradient {
-    let width = pixels.len().max(1) as u32;
+    debug_assert_eq!(pixels.len(), width as usize * height as usize);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("incular retained gradient lookup"),
         size: wgpu::Extent3d {
             width,
-            height: 1,
+            height,
             depth_or_array_layers: 1,
         },
         mip_level_count: 1,
@@ -1469,11 +2046,11 @@ pub(crate) fn create_gradient_resource(
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(width * 4),
-            rows_per_image: Some(1),
+            rows_per_image: Some(height),
         },
         wgpu::Extent3d {
             width,
-            height: 1,
+            height,
             depth_or_array_layers: 1,
         },
     );
@@ -1497,12 +2074,189 @@ pub(crate) fn create_gradient_resource(
         bind_group,
     }
 }
-pub(crate) fn gradient_lut_pixels(stops: &incular_painting::GradientStops) -> Vec<[u8; 4]> {
+fn gradient_lut_pixels(stops: &incular_painting::GradientStops) -> Vec<[u8; 4]> {
     (0..GRADIENT_LUT_SAMPLES)
         .map(|index| {
             let t = index as f32 / (GRADIENT_LUT_SAMPLES - 1) as f32;
-            sample_gradient_stops(stops, t)
+            stops
+                .sample_straight(t)
                 .map(|channel| (channel.clamp(0., 1.) * 255.).round() as u8)
         })
         .collect()
+}
+
+/// One RGBA8 texture: a single row for the smooth LUT, or a packed
+/// exact stop table with a count, then pairs of f32 offsets and colors.
+pub(crate) struct GradientTextureUpload {
+    pub(crate) pixels: Vec<[u8; 4]>,
+    pub(crate) size: [u32; 2],
+}
+
+pub(crate) fn gradient_texture_upload(
+    stops: &incular_painting::GradientStops,
+    max_dimension: u32,
+) -> GradientTextureUpload {
+    if let [first, last] = stops.as_slice()
+        && first.offset == 0.
+        && last.offset == 1.
+        && max_dimension >= 2
+        && [first.color.red, first.color.green, first.color.blue]
+            == [last.color.red, last.color.green, last.color.blue]
+    {
+        // A constant hue with changing alpha is already linear between its
+        // two texels. Baking and filtering an intermediate RGBA8 ramp
+        // quantizes alpha twice, while a two-texel lookup weights it once.
+        let rgba = |c: incular_core::Color| [c.red, c.green, c.blue, c.alpha];
+        return GradientTextureUpload {
+            pixels: vec![rgba(first.color), rgba(last.color)],
+            size: [2, 1],
+        };
+    }
+    let count = stops.as_slice().len();
+    if stops.has_repeated_offsets()
+        && max_dimension >= 2
+        && let Some(texels) = count.checked_mul(2).and_then(|size| size.checked_add(1))
+        && let Ok(texels) = u32::try_from(texels)
+    {
+        let width = texels.div_ceil(2).min(max_dimension);
+        let height = texels.div_ceil(width).max(2);
+        if height <= max_dimension {
+            let mut pixels = vec![[0; 4]; width as usize * height as usize];
+            pixels[0] = (count as u32).to_le_bytes();
+            for (index, stop) in stops.as_slice().iter().enumerate() {
+                pixels[index * 2 + 1] = stop.offset.to_bits().to_le_bytes();
+                let c = stop.color;
+                pixels[index * 2 + 2] = [c.red, c.green, c.blue, c.alpha];
+            }
+            return GradientTextureUpload {
+                pixels,
+                size: [width, height],
+            };
+        }
+    }
+    GradientTextureUpload {
+        pixels: gradient_lut_pixels(stops),
+        size: [GRADIENT_LUT_SAMPLES, 1],
+    }
+}
+
+/// Slots the table holds, slot zero included: four entries each in a
+/// 16 KiB uniform, the smallest uniform block WebGL2 guarantees.
+pub(crate) const SLOT_TABLE_SLOTS: usize = 256;
+pub(crate) const SLOT_TABLE_BYTES: u64 = (SLOT_TABLE_SLOTS * size_of::<GpuSlot>()) as u64;
+
+/// One slot of the slot table, laid out as `slot_table.wgsl` reads it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub(crate) struct GpuSlot {
+    /// Device offset, opacity factor minus one, and motion mode.
+    pub(crate) now: [f32; 4],
+    /// The animation's end values and curve.
+    pub(crate) end: [f32; 4],
+    /// Start time and duration in seconds.
+    pub(crate) timing: [f32; 4],
+    /// Cubic control points.
+    pub(crate) curve: [f32; 4],
+}
+
+/// A zeroed slot table: every slot holds still.
+pub(crate) fn create_slot_buffer(device: &wgpu::Device) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("incular slot table"),
+        size: SLOT_TABLE_BYTES,
+        usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Binds `slots` to constant buffer `b13`, which every content shader
+/// declares on Direct3D 11.
+#[cfg(incular_d3d11)]
+pub(crate) fn slot_bind_group(device: &wgpu::Device, slots: &wgpu::Buffer) -> wgpu::BindGroup {
+    let layout = device.create_bind_group_layout(&::wgpu::BindGroupLayoutDescriptor {
+        label: Some("incular slot table layout"),
+        entries: &[::wgpu::BindGroupLayoutEntry {
+            binding: SLOT_TABLE_BINDING,
+            visibility: ::wgpu::ShaderStages::VERTEX,
+            ty: ::wgpu::BindingType::Buffer {
+                ty: ::wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        }],
+    });
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("incular slot table"),
+        layout: &layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: SLOT_TABLE_BINDING,
+            resource: slots.as_entire_binding(),
+        }],
+    })
+}
+
+/// The wgpu entry for one binding of a shared layout. Effect passes bind one
+/// parameter block of a ring with a dynamic offset, so a whole blur records
+/// into one encoder; the clip state does the same per clip.
+pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLayoutEntry {
+    let texture = |sample_type| wgpu::BindingType::Texture {
+        sample_type,
+        view_dimension: wgpu::TextureViewDimension::D2,
+        multisampled: false,
+    };
+    let uniform = |has_dynamic_offset, min_binding_size| wgpu::BindingType::Buffer {
+        ty: wgpu::BufferBindingType::Uniform,
+        has_dynamic_offset,
+        min_binding_size: wgpu::BufferSize::new(min_binding_size),
+    };
+    let ty = match kind {
+        BindingKind::FloatTexture => texture(wgpu::TextureSampleType::Float { filterable: true }),
+        BindingKind::UnfilterableTexture => {
+            texture(wgpu::TextureSampleType::Float { filterable: false })
+        }
+        BindingKind::UintTexture => texture(wgpu::TextureSampleType::Uint),
+        BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        BindingKind::Uniform => uniform(false, 0),
+        BindingKind::ClipState => uniform(true, 16),
+        BindingKind::EffectParams => uniform(true, size_of::<GpuBlurParams>() as u64),
+        BindingKind::SlotTable => uniform(false, SLOT_TABLE_BYTES),
+    };
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: if kind.vertex_visible() {
+            wgpu::ShaderStages::VERTEX
+        } else {
+            wgpu::ShaderStages::FRAGMENT
+        },
+        ty,
+        count: None,
+    }
+}
+
+/// The vertex and fragment modules of a built-in pipeline: the stages the
+/// build compiled for this backend when there are any (DXIL on DX12, Metal
+/// libraries on Apple), otherwise `shader` compiled by wgpu.
+#[cfg(not(incular_d3d11))]
+pub(crate) fn shader_modules(
+    device: &wgpu::Device,
+    label: &str,
+    shader: &'static [u8],
+    resources: ResourceSet,
+    vertex: &str,
+    fragment: &str,
+) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
+    #[cfg(incular_precompiled)]
+    if let Some(modules) =
+        crate::precompiled_shaders::modules(device, shader, resources, vertex, fragment)
+    {
+        return modules;
+    }
+    #[cfg(not(incular_precompiled))]
+    let _ = (resources, vertex, fragment);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(label),
+        source: crate::built_in_shaders::decode(shader),
+    });
+    (module.clone(), module)
 }

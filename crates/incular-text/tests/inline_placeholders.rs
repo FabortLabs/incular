@@ -15,7 +15,7 @@ fn inter() -> TextStyle {
     }
     if !FONT.replace(true) {
         let bytes = std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-text"),
             "/../../harness/flutter/fonts/Inter-Regular.ttf"
         ))
         .expect("read harness/flutter/fonts/Inter-Regular.ttf");
@@ -74,15 +74,19 @@ fn a_middle_widget_span_reserves_its_box_in_the_line() {
 }
 
 #[test]
-fn baseline_alignments_place_the_box_against_the_baseline() {
+fn baseline_alignments_place_the_box_against_the_rounded_line_bottom() {
     let mut engine = TextEngine::new();
     let below = widget_paragraph(WidgetSpanAlignment::BelowBaseline).layout(&mut engine, None);
     let placed = below.placeholders[0];
-    assert!((placed.rect.origin.y - below.lines[0].baseline).abs() < 0.01);
+    assert_eq!(below.metrics.size.height, 54.);
+    assert!((placed.rect.origin.y - 14.).abs() < 0.001);
+    assert!((below.lines[0].baseline - 13.5625).abs() < 0.001);
 
     let above = widget_paragraph(WidgetSpanAlignment::AboveBaseline).layout(&mut engine, None);
     let placed = above.placeholders[0];
-    assert!((placed.rect.origin.y + 40. - above.lines[0].baseline).abs() < 0.01);
+    assert_eq!(above.metrics.size.height, 43.);
+    assert!((placed.rect.origin.y - (-0.376_953_13)).abs() < 0.001);
+    assert!((above.lines[0].baseline - 40.).abs() < 0.001);
 
     // Baseline alignment with an explicit child baseline puts that baseline
     // on the text baseline.
@@ -150,4 +154,109 @@ fn a_forced_strut_sets_every_line_height() {
     // A strut height multiplies the strut font size (StrutStyle.height).
     let tall = engine.resolve_strut(&StrutStyle::new().font_size(10.).height(3.), &base);
     assert!((tall.ascent + tall.descent - 30.).abs() < 0.01);
+}
+
+#[test]
+fn transient_boxes_reserve_advance_without_exposing_virtual_source_bytes() {
+    let mut engine = TextEngine::new();
+    let text = "Aé😀X";
+    let insertion = "Aé😀".len();
+    let options = TextLayoutOptions::new(None, TextAlign::Start);
+    let style = inter();
+    let plain = engine.layout_with_options(text, &style, options);
+    let inserted = engine.layout_with_transient_placeholders(
+        text,
+        &style,
+        options,
+        insertion,
+        &[Size::new(100., 0.)],
+    );
+    let line = inserted.get_line(0).unwrap();
+    assert_eq!((line.start(), line.end()), (0, text.len()));
+    assert_eq!(inserted.placeholders.len(), 1);
+    assert_eq!(inserted.placeholders[0].index, insertion);
+    assert_eq!(inserted.placeholders[0].rect.size, Size::new(100., 0.));
+    assert!(
+        line.clusters()
+            .all(|cluster| text.get(cluster.range()).is_some())
+    );
+    assert!(
+        line.glyphs()
+            .all(|glyph| text.is_char_boundary(glyph.cluster as usize))
+    );
+    assert!(
+        inserted
+            .line_caret_positions(0)
+            .iter()
+            .all(|caret| text.is_char_boundary(caret.offset))
+    );
+    let before = plain.lines[0]
+        .clusters
+        .iter()
+        .find(|cluster| cluster.range() == (insertion..text.len()))
+        .unwrap();
+    let after = line
+        .clusters()
+        .find(|cluster| cluster.range() == (insertion..text.len()))
+        .unwrap();
+    assert!(
+        (after.left - before.left - 100.).abs() < 0.01,
+        "{before:?} -> {after:?}"
+    );
+}
+
+#[test]
+fn multiline_transient_boxes_keep_first_suffix_grapheme_geometry() {
+    let Some(path) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    incular_text::register_application_font_as(
+        "Transient multiline reference",
+        std::fs::read(path).unwrap(),
+    );
+    let mut engine = TextEngine::new();
+    let style = TextStyle::new()
+        .font_family("Transient multiline reference")
+        .font_size(14.);
+    let text = "Lorem ipsum dolor sit amet";
+    let strut = engine.resolve_strut(&StrutStyle::new().force_strut_height(true), &style);
+    let options = TextLayoutOptions::new(Some(797.), TextAlign::Left)
+        .soft_wrap(true)
+        .strut(Some(strut));
+    let layout = engine.layout_with_transient_placeholders(
+        text,
+        &style,
+        options,
+        5,
+        &[Size::ZERO, Size::new(800., 0.)],
+    );
+    let actual: Vec<_> = layout
+        .lines
+        .iter()
+        .flat_map(|line| {
+            line.clusters
+                .iter()
+                .filter(|c| c.start == 6 && c.end == 7)
+                .map(move |c| (c.left, c.right, line.top))
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        [(0., 14., 28.)],
+        "lines: {:?}",
+        layout
+            .lines
+            .iter()
+            .map(|line| (
+                line.start,
+                line.caret_end,
+                line.end,
+                line.top,
+                line.clusters
+                    .iter()
+                    .map(|c| (c.start, c.end, c.left, c.right))
+                    .collect::<Vec<_>>()
+            ))
+            .collect::<Vec<_>>()
+    );
 }

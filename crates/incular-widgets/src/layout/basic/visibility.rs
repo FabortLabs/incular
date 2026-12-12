@@ -3,7 +3,7 @@
 use typed_builder::TypedBuilder;
 
 use super::SizedBox;
-use crate::{BuildContext, Widget, WidgetKind};
+use crate::{BuildContext, Widget, WidgetKind, tree::VisibilityRetentionTopology};
 
 /// Conditionally displays a child.
 ///
@@ -36,6 +36,10 @@ pub struct Visibility {
     maintain_interactivity: bool,
     #[builder(default)]
     maintain_focusability: bool,
+    // Stacked route/overlay entries retain state but do not measure
+    // obscured content. Ordinary Visibility and Offstage still measure.
+    #[builder(default, setter(skip))]
+    defer_hidden_layout: bool,
     #[builder(default, setter(strip_option, into))]
     replacement: Option<Widget>,
     #[builder(setter(into))]
@@ -54,6 +58,7 @@ impl Visibility {
             maintain_semantics: false,
             maintain_interactivity: false,
             maintain_focusability: false,
+            defer_hidden_layout: false,
             replacement: None,
             child: child.into(),
         }
@@ -120,11 +125,27 @@ impl Visibility {
         self
     }
 
+    /// Used for retained route entries whose layout is deferred until
+    /// they are onstage. Explicit size preservation still takes priority.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn defer_layout_while_hidden(mut self) -> Self {
+        self.defer_hidden_layout = true;
+        self
+    }
+
     #[must_use]
     pub fn replacement(mut self, replacement: impl Into<Widget>) -> Self {
         self.replacement = Some(replacement.into());
         self
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum VisibilityLowering {
+    Box,
+    Offstage,
+    Sliver,
 }
 
 impl Visibility {
@@ -139,11 +160,39 @@ impl Visibility {
     pub(crate) fn into_sliver_widget(self) -> Widget {
         // A SliverVisibility publishes only the optional ticker gate. It is
         // not an ancestor of type Visibility and does not insert ExcludeFocus.
-        let ticker_gate = self.maintain_state && !self.maintain_animation;
-        self.into_widget(false, ticker_gate)
+        self.into_widget(VisibilityLowering::Sliver)
     }
 
-    fn into_widget(self, report_visibility: bool, inherited_ticker: bool) -> Widget {
+    fn retention_topology(&self) -> Option<VisibilityRetentionTopology> {
+        if self.maintain_size {
+            Some(VisibilityRetentionTopology::MaintainedSize)
+        } else if self.maintain_state {
+            Some(if self.maintain_animation {
+                VisibilityRetentionTopology::Offstage
+            } else {
+                VisibilityRetentionTopology::OffstageWithTickerGate
+            })
+        } else {
+            None
+        }
+    }
+
+    fn into_widget(self, lowering: VisibilityLowering) -> Widget {
+        let report_visibility = lowering == VisibilityLowering::Box;
+        let topology = self.retention_topology();
+        let sliver_topology = if lowering == VisibilityLowering::Sliver {
+            topology
+        } else {
+            None
+        };
+        let inherited_ticker =
+            sliver_topology == Some(VisibilityRetentionTopology::OffstageWithTickerGate);
+        // Check the completed descriptor rather than prescribing an order
+        // for the builder setters. Visibility itself may still be true.
+        debug_assert!(
+            !self.maintain_focusability || self.maintain_state,
+            "Visibility maintain_focusability requires maintain_state",
+        );
         let replaces = !self.visible
             && !(self.maintain_state
                 || self.maintain_size
@@ -157,13 +206,25 @@ impl Visibility {
         } else {
             self.child
         };
+        // Flutter changes the child wrapper type when these structural
+        // options change. Visibility alone, semantics and interactivity
+        // do not change that identity. A child's own key remains intact.
+        let child = if report_visibility && let Some(topology) = topology {
+            crate::KeyedSubtree::new(crate::tree::Key::VisibilityRetention(topology as u8), child)
+                .into()
+        } else {
+            child
+        };
         Widget::from_kind(WidgetKind::Visibility {
             visible: self.visible || replaces,
             reported_visible: report_visibility.then_some(self.visible),
             inherited_ticker,
+            sliver_topology,
             hidden: crate::tree::HiddenVisibility {
                 layout: if self.maintain_size || self.maintain_interactivity {
                     crate::tree::HiddenLayout::PreserveSpace
+                } else if self.defer_hidden_layout {
+                    crate::tree::HiddenLayout::SkipMeasure
                 } else {
                     crate::tree::HiddenLayout::Offstage
                 },
@@ -177,9 +238,36 @@ impl Visibility {
     }
 }
 
+impl Widget {
+    /// Retains an obscured overlay entry without paint, hits, focus or
+    /// semantics. It skips layout unless it is sizing the host.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn overlay_entry_visibility(self, visible: bool, sizes_overlay: bool) -> Self {
+        Self::from_kind(WidgetKind::Visibility {
+            visible,
+            reported_visible: None,
+            inherited_ticker: true,
+            sliver_topology: None,
+            hidden: crate::tree::HiddenVisibility {
+                layout: if sizes_overlay {
+                    crate::tree::HiddenLayout::PreserveSpace
+                } else {
+                    crate::tree::HiddenLayout::SkipMeasure
+                },
+                animation: false,
+                semantics: false,
+                interactivity: false,
+            },
+            child: self,
+        })
+        .with_excluded_focus(!visible)
+    }
+}
+
 impl From<Visibility> for Widget {
     fn from(value: Visibility) -> Self {
-        value.into_widget(true, false)
+        value.into_widget(VisibilityLowering::Box)
     }
 }
 
@@ -219,6 +307,6 @@ impl From<Offstage> for Widget {
             .maintain_state(true)
             .maintain_animation(true)
             .maintain_focusability(true)
-            .into_widget(false, false)
+            .into_widget(VisibilityLowering::Offstage)
     }
 }

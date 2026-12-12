@@ -248,6 +248,7 @@ fn directional_sweep_resolves_bounds_and_decoration_paints_cross_kind_fade() {
         .unwrap();
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command,

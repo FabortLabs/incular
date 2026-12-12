@@ -79,3 +79,100 @@ fn layout_only_root_content_reaches_the_native_tree() {
     native.update_and_process_changes(next, &mut Ignore);
     assert_eq!(window_children(&native), ["stop", "seek", "play"]);
 }
+
+#[test]
+fn a_zero_surface_leaves_only_the_native_accessibility_root() {
+    use incular_accessibility::MobileAccessibilityProjection;
+    use incular_core::time::Instant;
+    use incular_platform::{PhysicalSize, PlatformEvent, WindowEvent, WindowMetrics};
+    use incular_runtime::Application;
+    use incular_widgets::Semantics;
+
+    let mut app = Application::new(|_| Semantics::builder().build().selected(true).into()).unwrap();
+    let window = app.primary_window();
+    app.set_semantics_enabled(window, true);
+    let mut projection = AccessKitProjection::new();
+    projection.activate();
+    let mut mobile = MobileAccessibilityProjection::new();
+    mobile.activate();
+    let frame = |app: &mut Application, logical: Size| {
+        app.handle_window_event(WindowEvent::platform(
+            window,
+            PlatformEvent::Metrics(WindowMetrics::new(
+                PhysicalSize::new((logical.width * 3.) as u32, (logical.height * 3.) as u32),
+                3.,
+            )),
+        ));
+        app.run_window_frame_at(window, Constraints::tight(logical), Instant::now())
+            .unwrap();
+    };
+    let initial = Size::new(800., 600.);
+    frame(&mut app, initial);
+    let full_tree = app
+        .sync_accessibility(window, &mut projection)
+        .unwrap()
+        .into_accesskit();
+    assert_eq!(full_tree.tree.as_ref().unwrap().root.0, 0);
+    let mut native = Tree::new(full_tree, true);
+    let root = native.state().root().id();
+    let initial_bounds = native.state().root().raw_bounds().unwrap();
+    assert_eq!(
+        (
+            initial_bounds.x0,
+            initial_bounds.y0,
+            initial_bounds.x1,
+            initial_bounds.y1
+        ),
+        (0., 0., 2400., 1800.)
+    );
+    let first_mobile = app.sync_semantics_projection(window, &mut mobile).unwrap();
+    assert_eq!(first_mobile.nodes.len(), 1);
+    let child_mobile = first_mobile.nodes[0].native_id;
+    let children = native.state().root().children().collect::<Vec<_>>();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0].is_selected(), Some(true));
+    let child = children[0].id();
+
+    frame(&mut app, Size::ZERO);
+    let empty = app
+        .sync_accessibility(window, &mut projection)
+        .unwrap()
+        .into_accesskit();
+    native.update_and_process_changes(empty, &mut Ignore);
+    assert_eq!(native.state().root().id(), root);
+    assert_eq!(native.state().root().children().count(), 0);
+    assert!(native.state().node_by_id(child).is_none());
+    let empty_bounds = native.state().root().raw_bounds().unwrap();
+    assert_eq!(
+        (
+            empty_bounds.x0,
+            empty_bounds.y0,
+            empty_bounds.x1,
+            empty_bounds.y1
+        ),
+        (0., 0., 0., 0.)
+    );
+    assert!(
+        app.sync_accessibility(window, &mut projection).is_none(),
+        "no duplicate update when still collapsed"
+    );
+    let empty_mobile = app.sync_semantics_projection(window, &mut mobile).unwrap();
+    assert!(empty_mobile.nodes.is_empty() && empty_mobile.roots.is_empty());
+    assert_eq!(empty_mobile.removed, [child_mobile]);
+    assert!(app.sync_semantics_projection(window, &mut mobile).is_none());
+
+    frame(&mut app, initial);
+    let restored = app
+        .sync_accessibility(window, &mut projection)
+        .unwrap()
+        .into_accesskit();
+    native.update_and_process_changes(restored, &mut Ignore);
+    assert_eq!(native.state().root().id(), root);
+    assert_eq!(native.state().root().children().count(), 1);
+    let restored_mobile = app.sync_semantics_projection(window, &mut mobile).unwrap();
+    assert_eq!(restored_mobile.nodes.len(), 1);
+    assert_eq!(
+        restored_mobile.nodes[0].semantic.id,
+        first_mobile.nodes[0].semantic.id
+    );
+}

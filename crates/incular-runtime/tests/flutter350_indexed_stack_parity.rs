@@ -141,6 +141,30 @@ impl CustomPainter for Trace {
         true
     }
 }
+fn check_onstage_slots(runtime: &Runtime, count: usize, selected: Option<usize>) {
+    use incular_widgets::internal::IndexedStackChildDebugStyle::{Offstage, Sparse};
+
+    let tree = runtime.tree();
+    let stack = tree
+        .element_with_key(&Key::Value(STACK))
+        .and_then(|element| tree.render_id(element))
+        .unwrap();
+    let children = tree.indexed_stack_child_diagnostics(stack).unwrap();
+    assert_eq!(children.len(), count);
+    let mut visible = Vec::new();
+    for (slot, record) in children.iter().enumerate() {
+        let element = tree.element_with_key(&Key::Value(slot as u64)).unwrap();
+        assert_eq!(tree.render_id(element), Some(record.render));
+        if record.style != Offstage {
+            visible.push(slot);
+        }
+        let active = selected == Some(slot);
+        assert_eq!(record.style, if active { Sparse } else { Offstage });
+        assert_eq!(tree.paints_child(stack, record.render), active);
+    }
+    assert_eq!(visible, selected.into_iter().collect::<Vec<_>>());
+}
+
 #[test]
 fn active_only_paints_and_other_children_remain_mounted() {
     let trace = Rc::new(RefCell::new(Vec::new()));
@@ -150,7 +174,10 @@ fn active_only_paints_and_other_children_remain_mounted() {
                 Widget::from(
                     CustomPaint::new(Size::ZERO, DisplayList::default())
                         .painter(Trace(k, trace.clone()))
-                        .child(Text::new(k.to_string())),
+                        .child(
+                            Widget::from(Text::new(k.to_string()))
+                                .with_key(Key::Value(10 + k as u64)),
+                        ),
                 )
                 .with_key(Key::Value(k as u64))
             }),
@@ -158,15 +185,38 @@ fn active_only_paints_and_other_children_remain_mounted() {
         ))
     };
     let mut r = host(make(0));
-    let mut actual = vec![std::mem::take(&mut *trace.borrow_mut())];
-    for i in 1..3 {
-        change(&mut r, make(i));
-        actual.push(std::mem::take(&mut *trace.borrow_mut()));
-        for k in 0..3 {
-            assert!(r.tree().element_with_key(&Key::Value(k)).is_some());
+    for i in 0..3 {
+        if i != 0 {
+            change(&mut r, make(i));
         }
+        check_onstage_slots(&r, 3, Some(i));
+        for k in 0..3 {
+            let text = r.tree().element_with_key(&Key::Value(10 + k)).unwrap();
+            assert!(r.tree().element_layout_size(text).is_some());
+        }
+        assert_eq!(std::mem::take(&mut *trace.borrow_mut()), [i]);
     }
-    assert_eq!(actual, [vec![0], vec![1], vec![2]]);
+}
+
+#[test]
+fn text_children_stay_mounted_when_the_onstage_selection_changes() {
+    let children: Vec<_> = (0..5)
+        .map(|slot| Widget::from(Text::new(format!("child {slot}"))).with_key(Key::Value(slot)))
+        .collect();
+    let make = |index| stack(children.iter().cloned(), index);
+    let mut r = host(make(None));
+    check_onstage_slots(&r, 5, None);
+    let identities = |r: &Runtime| {
+        (0..5)
+            .map(|slot| r.tree().element_with_key(&Key::Value(slot)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let initial = identities(&r);
+    for selected in (0..5).map(Some).chain([None]) {
+        change(&mut r, make(selected));
+        assert_eq!(identities(&r), initial);
+        check_onstage_slots(&r, 5, selected);
+    }
 }
 
 #[test]
@@ -396,7 +446,8 @@ fn display_list_contains_only_selected_child_color() {
         ))
     };
     let selection = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|cmd| match cmd {
                 PaintCommand::Rect { color, .. } if colors.contains(color) => Some(*color),
@@ -461,7 +512,8 @@ fn deselecting_detaches_retained_paint_and_focus_but_preserves_the_child() {
     let make = |index| Center::new(stack([child.clone()], index));
     let mut r = Runtime::new(scene(make(Some(0)))).unwrap();
     let contains_marker = |list: &DisplayList| {
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Rect { color, .. } if *color == marker))
     };
@@ -486,4 +538,31 @@ fn deselecting_detaches_retained_paint_and_focus_but_preserves_the_child() {
     let (restored, _) = r.run_frame(Constraints::tight(VIEW)).unwrap();
     assert!(contains_marker(&restored));
     assert_eq!(r.tree().element_with_key(&Key::Value(1)), Some(child_id));
+}
+
+#[test]
+fn signed_stack_selection_rejects_negative_without_changing_the_retained_hit_target() {
+    let taps = Rc::new(RefCell::new(Vec::new()));
+    let make = |selection| {
+        let children = (0..2).map(|index| {
+            let taps = taps.clone();
+            GestureDetector::new(box_()).on_tap(move || taps.borrow_mut().push(index))
+        });
+        IndexedStack::new(children)
+            .try_signed_index(selection)
+            .map(|stack| Widget::from(stack).with_key(Key::Value(STACK)))
+    };
+    let mut runtime = host(make(Some(0)).unwrap());
+    let key = Key::Value(STACK);
+    let identity = runtime.tree().element_with_key(&key);
+    let point = bounds(&runtime, STACK).origin + Offset::new(25., 25.);
+    assert!(make(Some(-1)).is_err());
+    assert_eq!(runtime.tree().element_with_key(&key), identity);
+    tap(&mut runtime, 1, point);
+    change(&mut runtime, make(Some(1)).unwrap());
+    assert_eq!(runtime.tree().element_with_key(&key), identity);
+    tap(&mut runtime, 2, point);
+    change(&mut runtime, make(None).unwrap());
+    tap(&mut runtime, 3, point);
+    assert_eq!(*taps.borrow(), [0, 1]);
 }

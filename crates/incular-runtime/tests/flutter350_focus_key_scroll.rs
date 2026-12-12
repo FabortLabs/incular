@@ -25,7 +25,7 @@ fn event(runtime: &mut Runtime, key: NamedKey, code: Code, modifiers: Modifiers,
 }
 
 fn press(runtime: &mut Runtime, key: NamedKey, code: Code, modifiers: Modifiers) {
-    event(runtime, key.clone(), code, modifiers, true);
+    event(runtime, key, code, modifiers, true);
     event(runtime, key, code, modifiers, false);
     frame(runtime);
 }
@@ -168,7 +168,7 @@ fn reveal_list(axis: Axis) {
         } else {
             &forward
         };
-        press(&mut runtime, key.clone(), *code, Modifiers::empty());
+        press(&mut runtime, *key, *code, Modifiers::empty());
         assert!(
             target.has_primary_focus(),
             "{description}: target missed, offset {}",
@@ -274,23 +274,13 @@ fn reveal_nested_lists(axis: Axis) {
             6,
         ),
     };
-    press(
-        &mut runtime,
-        forward.0.clone(),
-        forward.1,
-        Modifiers::empty(),
-    );
+    press(&mut runtime, forward.0, forward.1, Modifiers::empty());
     let cross_slot = nodes[0]
         .iter()
         .position(FocusNode::has_primary_focus)
         .expect("first arrow enters first band");
     for (index, strip) in nodes.iter().enumerate().skip(1) {
-        press(
-            &mut runtime,
-            forward.0.clone(),
-            forward.1,
-            Modifiers::empty(),
-        );
+        press(&mut runtime, forward.0, forward.1, Modifiers::empty());
         assert!(
             strip[cross_slot].has_primary_focus(),
             "{axis:?} forward band {index}, offset {}",
@@ -301,12 +291,7 @@ fn reveal_nested_lists(axis: Axis) {
         }
     }
     for (index, strip) in nodes.iter().enumerate().rev().skip(1) {
-        press(
-            &mut runtime,
-            reverse.0.clone(),
-            reverse.1,
-            Modifiers::empty(),
-        );
+        press(&mut runtime, reverse.0, reverse.1, Modifiers::empty());
         assert!(
             strip[cross_slot].has_primary_focus(),
             "{axis:?} reverse band {index}, offset {}",

@@ -80,9 +80,9 @@ fn browser_routes_start_at_the_root_off_the_browser() {
     assert_eq!(provider.value().location(), "/settings");
     provider
         .router_reports_new_route_information(
-            RouteInformation::new("/ignored"),
+            RouteInformation::new("/implicit"),
             RouteInformationReportingType::None,
         )
-        .expect("unreported routes succeed");
-    assert_eq!(provider.value().location(), "/settings");
+        .expect("implicit route reports succeed");
+    assert_eq!(provider.value().location(), "/implicit");
 }

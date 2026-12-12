@@ -52,24 +52,30 @@ thread_local! {
     static IN_FRAME: Cell<bool> = const { Cell::new(false) };
 }
 
+mod feedback;
+
 fn with_shell(f: impl FnOnce(&mut IosShell)) {
-    SHELL.with(|shell| {
-        if let Some(shell) = shell.borrow_mut().as_mut() {
+    let requests = SHELL.with(|shell| {
+        shell.borrow_mut().as_mut().map_or_else(Vec::new, |shell| {
             f(shell);
-        }
+            shell.engine.take_feedback()
+        })
     });
+    feedback::apply(requests);
     update_display_link();
 }
 
-/// Runs the display link only while the engine wants frames.
+/// Runs the display link only for immediate work. An idle deadline wakes
+/// the shell once through the existing main-thread selector.
 fn update_display_link() {
     if IN_FRAME.get() {
         return;
     }
     SHELL.with(|shell| {
-        if let Some(shell) = shell.borrow().as_ref() {
+        if let Some(shell) = shell.borrow_mut().as_mut() {
+            let wants_frame = shell.engine.sync_delayed_frame_wake();
             // SAFETY: main-thread call on a live display link.
-            unsafe { shell.display_link.setPaused(!shell.engine.wants_frame()) };
+            unsafe { shell.display_link.setPaused(!wants_frame) };
         }
     });
 }
@@ -138,10 +144,8 @@ declare_class!(
         #[method(step:)]
         fn step(&self, _link: &CADisplayLink) {
             IN_FRAME.set(true);
-            SHELL.with(|shell| {
-                if let Some(shell) = shell.borrow_mut().as_mut() {
-                    shell.engine.frame(Instant::now());
-                }
+            with_shell(|shell| {
+                shell.engine.frame(Instant::now());
             });
             IN_FRAME.set(false);
             update_display_link();

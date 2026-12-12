@@ -30,3 +30,18 @@ empty, reversed, overlapping, and out-of-text ranges from a custom checker
 must not drop or repeat visible characters. An otherwise valid range with
 an oversized end still clamps to the text boundary. These checks are not
 additional Flutter registrations.
+
+## Selection gestures on Android and iOS
+
+The pinned Android variant at `widgets/text_selection_test.dart:762`
+and iOS variant at :782 pass unchanged. The mounted Android test
+touches a good word, a misspelling, then another good word; only
+the misspelling presents suggestion items, while the good words
+use ordinary selection handles. Focus stays on the same editor.
+
+On iOS the first isolated touch on the marked word selects it and
+shows suggestions. Additional isolated taps toggle the ordinary
+selection toolbar without calling the suggestion builder again.
+The mounted check includes off/on/off toolbar transitions, preserves
+the marked range during touch, and then confirms a mouse tap only
+places the caret. All eight targeted spell-check toolbar tests pass.

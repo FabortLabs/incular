@@ -4,10 +4,17 @@ Pinned originals `services/text_input_test.dart:205` and `:226` both
 pass. Flutter only handles a replay while a connection is active. It
 resends the same client ID and configuration, followed by the current
 editing value; it does not show the keyboard again. Despite its name,
-the second test supplies a non-null, empty `TextEditingValue`. Flutter
-serializes its unset offsets as -1. Incular's focused client represents
-the empty selection as a caret at 0, and no composition as `None`. These
-are not claims of wire-format equivalence.
+the second test supplies a non-null, empty `TextEditingValue`. The
+generic native controls counterpart replays the same ID and the exact
+empty JSON state, including `-1` at all four unset offsets. It emits no
+show request. The separate normalized native editor can still represent
+an empty selection as a caret at 0 and no composition as `None`.
+
+An authored pinned probe and its native counterpart use a live client
+whose value differs from the last published snapshot. Both replay the
+original attachment configuration, even after an update, then read the
+live value. An explicitly absent value sends only the attachment, and an
+inactive connection sends nothing. All 19 focused controls tests passed.
 
 Incular previously had no event by which the host could request this.
 `PlatformEvent::RequestExistingTextInputState` now emits one
@@ -72,11 +79,31 @@ detaches as before. The authored Flutter probe and 16 targeted Rust
 cases passed.
 
 Together with the close and native tap controls above, this completes
-the single-editor close and reopen cases. The other-field original
-still uses a shared FocusNode across two fields and remains partial.
+the single-editor close and reopen cases. The other-field original also requires a shared FocusNode across two
+fields; the targeted comparison is below.
 The original that inserts a large item before a kept keyed editor
 passed on Flutter only; keyed remapping plus offscreen repaint is still
 a distinct comparison.
+
+## Shared focus keeps both editor rows alive
+
+Pinned `widgets/editable_text_test.dart:2445` now pairs. The runtime
+uses the same FocusNode and editing controller for two real fields in
+a scrolling scope. A tap on the first attaches a Text client and
+sends the new draft. The host closes silently; tapping the other
+field attaches a fresh Phone client and delivers the next edit.
+Stale client messages cannot affect the replacement.
+
+The pinned authored `shared_focus_editor_connection_test.dart` proves
+both already mounted editors retain their identities outside a
+zero-extent cache while their shared node is focused. It also covers a
+second editor first mounted during the existing focus. Native had
+retained only the active target. The hosted focus chain now retains
+the other live observers' rows without attaching another input client
+or painting a second active caret. Clearing focus releases both
+automatic holds. The single-node path does not scan all editors.
+The two authored Flutter cases and sixteen focused runtime tests
+passed.
 
 ## Keyed editor rebuild with skipped layout
 
@@ -158,11 +185,14 @@ and focus-scope tests passed. The scope test is authored.
 ## Platform lifecycle requests and the focused editor
 
 The three services originals at :777, :799, and :826 ran successfully.
-They use an injected fake client to record callback dispatch, including
-a focus request while a connection is still active. Incular instead
-routes wire messages to its mounted editor; it does not expose that
-arbitrary fake client interface. The originals are therefore partial,
-not counted as paired.
+The generic `FlutterTextInputControls` counterpart sends the same JSON
+method calls to an attached recording client. The closure notification
+does not unilaterally detach that client. A client can explicitly
+acknowledge a host closure without sending clear or hide, and the host
+can request focus from that same client before or after the acknowledgement.
+Focus requests propagate the client's boolean result without implying
+that it reattached. Superseded IDs do not dispatch to the replacement.
+All 14 focused native controls tests passed.
 
 The authored pinned mounted-editor control and all 11 focused Incular
 tests pass. While already focused, the mounted editor declines the
@@ -189,9 +219,11 @@ same ordered sequence to `AB😀C`: move left, ignore an unknown
 selector, delete the whole emoji, and extend by one character to
 select C. A final backspace leaves `AB`, and a stale client cannot
 edit it. All 17 focused lifecycle/private-command tests passed.
-The original :876 uses an arbitrary fake client and tests delivery
-of unknown names to it; that separate extension surface remains
-partial rather than counted.
+The original :876 passes. The native generic controls test registers a
+recording client and sends the same JSON selectors `selector1` and
+`selector2`. Both are delivered in order, even though neither names
+a supported editing intent. A stale sender and an invalid selector
+array do not dispatch any callback. All 17 focused controls tests passed.
 
 A second authored reference control starts with two mounted editors.
 Tab from A focuses B on a new client ID. An old A message cannot
@@ -207,9 +239,11 @@ native editor now handles `showToolbar` from the active attachment
 without synthesizing a pointer gesture or changing selection. It
 shows the configured toolbar once and ignores a stale sender or
 repeated request. The authored pinned mounted-editor control and
-all four native toolbar tests passed. The arbitrary fake client
-dispatch remains partial, and the native adapter does not alter
-browser context-menu ownership.
+all four native toolbar tests passed. The native generic controls
+counterpart also delivers one callback directly to the recording client
+for the exact `[1, 0, 1]` message. The trailing arguments are ignored
+and no selection, attachment or keyboard action is synthesized. The
+mounted adapter does not alter browser context-menu ownership.
 
 ## Reparenting a focused editor and swapping its controller
 
@@ -260,11 +294,15 @@ not produce a second message. A programmatic text change bypasses the
 formatter and change callback and sends one full value ending in
 `listener`. The native assertions compare the complete wire value.
 
-Pinned :11115 ran. An actual native input edit with a mounted client
-also reaches a reentrant numeric controller listener and ends at
-`5.5555` with caret 6. This remains partial because the original
-invokes the widget delegate without acquiring focus, not through an
-attached client. All 11 focused full-value input checks passed.
+Pinned :11115 pairs through the mounted editable delegate. It receives
+`1` and `12` without focus, and the reentrant controller listener sets
+the text and then the caret separately. The final value is `5.5555`
+with selection collapsed at 6, with no focus or keyboard request.
+This path shares the whole-value editing transaction with attached
+input, but does not replace another editor's published host state.
+An additional check verifies that read-only targets follow the
+platform's input-connection policy and never accept replacement text.
+The unchanged upstream case and all 25 native full-input checks passed.
 
 ## Clear and empty text updates
 
@@ -362,24 +400,32 @@ passed.
 
 ## Partial grapheme selections
 
-Pinned `widgets/editable_text_test.dart:17194` accepts a selection from
-UTF-16 offsets 0 to 1 inside the first surrogate pair of the family emoji
-and paints without an exception. Incular's whole-editing-state transport
-rejects that broken scalar boundary with a typed error and does not mutate
-the mounted editor. Moving the endpoint to 2, still strictly inside the
-same extended grapheme but at a scalar boundary, does accept the edit,
-retains the noncollapsed selection, and paints the emoji without crashing.
-This is a partial comparison, not full UTF-16 editing-state equivalence.
-All 17 focused native whole-editing-state tests passed.
+Pinned `widgets/editable_text_test.dart:17194` passes. The mounted
+native fixture enters `12345` first, then applies the local user edit
+with keyboard cause and exactly UTF-16 selection 0→1 inside the first
+surrogate pair of `👨‍👩‍👦`. The two-line, right-aligned editor retains
+focus, lays out and paints the glyph, and builds both visible
+selection handles with finite coordinates. The selection callback
+sees the keyboard cause and the controller already exposes the exact
+wire offsets. The test uses a neutral handle builder, not Material
+widgets or artwork. All 35 targeted native editor tests passed.
+
+The host-input companion test accepts the same range without echoing
+it back. It also checks the 0→2 update (same native byte range) and
+reverse 1→0 update. Native layout and editing receive a scalar-safe
+covering range; the Flutter wire and explicit user API retain the
+UTF-16 endpoints.
 
 ## A retained editor covered by another route
 
 The original at `widgets/editable_text_test.dart:2165` is explicitly
 skipped by Flutter, so it is not counted as paired. An authored pinned
 probe removes the Material scaffolding but keeps the mounted editor,
-host connection close, and actual navigator push. In this fixture the
-pinned Flutter editor still returns true to the host's refocus request
-while another route covers it.
+host connection close, and actual navigator push. In
+`editor_hidden_route_reattach_test.dart` Flutter returns true and the
+covered editor actually becomes primary focus and attaches a text
+client after a frame, even though its route is still not current.
+It stays focused when the cover is popped.
 
 The native mounted Navigator/RouteOutlet test keeps the same editor
 element while it is covered and checks that the host's refocus request
@@ -388,3 +434,23 @@ does not invent a focus request. The next real host request refocuses
 that same editor, restores its text, and creates a fresh connection.
 The authored Flutter observation and all six focused native route tests
 passed. The native guard is kept rather than copying a skipped behavior.
+
+## A plain empty editor has no chrome when focus changes
+
+The authored pinned probe uses an undecorated EditableText in a neutral
+TapRegionSurface. A mouse click attaches one text-input client and paints
+only a 2×12 red caret at (16, 19) in a 96×64 capture. The unfocused and
+outside-click frames are entirely white. There is no border, fill, or
+extra line from the editor in any frame.
+
+The native wgpu capture originally placed the same caret seven pixels
+lower, vertically centering the raw editor inside a 28 px slot. Now the
+raw editor starts at its top padding. The shared content origin also
+drives hit testing, text-input caret rectangles, and selection geometry,
+so those paths follow the paint. Existing styled fields opt into their
+previous single-line centering; the explicit control still paints at
+(16, 26) and reports that same host caret rectangle. Both native modes
+attach on an actual mouse click, detach on an outside mouse click, and
+assert every captured pixel. Toggling the native alignment policy while
+focused moves the caret and host rectangle without replacing the editor
+or reconnecting the input client. No upstream registration was added.

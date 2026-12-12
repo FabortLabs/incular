@@ -252,6 +252,51 @@ impl DiagnosticStack<'_> {
     }
 }
 
+/// Captures the current Rust stack and reports it after the optional label.
+/// Unlike a supplied Flutter stack, native frames retain their source lines.
+///
+/// Capturing an actual stack is intentionally opt-in: this can be expensive
+/// and is never part of an ordinary frame.
+#[inline(never)]
+pub fn debug_print_current_stack(
+    label: Option<&str>,
+    max_frames: Option<usize>,
+    mut emit: impl FnMut(&str),
+) {
+    if let Some(label) = label {
+        emit(label);
+    }
+    let stack = std::backtrace::Backtrace::force_capture().to_string();
+    emit(limit_native_stack(&stack, max_frames));
+}
+
+pub(crate) fn limit_native_stack(stack: &str, max_frames: Option<usize>) -> &str {
+    let Some(max_frames) = max_frames else {
+        return stack.trim_end();
+    };
+    if max_frames == 0 {
+        return "";
+    }
+    let mut bytes = 0;
+    let mut kept = 0;
+    for line in stack.split_inclusive('\n') {
+        if line
+            .trim_start()
+            .split_once(':')
+            .is_some_and(|(number, _)| {
+                !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        {
+            if kept == max_frames {
+                return stack[..bytes].trim_end();
+            }
+            kept += 1;
+        }
+        bytes += line.len();
+    }
+    stack.trim_end()
+}
+
 const ELISION_LABELS: [&str; 8] = [
     "class _AssertionError",
     "class _FakeAsync",

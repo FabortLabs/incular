@@ -74,3 +74,25 @@ deepest active navigator first and walks outward only when that child cannot
 pop, so one platform back event can never pop two stacks. `set_pop_guard`
 supports unsaved-work confirmation by returning `PopDecision::Deny` until an
 application is ready to permit the route mutation.
+
+### Awaiting route results
+
+`Navigator::push_with_result::<T>(route)` returns a `PendingRoute<T>`.
+Use its `id()` with `Navigator::remove_route_with_result(id, value)`;
+`remove_route_below_with_result(anchor, value)` completes the result of the
+route below the anchor instead. A missing route or a wrong type returns
+the value without changing the stack. The caller can await `pending.wait()`.
+Retiring the route without a supplied value completes the wait with `None`.
+
+`Navigator::set_request_focus(false)` disables automatic focus on new
+routes. An explicit route-level focus preference overrides the navigator.
+Changing the preference does not itself move focus.
+
+Use `push_with_result_or_else` when a route should supply its current
+value on dismissal without an explicit result. The fallback runs once
+on retirement, not on push or a local-history-only Back.
+
+Within a mounted outlet, `Navigator::of(context)` and
+`Navigator::root_of(context)` select the nearest and outermost
+Navigator respectively. `Navigator::maybe_of(context)` is the
+non-panicking nearest lookup.

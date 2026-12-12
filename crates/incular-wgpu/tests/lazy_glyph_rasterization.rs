@@ -1,4 +1,6 @@
 //! Keep native glyph placement and coverage correct when changing rasterizers.
+//! The unhinted references bound vertical-only hinting. The phase coverage
+//! of hinted outlines is covered by `flutter350_glyph_hints`.
 use incular_text::{TextAlign, TextEngine, TextStyle};
 use incular_wgpu::GlyphAtlas;
 use std::collections::HashSet;

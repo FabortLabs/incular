@@ -23,7 +23,7 @@ def main():
     check_desktop_backends("aarch64-apple-darwin", {"metal"})
     check_desktop_backends("x86_64-unknown-linux-gnu", {"vulkan"})
     check_desktop_backends("x86_64-pc-windows-msvc", {"d3d11", "vulkan", "gl"}, ("vulkan", "gl"))
-    for features in ("", "desktop", "d3d11", "dx12", "metal", "vulkan", "gl", "desktop-host,vulkan,gl", "controls", "material", "devtools", "desktop,controls,material,devtools"):
+    for features in ("", "desktop", "d3d11", "dx12", "dx12,static-dxc", "metal", "vulkan", "gl", "desktop-host,vulkan,gl", "controls", "material", "devtools", "desktop,controls,material,devtools"):
         command = ["cargo", "check", "-p", "incular", "--lib", "--locked", "--no-default-features"]
         if features:
             command += ["--features", features]

@@ -96,6 +96,14 @@ pub enum RestorationKeyError {
     ContainsNul,
 }
 
+/// Optional mount lease for a backend that tracks empty namespaces.
+#[doc(hidden)]
+pub trait RestorationNamespaceLease {
+    /// Releases a moved mount and retires only an unused empty namespace.
+    /// Dropping a lease normally never deletes persisted state.
+    fn retire_empty(self: Box<Self>);
+}
+
 /// Raw JSON storage implemented by the runtime's restoration manager.
 ///
 /// Implementations are UI-thread-affine by design. They update in-memory
@@ -111,6 +119,35 @@ pub trait RestorationBackend {
 
     /// Removes a value at the fully-qualified path.
     fn remove_value(&self, path: &[RestorationKey]);
+
+    /// Records the namespace of a mounted scope even when it stores no
+    /// values. A value-only backend may leave this unimplemented.
+    fn remember_scope(&self, _path: &[RestorationKey]) {}
+
+    /// Records a mounted namespace and optionally guards it against
+    /// retirement by another mount. Value-only backends need no lease.
+    #[doc(hidden)]
+    fn mount_namespace(
+        &self,
+        path: &[RestorationKey],
+    ) -> Option<Box<dyn RestorationNamespaceLease>> {
+        self.remember_scope(path);
+        None
+    }
+
+    /// Removes stored descendant values under this fully-qualified scope.
+    /// Backends without subtree support may leave this unimplemented.
+    fn remove_scope(&self, _path: &[RestorationKey]) -> usize {
+        0
+    }
+
+    /// Removes a value and returns the previous contents, if present.
+    /// Backends with transactional storage can override this default.
+    fn take_value(&self, path: &[RestorationKey]) -> Option<Value> {
+        let value = self.read_value(path)?;
+        self.remove_value(path);
+        Some(value)
+    }
 
     /// Records restoration recovery outcomes observed outside the runtime
     /// (scroll offsets, type-incompatible values). The default implementation
@@ -128,6 +165,10 @@ pub trait RestorationBackend {
 pub struct RestorationScope {
     backend: Rc<dyn RestorationBackend>,
     path: Vec<RestorationKey>,
+    // One diagnostic identity per constructed bucket. Cloning a handle
+    // keeps the same bucket alive and must not publish a second creation.
+    #[cfg(debug_assertions)]
+    _allocation: Option<Rc<crate::memory::allocations::ObjectLifetime>>,
 }
 
 impl fmt::Debug for RestorationScope {
@@ -139,14 +180,19 @@ impl fmt::Debug for RestorationScope {
     }
 }
 
+impl PartialEq for RestorationScope {
+    fn eq(&self, other: &Self) -> bool {
+        self.same_location(other)
+    }
+}
+
+impl Eq for RestorationScope {}
+
 impl RestorationScope {
     /// Creates the application-root restoration scope for a backend.
     #[must_use]
     pub fn root(backend: Rc<dyn RestorationBackend>) -> Self {
-        Self {
-            backend,
-            path: Vec::new(),
-        }
+        Self::from_parts(backend, Vec::new())
     }
 
     /// Creates a scope at an already-validated, fully-qualified path.
@@ -155,9 +201,22 @@ impl RestorationScope {
         backend: Rc<dyn RestorationBackend>,
         path: impl IntoIterator<Item = RestorationKey>,
     ) -> Self {
+        Self::from_parts(backend, path.into_iter().collect())
+    }
+
+    fn from_parts(backend: Rc<dyn RestorationBackend>, path: Vec<RestorationKey>) -> Self {
+        #[cfg(debug_assertions)]
+        let allocation = {
+            use crate::memory::allocations::{MemoryAllocations, ObjectLifetime};
+            MemoryAllocations::current()
+                .has_listeners()
+                .then(|| Rc::new(ObjectLifetime::new("services", "RestorationBucket")))
+        };
         Self {
             backend,
-            path: path.into_iter().collect(),
+            path,
+            #[cfg(debug_assertions)]
+            _allocation: allocation,
         }
     }
 
@@ -171,10 +230,7 @@ impl RestorationScope {
         let mut path = Vec::with_capacity(self.path.len() + 1);
         path.extend_from_slice(&self.path);
         path.push(key);
-        Self {
-            backend: self.backend.clone(),
-            path,
-        }
+        Self::from_parts(self.backend.clone(), path)
     }
 
     /// Extends this scope with one stable child segment.
@@ -200,6 +256,12 @@ impl RestorationScope {
         &self.path
     }
 
+    /// Whether both handles address the same backend and hierarchical path.
+    #[must_use]
+    pub fn same_location(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.backend, &other.backend) && self.path == other.path
+    }
+
     /// Reads the JSON value stored under a stable value key.
     #[must_use]
     pub fn get_json(&self, key: &RestorationKey) -> Option<Value> {
@@ -214,9 +276,33 @@ impl RestorationScope {
         self.backend.write_value(&self.value_path(key), value);
     }
 
+    /// Ensures a mounted namespace can survive serialization without a
+    /// placeholder value. This does not acquire exclusive ownership.
+    #[doc(hidden)]
+    pub fn remember_scope(&self) {
+        self.backend.remember_scope(&self.path);
+    }
+
+    #[doc(hidden)]
+    pub fn mount_namespace(&self) -> Option<Box<dyn RestorationNamespaceLease>> {
+        self.backend.mount_namespace(&self.path)
+    }
+
+    /// Clears all stored values rooted in this scope and leaves siblings intact.
+    pub fn clear(&self) -> usize {
+        self.backend.remove_scope(&self.path)
+    }
+
     /// Removes the JSON value stored under a stable value key.
     pub fn remove(&self, key: &RestorationKey) {
         self.backend.remove_value(&self.value_path(key));
+    }
+
+    /// Removes and returns the JSON value stored under this key.
+    /// An explicit null is returned as `Some(Value::Null)`; an absent
+    /// key returns `None` and leaves the snapshot unchanged.
+    pub fn take_json(&self, key: &RestorationKey) -> Option<Value> {
+        self.backend.take_value(&self.value_path(key))
     }
 
     /// Forwards a recovery outcome to the backend. Scroll restoration and

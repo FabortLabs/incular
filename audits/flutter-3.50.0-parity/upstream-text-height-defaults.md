@@ -15,8 +15,25 @@ measured heights, and retention of the existing text element.
 `AnimatedDefaultTextStyle` also applies the new height behavior immediately
 on its update frame, while letter spacing still interpolates.
 
-The no-provider case verifies that the public lookup returns none and the
-native paragraph uses default metrics. Flutter's generated `RichText`
-stores a nullable field, whereas the native render node stores a resolved
-concrete default, so this registration is partial. Four pinned Flutter,
-three supplemental Flutter, and six named native cases passed.
+The previous pass ran four pinned Flutter, three supplemental Flutter,
+and six named native cases.
+
+## No-provider defaults in measured text
+
+The exact :99 case passed unchanged. Both public lookups return no
+ambient value without a provider. An authored mounted Ahem probe now
+compares explicit and unresolved behavior with 10 px letters and a
+30 px requested line height. The relative alphabetic baseline is
+18 px in one and two lines, and measured heights are 30 and 60 px.
+Turning off the first and last height adjustments yields baseline
+8 px and heights of 10 and 40 px. Flutter uses an actual Baseline
+parent to verify placement; the native render tree reads the actual
+retained text baseline. The longest run is exactly 50 px in native
+layout and 49.999924 px in the pinned engine.
+
+The default case is paired with a representation difference:
+Flutter's generated RichText stores null, whereas the native
+retained paragraph stores the concrete default. Explicit trimming
+shows that the comparison measures actual layout, not just the
+descriptor value. The original, the authored probe, and seven
+focused native checks passed with the pinned Ahem face.

@@ -218,15 +218,44 @@ fn rectangle_intersection_keeps_shapes_that_span_both_vertical_edges() {
 
 #[test]
 fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
-    if !register_test_font() {
-        return;
+    if register_test_font() {
+        verify_resized_scribble_editor("ScribbleFlutterTest", false);
     }
+}
+
+#[test]
+fn selection_rects_match_the_original_with_pinned_emoji_fallback_advances() {
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_EMOJI_CARET_FONT_PATH") else {
+        return;
+    };
+    const NAME: &str = "ScribbleFlutterTest pinned emoji fallback";
+    incular_text::register_application_font_as(NAME, std::fs::read(font).unwrap());
+    verify_resized_scribble_editor(NAME, true);
+}
+
+fn verify_resized_scribble_editor(font: &str, exact_fallback: bool) {
     let controller = TextEditingController::with_text("Text1");
     let focus = FocusNode::new();
-    let editor = |width, height, align, scroll| {
-        configured_editor(&controller, &focus, (width, height), align, scroll, true)
+    let scroller = incular_scroll::ScrollController::new();
+    let editor = |width: Option<f32>, height: Option<f32>, align| {
+        let field = EditableText::new(controller.clone())
+            .focus_node(focus.clone())
+            .text_direction(TextDirection::Ltr)
+            .max_lines(None)
+            .text_align(align)
+            .style(TextStyle::new().font_size(14.).font_family(font))
+            .cursor_width(0.)
+            .scroll_controller(scroller.clone())
+            .allow_implicit_caret_scrolling(false);
+        let constraints = Constraints::new(
+            width.unwrap_or(0.),
+            width.unwrap_or(f32::INFINITY),
+            height.unwrap_or(0.),
+            height.unwrap_or(f32::INFINITY),
+        );
+        Align::new(Alignment::CENTER, ConstrainedBox::new(constraints, field)).into()
     };
-    let mut runtime = Runtime::new(editor(None, None, TextAlign::Start, None)).unwrap();
+    let mut runtime = Runtime::new(editor(None, None, TextAlign::Start)).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Ios);
     focus.request_focus();
     frame(&mut runtime);
@@ -249,7 +278,7 @@ fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
         publish(
             &mut runtime,
             &mut controls,
-            editor(None, None, TextAlign::Start, None)
+            editor(None, None, TextAlign::Start)
         )
         .is_empty()
     );
@@ -258,12 +287,25 @@ fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
         publish(
             &mut runtime,
             &mut controls,
-            editor(Some(20.), None, TextAlign::Start, None)
+            editor(Some(20.), None, TextAlign::Start)
         ),
         vertical(0., 0., 5),
     );
 
-    controller.set_text("Text1👨‍👩‍👦");
+    let text = "Text1👨‍👩‍👦";
+    let end = text.encode_utf16().count();
+    let packet = serde_json::to_vec(&json!({
+        "method": "TextInputClient.updateEditingState",
+        "args": [client.get(), {"text": text, "selectionBase": end, "selectionExtent": end}],
+    }))
+    .unwrap();
+    assert_eq!(
+        runtime
+            .handle_flutter_text_input_editing_call(&packet)
+            .unwrap(),
+        Some(true)
+    );
+    assert_eq!(controller.text(), text);
     frame(&mut runtime);
     assert!(
         runtime
@@ -282,15 +324,31 @@ fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
         [&json!(0.), &json!(70.), &json!(14.)]
     );
     assert_eq!(&family[4..], &[json!(5), json!(1)]);
-    // The real native emoji fallback uses a single joined glyph rather
-    // than the three-cell fallback from Flutter's test-font environment.
-    assert!(family[2].as_f64().unwrap() > 0.);
+    let width = family[2].as_f64().unwrap();
+    if exact_fallback {
+        assert_eq!(
+            width, 42.,
+            "same three missing-glyph advances as the pinned Flutter font"
+        );
+    } else {
+        let field = runtime.focused_element().unwrap();
+        let bounds = runtime
+            .tree()
+            .editable_composing_rect(field, incular_text::TextRange::new(5, text.len()))
+            .unwrap();
+        assert!(width > 0.);
+        assert_eq!(
+            width,
+            f64::from(bounds.size.width),
+            "the real host uses its own joined-glyph width"
+        );
+    }
 
     assert_eq!(
         publish(
             &mut runtime,
             &mut controls,
-            editor(Some(20.), Some(45.), TextAlign::Start, None)
+            editor(Some(20.), Some(45.), TextAlign::Start)
         ),
         vertical(0., 0., 4),
     );
@@ -298,22 +356,40 @@ fn resized_rewrapped_clipped_and_scrolled_editor_updates_the_same_client() {
         publish(
             &mut runtime,
             &mut controls,
-            editor(Some(20.), Some(45.), TextAlign::Right, None)
+            editor(Some(20.), Some(45.), TextAlign::Right)
         ),
         vertical(5., 0., 4),
     );
+    assert_eq!(scroller.offset(), 0.);
+    assert!(scroller.jump_to(14.));
+    frame(&mut runtime);
+    assert_eq!(scroller.offset(), 14.);
     assert_eq!(
-        publish(
-            &mut runtime,
-            &mut controls,
-            editor(Some(20.), Some(45.), TextAlign::Right, Some(14.))
-        ),
-        vertical(5., -14., 5),
+        runtime.flutter_text_input_configuration().unwrap().0,
+        client
     );
+    runtime
+        .publish_flutter_text_input_rects(&mut controls)
+        .unwrap();
+    assert_eq!(selection_rects(&mut controls), vertical(5., -14., 5));
 }
 
 #[test]
 fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds() {
+    verify_scribble_user_scroll_idle(false, false);
+}
+
+#[test]
+fn scribble_waits_for_the_editors_touch_fling_to_settle_before_publishing_bounds() {
+    verify_scribble_user_scroll_idle(true, false);
+}
+
+#[test]
+fn a_controller_jump_during_an_editor_fling_wins_and_publishes_its_bounds() {
+    verify_scribble_user_scroll_idle(true, true);
+}
+
+fn verify_scribble_user_scroll_idle(fling: bool, interrupt: bool) {
     use incular_core::{
         InputEvent, PRIMARY_POINTER_BUTTON, PointerDeviceKind, PointerPhase, PointerSampleMetadata,
     };
@@ -322,16 +398,47 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
     if !register_test_font() {
         return;
     }
-    let controller = TextEditingController::with_text("Text1\nText2\nText3\nText4\nText5\nText6");
+    let text = if fling {
+        (0..80)
+            .map(|i| format!("Text{i}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    } else {
+        "Text1\nText2\nText3\nText4\nText5\nText6".to_owned()
+    };
+    let controller = TextEditingController::with_text(text);
     let focus = FocusNode::new();
-    let editor = configured_editor(
-        &controller,
-        &focus,
-        (Some(200.), Some(50.)),
-        TextAlign::Start,
-        None,
-        true,
-    );
+    let scroll = interrupt.then(incular_scroll::ScrollController::default);
+    let editor = if let Some(scroll) = scroll.as_ref() {
+        Align::new(
+            Alignment::CENTER,
+            ConstrainedBox::new(
+                Constraints::tight(Size::new(200., 50.)),
+                EditableText::new(controller.clone())
+                    .focus_node(focus.clone())
+                    .text_direction(TextDirection::Ltr)
+                    .max_lines(None)
+                    .style(
+                        TextStyle::new()
+                            .font_size(14.)
+                            .font_family("ScribbleFlutterTest"),
+                    )
+                    .cursor_width(0.)
+                    .allow_implicit_caret_scrolling(false)
+                    .scroll_controller(scroll.clone()),
+            ),
+        )
+        .into()
+    } else {
+        configured_editor(
+            &controller,
+            &focus,
+            (Some(200.), Some(50.)),
+            TextAlign::Start,
+            None,
+            true,
+        )
+    };
     let mut runtime = Runtime::new(editor).unwrap();
     runtime.set_text_shortcut_platform(TextShortcutPlatform::Ios);
     focus.request_focus();
@@ -345,7 +452,8 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
     let bounds = runtime.tree().element_bounds(field).unwrap();
     let center =
         bounds.origin + incular_core::Offset::new(bounds.size.width / 2., bounds.size.height / 2.);
-    let moved = center - incular_core::Offset::new(0., 40.);
+    let distance = if fling { 80. } else { 40. };
+    let moved = center - incular_core::Offset::new(0., distance);
     let now = Instant::now();
     let send = |runtime: &mut Runtime, phase, position, millis| {
         let _ = runtime.handle_input_at(
@@ -373,7 +481,18 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
         center - incular_core::Offset::new(0., 20.),
         15,
     );
-    send(&mut runtime, PointerPhase::Move, moved, 25);
+    if fling {
+        for (index, distance) in [40., 60., 80.].into_iter().enumerate() {
+            send(
+                &mut runtime,
+                PointerPhase::Move,
+                center - incular_core::Offset::new(0., distance),
+                32 + index as u64 * 16,
+            );
+        }
+    } else {
+        send(&mut runtime, PointerPhase::Move, moved, 25);
+    }
     frame(&mut runtime);
     assert!(runtime.tree().text_field_scroll_offset(field).unwrap().y > 0.);
     let _ = runtime
@@ -381,8 +500,51 @@ fn scribble_waits_for_the_editors_touch_scroll_to_end_before_publishing_bounds()
         .unwrap();
     assert!(selection_rects(&mut controls).is_empty());
 
-    send(&mut runtime, PointerPhase::Up, moved, 55);
-    frame(&mut runtime);
+    let release_ms = if fling { 67 } else { 200 };
+    send(&mut runtime, PointerPhase::Up, moved, release_ms);
+    if fling {
+        let constraints = Constraints::tight(Size::new(800., 600.));
+        let offset = |runtime: &Runtime| runtime.tree().text_field_scroll_offset(field).unwrap().y;
+        runtime
+            .run_frame_at(constraints, now + Duration::from_millis(release_ms))
+            .unwrap();
+        let mut previous = offset(&runtime);
+        let _ = runtime
+            .publish_flutter_text_input_rects(&mut controls)
+            .unwrap();
+        assert!(selection_rects(&mut controls).is_empty());
+        for delay in [16, 32] {
+            runtime
+                .run_frame_at(constraints, now + Duration::from_millis(release_ms + delay))
+                .unwrap();
+            let next = offset(&runtime);
+            assert!(next > previous, "editor stopped moving after finger-up");
+            previous = next;
+            let _ = runtime
+                .publish_flutter_text_input_rects(&mut controls)
+                .unwrap();
+            assert!(
+                selection_rects(&mut controls).is_empty(),
+                "sent bounds during user momentum"
+            );
+        }
+        if let Some(scroll) = scroll.as_ref() {
+            assert!(scroll.is_scrolling());
+            assert!(scroll.jump_to(140.));
+        }
+        runtime
+            .run_frame_at(
+                constraints,
+                now + Duration::from_millis(release_ms + 10_000),
+            )
+            .unwrap();
+        if let Some(scroll) = scroll.as_ref() {
+            assert!(!scroll.is_scrolling());
+            assert_eq!(offset(&runtime), 140.);
+        }
+    } else {
+        frame(&mut runtime);
+    }
     assert_eq!(
         runtime.flutter_text_input_configuration().unwrap().0,
         client

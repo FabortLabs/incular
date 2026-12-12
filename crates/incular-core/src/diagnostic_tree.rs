@@ -9,7 +9,7 @@ use crate::{DiagnosticLevel, DiagnosticValue, DiagnosticsProperty, DiagnosticsTr
 mod render;
 
 /// A heterogeneous snapshot of a diagnostics node and its ordered relationships.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiagnosticsNode {
     details: Map<String, Value>,
     specialized: Map<String, Value>,
@@ -69,6 +69,13 @@ impl DiagnosticsNode {
         }
     }
 
+    /// Identifies a specialized node or custom typed diagnostics property.
+    #[must_use]
+    pub fn with_runtime_type(mut self, name: &'static str) -> Self {
+        self.details.insert("type".into(), json!(name));
+        self
+    }
+
     /// Sets the label independently of the node description.
     #[must_use]
     pub fn named(mut self, name: impl Into<String>) -> Self {
@@ -84,6 +91,14 @@ impl DiagnosticsNode {
         } else {
             self.details.insert("style".into(), json!(style.name()));
         }
+        self
+    }
+
+    /// Supplies an extra text prefix inside the tree's indentation.
+    #[must_use]
+    pub fn line_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.details
+            .insert("linePrefix".into(), json!(prefix.into()));
         self
     }
 

@@ -54,7 +54,7 @@ fn mounted_box_uses_the_same_directional_edges_for_layout_and_paint() {
         let mut transforms = vec![Transform::IDENTITY];
         let mut child = None;
         let mut sides = 0;
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             let transform = *transforms.last().unwrap();
             match command {
                 PaintCommand::PushTransform { transform: child } => {
@@ -166,7 +166,8 @@ fn a_decoration_preserves_directional_start_padding_and_interpolation() {
     ] {
         let list = base
             .paint_border_for_direction(Size::new(20., 20.), Some(direction))
-            .unwrap();
+            .unwrap()
+            .expanded();
         let origin = Offset::new(30., 0.);
         let mut paths = list.commands().iter().filter_map(|command| match command {
             PaintCommand::FillPath {

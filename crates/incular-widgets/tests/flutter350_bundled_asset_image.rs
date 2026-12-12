@@ -70,7 +70,7 @@ fn bundled_1x_and_2x_choose_their_own_pixels_and_keep_logical_size() {
         tree.layout(Constraints::loose(Size::new(100.0, 100.0)))
             .unwrap();
         assert_eq!(tree.element_bounds(root).unwrap().size, Size::new(3.0, 2.0));
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let images: Vec<_> = list
             .commands()
             .iter()
@@ -198,7 +198,7 @@ fn assert_density(
             tree.element_bounds(root).unwrap().size,
             Size::new(expected_side, expected_side)
         );
-        let display = tree.paint();
+        let display = tree.paint().expanded();
         let (image, source, destination) = display
             .commands()
             .iter()

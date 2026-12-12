@@ -115,3 +115,39 @@ stops the merge. That boundary was also exercised by an authored pinned
 Flutter test. Native tests confirm that the projected invalid flag clears
 when the active result becomes valid. All 38 focused runtime checks in
 this batch passed.
+
+## Excluding only descendant semantics
+
+Pinned `widgets/semantics_test.dart:1525` and the corresponding
+mounted Rust test now compare the direct annotation option, not an
+adapted child wrapper. `Semantics::exclude_semantics(true)` retains
+exactly the declaration's own LTR label and hides its separate child
+label.
+
+An authored Flutter probe and a second mounted Rust case switch the
+explicit option from false to true and back while the subtree stays
+mounted. The parent's semantic ID remains the same, the child's
+semantic tap is withdrawn during exclusion, and real pointer taps
+continue to fire in all three frames. The probe uses an explicit
+semantic tap on the child so it tests exclusion independently of
+implicit gesture/label grouping.
+
+Both focused exclusion tests and 12 adjacent role-boundary tests
+passed. The separate pointer-blocker regression target reproduces
+the same three pre-existing focusability assertion failures with
+and without the exclusion option; this change does not affect those
+cases.
+
+## Direct semantic metadata and the platform root
+
+Pinned :2039 now has a direct native comparison in addition to the
+earlier retained MergeSemantics test. Each parent heading annotation
+is obtained from a mounted text widget, then passed through Incular's
+production `SemanticAnnotationMetadata::absorb` API with the exact
+child level. All nine original combinations match.
+
+Pinned :1876 is also compared at the published accessibility root.
+The exact 0-height fitted layout leaves no retained semantic nodes.
+The actual AccessKit host root is still present, has no transform,
+and has no children. This closes the earlier incomplete check on
+whether the singular descendant transform leaked into the root.

@@ -59,6 +59,7 @@ impl Harness {
 
     fn rects(&self, color: Color) -> usize {
         self.last
+            .expanded()
             .commands()
             .iter()
             .filter(|command| matches!(command, PaintCommand::Rect { color: c, .. } if *c == color))
@@ -68,6 +69,7 @@ impl Harness {
     /// The alpha of the last opacity group (the overlay is painted last).
     fn overlay_alpha(&self) -> Option<f32> {
         self.last
+            .expanded()
             .commands()
             .iter()
             .rev()
@@ -79,6 +81,7 @@ impl Harness {
 
     fn last_clip(&self) -> Option<Rect> {
         self.last
+            .expanded()
             .commands()
             .iter()
             .rev()
@@ -121,6 +124,7 @@ fn a_circle_reveal_clips_the_old_scene_around_a_growing_hole() {
     h.run(ms(100));
     let hole = h
         .last
+        .expanded()
         .commands()
         .iter()
         .rev()

@@ -253,7 +253,9 @@ impl Lerp for BoxBorderStack {
 
 impl ShapeBorder for BoxBorderStack {
     fn equality_value(&self) -> Option<super::shape_borders::ShapeBorderValue<'_>> {
-        Some(super::shape_borders::ShapeBorderValue::BoxLayers(&self.layers))
+        Some(super::shape_borders::ShapeBorderValue::BoxLayers(
+            &self.layers,
+        ))
     }
 
     fn dimensions_geometry(&self) -> EdgeInsetsGeometry {

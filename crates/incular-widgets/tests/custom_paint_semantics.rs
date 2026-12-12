@@ -240,6 +240,7 @@ struct IndependentPolicy {
     label: &'static str,
     repaint: bool,
     rebuild_semantics: bool,
+    has_regions: bool,
     paints: Rc<std::cell::RefCell<Vec<&'static str>>>,
     regions: Rc<std::cell::RefCell<Vec<Size>>>,
 }
@@ -259,6 +260,9 @@ impl CustomPainter for IndependentPolicy {
     }
 
     fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+        if !self.has_regions {
+            return None;
+        }
         let regions = self.regions.clone();
         let label = self.label;
         Some(Rc::new(move |size| {
@@ -285,6 +289,7 @@ fn painter_semantic_rebuilds_are_independent_of_repainting_and_preserve_keys() {
                 label,
                 repaint,
                 rebuild_semantics,
+                has_regions: true,
                 paints: paints.clone(),
                 regions: regions.clone(),
             },
@@ -521,6 +526,25 @@ fn painter_region_preserves_role_and_validation_properties() {
 
 #[test]
 fn semantic_painter_regions_can_enable_disable_and_reenable() {
+    struct CountedRegion(SuppliedRegion, Rc<Cell<usize>>);
+    impl CustomPainter for CountedRegion {
+        fn paint(&self, size: Size) -> DisplayList {
+            self.0.paint(size)
+        }
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+        fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+            let builder = self.0.semantics_builder()?;
+            let builds = self.1.clone();
+            Some(Rc::new(move |size| {
+                builds.set(builds.get() + 1);
+                builder(size)
+            }))
+        }
+    }
+
+    let builds = Rc::new(Cell::new(0));
     let painter = SuppliedRegion(
         Semantics::builder()
             .label("label-before")
@@ -531,13 +555,20 @@ fn semantic_painter_regions_can_enable_disable_and_reenable() {
     );
     let mut tree = WidgetTree::new();
     tree.set_semantics_enabled(false);
-    let painted = CustomPaint::from_painter(Size::new(100., 100.), painter);
+    let painted = CustomPaint::from_painter(
+        Size::new(100., 100.),
+        CountedRegion(painter, builds.clone()),
+    );
     tree.mount(painted.into()).unwrap();
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .unwrap();
     assert_eq!(tree.semantics().iter().count(), 0);
-    for enabled in [true, false, true] {
+    assert_eq!(builds.get(), 0);
+    for (enabled, count) in [(true, 1), (false, 1), (true, 2)] {
         tree.set_semantics_enabled(enabled);
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(builds.get(), count);
         tree.update_semantics();
         assert_eq!(labelled(&tree, "label-before").is_some(), enabled);
         if enabled {
@@ -973,4 +1004,228 @@ fn painted_regions_preserve_the_full_raw_flutter_flag_sets() {
         }
         assert!(tree.focused_keyboard_element().is_none());
     }
+}
+
+#[test]
+fn ordinary_text_stays_between_independent_painted_regions() {
+    let tree = custom_paint_semantic_frame(
+        CustomPaint::new(Size::ZERO, DisplayList::default())
+            .painter(FixedRegion("background"))
+            .foreground_painter(FixedRegion("foreground"))
+            .child(incular_widgets::Text::new("ordinary child")),
+    );
+    let graph = tree.semantics();
+    let boundary = graph.node(graph.root().unwrap()).unwrap();
+    assert_eq!(boundary.label, None);
+    let direct: Vec<_> = boundary
+        .children
+        .iter()
+        .map(|id| graph.node(*id).unwrap().label.as_deref())
+        .collect();
+    assert_eq!(
+        direct,
+        [
+            Some("background"),
+            Some("ordinary child"),
+            Some("foreground")
+        ]
+    );
+}
+
+#[test]
+fn foreground_refresh_rebuilds_the_latest_background_semantics_at_the_same_size() {
+    let paints = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let regions = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let p = |label, rebuild_semantics, has_regions| IndependentPolicy {
+        label,
+        repaint: false,
+        rebuild_semantics,
+        has_regions,
+        paints: paints.clone(),
+        regions: regions.clone(),
+    };
+    let scene = |background, foreground| {
+        Widget::from(
+            CustomPaint::from_painter(Size::new(100., 40.), background)
+                .foreground_painter(foreground),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let stable = p("foreground", false, true);
+    let root = tree
+        .mount(scene(p("background", false, true), stable.clone()))
+        .unwrap();
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::loose(Size::new(600., 400.)))
+            .unwrap();
+        let _ = tree.paint();
+        tree.update_semantics();
+    };
+    frame(&mut tree);
+    let background = labelled(&tree, "background").unwrap().id;
+    let foreground = labelled(&tree, "foreground").unwrap().id;
+    assert_ne!(background, foreground);
+    assert_eq!(regions.borrow().len(), 2);
+    regions.borrow_mut().clear();
+
+    let pending = p("pending", false, true);
+    tree.update(root, scene(pending.clone(), stable)).unwrap();
+    frame(&mut tree);
+    assert_eq!(labelled(&tree, "background").unwrap().id, background);
+    assert!(regions.borrow().is_empty());
+
+    tree.update(root, scene(pending, p("new foreground", true, true)))
+        .unwrap();
+    frame(&mut tree);
+    assert_eq!(
+        labelled(&tree, "pending").expect("shared refresh").id,
+        background
+    );
+    assert_eq!(labelled(&tree, "new foreground").unwrap().id, foreground);
+    assert_eq!(*regions.borrow(), [Size::new(100., 40.); 2]);
+
+    regions.borrow_mut().clear();
+    let removed = p("removed", false, false);
+    tree.update(
+        root,
+        scene(removed.clone(), p("new foreground", false, true)),
+    )
+    .unwrap();
+    frame(&mut tree);
+    assert_eq!(labelled(&tree, "pending").unwrap().id, background);
+    assert!(regions.borrow().is_empty());
+
+    tree.update(root, scene(removed, p("last foreground", true, true)))
+        .unwrap();
+    frame(&mut tree);
+    assert!(labelled(&tree, "pending").is_none());
+    assert_eq!(labelled(&tree, "last foreground").unwrap().id, foreground);
+    assert_eq!(*regions.borrow(), [Size::new(100., 40.)]);
+    assert_eq!(*paints.borrow(), ["background", "foreground"]);
+}
+
+#[derive(Clone, Default)]
+struct SemanticsCounters {
+    comparisons: Rc<Cell<usize>>,
+    getter_reads: Rc<Cell<usize>>,
+    calls: Rc<std::cell::RefCell<Vec<Size>>>,
+}
+
+struct CountedPainter {
+    counters: SemanticsCounters,
+    label: &'static str,
+}
+
+impl CustomPainter for CountedPainter {
+    fn paint(&self, _: Size) -> DisplayList {
+        DisplayList::default()
+    }
+
+    fn should_repaint(&self, _: &Self) -> bool {
+        false
+    }
+
+    fn should_rebuild_semantics(&self, _: &Self) -> bool {
+        self.counters
+            .comparisons
+            .set(self.counters.comparisons.get() + 1);
+        false
+    }
+
+    fn semantics_builder(&self) -> Option<SemanticsBuilder> {
+        self.counters
+            .getter_reads
+            .set(self.counters.getter_reads.get() + 1);
+        let label = self.label;
+        let calls = self.counters.calls.clone();
+        Some(Rc::new(move |size| {
+            calls.borrow_mut().push(size);
+            vec![
+                CustomPainterSemantics::new(
+                    Rect::from_origin_size(Offset::new(1., 1.), Size::new(1., 1.)),
+                    Semantics::builder()
+                        .label(label)
+                        .build()
+                        .text_direction(incular_config::TextDirection::Rtl),
+                )
+                .key(41_u64),
+            ]
+        }))
+    }
+}
+
+fn paint_semantics_frame(tree: &mut WidgetTree) {
+    tree.layout(Constraints::loose(Size::new(800., 600.)))
+        .unwrap();
+    let _ = tree.paint();
+    tree.update_semantics();
+}
+
+#[test]
+fn pinned_resize_reuses_the_same_painters_builder_and_rebuilds_only_at_a_new_size() {
+    let counts = SemanticsCounters::default();
+    let paint: Widget = CustomPaint::from_painter_filling(CountedPainter {
+        label: "background",
+        counters: counts.clone(),
+    })
+    .into();
+    let scene = |size| Widget::from(SizedBox::square(size).child(paint.clone()));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(20.)).unwrap();
+    paint_semantics_frame(&mut tree);
+    let id = labelled(&tree, "background").unwrap().id;
+    for size in [20., 40.] {
+        tree.update(root, scene(size)).unwrap();
+        paint_semantics_frame(&mut tree);
+        let region = labelled(&tree, "background").unwrap();
+        assert_eq!(region.id, id);
+        assert_eq!(
+            region.bounds,
+            Rect::from_origin_size(Offset::new(1., 1.), Size::new(1., 1.))
+        );
+        assert_eq!(
+            region.state.text_direction,
+            Some(incular_config::TextDirection::Rtl)
+        );
+        assert_eq!(counts.comparisons.get(), 0);
+        assert_eq!(counts.getter_reads.get(), 1);
+        assert_eq!(counts.calls.borrow().len(), if size == 20. { 1 } else { 2 });
+    }
+    assert_eq!(
+        *counts.calls.borrow(),
+        [Size::new(20., 20.), Size::new(40., 40.)]
+    );
+}
+
+#[test]
+fn pinned_declined_rebuilds_compare_each_new_painter_without_republishing_the_region() {
+    let counts = SemanticsCounters::default();
+    let paint = |label| {
+        Widget::from(CustomPaint::from_painter(
+            Size::new(800., 600.),
+            CountedPainter {
+                label,
+                counters: counts.clone(),
+            },
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(paint("background")).unwrap();
+    paint_semantics_frame(&mut tree);
+    let id = labelled(&tree, "background").unwrap().id;
+    let revision = tree.semantics().revision();
+    assert_eq!(counts.comparisons.get(), 0);
+    for (index, label) in ["replacement one", "replacement two"]
+        .into_iter()
+        .enumerate()
+    {
+        tree.update(root, paint(label)).unwrap();
+        paint_semantics_frame(&mut tree);
+        assert_eq!(counts.comparisons.get(), index + 1);
+        assert_eq!(counts.getter_reads.get(), index + 2);
+        assert_eq!(labelled(&tree, "background").unwrap().id, id);
+        assert_eq!(tree.semantics().revision(), revision);
+        assert!(labelled(&tree, label).is_none());
+    }
+    assert_eq!(*counts.calls.borrow(), [Size::new(800., 600.)]);
 }

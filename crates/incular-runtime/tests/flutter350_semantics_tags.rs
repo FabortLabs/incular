@@ -276,17 +276,21 @@ fn viewport_pane_lifetime_keeps_the_outer_id_and_rejects_stale_scroll_requests()
 
 #[test]
 fn nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals() {
+    use incular_core::Offset;
     use incular_semantics::SemanticAction;
     use incular_widgets::{
         Directionality, ListView, ScrollController, SingleChildScrollView, TextDirection,
     };
 
     let controller = ScrollController::new();
-    let list = ListView::builder(50, |i| {
-        Semantics::new(SizedBox::new().height(16.)).label(i.to_string())
-    })
-    .item_extent(16.)
-    .shrink_wrap(true);
+    let list = Widget::from(
+        ListView::builder(50, |i| {
+            Semantics::new(SizedBox::new().height(16.)).label(i.to_string())
+        })
+        .item_extent(16.)
+        .shrink_wrap(true),
+    )
+    .with_key("nested semantic list");
     let mut runtime = Runtime::new(
         Directionality::new(
             TextDirection::Ltr,
@@ -330,23 +334,42 @@ fn nested_shrink_wrapped_viewport_panes_stay_aligned_during_semantic_reveals() {
         (boundary.id, pane.id, [last, first_hidden, start, middle])
     };
 
-    let mut former = controller.offset();
-    for (index, target) in targets.into_iter().enumerate() {
+    let view = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let list = runtime
+        .tree()
+        .element_with_key(&"nested semantic list".into())
+        .unwrap();
+    let reference = [(49, 200.), (38, 200.), (0, 0.), (44, 120.)];
+    for (target, (row, offset)) in targets.into_iter().zip(reference) {
         assert!(runtime.dispatch_semantic_action(target, SemanticAction::ShowOnScreen));
         runtime.run_frame(bounds).unwrap();
         let tree = runtime.tree().semantics();
         let boundary = tree.node(boundary).unwrap();
         let pane = tree.node(pane).unwrap();
         assert_eq!(boundary.children, [pane.id]);
-        assert_eq!(boundary.bounds, pane.bounds);
-        assert_eq!(pane.bounds.origin.y, -controller.offset());
-        assert!(!tree.node(target).unwrap().state.hidden);
-        match index {
-            0 | 3 => assert!(controller.offset() > former),
-            2 => assert!(controller.offset() < former),
-            _ => assert_eq!(controller.offset(), former),
-        }
-        former = controller.offset();
+        assert_eq!(controller.offset(), offset);
+        assert_eq!(boundary.bounds, view);
+        assert_eq!(pane.bounds, view);
+        assert_eq!(
+            runtime.tree().element_bounds(list),
+            Some(Rect::from_origin_size(
+                Offset::new(0., -offset),
+                Size::new(800., 800.),
+            ))
+        );
+        let revealed = tree.node(target).unwrap();
+        assert_eq!(
+            revealed.label.as_deref().unwrap().parse::<usize>().unwrap(),
+            row
+        );
+        assert_eq!(
+            revealed.bounds,
+            Rect::from_origin_size(
+                Offset::new(0., row as f32 * 16. - offset),
+                Size::new(800., 16.),
+            )
+        );
+        assert!(!revealed.state.hidden);
     }
 }
 
@@ -400,14 +423,11 @@ fn pinned_header_switches_semantic_panes_only_after_losing_layout_extent() {
 
         assert_eq!(header.bounds.origin.y, (100. - offset).max(0.));
         assert!(!header.state.hidden);
-        let tagged_header = if header.is_tagged(viewport_tag) {
-            header
-        } else {
-            tree.iter()
-                .map(|(_, node)| node)
-                .find(|node| node.children.contains(&header.id))
-                .unwrap()
-        };
+        let tagged_header = tree
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&header.id))
+            .unwrap();
         assert!(tagged_header.is_tagged(viewport_tag));
         assert_eq!(tagged_header.is_tagged(exclude_tag), outside);
         assert!(!body.is_tagged(exclude_tag));
@@ -418,7 +438,7 @@ fn pinned_header_switches_semantic_panes_only_after_losing_layout_extent() {
         assert_eq!(pane.state.scroll_metrics.unwrap().offset, f64::from(offset));
         assert!(pane.actions.contains(&SemanticActionKind::ScrollToOffset));
         assert!(!outer.actions.contains(&SemanticActionKind::ScrollToOffset));
-        (header.id, body.id, outer.id, pane.id)
+        (header.id, tagged_header.id, body.id, outer.id, pane.id)
     };
     let initial = snapshot(&runtime, 0.);
     for offset in [99., 100., 101., 130., 100., 0.] {
@@ -630,13 +650,21 @@ fn resizing_and_persistent_headers_have_distinct_scroll_exclusion_rules() {
             let excluded = persistent || offset > 100.;
             assert_eq!(header.bounds.origin.y, (100. - offset).max(0.));
             assert_eq!(header.bounds.size, Size::new(800., 300.));
-            assert!(header.is_tagged(Viewport::use_two_pane_semantics_tag()));
+            let tagged = if persistent {
+                header
+            } else {
+                tree.iter()
+                    .map(|(_, node)| node)
+                    .find(|node| node.children.contains(&header.id))
+                    .unwrap()
+            };
+            assert!(tagged.is_tagged(Viewport::use_two_pane_semantics_tag()));
             assert_eq!(
-                header.is_tagged(Viewport::exclude_from_scrolling_tag()),
+                tagged.is_tagged(Viewport::exclude_from_scrolling_tag()),
                 excluded
             );
-            assert_eq!(outer.children.contains(&header.id), excluded);
-            assert_eq!(pane.children.contains(&header.id), !excluded);
+            assert_eq!(outer.children.contains(&tagged.id), excluded);
+            assert_eq!(pane.children.contains(&tagged.id), !excluded);
             if let Some(id) = retained_id {
                 assert_eq!(header.id, id);
             }
@@ -694,7 +722,7 @@ fn immediate_viewport_tag_stops_at_nested_sliver_and_lazy_box_containers() {
             let group = tree.node(pane.children[0]).unwrap();
             assert!(group.label.is_none());
             let tag = Viewport::use_two_pane_semantics_tag();
-            assert_eq!(group.tags(), &[tag.clone()]);
+            assert_eq!(group.tags(), std::slice::from_ref(tag));
             assert_eq!(group.children.len(), 2);
             for (&id, label) in group.children.iter().zip(["child 1", "child 2"]) {
                 let child = tree.node(id).unwrap();

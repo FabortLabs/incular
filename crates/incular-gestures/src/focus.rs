@@ -2,7 +2,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::rc::{Rc, Weak};
 
-use incular_core::{Offset, Rect, Size, Transform};
+use incular_core::{
+    ErrorDescription, FlutterError, FlutterErrorDetails, Matrix4, Offset, Point64, Rect, Size,
+    Transform, reactivity::DependencySource,
+};
 
 use crate::details::PointerDeviceKind;
 
@@ -183,6 +186,9 @@ impl<E> NodeKeyEventHandler<E> {
 }
 
 struct FocusState {
+    #[cfg(debug_assertions)]
+    allocation: Cell<Option<incular_core::memory::allocations::ObjectLifetime>>,
+    disposed: Cell<bool>,
     debug_label: RefCell<Option<Rc<str>>>,
     scope_owner: Option<Weak<FocusScopeState>>,
     host_enclosing_scope: RefCell<Option<Weak<FocusScopeState>>>,
@@ -190,7 +196,11 @@ struct FocusState {
     host_children: RefCell<Vec<Weak<FocusState>>>,
     focused: Cell<bool>,
     descendant_focused: Cell<bool>,
-    requested: Cell<Option<u64>>,
+    // A hosted descendant can detach before the next runtime focus pass.
+    // Keep its identity weakly so ancestor queries see that immediately,
+    // without discarding the old path needed to restore scope history.
+    hosted_focus_leaf: RefCell<Option<Weak<FocusState>>>,
+    requested: Cell<Option<(u64, bool)>>,
     authority: Cell<FocusAuthority>,
     host_attachment_count: Cell<usize>,
     schedule_host_frame: Cell<Option<fn()>>,
@@ -272,13 +282,21 @@ impl FocusState {
     }
 
     fn notify(&self) {
+        if self.disposed.get() {
+            return;
+        }
         self.revision.set(
             self.revision
                 .get()
                 .checked_add(1)
                 .expect("revision exhausted"),
         );
-        self.changes.notify();
+        let kind = if self.scope_owner.is_some() {
+            "FocusScopeNode"
+        } else {
+            "FocusNode"
+        };
+        notify_focus_listeners(&self.changes, kind);
     }
 
     fn set_focused_silent(&self, focused: bool) -> bool {
@@ -296,6 +314,28 @@ impl FocusState {
     }
 }
 
+fn notify_focus_listeners(changes: &DependencySource, kind: &'static str) {
+    for failure in changes.notify_collecting_panics() {
+        report_focus_listener_failure(failure.as_ref(), kind);
+    }
+}
+
+#[cold]
+fn report_focus_listener_failure(payload: &(dyn std::any::Any + Send), kind: &'static str) {
+    let message = payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or("non-string focus listener panic");
+    FlutterError::report_error(
+        &FlutterErrorDetails::new(message)
+            .library("foundation library")
+            .context(ErrorDescription::new(format!(
+                "while dispatching notifications for {kind}"
+            ))),
+    );
+}
+
 impl Default for FocusNode {
     fn default() -> Self {
         Self::with_scope_owner(None)
@@ -306,6 +346,11 @@ impl FocusNode {
     fn with_scope_owner(scope_owner: Option<Weak<FocusScopeState>>) -> Self {
         Self {
             state: Rc::new(FocusState {
+                #[cfg(debug_assertions)]
+                allocation: Cell::new(scope_owner.is_none().then(|| {
+                    incular_core::memory::allocations::ObjectLifetime::new("widgets", "FocusNode")
+                })),
+                disposed: Cell::new(false),
                 debug_label: RefCell::new(None),
                 scope_owner,
                 host_enclosing_scope: RefCell::new(None),
@@ -313,6 +358,7 @@ impl FocusNode {
                 host_children: RefCell::new(Vec::new()),
                 focused: Cell::new(false),
                 descendant_focused: Cell::new(false),
+                hosted_focus_leaf: RefCell::new(None),
                 requested: Cell::new(None),
                 authority: Cell::new(FocusAuthority::Unattached),
                 host_attachment_count: Cell::new(0),
@@ -336,6 +382,33 @@ impl FocusNode {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Ends the lifetime of this owned node, including every clone.
+    ///
+    /// Disposal releases keyboard handlers and prevents future requests
+    /// and notifications. It is idempotent. A mounted tree settles fallback
+    /// focus at its next update. Merely unmounting a widget that borrows an
+    /// application-owned node does not dispose it.
+    pub fn dispose(&self) {
+        let state = &self.state;
+        if state.disposed.replace(true) {
+            return;
+        }
+        self.unfocus_with_disposition(UnfocusDisposition::PreviouslyFocusedChild);
+        self.apply_host_focus(false);
+        let typed = state.key_event_handler.borrow_mut().take();
+        let raw = state.raw_key_handler.borrow_mut().take();
+        drop((typed, raw));
+        state.schedule_host_frame();
+        #[cfg(debug_assertions)]
+        drop(state.allocation.take());
+    }
+
+    /// Whether the owning code has ended this node's lifetime.
+    #[must_use]
+    pub fn is_disposed(&self) -> bool {
+        self.state.disposed.get()
     }
 
     /// A diagnostic name; it does not change focus or accessibility.
@@ -363,13 +436,17 @@ impl FocusNode {
 
     /// Replaces the node-owned callback for the deprecated raw-key route.
     pub fn set_on_key(&self, handler: Option<crate::FocusRawKeyEventHandler>) {
-        *self.state.raw_key_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        if !self.is_disposed() {
+            *self.state.raw_key_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        }
     }
 
     /// Replaces the node-owned callback. A regular mounted Focus widget
     /// installs its own value when it next updates.
     pub fn set_on_key_event(&self, handler: Option<crate::FocusKeyEventHandler>) {
-        *self.state.key_event_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        if !self.is_disposed() {
+            *self.state.key_event_handler.borrow_mut() = handler.map(NodeKeyEventHandler::External);
+        }
     }
 
     /// Mirrors a mounted widget's callback without creating a cycle when
@@ -380,6 +457,9 @@ impl FocusNode {
         typed: Option<&crate::FocusKeyEventHandler>,
         raw: Option<&crate::FocusRawKeyEventHandler>,
     ) {
+        if self.is_disposed() {
+            return;
+        }
         *self.state.key_event_handler.borrow_mut() =
             typed.map(|handler| NodeKeyEventHandler::Mounted(Rc::downgrade(handler)));
         *self.state.raw_key_handler.borrow_mut() =
@@ -389,8 +469,13 @@ impl FocusNode {
     /// Subscribes to focus and focus-property changes.
     #[must_use]
     pub fn observe(&self, callback: impl Fn() + 'static) -> FocusNodeSubscription {
+        let state = Rc::downgrade(&self.state);
         FocusNodeSubscription {
-            _subscription: self.state.changes.subscribe((), callback),
+            _subscription: self.state.changes.subscribe((), move || {
+                if state.upgrade().is_some_and(|state| !state.disposed.get()) {
+                    callback();
+                }
+            }),
         }
     }
 
@@ -402,6 +487,16 @@ impl FocusNode {
 
     /// Requests focus without granting it to a node that has not been attached.
     pub fn request_focus(&self) {
+        self.request_focus_with_origin(false);
+    }
+
+    /// An editor-initiated request should not select all when it wins.
+    #[doc(hidden)]
+    pub fn request_focus_from_editor(&self) {
+        self.request_focus_with_origin(true);
+    }
+
+    fn request_focus_with_origin(&self, from_editor: bool) {
         if self.can_request_focus() {
             if self.state.host_attachment_count.get() == 0 && self.remember_unmounted_scope_path() {
                 self.clear_pending_focus_request();
@@ -409,7 +504,7 @@ impl FocusNode {
                 return;
             }
             let request = FOCUS_EPOCH.get().wrapping_add(1);
-            self.state.requested.set(Some(request));
+            self.state.requested.set(Some((request, from_editor)));
             FOCUS_EPOCH.set(request);
             self.state.schedule_host_frame();
             if self.state.authority.get() == FocusAuthority::Standalone {
@@ -496,6 +591,13 @@ impl FocusNode {
         self.state.requested.get().is_some()
     }
 
+    /// Whether multiple retained targets currently observe this node.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_multiple_host_attachments(&self) -> bool {
+        self.state.host_attachment_count.get() > 1
+    }
+
     /// Registers this node with a runtime that settles requests at its next
     /// input or frame boundary. A detached node cannot grant itself focus.
     #[doc(hidden)]
@@ -517,7 +619,10 @@ impl FocusNode {
             sequence.set(next);
             next
         });
-        FocusNodeAttachment { node: self.clone(), mount_sequence }
+        FocusNodeAttachment {
+            node: self.clone(),
+            mount_sequence,
+        }
     }
 
     /// The parent of this node in its mounted focus tree, which may differ
@@ -594,7 +699,9 @@ impl FocusNode {
         }
         // The host resolves element cycles first. Also reject a cycle
         // involving separate elements that alias the same FocusNode.
-        if parent.is_some_and(|parent| parent == self || parent.ancestor_iter().any(|ancestor| ancestor == *self)) {
+        if parent.is_some_and(|parent| {
+            parent == self || parent.ancestor_iter().any(|ancestor| ancestor == *self)
+        }) {
             return;
         }
         let weak_self = Rc::downgrade(&self.state);
@@ -662,6 +769,12 @@ impl FocusNode {
     #[doc(hidden)]
     #[must_use]
     pub fn focus_request_order(&self) -> Option<u64> {
+        self.state.requested.get().map(|(order, _)| order)
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn pending_focus_request(&self) -> Option<(u64, bool)> {
         self.state.requested.get()
     }
 
@@ -684,11 +797,29 @@ impl FocusNode {
     /// the other nodes on the path to primary focus.
     #[doc(hidden)]
     pub fn set_host_focus_state_silent(&self, primary: bool, descendant: bool) -> bool {
+        self.set_host_focus_state_with_leaf_silent(primary, descendant, None)
+    }
+
+    #[doc(hidden)]
+    pub fn set_host_focus_state_with_leaf_silent(
+        &self,
+        primary: bool,
+        descendant: bool,
+        leaf: Option<&Self>,
+    ) -> bool {
+        let live = !self.is_disposed();
+        let primary = primary && live;
+        let descendant = descendant && live;
         if primary {
             self.clear_pending_focus_request();
         }
         let primary_changed = self.state.set_focused_silent(primary);
         let descendant_changed = self.state.descendant_focused.replace(descendant) != descendant;
+        *self.state.hosted_focus_leaf.borrow_mut() = if descendant {
+            leaf.map(|leaf| Rc::downgrade(&leaf.state))
+        } else {
+            None
+        };
         primary_changed || descendant_changed
     }
 
@@ -699,7 +830,14 @@ impl FocusNode {
     #[must_use]
     pub fn has_focus(&self) -> bool {
         self.state.changes.track();
-        self.state.focused.get() || self.state.descendant_focused.get()
+        self.state.focused.get()
+            || (self.state.descendant_focused.get()
+                && self
+                    .state
+                    .hosted_focus_leaf
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|leaf| leaf.upgrade().is_some_and(|leaf| leaf.focused.get())))
     }
     #[must_use]
     pub fn has_primary_focus(&self) -> bool {
@@ -717,13 +855,15 @@ impl FocusNode {
     }
     fn locally_can_request_focus(&self) -> bool {
         self.state.changes.track();
-        self.state.enabled.get() && self.state.can_request_focus.get()
+        !self.is_disposed() && self.state.enabled.get() && self.state.can_request_focus.get()
     }
 
     #[must_use]
     pub fn can_request_focus(&self) -> bool {
         self.locally_can_request_focus()
-            && self.ancestor_iter().all(|ancestor| ancestor.descendants_are_focusable())
+            && self
+                .ancestor_iter()
+                .all(|ancestor| ancestor.descendants_are_focusable())
     }
 
     /// Enables or disables this hosted focus node without overwriting its
@@ -739,7 +879,7 @@ impl FocusNode {
 
     #[must_use]
     pub fn is_enabled(&self) -> bool {
-        self.state.enabled.get()
+        !self.is_disposed() && self.state.enabled.get()
     }
     pub fn set_skip_traversal(&self, skip: bool) {
         if self.state.skip_traversal.replace(skip) != skip {
@@ -749,7 +889,9 @@ impl FocusNode {
     #[must_use]
     pub fn skip_traversal(&self) -> bool {
         self.state.skip_traversal.get()
-            || self.ancestor_iter().any(|ancestor| !ancestor.descendants_are_traversable())
+            || self
+                .ancestor_iter()
+                .any(|ancestor| !ancestor.descendants_are_traversable())
     }
     pub fn set_descendants_are_focusable(&self, focusable: bool) {
         if self.state.descendants_are_focusable.replace(focusable) != focusable {
@@ -800,7 +942,66 @@ impl FocusNode {
                     height: size_in_world.y,
                 },
             },
-            traversal: local_to_world.transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
+            traversal: local_to_world
+                .transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, size)),
+        });
+    }
+
+    /// Publishes the projected corners separately from the conservative
+    /// traversal bounds. A plane that crosses the camera horizon cannot
+    /// describe a finite focus region.
+    #[doc(hidden)]
+    pub fn set_mounted_projective_geometry(&self, size: Size, local_to_world: Matrix4) {
+        let (width, height) = (f64::from(size.width), f64::from(size.height));
+        let corners = [(0., 0.), (width, 0.), (0., height), (width, height)];
+        let values = local_to_world.columns();
+        if corners.iter().any(|&(x, y)| {
+            let w = values[3] * x + values[7] * y + values[15];
+            !w.is_finite() || w <= 0.
+        }) {
+            self.state.geometry.set(FocusGeometry::default());
+            return;
+        }
+        let corners = corners.map(|(x, y)| local_to_world.transform_point(Point64::new(x, y)));
+        let [first, _, _, last] = corners;
+        let extent = |coordinate: fn(Point64) -> f64| {
+            let positions = corners.map(coordinate);
+            (
+                positions.into_iter().fold(f64::INFINITY, f64::min),
+                positions.into_iter().fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
+        let (left, right) = extent(|point| point.x);
+        let (top, bottom) = extent(|point| point.y);
+        let traversal = Size::maybe_new((right - left) as f32, (bottom - top) as f32);
+        let (left, top) = (left as f32, top as f32);
+        let (oriented_width, oriented_height) =
+            ((last.x - first.x) as f32, (last.y - first.y) as f32);
+        let origin = Offset::new(first.x as f32, first.y as f32);
+        let Some(traversal) = traversal.filter(|_| {
+            [
+                left,
+                top,
+                origin.x,
+                origin.y,
+                oriented_width,
+                oriented_height,
+            ]
+            .iter()
+            .all(|v| v.is_finite())
+        }) else {
+            self.state.geometry.set(FocusGeometry::default());
+            return;
+        };
+        self.state.geometry.set(FocusGeometry {
+            oriented: FocusRect {
+                origin,
+                size: FocusExtent {
+                    width: oriented_width,
+                    height: oriented_height,
+                },
+            },
+            traversal: Rect::from_origin_size(Offset::new(left, top), traversal),
         });
     }
 
@@ -1154,7 +1355,10 @@ impl FocusBehavior {
     ) -> Rc<Self> {
         node.set_enabled(enabled);
         Self::for_detector(
-            node, enabled, on_focus_change, on_show_focus_highlight,
+            node,
+            enabled,
+            on_focus_change,
+            on_show_focus_highlight,
             on_show_hover_highlight,
         )
     }
@@ -1877,10 +2081,17 @@ impl FocusTraversalPolicy for OrderedTraversalPolicy {
 /// Owns a single focus scope.  Register nodes in visual traversal order, then
 /// use [`Self::focus_next`] for Tab or Shift+Tab semantics.  The manager is
 /// weakly registered, so unmounted/rebuilt controls cannot leak focus entries.
-#[derive(Default)]
 pub struct FocusManager {
     nodes: Vec<Weak<FocusState>>,
     policy: FocusTraversalPolicyKind,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+impl Default for FocusManager {
+    fn default() -> Self {
+        Self::with_policy(FocusTraversalPolicyKind::default())
+    }
 }
 
 #[derive(Default)]
@@ -1911,9 +2122,20 @@ impl FocusManager {
 
     #[must_use]
     pub fn with_policy(policy: FocusTraversalPolicyKind) -> Self {
+        Self::create(policy, true)
+    }
+
+    /// A scope's storage is not a second public manager.
+    fn create(policy: FocusTraversalPolicyKind, tracked: bool) -> Self {
+        #[cfg(not(debug_assertions))]
+        let _ = tracked;
         Self {
             nodes: Vec::new(),
             policy,
+            #[cfg(debug_assertions)]
+            _allocation: tracked.then(|| {
+                incular_core::memory::allocations::ObjectLifetime::new("widgets", "FocusManager")
+            }),
         }
     }
 
@@ -2083,6 +2305,8 @@ struct ScopeFocusAnchor {
 }
 
 struct FocusScopeState {
+    #[cfg(debug_assertions)]
+    _allocation: incular_core::memory::allocations::ObjectLifetime,
     traversal_edge_behavior: Cell<TraversalEdgeBehavior>,
     directional_traversal_edge_behavior: Cell<TraversalEdgeBehavior>,
     anchor: OnceCell<ScopeFocusAnchor>,
@@ -2102,7 +2326,7 @@ impl FocusScopeState {
                 .checked_add(1)
                 .expect("revision exhausted"),
         );
-        self.changes.notify();
+        notify_focus_listeners(&self.changes, "FocusScopeNode");
     }
 }
 
@@ -2129,11 +2353,19 @@ impl FocusScopeNode {
     pub fn new() -> Self {
         Self {
             state: Rc::new(FocusScopeState {
+                #[cfg(debug_assertions)]
+                _allocation: incular_core::memory::allocations::ObjectLifetime::new(
+                    "widgets",
+                    "FocusScopeNode",
+                ),
                 traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::ClosedLoop),
                 directional_traversal_edge_behavior: Cell::new(TraversalEdgeBehavior::Stop),
                 anchor: OnceCell::new(),
                 hosted_history: RefCell::new(Vec::new()),
-                manager: RefCell::new(FocusManager::new()),
+                manager: RefCell::new(FocusManager::create(
+                    FocusTraversalPolicyKind::default(),
+                    false,
+                )),
                 last_focused: RefCell::new(None),
                 parent: RefCell::new(None),
                 changes: incular_core::reactivity::DependencySource::default(),
@@ -2169,7 +2401,12 @@ impl FocusScopeNode {
 
     /// Changes directional edge behavior without replacing the scope.
     pub fn set_directional_traversal_edge_behavior(&self, behavior: TraversalEdgeBehavior) {
-        if self.state.directional_traversal_edge_behavior.replace(behavior) != behavior {
+        if self
+            .state
+            .directional_traversal_edge_behavior
+            .replace(behavior)
+            != behavior
+        {
             self.state.bump_revision();
         }
     }
@@ -2221,7 +2458,8 @@ impl FocusScopeNode {
 
     /// Independently restricts descendants without disabling the scope itself.
     pub fn set_descendants_are_focusable(&self, allowed: bool) {
-        self.scope_focus_node().set_descendants_are_focusable(allowed);
+        self.scope_focus_node()
+            .set_descendants_are_focusable(allowed);
     }
 
     #[must_use]
@@ -2230,7 +2468,8 @@ impl FocusScopeNode {
     }
 
     pub fn set_descendants_are_traversable(&self, allowed: bool) {
-        self.scope_focus_node().set_descendants_are_traversable(allowed);
+        self.scope_focus_node()
+            .set_descendants_are_traversable(allowed);
     }
 
     #[must_use]
@@ -2608,8 +2847,7 @@ impl FocusScopeNode {
             while let Some(last) = history.last() {
                 if last.upgrade().is_some_and(|state| {
                     let child = FocusNode { state };
-                    child.can_request_focus()
-                        && child.host_enclosing_scope().as_ref() == Some(self)
+                    child.can_request_focus() && child.host_enclosing_scope().as_ref() == Some(self)
                 }) {
                     break;
                 }

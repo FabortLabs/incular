@@ -11,7 +11,7 @@ use std::{
 use incular_config::Constraints;
 use incular_core::{Color, Size};
 use incular_image::{ImageError, ImageHandle};
-use incular_widgets::internal::{ElementId, WidgetTree};
+use incular_widgets::internal::{ElementId, Key, WidgetTree};
 use incular_widgets::{
     Image, ImageChunkEvent, ImageConfiguration, ImageProvider, ImageStream, ImageStreamCompleter,
     Widget,
@@ -180,12 +180,32 @@ fn a_failure_shows_the_error_builder() {
 }
 
 #[test]
-fn a_failure_without_an_error_builder_is_the_empty_box() {
+fn a_failure_without_an_error_builder_uses_the_debug_placeholder_or_empty_release_box() {
+    use incular_rendering::PaintCommand;
     let (provider, completer) = deferred(1);
     let mut harness = Harness::new(Image::provider(provider).width(10.).height(6.));
-    completer.fail(ImageError::InvalidDimensions);
-    harness.layout();
-    assert_eq!(harness.size(), Size::new(10., 6.));
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    incular_core::FlutterError::with_error_handler(
+        {
+            let reports = reports.clone();
+            move |details| reports.borrow_mut().push(details.to_string())
+        },
+        || {
+            completer.fail(ImageError::InvalidDimensions);
+            harness.layout();
+        },
+    );
+    if cfg!(debug_assertions) {
+        assert_eq!(reports.borrow().len(), 1);
+        assert!(reports.borrow()[0].contains("invalid image dimensions"));
+        assert!(harness.tree.paint().expanded().commands().iter().any(|command| {
+            matches!(command, PaintCommand::StrokePath { brush: incular_rendering::Brush::Solid(color), .. }
+                if *color == Color::rgba(141, 2, 31, 207))
+        }));
+    } else {
+        assert!(reports.borrow().is_empty());
+        assert_eq!(harness.size(), Size::new(10., 6.));
+    }
 }
 
 #[test]
@@ -251,6 +271,7 @@ fn updating_memory_image_density_reflows_without_replacing_the_source_pixels() {
     assert_eq!(harness.size(), Size::new(8., 8.));
     let painted = |tree: &mut WidgetTree| {
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .find_map(|cmd| match cmd {
@@ -317,4 +338,172 @@ fn removing_the_error_builder_does_not_reenable_late_reporting() {
 #[test]
 fn an_image_without_an_error_builder_does_not_suppress_the_provider_report() {
     fail_after_image_widget_is_removed(false, false);
+}
+
+fn painted_images(tree: &mut WidgetTree) -> Vec<ImageHandle> {
+    tree.paint()
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|command| match command {
+            incular_rendering::PaintCommand::Image { image, .. } => Some(image.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn no_image_paint_or_layout_growth_when_a_provider_completes_at_zero_area() {
+    use incular_widgets::{Center, GlobalKey, SizedBox};
+
+    let key = GlobalKey::new();
+    let (provider, completer) = deferred(1);
+    let image = Widget::from(Image::provider(provider)).with_key(key);
+    let mut harness = Harness::new(Center::new(SizedBox::shrink().child(image)));
+    let element = harness.tree.element_with_key(&Key::Global(key)).unwrap();
+    let size = |harness: &Harness| harness.tree.element_bounds(element).unwrap().size;
+    assert_eq!(size(&harness), Size::ZERO);
+    assert!(painted_images(&mut harness.tree).is_empty());
+
+    assert!(completer.complete(pixels(10, 10)));
+    harness.layout();
+    assert_eq!(size(&harness), Size::ZERO);
+    assert!(painted_images(&mut harness.tree).is_empty());
+    incular_image::clear_shared_memory_image_cache();
+    harness.layout();
+    assert_eq!(size(&harness), Size::ZERO);
+    assert!(painted_images(&mut harness.tree).is_empty());
+}
+
+fn assert_provider_swap_paint(direct_key: bool, gapless: bool) {
+    use incular_widgets::{GlobalKey, SizedBox};
+
+    let key = GlobalKey::new();
+    let mount = |provider| {
+        let image = Widget::from(
+            Image::provider(provider)
+                .gapless_playback(gapless)
+                .exclude_from_semantics(true),
+        );
+        if direct_key {
+            image.with_key(key)
+        } else {
+            Widget::from(SizedBox::new().child(image)).with_key(key)
+        }
+    };
+
+    let (first, first_completion) = deferred(1);
+    let (second, second_completion) = deferred(2);
+    let mut harness = Harness::new(mount(first));
+    let element = harness.tree.element_with_key(&Key::Global(key)).unwrap();
+    assert!(painted_images(&mut harness.tree).is_empty());
+
+    let first_image = pixels(10, 10);
+    assert!(first_completion.complete(first_image.clone()));
+    harness.layout();
+    assert_eq!(
+        painted_images(&mut harness.tree),
+        std::slice::from_ref(&first_image)
+    );
+
+    harness.update(mount(second));
+    assert_eq!(
+        harness.tree.element_with_key(&Key::Global(key)),
+        Some(element)
+    );
+    let pending = painted_images(&mut harness.tree);
+    if gapless {
+        assert_eq!(pending, [first_image]);
+    } else {
+        assert!(pending.is_empty(), "must not paint the previous provider");
+    }
+
+    let second_image = pixels(14, 8);
+    assert!(second_completion.complete(second_image.clone()));
+    harness.layout();
+    assert_eq!(painted_images(&mut harness.tree), [second_image]);
+}
+
+#[test]
+fn parent_key_provider_swap_clears_the_previous_frame_by_default() {
+    assert_provider_swap_paint(false, false);
+}
+
+#[test]
+fn parent_key_gapless_provider_swap_keeps_the_previous_frame() {
+    assert_provider_swap_paint(false, true);
+}
+
+#[test]
+fn directly_keyed_provider_swap_clears_the_previous_frame_by_default() {
+    assert_provider_swap_paint(true, false);
+}
+
+#[test]
+fn directly_keyed_gapless_provider_swap_keeps_the_previous_frame() {
+    assert_provider_swap_paint(true, true);
+}
+
+#[test]
+fn a_pending_labelled_image_has_its_explicit_bounds_and_direction_in_semantics() {
+    use incular_core::{Offset, Rect};
+    use incular_widgets::{Directionality, Row, TextDirection};
+
+    let (provider, completer) = deferred(1);
+    let image = Image::provider(provider)
+        .width(100.)
+        .height(100.)
+        .semantic_label("test");
+    let mut harness = Harness::new(Directionality::new(TextDirection::Ltr, Row::new([image])));
+    let check = |harness: &mut Harness| {
+        harness.tree.update_semantics();
+        let images: Vec<_> = harness
+            .tree
+            .semantics()
+            .iter()
+            .filter(|(_, node)| node.role == incular_semantics::SemanticRole::Image)
+            .collect();
+        assert_eq!(images.len(), 1);
+        let (id, node) = images[0];
+        assert_eq!(node.label.as_deref(), Some("test"));
+        assert_eq!(
+            node.bounds,
+            Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.))
+        );
+        assert_eq!(node.state.text_direction, Some(TextDirection::Ltr));
+        id
+    };
+    let pending = check(&mut harness);
+    assert!(completer.complete(pixels(10, 10)));
+    harness.layout();
+    assert_eq!(
+        check(&mut harness),
+        pending,
+        "the semantic image is retained across decode"
+    );
+}
+
+#[test]
+fn an_excluded_image_paints_without_adding_an_accessibility_node() {
+    use incular_widgets::{Directionality, TextDirection};
+
+    let (provider, completer) = deferred(1);
+    let image = Image::provider(provider)
+        .width(100.)
+        .height(100.)
+        .semantic_label("must not be exposed")
+        .exclude_from_semantics(true);
+    let mut harness = Harness::new(Directionality::new(TextDirection::Ltr, image));
+    let check = |harness: &mut Harness| {
+        harness.tree.update_semantics();
+        let semantics = harness.tree.semantics();
+        assert!(semantics.iter().all(|(_, node)| {
+            node.role != incular_semantics::SemanticRole::Image && node.label.is_none()
+        }));
+    };
+    check(&mut harness);
+    assert!(completer.complete(pixels(10, 10)));
+    harness.layout();
+    assert_eq!(painted_images(&mut harness.tree).len(), 1);
+    check(&mut harness);
 }

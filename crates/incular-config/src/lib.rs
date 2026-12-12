@@ -21,12 +21,14 @@ pub use alignment::{
     WrapCrossAlignment,
 };
 pub use alignment_geometry::{AlignmentGeometry, AlignmentResolutionError};
-pub use constraints::{ConstraintError, Constraints, ViewConstraints};
+pub use constraints::{
+    BoxConstraintValidationError, ConstraintError, Constraints, ViewConstraints,
+};
 pub use defaults::{ApplicationDefaults, TransparencyMode, WidgetDefaults, WindowSizePolicy};
 pub use environment::{
-    Brightness, ContentSensitivity, DeviceGestureSettings, DisplayFeature, DisplayFeatureState,
-    DisplayFeatureType, InputCapabilities, MediaQueryEdges, NavigationMode, RuntimeEnvironment,
-    TargetPlatform,
+    Brightness, ContentSensitivity, DeviceGestureSettings, DisplayCornerRadii, DisplayFeature,
+    DisplayFeatureState, DisplayFeatureType, InputCapabilities, MediaQueryEdges, NavigationMode,
+    RuntimeEnvironment, TargetPlatform,
 };
 pub use icu_locale::Locale;
 pub use incular_core::TextDirection;
@@ -43,4 +45,20 @@ pub use view_configuration::{ViewConfiguration, ViewConfigurationError};
 fn hash_layout_floats<const N: usize>(values: [f32; N], state: &mut impl std::hash::Hasher) {
     let bits = values.map(|value| if value == 0. { 0 } else { value.to_bits() });
     std::hash::Hash::hash(&bits, state);
+}
+
+fn lerp_layout_ref<'a, T: Copy>(
+    begin: Option<&'a T>,
+    end: Option<&'a T>,
+    t: f32,
+    lerp: impl FnOnce(Option<T>, Option<T>, f32) -> Option<T>,
+) -> Option<std::borrow::Cow<'a, T>> {
+    use std::borrow::Cow;
+
+    if let (Some(a), Some(b)) = (begin, end)
+        && std::ptr::eq(a, b)
+    {
+        return Some(Cow::Borrowed(a));
+    }
+    lerp(begin.copied(), end.copied(), t).map(Cow::Owned)
 }

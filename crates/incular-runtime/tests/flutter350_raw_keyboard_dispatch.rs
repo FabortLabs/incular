@@ -142,3 +142,167 @@ fn mounted_raw_observer_panics_are_also_reported_without_stopping_the_window_lis
             .is_empty()
     );
 }
+
+#[test]
+fn removing_a_later_raw_listener_skips_it_for_the_current_packet() {
+    use incular_runtime::RawKeyboardSubscription;
+
+    for paired in [false, true] {
+        let mut runtime = mount(|_| {});
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let later = Rc::new(RefCell::new(None::<RawKeyboardSubscription>));
+        let _first = runtime.add_raw_keyboard_listener({
+            let trace = trace.clone();
+            let later = later.clone();
+            move |event| {
+                trace.borrow_mut().push(("first", event.is_key_down()));
+                drop(later.borrow_mut().take());
+            }
+        });
+        later.replace(Some(runtime.add_raw_keyboard_listener({
+            let trace = trace.clone();
+            move |event| trace.borrow_mut().push(("removed", event.is_key_down()))
+        })));
+        let _last = runtime.add_raw_keyboard_listener({
+            let trace = trace.clone();
+            move |event| trace.borrow_mut().push(("last", event.is_key_down()))
+        });
+
+        assert!(!dispatch(&mut runtime, Code::KeyA, "a", true, paired));
+        assert_eq!(trace.take(), [("first", true), ("last", true)]);
+        assert!(!dispatch(&mut runtime, Code::KeyA, "a", false, paired));
+        assert_eq!(trace.take(), [("first", false), ("last", false)]);
+        assert!(
+            runtime
+                .hardware_keyboard()
+                .physical_keys_pressed()
+                .is_empty()
+        );
+    }
+}
+
+#[test]
+fn removing_a_later_hardware_handler_takes_effect_after_the_current_event() {
+    use incular_core::{HardwareKeySubscription, KeyState};
+
+    let mut runtime = mount(|_| {});
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let later = Rc::new(RefCell::new(None::<HardwareKeySubscription>));
+    let _first = runtime.add_hardware_key_handler({
+        let trace = trace.clone();
+        let later = later.clone();
+        move |event| {
+            trace.borrow_mut().push(("first", event.state));
+            drop(later.borrow_mut().take());
+            false
+        }
+    });
+    later.replace(Some(runtime.add_hardware_key_handler({
+        let trace = trace.clone();
+        move |event| {
+            trace.borrow_mut().push(("removed", event.state));
+            false
+        }
+    })));
+    assert!(!runtime.dispatch_key_message(KeyMessage::Typed(key(Code::KeyA, "a", true))));
+    assert_eq!(
+        trace.take(),
+        [("first", KeyState::Down), ("removed", KeyState::Down)]
+    );
+    assert!(!runtime.dispatch_key_message(KeyMessage::Typed(key(Code::KeyA, "a", false))));
+    assert_eq!(trace.take(), [("first", KeyState::Up)]);
+}
+
+#[test]
+fn nested_mounted_raw_listeners_join_the_window_list_in_focus_registration_order() {
+    let outer = FocusNode::new();
+    let inner = FocusNode::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let observer = |name| {
+        let trace = trace.clone();
+        move |_: RawKeyEvent| trace.borrow_mut().push(name)
+    };
+    let widget = RawKeyboardListener::new(
+        RawKeyboardListener::new(SizedBox::shrink())
+            .focus_node(inner.clone())
+            .on_raw_key(observer("inner")),
+    )
+    .focus_node(outer.clone())
+    .on_raw_key(observer("outer"));
+    let mut runtime = Runtime::new(widget.into()).unwrap();
+    let _early = runtime.add_raw_keyboard_listener({
+        let trace = trace.clone();
+        move |_| trace.borrow_mut().push("early")
+    });
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(160., 100.)))
+            .unwrap();
+    };
+    frame(&mut runtime);
+    inner.request_focus();
+    frame(&mut runtime);
+    assert!(inner.has_primary_focus());
+    let _late = runtime.add_raw_keyboard_listener({
+        let trace = trace.clone();
+        move |_| trace.borrow_mut().push("late")
+    });
+    let expect_order = |runtime: &mut Runtime, expected: &[&str]| {
+        for down in [true, false] {
+            assert!(!dispatch(runtime, Code::KeyA, "a", down, false));
+            assert_eq!(trace.take(), expected);
+        }
+    };
+    expect_order(&mut runtime, &["early", "outer", "inner", "late"]);
+    outer.request_focus();
+    frame(&mut runtime);
+    assert!(outer.has_primary_focus());
+    expect_order(&mut runtime, &["early", "outer", "late"]);
+    inner.request_focus();
+    frame(&mut runtime);
+    assert!(inner.has_primary_focus());
+    expect_order(&mut runtime, &["early", "outer", "late", "inner"]);
+}
+
+#[test]
+fn mounted_raw_listener_keeps_its_position_when_its_callback_changes() {
+    use incular_widgets::Widget;
+
+    let focus = FocusNode::new();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let descriptor = |label| {
+        let listener = RawKeyboardListener::new(SizedBox::shrink()).focus_node(focus.clone());
+        Widget::from(if let Some(label) = label {
+            let trace = trace.clone();
+            listener.on_raw_key(move |_| trace.borrow_mut().push(label))
+        } else {
+            listener
+        })
+    };
+    let mut runtime = Runtime::new(descriptor(None)).unwrap();
+    let frame = |runtime: &mut Runtime| {
+        runtime
+            .run_frame(Constraints::tight(Size::new(160., 100.)))
+            .unwrap();
+    };
+    frame(&mut runtime);
+    focus.request_focus();
+    frame(&mut runtime);
+    assert!(focus.has_primary_focus());
+    let _later = runtime.add_raw_keyboard_listener({
+        let trace = trace.clone();
+        move |_| trace.borrow_mut().push("global")
+    });
+    let root = runtime.tree().root().unwrap();
+    for label in [Some("one"), Some("two"), None, Some("three")] {
+        runtime.schedule_update(root, descriptor(label)).unwrap();
+        frame(&mut runtime);
+        assert!(focus.has_primary_focus());
+        let mut expected = label.into_iter().collect::<Vec<_>>();
+        expected.push("global");
+        for down in [true, false] {
+            assert!(!dispatch(&mut runtime, Code::KeyA, "a", down, false));
+            assert_eq!(trace.take(), expected);
+        }
+    }
+}

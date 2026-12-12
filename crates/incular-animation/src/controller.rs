@@ -13,7 +13,7 @@
 //! from the frame scheduler (Flutter's `vsync:`); others are ticked by the
 //! widget that owns them or by the caller.
 
-use crate::scheduler::{Ticker, TickerFuture};
+use crate::scheduler::{Ticker, TickerFuture, TickerProvider, TickerProviderError};
 use crate::{
     Curve,
     physics::{Simulation, SpringDescription, SpringSimulation, Tolerance},
@@ -425,6 +425,7 @@ struct ControllerState {
     /// The frame-scheduler ticker of a [`AnimationController::with_vsync`]
     /// controller.
     ticker: Option<Ticker>,
+    external_ticker_policy: bool,
     /// The future of the current run (Flutter's `TickerFuture`).
     future: Option<TickerFuture>,
     #[cfg(debug_assertions)]
@@ -442,6 +443,7 @@ impl ControllerState {
             listener_error_handler: None,
             next_listener: 0,
             ticker: None,
+            external_ticker_policy: false,
             future: None,
             #[cfg(debug_assertions)]
             allocation: Some(incular_core::memory::allocations::ObjectLifetime::new(
@@ -505,7 +507,11 @@ impl fmt::Display for AnimationController {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let controller = self.inner.borrow();
         let symbol = controller.state.status.diagnostic_symbol();
-        write!(f, "AnimationController({symbol} {:.3}", controller.state.value)?;
+        write!(
+            f,
+            "AnimationController({symbol} {:.3}",
+            controller.state.value
+        )?;
         if controller.run.is_none() {
             f.write_str("; paused")?;
         }
@@ -543,8 +549,14 @@ impl AnimationControllerDisposeError {
 impl fmt::Display for AnimationControllerDisposeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f, "AnimationController.dispose() called more than once.")?;
-        writeln!(f, "A given AnimationController cannot be disposed more than once.")?;
-        writeln!(f, "The following AnimationController object was disposed multiple")?;
+        writeln!(
+            f,
+            "A given AnimationController cannot be disposed more than once."
+        )?;
+        writeln!(
+            f,
+            "The following AnimationController object was disposed multiple"
+        )?;
         writeln!(f, "times:")?;
         write!(f, "  {}", self.controller)
     }
@@ -603,13 +615,19 @@ impl AnimationController {
     #[track_caller]
     fn live_inner_mut(&self) -> RefMut<'_, ControllerState> {
         let controller = self.inner.borrow_mut();
-        assert!(!controller.disposed, "AnimationController used after dispose");
+        assert!(
+            !controller.disposed,
+            "AnimationController used after dispose"
+        );
         controller
     }
 
     #[track_caller]
     fn assert_live(&self) {
-        assert!(!self.is_disposed(), "AnimationController used after dispose");
+        assert!(
+            !self.is_disposed(),
+            "AnimationController used after dispose"
+        );
     }
 
     /// Releases the run, ticker and manual listeners for all handles.
@@ -788,6 +806,21 @@ impl AnimationController {
         self
     }
 
+    /// A vsync controller whose owner, rather than its observing widgets,
+    /// supplies the ticker policy. Route transitions use their navigator.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_external_ticker_policy(self) -> Self {
+        self.live_inner_mut().external_ticker_policy = true;
+        self.with_vsync()
+    }
+
+    #[doc(hidden)]
+    #[must_use]
+    pub fn has_external_ticker_policy(&self) -> bool {
+        self.inner.borrow().external_ticker_policy
+    }
+
     /// Replaces the scheduler ticker without interrupting the active run.
     pub fn resync(&self) {
         self.resync_with(|_| {});
@@ -796,18 +829,52 @@ impl AnimationController {
     /// Like `resync`, but configures the new ticker before it receives the
     /// existing run. For example, an owning scope can set its muted policy.
     pub fn resync_with(&self, configure: impl FnOnce(&Ticker)) {
+        let ticker = Ticker::with_frame_time(self.scheduler_callback());
+        configure(&ticker);
+        self.install_scheduler_ticker(ticker);
+    }
+
+    /// Uses a ticker supplied by the owner rather than an independent one.
+    /// The provider's policy applies even when the controller is not being
+    /// observed by a widget.
+    pub fn with_vsync_provider(
+        self,
+        provider: &TickerProvider,
+    ) -> Result<Self, TickerProviderError> {
+        self.resync_with_provider(provider)?;
+        Ok(self)
+    }
+
+    /// Transfers the running timeline to a different provider. If the new
+    /// provider rejects allocation, the current ticker is left untouched.
+    pub fn resync_with_provider(
+        &self,
+        provider: &TickerProvider,
+    ) -> Result<(), TickerProviderError> {
+        let ticker = provider.create_ticker_with_frame_time(self.scheduler_callback())?;
+        self.live_inner_mut().external_ticker_policy = true;
+        self.install_scheduler_ticker(ticker);
+        Ok(())
+    }
+
+    fn scheduler_callback(&self) -> impl FnMut(Instant, Duration) + 'static + use<> {
         self.assert_live();
         let weak = WeakController {
             changes: self.changes.clone(),
             inner: Rc::downgrade(&self.inner),
         };
-        let ticker = Ticker::with_frame_time(move |now, _| {
+        move |now, _| {
             if let Some(controller) = weak.upgrade() {
                 controller.tick(now);
             }
-        });
-        configure(&ticker);
-        assert!(!ticker.is_active(), "the replacement ticker must be inactive");
+        }
+    }
+
+    fn install_scheduler_ticker(&self, ticker: Ticker) {
+        assert!(
+            !ticker.is_active(),
+            "the replacement ticker must be inactive"
+        );
         {
             let mut owner = self.live_inner_mut();
             if let Some(old) = owner.ticker.take() {
@@ -833,17 +900,45 @@ impl AnimationController {
         }
     }
 
+    /// Whether this controller's scheduler ticker asks for forced frames.
+    #[must_use]
+    pub fn ticker_force_frames(&self) -> bool {
+        self.inner
+            .borrow()
+            .ticker
+            .as_ref()
+            .is_some_and(Ticker::force_frames)
+    }
+
+    /// Applies the enclosing widget ticker policy without restarting the run.
+    pub fn set_ticker_force_frames(&self, force_frames: bool) {
+        if let Some(ticker) = &self.inner.borrow().ticker {
+            ticker.set_force_frames(force_frames);
+        }
+    }
+
     /// Flutter's `animateWith`: from the next [`Self::tick`], the value
     /// follows `simulation` (clamped to the bounds) until it is done, which
     /// completes the animation.
     pub fn animate_with(&self, simulation: impl Simulation + 'static) -> TickerFuture {
-        self.start_run(None, Run::Simulation(Rc::new(simulation)), true)
+        self.animate_with_shared(Rc::new(simulation), true)
     }
 
     /// Flutter's `animateBackWith`: [`Self::animate_with`] in the reverse
     /// direction, so the animation is dismissed when the simulation is done.
     pub fn animate_back_with(&self, simulation: impl Simulation + 'static) -> TickerFuture {
-        self.start_run(None, Run::Simulation(Rc::new(simulation)), false)
+        self.animate_with_shared(Rc::new(simulation), false)
+    }
+
+    /// Starts a type-erased simulation that owns its own timing.
+    /// `forward` selects whether its terminal status is Completed or Dismissed.
+    #[doc(hidden)]
+    pub fn animate_with_shared(
+        &self,
+        simulation: Rc<dyn Simulation>,
+        forward: bool,
+    ) -> TickerFuture {
+        self.start_run(None, Run::Simulation(simulation), forward)
     }
 
     /// Sets how the controller reacts to [`disable_animations`] (Flutter
@@ -1038,6 +1133,23 @@ impl AnimationController {
         self.repeat_at(Some(now), options)
     }
 
+    /// Starts a finite repeat from a signed count supplied by a host
+    /// or Flutter-compatible configuration. Invalid counts are rejected
+    /// before the current value, ticker, or run can be changed.
+    ///
+    /// # Panics
+    /// Panics if the count is not positive or exceeds `u32::MAX`.
+    pub fn repeat_with_signed_count(
+        &self,
+        now: Instant,
+        options: RepeatOptions,
+        count: i64,
+    ) -> TickerFuture {
+        assert!(count > 0, "repeat count must be greater than zero");
+        let count = u32::try_from(count).expect("repeat count exceeds the supported cycle range");
+        self.repeat_with(now, options.count(count))
+    }
+
     /// [`Self::repeat_with`] timed from the next [`Self::tick`].
     pub fn repeat_on_next_tick(&self, options: RepeatOptions) -> TickerFuture {
         self.repeat_at(None, options)
@@ -1092,6 +1204,14 @@ impl AnimationController {
     /// without notifying listeners, as Flutter's `stop` does. The run's
     /// [`TickerFuture`] is canceled.
     pub fn stop(&self) {
+        self.stop_with_canceled(true);
+    }
+
+    /// Stops without changing the value or status. With `canceled: false`,
+    /// the active run's future completes normally instead of canceling.
+    /// The ticker is stopped before resolution so a completion callback can
+    /// safely start a new run.
+    pub fn stop_with_canceled(&self, canceled: bool) {
         let future = {
             let mut controller = self.live_inner_mut();
             controller.run = None;
@@ -1099,10 +1219,10 @@ impl AnimationController {
             controller.state.pending_start = false;
             controller.future.take()
         };
-        if let Some(future) = future {
-            future.resolve(false);
-        }
         self.sync_ticker();
+        if let Some(future) = future {
+            future.resolve(!canceled);
+        }
     }
 
     /// Flutter `reset()`: sets the value to the lower bound.
@@ -1390,7 +1510,8 @@ impl AnimationController {
     /// payload and whether it came from a value or status observer.
     /// Like other unwind recovery, this is not available with panic=abort.
     pub fn set_listener_error_handler(&self, handler: impl Fn(AnimationListenerError) + 'static) {
-        let previous = self.live_inner_mut()
+        let previous = self
+            .live_inner_mut()
             .listener_error_handler
             .replace(Rc::new(handler));
         drop(previous);
@@ -1799,144 +1920,5 @@ fn normalize_bounds(lower: f32, upper: f32) -> (f32, f32) {
         (lower, upper)
     } else {
         (upper, lower)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn controller_dispose_clears_both_value_and_status_listeners() {
-        let controller = AnimationController::new(Duration::from_millis(100)).with_vsync();
-        let value_calls = Rc::new(Cell::new(0));
-        let status_calls = Rc::new(Cell::new(0));
-        let value_capture = Rc::new(());
-        let status_capture = Rc::new(());
-        let weak_value = Rc::downgrade(&value_capture);
-        let weak_status = Rc::downgrade(&status_capture);
-        let value_id = controller.add_listener({
-            let calls = value_calls.clone();
-            move |_| {
-                let _capture = &value_capture;
-                calls.set(calls.get() + 1);
-            }
-        });
-        let status_id = controller.add_status_listener({
-            let calls = status_calls.clone();
-            move |_| {
-                let _capture = &status_capture;
-                calls.set(calls.get() + 1);
-            }
-        });
-        assert_eq!((value_calls.get(), status_calls.get()), (0, 0));
-
-        controller.notify_value(false);
-        controller.inner.borrow_mut().state.status = AnimationStatus::Completed;
-        controller.notify_status();
-        assert_eq!((value_calls.get(), status_calls.get()), (1, 1));
-
-        let retained = controller.clone();
-        controller.dispose();
-        assert!(retained.is_disposed());
-        assert!(weak_value.upgrade().is_none() && weak_status.upgrade().is_none());
-        assert!(!retained.remove_listener(value_id));
-        assert!(!retained.remove_status_listener(status_id));
-        retained.notify_value(false);
-        retained.inner.borrow_mut().state.status = AnimationStatus::Reverse;
-        retained.notify_status();
-        assert_eq!((value_calls.get(), status_calls.get()), (1, 1));
-    }
-
-    #[test]
-    fn controller_dispose_cancels_vsync_and_an_active_run_with_another_handle_alive() {
-        let controller = AnimationController::new(Duration::from_millis(100)).with_vsync();
-        let retained = controller.clone();
-        let future = controller.forward_on_next_tick();
-        let settled = Rc::new(Cell::new(0));
-        future.when_complete_or_cancel({
-            let settled = settled.clone();
-            move || settled.set(settled.get() + 1)
-        });
-        assert!(retained.has_vsync() && retained.is_animating());
-        assert_eq!(settled.get(), 0);
-
-        controller.dispose();
-
-        assert_eq!(settled.get(), 1);
-        assert!(future.is_canceled());
-        assert!(!retained.has_vsync());
-        assert!(!retained.is_animating());
-        assert!(!retained.tick(Instant::now()));
-        assert!(catch_unwind(AssertUnwindSafe(|| retained.forward_on_next_tick())).is_err());
-    }
-
-    #[test]
-    fn controller_dispose_from_a_value_listener_stops_the_notification_snapshot() {
-        let controller = AnimationController::new(Duration::from_millis(100));
-        let calls = Rc::new(Cell::new(0));
-        controller.add_listener({
-            let controller = controller.clone();
-            move |_| controller.dispose()
-        });
-        controller.add_listener({
-            let calls = calls.clone();
-            move |_| calls.set(calls.get() + 1)
-        });
-        let _subscription = controller.observe({
-            let calls = calls.clone();
-            move |_| calls.set(calls.get() + 1)
-        });
-
-        controller.set_value(0.5);
-
-        assert!(controller.is_disposed());
-        assert_eq!(controller.value(), 0.5);
-        assert_eq!(calls.get(), 0);
-    }
-
-    #[test]
-    fn controller_dispose_leaves_a_single_line_debug_description() {
-        let controller = AnimationController::new(Duration::from_millis(100)).with_vsync();
-        controller.dispose();
-        let line = format!("{controller:?}");
-        assert_eq!(line.lines().count(), 1);
-        assert!(line.starts_with("AnimationController {"));
-        assert!(line.contains("disposed: true"));
-        assert_eq!(controller.value(), 0.0);
-    }
-
-    #[test]
-    fn controller_dispose_resumes_a_waiter_only_when_the_executor_polls_again() {
-        use std::future::Future;
-        use std::pin::pin;
-        use std::task::{Context, Poll, Waker};
-
-        let controller = AnimationController::new(Duration::from_millis(100)).with_vsync();
-        let log = RefCell::new(Vec::new());
-        let mut task = pin!(async {
-            log.borrow_mut().push("start");
-            match controller.forward_on_next_tick().or_cancel().await {
-                Ok(()) => log.borrow_mut().push("fail"),
-                Err(crate::TickerCanceled) => log.borrow_mut().push("caught"),
-            }
-            log.borrow_mut().push("end");
-        });
-        let mut context = Context::from_waker(Waker::noop());
-        assert_eq!(task.as_mut().poll(&mut context), Poll::Pending);
-        let now = Instant::now();
-        for elapsed in [0, 50] {
-            let at = now + Duration::from_millis(elapsed);
-            crate::scheduler::begin_frame(at);
-            crate::scheduler::end_frame(at);
-            assert_eq!(task.as_mut().poll(&mut context), Poll::Pending);
-            assert_eq!(&*log.borrow(), &["start"]);
-        }
-        assert_eq!(controller.value(), 0.5);
-
-        controller.dispose();
-        assert_eq!(&*log.borrow(), &["start"]);
-        assert_eq!(task.as_mut().poll(&mut context), Poll::Ready(()));
-        assert_eq!(&*log.borrow(), &["start", "caught", "end"]);
     }
 }

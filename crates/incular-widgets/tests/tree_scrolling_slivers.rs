@@ -576,7 +576,7 @@ fn million_item_sliver_list_deep_jump_builds_only_destination_rows() {
 }
 
 #[test]
-fn variable_measurements_above_visible_anchor_compensate_scroll_offset() {
+fn deep_variable_sliver_jump_keeps_the_requested_pixels_while_measuring_rows() {
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     tree.mount(
@@ -596,10 +596,86 @@ fn variable_measurements_above_visible_anchor_compensate_scroll_offset() {
     let target = 900_000. * 48.;
     assert!(controller.jump_to(target));
     tree.layout(constraints).expect("layout");
-    // Cached rows before the first visible row grow from their 48px
-    // estimates to their 80px laid-out height. The controller compensates
-    // so the logical anchor stays in place.
-    assert!(controller.offset() > target);
+    // A programmatic seek specifies physical pixels, not a provisional
+    // row index. Measuring previously skipped rows must not rewrite it.
+    assert_eq!(controller.offset(), target);
+    let diagnostics = tree.sliver_viewport_diagnostics().expect("viewport");
+    assert_eq!(diagnostics.scroll_offset, target);
+    assert!(diagnostics.materialized_item_count < 100);
+    tree.layout(constraints).expect("idle frame");
+    assert_eq!(controller.offset(), target, "no delayed anchor correction");
+}
+
+#[test]
+fn cached_predecessor_reflows_an_idle_list_without_stealing_scroll_pixels() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{ListView, ValueListenableBuilder};
+
+    for list_view in [false, true] {
+        let controller = ScrollController::new();
+        let height = ValueNotifier::new(48f32);
+        let anchor = Key::Value(22);
+        let cached = Key::Value(18);
+        let builder = {
+            let height = height.clone();
+            let anchor = anchor.clone();
+            let cached = cached.clone();
+            move |index| {
+                if index == 18 {
+                    return Widget::from(ValueListenableBuilder::new(
+                        height.clone(),
+                        |_, size, _| Widget::box_(Size::new(100., size), Color::WHITE),
+                    ))
+                    .with_key(cached.clone());
+                }
+                let row = Widget::box_(Size::new(100., 48.), Color::WHITE);
+                if index == 22 {
+                    row.with_key(anchor.clone())
+                } else {
+                    row
+                }
+            }
+        };
+        let view: Widget = if list_view {
+            ListView::builder(80, builder)
+                .controller(controller.clone())
+                .into()
+        } else {
+            CustomScrollView::new(vec![
+                Box::new(SliverList::builder(80, builder)) as Box<dyn Sliver>
+            ])
+            .controller(controller.clone())
+            .into()
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(view).expect("mount");
+        let constraints = Constraints::tight(Size::new(100., 200.));
+        tree.layout(constraints).expect("first layout");
+        assert!(controller.jump_to(1056.));
+        tree.layout(constraints).expect("jump");
+        assert_eq!(controller.offset(), 1056.);
+        let row = tree.element_with_key(&anchor).expect("anchor");
+        let cached_row = tree.element_with_key(&cached).expect("cached predecessor");
+        let y = |tree: &WidgetTree| tree.element_bounds(row).expect("anchor bounds").origin.y;
+        assert_eq!(y(&tree), 0.);
+        assert_eq!(tree.element_layout_size(cached_row).unwrap().height, 48.);
+
+        for new_height in [80., 40., 48.] {
+            assert!(height.set_value(new_height));
+            tree.layout(constraints).expect("idle reflow");
+            assert_eq!(tree.element_with_key(&anchor), Some(row));
+            assert_eq!(
+                tree.element_layout_size(cached_row).unwrap().height,
+                new_height
+            );
+            assert_eq!(controller.offset(), 1056., "ListView={list_view}");
+            assert_eq!(y(&tree), new_height - 48., "ListView={list_view}");
+        }
+
+        assert!(controller.jump_to(1104.));
+        tree.layout(constraints).expect("repeat jump");
+        assert_eq!(controller.offset(), 1104.);
+    }
 }
 
 #[test]
@@ -1200,19 +1276,14 @@ fn transfer_unequal_rebuild_holds_anchor() {
             assert!(kids.contains(id), "seeded={seeded}: no element lost");
         }
         let window = window_keys(&tree, &kids, &keys);
-        // Total composition (hand-derived best-available accounting):
-        // materialized rows contribute adopted/measured truth, rows
-        // never visited contribute honest estimates — seeded exactness
-        // where the variant carries explicit knowledge (48.0 lazy
-        // fallback elsewhere) — plus retained truth in slots whose
-        // rows left the window (same content, informative, harmless).
-        // Bare here: truth rows 0..=10 (550) + retained row-11 truth
-        // (74) + 28 fallbacks (1344) = 1968, max 1868.
+        // Flutter estimates the unseen tail from the active sample:
+        // rows 0..=10 total 550px, so 40 × (550 / 11) − 100 = 1900.
+        // The Incular indexed extent builder supplies exact sizes instead.
         if seeded {
             assert_eq!(max, 4220.);
         } else {
             assert_eq!(window, (0..11).collect::<Vec<_>>());
-            assert_eq!(max, 1868.);
+            assert_eq!(max, 1900.);
         }
         for key in [4u64, 5, 6] {
             assert!(
@@ -1291,12 +1362,10 @@ fn transfer_insertion_before_viewport_keeps_pixels() {
         if seeded {
             assert_eq!(max, 4270.);
         } else {
-            // The reused old row 10 also established its 70px measurement
-            // before leaving the cache: 50 + sum(30..=70 step 4) + 29*48.
-            assert_eq!(
-                max,
-                50. + base_heights(11).iter().sum::<f32>() + 29. * 48. - 100.
-            );
+            // Eleven active rows (new 50px plus old rows 0 through 9)
+            // measure 530px. Flutter extrapolates that sample to 41 rows.
+            let sampled_max = (41. * 530. / 11. - 100.) as f32;
+            assert!((max - sampled_max).abs() < 0.001);
         }
     }
 }
@@ -1362,12 +1431,8 @@ fn transfer_removal_before_viewport_keeps_pixels() {
         if seeded {
             assert_eq!(max, 4190.);
         } else {
-            // Surviving measurements belong to old rows 1..=11, including
-            // the row reconciled before the final cache window narrowed.
-            assert_eq!(
-                max,
-                base_heights(12)[1..].iter().sum::<f32>() + 28. * 48. - 100.
-            );
+            // The 10 surviving sampled rows measure 520px.
+            assert_eq!(max, 39. * (520. / 10.) - 100.);
         }
     }
 }
@@ -1430,7 +1495,7 @@ fn transfer_distant_reorder_keeps_pixels() {
             // Same multiset in new positions: adopted truth rows
             // 0..=10 sums identically (550), plus retained row-11
             // truth (74, same content) with 28 fallbacks (1344).
-            assert_eq!(max, 1868.);
+            assert_eq!(max, 1900.);
         }
     }
 }
@@ -1487,41 +1552,20 @@ fn transfer_replacement_content_revalidates_coherently() {
             !dump.contains("label=Some(\"row5\")"),
             "seeded={seeded}: stale labels gone"
         );
-        if seeded {
-            // Forty uniform 44px rows: total 1760, max 1660. Offset
-            // holds (exact seeds, nothing to refine); rows at 44px
-            // pitch paint at -18, 26, 70.
-            assert_eq!(offset, 150.);
-            assert_eq!(max, 1660.);
-            assert_eq!(
-                paint,
-                vec![
-                    Offset::new(0., -18.),
-                    Offset::new(0., 26.),
-                    Offset::new(0., 70.)
-                ]
-            );
-        } else {
-            // Bare replacement: no row identity survives, so the
-            // transferred guesses are demoted and the first sight
-            // refines like fresh estimates — the anchor holds the
-            // newly measured content stable instead of jumping.
-            // Estimates place row 3 at 144; truth is 132; the -12
-            // correction lands at 138 with rows at 44px pitch. Twelve
-            // rows materialize (12×44 measured) with 28 fallbacks:
-            // total 1872, max 1772 — honest estimates, no stale rows.
-            assert_eq!(offset, 138.);
-            assert_eq!(kids.len(), 12);
-            assert_eq!(max, 1772.);
-            assert_eq!(
-                paint,
-                vec![
-                    Offset::new(0., -6.),
-                    Offset::new(0., 38.),
-                    Offset::new(0., 82.)
-                ]
-            );
-        }
+        // The new 44px rows replace every identity. Flutter keeps the
+        // literal position, rather than anchoring to a provisional slot.
+        // Its measured cache sample and the exact indexed totals agree.
+        assert_eq!(offset, 150.);
+        assert_eq!(kids.len(), 12);
+        assert_eq!(max, 1660.);
+        assert_eq!(
+            paint,
+            vec![
+                Offset::new(0., -18.),
+                Offset::new(0., 26.),
+                Offset::new(0., 70.)
+            ]
+        );
     }
 }
 
@@ -1637,7 +1681,10 @@ fn offscreen_transfers_are_provisional_until_materialized_or_seeded() {
         controller.jump_to(0.);
         tree.layout(constraints).unwrap();
         assert_eq!(prefix_builds.get(), 10);
-        assert_eq!(controller.max_offset(), 10. * 20. + 90. * 48. - 100.);
+        // At zero Flutter's sample has 10 × 20 and 4 × 48 = 392px over
+        // 14 rows. Explicit indexed extents remain authoritative.
+        let expected = if seeded { 4420. } else { 2700. };
+        assert_eq!(controller.max_offset(), expected);
         let (_, _, paint, _, dump) = snapshot(&mut tree, &controller, root);
         assert!(paint.contains(&Offset::new(0., 20.)));
         assert!(dump.contains("row1000"));
@@ -1816,7 +1863,7 @@ fn decorated_sliver_paints_its_background_and_border() {
         .expect("compositor update");
     let list = tree.paint();
     assert!(
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::RRect {
@@ -1828,7 +1875,7 @@ fn decorated_sliver_paints_its_background_and_border() {
         "configured background must paint"
     );
     assert!(
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::Border { border, .. }

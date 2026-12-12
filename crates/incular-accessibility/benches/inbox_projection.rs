@@ -1,3 +1,5 @@
+//! Projecting an inbox's semantic nodes into the accessibility tree when one
+//! row changed and when nothing changed.
 use criterion::{Criterion, criterion_group, criterion_main};
 use incular_accessibility::*;
 use incular_core::{ArenaId, Offset, Rect, Size};

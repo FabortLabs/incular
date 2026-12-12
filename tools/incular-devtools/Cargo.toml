@@ -8,7 +8,6 @@ description = "Standalone Incular DevTools application (built with Incular)"
 publish = false
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 [lints]
 workspace = true
 

@@ -140,11 +140,11 @@ impl FlutterScribbleRegistry {
                 let size = Size::maybe_new(*width, *height)
                     .ok_or(FlutterScribbleError::InvalidArguments)?;
                 let query = Rect::from_origin_size(Offset::new(*x, *y), size);
-                let registered = self.clients.iter().filter_map(|(id, client)| {
-                    client
-                        .is_in_scribble_rect(query)
-                        .then(|| (id.clone(), client.bounds()))
-                });
+                let registered = self
+                    .clients
+                    .iter()
+                    .filter(|(_, client)| client.is_in_scribble_rect(query))
+                    .map(|(id, client)| (id.clone(), client.bounds()));
                 let retained = mounted
                     .map(|mounted| mounted.scribble_targets_in_rect(query))
                     .unwrap_or_default()

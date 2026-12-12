@@ -5,7 +5,950 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Added synchronous and awaitable typed asset loading, including shared font
+  bytes, and per-bundle path overrides for alternate resources.
+
+## 0.1.6 — 2026-12-12
+
+This release adds custom `RenderBox` support, improves Flutter widget parity,
+and reduces work during layout, semantics updates, rendering, and shader startup.
+
+### Added
+- Windows apps no longer compile shaders when they start. The default
+  Direct3D 11 renderer embeds bytecode compiled at build time (on a Windows
+  build host): on the counter example, pipeline creation went from ~1.4 s of
+  FXC compiles to under 4 ms. wgpu backends start compiling the pipelines
+  every frame uses on worker threads while the window opens. On DX12
+  (DevTools, `dx12` builds) the renderer uses the Windows SDK's DXC when no
+  other DXC is found, instead of FXC: the DevTools review's first frame went
+  from over 30 s to ~3 s.
+- DX12 builds embed every built-in pipeline (including image mips and the
+  AMD driver bootstrap) as DXIL compiled at build time and pass it to the
+  driver, so a DX12 window compiles no shader at runtime, even on machines
+  with only FXC: the DevTools review passes
+  in ~2.5 s with FXC (it timed out at 30 s before). The build finds DXC
+  through `INCULAR_DXC` or the Windows SDK and otherwise compiles at
+  runtime as before; it adds ~0.75 MB to the binary.
+- macOS and iOS builds made on a Mac with Xcode embed every built-in
+  pipeline as a Metal library (MSL 2.3) and pass it to the driver on
+  macOS 11 / iOS 14 or newer, so Metal windows skip MSL compiles the way
+  Impeller does. Builds without Xcode compile at runtime as before. Not yet
+  verified on Apple hardware.
+- wgpu backends no longer compile wgpu's indirect-draw validation shaders
+  when the device is created, since Incular never draws indirectly (device
+  creation went from ~25 ms to ~8 ms on a Radeon 610M with FXC). Set
+  `WGPU_VALIDATION_INDIRECT_CALL=1` to turn the validation back on.
+- The `static-dxc` feature (on `incular` and `incular-wgpu`) links DXC into
+  the binary, so apps that ship on DX12 compile shaders fast on machines
+  without the Windows SDK. It adds ~22 MB (the counter example grows from
+  23.1 MB to 45.6 MB); its build downloads a prebuilt DXC and needs the
+  Visual Studio component "C++ ATL for latest build tools".
+- `scripts/bench.py ab` alternates two checkouts for several rounds and
+  reports each timing's paired change (median, range, rounds slower), so a
+  local change can be told from the ±10% run-to-run noise of a laptop.
+- DevTools names the widgets behind a frame's draw calls. The Draw calls
+  panel lists the widgets whose pictures started the most draw batches,
+  which is where batching broke. `WgpuRenderer::set_draw_attribution` and
+  `WgpuRenderer::draw_sources` report, per lowered frame, which retained
+  picture started each batch (`DrawSource`); `HostSurface::set_draw_attribution`
+  carries the top eight with each presented frame
+  (`PresentOutcome::Presented::sources`), `PictureRef::layer` names a
+  shared picture's layer, and `FrameRecordEvent::draw_sources` sends them
+  to DevTools. Attribution is off unless DevTools is attached.
+- Benchmarks run in CI. The new Benchmarks workflow runs every crate
+  benchmark on each push and pull request and compares it with the previous
+  commit on the same runner. Each run records the machine it measured on
+  (CPU, RAM, GPUs, OS, compiler, load). `python scripts/bench.py` runs and compares
+  them locally, and `benchmarks/README.md` describes the layout. The
+  `message_allocations` and `retained_heap` allocation benchmarks now print
+  uniquely named `metric=value` pairs. A slower timing fails the workflow
+  only if a second run of its target, base first, shows it too
+  (`bench.py compare --confirm-base`): one pass on a shared runner flagged
+  identical code 35% slower. Counts named `misses` must not grow, like
+  `allocations`.
+- Text scrolling into view no longer rasterizes its glyphs in the frame
+  that shows it. A flattened scene now lists the pictures it culled within
+  `PREFETCH_MARGIN` (250 logical pixels, Flutter's default cache extent) of
+  a clip, as `DisplayList::prefetch_pictures`. After each frame the WGPU
+  renderer rasterizes up to 48 of their glyph masks, plus those of text
+  runs it culled just as near, into free atlas space. Prefetching never
+  evicts a page or grows the atlas budget; `GlyphAtlas::prefetch_request`
+  exposes it, and `GpuCounters::glyphs_prefetched` and
+  `glyph_prefetch_refusals` count it apart from the frame counters. In the
+  new `glyph_prefetch` benchmark, a scrolled list's visible frames
+  rasterize 205 masks instead of 1,489, and the worst frame 5 instead
+  of 101.
+- DevTools shows where a frame's draw calls go. The Performance view's new
+  **Draw calls** panel breaks the selected frame's draws down by kind (text,
+  rounded rects, rectangles, images, paths, clip masks, layers, effect
+  passes) with the instances each instanced draw carried, and says what
+  starts a new draw of the largest kind. The WGPU renderer counts them in
+  `GpuCounters::draw_breakdown` and per frame in
+  `RenderStats::draw_breakdown` (`DrawCallBreakdown`); frame records carry
+  them as `FrameRecordEvent::draw_breakdown` (`DrawBreakdownWire`), which
+  older targets omit and DevTools reads as zero.
+- List rows that paint several kinds of draw now share one draw per kind.
+  The WGPU renderer let a draw join a matching batch only when at most one
+  text batch lay between them, so a row of background, icon and label cost
+  three draws per row. A draw now looks back up to four draws for a batch
+  of its kind and joins it when it touches nothing painted since:
+  rectangle, rounded-rectangle, image, text and plain path batches all
+  keep device bounds for this test, and an identical vector icon adds its
+  instance to the earlier icon's batch, so all of them draw as one
+  instanced draw. Pixels are unchanged. In the new `list_rows` benchmark,
+  100 rows draw 3 times per frame instead of 300, with or without vector
+  icons, and the frame takes 5–7% less.
+- Vector paths under a rotation (with any uniform scale) now join that
+  look-back too: their antialiasing fringe is as wide as unrotated, so
+  their rotated bounds are exact enough to reorder past text. 100 rows of
+  icons each turned a little further draw 3 times per frame instead of
+  299 (`list_rows/rotated_icon_rows_recolored`, −5% frame time). Skewed
+  and non-uniformly scaled paths keep their source order.
+- `incular-wgpu`: a lowered frame no longer allocates its draw batches.
+  The instance vectors and text line boxes of the frame it replaces are
+  reused, so the 100-row recolour scenes of the `frame_allocations`
+  benchmark allocate 72 and 78 times per frame instead of 84 and 103; the
+  rest happen inside wgpu's submission. The benchmark now counts only the
+  rendering thread: pipelines compiling in the background had added several
+  hundred one-time allocations to whichever frames they overlapped.
+- `incular-core`: `fast_hash::{FastHasher, FastBuildHasher, FastHashMap,
+  FastHashSet}`, a fast, fixed-seed hasher for maps keyed by
+  process-local values (ids, glyph keys, text layouts). It replaces three
+  private copies in `incular-core`, `incular-wgpu` and `incular-widgets`.
+  Don't use it for keys an attacker controls.
+- Typing in a long `TextArea` is faster. Editing a paragraph now reuses
+  the glyph runs of every line below the edit whose height is unchanged
+  instead of copying them, and the text layout pool hashes its keys with
+  the fast hasher instead of SipHash. In a 5,000-line `TextArea` with the
+  caret in the middle a keystroke takes 2.6 ms instead of 3.1 ms and
+  allocates 5,200 times instead of 10,100.
+- Hovering and scrolling long lists of components is faster. A long Row
+  or Column indexes its children for hit testing, but visited every child
+  that was a `Builder` or other component on every pointer event, so a
+  column of 2,000 buttons hit-tested all of them. The index now looks
+  through a component's builder to the box it builds. In that column a
+  hover frame takes 107 µs instead of 540 µs and a scroll frame 269 µs
+  instead of 861 µs.
+- `incular-rendering`: a picture layer repainted with new content copies
+  it into its retained recording's buffer when nothing else holds that
+  recording, instead of allocating a new copy. Resizing a screen of 125
+  Material rows now allocates 934 times per frame instead of 2,014.
+- `incular-core`: `TrackingGuard::untracked()` stops recording reactive
+  reads until the guard drops, like `TrackingGuard::enter(|_| {})` but
+  without allocating. Entering a build scope no longer allocates either,
+  so rebuilding a screen of 25 Material rows allocates 12,120 times
+  instead of 13,727, and rebuilding 2,000 buttons 158,800 times instead
+  of 180,800.
+- `incular-layout`: `layout_flex_into` lays out a flex line into a caller's
+  reused buffer and returns its size. Retained `Row`s and `Column`s now reuse
+  their measuring and placement buffers between frames, so resizing a
+  Material screen allocates 306 times per frame instead of 934.
+- Steady-state frames allocate less. Measured per step in the profiling
+  scenarios:
+  - Layout and reconciliation take child lists, reconciled lists, keyed
+    working sets and hit-index buffers from pools on the tree. Scrolling
+    allocates 172 times per frame instead of 312, hovering 85 instead of
+    156, and scrolling slivers 250 instead of 276.
+  - `LayerTree::set_children` returns a spare, empty list for the caller's
+    next child list: its own list when nothing changed, otherwise the
+    larger of the two. The widget tree rebuilds every node's child layers
+    through one reused list.
+  - A picture repainted empty, or recorded for the first time, reuses its
+    buffer too; resizing a Material screen allocates 52 times per frame
+    instead of 178.
+  - Transient popup placement, the empty text field decoration list, the
+    world-transform ancestor path and the WGPU renderer's lowering stacks
+    stop allocating per frame, and a one-line text batch keeps its glyph
+    coverage inline.
+- Long lists and large screens do less per frame:
+  - Paint skips clean children in the parent's loop instead of entering
+    each one. Hovering a column of 2,000 buttons takes about 80 µs per
+    frame instead of 107, and scrolling it 198 µs instead of 226.
+  - Layout checks only the stateful layout builders whose revision moved,
+    instead of every one: an idle frame with 2,000 buttons takes 2.5 µs
+    instead of 17.5.
+  - A group of 16 or more semantic siblings reuses its reading order while
+    nothing it depends on changed. Hovering one of 2,000 buttons with
+    semantics on takes 270 µs instead of 503.
+  - The compositor's per-layer maps use the fast hasher, and a culled
+    subtree far from the clip costs one rectangle test, which removes the
+    17% slowdown glyph prefetching added to scrolling 10,000 rows.
+- `TextEditingController` keeps its value behind a shared pointer, so
+  notifying listeners no longer copies the text. Typing into a 290 KB
+  `TextArea` copies the document 3 times per keystroke instead of 5.
+- `incular-widgets`: application render boxes. Implement `RenderBox`
+  (Flutter's `performLayout`, `computeDryLayout`, the four intrinsics,
+  `computeDistanceToActualBaseline`, `computeDryBaseline`, `paint` and
+  `hitTestSelf`) and a `RenderObjectWidget` that creates and updates it,
+  then mount it with `LeafRenderObjectWidget`,
+  `SingleChildRenderObjectWidget` or `MultiChildRenderObjectWidget`. The
+  render object is created once per element and updated in place;
+  `update_render_object` returns whether to relayout, repaint or do
+  nothing. Dry queries cannot see the latest layout, a size outside the
+  constraints is a layout error, and `DryLayoutUnavailable::because`
+  reports Flutter's `debugCannotComputeDryLayout` reason.
+  `WidgetTree::set_debug_check_intrinsic_sizes` turns on Flutter's
+  `debugCheckIntrinsicSizes` dry/actual baseline consistency check.
+- `incular-widgets`: `SystemContextMenu`, Flutter's widget for the
+  platform's own text editing menu. Return
+  `SystemContextMenu::editable_text(menu)` from a field's
+  `context_menu_builder`: the runtime shows the native (iOS) menu while the
+  widget is mounted, moves it with the selection, and hides it when the
+  toolbar hides. `items(...)` picks the entries; untitled Look Up, Search
+  Web and Share requests get the field's localized labels, and an empty list
+  shows nothing. A platform dismissal hides the field's toolbar.
+- `incular-platform`: `WindowKind` (`Regular`, `Dialog`, `Tooltip`, `Popup`,
+  `Satellite`), Flutter's window controller classes, set with
+  `WindowOptions::with_kind`. The desktop host makes popups and tooltips
+  borderless and fixed-size; a tooltip floats above its owner, opens without
+  focus and never reports activation. `WindowScope::kind_of` and
+  `maybe_kind_of` read a window's kind.
+- `incular-scroll`: `ScrollPhysics` remembers the order it was composed in.
+  `chain()` lists each policy as a `ScrollPhysicsKind`, `Display` prints
+  Flutter's `BouncingScrollPhysics -> ClampingScrollPhysics`, and
+  `ScrollPhysics::custom(label)` makes a named application policy.
+  `ScrollController::position_id` identifies the attached scroll position.
+- `incular-widgets`: `WidgetTree::mark_needs_layout(render)` dirties a
+  mounted render object's layout like Flutter's `markNeedsLayout`, and returns
+  `false` for a detached handle instead of touching a reused slot.
+- `incular-widgets`: `Diagnostics::semantics_nodes_assembled` counts the
+  semantic nodes each semantics pass re-collects.
+- `incular-widgets`: `WidgetsApp::bootstrap_spec_for_platform` is public.
+- `incular-scroll`: `SliverPaintBounds` is public, for a sliver's
+  scroll-direction-aware paint extent and clip.
+- `incular-wgpu`: a headless `WgpuRenderer` renders full window frames once
+  `resize` gives it a size. `render` draws through the window's retained
+  caches into an owned target, and `request_capture`/`take_capture` read it
+  back, so window-frame behavior can be tested without a surface.
+- `incular-wgpu`: `tessellate_hairline` and `PathMesh::hard_edge_rect` are
+  public, next to `tessellate_path`.
+
+- Building blocks that custom shells and embedders can reuse, now public and
+  tested from `tests/`:
+  - `TargetPlatform::from_browser` (`config`): the Flutter web engine's OS
+    detection from `navigator.platform`, the user agent and touch points.
+  - `plan_auxiliary_window`, `AuxiliaryWindowGeometry`, `NativePlacement`
+    and `bind_desktop_system_alert` (`desktop`).
+  - `VelocityEstimate` and `VelocityTracker::estimate_at` (`gestures`),
+    Flutter's `getVelocityEstimate`.
+  - `DelayedFrameWake` (`mobile`) and the `back_bridge` module (`android`),
+    whose Back ownership decoding now compiles and is checked on every host.
+
+- **Breaking (`rendering`):** Compositor slots. A transform layer that keeps
+  moving by translation alone, or an opacity layer that keeps fading strictly
+  between 0 and 1, is bracketed by the new `PaintCommand::PushSlot` and
+  `PopSlot` after its second update. Further updates change only the scene's
+  `SlotTable` (`DisplayList::slot_table`), not its commands or
+  `SceneRevision`. Exhaustive `PaintCommand` matches must handle both
+  variants; code that reads a scene's commands directly should read
+  `DisplayList::expanded()`, which now also applies the slot table and drops
+  the markers.
+
+- `LayerTree::animate_transform` and `LayerTree::animate_opacity` hand a
+  slot a whole animation (`SlotTiming`: start, duration, and a linear or
+  cubic `SlotCurve`). The layer takes its end value at once and the WGPU
+  renderer evaluates every frame in its vertex shaders.
+  `LayerTree::slot_animations_end` and `WidgetTree::has_running_slot_animations`
+  say how long frames must keep coming; the runtime keeps requesting them.
+
+- `OpacityController::fade_on_gpu` fades an `Opacity` widget that way: a
+  linear or cubic fade between two fractional opacities runs without
+  rebuilding, repainting or re-recording the scene. Other fades fall back
+  to the ordinary animation. `Curve::cubic_points` is public.
+
+- **Breaking (`wgpu`):** `GpuCounters` has `slot_table_frames` and
+  `slot_table_upload_bytes`. The WGPU renderer redraws the batches of the
+  previous frame when a scene only moved or faded slots, writing nothing but
+  the 16 KiB slot table. Struct literals of `GpuCounters` need the new
+  fields (or `..Default::default()`). Scrolling a 400-row `ScrollView`
+  every frame, 116 of 120 frames are table-only and frame prepare drops
+  from about 107 µs to 31 µs on D3D11 (92 µs to 19 µs on Vulkan).
+
+- **Breaking (`wgpu`, `runtime`):** `GpuCounters::slot_instances_skipped`,
+  and `GpuResourceSummary` reports it with `slot_table_frames`. A slot's
+  content is recorded half a clip past its clip so it can move without a
+  new recording, and every instance drawn costs vertex work even where it
+  shows nothing. The renderer now leaves the glyph and rectangle instances
+  at either end of a batch undrawn while the slot table keeps them outside
+  the batch's clip. Scrolling a 400-row `ScrollView` every frame on a small
+  integrated GPU (Radeon 610M, Vulkan), a table-only frame's main pass
+  drops from about 770 µs to 560 µs, the same as a frame lowered without
+  slots, and an unpaced window presents about 950 instead of 800 frames
+  per second. Struct literals of either type need the new fields. A frame
+  captured with `WgpuRenderer::request_capture` is now drawn the way the
+  window presents it, from the slot table too, instead of being lowered
+  again.
+
+- A scroll view's overlay scrollbar thumb is a layer of its own, so a
+  scroll step moves it instead of repainting the view. Views with an
+  overscroll glow or a visible track still repaint.
+
+- **Breaking (`wgpu`):** `GpuCounters::pictures_reused`. When a scene
+  changes, the WGPU renderer keeps the batches of every picture that holds
+  text and draws only plain shapes, text and unfiltered images. A picture
+  drawn again unchanged, under the same transform and clip, is appended
+  from those batches instead of resolving its glyphs again. With one row of
+  a 40-row text list changing color every frame, lowering drops from about
+  80 µs to 33 µs and frame prepare from 90 µs to 45 µs on D3D11. Struct
+  literals of `GpuCounters` need the new field.
+
+- **Breaking (`rendering`):** `CompositorDiagnostics::layers_reused`. A
+  `LayerTree::flatten` after a change walks only the layers on the path to
+  what changed: every other subtree drawn with the same world transform and
+  clip is copied from the previous flatten, and the subtree generations and
+  bounds of effect layers are kept until something below them changes.
+  Scenes holding slots, leaders or followers are still walked whole. Changing
+  one picture among 1,000 placed pictures flattens in 50 instead of 97 µs,
+  and one card among 1,000 cards under three opacity groups in 127 instead
+  of 574 µs. Struct literals of `CompositorDiagnostics` need the new field.
+
+- Glyph and rectangle instances are smaller: colors are uploaded as four
+  bytes, and glyphs no longer carry two unused translation lanes. A glyph
+  instance is 80 instead of 100 bytes and a rectangle 20 instead of 32.
+  Pixels are unchanged. A frame that edits a line at the top of 40 rows of
+  text uploads 69 KB instead of 84 KB.
+- `ClipRSuperellipse` accepts a custom clipper with live geometry updates.
+  Painting uses the rounded shape; pointer input uses its outer rectangle.
+  It can also be mounted without a child and keep its render object when
+  a child is attached or removed later.
+
+- Canvas draws indexed or unindexed triangle meshes without double-blending
+  shared edges, with uniform paint, interpolated colors, or a
+  gradient shader with optional texture coordinates. Exhaustive `PaintCommand`
+  matches must handle `SolidVertices`, `ColoredVertices`, and
+  `GradientVertices`.
+
+- Canvas layers isolate their children and apply opacity, optional color
+  filtering, and blending on restore. Exhaustive
+  `PaintCommand` matches must handle `PushCanvasLayer`.
+
+- Canvas can intersect or subtract a rectangle from the current clip,
+  with explicit edge antialiasing and balanced restore. Exhaustive
+  `PaintCommand` matches must handle `PushClipRectDifference`.
+
+- Canvas draws decoded images, cropped image regions, and nine-slices
+  with independent sampling, source opacity, and color filtering.
+
+- Canvas draws typed or packed atlas sprites, with anchored transforms,
+  ordered overlaps, per-sprite color blending, and validated raw arrays.
+
+- **Breaking (`rendering`):** Exhaustive matches on `ImageSampling` must
+  now handle `LinearPrecise`, the explicit bilinear Canvas sampling mode.
+
+- `Application::with_explicit_views` accepts only a `View` or
+  `ViewCollection` at the application root without changing ordinary
+  single-window builders.
+
+- Widget previews discover factories inside public modules declared with a
+  literal `#[path = "..."]` within their Cargo package, and refresh when those
+  files change outside the usual source directories.
+
+- With the `preview-watch` feature, the browser preview automatically rebuilds
+  on Rust and Cargo changes and preserves the previous page after a failed build.
+
+- `Table::sparse` mounts only occupied cells in a fixed grid. Empty slots
+  add no widgets, render objects, or accessibility nodes.
+
+- Built-in ListView constructors can opt into individual row repaint layers
+  without changing the shared-layer default.
+
+- Reactive sliver layout builders can replace their nested sliver when a
+  signal changes, without rebuilding the enclosing viewport.
+
+- RawImage accepts paint diagnostic labels and animation-backed opacity
+  without routing the decoded image through a provider.
+
+- Editable text menus can forward host-provided Android text-processing
+  actions and apply a returned replacement to the original selection.
+
+- `SelectableRegion::get_selectable_button_items` exposes the default
+  unstyled actions for custom selection toolbars.
+
+- Two-dimensional scroll views expose independent horizontal and vertical
+  accessibility actions. Apps can opt out without hiding cell content.
+
+- Two-dimensional scroll views can override scroll physics on either axis
+  without changing the other axis’s inherited scroll behavior.
+
+- **Breaking (`scroll`):** Explicit `ScrollPhysics::clamping().parent(...)`
+  and `apply_to(...)` keep clamping bounds and release. Use a bouncing
+  receiver for bouncing bounds; a bouncing ancestor only supplies drag
+  resistance and fling input defaults to explicit clamping. With a page
+  ancestor, explicit clamping and bouncing no longer snap on release, but
+  still block selection-edge auto-scroll. For paging with inherited
+  boundaries, use the new `ScrollPhysics::PAGE` preset as the receiver.
+
+- A NeverScrollable ancestor blocks touch without disabling implicit reveal
+  on an outer clamping or bouncing policy. `allows_user_scrolling` exposes
+  the local switch separately from inherited offset acceptance.
+
+- Viewport-sized page release honors the mounted position's page fraction
+  and centering origin, even if the physics has different fallback geometry.
+  Oversized PageViews now also expose centered first and last scroll bounds.
+
+- **Breaking (`widgets`):** `StateSetter::try_set_state` now returns
+  `StateSetterError`. Replace matches for `StateSetterUnmounted` with
+  `StateSetterError::Unmounted`. Debug builds report `DuringBuild` when
+  a closure ran but its ancestor or sibling could not be invalidated.
+
+- The browser host dispatches Flutter-compatible `flutter-first-frame`
+  once, after the first settled primary canvas render.
+
+- The browser exposes `HtmlElementView::from_tag_name`, with detached
+  creation callbacks, invisible tags, and transparent hit testing.
+  Registered factories also accept JSON creation parameters and retain
+  their element on resize.
+
+- FileImage can resolve through a scoped custom decoder without populating
+  the shared provider cache. Empty files report an error before decoding.
+
+- **Breaking (`widgets`):** `SelectionEvent` includes `SelectParagraph`.
+  Update exhaustive matches to handle the new command. It selects a logical
+  paragraph including its line break, bounded to the addressed text fragment.
+
+- BuildContext can find its effective render object through ordinary
+  builder and layout-data wrappers without running another build.
+
+- Application startup registers bundled license notices lazily on native and
+  web hosts, without duplicate collectors when opening another application.
+
+- DecoratedBox can paint without a child and retains its background
+  render when a child is added or removed.
+
+- EdgeDraggingAutoScroller drives a mounted viewport during custom drags,
+  with transformed geometry and cancellable frame-driven steps.
+
+- ScrollableDetails can copy selected fields and produce concise viewport
+  decoration diagnostics, with consistent equality and hashing.
+
+- Custom widget notifications can use the standard single-line description
+  and dispatch from an optional source context.
+
+- DevTools protocol 5 can query a mounted widget's ancestor path or its
+  immediate children. Inspector scopes can hide scaffolding and re-expose
+  a nested widget in child queries.
+
+- Retained debug layers can identify their creating widget.
+
+- SliverResizingHeader can measure optional extent prototypes and use
+  the child’s dry size when the maximum is omitted.
+
+- SliverPrototypeExtentList supports counted and nullable lazy builders,
+  explicit child lists, and typed delegates.
+
+- Runtime debug checks catch rendering switches left on in a view.
+  Layout profiling can emit nested per-object traces, including cached calls.
+
+- Text fields can borrow a shared static input formatter without sharing
+  their editing state.
+
+- Flutter-compatible embedders can bind system messages after startup
+  without losing a buffered memory warning.
+
+- IndexedStack accepts a checked signed index without treating a negative
+  value as either a valid child or an intentional empty selection.
+
+- ScrollController offers checked position reads and commands that
+  return a typed error when no viewport is attached.
+
+- Reusable mouse tracker annotations carry live enter/exit callbacks,
+  cursor selection, and a stable diagnostic identity.
+
+- LayoutBuilder can reuse built content for unchanged build inputs
+  while accepting the latest callback and independent paint changes.
+
+- Transform accepts perspective matrices for retained WGPU painting,
+  point conversion, and primary-pointer gesture routing.
+
+- Tap callback errors expose the gesture library and handling context
+  alongside the original panic payload and callback name.
+
+- Images, decoration images and Canvas image draws can opt in to WGPU
+  edge antialiasing.
+  Sampling is independent and the default remains hard-edged.
+
+- Retained PaintingContext lazily creates its picture on the first
+  canvas access or cache hint and isolates incomplete recordings.
+
+- CustomPaint supports advisory complex and will-change hints on its
+  retained painter picture, and rejects set hints without any painter.
+
+- Mounted Wrap render objects expose a one-line diagnostic with their
+  measured geometry and actual layout policy.
+
+- RawMenuAnchor and RawMenuAnchorGroup expose typed diagnostics for
+  their focus, overlay and controller choices. MenuController delegates
+  can wrap or replace programmatic open and close on the same handle.
+
+- Single-use and multi-ticker providers for animation controllers,
+  with inherited TickerMode policy and structured errors for duplicate
+  allocation or disposal while a ticker is still active.
+
+- Flutter-compatible embedders can send custom accessibility events
+  with typed data, optional node IDs, and deterministic diagnostics.
+
+- Custom image providers can resolve source keys before starting the
+  load and send an unchanged provider-defined error message to an
+  image error builder or debug framework reporter.
+
+- Retained tree inspection can count live global keys and rejects render
+  lookup on parked or unmounted elements with a typed error.
+
+- BuildContext's debug build-phase flag distinguishes actual widget
+  builds from dependency effects and external inspection.
+
+- Opt-in global key tracing distinguishes deactivation, adoption, and
+  final discard without retaining disposed widgets.
+
+- StateSetter exposes a mounted check and a typed error for updates that
+  arrive after a StatefulBuilder has been disposed.
+
+- ObjectKey and GlobalObjectKey match shared objects by identity rather
+  than equal values. Global object keys can distinguish class and state
+  types without losing retained identity when moving between parents.
+
+- Accessibility tools can submit Flutter-shaped tap-target and text
+  contrast evaluation requests against a mounted Incular view.
+
+- Accessibility tooling can sample a captured frame to evaluate the
+  contrast of visible non-text controls and mounted plain text.
+
+- On-demand accessibility checks report undersized tap targets, missing
+  tap labels, important semantic leaves without a description, and a
+  mounted view that lacks a Title.
+
+- Title supports an empty-label constructor and publishes one combined
+  switcher description per changed mounted title or color.
+
+- Restorable dates preserve microseconds while live and save signed whole
+  milliseconds, including dates before 1970 and explicit null values.
+
+- RestorableEnum and RestorableEnumN store stable variant names and reject
+  unsupported defaults, assignments, and saved names without changing data.
+
+- RestorableTextEditingController restores committed text without carrying
+  over a selection or composing range. The existing native editor binding
+  still supports saving selection explicitly.
+
+- RootRestorationScope can observe a pending or ready fallback store. An
+  initially pending root mounts its child only when the store resolves;
+  later changes update restoration without hiding the mounted child. Pending
+  roots hold the runtime window's first frame until they resolve or unmount.
+
+- `require_restoration_scope` reports when a widget needs restoration but
+  no enabled scope is visible, and tracks the same scope dependency as
+  the optional lookup.
+
+- Retained element diagnostics report measured constraints, size, and
+  offset, with layout and paint state at the debug level.
+
+- Container and AnimatedContainer can paint and clip a child with shape
+  and logo decorations as well as box decorations. Foreground decorations
+  accept those types too.
+
+- RichParagraph accepts a shaping locale and text-height behavior, and
+  exposes its typed layout properties to diagnostics.
+
+- Rich text accepts span recognizers without handlers. Their literal
+  labels stay separate without creating empty gesture or accessibility actions.
+
+- The focused-editor system menu can use caller-supplied items and
+  callbacks while anchoring to the editor's current selection.
+
+- Standalone selection overlays can present custom handles and a toolbar
+  over a retained child without requiring an editable text widget,
+  with separate drag events for the logical start and end handles.
+
+- Legacy linear text scaling is available on TextPainter, RichText,
+  and EditableText; MediaQuery can explicitly install a scoped scaler.
+
+- Debug allocation observers report separate widget scroll activity and
+  drag-contact lifetimes, including disposal on interruption or teardown.
+  Editable selection overlays report their retained lifetime too.
+
+- `ScrollController::animate_with_simulation` drives a mounted position
+  from a custom time-based simulation and returns its completion. A
+  movement callback can clamp or stop a sample before an overscroll
+  notification is generated.
+
+- `SliverFillViewport::delegate` accepts a lazy child delegate, including
+  automatic keep-alive and key lookup across reorders.
+
+- `SliverGrid::builder_unbounded` discovers a regular grid's end from
+  its item builder instead of requiring a declared count.
+
+- `SliverList::builder_unbounded` accepts a lazy source without an
+  item count, with optional children to terminate the list.
+
+- `SliverChildBuilderDelegate::find_child_index_callback` lets
+  `SliverList::delegate` resolve a retained key after source reordering.
+
+- `SliverList::semantic_index_offset` shifts logical accessibility
+  indexes without changing physical row order or indexing separators.
+
+- `DetachedSemantics` can inspect an ownerless accessibility tree, and
+  `SemanticsConfiguration` shares plain and attributed text setters.
+
+- Widget preview entries retain their declaration's editor location.
+  Generated registries expose `gallery_entry()` and embedded inspectors
+  can pass a host-owned navigator to `PreviewInspectorSelection`.
+- `PreviewToolbar::with_inspector_pane` opens a resizable inspector without
+  replacing the preview or dropping its focus.
+
+- Mounted wheel rows paint and hit test through their cylindrical
+  projection. The magnifier clips partial rows; outer dimming shares
+  one retained opacity pass.
+- The low-level display list and wgpu renderer can composite an isolated
+  subtree with a perspective-correct projection. Exhaustive custom paint
+  command consumers can handle the new `PushProjectiveTransform` scope
+  like the other offscreen effects, terminated by `PopEffect`.
+  `LayerTree::create_projective_transform` retains that stage without
+  replacing its source when the projection alone changes. Custom layer
+  inspectors can distinguish `LayerKind::ProjectiveTransform` from affine
+  transforms.
+
+- `RouteResult::wait` awaits one typed route result. Reading the value
+  no longer allows the route result to be completed twice.
+
+- Manual `OverlayEntry` handles report actual mount and unmount, with
+  typed removal and disposal errors.
+
+- `Overlay::host` mounts a bounded clipping overlay and exposes its
+  state to entry builders through `Overlay::maybe_of`.
+
+- `Overlay::try_insert_all` inserts an ordered group at the top or
+  beside an existing entry without partially applying an invalid group.
+  `Overlay::try_rearrange` can also move mounted entries without replacing
+  their content, placing unlisted entries together at the chosen position.
+
+- A Builder can follow its enclosing focus node with `Focus::is_at` or
+  look up the node using `Focus::maybe_of_context`.
+
+- `Listener::on_routed_pointer` exposes the hit-test transform alongside
+  the existing raw coordinates. A held contact keeps its original transform;
+  a fresh hover or wheel signal uses the current layout.
+
+- `RestorationHandle::relocate_scope` moves inactive saved state and its
+  nested scopes without overwriting an existing destination.
+
+- `RestorationScope::take_json` returns the removed value, distinguishing a
+  stored JSON null from a missing key.
+
+- Mounted actions can opt into ancestor overrides and explicitly delegate to
+  the overridden action. The same override order applies to shortcuts.
+- Generic Flutter text-input clients can receive host lifecycle and editing
+  notifications and replay their current editing value on reconnect. An
+  exhaustive match on `FlutterTextInputClientEvent` must handle the new
+  closure, focus, selector, autocorrection and toolbar variants.
+
+- `AsyncSnapshot::require_data` distinguishes a missing value from a failed
+  computation and retains an explicitly supplied stack trace. Construct
+  snapshots with `nothing`, `waiting`, `with_data` or the error constructors
+  instead of a struct literal.
+- Futures and streams can carry an explicit failure trace to their mounted
+  builders. Exhaustive `StreamEvent` matches must handle
+  `ErrorWithStackTrace` in addition to ordinary `Error`.
+
 ### Changed
+
+- `incular-wgpu` uses upstream Skrifa for vertical TrueType hinting on all
+  platforms. Some small glyphs can differ from Flutter on Linux and Android,
+  where Flutter uses FreeType v35.
+- **Breaking (`incular-platform`):** `TextInputState::text` is an
+  `Arc<str>`, so queuing the editing state for the platform shares the text
+  instead of copying it. Build it with `.into()` from a `String` or `&str`,
+  and compare with `&*state.text == "..."`.
+- **Breaking (`incular-widgets`):** `TextFieldInputSnapshot::text` is an
+  `Arc<str>` for the same reason; migrate the same way.
+- **Breaking (`incular-host`):** `PresentOutcome::Presented` has a new
+  `sources` field. Patterns that list its fields need `sources` or `..`.
+- `incular-desktop`: on Windows and X11 a window now stays hidden until its
+  first frame is drawn, as Flutter's Windows and Linux runners do, instead
+  of showing an empty window for about half a second at launch. The time to
+  first content is unchanged. The window's observed state reports it visible
+  meanwhile, an explicit `set_visible` takes over, and a window whose first
+  frame never comes is shown after two seconds. macOS still shows the
+  window at once, as Flutter's runner does.
+- **Breaking (`incular-platform`, `incular-widgets`):** `WindowOptions` and
+  `WindowScopeData` have a new `kind` field. Struct literals without
+  `..Default::default()` need `kind: WindowKind::Regular`.
+- **Breaking (`incular-scroll`):** `ScrollPhysics::should_update` follows
+  Flutter's `shouldUpdate`: it compares the composed chain kind by kind (and
+  a bouncing policy's rate), plus custom release and deferred-loading hooks,
+  instead of the resolved value. `BOUNCING.should_update(&BOUNCING.parent(CLAMPING))`
+  is now `true`, and a device pixel ratio change is now `false`. Physics
+  values that resolve alike but were composed differently no longer compare
+  equal. A mounted scroll view given an updating policy gets a new
+  `position_id` and keeps its pixels; compare `ScrollPhysics::chain()` or
+  behavior instead of whole values if you relied on the old equality.
+
+- The glyph atlas and the shared image and gradient texture caches adapt
+  their budgets like the offscreen cache: when a frame keeps evicting pages
+  or textures it draws again, the budget grows by a quarter (up to four
+  times the configured value), and it steps back after about ten seconds
+  without thrash. A screen whose glyphs need more pages than the budget no
+  longer re-rasterizes them every frame: one such frame took 23.5 ms and
+  now takes 0.43 µs (`cargo bench -p incular-wgpu --bench glyph_budget`).
+  `GlyphAtlas::max_pages` reports the current budget; `set_max_pages` and
+  `SharedTextureCache::set_limits` set the base it returns to
+  (`SharedTextureCache::base_limits`). New counters:
+  `GpuCounters::glyph_budget_growths`, `GpuCounters::glyph_page_budget` and
+  `SharedTextureCounters::budget_growths`. `SharedTextureCache::end_frame`
+  ends a frame of a cache used outside a renderer.
+- A paint-only frame no longer re-collects the semantics of every top-level
+  node. When nothing above the dirty subtree changed its semantics, the
+  retained top-level edges are reused, the same way a retained list reuses
+  its rows. One repainted leaf in a 1,000-row column took 81 µs per frame
+  and now takes 26 µs (semantics alone: 57 → 4 µs).
+- A text, image or other leaf whose content changes under tight constraints
+  now re-lays out alone, like Flutter's relayout boundaries: its ancestors
+  are laid out only when the leaf's size or baseline changes, or when an
+  ancestor read its intrinsic or dry size. Changing one label in a
+  1,000-row column of fixed-size rows went from 60 µs and four layouts to
+  4 µs and one layout.
+  This holds whatever sits between the leaf and the tight node: rows,
+  columns, wraps, sizing boxes, transforms, stacks, `Positioned` children,
+  routes and overlays. In a fixed-size list row of an icon and a label, a
+  label change went from 171 µs and five layouts to 14 µs and two; with the
+  label positioned in a stack, from 133 µs and six layouts to 10 µs and
+  three. A layout whose own padding, alignment, spacing, size or decoration
+  changes, or whose children are added or removed, now stops at a relayout
+  boundary too: a padding change in one fixed-size row went from 124 µs and
+  five layouts to 4 µs and two, and a badge added to a fixed-size row from
+  119 µs and five layouts to 5 µs and two.
+- `incular-wgpu` submits a frame's offscreen passes together instead of
+  one queue submission per effect group. A submission costs tens of
+  microseconds of driver work, so a frame of 20 blurred cards that all
+  change (`effect_frames/blurred_cards`, DX12) went from 41 submissions and
+  4.5 ms to 3 and 1.8 ms. Recorded passes still reach the GPU after at
+  most 0.5 ms, so it starts on early groups while later ones are recorded:
+  the eight offscreen groups of `clipped_frames` render 3–7% faster. Each
+  group's instances and effect parameters now get bytes of their own
+  until the submission. `RenderStats::queue_submissions` counts real
+  submissions; `GpuCounters::effect_pass_submissions` counts effect
+  command buffers.
+- `incular-wgpu` records all of a frame's passes into one command encoder
+  instead of one per offscreen group and effect chain: finishing an
+  encoder costs as much driver work as a submission. The 20 changing
+  blurred cards of `effect_frames/blurred_cards` render in 1.41 ms instead
+  of 1.80 ms, and the eight offscreen groups of `clipped_frames` 6–7%
+  faster. Recorded passes now reach the GPU after at most 0.25 ms.
+- `incular-wgpu` stages a frame's small buffer writes (instance streams,
+  effect parameters, the slot table) until its submission and hands
+  writes that continue each other in one buffer to the queue as one. Each
+  queue write costs about 2 µs of driver and staging work, so the 20
+  changing blurred cards of `effect_frames/blurred_cards` went from 60
+  writes to 4 per frame and render 8% faster (1.42 to 1.30 ms, DX12);
+  `clipped_frames` is unchanged. Writes of 16 KiB or more still go
+  to the queue at once, and native Direct3D 11 still writes effect
+  parameters at once. New counter: `GpuCounters::queue_buffer_writes`.
+- Updating a childless widget in place (same kind, same semantic
+  configuration, with a semantic node of its own) rewrites only its own
+  semantic node. It used to re-collect its subtree, which made every
+  ancestor re-collect its child list: changing one `Text` among 1,001
+  siblings re-collected all 1,001. One changed row of
+  `signals/update_1k_cold_tree` now costs ~349 µs instead of ~463 µs
+  (-25%), ten rows ~642 µs instead of ~751 µs. New diagnostic:
+  `Diagnostics::semantics_visits`, the elements a semantics pass entered.
+- Sibling path clips of the same shape share their stencil mask draws.
+  Clip paths under a translation are now emitted in local space under that
+  transform, so siblings reuse one path mesh, and consecutive clips whose
+  scissors don't overlap increment and decrement every mask in one
+  instanced draw. A grid of 384 star-clipped cells rendered in 1.04 ms
+  instead of 3.27 ms. Pixels are unchanged.
+- Scrolling a lazy list allocates about 40% less per frame (1008 → 597 for
+  a `ListView.builder` of buttons). A child entering or leaving a list
+  now re-collects only the list's own semantic child list and the new
+  child, instead of every retained row. Rows with equal `MediaQuery` data
+  share one set of media aspects. The child-list sync reuses its buffers.
+- Resizing a window with many text fields allocates 40% less per frame:
+  layers with fewer than 32 children no longer allocate and discard a
+  cull-bounds cache on every recomposition.
+- Rounded rectangles, borders and rounded clips upload 128 instead of 164
+  bytes per GPU instance: the fill colour travels as four bytes (read back as
+  exactly `byte / 255`), the translation as two lanes, and an unused second
+  colour is gone. Pixels are unchanged.
+- Solid-filled rounded rectangles and borders, the common case, now upload
+  96 bytes per GPU instance: they leave out the gradient lanes, which only
+  gradient fills read, and draw through solid entry points of the same
+  shaders. A frame of 4,096 recoloured rounded rects uploads 393 instead of
+  524 KB (bench `rounded_rects`). Frame time on an integrated GPU is
+  unchanged; the saving is upload bandwidth. Pixels are unchanged on wgpu
+  and native D3D11.
+- Pointer hit testing in a long `Row`, `Column` or `Flex` (32 children or
+  more) visits only the children under the pointer. The flex indexes its
+  children along the main axis on the first hit after they move, and still
+  visits every child that can be hit outside its box (transformed,
+  translated, positioned). A pointer event over a 10,000-row column took
+  about 300 µs and now takes 0.3 µs; shorter children lists walk as before.
+
+- Blurred drop shadows keep their blur in a one-channel (`R8Unorm`) coverage
+  texture instead of a full RGBA one, because the shadow composite only reads
+  coverage. Retained shadow blurs and their temporaries take a quarter of the
+  GPU memory and bandwidth: 12 shadowed cards held 14.1 MB of effect textures
+  instead of 56.6 MB at sigma 12, and 17.5 MB instead of 70.1 MB at sigma 32.
+  The output is pixel-identical.
+
+- On Windows and Linux the desktop host's event loop now runs on whichever
+  thread calls `run_application`. Winit refused anything but the main thread
+  by default, which those platforms do not require; macOS keeps the check
+  because AppKit does.
+
+- The workspace's integration tests compile into one test binary, the new
+  `incular-tests` package, instead of one binary per test file (about 2,400).
+  Test files stay in `crates/<crate>/tests/`; each crate lists them in
+  `tests/mod.rs` and sets `autotests = false`. Run them with
+  `cargo nextest run -p incular-tests` (alias `cargo test-all`) and narrow a
+  run with a filter such as `-E 'test(/^incular_widgets::/)'`; `cargo test -p
+  <crate>` no longer runs a crate's integration tests. The
+  `test-constrained` and `test-sequential` aliases are gone. `incular-wgpu`
+  declares `links = "incular_wgpu"` so the test crate's build script can read
+  its generated shader directory.
+
+- **Breaking (`devtools`):** The `source` of
+  `PreviewManifestError::Syntax` and `PreviewDependenciesError::Syntax` is now
+  a `Box<toml::de::Error>`, which keeps the preview scaffold's results small.
+  Code that reads the field keeps working through auto-deref; code that builds
+  the variant wraps the error in `Box::new`.
+
+- The WGPU renderer skips text that lies outside the window even when no
+  clip encloses it. A 1,000-row column of text in a 320×120 window now
+  uploads fewer than 256 glyph instances instead of 9,890, and the pixels
+  are unchanged.
+
+- Long lists under a clip flatten only the rows the clip can reach. A
+  container with 32 or more children keeps its children's bounds while they
+  stand still, and when they ascend along one axis (a list) the visible run
+  is found by binary search. Scrolling a 5,000-row list now flattens in
+  ~2.6 µs instead of ~306 µs, and the output is unchanged.
+
+- Windows no longer redraw a frame whose scene is identical to the one they
+  already show. Scenes flattened by `LayerTree` now carry a
+  `SceneRevision` (`DisplayList::revision`) that changes only when the scene
+  does, and the renderer settles a repeat at the same scale as
+  `FrameOutcome::Unchanged` without lowering, uploading, encoding or
+  presenting. On a 1100×720 window an identical frame went from a full
+  render and vsync-paced present (~16.7 ms) to ~0.1 µs. Captures, resizes,
+  scale changes, surface loss, unocclusion and X11 redraws still present.
+
+- Flattening effect layers no longer re-walks their subtrees once per
+  enclosing effect: subtree cache keys and source bounds are computed once
+  per flatten. A 1000-card screen under three nested opacity groups
+  flattens 37% faster, and flatten cost no longer grows with effect depth.
+
+- `incular-wgpu` draws adjacent paths that share a cached mesh, gradient and
+  clip (repeated icons, list bullets) as one instanced draw call
+  (`GpuCounters::path_instances_merged`). It also skips re-uploading an
+  instance stream that the GPU buffer already holds
+  (`GpuCounters::instance_uploads_reused`), and discards clip stencil
+  contents at the end of each pass, which saves memory bandwidth on tiled
+  mobile GPUs. Clip stencils use the stencil-only `Stencil8` format, a
+  quarter of the memory of `Depth24PlusStencil8` on Vulkan, Metal and GL
+  (D3D11 and D3D12 keep a combined depth-stencil texture).
+  Text and pixel-aligned or rounded rectangles that don't overlap no longer split
+  each other's batches, so a list of rows with backgrounds and labels
+  draws in two calls instead of two per row. The overlap test checks each
+  line of text rather than the union of a whole text batch, so labels spread
+  across a screen (a sidebar, a header) no longer block the backgrounds
+  painted after them.
+  The offscreen effect cache budget adapts to the screen: it grows (up to
+  256 MB) when evicted effect textures are immediately rendered again, and
+  shrinks back to 64 MB once the scene is calm or the window idles
+  (`GpuCounters::offscreen_budget_growths`).
+
+- The antialiased clip table persists across passes and frames. Each
+  pass writes only the clip nodes that changed, instead of creating a
+  texture, an index buffer and a bind group, and the table is reallocated
+  only when a frame needs more clips than ever before
+  (`GpuCounters::soft_clip_table_allocations`). A frame of 384 clipped cells
+  in eight opacity groups renders 12% faster (`benches/clipped_frames.rs`).
+
+- A stateful builder that ignores its constraints (the presentation of
+  `Button` and other controls) rebuilds before layout, so its parent lays
+  out again only when the new child changes size. Hovering a button in a
+  column of 2,000 used to lay out the whole column; the frame's layout
+  drops from 234 µs to 39 µs.
+
+- Each render object records the element that owns it, so hit testing,
+  parent data and painting find a node's element without a hash lookup.
+  Hovering that column of buttons takes 17% less time per frame, and
+  scrolling it 20% less.
+
+- **Breaking (`incular-rendering`):** flattened scenes share retained
+  pictures instead of copying their commands. `LayerTree::flatten` emits
+  `PaintCommand::Picture { picture: PictureRef }` between the picture's
+  `PushTransform`/`PopTransform`, so a dirty flatten costs per layer rather
+  than per command: 1,000 pictures of 30 commands flatten 68% faster.
+  Exhaustive matches on `PaintCommand` must handle `Picture`. Code that walks
+  a flattened scene command by command should iterate
+  `expand_pictures(list.commands())` or call `DisplayList::expanded()`,
+  which yield exactly the commands the scene held before.
+
+- **Breaking (`incular-wgpu`):** `FrameOutcome` has a new `Unchanged`
+  variant, and `WindowGpuPresentation` a new `unchanged_frames` counter.
+  Exhaustive matches must handle `Unchanged`: the window shows the requested
+  scene, so treat it like `Presented` without statistics (`presented()` is
+  `true`, `stats()` is `None`). Call `WgpuRenderer::forget_presented_scene`
+  when the platform may have discarded a window's pixels.
+
+- Desktop windows render and present on a compositor thread, so the UI
+  thread no longer waits for the swapchain: with D3D11 it spent about 14 ms
+  of every 16.7 ms frame blocked in present. At most two frames per window are
+  queued or presenting, so vsync still paces the application. Rendering now
+  overlaps the next frame's build: an unpaced Vulkan surface with 8 ms builds
+  runs at 121 fps instead of 101 (15 ms builds: 65 instead of 58), and a
+  vsync-paced D3D11 window whose GPU work nearly fills the frame gains
+  2–7 fps. Light frames that already hold the refresh rate are unchanged. Set
+  `INCULAR_COMPOSITOR_THREAD=0` to present on the UI thread; browsers, popups
+  and the mobile embedder still do.
+
+- **Breaking (`incular-host`):** `PresentOutcome` has a new `Unchanged`
+  variant for frames the window already showed; handle it like `Presented`.
+
+- **Breaking (`incular-host`):** `HostSurface` presentation can be queued on
+  a `Compositor` thread (`HostSurface::threaded`, `HostSurface::settle`).
+  - `HostSurface::present` takes the `DisplayList` by value and may answer the
+    new `PresentOutcome::Queued`.
+  - `PresentOutcome::Presented` is a struct variant: match
+    `Presented { stats, gpu }`, where `gpu` replaces reading
+    `renderer().gpu_frame_timings()` afterwards.
+  - `HostSurface::renderer` returns a lock guard and `renderer_mut` is gone:
+    use `renderer()` for both, and `idle_renderer()` for idle trimming.
+  - Request captures and repaints with `HostSurface::request_capture` and
+    `HostSurface::forget_presented_scene` instead of calling the renderer.
+
+- **Breaking (`incular-rendering`):** Match `UnbalancedCanvas` as an
+  enum. It distinguishes an unmatched restore from recording that
+  ends with open saves, including the remaining save depth.
+
+- **Breaking (`incular-widgets`):** Container struct literals that set a
+  decoration directly must convert it to `Decoration`, for example
+  `decoration: Some(my_box_decoration.into())`. Fluent and generated
+  builders still accept `BoxDecoration` directly.
+
+- **Breaking (`incular-widgets`):** Use `overlay_child_layout_builder`
+  instead of `overlay_child_paint_transform_builder` and read
+  `info.child_paint_transform`. The callback now runs only with a measured
+  anchor. `OverlayChildLayoutInfo` literals also need `child_size` and
+  `child_paint_transform`; `anchor_rect` still reports transformed bounds.
+
+- Connected widget previews refresh the generated Cargo inputs before requesting
+  a restart. Pass the unmodified host Cargo template to
+  `PreviewIdeReloadHost::new` before the publication callback.
+
+- **Breaking (`incular-navigation`):** Exhaustive matches on `PopResult`
+  must handle `HandledLocally`. It means back consumed a local history
+  entry without popping or completing its route.
+
+- **Breaking (`incular-widgets`):** Ordinary inherited values now pass
+  through `LookupBoundary`, matching Flutter. Use `LookupBoundary::lookup`
+  or `LookupBoundary::depend_on` to stop a lookup at the boundary. Use
+  `Widget::environment_boundary` to hide all outer inherited values.
+
+- **Breaking (`incular-widgets`):** `FocusScope::autofocus(true)` focuses the
+  scope itself rather than an arbitrary child. Use
+  `autofocus_first_descendant(true)` to retain the previous traversal-first
+  behavior, or explicitly request autofocus on a specific child.
 
 - A raw obscured editor must be single-line. Mounting or updating an
   obscured multiline field now returns a configuration error.
@@ -39,33 +982,52 @@ a version and date when publishing.
   `TextScalerKind` must handle `System` and `ClampedSystem`. The latter
   retains its clamp bounds independently of the current factor.
 
+### Fixed
+- `incular-widgets`: a list item that a sliver viewport rebuilt during its
+  own layout could leave a change inside a fixed-size box unlaid until the
+  next frame, such as a child added to a row with zero size and no
+  semantics node. Layout now finishes every relayout boundary queued while
+  others are laid out.
+- `incular-widgets` on Android and iOS: every layout, paint, semantics and
+  reconciliation pass switched to a freshly mapped 2 MiB stack, because
+  `stacker` cannot find the thread's stack limit on those platforms and so
+  assumed the stack was full. Android's GWP-ASan, which samples
+  allocations in shipped apps, unwinds through frame pointers on a sampled
+  free, and it could walk off the end of that segment and crash the app
+  (seen as a rare `SIGSEGV` in `android_unsafe_frame_pointer_chase`). The
+  passes now read the native stack limit and stay on the thread's own stack
+  until it is really short of room.
+- `incular-wgpu`'s package left out `shader_source.rs`, which its build
+  script needs, so a crate packaged from it could not build.
+- `Simulation::capture` (and DevTools screenshots) could fail with "the
+  renderer did not return a capture" when a frame already rendering on the
+  compositor thread finished after the request. Only a frame that was asked
+  for the capture now answers it.
+- DevTools: the Performance view's "Other" phase was 87–89% of a frame
+  because it held the renderer's CPU work (prepare, encode, submit) and
+  runtime messages. Both are now their own phases, "Render" and
+  "Messages", so the bar names where the time went.
+- `incular-wgpu`: `RenderStats::draw_calls` counted only the window pass
+  and presentation, so a frame with blurs, opacity groups or other
+  offscreen work reported fewer draws than its `draw_breakdown`, and
+  DevTools showed two different totals. It is now the breakdown's total.
+- `incular-wgpu`: the native D3D11 renderer, the default on Windows, let
+  DXGI queue three frames ahead of the display instead of the one its
+  surface configures, so input reached the screen up to two frames later
+  than on the other backends. A GPU-bound animation now keeps one frame
+  queued instead of three, at the same frame rate.
+- `incular-wgpu`: `RenderStats::encode_us` and `submit_us` were the same
+  number, both measured from the end of lowering to presentation, so
+  DevTools and the runtime's frame timings counted the renderer's encode
+  and submit time twice. `submit_us` is now the time in queue submissions
+  after lowering plus presentation, and `encode_us` the rest.
+- `incular-core`, `incular-wgpu`, `incular-widgets`: the internal fast
+  hasher lost the high bits of each 8-byte word, so short strings that
+  differed in their last bytes collided (`"ab"` hashed like `"ab\0"`, and
+  3,000 labels like `"label 1234"` had 112 full collisions). It is now
+  foldhash with a fixed seed.
+
 ### Added
-
-- **`incular-assets`:** typed asset loading. `AssetHandle<T>` (stable
-  `AssetId` + logical key), the `TypedAsset` trait, and
-  `load_typed` / `load_typed_async` / `load_typed_future` (`AssetFuture`,
-  no async runtime needed) with clear `AssetLoadState` `Loading` / `Ready`
-  / `Failed`. Built-in `FontAsset` (font source bytes + face/variation
-  metadata, convertible to `FontHandle` and accepted by `incular-text`'s
-  `FontLoader::add_font`) and `ShaderAsset` (source bytes +
-  `ShaderLanguage`). Existing byte and string bundle APIs are unchanged;
-  raster images stay in `incular-image`.
-
-- **`incular-assets`:** path overrides. `PathOverrides` (logical -> physical
-  key, applied once, no chains) and `PathOverrideBundle`, preserving byte,
-  string, typed, async, manifest and eviction APIs, re-keying errors to
-  the logical key.
-
-- **`incular-assets`:** new `hot-reload` feature (also enabled by
-  `incular`'s and `incular-runtime`'s `hot-reload`). `hot_reload` adds
-  `AssetBundle::hot_reload_invalidate` / `hot_reload_invalidate_all`,
-  an `AssetInvalidation` broadcast (`subscribe`, `invalidate_key`,
-  `invalidate_path`, `invalidate_all`), and `watch` to invalidate cached
-  assets automatically. Builds without `hot-reload` are unaffected.
-
-- **Fixed (`incular-widgets`):** `incular-widgets` with `devtools` no
-  longer fails to compile on `WidgetKind::Align`; optional child handling
-  matches the other variants.
 
 - Raw editable text exposes selection height and width styles. A configured
   selection highlight remains visible when the editor loses focus.
@@ -538,6 +1500,533 @@ a version and date when publishing.
   `EditableText` does there. Mouse and stylus presses still unfocus it.
 
 ### Fixed
+- `incular-wgpu`, `incular-host`: on macOS a window sometimes stayed empty
+  until it was resized or covered and uncovered, about one launch in
+  twenty. Metal reports a just-shown window occluded for a moment; the
+  host parked the window until an unocclusion event, which could arrive
+  before the skipped frame settled and so was lost.
+  `FrameSkipReason::SurfaceOccluded` now asks for a retry with the usual
+  backoff, and windows the host knows are hidden still wait without
+  waking.
+- `incular-wgpu`: on WebGL2, the first morphology or stretch effect panicked
+  while building the coverage resample pipeline. Two integer-vector `select`s
+  became `mix(ivec2, ivec2, bvec2)`, which GLSL ES 3.00 lacks; they now
+  select on a scalar condition. The WebGL shader test now rejects that
+  pattern.
+- `incular-widgets`: resizing a `SingleChildScrollView` rebuilt every
+  descendant's semantics; it now updates only bounds and hidden flags, cutting
+  a 500-button resize frame from about 2,000 allocations to under 40.
+- `incular-wgpu`: `FilterQuality::Medium` minification could round an exact
+  half-step sample down, one 8-bit step off Flutter; it now rounds ties up
+  like Flutter's raster.
+- `incular-controls`: a read-only `Checkbox` or `Switch` reported itself as
+  disabled to accessibility. Its declared enabled state now wins over the
+  inner action surface.
+- `incular-material`: an autofocused `ListTile` trapped focus in its own scope, so
+  Tab could not leave it. Autofocus now goes on the tile's action node, as
+  Flutter puts it on the `InkWell` focus node.
+- `incular-widgets`: a `Container` with both `color` and a bordered, rounded
+  `BoxDecoration` painted no fill; the decoration now uses `color` when it has
+  none. `Dialog` surfaces are filled again and no longer paint an invisible
+  border.
+- `incular-material`: menu panels follow Flutter's `_MenuPanel`: a scrolling
+  column sized to its widest item by `IntrinsicWidth`. A `MenuAnchor` with
+  the default unconstrained cross axis failed layout with "Vertical viewport
+  was given unbounded width".
+- `incular-widgets`: transient popups are measured against the loosened
+  space they may occupy, as Flutter's `_MenuLayout` does, instead of
+  unbounded constraints. A shown popup's semantics leave the clip of the
+  scroll view its portal sits in, so a cascading submenu beside its parent
+  menu is exposed to accessibility.
+- `incular-widgets`: toggling `IgnorePointer.ignoring` or
+  `AbsorbPointer.absorbing` under a resting mouse now refreshes hover, as
+  Flutter's `MouseTracker` does after every frame. A `Text` under a
+  role-carrying `Semantics` keeps its own labelled node beside a native
+  header owner instead of merging into it.
+- `incular-widgets`: `NavigationToolbar` lays out like Flutter's: leading
+  fills the bar height at the start edge, trailing is centered vertically at
+  the end, and a centered middle is pushed clear of both. It was a
+  space-between `Row`. `Container(width:, height:)` now builds Flutter's
+  `ConstrainedBox`.
+
+- `DragGestureDetector::with_kind` applies its device kind's pan slop. Each
+  press used to reset the recognizer to an unknown device, so a mouse drag
+  needed the 36 px touch slop instead of Flutter's 2 px precise slop.
+
+- A Hero's placeholder under an offstage route no longer stops a frame with
+  "pending paint is not recorded on every ancestor". A layout request
+  carrying a repaint now marks each node it dirties as leading to paint,
+  instead of stopping at a parked descendant under a hidden branch.
+
+- `GpuCounters::draw_calls` and `text_draw_calls` count again, now for
+  every encoded pass (window frames, offscreen groups and layer-image
+  captures). `rectangle_instances`, `glyph_instances` and
+  `image_instances` again add up each presented frame. All five had
+  stayed at zero since the transparent-presentation rework.
+
+- The effect resample shader now compiles on Direct3D 12 adapters that use
+  the FXC shader compiler. Previously every morphology (dilate, erode) and
+  viewport stretch effect failed with error X3500 on those adapters.
+
+- The web build runs on WebGL2 again. Every page had failed at startup,
+  because the shaders used three features that GLSL ES 3.00 lacks:
+  - The antialiased clip table was a fragment storage buffer. It is now an
+    `Rgba32Uint` texture on every backend.
+  - Mipmapped images queried `textureNumLevels`. The shader now derives
+    the highest mip from the texture size.
+  - Path coverage used a `noperspective` varying. The web build now
+    interpolates it linearly instead.
+
+  A new test translates every built-in shader to WebGL2 GLSL, so these
+  regressions now fail CI.
+- A lone backdrop Gaussian now mirrors at the target edge when tile mode
+  is omitted. Explicit tile modes and subtree blur defaults are unchanged.
+
+- Backdrop blur now scales its horizontal and vertical kernels with an
+  axis-aligned widget transform and swaps those axes at quarter turns.
+  Rotated and sheared Gaussian blurs keep their local directions, even
+  when a wide kernel needs prefiltering.
+
+- Switching between the static blur shortcut and an explicit Gaussian
+  filter now keeps the same retained image-filter layer.
+
+- Foreground Gaussian filters now scale and swap their kernels with
+  axis-aligned placement. Enclosing effects keep the enlarged halo.
+  Unbounded Decal blurs also follow diagonal placement. Exhaustive
+  `PaintCommand::PushBlur` patterns must account for `placement`.
+
+- Bounded foreground Gaussian blurs scale and swap their kernel axes with
+  widget placement while sampling inside their local bounds. Diagonal
+  placement uses Flutter Impeller's target-axis projection for bounded
+  foreground and backdrop filters. Bounded foreground blur uses Impeller's
+  four-tap prefilter and halo bounds at full, half, and quarter resolution,
+  including fractional translations of sources with whole-pixel dimensions.
+
+- The default Windows D3D11 renderer builds the convex coverage shaders
+  and uses native bindings for image and matrix filters.
+
+- WebGL2 can start the canvas renderer and draw antialiased clips. The
+  browser renderer reads clip data from a texture and uses shader
+  operations available on WebGL2.
+
+- Canvas vertex colors round consistently at partial opacity, including
+  gradient-shaded meshes with ordered dither.
+
+- Fractional Canvas image edges round premultiplied color before blending.
+
+- Canvas atlas blends round premultiplied output before source-over.
+
+- Projective transforms now use either sign of a finite, nonzero
+  homogeneous divisor for pointer input, while retaining separate
+  visibility clipping for paint.
+
+- An unfiltered 4×4 Transform with collapsed depth no longer paints
+  its child when the original matrix is singular, while invertible 2D
+  pointer coordinates still reach the mounted child.
+
+- CompositedTransformFollower now delivers pointer input to nested
+  transformed content even when that content leaves its layout box.
+
+- FittedBox no longer takes pointer input outside its layout bounds,
+  even when it paints there. Transformed content inside still receives
+  events at its correct local coordinates.
+
+- Intrinsic-size and accessibility wrappers preserve both text
+  baselines without changing size. IgnoreBaseline still hides them.
+
+- ListBody now reports dry dimensions and keeps both baseline policies,
+  using the appropriate child order for live and dry layout.
+
+- Baseline-aligned Table cells now use the table's configured text
+  baseline rather than always aligning on the alphabetic baseline.
+
+- Stack, IndexedStack, Wrap, and OverflowBar calculate alphabetic and
+  ideographic text alignment separately after placing their children.
+
+- Size-change notifications and animation wrappers no longer affect
+  how their text child aligns to a baseline.
+
+- Shader masks, fractional translations, annotations, and linked layer
+  widgets no longer lose their child's intrinsic size or text baseline.
+
+- Overflow boxes now report intrinsic dimensions separately from their
+  actual layout. Fixed-size overflow boxes report their requested size,
+  and fractional boxes account for both axis factors. Overflow placement
+  preserves the child's separate alphabetic and ideographic baselines.
+
+- Constraint, fit, and aspect-ratio wrappers keep both text baselines in
+  layout coordinates instead of dropping one or substituting the other.
+
+- Left and Right keys sent by an Android input method now reach the app's
+  shortcuts before moving the caret or selection.
+
+- Android keeps the keyboard connection when an app edit leaves the marked
+  text unchanged, even if it moves. An app that replaces or clears active
+  marked text now resets the keyboard, while a keyboard committing its own
+  composition does not.
+
+- Rounded scanline crossings at triangle tips no longer leave stray
+  edge pixels; the default Flutter logo golden now matches on Vulkan.
+
+- Long, shallow convex edges now preserve coverage across several
+  pixel columns in wgpu.
+
+- Fractional vertices on small and large convex paths now preserve
+  their distinct Flutter edge coverage in wgpu.
+
+- Straight RGBA8 capture now follows Flutter’s rounding of partially
+  transparent pixels without changing the rendered colors.
+
+- Clamped, constant-hue gradients on convex triangles now use analytic
+  edge coverage without an extra gradient texture or fill mesh.
+
+- Thin diagonal edges on convex paths now match Flutter’s coverage
+  across regular scanlines in the retained wgpu fill path.
+
+- Smooth, constant-hue linear gradients on paths now preserve Flutter’s
+  ordered RGB rounding without changing alpha or solid fills.
+
+- Embedded browser views now follow the rectangular window set by a
+  parent custom `ClipRect` without changing the view’s layout size.
+
+- Android ignores delayed keyboard edits and actions from a replaced text
+  connection instead of applying them to the next field.
+- Browser editors reject deferred typing and composition from a retired
+  textarea after switching fields.
+
+- Exact half-covered opaque path pixels now match Flutter’s byte rounding at
+  mixed-color border joins without changing other path coverage.
+
+- A labelled group with one editable field exposes its current value and
+  editing actions to accessibility while preserving password masking.
+
+- MergeSemantics forwards explicit keyboard focus and reveal requests,
+  while keeping screen-reader focus notifications separate.
+
+- `Text.rich` and raw `RichText` keep distinct widget identity. Swapping
+  them replaces local inline child state but preserves global keys.
+
+- Paragraph diagnostics show the current locale, overflow, and both
+  logical and resolved alignment, even before the first layout.
+
+- Swapping `SizedBox` and `ConstrainedBox` with equal constraints now
+  resets local child state, while a global key still retains it.
+
+- `Expanded` stays distinct from a tight `Flexible` for child lifetime
+  and parent-data diagnostics. The inspector no longer makes Expanded's
+  fixed fit editable.
+
+- `Row` and `Column` keep their own widget identity. A generic `Flex`
+  can still change direction without replacing its children.
+
+- `Center` remains distinct from `Align` in the inspector and when
+  reconciling local child state, while using the same render layout.
+
+- Persistent header delegates no longer stretch short children or
+  intercept taps outside them. Use `SizedBox::expand()` to fill the header.
+
+- Persistent sliver headers build from their live shrink and overlap
+  during layout. Standalone header viewports now keep their delegate,
+  and unrelated re-layouts do not repeat it.
+
+- A failing child builder in a direct SliverGrid, SliverFillViewport, or
+  fixed, prototype, or varied-extent sliver list paints an error in its
+  own slot without blocking later children.
+
+- A slider inside MergeSemantics keeps its announced values and still
+  responds to accessibility increase and decrease actions.
+
+- SliverVisibility now resets local child state when switching between
+  maintained size, offstage, and ticker-gated offstage. Showing or hiding
+  within one mode still preserves state.
+
+- Merged accessibility nodes now expose and dispatch their descendants’ expand
+  and collapse actions, including after the callback changes.
+
+- A LinearBorder now reserves a Container's logical start or end space
+  on the same side it paints, including during a live RTL change.
+
+- Thick LinearBorder edges no longer panic when the box is shorter than
+  the combined top and bottom insets. Oversized inside StarBorder
+  strokes also preserve Flutter's signed paint geometry without panicking. A star
+  inside a thick outer border now retains its signed position as well.
+
+- Shared source can construct an HtmlElementView on native targets.
+  Mounting it reports a browser-only widget error without sending a
+  platform view creation request.
+
+- Replacing the controller of a mounted SingleChildScrollView keeps its
+  scroll position instead of jumping to the new controller's initial offset.
+  In-flight programmatic scrolls, accepted touch drags, in-range flings,
+  and released edge rebounds survive compatible controller swaps.
+  A fresh mount still uses its initial offset. The replacement's attach callback can read the measured position
+  and move it without that jump being overwritten by layout.
+
+- A failed mounted widget build shows its error without losing the parent
+  or siblings, including when a custom error fallback also fails.
+
+- Images default to Medium filtering, matching Flutter when downscaled.
+
+- Declarative application windows can change their root widget type
+  without replacing the window or its reactive builder.
+
+- Intrinsic sizing no longer runs constraint-dependent LayoutBuilder
+  callbacks with speculative constraints.
+
+- IntrinsicWidth and IntrinsicHeight size Expanded Rows and Columns
+  without sending an unbounded flex layout to the child.
+
+- A StatefulBuilder can update its own state synchronously while building
+  without scheduling a redundant rebuild.
+
+- Debug layouts now report conflicting Positioned writers and incompatible
+  Stack/Flex parents instead of silently ignoring their positioning data.
+
+- Row and Column honor a changing Expanded flex returned by an ordinary
+  stateful builder without replacing the child.
+
+- Replacing a BoxDecoration clears omitted fill, border, and corner settings
+  instead of drawing parts of the previous decoration.
+
+- Changing a DecoratedBox's paint order or switching between rectangular and
+  circular decoration preserves the child, its local state, and editor focus.
+
+- SizedBox keeps its retained child slot when dimensions are omitted or
+  changed. A childless box no longer allocates a transparent drawable.
+
+- PageController reports an exact integral page after an animation settles
+  at a fractional viewport width, without masking real fractional movement.
+
+- On a supporting host, SensitiveContent no longer mounts or paints newly
+  protected content before the required native policy is acknowledged.
+
+- TreeSliver resolves duplicate content to the shallowest matching node
+  and distinguishes unassigned depth from root depth in diagnostics.
+
+- A sliver list prototype can share a local key with its first row.
+  A measured prototype still has size but has no paint transform.
+
+- Decoration images apply paint opacity before color filtering and
+  inversion, preserve antialiased edges, and do not color pixels
+  outside the draw.
+
+- Opt-in debug padding draws the physical padding of reversed slivers
+  without adding a border to normal painting.
+
+- A zero-height ListView no longer leaks its pending PageStorage offset
+  to a different view that later attaches to the same controller.
+
+- A running programmatic ListView scroll continues through a controller
+  swap when the viewport’s direction and physics stay the same.
+
+- Retained widgets reconnect inherited visibility after moving from an
+  unscoped location into an IndexedStack, even when initially visible.
+
+- A newly mounted ListView starts at its configured initial offset instead
+  of keeping the previous view’s pixels. Changing controllers on a retained
+  ListView still preserves its live position.
+
+- Trackpad pan/zoom listeners retain the start hit transform even when
+  a later packet moves outside a region painted in perspective.
+
+- Mouse enter, hover, and exit now report projective local coordinates
+  without changing global pointer motion or cursor routing.
+
+- Unfiltered repeated decoration images apply opacity to each draw,
+  preventing over-dark seams where antialiased tile edges meet.
+
+- Checked intrinsic queries explain why expanding and shrink-wrapping
+  viewports cannot measure every lazy child.
+
+- Retained annotation lookup now follows projective layer coordinates
+  and applies projected clips without flattening them to affine bounds.
+
+- Scroll accessibility preserves implicit scrolling but omits metrics
+  and absolute scroll actions before the position exposes dimensions.
+
+- Ticker takeover rejects an already active destination without
+  stopping either run or stranding either original future.
+
+- Open-ended lists report an infinite accessibility scroll extent until
+  layout discovers their actual end, then advertise the finite range and
+  matching actions.
+
+- An explicitly clipped Container decoration mounts a ClipPath, while
+  preserving WGPU's fast rectangle and rounded geometry. With no clip
+  requested, it mounts no clip and emits no clip command.
+
+- Disposing a ScrollController releases its position listeners across
+  all clones without interrupting the mounted viewport or its scroll
+  notifications.
+
+- Duplicate GlobalKeys report both known parents in declaration order.
+  Use GlobalKey::with_debug_label for a diagnostic label, and add
+  a parents binding or a '..' field pattern when matching
+  TreeError::DuplicateGlobalKey. Duplicate sibling keys also describe the
+  incoming parent and include Stack layout settings. Patterns on
+  TreeError::DuplicateKey can bind parent_description or use '..'.
+
+- InheritedModel looks through nested providers for the requested aspect
+  and updates retained dependents when a nearer provider gains support. Each
+  dependent is evaluated with its complete aspect set, and an unconditional
+  read stays unconditional until the dependent leaves the scope.
+
+- High raw-image quality now uses cubic WGPU sampling instead of
+  silently using the same linear sampling as Low. Medium now samples
+  a retained mip chain when minifying, including when a parent transform
+  causes the reduction. Non-minifying images do not allocate the chain.
+
+- FadeInImage supports memory and bundled-asset placeholders with the
+  shared network loader. Separate decoded cache sizes can use physical
+  pixels or inherit the mounted device-pixel ratio.
+
+- SnapshotWidget can freeze child paint into one retained WGPU image.
+  SnapshotController controls live painting and recapture; the widget
+  respects device-pixel ratio, autoresize, and platform-view policies. Custom
+  SnapshotPainter delegates paint live or cached content and can request
+  repaint without a new capture.
+
+- A retained widget now runs its pending dependency callback after a
+  move even when its build itself has no inherited dependency.
+
+- Explicit views reject simultaneous mounts of the same retained controller,
+  even when the widgets have different outer keys.
+
+- Accessibility point dispatch in a sliver viewport now follows actual
+  sliver paint order without reordering screen-reader traversal.
+
+- Restore the DevTools build for the interactive SemanticsDebugger.
+
+- A text paragraph uses 1× when neither MediaQuery nor a visible View
+  supplies a device pixel ratio. A LookupBoundary hides the View but
+  does not discard inherited MediaQuery data. Use `View::without_media_query`
+  when embedding a raw view without its own MediaQuery.
+
+- Selectable regions build both selection handles before their toolbar
+  when the same release opens all three. A tap on an overlapping,
+  interactive toolbar goes to its control rather than the handle beneath.
+
+- A supported iOS editor now includes the Live Text action in its native
+  system menu when its caret and text-input state allow it.
+
+- An OverlayPortal layout builder can return Positioned directly. Its
+  offsets and dimensions are resolved in the target overlay.
+
+- An unconstrained InteractiveViewer anchors its child at the viewport’s
+  top-left, so oversized content starts at the same visible origin as Flutter.
+
+- Always- and never-scrollable policies keep an explicitly supplied
+  clamping parent on platforms where the ambient policy bounces.
+
+- The semantics debugger does not draw borders or labels for zero-area
+  nodes, or paint when the entire debugger has zero area. Its gestures
+  now drive accessibility actions without reaching excluded controls.
+  Labels describe checked, disabled, and editable states, preserve
+  right-to-left reading order, and omit duplicate tooltips only on Android.
+
+- Tapping either end of a text selection invokes the editor's handle
+  callback without moving the selection or opening its toolbar.
+
+- A custom scroll animation that ends on an overscroll reports zero
+  activity velocity on that final sample, without changing its trajectory
+  or the velocity reported by an in-flight overscroll.
+
+- An out-of-range scroll jump no longer rebounds toward an old edge
+  after the list changes size. It stops if the new range already
+  contains the resting position, or retargets the spring to the new edge.
+
+- Mounted scroll animations report Start immediately rather than on the
+  first animation tick. A jump closes the old driven activity before
+  emitting the jump's own notifications. The touch that stops a pending
+  drive before the first tick no longer taps the content underneath it.
+
+- Sliver delegate wrappers no longer register a child's global key
+  twice. The original widget keeps its global identity, and index
+  callbacks receive the original key.
+
+- A viewport-filling sliver retains keyed child state when a kept
+  child moves outside the visible range after a static reorder.
+
+- `PageView::custom` delivers the delegate's layout completion callback
+  with the final retained page range, including for an empty view.
+
+- Arbitrary `SliverGrid` layouts no longer pre-count unbounded
+  child delegates, and keep the real tile geometry when the end resolves.
+
+- `PageView::custom` discovers an uncounted delegate's end during
+  layout and can stop at a missing child before a declared count.
+
+- `GridView::custom` and regular `SliverGrid` child delegates stay
+  lazy, honor an early missing tile, and retain keys across rows when
+  the application provides an index lookup.
+
+- `SliverFixedExtentList` accepts lazy nullable child delegates without
+  pre-counting them or overriding the sliver's fixed item extent.
+
+- `ListView::custom` defers child-delegate calls until layout, accepts
+  an early missing child, and uses the delegate's keyed lookup on rebuild.
+
+- An uncounted `SliverList` child delegate no longer exhausts its
+  source during construction. Returning no child ends the list
+  even if the delegate declared a larger count.
+
+- An uncounted fixed- or variable-height `ListView` no longer reports a
+  guessed finite maximum scroll offset before its builder reaches the end.
+
+- Reordering a keyed `SliverList` no longer shows a sliver of the
+  next row when a newly inserted predecessor has not been measured.
+
+- A counted variable-height sliver samples laid-out rows before clamping
+  a deep configured initial offset. Rebuilding the delegate no longer
+  discards the learned estimate for the retained position.
+
+- `ListView` preserves the mounted scroll offset when replacing the
+  controller. Open-ended lists measure the first row before filling the
+  initial cache near the start. For builders that always return an item,
+  replacing the delegate rebuilds previously cached rows before evicting
+  those outside the new cache.
+
+- Rotated bilinear matrix image filters blend transparent samples at the
+  capture boundary instead of leaving a hard, opaque line. Medium
+  minification also preserves fractional coverage on odd-sized captures.
+
+- Manual overlay entries cannot be inserted into two overlays or duplicated
+  in one. Use `try_insert`, `try_insert_above`, or `try_insert_below` to
+  handle an already-owned entry without panicking.
+
+- `Table::from_rows` rejects explicitly empty rows, as Flutter does.
+  Use an empty list, not a list of empty rows, to create an empty table.
+
+- Ordinary widget hit boxes include the top and left edges but exclude
+  the right and bottom edges. Zero-width or zero-height boxes cannot
+  intercept a pointer.
+
+- Replacing a mounted overlay portal's controller keeps its popup state and
+  stacking order. A newer show queued on the replacement raises the popup
+  without remounting it.
+
+- Removing or replacing a restoration child scope preserves the parent's
+  saved value if it has the same name as the child.
+
+- A removed `Restorable<T>` stays unregistered when any clone is edited.
+  Old clones cannot overwrite or remove a newly registered value.
+
+- `WidgetsApp` maps unmodified Escape to the typed `DismissIntent` by
+  default. An open tooltip still gets the first Escape without moving focus.
+
+- A disabled `RawTooltip` no longer leaves a hidden controller active or
+  shortens another tooltip's hover wait.
+
+- Nested `RawTooltip` anchors show only the innermost tooltip for a mouse
+  without suppressing ordinary mouse-region callbacks.
+
+- `RawTooltip` keeps its popup visible until the last hovering mouse
+  leaves. A second mouse entering while the popup is hidden restarts the
+  hover wait instead of letting the first mouse's timer fire early.
+
+- `OverlayPortalController` rejects a second mounted owner even across views.
+  Removing its owner clears the old visibility without preventing a later
+  detached show from opening a new portal.
 
 - Single-axis drag detectors keep one gesture across multiple contacts
   instead of restarting, ending, or canceling on the wrong finger.

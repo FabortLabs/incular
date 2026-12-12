@@ -87,14 +87,75 @@ fn malformed_ranges_identify_the_field_without_delivering_a_partial_batch() {
         (delta("", "hello", (0, 0), 6, (-1, -1)), "selection"),
         (delta("worl", "world", (0, 4), 5, (0, 6)), "composing"),
     ] {
-        let message = update(1, vec![delta("", "h", (0, 0), 1, (-1, -1)), invalid]);
-        let result = connection().handle_delta_call(&message, |_| panic!("partial delivery"));
-        assert!(
-            matches!(result, Err(FlutterDeltaTextInputError::InvalidDelta {
-            index: 1, source: FlutterTextDeltaError::InvalidRange(range)
-        }) if range == field)
-        );
+        for prefix in [false, true] {
+            let mut batch = Vec::new();
+            if prefix {
+                batch.push(delta("", "h", (0, 0), 1, (-1, -1)));
+            }
+            batch.push(invalid.clone());
+            let message = update(1, batch);
+            let result = connection().handle_delta_call(&message, |_| panic!("partial delivery"));
+            assert!(
+                matches!(result, Err(FlutterDeltaTextInputError::InvalidDelta {
+                index, source: FlutterTextDeltaError::InvalidRange(range)
+            }) if index == usize::from(prefix) && range == field)
+            );
+        }
     }
+}
+
+#[test]
+fn unicode_deltas_preserve_selection_direction_and_translate_composition_to_byte_offsets() {
+    use incular_text::{TextAffinity, TextRange, TextSelection};
+
+    let mut replace = delta("a😀b", "e\u{301}", (1, 3), 3, (1, 3));
+    replace["selectionExtent"] = json!(1);
+    replace["selectionAffinity"] = json!("TextAffinity.upstream");
+    replace["selectionIsDirectional"] = json!(true);
+    let metadata = delta("ae\u{301}b", "", (-1, -1), 2, (-1, -1));
+    let mut delivered = None;
+    assert!(
+        connection()
+            .handle_delta_call(&update(1, vec![replace, metadata]), |batch| {
+                delivered = Some(batch);
+            })
+            .unwrap()
+    );
+    let batch = delivered.unwrap();
+    assert_eq!(batch.len(), 2);
+    assert_eq!(batch[0].selection, Some(TextSelection::new(3, 1)));
+    assert_eq!(batch[0].selection_affinity, TextAffinity::Upstream);
+    assert!(batch[0].selection_is_directional);
+    assert_eq!(batch[0].removed_text().unwrap(), Some("😀"));
+    let first = batch[0].try_apply(&TextEditingValue::empty()).unwrap();
+    assert_eq!(first.text, "ae\u{301}b");
+    assert_eq!(first.selection, TextSelection::new(4, 1));
+    assert_eq!(first.composing, Some(TextRange::new(1, 4)));
+
+    let second = batch[1].try_apply(&first).unwrap();
+    assert_eq!(second.text, first.text);
+    assert_eq!(second.selection, TextSelection::collapsed(2));
+    assert_eq!(second.composing, None);
+}
+
+#[test]
+fn split_surrogate_is_rejected_atomically_without_logging_any_text() {
+    let synthetic = "a😀private-marker";
+    let split = delta(synthetic, "replacement-marker", (2, 3), 3, (-1, -1));
+    let encoded = update(1, vec![delta("", "start", (0, 0), 5, (-1, -1)), split]);
+    let error = connection()
+        .handle_delta_call(&encoded, |_| panic!("partial delivery"))
+        .unwrap_err();
+    assert!(matches!(
+        error,
+        FlutterDeltaTextInputError::InvalidDelta {
+            index: 1,
+            source: FlutterTextDeltaError::InvalidRange("replacement"),
+        }
+    ));
+    let rendered = format!("{error}: {error:?}");
+    assert!(!rendered.contains("private-marker"));
+    assert!(!rendered.contains("replacement-marker"));
 }
 
 #[test]
@@ -143,5 +204,8 @@ fn typed_configuration_reaches_the_channel_with_delta_model_enabled() {
     assert_eq!(call.arguments[1]["actionLabel"], json!("Unlock"));
     assert_eq!(call.arguments[1]["inputType"]["password"], json!(true));
     assert_eq!(call.arguments[1]["enableDeltaModel"], json!(true));
-    assert!(!config.enable_delta_model, "the attach does not modify caller configuration");
+    assert!(
+        !config.enable_delta_model,
+        "the attach does not modify caller configuration"
+    );
 }

@@ -9,12 +9,13 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-web"
 keywords = ["gui", "ui", "incular", "wasm", "web"]
 categories = ["gui", "wasm"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "fonts/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true
@@ -28,6 +29,7 @@ incular-desktop = { workspace = true }
 incular-runtime = { workspace = true }
 incular-text = { workspace = true }
 incular-widgets = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -38,7 +40,6 @@ wasm-bindgen = { workspace = true }
 wasm-bindgen-futures = { workspace = true }
 js-sys = { workspace = true }
 console_error_panic_hook = { workspace = true }
-serde_json = { workspace = true }
 web-sys = { workspace = true, features = [
     "Blob",
     "BlobPropertyBag",

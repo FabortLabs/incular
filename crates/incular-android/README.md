@@ -36,8 +36,10 @@ Android platform integration for Incular.
   values are sent at start, on resume and on `onConfigurationChanged`.
 - Text input follows Flutter's `TextInputPlugin`. `IncularInputView` opens
   the soft keyboard for the focused field and reports the input method's
-  whole editing state; hardware keys go to key handlers and fields; copy and
-  paste use the system clipboard.
+  whole editing state. A replaced connection no longer edits the active
+  mirror, and the runtime rejects late edits or actions from its old client.
+  Hardware keys go to key handlers and fields; copy and paste use the
+  system clipboard.
 - The status and navigation bar icons and colours follow `SystemUiOverlayStyle`:
   the style set on a window, or the annotation at the bar, is applied through
   `IncularNative.setSystemUiOverlayStyle` (API 30+ `WindowInsetsController`,

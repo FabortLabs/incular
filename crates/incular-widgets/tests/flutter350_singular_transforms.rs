@@ -43,7 +43,7 @@ fn frame(tree: &mut WidgetTree) -> DisplayList {
 }
 
 fn shows_picture(scene: &DisplayList) -> bool {
-    scene.commands().iter().any(|command| {
+    scene.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect {
@@ -68,11 +68,17 @@ fn nan_and_both_infinities_short_circuit_child_paint_and_culling() {
         let display = frame(&mut tree);
         assert!(!shows_picture(&display), "invalid coefficient: {invalid}");
         assert_eq!(count.get(), 0, "invalid coefficient: {invalid}");
-        assert!(display.commands().iter().all(|command| match command {
-            PaintCommand::PushTransform { transform } =>
-                transform.coefficients().iter().all(|v| v.is_finite()),
-            _ => true,
-        }));
+        assert!(
+            display
+                .expanded()
+                .commands()
+                .iter()
+                .all(|command| match command {
+                    PaintCommand::PushTransform { transform } =>
+                        transform.coefficients().iter().all(|v| v.is_finite()),
+                    _ => true,
+                })
+        );
     }
 }
 
@@ -112,7 +118,7 @@ fn a_zero_scale_skips_child_paint_but_small_and_quarter_turn_matrices_restore_it
     assert!(shows_picture(&rotated));
     assert_eq!(count.get(), 2);
     assert_eq!(tree.render_id(leaf), render);
-    assert!(rotated.commands().iter().any(|command| matches!(
+    assert!(rotated.expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::PushTransform { transform } if transform.coefficients()[..4] == [0., 1., -1., 0.]
     )));

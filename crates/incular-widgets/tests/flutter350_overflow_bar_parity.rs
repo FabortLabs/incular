@@ -316,3 +316,142 @@ fn a_single_child_with_space_between_stays_at_logical_start() {
     assert_eq!(bounds(&t, BAR).size, Size::new(100., 30.));
     assert_eq!(bounds(&t, 0).origin.x, 52.);
 }
+
+#[test]
+fn dry_overflow_bar_switches_at_the_exact_fitting_width_without_moving_children() {
+    let roomy = Constraints::at_most(200., 400.);
+    let exact = Constraints::at_most(164., 400.);
+    let narrow = Constraints::at_most(163.75, 400.);
+    for aligned in [false, true] {
+        let mut bar = bar(&SHAPES).spacing(10.).overflow_spacing(3.);
+        if aligned {
+            bar = bar.alignment(MainAxisAlignment::Center);
+        }
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(keyed(bar.text_direction(LTR))).unwrap();
+        let id = tree.render_id(root).unwrap();
+        assert_eq!(tree.dry_layout_size(id, exact), Some(Size::new(164., 64.)));
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(roomy).unwrap();
+        let original = tree.element_layout_size(root);
+        let placements = geometry(&tree);
+        assert_eq!(
+            original,
+            Some(Size::new(if aligned { 200. } else { 164. }, 64.))
+        );
+        assert_eq!(
+            tree.dry_layout_size(id, narrow),
+            Some(Size::new(163.75, 150.))
+        );
+        assert_eq!(tree.element_layout_size(root), original);
+        assert_eq!(geometry(&tree), placements);
+        if aligned {
+            assert_eq!(tree.dry_layout_size(id, Constraints::unbounded()), None);
+        }
+        tree.layout(narrow).unwrap();
+        assert_eq!(
+            tree.element_layout_size(root),
+            Some(Size::new(163.75, 150.))
+        );
+    }
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(keyed(OverflowBar::default().text_direction(LTR)))
+        .unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(
+        tree.dry_layout_size(id, Constraints::new(5., 200., 8., 120.)),
+        Some(Size::new(5., 8.))
+    );
+}
+
+#[test]
+fn dry_overflow_bar_baseline_follows_flutter_measurement_order() {
+    use incular_text::{TextEngine, TextStyle};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let data = std::fs::read(font).unwrap();
+    let family = "Pinned Flutter OverflowBar";
+    for (direction, wide_baseline, narrow_baseline) in [
+        (VerticalDirection::Down, 24., 24.),
+        (VerticalDirection::Up, 20., 12.),
+    ] {
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, data.clone()));
+        let glyph = |size| {
+            Text::new("a")
+                .text_direction(LTR)
+                .style(TextStyle::new().font_family(family).font_size(size))
+        };
+        let mut tree = WidgetTree::with_text_engine(engine);
+        let root = tree
+            .mount(
+                OverflowBar::new([glyph(32.), glyph(16.)])
+                    .spacing(8.)
+                    .overflow_spacing(3.)
+                    .overflow_direction(direction)
+                    .text_direction(LTR)
+                    .into(),
+            )
+            .unwrap();
+        let id = tree.render_id(root).unwrap();
+        let wide = Constraints::at_most(100., 100.);
+        let narrow = Constraints::at_most(50., 100.);
+        assert_eq!(tree.dry_alphabetic_baseline(id, wide), Some(wide_baseline));
+        assert_eq!(
+            tree.dry_alphabetic_baseline(id, narrow),
+            Some(narrow_baseline)
+        );
+        assert_eq!(tree.element_layout_size(root), None);
+        tree.layout(wide).unwrap();
+        assert_eq!(tree.baseline(id), Some(20.));
+        assert_eq!(
+            tree.dry_alphabetic_baseline(id, narrow),
+            Some(narrow_baseline)
+        );
+        assert_eq!(tree.element_layout_size(root), Some(Size::new(56., 32.)));
+    }
+}
+
+#[test]
+fn overflow_bar_intrinsic_height_uses_minimum_child_width_before_selecting_column() {
+    use incular_text::{TextEngine, TextStyle};
+
+    let Some(font) = std::env::var_os("INCULAR_FLUTTER_TEST_FONT_PATH") else {
+        return;
+    };
+    let family = "Pinned Flutter OverflowBar Intrinsic";
+    let bytes = std::fs::read(font).unwrap();
+    let measured_tree = || {
+        let mut engine = TextEngine::with_system_fonts(false);
+        assert!(engine.register_font_bytes_as(family, bytes.clone()));
+        WidgetTree::with_text_engine(engine)
+    };
+    let mut tree = measured_tree();
+    let bar = || {
+        OverflowBar::new([0, 1].map(|_| {
+            Text::new("aa aa")
+                .style(TextStyle::new().font_family(family).font_size(10.))
+                .text_direction(LTR)
+        }))
+        .spacing(8.)
+        .overflow_spacing(3.)
+        .text_direction(LTR)
+    };
+    let root = tree.mount(bar().into()).unwrap();
+    let id = tree.render_id(root).unwrap();
+    assert_eq!(tree.min_intrinsic_width(id, 10.), Some(48.));
+    assert_eq!(tree.max_intrinsic_width(id, 10.), Some(108.));
+    assert_eq!(tree.min_intrinsic_height(id, 55.), Some(10.));
+    assert_eq!(tree.max_intrinsic_height(id, 55.), Some(10.));
+    assert_eq!(tree.max_intrinsic_height(id, 47.), Some(43.));
+    let bounds = Constraints::at_most(55., 100.);
+    assert_eq!(tree.dry_layout_size(id, bounds), Some(Size::new(55., 23.)));
+    assert_eq!(tree.element_layout_size(root), None);
+    let mut tree = measured_tree();
+    tree.mount(IntrinsicHeight::new(bar()).into()).unwrap();
+    tree.layout(bounds).unwrap();
+    assert_eq!(tree.root_layout_size(), Some(Size::new(55., 10.)));
+}

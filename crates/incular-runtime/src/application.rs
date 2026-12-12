@@ -39,8 +39,8 @@ use crate::window_commands::{
     QueuedWindowCommand, WindowCommandBridge, WindowHandle,
 };
 use crate::window_state::{
-    ApplicationDiagnostics, ContentSizeCoordinator, WindowDiagnostics, WindowManager, WindowRecord,
-    WindowRegistry,
+    ApplicationDiagnostics, ContentSizeCoordinator, PendingContentSensitivity, WindowDiagnostics,
+    WindowManager, WindowRecord, WindowRegistry,
 };
 use incular_accessibility::{
     AccessKitProjection, AccessibilityDiagnostics, MobileAccessibilityProjection,
@@ -48,19 +48,22 @@ use incular_accessibility::{
 };
 use incular_config::{Constraints, RuntimeEnvironment};
 use incular_core::time::Instant;
-use incular_core::{InputEvent, RestorationKey};
+use incular_core::{
+    ErrorDescription, FlutterError, FlutterErrorDetails, InputEvent, KeyboardEvent, Offset,
+    RestorationKey,
+};
 use incular_platform::{
     ApplicationActivation, Clipboard, DisplayId, DisplaySnapshot, ExternalDragEvent,
     ExternalDragResponse, FileDialogError, FileDialogOutcome, FileDialogRequest,
     FileDialogRequestId, LaunchActivation, NativeOperationCompletion, NativeRequestId,
     PlatformCapabilities, PlatformEvent, PlatformLifecycle, PlatformOperationError,
-    PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputCommand,
-    WindowCommand, WindowEvent, WindowEventKind, WindowFocusDirection, WindowFocusEvent,
-    WindowId, WindowLifecycle, WindowOperation, WindowOptions,
+    PlatformOperationErrorKind, PlatformOperationResult, SingleInstancePolicy, TextInputClientId,
+    TextInputCommand, WindowCommand, WindowEvent, WindowEventKind, WindowFocusDirection,
+    WindowFocusEvent, WindowId, WindowLifecycle, WindowOperation, WindowOptions,
 };
 use incular_rendering::DisplayList;
 use incular_widgets::internal::{Key, MouseCursor, PlatformMenuBinding, TreeError};
-use incular_widgets::{RouteInformation, RouteInformationProvider, Widget};
+use incular_widgets::{RouteInformation, RouteInformationProvider, View, ViewCollection, Widget};
 use std::{
     cell::RefCell,
     collections::{HashMap, HashSet, VecDeque},
@@ -81,12 +84,59 @@ pub enum SemanticViewLookupError {
     },
 }
 
+/// An application root that explicitly owns its views.
+#[derive(Clone, Debug)]
+pub enum ApplicationViewRoot {
+    /// One view, mounted in the primary host.
+    View(View),
+    /// A collection of independently owned views, which may be empty.
+    Collection(ViewCollection),
+}
+
+impl From<View> for ApplicationViewRoot {
+    fn from(view: View) -> Self {
+        Self::View(view)
+    }
+}
+
+impl From<ViewCollection> for ApplicationViewRoot {
+    fn from(collection: ViewCollection) -> Self {
+        Self::Collection(collection)
+    }
+}
+
 type WindowFocusHandler = dyn Fn(WindowFocusEvent);
 
 /// Removes a platform window focus observer when dropped.
 #[must_use = "retain the subscription to receive window focus events"]
 pub struct WindowFocusSubscription {
     _listener: Rc<WindowFocusHandler>,
+}
+
+/// A registration handle that can be used during a view focus callback.
+#[derive(Clone, Default)]
+pub struct WindowFocusObservers(Rc<RefCell<Vec<Weak<WindowFocusHandler>>>>);
+
+impl WindowFocusObservers {
+    /// Registers a callback for the next focus notification.
+    pub fn observe(
+        &self,
+        listener: impl Fn(WindowFocusEvent) + 'static,
+    ) -> WindowFocusSubscription {
+        let listener: Rc<WindowFocusHandler> = Rc::new(listener);
+        let mut observers = self.0.borrow_mut();
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.push(Rc::downgrade(&listener));
+        WindowFocusSubscription {
+            _listener: listener,
+        }
+    }
+
+    fn snapshot(&self) -> Vec<Rc<WindowFocusHandler>> {
+        let mut observers = self.0.borrow_mut();
+        observers.retain(|observer| observer.strong_count() != 0);
+        observers.iter().filter_map(Weak::upgrade).collect()
+    }
 }
 
 /// Flutter's GestureBinding queues pointer packets while a warm-up frame
@@ -110,7 +160,9 @@ fn is_pointer_packet(event: &PlatformEvent) -> bool {
 
 struct PendingNativeRequest {
     window_id: WindowId,
-    sender: oneshot::Sender<PlatformOperationResult>,
+    /// Absent for framework-generated requests or abandoned sensitivity futures.
+    sender: Option<oneshot::Sender<PlatformOperationResult>>,
+    tracks_content_sensitivity: bool,
 }
 
 struct PendingFileDialogRequest {
@@ -163,7 +215,12 @@ pub struct Application {
     pub(crate) last_window_policy: LastWindowPolicy,
     pub(crate) should_exit: bool,
     pub(crate) close_request: Option<Box<dyn FnMut(WindowId) -> bool>>,
-    window_focus_observers: Vec<Weak<WindowFocusHandler>>,
+    window_focus_observers: WindowFocusObservers,
+    pub(crate) window_environment_observers:
+        crate::window_environment_observers::WindowEnvironmentObservers,
+    pub(crate) flutter_route_observers: crate::flutter_navigation::FlutterRouteObservers,
+    pub(crate) flutter_app_exit_observers: incular_platform::AppExitObservers,
+    pub(crate) memory_pressure_observers: crate::system_assets::MemoryPressureObservers,
     pub(crate) restoration: Option<restoration::RestorationManager>,
     restoration_frame_barrier: Option<RestorationFrameBarrier>,
     pub(crate) restoration_window_factories:
@@ -185,6 +242,18 @@ impl Application {
     /// or environment values read by the builder change. Keep the builder
     /// free of external side effects such as network requests, file writes,
     /// or analytics; put those operations in event callbacks or tasks.
+    ///
+    /// The mounted application is confined to the UI thread. Send messages
+    /// or tasks to the UI instead of moving the application to another thread.
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_core::{Color, Size};
+    /// use incular_runtime::Application;
+    /// use incular_widgets::Widget;
+    ///
+    /// let app = Application::new(|_| Widget::box_(Size::new(1.0, 1.0), Color::WHITE)).unwrap();
+    /// std::thread::spawn(move || drop(app)).join().unwrap();
+    /// ```
     pub fn new(
         build: impl FnMut(&mut BuildContext) -> Widget + 'static,
     ) -> Result<Self, TreeError> {
@@ -195,6 +264,27 @@ impl Application {
             | WindowError::ApplicationStopped => {
                 unreachable!("default application options are valid while constructing")
             }
+        })
+    }
+
+    /// Starts an application with a retained builder for explicit views.
+    ///
+    /// Return a [`View`], a [`ViewCollection`], or an [`ApplicationViewRoot`]
+    /// when the builder switches between them. Unlike [`Self::new`], this
+    /// entry point rejects a bare rendering widget at compile time.
+    /// An empty collection keeps the primary host but paints no content.
+    ///
+    /// ```compile_fail,E0277
+    /// use incular_runtime::Application;
+    /// use incular_widgets::SizedBox;
+    /// let _ = Application::with_explicit_views(|_| SizedBox::shrink());
+    /// ```
+    pub fn with_explicit_views<R: Into<ApplicationViewRoot>>(
+        mut build: impl FnMut(&mut BuildContext) -> R + 'static,
+    ) -> Result<Self, TreeError> {
+        Self::new(move |context| match build(context).into() {
+            ApplicationViewRoot::View(view) => view.into(),
+            ApplicationViewRoot::Collection(collection) => collection.into(),
         })
     }
 
@@ -254,6 +344,17 @@ impl Application {
     /// replacing its task scheduler. The action callback observes legacy action
     /// IDs on the UI thread; native event handling uses the application host.
     /// Existing reactive builders, focus and queued task completions are retained.
+    ///
+    /// Adoption transfers ownership; it cannot attach the same runtime twice.
+    ///
+    /// ```compile_fail,E0382
+    /// use incular_runtime::{Application, Runtime};
+    /// use incular_widgets::SizedBox;
+    ///
+    /// let root = Runtime::new(SizedBox::expand().into()).unwrap();
+    /// let _first = Application::from_runtime(root, |_| {});
+    /// let _second = Application::from_runtime(root, |_| {});
+    /// ```
     pub fn from_runtime(
         mut runtime: Runtime,
         on_action: impl FnMut(incular_widgets::internal::ActionId) + 'static,
@@ -296,6 +397,20 @@ impl Application {
             crate::application_types::ApplicationLifecycle::Starting,
         ));
         let bridge = Arc::new(WindowCommandBridge::new(sender, cancellation_sender));
+        let hub = PerformanceHub::new();
+        let overlay_hub = hub.clone();
+        let masked_hub = hub.clone();
+        let masked_overlay =
+            RefCell::new(crate::profile_overlay::MaskedPerformanceOverlay::default());
+        let performance_overlay = incular_widgets::internal::HostPerformanceOverlay::new(
+            hub.automatic_overlay_source(),
+            move || overlay_widget(&overlay_hub.snapshot()),
+        )
+        .with_masked_builder(move |mask| {
+            masked_overlay
+                .borrow_mut()
+                .build(&masked_hub.snapshot(), mask)
+        });
         let manager = WindowManager {
             registry: Rc::downgrade(&registry),
             scheduler: scheduler.clone(),
@@ -309,7 +424,22 @@ impl Application {
             displays: display_catalog.clone(),
             application_lifecycle,
             global_semantics: Rc::default(),
+            pending_platform_menu_intents: Rc::default(),
+            performance_overlay,
         };
+        incular_assets::register_root_license_notices(|error| {
+            // Applications that do not ship a bundled notice still expose
+            // their explicit license collectors.
+            if !matches!(error, incular_assets::AssetError::NotFound(_)) {
+                incular_core::FlutterError::report_error(
+                    &incular_core::FlutterErrorDetails::new(error.to_string())
+                        .library("services library")
+                        .context(incular_core::ErrorDescription::new(
+                            "while loading bundled license notices",
+                        )),
+                );
+            }
+        });
         let primary_window = create(&manager)?;
         Ok(Self {
             scheduler,
@@ -343,13 +473,17 @@ impl Application {
             last_window_policy: LastWindowPolicy::ExitOnLastWindow,
             should_exit: false,
             close_request: None,
-            window_focus_observers: Vec::new(),
+            window_focus_observers: WindowFocusObservers::default(),
+            window_environment_observers: Default::default(),
+            flutter_route_observers: Default::default(),
+            flutter_app_exit_observers: Default::default(),
+            memory_pressure_observers: Default::default(),
             restoration,
             restoration_frame_barrier: None,
             restoration_window_factories: HashMap::new(),
             profiler: PerformanceProfiler::new(ProfilerMode::Normal),
             timing_callbacks: None,
-            hub: PerformanceHub::new(),
+            hub,
             scheduler_counters: ApplicationSchedulerCounters::default(),
         })
     }
@@ -470,6 +604,58 @@ impl Application {
     #[must_use]
     pub fn active_window_ids(&self) -> Vec<WindowId> {
         self.registry.borrow().ids()
+    }
+
+    /// Enumerates the retained side windows attached directly to this owner.
+    #[must_use]
+    pub fn auxiliary_window_ids(&self, owner: WindowId) -> Vec<WindowId> {
+        let registry = self.registry.borrow();
+        registry
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| {
+                let record = slot.record.as_ref()?;
+                (record.auxiliary_parent == Some(owner)).then(|| {
+                    WindowId::from_parts(
+                        u32::try_from(index).expect("window index was validated on insertion"),
+                        slot.generation,
+                    )
+                })
+            })
+            .collect()
+    }
+
+    /// Queries retained pointer geometry in one window's logical coordinates.
+    ///
+    /// A live window returns a hit result even if the point misses its
+    /// content. A missing, foreign, or retired window returns `None`. This
+    /// does not deliver input, change focus, or run layout.
+    #[must_use]
+    pub fn hit_test_in_view(
+        &self,
+        window_id: WindowId,
+        point: Offset,
+    ) -> Option<crate::PointerHitTest> {
+        let registry = self.registry.borrow();
+        let record = registry.get(window_id)?;
+        if matches!(
+            record.lifecycle,
+            WindowLifecycle::Closing | WindowLifecycle::Closed
+        ) {
+            return None;
+        }
+        Some(record.runtime.tree().pointer_hit_test(point))
+    }
+
+    /// The host placement policy for this exact live auxiliary window.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn native_auxiliary_placement(
+        &self,
+        id: WindowId,
+    ) -> Option<crate::NativeAuxiliaryPlacement> {
+        self.registry.borrow().get(id)?.auxiliary_placement
     }
 
     /// Returns a thread-safe command handle for one live Incular window.
@@ -660,13 +846,15 @@ impl Application {
             .platform_capabilities
             .write()
             .expect("application capability snapshot lock") = capabilities;
-        for slot in &self.registry.borrow().slots {
-            if let Some(record) = slot.record.as_ref() {
-                *record
-                    .capabilities
-                    .write()
-                    .expect("window capability snapshot lock") = capabilities;
-            }
+        let retired = self
+            .registry
+            .borrow_mut()
+            .slots
+            .iter_mut()
+            .filter_map(|slot| slot.record.as_mut()?.publish_capabilities(capabilities))
+            .collect::<Vec<_>>();
+        for pending in retired {
+            self.retire_content_sensitivity(pending);
         }
     }
 
@@ -690,14 +878,14 @@ impl Application {
         window_id: WindowId,
         capabilities: PlatformCapabilities,
     ) -> bool {
-        let registry = self.registry.borrow();
-        let Some(record) = registry.get(window_id) else {
+        let Some(retired) = self.with_window_mut(window_id, |record| {
+            record.publish_capabilities(capabilities)
+        }) else {
             return false;
         };
-        *record
-            .capabilities
-            .write()
-            .expect("window capability snapshot lock") = capabilities;
+        if let Some(pending) = retired {
+            self.retire_content_sensitivity(pending);
+        }
         true
     }
 
@@ -762,6 +950,14 @@ impl Application {
             .collect()
     }
 
+    /// Changes only when the retained window set changes, including when
+    /// a replacement takes the same slot as a closed window.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_membership_revision(&self) -> u64 {
+        let registry = self.registry.borrow();
+        registry.windows_created + registry.windows_closed
+    }
+
     /// Extracts one window's retained widget tree for DevTools.  The method
     /// performs no layout, paint, or allocation proportional to the entire
     /// application beyond the explicit bounded protocol snapshot.
@@ -771,31 +967,95 @@ impl Application {
         window: incular_devtools_protocol::DevWindowId,
     ) -> Result<Vec<incular_devtools_protocol::TreeDelta>, incular_devtools_protocol::ErrorCode>
     {
-        let id = WindowId::from_parts(
-            window.index().saturating_sub(1) as u32,
-            window.generation() as u32,
-        );
-        let registry = self.registry.borrow();
-        let record = registry
-            .get(id)
-            .ok_or(incular_devtools_protocol::ErrorCode::StaleId)?;
-        let root = record
-            .runtime
-            .tree()
-            .root()
-            .ok_or(incular_devtools_protocol::ErrorCode::UnknownId)?;
-        let (mut nodes, truncated) = record.runtime.tree().devtools_snapshot(root, false);
-        let root = nodes
-            .first()
-            .cloned()
-            .ok_or(incular_devtools_protocol::ErrorCode::UnknownId)?;
-        nodes.remove(0);
-        Ok(vec![incular_devtools_protocol::TreeDelta::Snapshot {
-            window,
-            root: Box::new(root),
-            nodes,
-            truncated,
-        }])
+        use incular_devtools_protocol::{ErrorCode, TreeDelta};
+        self.with_devtools_window_tree(window, |tree| {
+            let root = tree.root().ok_or(ErrorCode::UnknownId)?;
+            let (mut nodes, truncated) = tree.devtools_snapshot(root, false);
+            let root = nodes.first().cloned().ok_or(ErrorCode::UnknownId)?;
+            nodes.remove(0);
+            Ok(vec![TreeDelta::Snapshot {
+                window,
+                root: Box::new(root),
+                nodes,
+                truncated,
+            }])
+        })?
+    }
+
+    /// Traverses one mounted window's exact ancestry without subscribing to
+    /// tree snapshots or materializing any new layout.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_parent_chain(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Result<
+        Vec<incular_devtools_protocol::InspectorPathNode>,
+        incular_devtools_protocol::ErrorCode,
+    > {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_parent_chain(element)
+        })
+    }
+
+    /// Returns one mounted element's immediate inspector-visible children.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_inspector_children(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Result<Vec<incular_devtools_protocol::InspectorNode>, incular_devtools_protocol::ErrorCode>
+    {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_inspector_children(element)
+        })
+    }
+
+    /// Returns the next visible source-local nodes in the window's Inspector
+    /// summary. A caller can start at the retained root and query each branch
+    /// without requesting a new build, layout, or full tree serialization.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_inspector_summary_children(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        roots: &incular_widgets::FlutterInspectorProjectRoots,
+    ) -> Result<Vec<incular_devtools_protocol::InspectorNode>, incular_devtools_protocol::ErrorCode>
+    {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_inspector_summary_children(element, roots)
+        })
+    }
+
+    #[cfg(feature = "devtools")]
+    fn devtools_inspect_mounted<T>(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        inspect: impl FnOnce(
+            &incular_widgets::internal::WidgetTree,
+            incular_widgets::internal::ElementId,
+        ) -> Result<T, incular_devtools_protocol::ErrorCode>,
+    ) -> Result<T, incular_devtools_protocol::ErrorCode> {
+        use incular_devtools_protocol::ErrorCode;
+        self.with_devtools_window_tree(window, |tree| {
+            let element = tree.devtools_resolve_id(id).ok_or(ErrorCode::StaleId)?;
+            inspect(tree, element)
+        })?
+    }
+
+    /// Cheap selected-node sample for the Inspector's live layout refresh.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_state(
+        &self,
+        window: incular_devtools_protocol::DevWindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<incular_devtools_protocol::ElementState> {
+        self.devtools_inspect_mounted(window, id, |tree, element| {
+            tree.devtools_element_state(element)
+                .ok_or(incular_devtools_protocol::ErrorCode::StaleId)
+        })
+        .ok()
     }
 
     /// Returns curated details for a live DevTools element id, rejecting stale
@@ -929,6 +1189,58 @@ impl Application {
             }
         }
         None
+    }
+
+    #[cfg(feature = "devtools")]
+    fn with_devtools_window_target<T>(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        read: impl FnOnce(
+            &incular_widgets::internal::WidgetTree,
+            incular_widgets::internal::ElementId,
+        ) -> Option<T>,
+    ) -> Option<T> {
+        let registry = self.registry.borrow();
+        let tree = registry.get(window)?.runtime.tree();
+        read(tree, tree.devtools_resolve_id(id)?)
+    }
+
+    /// Reads a target only in the window named by an inspector request.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_overlay_geometry(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<incular_widgets::devtools::DevOverlayGeometry> {
+        self.with_devtools_window_target(window, id, |tree, node| {
+            tree.devtools_overlay_geometry(node)
+        })
+    }
+
+    /// Returns the live type label behind a window-local inspector id.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_type_name(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+    ) -> Option<String> {
+        self.with_devtools_window_target(window, id, |tree, node| {
+            tree.devtools_node_type_name(node)
+        })
+    }
+
+    /// Retained subtree layout bounds, limited to the requested view.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_window_node_subtree_layout_bounds(
+        &self,
+        window: WindowId,
+        id: incular_devtools_protocol::DevWidgetId,
+        limit: usize,
+    ) -> Option<Vec<[f32; 4]>> {
+        self.with_devtools_window_target(window, id, |tree, node| {
+            Some(tree.devtools_subtree_layout_bounds(node, limit))
+        })
     }
 
     /// Bounded exact retained layout rectangles for one target window. The
@@ -1078,6 +1390,104 @@ impl Application {
                 bounds.size.height,
             ],
         ))
+    }
+
+    /// The widgets that paint `pictures` in `window`, in the same order;
+    /// `None` for a picture no mounted widget owns.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn devtools_picture_owners(
+        &self,
+        window: WindowId,
+        pictures: &[incular_rendering::LayerId],
+    ) -> Vec<Option<incular_devtools_protocol::DevWidgetId>> {
+        let registry = self.registry.borrow();
+        match registry.get(window) {
+            Some(record) => record.runtime.tree().devtools_picture_owners(pictures),
+            None => vec![None; pictures.len()],
+        }
+    }
+
+    /// Ordered paint-visible candidates for an explicit Select Widget pick.
+    #[cfg(feature = "devtools")]
+    #[must_use]
+    pub fn devtools_inspector_candidates(
+        &self,
+        window: WindowId,
+        point: incular_core::Offset,
+    ) -> Vec<(incular_devtools_protocol::DevWidgetId, [f32; 4])> {
+        let registry = self.registry.borrow();
+        let Some(record) = registry.get(window) else {
+            return Vec::new();
+        };
+        let tree = record.runtime.tree();
+        let mut candidates = tree
+            .devtools_inspector_candidates(point)
+            .into_iter()
+            .filter_map(|(element, rect, area)| {
+                let id = tree.devtools_id_for_element(element)?;
+                let route = tree
+                    .with_element_context(element, |context| {
+                        context.find_shared::<incular_navigation::ModalRoute>()
+                    })
+                    .flatten();
+                Some((
+                    id,
+                    [
+                        rect.origin.x,
+                        rect.origin.y,
+                        rect.size.width,
+                        rect.size.height,
+                    ],
+                    area,
+                    route,
+                ))
+            })
+            .collect::<Vec<_>>();
+
+        // Pick the first current route in hit priority. If none is
+        // current, the smallest routed target identifies the scope.
+        let scope = candidates
+            .iter()
+            .find_map(|(_, _, _, route)| route.as_ref().filter(|route| route.is_current()))
+            .or_else(|| {
+                candidates
+                    .iter()
+                    .filter(|item| item.3.is_some())
+                    .min_by(|left, right| left.2.total_cmp(&right.2))
+                    .and_then(|item| item.3.as_ref())
+            })
+            .cloned();
+        if let Some(scope) = scope {
+            // Scope identity is the actual shared provider: distinct
+            // nested navigators can generate the same numerical route ID.
+            candidates.retain(|(_, _, _, route)| {
+                route
+                    .as_ref()
+                    .is_some_and(|route| Rc::ptr_eq(route, &scope))
+            });
+            candidates.sort_by(|left, right| left.2.total_cmp(&right.2));
+        }
+        candidates
+            .into_iter()
+            .map(|(id, bounds, _, _)| (id, bounds))
+            .collect()
+    }
+
+    /// Removes destroyed generations from one window's inspector candidates.
+    #[cfg(feature = "devtools")]
+    pub fn devtools_retain_live_candidates(
+        &self,
+        window: WindowId,
+        candidates: &mut Vec<incular_devtools_protocol::DevWidgetId>,
+    ) {
+        let registry = self.registry.borrow();
+        let Some(record) = registry.get(window) else {
+            candidates.clear();
+            return;
+        };
+        let tree = record.runtime.tree();
+        candidates.retain(|&id| tree.devtools_resolve_id(id).is_some());
     }
 
     /// Framework-owned memory/resource inventory.  This is deliberately a
@@ -1316,6 +1726,33 @@ impl Application {
         self.scheduler.borrow().tokio_handle()
     }
 
+    fn dispatch_pending_platform_menu_intents(&mut self) {
+        let events = std::mem::take(&mut *self.manager.pending_platform_menu_intents.borrow_mut());
+        for (owner, intent) in events {
+            let Some(owner) = owner else {
+                continue;
+            };
+            let target = {
+                let registry = self.registry.borrow();
+                let Some(owner_record) = registry.get(owner) else {
+                    continue; // An event from a destroyed or recycled menu owner is stale.
+                };
+                if owner_record.native_focused {
+                    owner
+                } else {
+                    registry
+                        .ids()
+                        .into_iter()
+                        .find(|&id| registry.get(id).is_some_and(|record| record.native_focused))
+                        .unwrap_or(owner)
+                }
+            };
+            self.with_window_mut(target, |record| {
+                record.runtime.invoke_platform_menu_intent(&intent)
+            });
+        }
+    }
+
     /// Drains at most one bounded Tokio UI turn, routing each completion to
     /// the window scope that created it. Closed/reused IDs discard stale work.
     pub fn process_runtime_work_at(&mut self, _now: Instant) {
@@ -1353,6 +1790,7 @@ impl Application {
         self.drain_file_dialog_requests();
         self.drain_file_dialog_cancellations();
         self.drain_global_shortcut_requests();
+        self.dispatch_pending_platform_menu_intents();
         self.process_simulation_requests();
         self.settle_restoration_frames(None);
     }
@@ -1388,82 +1826,110 @@ impl Application {
         .unwrap_or_default()
     }
 
+    /// Returns a registration handle that does not borrow the application.
+    #[must_use]
+    pub fn window_focus_observers(&self) -> WindowFocusObservers {
+        self.window_focus_observers.clone()
+    }
+
     /// Observes focus delivered by the platform for a currently retained window.
     pub fn observe_window_focus(
         &mut self,
         listener: impl Fn(WindowFocusEvent) + 'static,
     ) -> WindowFocusSubscription {
-        let listener: Rc<WindowFocusHandler> = Rc::new(listener);
-        self.window_focus_observers
-            .retain(|observer| observer.strong_count() != 0);
-        self.window_focus_observers.push(Rc::downgrade(&listener));
-        WindowFocusSubscription { _listener: listener }
+        self.window_focus_observers.observe(listener)
     }
 
     fn handle_window_focus(&mut self, event: WindowFocusEvent, apply_view_entry: bool) {
-        if self
-            .with_window_mut(event.window_id, |record| {
-                record.lifecycle = if event.focused {
-                    WindowLifecycle::Focused
-                } else {
-                    WindowLifecycle::Unfocused
-                };
-                record.native_focused = event.focused;
-                if !event.focused {
-                    record.runtime.dismiss_transients(
-                        incular_widgets::TransientDismissReason::ParentDeactivated,
-                    );
-                }
-                let mut environment = record.runtime.environment();
-                environment.window_focused = event.focused;
-                record.runtime.set_environment(environment);
-                if apply_view_entry {
-                    record.runtime.handle_view_focus_entry(event.focused, event.direction);
-                }
-            })
-            .is_none()
+        if self.with_window_mut(event.window_id, |record| {
+            if record.lifecycle == WindowLifecycle::Closed {
+                return false;
+            }
+            record.lifecycle = if event.focused {
+                WindowLifecycle::Focused
+            } else {
+                WindowLifecycle::Unfocused
+            };
+            record.runtime.set_host_view_lifecycle(record.lifecycle);
+            record.publish_native_activation(event.window_id, event.focused);
+            if apply_view_entry {
+                record
+                    .runtime
+                    .handle_view_focus_entry(event.focused, event.direction);
+            }
+            true
+        }) != Some(true)
         {
             return;
         }
-        self.window_focus_observers
-            .retain(|observer| observer.strong_count() != 0);
-        let observers: Vec<_> = self
-            .window_focus_observers
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect();
-        for observer in observers {
-            if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| observer(event))).is_err() {
-                tracing::error!(window = %event.window_id, "window focus observer panicked");
+        for observer in self.window_focus_observers.snapshot() {
+            if let Err(payload) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                observer(event);
+            })) {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .copied()
+                    .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+                    .unwrap_or("window focus observer panicked");
+                let details = FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(ErrorDescription::new(format!(
+                        "while dispatching view focus for window {}",
+                        event.window_id,
+                    )));
+                FlutterError::report_error(&details);
             }
         }
     }
 
     /// Routes a normalized event to exactly one retained root.
     pub fn handle_window_event(&mut self, event: WindowEvent) {
+        self.handle_window_event_for_host(event);
+    }
+
+    /// Like `handle_window_event`, but signals when a Tab traversal
+    /// explicitly released this window's focus to the host.
+    #[doc(hidden)]
+    pub fn handle_window_event_for_host(&mut self, event: WindowEvent) -> bool {
         let window_id = event.window_id;
+        let mut release_tab = false;
         match event.kind {
             WindowEventKind::Platform(PlatformEvent::CloseRequested) => {
                 self.request_close(window_id);
             }
             WindowEventKind::Platform(PlatformEvent::Metrics(metrics)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    if record.metrics != metrics {
+                let observe = self.window_environment_observers.has_live_observers();
+                let publication = self
+                    .with_window_mut(window_id, |record| {
+                        let size = metrics.logical_size();
+                        if record.observed_content_size != size {
+                            record.observed_content_size = size;
+                            record.refresh_window_scope(window_id);
+                        }
+                        if record.metrics == metrics {
+                            return None;
+                        }
                         record.metrics = metrics;
                         record.surface_generation = record
                             .surface_generation
                             .checked_add(1)
                             .expect("runtime surface generation exhausted");
                         record.runtime.update_window_metrics(metrics);
-                    }
-                });
+                        observe.then(|| record.runtime.environment())
+                    })
+                    .flatten();
+                if let Some(environment) = publication {
+                    self.window_environment_observers.notify(
+                        window_id,
+                        &environment,
+                        crate::environment::EnvironmentFields::VIEWPORT,
+                    );
+                }
                 self.manager.sync_restorable_windows(true);
                 self.settle_restoration_frames(None);
             }
             WindowEventKind::Platform(PlatformEvent::Environment(environment)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.runtime.set_environment(environment);
-                });
+                self.set_window_environment(window_id, environment);
             }
             WindowEventKind::Platform(
                 event @ (PlatformEvent::Input(_)
@@ -1485,25 +1951,30 @@ impl Application {
                         };
                         record.warm_up_pointer_events.push_back(packet);
                     } else {
+                        let is_key = matches!(
+                            &event,
+                            PlatformEvent::Input(InputEvent::Key(_))
+                                | PlatformEvent::InputAt {
+                                    input: InputEvent::Key(_),
+                                    ..
+                                }
+                                | PlatformEvent::KeyboardInput { .. }
+                        );
+                        record.runtime.keyboard_traversal_left_view = false;
                         let _ = record.runtime.handle_platform_event(event);
+                        release_tab = is_key && record.runtime.keyboard_traversal_left_view;
                     }
                 });
             }
-            WindowEventKind::Platform(PlatformEvent::TextInputAction(action)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.input_events = record.input_events.wrapping_add(1);
-                    let _ = record.runtime.handle_text_input_action(action);
-                });
-            }
-            WindowEventKind::Platform(PlatformEvent::TextEditingState(state)) => {
-                let _ = self.with_window_mut(window_id, |record| {
-                    record.input_events = record.input_events.wrapping_add(1);
-                    record.runtime.handle_text_editing_state(state);
-                });
-            }
             WindowEventKind::Platform(
-                event @ (PlatformEvent::RequestExistingTextInputState
-                | PlatformEvent::TextInputConnectionClosed(_)),
+                event @ (PlatformEvent::TextInputAction(_)
+                | PlatformEvent::TextEditingState(_)
+                | PlatformEvent::TextEditingStateForClient { .. }
+                | PlatformEvent::TextInputActionForClient { .. }
+                | PlatformEvent::TextInputForClient { .. }
+                | PlatformEvent::RequestExistingTextInputState
+                | PlatformEvent::TextInputConnectionClosed(_)
+                | PlatformEvent::PlatformView(_)),
             ) => {
                 let _ = self.with_window_mut(window_id, |record| {
                     let _ = record.runtime.handle_platform_event(event);
@@ -1540,27 +2011,58 @@ impl Application {
                         );
                     }
                     _ => {
-                        let _ =
-                            self.with_window_mut(window_id, |record| record.lifecycle = lifecycle);
+                        let _ = self.with_window_mut(window_id, |record| {
+                            if record.lifecycle == WindowLifecycle::Closed {
+                                return;
+                            }
+                            record.lifecycle = lifecycle;
+                            record.runtime.set_host_view_lifecycle(lifecycle);
+                            // A confirmed hidden/destroyed surface cannot
+                            // still be the active window, even if the host
+                            // never sends a separate focus-loss event.
+                            if matches!(
+                                lifecycle,
+                                WindowLifecycle::Hidden | WindowLifecycle::Closed
+                            ) {
+                                record.publish_native_activation(window_id, false);
+                            }
+                        });
                     }
                 }
             }
             WindowEventKind::FocusChanged { focused, direction } => {
                 self.handle_window_focus(
-                    WindowFocusEvent { window_id, focused, direction },
+                    WindowFocusEvent {
+                        window_id,
+                        focused,
+                        direction,
+                    },
                     true,
                 );
             }
             WindowEventKind::RedrawRequested => {}
             WindowEventKind::StateChanged(state) => {
                 let _ = self.with_window_mut(window_id, |record| {
+                    if record.lifecycle == WindowLifecycle::Closed {
+                        return;
+                    }
                     *record
                         .observed_state
                         .write()
                         .expect("window observed-state snapshot lock") = state;
+                    if state.minimized == Some(true) {
+                        if record.lifecycle == WindowLifecycle::Focused {
+                            record.lifecycle = WindowLifecycle::Unfocused;
+                            record.runtime.set_host_view_lifecycle(record.lifecycle);
+                        }
+                        record.publish_native_activation(window_id, false);
+                    } else {
+                        record.refresh_window_scope(window_id);
+                    }
                 });
             }
         }
+        release_tab
     }
 
     /// Applies one genuine application-level lifecycle transition to every
@@ -1598,15 +2100,59 @@ impl Application {
         .is_some()
     }
 
+    /// Reads the locale resolved by one view, rather than the host's
+    /// input list of preferred locales.
+    #[must_use]
+    pub fn window_application_locale(&self, window_id: WindowId) -> Option<incular_config::Locale> {
+        self.registry
+            .borrow()
+            .get(window_id)?
+            .runtime
+            .application_locale()
+    }
+
+    /// Drains the latest changed locale for one view's native host.
+    pub fn take_window_application_locale_update(
+        &self,
+        window_id: WindowId,
+    ) -> Option<incular_config::Locale> {
+        self.registry
+            .borrow()
+            .get(window_id)?
+            .runtime
+            .take_application_locale_update()
+    }
+
     pub fn set_window_environment(
         &mut self,
         window_id: WindowId,
         environment: RuntimeEnvironment,
     ) -> bool {
-        self.with_window_mut(window_id, |record| {
-            record.runtime.set_environment(environment)
-        })
-        .unwrap_or(false)
+        use crate::window_environment_observers::WindowEnvironmentObservers;
+
+        let observe = self.window_environment_observers.has_live_observers();
+        let publication = self.with_window_mut(window_id, |record| {
+            let fields = record.runtime.set_environment_with_changes(environment)?;
+            let snapshot = (observe && WindowEnvironmentObservers::observes(fields))
+                .then(|| record.runtime.environment());
+            Some((fields, snapshot))
+        });
+        let Some(Some((fields, snapshot))) = publication else {
+            return false;
+        };
+        if let Some(snapshot) = snapshot {
+            self.window_environment_observers
+                .notify(window_id, &snapshot, fields);
+        }
+        true
+    }
+
+    /// Delivers the host's password-echo preference to one native window.
+    #[doc(hidden)]
+    pub fn set_window_briefly_show_password(&mut self, window_id: WindowId, allowed: bool) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_briefly_show_password(allowed);
+        });
     }
 
     /// Delivers the system back button to one window; see
@@ -1621,14 +2167,95 @@ impl Application {
         .unwrap_or(false)
     }
 
+    /// Routes an input method key to its live editor. Returns true when the
+    /// framework handled it or the host must discard a retired connection's key.
+    #[doc(hidden)]
+    pub fn handle_window_ime_key(
+        &mut self,
+        window_id: WindowId,
+        client: TextInputClientId,
+        event: KeyboardEvent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.input_events = record.input_events.wrapping_add(1);
+            record.runtime.dispatch_ime_key(client, event)
+        })
+        .unwrap_or(true)
+    }
+
+    /// Drains a deferred back request that should continue at the native host.
+    #[doc(hidden)]
+    pub fn take_window_deferred_host_back(&mut self, window_id: WindowId) -> bool {
+        self.with_window_mut(window_id, |record| record.runtime.take_deferred_host_back())
+            .unwrap_or(false)
+    }
+
+    /// Reads Back availability from the mounted tree of exactly one view.
+    #[must_use]
+    pub fn window_framework_handles_back(&self, window_id: WindowId) -> bool {
+        self.registry
+            .borrow()
+            .get(window_id)
+            .is_some_and(|record| record.runtime.framework_handles_back())
+    }
+
+    /// Sends a native predictive Back stage to the owning window. A
+    /// commit with no follower falls through to ordinary pop-route.
+    pub fn handle_window_back_gesture(
+        &mut self,
+        window_id: WindowId,
+        event: incular_platform::BackGestureEvent,
+    ) -> bool {
+        self.with_window_mut(window_id, |record| {
+            record.input_events = record.input_events.wrapping_add(1);
+            record.runtime.handle_host_back_gesture(event)
+        })
+        .unwrap_or(false)
+    }
+
     /// Returns the window's service so a native host can bind playback.
     #[doc(hidden)]
     #[must_use]
-    pub fn window_system_sound(&self, window_id: WindowId) -> Option<incular_platform::SystemSound> {
+    pub fn window_system_sound(
+        &self,
+        window_id: WindowId,
+    ) -> Option<incular_platform::SystemSound> {
         self.registry
             .borrow()
             .get(window_id)
             .map(|record| record.runtime.system_sound())
+    }
+
+    /// Binds the Android shell's handwriting backend to the owning window.
+    #[doc(hidden)]
+    pub fn set_window_android_stylus_handwriting_handler(
+        &mut self,
+        window_id: WindowId,
+        query: impl Fn() -> bool + 'static,
+        start: impl Fn() + 'static,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record
+                .runtime
+                .set_text_target_platform(incular_config::TargetPlatform::Android);
+            record
+                .runtime
+                .set_android_stylus_handwriting_handler(query, start);
+        });
+    }
+
+    /// Binds the owning window's haptic requests to a native host.
+    #[doc(hidden)]
+    pub fn set_window_haptic_feedback_handler(
+        &mut self,
+        window_id: WindowId,
+        handler: impl Fn(incular_platform::HapticFeedbackType) + 'static,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record
+                .runtime
+                .set_haptic_feedback_handler(Some(std::rc::Rc::new(handler)));
+        });
     }
 
     /// Installs a platform clipboard for one window's input/editing bridge.
@@ -1637,6 +2264,17 @@ impl Application {
     pub fn set_window_clipboard(&mut self, window_id: WindowId, clipboard: Box<dyn Clipboard>) {
         let _ = self.with_window_mut(window_id, |record| {
             record.runtime.set_clipboard(clipboard);
+        });
+    }
+
+    /// Installs a browser selection host for one canvas-backed window.
+    pub fn set_window_browser_selection(
+        &mut self,
+        window_id: WindowId,
+        browser: Box<dyn incular_platform::BrowserSelection>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_browser_selection(browser);
         });
     }
 
@@ -1657,8 +2295,58 @@ impl Application {
         &mut self,
         window_id: WindowId,
     ) -> Vec<incular_platform::TextSelectionActionRequest> {
-        self.with_window_mut(window_id, |record| record.runtime.take_text_selection_actions())
-            .unwrap_or_default()
+        self.with_window_mut(window_id, |record| {
+            record.runtime.take_text_selection_actions()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Supplies the actions a native host has discovered for this window.
+    pub fn set_window_process_text_actions(
+        &mut self,
+        window_id: WindowId,
+        actions: Vec<incular_platform::ProcessTextAction>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.set_process_text_actions(actions);
+        });
+    }
+
+    /// Drains only native text-processing actions selected in this window.
+    pub fn take_window_process_text_requests(
+        &mut self,
+        window_id: WindowId,
+    ) -> Vec<incular_platform::ProcessTextRequest> {
+        self.with_window_mut(window_id, |record| {
+            record.runtime.take_process_text_requests()
+        })
+        .unwrap_or_default()
+    }
+
+    /// Delivers the native action's result to the owning framework window.
+    pub fn complete_window_process_text_request(
+        &mut self,
+        window_id: WindowId,
+        token: u64,
+        succeeded: bool,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record
+                .runtime
+                .complete_process_text_request(token, succeeded);
+        });
+    }
+
+    /// Delivers a successful text-processing result to its originating window.
+    pub fn complete_window_process_text_result(
+        &mut self,
+        window_id: WindowId,
+        token: u64,
+        text: Option<String>,
+    ) {
+        let _ = self.with_window_mut(window_id, |record| {
+            record.runtime.complete_process_text_result(token, text);
+        });
     }
 
     /// Sets the status and navigation bar style of one native window, as Flutter's
@@ -1702,12 +2390,34 @@ impl Application {
         window_id: WindowId,
         sensitivity: incular_config::ContentSensitivity,
     ) -> bool {
-        self.with_window_mut(window_id, |record| {
+        let Some(retired) = self.with_window_mut(window_id, |record| {
             record.fallback_content_sensitivity = sensitivity;
-            record.last_content_sensitivity = Some(sensitivity);
+            record.unknown_native_content_sensitivity = false;
+            record.requested_content_sensitivity = Some(sensitivity);
+            record.applied_content_sensitivity = Some(sensitivity);
+            let retired = record.pending_content_sensitivity.take();
+            record.update_content_sensitivity_delivery();
             record.runtime.request_frame();
-        })
-        .is_some()
+            retired
+        }) else {
+            return false;
+        };
+        if let Some(pending) = retired {
+            self.retire_content_sensitivity(pending);
+        }
+        true
+    }
+
+    fn retire_content_sensitivity(&mut self, pending: PendingContentSensitivity) {
+        if let Some(request) = self.pending_native_requests.remove(&pending.id)
+            && let Some(sender) = request.sender
+        {
+            let _ = sender.send(Err(PlatformOperationError::unavailable()));
+        }
+        self.native_commands.borrow_mut().retain(|command| {
+            !matches!(command, NativeWindowCommand::Operate(command)
+                if command.request_id == Some(pending.id))
+        });
     }
 
     /// Drains the platform view commands of one native window.
@@ -1750,14 +2460,18 @@ impl Application {
         window_id: WindowId,
         delay: Option<std::time::Duration>,
     ) -> bool {
-        self.with_window_mut(window_id, |record| record.runtime.set_touch_resampling_delay(delay))
-            .is_some()
+        self.with_window_mut(window_id, |record| {
+            record.runtime.set_touch_resampling_delay(delay)
+        })
+        .is_some()
     }
 
     /// Delivers a window's due touch samples without requiring a presentation.
     pub fn poll_window_touch_resampling_at(&mut self, window_id: WindowId, now: Instant) -> bool {
-        self.with_window_mut(window_id, |record| record.runtime.poll_touch_resampling_at(now))
-            .unwrap_or(false)
+        self.with_window_mut(window_id, |record| {
+            record.runtime.poll_touch_resampling_at(now)
+        })
+        .unwrap_or(false)
     }
 
     /// Earliest non-animating wake a native window needs.
@@ -1788,13 +2502,15 @@ impl Application {
     }
 
     pub fn note_frame_requested(&mut self, window_id: WindowId) {
+        let mut registry = self.registry.borrow_mut();
+        let Some(record) = registry.get_mut(window_id) else {
+            return;
+        };
+        record.requested_frames = record.requested_frames.wrapping_add(1);
+        record.frame_scheduled = true;
         scheduler_counters::REDRAW_REQUESTS.fetch_add(1, Ordering::Relaxed);
         self.scheduler_counters.redraw_requests =
             self.scheduler_counters.redraw_requests.wrapping_add(1);
-        let _ = self.with_window_mut(window_id, |record| {
-            record.requested_frames = record.requested_frames.wrapping_add(1);
-            record.frame_scheduled = true;
-        });
     }
 
     /// Records one UI-relevant runtime wake (async completion or message).
@@ -1812,11 +2528,15 @@ impl Application {
         constraints: Constraints,
         now: Instant,
     ) -> Result<Option<(DisplayList, FrameStats)>, TreeError> {
+        self.dispatch_pending_platform_menu_intents();
         let mut sensitivity_update = None;
         let mut content_size_request = None;
+        let mut ran_frame = false;
+        let bridge = self.manager.bridge.clone();
         let outcome = self
             .with_window_mut(window_id, |record| {
                 record.frame_scheduled = false;
+                record.update_content_sensitivity_delivery();
                 if record.metrics.physical_size.is_zero() {
                     record.skipped_frames = record.skipped_frames.wrapping_add(1);
                     scheduler_counters::FRAMES_SKIPPED.fetch_add(1, Ordering::Relaxed);
@@ -1825,6 +2545,7 @@ impl Application {
                     if record.runtime.defer_native_frame_during_warm_up() {
                         return Ok(None);
                     }
+                    record.warm_up_requested |= record.runtime.first_frame.take_warm_up_request();
                     if record.warm_up_requested {
                         record.warm_up_requested = !record.runtime.schedule_warm_up_frame();
                     }
@@ -1834,6 +2555,7 @@ impl Application {
                         .runtime
                         .run_frame_at(frame_constraints, now)
                         .map(|(list, mut stats)| {
+                            ran_frame = true;
                             if !record.warm_up_requested
                                 && !record.warm_up_pointer_events.is_empty()
                             {
@@ -1848,14 +2570,31 @@ impl Application {
                             let scoped = record.runtime.tree().calculated_content_sensitivity();
                             let desired = scoped.or_else(|| {
                                 record
-                                    .last_content_sensitivity
+                                    .requested_content_sensitivity
                                     .map(|_| record.fallback_content_sensitivity)
                             });
                             if let Some(sensitivity) = desired
-                                && record.last_content_sensitivity != Some(sensitivity)
+                                && (!record.unknown_native_content_sensitivity
+                                    || sensitivity == incular_config::ContentSensitivity::Sensitive)
+                                && record.requested_content_sensitivity != Some(sensitivity)
+                                && record.pending_content_sensitivity.is_none()
                             {
-                                record.last_content_sensitivity = Some(sensitivity);
-                                sensitivity_update = Some(sensitivity);
+                                let operation = WindowOperation::SetContentSensitivity(sensitivity);
+                                if !record.manages_content_sensitivity() {
+                                    record.requested_content_sensitivity = Some(sensitivity);
+                                    sensitivity_update =
+                                        Some(WindowCommand::new(window_id, operation));
+                                } else if let Some(id) = bridge.reserve_native_request_id() {
+                                    record.requested_content_sensitivity = Some(sensitivity);
+                                    record.pending_content_sensitivity =
+                                        Some(PendingContentSensitivity {
+                                            id,
+                                            policy: sensitivity,
+                                            sets_fallback: false,
+                                        });
+                                    sensitivity_update =
+                                        Some(WindowCommand::with_request(window_id, id, operation));
+                                }
                             }
                             content_size_request = record.content_sizing.reconcile(
                                 &record.options,
@@ -1877,7 +2616,7 @@ impl Application {
                                 },
                                 over_budget: false,
                             };
-                            Some((list, stats))
+                            record.runtime.submit_window_frame.then_some((list, stats))
                         })
                 }
             })
@@ -1890,32 +2629,40 @@ impl Application {
                     WindowOperation::SetLogicalSize(size),
                 )));
         }
-        if let Some(sensitivity) = sensitivity_update {
+        if let Some(command) = sensitivity_update {
+            if let Some(id) = command.request_id {
+                self.pending_native_requests.insert(
+                    id,
+                    PendingNativeRequest {
+                        window_id,
+                        sender: None,
+                        tracks_content_sensitivity: true,
+                    },
+                );
+            }
             self.native_commands
                 .borrow_mut()
-                .push_back(NativeWindowCommand::Operate(WindowCommand::new(
-                    window_id,
-                    WindowOperation::SetContentSensitivity(sensitivity),
-                )));
+                .push_back(NativeWindowCommand::Operate(command));
         }
         if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
             self.scheduler_counters.frames_skipped =
                 self.scheduler_counters.frames_skipped.wrapping_add(1);
-            self.settle_restoration_frames(None);
         }
-        if matches!(outcome, Ok(Some(_))) {
+        if ran_frame {
             scheduler_counters::FRAMES_STARTED.fetch_add(1, Ordering::Relaxed);
             self.scheduler_counters.frames_started =
                 self.scheduler_counters.frames_started.wrapping_add(1);
             self.settle_restoration_frames(Some(window_id));
+        } else if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
+            self.settle_restoration_frames(None);
         }
         outcome
     }
 
     /// Projects this window's retained semantics through its window-local
     /// AccessKit bridge. Native adapters call this on the UI/event-loop thread
-    /// only after AccessKit activation; a changed semantic revision produces a
-    /// full or incremental tree update while ordinary paint/compositor frames
+    /// only after AccessKit activation; a changed semantic revision or window
+    /// scale can produce an update while ordinary paint/compositor frames
     /// produce no work.
     pub fn sync_accessibility(
         &mut self,
@@ -1924,10 +2671,17 @@ impl Application {
     ) -> Option<NativeAccessibilityUpdate> {
         let update = self
             .with_window_mut(window_id, |record| {
-                projection.sync(
-                    record.runtime.tree().semantics(),
-                    record.metrics.scale_factor,
-                )
+                if !record.runtime.first_frame.can_publish_semantics() {
+                    return None;
+                }
+                if record.metrics.physical_size.is_zero() {
+                    projection.sync_zero_surface(record.metrics.scale_factor)
+                } else {
+                    projection.sync(
+                        record.runtime.tree().semantics(),
+                        record.metrics.scale_factor,
+                    )
+                }
             })
             .flatten();
         let diagnostics = projection.diagnostics();
@@ -1947,7 +2701,14 @@ impl Application {
     ) -> Option<MobileAccessibilityUpdate> {
         let update = self
             .with_window_mut(window_id, |record| {
-                projection.sync(record.runtime.tree().semantics())
+                if !record.runtime.first_frame.can_publish_semantics() {
+                    return None;
+                }
+                if record.metrics.physical_size.is_zero() {
+                    projection.sync_zero_surface()
+                } else {
+                    projection.sync(record.runtime.tree().semantics())
+                }
             })
             .flatten();
         let diagnostics = projection.diagnostics();
@@ -1957,18 +2718,19 @@ impl Application {
         update
     }
 
-    /// Receives an already validated native semantic request for exactly one
-    /// window. It uses the ordinary retained runtime action dispatcher, so
-    /// native callbacks never mutate widget/controller state directly.
+    /// Receives a native semantic request for exactly one window. The
+    /// retained dispatcher checks live input focus before a built-in text
+    /// edit, since the previous native announcement may be out of date.
     pub fn dispatch_accessibility_action(
         &mut self,
         window_id: WindowId,
         request: SemanticActionRequest,
     ) -> bool {
         self.with_window_mut(window_id, |record| {
-            record
-                .runtime
-                .dispatch_semantic_action(request.node, request.action)
+            !record.metrics.physical_size.is_zero()
+                && record
+                    .runtime
+                    .dispatch_native_semantic_action(request.node, request.action)
         })
         .unwrap_or(false)
     }
@@ -1981,8 +2743,14 @@ impl Application {
         node: incular_semantics::SemanticNodeId,
     ) -> Result<incular_core::Rect, SemanticViewLookupError> {
         let registry = self.registry.borrow();
-        let window = registry.get(view).ok_or(SemanticViewLookupError::UnknownView(view))?;
-        window.runtime.tree().semantics().node(node)
+        let window = registry
+            .get(view)
+            .ok_or(SemanticViewLookupError::UnknownView(view))?;
+        window
+            .runtime
+            .tree()
+            .semantics()
+            .node(node)
             .map(|value| value.bounds)
             .ok_or(SemanticViewLookupError::UnknownNode { view, node })
     }
@@ -2095,7 +2863,9 @@ impl Application {
         update_native_tree: impl Fn(bool) + 'static,
     ) -> Option<crate::SemanticsEnabledSubscription> {
         self.with_window_mut(window_id, |record| {
-            record.runtime.bind_semantics_tree_enabled(update_native_tree)
+            record
+                .runtime
+                .bind_semantics_tree_enabled(update_native_tree)
         })
     }
 
@@ -2194,39 +2964,33 @@ impl Application {
         mut render: RenderFrameMetrics,
         gpu: Option<GpuSample>,
     ) {
-        let frame_id = self.profiler.next_frame_id();
-        render.frame = frame_id;
-        let mut completed = None;
-        {
+        let completed = {
             let mut registry = self.registry.borrow_mut();
-            if let Some(slot) = registry.slots.get_mut(window_id.index() as usize)
-                && slot.generation == window_id.generation()
-                && let Some(record) = slot.record.as_mut()
-            {
-                record.render_metrics = render;
-                record.gpu_sample = gpu;
-                record.last_frame.frame = frame_id;
-                // Renderer prepare/encode/submit completes the CPU picture.
-                let mut timings = record.last_frame.timings;
-                timings.cpu_total = timings
-                    .cpu_total
-                    .saturating_add(render.prepare_us)
-                    .saturating_add(render.encode_us)
-                    .saturating_add(render.submit_us);
-                record.last_frame.timings = timings;
-                completed = Some(record.last_frame);
-            }
+            let Some(record) = registry.get_mut(window_id) else {
+                return;
+            };
+            let frame_id = self.profiler.next_frame_id();
+            render.frame = frame_id;
+            record.render_metrics = render;
+            record.gpu_sample = gpu;
+            record.last_frame.frame = frame_id;
+            // Renderer prepare/encode/submit completes the CPU picture.
+            let timings = &mut record.last_frame.timings;
+            timings.cpu_total = timings
+                .cpu_total
+                .saturating_add(render.prepare_us)
+                .saturating_add(render.encode_us)
+                .saturating_add(render.submit_us);
+            record.last_frame
+        };
+        self.profiler.record(completed);
+        if let Some(callbacks) = &self.timing_callbacks {
+            callbacks.report(std::slice::from_ref(&completed));
         }
-        if let Some(record) = completed {
-            self.profiler.record(record);
-            if let Some(callbacks) = &self.timing_callbacks {
-                callbacks.report(std::slice::from_ref(&record));
-            }
-        }
-        // Throttled publish for observers (debug overlays). Production frames
-        // with no observer and Normal mode skip the snapshot build entirely.
-        if self.hub.observed()
-            && self.profiler.mode() >= ProfilerMode::Diagnostic
+        // WidgetsApp explicitly opting in gets samples even in Normal mode.
+        // Manually installed diagnostic overlays still obey the profiler mode.
+        // With neither observer there is no snapshot allocation or widget work.
+        if self.hub.observes_samples_in(self.profiler.mode())
             && self.hub.publish_due(std::time::Duration::from_millis(200))
         {
             self.hub.publish(self.performance_snapshot());
@@ -2369,23 +3133,22 @@ impl Application {
     }
 
     pub fn note_presented(&mut self, window_id: WindowId, presented: bool) {
+        let mut registry = self.registry.borrow_mut();
+        let Some(record) = registry.get_mut(window_id) else {
+            return;
+        };
         if presented {
+            record.presented_frames = record.presented_frames.wrapping_add(1);
             scheduler_counters::FRAMES_PRESENTED.fetch_add(1, Ordering::Relaxed);
             self.scheduler_counters.frames_presented =
                 self.scheduler_counters.frames_presented.wrapping_add(1);
         } else {
+            record.skipped_frames = record.skipped_frames.wrapping_add(1);
             scheduler_counters::FRAMES_SKIPPED.fetch_add(1, Ordering::Relaxed);
             self.scheduler_counters.frames_skipped =
                 self.scheduler_counters.frames_skipped.wrapping_add(1);
         }
         self.profiler.note_present(presented);
-        let _ = self.with_window_mut(window_id, |record| {
-            if presented {
-                record.presented_frames = record.presented_frames.wrapping_add(1);
-            } else {
-                record.skipped_frames = record.skipped_frames.wrapping_add(1);
-            }
-        });
     }
 
     pub fn request_close(&mut self, window_id: WindowId) -> bool {
@@ -2411,12 +3174,23 @@ impl Application {
             self.registry.borrow_mut().stale_window_commands += 1;
             return false;
         };
+        // Each side window belongs to its generational owner. Close the
+        // subordinate surfaces before asking the backend to close the owner.
+        for child in self.auxiliary_window_ids(window_id) {
+            self.close_window(child);
+        }
         record
             .transient_presentations
             .write()
             .expect("transient presentation snapshot lock")
             .clear();
         record.scope.cancel();
+        record.lifecycle = WindowLifecycle::Closed;
+        record.native_focused = false;
+        record.refresh_window_scope(window_id);
+        record
+            .runtime
+            .set_host_view_lifecycle(WindowLifecycle::Closed);
         record.runtime.dispose_window();
         self.native_commands
             .borrow_mut()
@@ -2464,10 +3238,12 @@ impl Application {
                     let _ = self.close_window(window_id);
                 }
                 operation => {
+                    let mut tracks_content_sensitivity = false;
                     let applied = self.with_window_mut(window_id, |record| {
                         match operation {
                             WindowOperation::SetTitle(title) => {
-                                record.options.title = title.clone()
+                                record.options.title.clone_from(title);
+                                record.refresh_window_scope(window_id);
                             }
                             WindowOperation::SetVisible(visible) => {
                                 record.options.visible = *visible;
@@ -2530,13 +3306,31 @@ impl Application {
                             | WindowOperation::SetCursorVisible(_)
                             | WindowOperation::SetCursorPosition(_) => {}
                             WindowOperation::SetContentSensitivity(sensitivity) => {
-                                // Explicit host settings made outside a widget
-                                // override become the fallback, not a one-frame
-                                // change overwritten by an empty widget tree.
-                                if record.runtime.tree().calculated_content_sensitivity().is_none() {
+                                let scoped = record.runtime.tree().calculated_content_sensitivity();
+                                if record.manages_content_sensitivity() {
+                                    // Do not let a manual setting bypass a mounted
+                                    // widget's capture policy or interleave with
+                                    // another request whose native result is pending.
+                                    if scoped.is_some()
+                                        || record.pending_content_sensitivity.is_some()
+                                    {
+                                        return false;
+                                    }
+                                    let id =
+                                        command.request_id.expect("manual sensitivity request id");
+                                    record.pending_content_sensitivity =
+                                        Some(PendingContentSensitivity {
+                                            id,
+                                            policy: *sensitivity,
+                                            sets_fallback: true,
+                                        });
+                                    record.update_content_sensitivity_delivery();
+                                    tracks_content_sensitivity = true;
+                                } else if scoped.is_none() {
                                     record.fallback_content_sensitivity = *sensitivity;
+                                    record.unknown_native_content_sensitivity = false;
                                 }
-                                record.last_content_sensitivity = Some(*sensitivity);
+                                record.requested_content_sensitivity = Some(*sensitivity);
                             }
                             WindowOperation::RequestFocus => {}
                             WindowOperation::RequestRedraw => record.runtime.request_frame(),
@@ -2549,12 +3343,15 @@ impl Application {
                             let request_id = command
                                 .request_id
                                 .expect("result-bearing command has request id");
-                            if !request.cancelled.load(Ordering::Acquire) {
+                            let caller = (!request.cancelled.load(Ordering::Acquire))
+                                .then_some(request.sender);
+                            if caller.is_some() || tracks_content_sensitivity {
                                 self.pending_native_requests.insert(
                                     request_id,
                                     PendingNativeRequest {
                                         window_id,
-                                        sender: request.sender,
+                                        sender: caller,
+                                        tracks_content_sensitivity,
                                     },
                                 );
                             }
@@ -2604,7 +3401,15 @@ impl Application {
 
     fn drain_native_request_cancellations(&mut self) {
         while let Ok(request_id) = self.request_cancellation_receiver.try_recv() {
-            self.pending_native_requests.remove(&request_id);
+            if let Some(pending) = self.pending_native_requests.get_mut(&request_id)
+                && pending.tracks_content_sensitivity
+            {
+                // Dropping the caller does not cancel the native operation.
+                // Keep its policy acknowledgement to protect later frames.
+                pending.sender = None;
+            } else {
+                self.pending_native_requests.remove(&request_id);
+            }
         }
     }
 
@@ -2621,8 +3426,10 @@ impl Application {
             })
             .collect::<Vec<_>>();
         for request_id in request_ids {
-            if let Some(request) = self.pending_native_requests.remove(&request_id) {
-                let _ = request.sender.send(Err(error.clone()));
+            if let Some(request) = self.pending_native_requests.remove(&request_id)
+                && let Some(sender) = request.sender
+            {
+                let _ = sender.send(Err(error.clone()));
             }
         }
     }
@@ -2630,7 +3437,9 @@ impl Application {
     fn fail_all_native_requests(&mut self, error: PlatformOperationError) {
         while self.request_cancellation_receiver.try_recv().is_ok() {}
         for (_, request) in self.pending_native_requests.drain() {
-            let _ = request.sender.send(Err(error.clone()));
+            if let Some(sender) = request.sender {
+                let _ = sender.send(Err(error.clone()));
+            }
         }
         while let Ok(queued) = self.command_receiver.try_recv() {
             if let Some(request) = queued.request {
@@ -2977,19 +3786,59 @@ impl Application {
             Err(_) => return NativeOperationCompletionStatus::UnknownRequest,
         };
         if !self.contains_window(completion.window_id) {
-            let _ = pending
-                .sender
-                .send(Err(PlatformOperationError::stale_resource()));
+            if let Some(sender) = pending.sender {
+                let _ = sender.send(Err(PlatformOperationError::stale_resource()));
+            }
             return NativeOperationCompletionStatus::StaleTarget;
         }
-        if let Err(error) = &completion.result {
-            let error = error.clone();
-            let _ = self.with_window_mut(completion.window_id, |record| {
-                record.last_platform_error = Some(error);
-            });
+        let status = if pending.tracks_content_sensitivity {
+            self.complete_content_sensitivity(&completion)
+        } else {
+            if let Err(error) = &completion.result {
+                let error = error.clone();
+                let _ = self.with_window_mut(completion.window_id, |record| {
+                    record.last_platform_error = Some(error);
+                });
+            }
+            NativeOperationCompletionStatus::Completed
+        };
+        if let Some(sender) = pending.sender {
+            let _ = sender.send(completion.result);
         }
-        let _ = pending.sender.send(completion.result);
-        NativeOperationCompletionStatus::Completed
+        status
+    }
+
+    fn complete_content_sensitivity(
+        &mut self,
+        completion: &NativeOperationCompletion,
+    ) -> NativeOperationCompletionStatus {
+        self.with_window_mut(completion.window_id, |record| {
+            let Some(request) = record.pending_content_sensitivity else {
+                return NativeOperationCompletionStatus::UnknownRequest;
+            };
+            if completion.request_id != request.id {
+                return NativeOperationCompletionStatus::UnknownRequest;
+            }
+            record.pending_content_sensitivity = None;
+            record.applied_content_sensitivity = match &completion.result {
+                Ok(()) => {
+                    if request.sets_fallback {
+                        record.fallback_content_sensitivity = request.policy;
+                        record.unknown_native_content_sensitivity = false;
+                    }
+                    Some(request.policy)
+                }
+                Err(error) => {
+                    record.last_platform_error = Some(error.clone());
+                    None
+                }
+            };
+            record.update_content_sensitivity_delivery();
+            // A newer desired policy may have arrived during the request.
+            record.runtime.request_frame();
+            NativeOperationCompletionStatus::Completed
+        })
+        .unwrap_or(NativeOperationCompletionStatus::UnknownRequest)
     }
 
     /// Takes all UI-thread native operations. Adapters must call this only
@@ -3202,7 +4051,7 @@ impl Application {
         for id in self.active_window_ids() {
             if let Some(window) = self.window_diagnostics(id) {
                 lines.push(format!(
-                    "  {id} title={:?} {:.0}x{:.0} @{} focused={}\\n    root elements={} render={} semantics={} dirty={}",
+                    "  {id} title={:?} {:.0}x{:.0} @{} focused={}\n    root elements={} render={} semantics={} dirty={}",
                     window.title,
                     window.logical_size.width,
                     window.logical_size.height,
@@ -3215,7 +4064,7 @@ impl Application {
                 ));
             }
         }
-        lines.join("\\n")
+        lines.join("\n")
     }
 
     pub fn shutdown(&mut self) {
@@ -3269,6 +4118,10 @@ impl Application {
         }
         primary_record.runtime.window_manager = None;
         primary_record.runtime.window_id = None;
+        primary_record.runtime.rebind_semantics_dispatcher();
+        primary_record
+            .runtime
+            .unregister_global_semantics(&self.manager.global_semantics);
         primary_record.runtime
     }
 }

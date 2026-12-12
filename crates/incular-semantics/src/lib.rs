@@ -14,7 +14,11 @@ use std::{
 };
 
 mod attributed_string;
+mod child_configurations;
+mod contrast;
 mod custom_action;
+mod detached;
+mod evaluation;
 mod label_builder;
 mod role_checks;
 mod sort_key;
@@ -22,14 +26,27 @@ mod visibility;
 pub use attributed_string::{
     AttributedString, InvalidStringAttribute, SemanticTextAttributes, StringAttribute,
 };
+pub use child_configurations::{
+    ChildSemanticsConfigurationsResult, ChildSemanticsConfigurationsResultBuilder,
+    DuplicateChildSemanticsConfiguration,
+};
+pub use contrast::{
+    ContrastImage, ContrastSample, ContrastViolation, InvalidContrastImage, TextContrastCandidate,
+    TextContrastSettings, TextContrastViolation,
+};
 pub use custom_action::{CustomSemanticsAction, CustomSemanticsActionId};
+pub use detached::{
+    DetachedSemanticId, DetachedSemanticNode, DetachedSemantics, SemanticsActionCallback,
+    SemanticsConfiguration,
+};
+pub use evaluation::{AccessibilityEvaluation, AccessibilityIssue, AccessibilityViolation};
 pub use incular_core::TextDirection;
 pub use label_builder::SemanticsLabelBuilder;
 pub use role_checks::{SemanticRoleIssue, SemanticRoleIssueKind};
-pub use visibility::{InvisibleSemanticsNode, InvisibleSemanticsNodes};
 pub use sort_key::{
     CustomSemanticsSortKey, IncompatibleSemanticsSortKeyTypes, SemanticsSortKeyRef,
 };
+pub use visibility::{InvisibleSemanticsNode, InvisibleSemanticsNodes};
 
 /// Framework-only metadata used to identify a node without changing what
 /// assistive technology says. The name is diagnostic; cloning a tag
@@ -193,7 +210,10 @@ impl SemanticActionKind {
     /// change input focus and survive a block of user actions.
     #[must_use]
     pub const fn is_accessibility_focus_notification(self) -> bool {
-        matches!(self, Self::DidGainAccessibilityFocus | Self::DidLoseAccessibilityFocus)
+        matches!(
+            self,
+            Self::DidGainAccessibilityFocus | Self::DidLoseAccessibilityFocus
+        )
     }
 
     /// Whether this action requests a physical rather than logical scroll.
@@ -203,6 +223,74 @@ impl SemanticActionKind {
             self,
             Self::ScrollLeft | Self::ScrollRight | Self::ScrollUp | Self::ScrollDown
         )
+    }
+}
+
+/// Action declarations masked by user-action blocking. This diagnostic
+/// set is never advertised to platform adapters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockedSemanticActions(u32);
+
+impl BlockedSemanticActions {
+    const REPORT_ORDER: [SemanticActionKind; 26] = {
+        use SemanticActionKind::*;
+        [
+            Activate,
+            LongPress,
+            ScrollLeft,
+            ScrollRight,
+            ScrollUp,
+            ScrollDown,
+            Increment,
+            Decrement,
+            ShowOnScreen,
+            MoveCursorForwardByCharacter,
+            MoveCursorBackwardByCharacter,
+            SetSelection,
+            Copy,
+            Cut,
+            Paste,
+            Dismiss,
+            MoveCursorForwardByWord,
+            MoveCursorBackwardByWord,
+            SetText,
+            Focus,
+            ScrollToOffset,
+            Expand,
+            Collapse,
+            Custom,
+            ScrollForward,
+            ScrollBackward,
+        ]
+    };
+
+    const fn bit(action: SemanticActionKind) -> u32 {
+        const { assert!((SemanticActionKind::DidLoseAccessibilityFocus as u32) < u32::BITS) };
+        1 << action as u32
+    }
+
+    /// Records a masked user action, leaving accessibility lifecycle
+    /// notifications outside the block.
+    pub fn add(&mut self, action: SemanticActionKind) {
+        if !action.is_accessibility_focus_notification() {
+            self.0 |= Self::bit(action);
+        }
+    }
+
+    #[must_use]
+    pub fn contains(self, action: SemanticActionKind) -> bool {
+        self.0 & Self::bit(action) != 0
+    }
+
+    #[must_use]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn iter(self) -> impl Iterator<Item = SemanticActionKind> {
+        Self::REPORT_ORDER
+            .into_iter()
+            .filter(move |&action| self.contains(action))
     }
 }
 
@@ -240,10 +328,18 @@ pub enum SemanticAction {
     Paste,
     Expand,
     Collapse,
-    MoveCursorForwardByCharacter { extend_selection: bool },
-    MoveCursorBackwardByCharacter { extend_selection: bool },
-    MoveCursorForwardByWord { extend_selection: bool },
-    MoveCursorBackwardByWord { extend_selection: bool },
+    MoveCursorForwardByCharacter {
+        extend_selection: bool,
+    },
+    MoveCursorBackwardByCharacter {
+        extend_selection: bool,
+    },
+    MoveCursorForwardByWord {
+        extend_selection: bool,
+    },
+    MoveCursorBackwardByWord {
+        extend_selection: bool,
+    },
     DidGainAccessibilityFocus,
     DidLoseAccessibilityFocus,
 }
@@ -321,7 +417,11 @@ impl OrdinalSortKey {
     #[must_use]
     pub fn compare_to(&self, other: &Self) -> Ordering {
         sort_key::compare_names(self.name.as_deref(), other.name.as_deref()).then_with(|| {
-            if self.order == other.order { Ordering::Equal } else { self.order.total_cmp(&other.order) }
+            if self.order == other.order {
+                Ordering::Equal
+            } else {
+                self.order.total_cmp(&other.order)
+            }
         })
     }
 }
@@ -530,6 +630,14 @@ pub struct SemanticValueBoundsText {
     pub max: Option<String>,
 }
 
+/// Named traversal changes assistive reading order without moving paint
+/// or hit-test ancestry. The browser projects these links as DOM ownership.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SemanticTraversalLinks {
+    pub parent_identifier: Option<Arc<str>>,
+    pub child_identifier: Option<Arc<str>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticState {
     /// Whether the node accepts input. Flutter's default is "unspecified",
@@ -548,8 +656,18 @@ pub struct SemanticState {
     pub declared_focusable: Option<bool>,
     /// Effective Flutter accessibility focus scope for this semantic node.
     pub accessibility_focus_block_type: AccessibilityFocusBlockType,
+    /// Declared user actions omitted from the native action list because
+    /// this node is covered by a user-action block.
+    pub blocked_user_actions: BlockedSemanticActions,
     /// Preferred hit policy for platforms supporting semantic overlays.
     pub hit_test_behavior: SemanticsHitTestBehavior,
+    /// The host's embedded view identifier, if an acknowledged native
+    /// subtree is represented by this framework semantic boundary.
+    pub platform_view_id: Option<u64>,
+    /// Lets a layout-only semantic group traverse its popup descendants
+    /// outside its anchor geometry. Ordinary semantic parents still clip
+    /// point-action lookup to their own box.
+    pub hit_test_children_outside_bounds: bool,
     pub selected: bool,
     /// Whether selection was explicitly reported, even when false.
     pub has_selected_state: bool,
@@ -568,6 +686,8 @@ pub struct SemanticState {
     pub obscured: bool,
     pub multiline: bool,
     pub selection: Option<TextSelection>,
+    /// Zero-based index supplied by a logical collection, including when the
+    /// node has not been attached to a tree yet.
     pub item_index: Option<usize>,
     pub set_size: Option<usize>,
     /// Indicates that the node's value is still being produced.
@@ -578,6 +698,8 @@ pub struct SemanticState {
     pub validation_result: SemanticValidationResult,
     /// Whether the user must provide a value.
     pub required: bool,
+    /// Whether the author explicitly declared a required or optional value.
+    pub has_required_state: bool,
     /// Numeric range/value metadata used by sliders, meters, and progress
     /// indicators. Values stay floating point because Flutter controls do.
     pub numeric_value: Option<f64>,
@@ -617,6 +739,8 @@ pub struct SemanticState {
     /// Identifiers of nodes whose visibility this node controls, in stable
     /// discovery order. Targets need not be present in the current tree.
     pub controls_nodes: Option<std::sync::Arc<[String]>>,
+    /// The optional named traversal relationship declared on this node.
+    pub traversal_links: Option<Arc<SemanticTraversalLinks>>,
     /// Flutter's `increasedValue`: the value an increment action would
     /// produce, for steppers and sliders.
     pub increased_value: Option<String>,
@@ -646,7 +770,10 @@ pub struct SemanticState {
 
 impl SemanticState {
     /// Unions a controls relation without reordering existing identifiers.
-    pub fn absorb_controls_nodes(target: &mut Option<std::sync::Arc<[String]>>, nodes: &std::sync::Arc<[String]>) {
+    pub fn absorb_controls_nodes(
+        target: &mut Option<std::sync::Arc<[String]>>,
+        nodes: &std::sync::Arc<[String]>,
+    ) {
         let Some(current) = target else {
             *target = Some(nodes.clone());
             return;
@@ -739,6 +866,22 @@ impl SemanticState {
         }
     }
 
+    /// Retains the distinction between unspecified and explicitly optional.
+    #[must_use]
+    pub const fn required_state(&self) -> Option<bool> {
+        // Legacy direct writes of true still declare a required value.
+        if self.has_required_state || self.required {
+            Some(self.required)
+        } else {
+            None
+        }
+    }
+
+    pub const fn set_required_state(&mut self, value: Option<bool>) {
+        self.has_required_state = value.is_some();
+        self.required = matches!(value, Some(true));
+    }
+
     /// Updates both the declared flag and the effective input state.
     pub const fn set_enabled_state(&mut self, value: Option<bool>) {
         self.has_enabled_state = value.is_some();
@@ -759,7 +902,10 @@ impl Default for SemanticState {
             declared_focused: None,
             declared_focusable: None,
             accessibility_focus_block_type: AccessibilityFocusBlockType::None,
+            blocked_user_actions: BlockedSemanticActions::default(),
             hit_test_behavior: SemanticsHitTestBehavior::Defer,
+            platform_view_id: None,
+            hit_test_children_outside_bounds: false,
             selected: false,
             has_selected_state: false,
             checked: None,
@@ -777,6 +923,7 @@ impl Default for SemanticState {
             invalid: false,
             validation_result: SemanticValidationResult::None,
             required: false,
+            has_required_state: false,
             numeric_value: None,
             numeric_min: None,
             numeric_max: None,
@@ -796,6 +943,7 @@ impl Default for SemanticState {
             link_url: None,
             identifier: None,
             controls_nodes: None,
+            traversal_links: None,
             increased_value: None,
             decreased_value: None,
             max_value_length: None,
@@ -843,6 +991,16 @@ impl SemanticNode {
     }
 }
 
+impl std::fmt::Display for SemanticNode {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(output, "{:?}#{:?}", self.role, self.id)?;
+        if let Some(index) = self.state.item_index {
+            write!(output, " indexInParent: {index}")?;
+        }
+        Ok(())
+    }
+}
+
 /// Which retained child order to show in a semantics diagnostic.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum DebugSemanticsDumpOrder {
@@ -870,7 +1028,7 @@ pub struct SemanticsDiagnostics {
 
 /// A retained node and the graph revision that last inserted or changed it.
 struct RetainedNode {
-    node: SemanticNode,
+    node: Option<SemanticNode>,
     changed_at: u64,
 }
 
@@ -878,6 +1036,7 @@ struct RetainedNode {
 /// cannot address a node that later reuses the same storage slot.
 pub struct SemanticsTree {
     nodes: Arena<RetainedNode>,
+    parked: usize,
     // Latest content revision per contiguous block of 64 arena slots.
     block_revisions: Vec<u64>,
     focused: std::collections::BTreeSet<ArenaId>,
@@ -894,6 +1053,7 @@ impl Default for SemanticsTree {
     fn default() -> Self {
         Self {
             nodes: Arena::new(),
+            parked: 0,
             block_revisions: Vec::new(),
             focused: Default::default(),
             roots: Vec::new(),
@@ -957,15 +1117,15 @@ impl SemanticsTree {
     }
     #[must_use]
     pub fn node(&self, id: SemanticNodeId) -> Option<&SemanticNode> {
-        self.nodes.get(id.0).map(|retained| &retained.node)
+        self.nodes.get(id.0)?.node.as_ref()
     }
     #[must_use]
     pub fn len(&self) -> usize {
-        self.nodes.len()
+        self.nodes.len() - self.parked
     }
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.nodes.is_empty()
+        self.len() == 0
     }
     #[must_use]
     pub const fn diagnostics(&self) -> SemanticsDiagnostics {
@@ -985,10 +1145,14 @@ impl SemanticsTree {
     pub fn insert(&mut self, node: SemanticNode) -> SemanticNodeId {
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         let id = SemanticNodeId(self.nodes.insert(RetainedNode {
-            node,
+            node: Some(node),
             changed_at: self.diagnostics.revisions,
         }));
-        self.nodes.get_mut(id.0).expect("new semantic node").node.id = id;
+        self.nodes
+            .get_mut(id.0)
+            .and_then(|slot| slot.node.as_mut())
+            .expect("new semantic node")
+            .id = id;
         if self.node(id).expect("new semantic node").state.focused {
             self.focused.insert(id.0);
         }
@@ -1005,7 +1169,9 @@ impl SemanticsTree {
         let Some(retained) = self.nodes.get_mut(id.0) else {
             return false;
         };
-        let old = &mut retained.node;
+        let Some(old) = &mut retained.node else {
+            return false;
+        };
         let properties_changed = old.role != node.role
             || old.label != node.label
             || old.value != node.value
@@ -1064,7 +1230,9 @@ impl SemanticsTree {
         let Some(retained) = self.nodes.get_mut(id.0) else {
             return false;
         };
-        let old = &mut retained.node;
+        let Some(old) = &mut retained.node else {
+            return false;
+        };
         let children_changed = old.children != children;
         let geometry_changed = old.bounds != bounds;
         let visibility_changed = hidden.is_some_and(|hidden| old.state.hidden != hidden);
@@ -1093,14 +1261,53 @@ impl SemanticsTree {
     }
 
     pub fn remove(&mut self, id: SemanticNodeId) -> Option<SemanticNode> {
-        let node = self.nodes.remove(id.0)?.node;
+        let removed = self.nodes.remove(id.0)?;
+        let Some(node) = removed.node else {
+            self.parked -= 1;
+            return None;
+        };
+        self.note_detached_node(id, &node);
+        Some(node)
+    }
+
+    /// Temporarily unpublishes a node while reserving its live owner's ID.
+    /// The caller must remove links to the returned node and its children.
+    #[doc(hidden)]
+    pub fn park(&mut self, id: SemanticNodeId) -> Option<SemanticNode> {
+        let node = self.nodes.get_mut(id.0)?.node.take()?;
+        self.parked += 1;
+        self.note_detached_node(id, &node);
+        Some(node)
+    }
+
+    /// Republishes a parked identity with freshly assembled properties.
+    #[doc(hidden)]
+    pub fn restore_parked(&mut self, id: SemanticNodeId, node: SemanticNode) -> bool {
+        let Some(slot) = self.nodes.get_mut(id.0) else {
+            return false;
+        };
+        if slot.node.is_some() {
+            return false;
+        }
+        if node.state.focused {
+            self.focused.insert(id.0);
+        }
+        self.parked -= 1;
+        self.diagnostics.nodes_created += 1;
+        self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
+        slot.changed_at = self.diagnostics.revisions;
+        self.block_revisions[id.0.index() as usize / 64] = slot.changed_at;
+        slot.node = Some(SemanticNode { id, ..node });
+        true
+    }
+
+    fn note_detached_node(&mut self, id: SemanticNodeId, node: &SemanticNode) {
         if node.state.focused {
             self.focused.remove(&id.0);
         }
         self.diagnostics.nodes_removed += 1;
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         self.roots.retain(|root| *root != id);
-        Some(node)
     }
 
     pub fn note_action(&mut self) {
@@ -1112,7 +1319,7 @@ impl SemanticsTree {
     pub fn iter(&self) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode)> {
         self.nodes
             .iter()
-            .map(|(id, retained)| (SemanticNodeId(id), &retained.node))
+            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
     }
 
     /// The first focused live node in arena order.
@@ -1138,7 +1345,7 @@ impl SemanticsTree {
                     .iter_slots(block * 64..(block * 64).saturating_add(64))
             })
             .filter(move |(_, retained)| retained.changed_at > revision)
-            .map(|(id, retained)| (SemanticNodeId(id), &retained.node))
+            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
     }
 
     #[must_use]
@@ -1267,16 +1474,47 @@ impl SemanticsTree {
             let _ = write!(
                 output,
                 "{indent}{:?}#{:?} label={:?} value={:?} bounds=({:.1},{:.1},{:.1},{:.1}) focused={} actions={:?}",
-                node.role, node.id,
+                node.role,
+                node.id,
                 truncate(node.label.as_deref(), max_text_chars),
                 truncate(node.value.as_deref(), max_text_chars),
-                node.bounds.origin.x, node.bounds.origin.y, node.bounds.size.width,
-                node.bounds.size.height, node.state.focused, node.actions,
+                node.bounds.origin.x,
+                node.bounds.origin.y,
+                node.bounds.size.width,
+                node.bounds.size.height,
+                node.state.focused,
+                node.actions,
             );
-            if let Some(index) = index_in_parent {
+            if let Some(index) = node.state.item_index.or(index_in_parent) {
                 let _ = write!(output, " indexInParent: {index}");
             }
             output.push('\n');
+            if !node.state.blocked_user_actions.is_empty() {
+                let _ = write!(output, "{indent}  blockedActions: ");
+                let actions = node
+                    .state
+                    .blocked_user_actions
+                    .iter()
+                    .map(|action| match action {
+                        SemanticActionKind::Activate => "tap".to_owned(),
+                        SemanticActionKind::Increment => "increase".to_owned(),
+                        SemanticActionKind::Decrement => "decrease".to_owned(),
+                        other => {
+                            let mut name = format!("{other:?}");
+                            name[..1].make_ascii_lowercase();
+                            name
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("🚫️, ")
+                    + "🚫️";
+                let mut chars = actions.chars();
+                output.extend(chars.by_ref().take(max_text_chars));
+                if chars.next().is_some() {
+                    output.push('…');
+                }
+                output.push('\n');
+            }
             if !node.tags().is_empty() {
                 let mut names = node.tags().iter().enumerate().flat_map(|(index, tag)| {
                     let separator = if index == 0 { "" } else { ", " };

@@ -13,6 +13,53 @@ use std::{
     time::Duration,
 };
 
+/// The window-local lifecycle flag captured by focus callbacks.
+#[derive(Clone)]
+pub(crate) struct SelectionFocusActivity(pub(crate) Rc<Cell<bool>>);
+
+impl Default for SelectionFocusActivity {
+    fn default() -> Self {
+        Self(Rc::new(Cell::new(true)))
+    }
+}
+
+type HapticHandler = Rc<dyn Fn(incular_platform::HapticFeedbackType)>;
+
+/// A window-local handle stays current when the embedder replaces its sink.
+#[derive(Clone, Default)]
+pub(crate) struct HapticFeedbackSink(Rc<RefCell<Option<HapticHandler>>>);
+
+impl HapticFeedbackSink {
+    pub(crate) fn emit(&self, effect: incular_platform::HapticFeedbackType) {
+        let handler = self.0.borrow().clone();
+        if let Some(handler) = handler {
+            handler(effect);
+        }
+    }
+}
+
+type SemanticEventHandler = Rc<dyn Fn(Option<SemanticNodeId>, incular_platform::SemanticsEvent)>;
+
+#[derive(Clone, Default)]
+pub(crate) struct SemanticEventSink(Rc<RefCell<Option<SemanticEventHandler>>>);
+
+impl SemanticEventSink {
+    pub(crate) fn is_bound(&self) -> bool {
+        self.0.borrow().is_some()
+    }
+
+    pub(crate) fn emit(
+        &self,
+        node: Option<SemanticNodeId>,
+        event: incular_platform::SemanticsEvent,
+    ) {
+        let handler = self.0.borrow().clone();
+        if let Some(handler) = handler {
+            handler(node, event);
+        }
+    }
+}
+
 /// Sequence numbering widget trees so scroll-attachment owners stay
 /// distinct across trees (and runtimes) even when arena indices overlap.
 static TREE_SEQUENCE: IdGenerator = IdGenerator::new();
@@ -39,9 +86,9 @@ use incular_rendering::{
 };
 use incular_scroll::{
     ActivityOrigin, AttachmentConflict, FlingSimulation, MetricAttachment, MetricOwner,
-    OwnedActivity, ScrollController, ScrollNotification, ScrollNotificationSubscription,
-    ScrollPhysics, ScrollbarGeometry, SliverConstraints, ViewportMetricsUpdate,
-    scrollbar_geometry_for_axis,
+    OwnedActivity, ScrollController, ScrollDragDetails, ScrollNotification,
+    ScrollNotificationSubscription, ScrollPhysics, ScrollbarGeometry, SliverConstraints,
+    ViewportMetricsUpdate, scrollbar_geometry_for_axis,
 };
 use incular_semantics::{
     Role as SemanticRole, SemanticActionKind, SemanticNode, SemanticNodeId, SemanticState,
@@ -69,7 +116,6 @@ use crate::advanced_scrolling::{
 use crate::compositing::ShaderCallback;
 use crate::drag_drop::{DragSessionId, RetainedDragSource, RetainedDragTarget};
 use crate::external_drop::{ExternalDropTargetBinding, ExternalDropTargetMarker};
-use crate::fast_hash::{FastHashMap, FastHashSet};
 use crate::focus_keyboard::FocusTraversalPolicyKind;
 use crate::gestures::{
     DragEndDetails, DragStartDetails, DragUpdateDetails, FlingLimits, GestureAction, GestureArena,
@@ -92,34 +138,52 @@ use crate::selection::{
     SelectableChildPolicy, SelectionAreaController, SelectionContainerDelegate,
     SelectionListenerNotifier,
 };
+use incular_core::fast_hash::{FastHashMap, FastHashSet};
 
 mod autofill;
+mod back_route;
+#[cfg(debug_assertions)]
+pub(crate) mod build_invalidation;
+mod builder_diagnostics;
+pub use builder_diagnostics::debug_widget_builder_value;
 mod context;
+pub(crate) use context::InheritedFocusNode;
 mod departing;
-mod explicit_scrollbar;
 mod descriptors;
+mod editable_overlays;
+mod explicit_scrollbar;
 mod external_drop;
 mod flex_overflow;
 mod focus;
 mod focus_reading_order;
 pub use focus::{DirectionalFocusResolution, SequentialFocusResolution};
 mod global_keys;
+pub(crate) mod hit_index;
+pub use global_keys::{
+    GlobalKeyLifecycleEvent, GlobalKeyLifecyclePhase, GlobalKeyLifecycleTrace,
+    debug_children_have_duplicate_keys, debug_items_have_duplicate_keys,
+};
+mod object_keys;
+pub use object_keys::GlobalObjectKey;
 mod interaction;
-mod scroll_contacts;
-mod pan_zoom;
 mod invariants;
 mod layout;
 mod painting;
+mod pan_zoom;
+pub(crate) mod password_echo;
+mod scroll_contacts;
+pub(crate) use painting::image_picture_bounds;
+mod custom_painter_repaints;
 mod raw_input;
 mod reconciliation;
-mod custom_painter_repaints;
-mod sliver_layer_scopes;
 mod rendering;
 mod retained;
 mod retained_state;
-pub(crate) use retained_state::RetainedState;
-mod semantics;
+mod sliver_layer_scopes;
+pub(crate) use retained_state::{RetainedSlot, RetainedState};
+mod selection_events;
 mod selection_order;
+mod semantics;
 mod specs;
 mod text;
 pub use text::FloatingCaretGeometry;
@@ -127,45 +191,54 @@ pub use text::{TextEditingCallback, TextEditingCallbackError};
 mod values;
 mod widget;
 
-/// Central stack policy for the small set of tree algorithms whose shape is
-/// naturally recursive (layout, paint, semantic grouping, and compatible
-/// subtree reconciliation). Bookkeeping traversals must use explicit work
-/// stacks instead of calling this helper.
-#[inline]
-pub(super) fn with_recursive_tree_stack<R>(f: impl FnOnce() -> R) -> R {
-    const RED_ZONE_BYTES: usize = 128 * 1024;
-    const STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
-    stacker::maybe_grow(RED_ZONE_BYTES, STACK_SEGMENT_BYTES, f)
-}
+mod stack;
+pub(super) use stack::with_recursive_tree_stack;
 
 pub(crate) use context::LayoutBuilderCallback;
-pub use context::{BuildContext, InheritedScopeValue};
+pub(crate) use context::MediaQueryTextScale;
+pub use context::{
+    BuildContext, DisposableBuildContext, DisposableBuildContextError, InheritedScopeValue,
+    RawGestureLayoutError, debug_check_has_media_query, debug_check_has_table,
+    debug_check_has_widgets_localizations,
+};
+pub(crate) use context::{missing_media_query, missing_widgets_localizations};
 pub use descriptors::*;
 pub(crate) use specs::WidgetKind;
 pub use specs::{
     AnimationRetargetBridge, ButtonSpec, ExplicitSemantics, FrameDelegate, FrameGeometry,
     FrameTick, RasterSourceEffects, TextFieldSpec,
 };
-pub(crate) use specs::{ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy};
+pub(crate) use specs::{
+    ChildLayoutMode, DecorationHitGeometry, DirectionRequirement, GestureSemanticPolicy,
+};
 use specs::{SemanticCallbacks, SemanticProperties};
 
 use semantics::widget_text;
 pub(crate) use widget::WidgetType;
 use widget::{
-    enforced_constraints, fractional_constraints, physical_scroll_offset, scroll_constraints,
-    scroll_delta_for_axis, scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor,
-    sliver_viewport_size, unconstrained_constraints,
+    fractional_constraints, physical_scroll_offset, scroll_constraints, scroll_delta_for_axis,
+    scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor, sliver_mirror_origin,
+    sliver_precision_origin, sliver_scroll_translation, sliver_viewport_size,
+    unconstrained_constraints,
 };
 
+pub use flex_overflow::{ConstraintOverflowDiagnostic, FlexOverflowDiagnostic};
 #[doc(hidden)]
 pub use invariants::{InvariantCategory, InvariantViolation};
-pub use flex_overflow::{ConstraintOverflowDiagnostic, FlexOverflowDiagnostic};
+#[cfg(debug_assertions)]
+mod debug_clip_shapes;
 #[cfg(debug_assertions)]
 mod debug_focus_boxes;
 #[cfg(debug_assertions)]
 mod debug_overflow_indicator;
-pub use painting::PointerHitTest;
+mod image_paint_diagnostics;
+pub use image_paint_diagnostics::{
+    DEFAULT_DEBUG_IMAGE_OVERHEAD_ALLOWANCE, DebugOversizedImages, ImagePaintObserver,
+    ImagePaintSizeInfo, OversizedImageObserver, OversizedImageWarning,
+};
+pub use painting::{PointerHitTest, SliverPaddingHit};
 pub use rendering::{image_fit_rects, image_repeat_destinations, render_kind};
+pub(crate) use retained::performance_overlay_mount;
 pub use retained::{PERFORMANCE_OVERLAY_KEY, performance_overlay_placeholder};
 pub use values::*;
 pub use widget::Widget;
@@ -244,6 +317,13 @@ pub struct Diagnostics {
     /// Compositor-only mutations (transform/opacity/effect) that skipped
     /// BUILD/LAYOUT/PAINT entirely.
     pub compositor_only_updates: u64,
+    /// Semantic nodes a semantics pass re-collected into the retained graph.
+    /// A targeted update re-collects only the dirty node's boundary path.
+    pub semantics_nodes_assembled: u64,
+    /// Elements a semantics pass entered. Only elements on a path to a
+    /// marked one are entered below a kept child list, so changing one
+    /// child's text adds its path, not its siblings.
+    pub semantics_visits: u64,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum GeneratedChildIdentity {
@@ -258,17 +338,53 @@ pub enum TreeError {
     WarmUpFrameInProgress,
     #[error("element {0:?} is not mounted")]
     MissingElement(ElementId),
+    /// The named traversal edge points under its own physical subtree.
+    #[error(
+        "The traversalParent {parent_index} cannot be the child of the traversalChild {child_index} in hit-test order",
+        parent_index = .parent.0.index(),
+        child_index = .child.0.index()
+    )]
+    InvalidSemanticTraversalParent { parent: ElementId, child: ElementId },
+    /// A published expandable node is inconsistent with its offered actions.
+    #[error("{reason}")]
+    InvalidExpandableSemantics {
+        element: ElementId,
+        reason: &'static str,
+    },
+    #[error(transparent)]
+    DuplicateChildSemanticsConfiguration(
+        #[from] incular_semantics::DuplicateChildSemanticsConfiguration,
+    ),
+    #[error("the child semantics delegate returned a configuration that was not supplied to it")]
+    ForeignChildSemanticsConfiguration,
     #[error("the source and destination are not in the same render tree")]
     UnrelatedRenderTrees,
-    #[error(
-        "duplicate sibling key {key:?}{}",
-        .parent.map_or_else(String::new, |parent| format!(" under parent {parent:?}"))
-    )]
-    DuplicateKey { key: Key, parent: Option<ElementId> },
+    #[error("the element transform includes perspective; use the paint matrix or point conversion")]
+    NonAffineElementTransform,
+    #[error("{}", global_keys::format_duplicate_sibling_key(.key, *.parent, .parent_description.as_deref()))]
+    DuplicateKey {
+        key: Key,
+        parent: Option<ElementId>,
+        /// Description of the incoming parent, even before it has an element.
+        parent_description: Option<Box<str>>,
+    },
     /// Two widgets carry the same [`GlobalKey`] in one build. Flutter
     /// reports the same as a duplicate `GlobalKey` in the widget tree.
-    #[error("duplicate global key {key:?} in one build")]
-    DuplicateGlobalKey { key: Key },
+    #[error("{}", global_keys::format_duplicate_global_key(.key, .parents.as_deref()))]
+    DuplicateGlobalKey {
+        key: Key,
+        /// Immediate owners of both declarations when known.
+        parents: Option<Box<[String; 2]>>,
+    },
+    /// One controller cannot drive two mounted overlay portals, even in distinct views.
+    #[error(
+        "Failed to attach OverlayPortalController at {attempted:?}. It is already attached to {owner:?} in widget tree {owner_tree}."
+    )]
+    DuplicateOverlayPortalController {
+        owner_tree: u64,
+        owner: ElementId,
+        attempted: ElementId,
+    },
     /// A second live viewport attempted to attach a scroll controller
     /// that already drives another viewport. One offset/extent record
     /// cannot silently stand for unrelated viewports: the owner keeps its
@@ -295,6 +411,18 @@ pub enum TreeError {
         #[source]
         source: Box<TreeError>,
     },
+    #[doc(hidden)]
+    #[error("{widget} was given unbounded {dimension} during layout")]
+    UnboundedPreviewLayout {
+        widget: &'static str,
+        dimension: &'static str,
+    },
+    #[doc(hidden)]
+    #[error("{0}")]
+    PreviewLayoutCallback(String),
+    /// A structured render layout diagnostic with summary, description, and hints.
+    #[error(transparent)]
+    LayoutDiagnostics(incular_core::FlutterError),
     #[error("invalid {widget} configuration: {reason}")]
     InvalidWidgetConfiguration {
         widget: &'static str,
@@ -303,11 +431,15 @@ pub enum TreeError {
     /// A follower cannot depend on a leader inside its own subtree.
     #[error("LeaderLayer anchor must come before FollowerLayer in paint order")]
     LeaderAfterFollower,
+    /// A debug frame ended with two attached leaders on one link.
+    #[error("Multiple LeaderLayers still use the same LayerLink after the frame")]
+    DuplicateLeaderLink,
     /// A debug Flex layout cannot distribute remaining space if its parent
     /// leaves the main axis unbounded.
     #[error(
-        "RenderFlex children have non-zero flex but incoming {dimension} constraints are unbounded; \
-         supply a finite {dimension}, or use MainAxisSize::Min with FlexFit::Loose"
+        "RenderFlex children have non-zero flex but incoming {dimension} constraints are unbounded \
+         (first affected child: {child_index}).\nSee also: Constrain the flex to a finite {dimension}, \
+         or shrink-wrap with MainAxisSize::Min and give each flexible child FlexFit::Loose."
     )]
     UnboundedFlex {
         dimension: &'static str,
@@ -340,6 +472,7 @@ pub enum TreeError {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum AdvancedChildKey {
     Wheel(usize),
+    SignedWheel(i64),
     TwoDimensional(ChildVicinity),
     Sheet,
 }
@@ -360,7 +493,7 @@ pub struct Element {
     render_context: DependencyContext,
     /// Environment supplied directly by this element, if any. The value lives
     /// in the retained BuildContext environment rather than an ambient stack.
-    environment_override: Option<InheritedScopeValue>,
+    environment_override: Option<Box<InheritedScopeValue>>,
     /// Whether this element cuts off all environments installed above it.
     environment_boundary: bool,
     /// A retained Focus attempts autofocus once per attachment.
@@ -374,6 +507,7 @@ pub struct Element {
 
 #[derive(Default)]
 struct ElementScrollingState {
+    restoration: Option<Box<ViewportRestorationBinding>>,
     /// Parallel to `children` for a sliver viewport. IDs are viewport-scoped
     /// and remain stable while the cache window moves.
     sliver_child_ids: Vec<SliverChildId>,
@@ -389,9 +523,50 @@ struct ElementScrollingState {
     advanced_child_keys: Vec<AdvancedChildKey>,
     sliver_delegate_revision: u64,
     sliver_scroll_revision: u64,
+    packed_grids: Option<Box<PackedGridColumns>>,
+    /// Offset used by the last completed sliver layout.
+    sliver_layout_offset: Option<f32>,
+    scoped_media_rows: Option<Box<SliverScopedMediaRows>>,
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
+}
+
+/// Full scope paths and physical column counts for packed grids. Reuse
+/// both buffers so ordinary scrolling does not allocate a reflow journal.
+#[derive(Default)]
+struct PackedGridColumns {
+    last: Vec<crate::scrolling::PackedGridReport>,
+    scratch: Vec<crate::scrolling::PackedGridReport>,
+}
+
+/// Owns only the binding installed by this viewport, not one supplied by a
+/// controller elsewhere. Clearing or unmounting does not erase saved data.
+struct ViewportRestorationBinding {
+    scope: incular_core::RestorationScope,
+    controller: ScrollController,
+    key: incular_core::RestorationKey,
+    page_fraction: Option<f32>,
+}
+
+impl Drop for ViewportRestorationBinding {
+    fn drop(&mut self) {
+        self.controller
+            .unbind_restoration_if(&self.scope, &self.key);
+    }
+}
+
+/// Retains transparent MediaQuery wrappers while lazy rows stay materialized.
+struct SliverScopedMediaRows {
+    axis: Axis,
+    sweep: bool,
+    descriptors: FastHashMap<SliverChildId, ScopedMediaRow>,
+}
+
+struct ScopedMediaRow {
+    unscoped: Widget,
+    scoped: Widget,
+    seen: bool,
 }
 
 /// A scroll view's overscroll indicator with the subscription that feeds it.
@@ -415,11 +590,14 @@ struct IndexedVisibilityBinding {
 /// layout builder can coexist with scrolling state without enlarging every node.
 #[derive(Default)]
 struct ElementAuxiliaryState {
+    last_visible_content_sensitivity: Option<incular_config::ContentSensitivity>,
     /// RAII registrations are rebuilt after layout so lazy children are included.
     notification_subscriptions: Vec<ScrollNotificationSubscription>,
     /// The overscroll indicator of a scroll view that paints one, fed by its own
     /// notifications and kept apart from the notification listeners above.
     overscroll_indicator: Option<OverscrollIndicatorRegistration>,
+    /// Horizontal then vertical. Desktop and undecorated grids allocate no pair.
+    grid_overscroll_indicators: Option<Box<[Option<OverscrollIndicatorRegistration>; 2]>>,
     action_listener_registrations: Option<incular_gestures::ActionListenerRegistrations>,
     edit_transform_subscription: Option<incular_core::reactivity::Subscription>,
     edit_changed_subscription: Option<incular_text::TextEditingSubscription>,
@@ -430,10 +608,22 @@ struct ElementAuxiliaryState {
     spell_check_session: Option<Rc<crate::spell_check::SpellCheckSession>>,
     native_spell_checker: Option<Rc<dyn incular_platform::SpellCheckService>>,
     spell_check_refresh_on_enable: bool,
+    #[cfg(debug_assertions)]
+    unavailable_spell_check_notice: Option<Rc<()>>,
     layout_builder_constraints: Option<Constraints>,
     layout_builder_revision: u64,
+    dependency_effect: Option<Box<DependencyEffectState>>,
+    preview_layout_failure: Option<crate::widget_previews::PreviewLayoutFailure>,
     indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
     implicit_keep_alive: Option<crate::advanced_slivers::ImplicitAutomaticKeepAlive>,
+    /// Tracked only while debug allocation observers exist at mount time.
+    #[cfg(debug_assertions)]
+    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+struct DependencyEffectState {
+    context: DependencyContext,
+    pending: bool,
 }
 
 impl Element {
@@ -449,8 +639,10 @@ impl Element {
 
     fn reset_layout_builder_state(&mut self) {
         if let Some(state) = self.auxiliary_state.as_mut() {
+            LAYOUT_BUILDER_RESETS.set(LAYOUT_BUILDER_RESETS.get().wrapping_add(1));
             state.layout_builder_constraints = None;
             state.layout_builder_revision = 0;
+            state.preview_layout_failure = None;
         }
     }
 
@@ -592,10 +784,20 @@ impl InvalidationCause {
         }
     }
 }
+/// States of Flutter visibility that have different child wrapper identity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum VisibilityRetentionTopology {
+    MaintainedSize,
+    Offstage,
+    OffstageWithTickerGate,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HiddenLayout {
     Offstage,
     PreserveSpace,
+    SkipMeasure,
 }
 
 /// Receives a child's laid-out size. Framework widgets use it the way
@@ -629,6 +831,9 @@ pub(crate) struct HiddenVisibility {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextFieldRender {
     pub(crate) controller: TextEditingController,
+    pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
+    pub(crate) inline: Option<InlinePlaceholders>,
+    pub(crate) has_editable_overlays: bool,
     pub(crate) desired: Size,
     pub(crate) style: TextStyle,
     pub(crate) input_font_size: Option<f32>,
@@ -640,8 +845,11 @@ pub struct TextFieldRender {
     pub(crate) content_padding: incular_config::EdgeInsets,
     pub(crate) clip_behavior: incular_config::Clip,
     pub(crate) fixed_scroll_offset: Option<f32>,
+    pub(crate) scroll_controller: Option<incular_scroll::ScrollController>,
+    pub(crate) scroll_physics: Option<incular_scroll::ScrollPhysics>,
     pub(crate) allow_implicit_caret_scrolling: bool,
     pub(crate) multiline: bool,
+    pub(crate) center_single_line: bool,
     pub(crate) min_lines: Option<usize>,
     pub(crate) max_lines: Option<usize>,
     pub(crate) expands: bool,
@@ -660,6 +868,8 @@ pub struct TextFieldRender {
     pub(crate) cursor_opacity_animates: bool,
     pub(crate) show_cursor: bool,
     pub(crate) paint_cursor_above_text: bool,
+    pub(crate) painters: Option<Rc<crate::editable_paint::EditorPainters>>,
+    pub(crate) selection_handle_links: Option<Rc<[incular_rendering::LayerLink; 2]>>,
     pub(crate) cursor_color: Color,
     pub(crate) background_cursor_color: Option<Color>,
     pub(crate) selection_color: Option<Color>,
@@ -671,6 +881,41 @@ pub struct TextFieldRender {
     /// `misspelledTextStyle` of an enabled configuration with a service).
     pub(crate) misspelled_text_style: Option<TextStyle>,
     pub(crate) paragraph_layout: bool,
+}
+
+/// A compact paragraph policy so adding a width basis does not grow every
+/// retained render descriptor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ParagraphWidthPolicy {
+    WrapParent,
+    WrapLongestLine,
+    NoWrapParent,
+    NoWrapLongestLine,
+}
+
+impl ParagraphWidthPolicy {
+    pub(crate) fn new(wrap: bool, basis: incular_text::TextWidthBasis) -> Self {
+        use incular_text::TextWidthBasis;
+        match (wrap, basis) {
+            (true, TextWidthBasis::Parent) => Self::WrapParent,
+            (true, TextWidthBasis::LongestLine) => Self::WrapLongestLine,
+            (false, TextWidthBasis::Parent) => Self::NoWrapParent,
+            (false, TextWidthBasis::LongestLine) => Self::NoWrapLongestLine,
+        }
+    }
+
+    pub fn soft_wrap(self) -> bool {
+        matches!(self, Self::WrapParent | Self::WrapLongestLine)
+    }
+
+    pub fn basis(self) -> incular_text::TextWidthBasis {
+        match self {
+            Self::WrapParent | Self::NoWrapParent => incular_text::TextWidthBasis::Parent,
+            Self::WrapLongestLine | Self::NoWrapLongestLine => {
+                incular_text::TextWidthBasis::LongestLine
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -688,6 +933,7 @@ pub enum RenderKind {
     CustomPaint {
         desired: Option<Size>,
         display_list: DisplayList,
+        tight_bounds: Option<Rect>,
         painter: Option<crate::painting_effects::PainterDelegate>,
     },
     Colored {
@@ -699,6 +945,9 @@ pub enum RenderKind {
         background: Option<Brush>,
         border: Option<Border>,
         radius: CornerRadii,
+        paint_position: crate::DecorationPosition,
+        has_content: bool,
+        has_paint_child: bool,
         /// Flutter BoxDecoration's opaque inside outline covers this inset.
         background_inset: f32,
     },
@@ -726,6 +975,7 @@ pub enum RenderKind {
     },
     Constrained {
         constraints: Constraints,
+        fill_axes: (bool, bool),
     },
     Limited {
         max_width: f32,
@@ -759,8 +1009,12 @@ pub enum RenderKind {
     },
     Baseline {
         baseline: f32,
+        baseline_type: incular_text::TextBaseline,
     },
     RepaintBoundary,
+    ConditionalRepaintBoundary {
+        enabled: bool,
+    },
     AnimationTicker {
         controller: AnimationController,
         auto_start: bool,
@@ -778,10 +1032,12 @@ pub enum RenderKind {
     Flex {
         flex: incular_layout::Flex,
         clip_behavior: Clip,
+        text_baseline: Option<incular_text::TextBaseline>,
     },
     Flexible {
         flex: u32,
         fit: incular_config::FlexFit,
+        is_expanded: bool,
     },
     ListBody {
         direction: AxisDirection,
@@ -807,6 +1063,9 @@ pub enum RenderKind {
         border: Option<Rc<crate::TableBorder>>,
         default_vertical_alignment: incular_layout::TableCellVerticalAlignment,
         text_direction: TextDirection,
+        text_baseline: Option<incular_text::TextBaseline>,
+        row_decoration_slots: Option<Rc<Vec<usize>>>,
+        sparse_grid: Option<Rc<crate::layout::table::SparseTableGrid>>,
     },
     Stack {
         stack: incular_layout::Stack,
@@ -854,6 +1113,7 @@ pub enum RenderKind {
     Visibility {
         visible: bool,
         maintain_size: bool,
+        skip_hidden_measure: bool,
         /// Flutter `maintainInteractivity`: a hidden child still receives
         /// pointer hits.
         interactive: bool,
@@ -869,9 +1129,12 @@ pub enum RenderKind {
         style: Arc<TextStyle>,
         align: TextAlign,
         text_direction: TextDirection,
-        soft_wrap: bool,
+        width_policy: ParagraphWidthPolicy,
         max_lines: Option<usize>,
         overflow: TextOverflow,
+        /// View pixels per logical pixel, separate from text scaling.
+        device_pixel_ratio: f64,
+        selection_color: Color,
         height_behavior: TextHeightBehavior,
         hyphens: incular_text::Hyphens,
         /// Per-span styles of a rich paragraph (`text` is their flattened text).
@@ -896,6 +1159,7 @@ pub enum RenderKind {
     },
     Image {
         image: Option<ImageHandle>,
+        debug_image_label: Option<Arc<str>>,
         width: Option<f32>,
         height: Option<f32>,
         scale: f32,
@@ -903,6 +1167,7 @@ pub enum RenderKind {
         repeat: ImageRepeat,
         alignment: Alignment,
         sampling: ImageSampling,
+        is_anti_alias: bool,
         blend_mode: BlendMode,
         center_slice: Option<Rect>,
         flip_horizontally: bool,
@@ -912,6 +1177,9 @@ pub enum RenderKind {
     TextField(Box<TextFieldRender>),
     Scroll {
         controller: ScrollController,
+        restoration_bucket: Option<Rc<incular_core::RestorationScope>>,
+        uses_primary_scope: bool,
+        owns_scroll_position: bool,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,
@@ -921,8 +1189,10 @@ pub enum RenderKind {
     },
     RawScrollbar {
         controller: ScrollController,
-        style: RawScrollbarStyle,
+        style: Rc<RawScrollbarStyle>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
+        notification_snapshot:
+            Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot>,
         text_direction: TextDirection,
     },
     ListWheelScrollView {
@@ -957,12 +1227,17 @@ pub enum RenderKind {
     },
     Transform {
         transform: CoreTransform,
+        projection: Option<Rc<incular_core::Matrix4>>,
+        collapse_source_paint: bool,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
         fraction: Option<Offset>,
         transform_hit_tests: bool,
         slot: Option<crate::custom_layout::FlowSlot>,
         filter_quality: Option<incular_rendering::FilterQuality>,
+    },
+    InlineScale {
+        scale: f32,
     },
     Affine {
         controller: AffineController,
@@ -990,17 +1265,30 @@ pub enum RenderKind {
     Blur {
         sigma_x: f32,
         sigma_y: f32,
+        profile: incular_rendering::BlurProfile,
+        tile_mode: incular_rendering::TileMode,
+        sample_bounds: Option<Rect>,
         controller: Option<BlurController>,
+    },
+    ViewportStretch {
+        axis: Axis,
+        strength: f32,
     },
     DropShadow {
         offset: Offset,
         sigma_x: f32,
         sigma_y: f32,
         color: Color,
+        shadow_only: bool,
         controller: Option<DropShadowController>,
+    },
+    ImageFilterChain {
+        stages: Arc<[incular_rendering::ImageFilter]>,
+        enabled: bool,
     },
     ColorFiltered {
         filter: Box<ColorFilter>,
+        source_bounded: bool,
         controller: Option<ColorFilterController>,
     },
     Blend {
@@ -1035,6 +1323,63 @@ pub enum RenderKind {
     },
 }
 
+pub(crate) fn has_planar_perspective(matrix: &incular_core::Matrix4) -> bool {
+    let values = matrix.columns();
+    values[3] != 0. || values[7] != 0.
+}
+
+impl RenderKind {
+    pub(crate) fn collapses_source_matrix_paint(&self) -> bool {
+        matches!(
+            self,
+            Self::Transform {
+                collapse_source_paint: true,
+                ..
+            }
+        )
+    }
+
+    pub(crate) fn paint_affine_content(&self, transform: CoreTransform) -> CoreTransform {
+        if self.collapses_source_matrix_paint() {
+            CoreTransform::scale(0.)
+        } else {
+            transform
+        }
+    }
+
+    pub(crate) fn paint_projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
+        let matrix = self.projective_content(size)?;
+        Some(if self.collapses_source_matrix_paint() {
+            incular_core::Matrix4::ZERO
+        } else {
+            matrix
+        })
+    }
+
+    pub(crate) fn projective_content(&self, size: Size) -> Option<incular_core::Matrix4> {
+        use incular_core::Matrix4;
+        let Self::Transform {
+            projection: Some(matrix),
+            origin,
+            alignment,
+            ..
+        } = self
+        else {
+            return None;
+        };
+        let pivot = alignment
+            .map(|align| origin.unwrap_or(Offset::ZERO) + align.along_size(size))
+            .or(*origin)
+            .unwrap_or(Offset::new(size.width * 0.5, size.height * 0.5));
+        let (x, y) = (f64::from(pivot.x), f64::from(pivot.y));
+        Some(
+            Matrix4::translation(x, y, 0.)
+                .multiply(**matrix)
+                .multiply(Matrix4::translation(-x, -y, 0.)),
+        )
+    }
+}
+
 /// Snapshot of one sliver viewport. Semantic integration can expose
 /// `logical_item_count` plus these materialized item indices without creating
 /// one semantic node per logical item.
@@ -1043,6 +1388,11 @@ pub struct SliverViewportDiagnostics {
     pub logical_item_count: usize,
     pub materialized_range: std::ops::Range<usize>,
     pub materialized_item_count: usize,
+    /// Indices of children participating in layout, including cache rows.
+    /// In a compound viewport these are per-sliver indices.
+    pub laid_out_item_indices: Vec<usize>,
+    /// Indices of parked keep-alive children, retained but not laid out.
+    pub kept_alive_item_indices: Vec<usize>,
     pub scroll_offset: f32,
     pub viewport_extent: f32,
     pub cache_extent: f32,
@@ -1050,6 +1400,28 @@ pub struct SliverViewportDiagnostics {
     pub render_object_count: usize,
     pub picture_layer_count: usize,
 }
+#[derive(Clone, Copy)]
+struct ScrollDragRelease {
+    velocity: f32,
+    details: ScrollDragDetails,
+}
+
+/// Shared by the retained contact and its recognizer callbacks. Keeping
+/// the target next to the existing remainder avoids another allocation.
+struct ScrollDragDriver {
+    controller: RefCell<ScrollController>,
+    remainder: Cell<f32>,
+}
+
+impl ScrollDragDriver {
+    fn new(controller: &ScrollController) -> Rc<Self> {
+        Rc::new(Self {
+            controller: RefCell::new(controller.clone()),
+            remainder: Cell::new(0.),
+        })
+    }
+}
+
 /// Retained touch-drag scroll state for one gesture stream: the arena
 /// member carrying its slop mechanics, the controller captured at press
 /// time, the physics captured with it, the release velocity observed by
@@ -1063,8 +1435,11 @@ struct ScrollBracket {
     controller: ScrollController,
     attachment: u64,
     physics: ScrollPhysics,
-    end_velocity: Rc<Cell<Option<f32>>>,
+    release: Rc<Cell<Option<ScrollDragRelease>>>,
     activity: Option<OwnedActivity>,
+    /// When the body owns a coordinated drag, its header still observes
+    /// the same activity without participating in remainder routing.
+    nested_header_activity: Option<(ScrollController, OwnedActivity)>,
     /// Axis the gesture accepted for (the innermost viewport's axis).
     /// Remainder routing propagates along this axis only; ancestors on
     /// another axis are skipped transparently, never consuming.
@@ -1072,7 +1447,7 @@ struct ScrollBracket {
     /// Physical remainder the innermost drive could not consume, along
     /// [`ScrollBracket::axis`]. Written by the recognizer callback,
     /// taken by the tree for outward routing after each motion action.
-    remainder: Rc<Cell<f32>>,
+    drag_driver: Rc<ScrollDragDriver>,
     /// Ancestor scrollable viewports, innermost ancestor first, each
     /// with the activity this stream opened on it, if any.
     outer: Vec<NestedDrive>,
@@ -1081,6 +1456,29 @@ struct ScrollBracket {
     /// so a vertical drag over a horizontal list scrolls the page). When the
     /// drag starts on that axis it replaces the fields above.
     cross: Option<Box<CrossScroll>>,
+    grid_axis_resolution: GridAxisResolution,
+    /// A weighted or free grid pan drives its horizontal position in
+    /// parallel with the main (vertical) bracket.
+    parallel_grid: Option<ParallelGridDrive>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GridAxisResolution {
+    Contested,
+    TwoAxes,
+    RemainingAxis,
+}
+
+struct ParallelGridDrive {
+    attachment: u64,
+    pan: Rc<GridPanContact>,
+    release: Rc<Cell<Option<ScrollDragRelease>>>,
+}
+
+struct GridPanContact {
+    mode: Cell<crate::DiagonalDragBehavior>,
+    origin: Cell<Option<Offset>>,
+    locked: Cell<Option<Axis>>,
 }
 
 /// The cross-axis drive of a [`ScrollBracket`], adopted when the drag starts
@@ -1090,9 +1488,9 @@ struct CrossScroll {
     controller: ScrollController,
     attachment: u64,
     physics: ScrollPhysics,
-    end_velocity: Rc<Cell<Option<f32>>>,
+    release: Rc<Cell<Option<ScrollDragRelease>>>,
     axis: Axis,
-    remainder: Rc<Cell<f32>>,
+    drag_driver: Rc<ScrollDragDriver>,
     outer: Vec<NestedDrive>,
 }
 
@@ -1115,6 +1513,58 @@ struct FlingFrame {
     settled: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ScrollFlingGeometry {
+    OrdinaryClamping((f32, f32, f32)),
+    Nested((f32, f32, f32)),
+    Rebound((f32, f32, f32)),
+}
+
+enum ScrollTickerMotion {
+    BuiltIn(FlingSimulation),
+    Custom {
+        simulation: Box<dyn incular_animation::Simulation>,
+        move_to: Option<
+            Box<dyn Fn(incular_scroll::ScrollDriveSample) -> incular_scroll::ScrollDriveMove>,
+        >,
+    },
+}
+
+impl From<FlingSimulation> for ScrollTickerMotion {
+    fn from(simulation: FlingSimulation) -> Self {
+        Self::BuiltIn(simulation)
+    }
+}
+
+impl ScrollTickerMotion {
+    fn x(&self, seconds: f32) -> f32 {
+        match self {
+            Self::BuiltIn(value) => value.x(seconds),
+            Self::Custom { simulation, .. } => {
+                simulation.position(std::time::Duration::from_secs_f32(seconds))
+            }
+        }
+    }
+
+    fn dx(&self, seconds: f32) -> f32 {
+        match self {
+            Self::BuiltIn(value) => value.dx(seconds),
+            Self::Custom { simulation, .. } => {
+                simulation.velocity(std::time::Duration::from_secs_f32(seconds))
+            }
+        }
+    }
+
+    fn is_done(&self, seconds: f32) -> bool {
+        match self {
+            Self::BuiltIn(value) => value.is_done(seconds),
+            Self::Custom { simulation, .. } => {
+                simulation.is_done(std::time::Duration::from_secs_f32(seconds))
+            }
+        }
+    }
+}
+
 /// Retained ballistic tenure transferred from a drag release: the same
 /// activity token continues (no `End`/`Start` churn at handoff), pumped
 /// by the runtime clock until settle, takeover, or teardown.
@@ -1125,10 +1575,15 @@ struct ScrollFlingDriver {
     _completion: Option<incular_scroll::ScrollAnimationSignal>,
     /// The ballistic simulation (`createBallisticSimulation`), evaluated at
     /// the time elapsed since [`Self::started`].
-    simulation: FlingSimulation,
+    simulation: ScrollTickerMotion,
     /// Whether the simulation may carry the offset beyond the content
     /// (bouncing physics); clamping physics clamp every step.
     overscroll: bool,
+    /// Bounds-dependent simulations restart at their current velocity when
+    /// the viewport's scroll geometry changes.
+    geometry: Option<ScrollFlingGeometry>,
+    /// The caller's simulation may deliberately begin at different pixels.
+    sample_initial_origin: bool,
     /// Flutter BallisticScrollActivity inherits this from its predecessor;
     /// a driven animateTo always suppresses hits on viewport children.
     ignores_child_pointers: bool,
@@ -1169,6 +1624,7 @@ struct ScrollbarDrag {
     /// Pointer position relative to the rendered thumb's top, fixed for this
     /// captured gesture. Keeping this anchor avoids snapping on a thumb press.
     grab_offset: f32,
+    motion: crate::advanced_scrolling::raw_scrollbar::ThumbDragMotion,
 }
 
 /// Snapshot of the active thumb drag for deterministic diagnostics.
@@ -1189,6 +1645,7 @@ struct SemanticBuild {
     value: Option<String>,
     description: Option<String>,
     bounds: Rect,
+    reveal_bounds: Option<Rect>,
     state: SemanticState,
     actions: Vec<SemanticActionKind>,
 }
@@ -1203,6 +1660,15 @@ enum RetainedGestureKind {
     ForcePress,
 }
 
+/// A force selection dispatched by the standard editor gesture builder.
+#[doc(hidden)]
+#[derive(Clone, Copy)]
+pub struct EditorForceSelection {
+    pub field: ElementId,
+    pub position: Offset,
+    pub starting: bool,
+}
+
 /// A force-press arena member: the recognizer and the transform from
 /// window to the detector's local coordinates.
 struct ForcePressMember {
@@ -1211,6 +1677,7 @@ struct ForcePressMember {
     local: Option<CoreTransform>,
     /// The pointer whose stream this member belongs to.
     pointer: u64,
+    editor: bool,
 }
 
 struct ActiveGestureMember {
@@ -1223,9 +1690,19 @@ struct ActiveGestureMember {
     on_cancel: Option<Rc<dyn Fn()>>,
 }
 
+#[derive(Clone, Copy)]
+struct RuntimeSelectionDrag {
+    member: GestureArenaMember,
+    defer_press: bool,
+}
+
 struct ActiveGesture {
     element: ElementId,
     members: Vec<ActiveGestureMember>,
+    /// The arena chooses a drag; the runtime applies the selected range.
+    selectable_drag: Option<RuntimeSelectionDrag>,
+    /// An inline text recognizer captured at a literal glyph.
+    paragraph_gesture: Option<ElementId>,
     cancelled_elements: FastHashSet<ElementId>,
     start: Offset,
     /// An accepted Draggable attempt that found its source at capacity.
@@ -1237,6 +1714,7 @@ struct ActiveGesture {
     /// The press landed on a button below every detector on the route,
     /// so the detectors left their tap recognizers to the button.
     yields_taps: bool,
+    projected_secondary_tap: bool,
 }
 
 /// Flutter's tap recognizer has one primary contact per mounted detector,
@@ -1244,6 +1722,11 @@ struct ActiveGesture {
 struct MountedTapContacts {
     primary: Option<GestureArenaKey>,
     additional: Vec<GestureArenaKey>,
+}
+
+struct ParagraphTapMemory {
+    recognizer: incular_text::TextSpanGesture,
+    memory: Rc<Cell<incular_gestures::TapMemory>>,
 }
 
 struct ActiveTrackpadGesture {
@@ -1260,12 +1743,18 @@ struct ActiveRawGestureMember {
 struct ActiveRawGesture {
     element: ElementId,
     members: Vec<ActiveRawGestureMember>,
+    // Most contacts do not resolve on Down. Allocate the action only for
+    // the rare eager winner and keep the common capture compact.
+    eager_down: Option<Box<(GestureArenaMember, GestureAction)>>,
 }
 
 struct ActiveDrag {
     session: DragSessionId,
     source: Rc<dyn RetainedDragSource>,
-    source_element: ElementId,
+    member: GestureArenaMember,
+    /// The source can disappear while its owning overlay is still mounted.
+    source_element: Option<ElementId>,
+    feedback_host: Option<ElementId>,
     /// The target that accepted the payload (Flutter `_activeTarget`).
     target: Option<(ElementId, Rc<dyn RetainedDragTarget>)>,
     /// Every target the pointer has entered, innermost first, including the
@@ -1292,6 +1781,14 @@ fn disposition_for(
         .iter()
         .find(|entry| entry.member == member)
         .map_or(GestureDisposition::Cancelled, |entry| entry.disposition)
+}
+
+/// One independently selectable source range. A rich paragraph can own
+/// several members interleaved with the members of its inline widgets.
+#[derive(Clone, Copy, Debug)]
+struct SelectionMember {
+    element: ElementId,
+    range: incular_text::TextRange,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1332,6 +1829,25 @@ struct StaticSelection {
     area: ElementId,
     anchor: StaticSelectionPoint,
     extent: StaticSelectionPoint,
+}
+
+/// Retains a selected descendant while its lazy viewport parks the row.
+struct SelectionKeepAlive {
+    handle: crate::KeepAliveHandle,
+    route: crate::notification::NotificationRoute,
+    seen: bool,
+}
+
+impl Drop for SelectionKeepAlive {
+    fn drop(&mut self) {
+        self.handle.release();
+    }
+}
+
+/// Fragment-local carets left by a keyboard edge that moved across a region.
+struct KeyboardSelectionCarets {
+    selection: StaticSelection,
+    collapsed: Vec<StaticSelectionPoint>,
 }
 
 #[cfg(feature = "devtools")]
@@ -1396,10 +1912,26 @@ impl DeepTraceCapture {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
+struct RenderedOverlaySpace {
+    host: RenderObjectId,
+    paint_to_view: CoreTransform,
+    graft: Option<MeasuredOverlayGraft>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct MeasuredOverlayGraft {
+    declaration: RenderObjectId,
+    stack: RenderObjectId,
+    entry: RenderObjectId,
+}
+
+pub use incular_gestures::PointerLocalTransform;
+
+#[derive(Clone)]
 struct RawPointerRouteEntry {
     element: ElementId,
-    world_to_local: Option<CoreTransform>,
+    world_to_local: Option<PointerLocalTransform>,
 }
 
 struct RawPointerRoute {
@@ -1416,6 +1948,45 @@ struct DeferredSingleTap {
     live_tap_buttons: Option<u32>,
     double_tap_owner: ElementId,
     deadline: Instant,
+}
+
+/// Cached source map for a custom editable's literal span tree. Ordinary
+/// fields pay no mapping or run-shaping cost.
+#[derive(Debug, PartialEq)]
+pub(crate) struct EditableLiteralSpans {
+    plain: String,
+    hits: Arc<ParagraphMouseSpans>,
+    semantics: semantics::paragraph::EditableSpanSemantics,
+}
+
+impl EditableLiteralSpans {
+    fn new(plain: String, hits: Arc<ParagraphMouseSpans>) -> Self {
+        let semantics = semantics::paragraph::EditableSpanSemantics::new(&hits.root, &plain);
+        Self {
+            plain,
+            hits,
+            semantics,
+        }
+    }
+
+    fn is_current(&self, controller: &TextEditingController) -> bool {
+        controller.preedit().is_none() && controller.with_value(|value| value.text == self.plain)
+    }
+
+    fn leading_foreground_color(&self, inherited: &TextStyle) -> Option<Color> {
+        fn first_text_color(span: &incular_text::TextSpan, parent: &TextStyle) -> Option<Color> {
+            let resolved = span.style.as_ref().map(|style| parent.merge(style));
+            let style = resolved.as_ref().unwrap_or(parent);
+            if !span.text.is_empty() {
+                return Some(style.effective_foreground_color());
+            }
+            span.children.iter().find_map(|child| match child {
+                incular_text::InlineSpan::Text(child) => first_text_color(child, style),
+                incular_text::InlineSpan::Widget(_) => None,
+            })
+        }
+        first_text_color(&self.hits.root, inherited)
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -1473,13 +2044,17 @@ impl PartialEq for MouseSpanTarget {
                     && left.semantics_identifier == right.semantics_identifier
                     && left.mouse == right.mouse
                     && left.children.len() == right.children.len()
-                    && left.children.iter().zip(&right.children).all(|(left, right)| {
-                        match (left, right) {
-                            (InlineSpan::Text(left), InlineSpan::Text(right)) => span_eq(left, right),
+                    && left
+                        .children
+                        .iter()
+                        .zip(&right.children)
+                        .all(|(left, right)| match (left, right) {
+                            (InlineSpan::Text(left), InlineSpan::Text(right)) => {
+                                span_eq(left, right)
+                            }
                             (InlineSpan::Widget(left), InlineSpan::Widget(right)) => left == right,
                             _ => false,
-                        }
-                    })
+                        })
         }
 
         self.index == other.index && Arc::ptr_eq(&self.paragraph, &other.paragraph)
@@ -1490,7 +2065,7 @@ impl Eq for MouseSpanTarget {}
 
 struct MouseHoverEntry {
     element: ElementId,
-    world_to_local: Option<CoreTransform>,
+    world_to_local: Option<PointerLocalTransform>,
     span: Option<MouseSpanTarget>,
 }
 
@@ -1510,6 +2085,7 @@ impl MouseHoverEntry {
 struct InputState {
     gesture_arena: GestureArena,
     active_gestures: HashMap<GestureArenaKey, ActiveGesture>,
+    editor_force_selections: Option<Rc<RefCell<Vec<EditorForceSelection>>>>,
     active_trackpad_gestures: HashMap<GestureArenaKey, ActiveTrackpadGesture>,
     active_pan_zoom: HashMap<GestureArenaKey, pan_zoom::ActivePanZoom>,
     shared_drags: HashMap<
@@ -1517,6 +2093,8 @@ struct InputState {
         incular_gestures::MonodragGestureRecognizer,
     >,
     raw_recognizers: HashMap<ElementId, HashMap<TypeId, Box<dyn GestureRecognizer>>>,
+    layout_gesture_factories:
+        HashMap<ElementId, Vec<incular_gestures::ErasedGestureRecognizerFactory>>,
     raw_gesture_streams: HashMap<GestureArenaKey, ActiveRawGesture>,
     raw_pointer_routes: HashMap<GestureArenaKey, RawPointerRoute>,
     /// Global and per-pointer observers, created only by explicit callers.
@@ -1535,6 +2113,7 @@ struct InputState {
     mounted_tap_contacts: HashMap<ElementId, MountedTapContacts>,
     /// First-tap records per widget, carried across presses for double taps.
     tap_memories: HashMap<ElementId, Rc<Cell<incular_gestures::TapMemory>>>,
+    paragraph_tap_memories: HashMap<ElementId, HashMap<usize, ParagraphTapMemory>>,
     deferred_single_taps: Vec<DeferredSingleTap>,
     /// In-flight overlay thumb drag, if any. No manual `Drop` needed: the
     /// drag's activity token aborts silently when still current, matching
@@ -1561,38 +2140,96 @@ struct InputState {
 /// Fastest animation time scale DevTools (or an app) may request.
 pub const MAX_ANIMATION_TIME_SCALE: f32 = 4.;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PreviewLayoutPolicy {
+    #[default]
+    Normal,
+    Boundary,
+}
+
+type IntrinsicExtentKey = (Axis, bool, u32);
+type BoxConstraintKey = [u32; 4];
+
+#[derive(Default)]
+struct RenderMeasurementMemo {
+    intrinsics: FastHashMap<IntrinsicExtentKey, f32>,
+    baseline_metrics:
+        FastHashMap<(BoxConstraintKey, incular_text::TextBaseline), (Size, Option<f32>)>,
+    dry_mapped_bounds: FastHashMap<BoxConstraintKey, Constraints>,
+    last_layout_mapping: Option<(BoxConstraintKey, Constraints)>,
+}
+
 /// Persistent UI state. IDs become invalid immediately after unmount.
 pub struct WidgetTree {
     /// Stable identity distinguishing attachment owners across trees
     /// whose arena indices may overlap. Never reused within a process.
     tree_id: u64,
+    #[cfg(debug_assertions)]
+    build_invalidation: Rc<build_invalidation::BuildInvalidation>,
     elements: Arena<Element>,
     renders: Arena<RenderNode>,
-    /// Constant-time reverse lookup for render-phase diagnostics and input
-    /// routing. Render traversal visits every node, so a linear arena scan
-    /// here turns broad retained trees into quadratic work.
-    render_elements: FastHashMap<RenderObjectId, ElementId>,
+    // Allocates only for pinned children of reversed sliver viewports.
+    // Their subpixel paint placement must survive a large content-space
+    // translation before arriving at the viewport edge.
+    precise_sliver_placements: FastHashMap<RenderObjectId, (RenderObjectId, CoreTransform)>,
+    // Keep ordinary affine paint queries off the extra ancestry walk.
+    paragraphs_with_omitted_children: FastHashSet<RenderObjectId>,
     root: Option<ElementId>,
     diagnostics: Diagnostics,
     #[cfg(debug_assertions)]
     flex_overflow_diagnostics: Option<Box<flex_overflow::FlexOverflowDiagnostics>>,
     #[cfg(debug_assertions)]
     debug_focus_boxes: Option<Box<debug_focus_boxes::DebugFocusBoxes>>,
+    #[cfg(debug_assertions)]
+    debug_paint_clip_shapes: bool,
+    #[cfg(debug_assertions)]
+    debug_paint_padding: bool,
+    #[cfg(debug_assertions)]
+    debug_paint_baselines: bool,
+    #[cfg(debug_assertions)]
+    debug_check_intrinsic_sizes: bool,
+    #[cfg(debug_assertions)]
+    debug_paint_size: bool,
+    #[cfg(debug_assertions)]
+    debug_profile_layouts: bool,
+    #[cfg(debug_assertions)]
+    image_paint_diagnostics: Option<Box<image_paint_diagnostics::ImagePaintDiagnostics>>,
+    #[cfg(debug_assertions)]
+    debug_oversized_images: Option<Box<DebugOversizedImages>>,
     unmounted: Vec<ElementId>,
+    /// Outgoing image observers keep a live-only source available to
+    /// replacement mounts through this layout transaction, not beyond it.
+    retiring_image_streams: Vec<incular_image::ImageStreamLiveUse>,
+    preview_layout_active: bool,
+    pending_preview_error_cards: Vec<ElementId>,
+    preview_layout_reports: Vec<crate::widget_previews::PreviewLayoutError>,
     text_editing_callback_errors: Rc<RefCell<Vec<TextEditingCallbackError>>>,
     autofill_registry: Option<Box<autofill::AutofillRegistry>>,
     autofill_context_completions: Vec<incular_platform::autofill::AutofillContextAction>,
     /// Window-wide capture policy counted at element mutation boundaries.
     content_sensitivity_host: crate::SensitiveContentHost,
+    content_sensitivity_delivery: crate::environment::ContentSensitivityDelivery,
     /// Live elements keyed by a [`GlobalKey`], those parked for a move,
     /// and the keys claimed by the running reconciliation.
     global_keys: global_keys::GlobalKeyRegistry,
+    /// Local tile adoptions, created only while reflowing a packed grid.
+    grid_tile_reflow: Option<Box<reconciliation::GridTileReflow>>,
     /// Removed elements kept mounted while their motion exit plays.
     departures: departing::Departures,
     /// Running `view_transition`s, painted above the scene.
     view_transitions: Vec<crate::dx::view_transition::Active>,
+    snapshot_boundaries: FastHashSet<RenderObjectId>,
+    frozen_snapshots: FastHashMap<RenderObjectId, painting::snapshot::FrozenSnapshot>,
+    snapshot_platform_errors: FastHashSet<RenderObjectId>,
+    snapshot_live_pictures: FastHashMap<RenderObjectId, incular_rendering::LayerId>,
+    snapshot_live_fallbacks: FastHashMap<RenderObjectId, crate::painting_effects::SnapshotConfig>,
     text_engine: RefCell<TextEngine>,
+    editable_target_platform: incular_config::TargetPlatform,
+    text_keyboard_platform: incular_platform::autofill::AutofillKeyboardPlatform,
     dry_shape_refreshed_fonts: Cell<bool>,
+    render_measurements: RefCell<FastHashMap<RenderObjectId, RenderMeasurementMemo>>,
+    /// Layout dirtiness stopped at a retained, size-independent boundary.
+    pending_layout_boundaries: FastHashSet<RenderObjectId>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,
@@ -1617,13 +2254,25 @@ pub struct WidgetTree {
     /// (listeners belong to torn-down context), not a universal Rust
     /// rule. Handles owned by other trees can never sit in this map.
     scroll_attachments: FastHashMap<ElementId, Vec<MetricAttachment>>,
+    pending_editable_scroll_reveals: Vec<(RenderObjectId, ScrollController, u64, f32)>,
+    /// Storage subscriptions for viewports addressed by ancestor keys.
+    scroll_storage: FastHashMap<ElementId, ScrollNotificationSubscription>,
     /// Pointer, gesture, drag and scroll-interaction state.
     input: InputState,
-    haptic_feedback_handler: Option<Rc<dyn Fn(incular_platform::HapticFeedbackType)>>,
+    haptic_feedback: HapticFeedbackSink,
+    semantic_events: SemanticEventSink,
+    feedback_targets: crate::feedback::FeedbackTargets,
     semantics: SemanticsTree,
     #[cfg(debug_assertions)]
     semantic_role_issues: Vec<incular_semantics::SemanticRoleIssue>,
     semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Reserved identities for temporarily unpublished, still-mounted nodes.
+    parked_mounted_semantic_ids: FastHashMap<ElementId, SemanticNodeId>,
+    /// Mounted nodes whose identities may need to survive this semantic pass.
+    semantic_parking_candidates: FastHashMap<SemanticNodeId, ElementId>,
+    /// Geometry before the scrolling viewport's visibility clip. Only
+    /// partially visible nodes need a separate show-on-screen rectangle.
+    semantic_reveal_bounds: FastHashMap<ElementId, Rect>,
     /// A semantic parent (or the forest root) gets a separate point order
     /// only when its traversal children were sorted away from paint order.
     semantic_point_order: FastHashMap<Option<SemanticNodeId>, Vec<(u32, SemanticNodeId)>>,
@@ -1634,6 +2283,8 @@ pub struct WidgetTree {
     semantic_bounds_insets: FastHashMap<RenderObjectId, EdgeInsets>,
     table_semantic_wrappers: FastHashMap<ElementId, semantics::table::TableSemanticWrappers>,
     paragraph_semantic_nodes: FastHashMap<ElementId, Vec<SemanticNodeId>>,
+    paragraph_semantic_targets:
+        FastHashMap<SemanticNodeId, (ElementId, Option<incular_text::TextSpanGesture>)>,
     // Each blocker and the non-boundary ancestors through which it reaches siblings.
     semantics_block_reach: FastHashSet<ElementId>,
     /// Collect every element on the next semantics pass, ignoring the
@@ -1647,12 +2298,37 @@ pub struct WidgetTree {
     follower_link_geometry_stamp: Option<(u64, u64, u64)>,
     /// Buffers reused by every semantics pass.
     semantics_scratch: semantics::SemanticsScratch,
+    child_configuration_routes: semantics::child_configurations::ChildConfigurationRoutes,
     /// Whether the semantics pass runs; see [`WidgetTree::set_semantics_enabled`].
     semantics_enabled: bool,
+    /// Bumped by every semantic mark that can move a node, and by a full
+    /// collection: cached sibling reading orders are valid only while it
+    /// stands.
+    semantic_geometry_epoch: u64,
+    // Only size-dependent CustomPainter regions observe this demand.
+    painter_semantics_demand: OnceCell<PainterSemanticsDemand>,
+    /// The focused editor whose host clipboard permits semantic Paste.
+    semantic_pasteable_editor: Option<ElementId>,
     /// Recording buffer reused by every picture repaint. A layer copies it
     /// only when the recorded picture differs from the one it retains.
     paint_scratch: DisplayList,
+    /// Flex layout buffers, one per flex currently laying out.
+    flex_scratch: Vec<layout::flex_measure::FlexScratch>,
+    /// Spare child-list copies for `layout_render_inner`, one per nesting
+    /// level of nodes with three or more children.
+    layout_child_lists: Vec<Vec<RenderObjectId>>,
+    /// Spare working sets for `reconcile_dynamic_children`, one per nesting level.
+    dynamic_child_scratch: Vec<reconciliation::DynamicChildScratch>,
+    /// Spare element-ID lists for child reconciliation.
+    element_id_lists: Vec<Vec<ElementId>>,
+    /// The last child hit index an invalidation dropped, whose buffers the
+    /// next index built reuses.
+    spare_hit_index: Cell<Option<Box<hit_index::ChildHitIndex>>>,
+    /// The child-layer list `sync_render_children` builds, handed back by
+    /// the compositor so the next call reuses its buffer.
+    spare_child_layers: Vec<incular_rendering::LayerId>,
     proxy_repaint_regions: FastHashSet<RenderObjectId>,
+    composited_layer_updates: FastHashSet<RenderObjectId>,
     /// Visit list of `update_compositor`, kept so a frame does not allocate
     /// one entry per compositor-driven node.
     compositor_scratch: Vec<(
@@ -1663,24 +2339,55 @@ pub struct WidgetTree {
     )>,
     /// The last flattened scene that held popups, and the same scene with
     /// them lifted above everything else. Empty while no popup is open.
-    lifted_scene: Option<(DisplayList, DisplayList)>,
+    lifted_scene: Option<(
+        DisplayList,
+        DisplayList,
+        Option<retained::TransientPaintOrder>,
+    )>,
     static_selections: FastHashMap<ElementId, StaticSelection>,
+    /// The first pointer edge of a direct selection command is not visible
+    /// until the other edge is provided.
+    pending_pointer_selection_edges: FastHashMap<ElementId, (StaticSelectionPoint, bool)>,
+    /// Identifies a fragment that originated a direct word selection, and
+    /// the last range that this sequence published.
+    paragraph_word_origins: FastHashMap<ElementId, (ElementId, TextRange, StaticSelection)>,
+    selection_keep_alives: FastHashMap<ElementId, FastHashMap<ElementId, SelectionKeepAlive>>,
+    keyboard_selection_carets: FastHashMap<ElementId, KeyboardSelectionCarets>,
     /// Last command order for paint; it avoids sorting every selected leaf.
-    selection_paint_order: FastHashMap<ElementId, Vec<ElementId>>,
-    selection_registrations: FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,
+    selection_paint_order: FastHashMap<ElementId, Vec<SelectionMember>>,
+    selection_registrations:
+        FastHashMap<ElementId, crate::selection_container::SelectionRegistration>,
     dependency_root: DependencyContext,
+    /// Aspects shared by `RuntimeEnvironment` scopes with equal environments.
+    media_query_aspects: context::MediaQueryAspectCache,
+    /// Counts semantics passes; see `RenderNode::semantics_mark_pass`.
+    semantics_pass: u32,
+    /// Reused buffers of `sync_render_children`: the new and the previous
+    /// render child list of the element being synced.
+    child_list_scratch: (Vec<RenderObjectId>, Vec<RenderObjectId>),
     automatic_keep_alives: crate::advanced_slivers::AutomaticKeepAliveQueue,
     inherited_consumers: FastHashMap<ConsumerId, (ElementId, InheritedDependencyKind)>,
     environment: RuntimeEnvironment,
+    overlay_portal_leases: FastHashMap<ElementId, crate::navigation_scopes::PortalControllerLease>,
     transient_placements:
         HashMap<crate::transient::TransientSurfaceId, crate::transient::RetainedTransientPlacement>,
     native_transient_bounds: Option<Rect>,
     native_transient_presentations: HashSet<crate::transient::TransientSurfaceId>,
-    /// Popup roots of visible overlays built from their layout info. They
-    /// fill the view, so pointer walks only accept hits on their content.
+    /// Popup roots filled by a view or measured Overlay. The empty part of
+    /// this surface never claims pointer hits.
     layout_overlay_popups: FastHashSet<RenderObjectId>,
-    /// Layout-built overlay roots with a world-aligned screen coordinate space.
+    projected_view_overlay_roots: FastHashSet<RenderObjectId>,
+    /// Popup roots whose coordinates no longer follow the declaration's ancestors.
     view_space_overlay_roots: FastHashSet<RenderObjectId>,
+    /// Local-to-view transforms for measured Overlay roots; other detached
+    /// roots already use view coordinates.
+    rendered_overlay_spaces: FastHashMap<RenderObjectId, RenderedOverlaySpace>,
+    measured_overlay_declarations: FastHashMap<RenderObjectId, RenderObjectId>,
+    measured_overlay_slots: FastHashMap<RenderObjectId, Vec<(RenderObjectId, RenderObjectId)>>,
+    /// Work lists of `resolve_transient_placements`, kept so a layout with
+    /// open popups does not allocate them again.
+    transient_scratch: TransientScratch,
+    detached_overlay_compositor: Option<Box<retained::DetachedOverlayCompositor>>,
     recursion_diagnostics: RecursionDiagnostics,
     tracked: TrackedElements,
     /// Runtime-only focus attachments; a standalone WidgetTree keeps its
@@ -1700,22 +2407,41 @@ pub struct WidgetTree {
     /// after reconciliation and layout.
     mounted_autofocus: Vec<ElementId>,
     updated_autofocus: Vec<focus::UpdatedAutofocus>,
+    named_route_focus: focus::NamedRouteFocus,
     hosted_focus_chain: HostedFocusChain,
+    raw_observer_elements: BTreeSet<ElementId>,
+    raw_listener_order: std::cell::Cell<u64>,
+    focus_debug: focus::FocusDebug,
     #[cfg(feature = "devtools")]
     deep_trace: Option<DeepTraceCapture>,
     /// Temporary DevTools property overrides, re-applied when the
     /// application's own rebuild replaces an element's descriptor.
     #[cfg(feature = "devtools")]
     dev_overrides: HashMap<DevWidgetId, Vec<(String, DebugValue)>>,
+    /// Dropped after the actual arena, layers and rendering resources.
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+#[derive(Default)]
+struct PainterSemanticsDemand {
+    changed: incular_core::reactivity::DependencySource,
+    owner_epoch: Cell<u64>,
 }
 
 impl WidgetTree {
     /// Re-files `id` in the per-frame refresh indexes after its widget or
     /// environment changed.
     fn retrack(&mut self, id: ElementId) {
+        let previous_semantics_demand = self.painter_semantics_demand_before_change();
         if let Some(element) = self.elements.get(id.0)
             && let Some(render) = self.renders.get(element.render.0)
         {
+            if painting::snapshot::configuration(element.widget.kind()).is_some() {
+                self.snapshot_boundaries.insert(element.render);
+            } else if !self.snapshot_boundaries.is_empty() {
+                self.snapshot_boundaries.remove(&element.render);
+            }
             let tracked = self.tracked.track(id, element, render.object.kind());
             if tracked != element.tracked
                 && let Some(element) = self.elements.get_mut(id.0)
@@ -1723,6 +2449,7 @@ impl WidgetTree {
                 element.tracked = tracked;
             }
         }
+        self.notify_painter_semantics_demand_change(previous_semantics_demand);
         self.sync_focus_node_binding(id);
     }
 
@@ -1738,6 +2465,8 @@ impl WidgetTree {
 struct HostedFocusChain {
     target: Option<ElementId>,
     entries: Vec<(incular_gestures::FocusNode, bool)>,
+    editor_keep_alive_aliases: Vec<ElementId>,
+    raw_observers: Vec<(u64, ElementId)>,
     dirty: bool,
 }
 
@@ -1832,21 +2561,38 @@ fn flatten_focus_group(
     use_custom_policy: bool,
     out: &mut Vec<ElementId>,
 ) {
-    let current = use_custom_policy.then(|| anchor.and_then(|id| tree.focus_node_at(id))).flatten();
+    let current = use_custom_policy
+        .then(|| anchor.and_then(|id| tree.focus_node_at(id)))
+        .flatten();
     let order_group = |mut group: FocusTraversalGroupMembers| {
         if use_custom_policy
-            && let Some(custom) = group.owner
-                .and_then(|id| tree.elements.get(id.0))
-                .and_then(|entry| entry.widget.semantic_properties().custom_focus_policy.as_ref())
+            && let Some(custom) =
+                group
+                    .owner
+                    .and_then(|id| tree.elements.get(id.0))
+                    .and_then(|entry| {
+                        entry
+                            .widget
+                            .semantic_properties()
+                            .custom_focus_policy
+                            .as_ref()
+                    })
         {
-            let candidates = group.members.iter().map(|member| crate::FocusTraversalCandidate {
-                node: member.direction_owner().and_then(|id| tree.focus_node_at(id)),
-                bounds: member.representative_bounds(),
-                is_group: matches!(member, FocusTraversalMember::Group(_)),
-            }).collect::<Vec<_>>();
+            let candidates = group
+                .members
+                .iter()
+                .map(|member| crate::FocusTraversalCandidate {
+                    node: member
+                        .direction_owner()
+                        .and_then(|id| tree.focus_node_at(id)),
+                    bounds: member.representative_bounds(),
+                    is_group: matches!(member, FocusTraversalMember::Group(_)),
+                })
+                .collect::<Vec<_>>();
             let indices = custom.sort(&candidates, current.as_ref());
             let mut slots: Vec<_> = group.members.into_iter().map(Some).collect();
-            return indices.into_iter()
+            return indices
+                .into_iter()
                 .filter_map(|index| slots.get_mut(index).and_then(Option::take))
                 .collect();
         }
@@ -1878,12 +2624,36 @@ struct TrackedElements {
     /// Explicit overlays also need to paint even without an automatic scrollbar.
     raw_scrollbars: BTreeSet<ElementId>,
     sliver_viewports: BTreeSet<ElementId>,
-    wheels: BTreeSet<ElementId>,
+    advanced_scrollers: BTreeSet<ElementId>,
     stateful_layout_builders: BTreeSet<ElementId>,
+    /// `stateful_layout_builders` with each revision cell and the value the
+    /// last refresh found built, so a frame only looks closer at builders
+    /// whose revision moved. Rebuilt when `stateful_revisions_stale`.
+    stateful_revisions: Vec<StatefulRevision>,
+    /// A stateful builder was mounted, removed or given a new descriptor, or
+    /// some builder's recorded revision was reset.
+    stateful_revisions_stale: bool,
+    /// [`layout_builder_resets`] when `stateful_revisions` was rebuilt.
+    stateful_revisions_resets: u64,
+    /// Elements whose widget declares a semantic sort key, a route barrier
+    /// or a preserved child order: the inputs of sibling reading order
+    /// besides geometry.
+    semantic_order_inputs: BTreeSet<ElementId>,
+    /// Bumped when such an element is filed, re-filed or dropped.
+    semantic_order_epoch: u64,
+    /// Mounted transparent wrappers with a newer static child descriptor.
+    /// Drain before layout so paint-only updates do not dirty constraints.
+    pending_static_scope_updates: BTreeSet<ElementId>,
+    /// Only declarative updates and their pre-layout drain may defer a
+    /// static rebuild; children found inside layout still build in place.
+    batch_static_scope_updates: bool,
+    sensitive_content_scopes: BTreeSet<ElementId>,
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
     transient_portals: BTreeSet<ElementId>,
     semantics_debuggers: BTreeSet<ElementId>,
+    semantic_traversal_links: BTreeSet<ElementId>,
+    child_semantics_delegates: BTreeSet<ElementId>,
     /// Elements whose semantics hide the siblings before them. Nearly every
     /// tree has none, which spares the semantics pass a look at each child
     /// of every node it enters.
@@ -1907,6 +2677,8 @@ struct TrackedElements {
 impl TrackedElements {
     /// `scroll_views` and `notification_listeners` slots in `track` below.
     const NOTIFICATION_INPUTS: u16 = (1 << 3) | (1 << 8);
+    /// The `stateful_layout_builders` slot in `track` below.
+    const STATEFUL_LAYOUT_BUILDER: u16 = 1 << 6;
 
     /// Files `id` in the indexes its widget and render object belong to and
     /// returns its membership, one bit per index. Only indexes whose
@@ -1914,10 +2686,44 @@ impl TrackedElements {
     /// updating an ordinary element costs no index operation at all.
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u16 {
         let kind = element.widget.kind();
+        if element
+            .widget
+            .environment_value::<incular_config::ContentSensitivity>()
+            .is_some()
+        {
+            self.sensitive_content_scopes.insert(id);
+        } else if !self.sensitive_content_scopes.is_empty() {
+            self.sensitive_content_scopes.remove(&id);
+        }
         if matches!(render, RenderKind::RawScrollbar { .. }) {
-            self.raw_scrollbars.insert(id);
-        } else if !self.raw_scrollbars.is_empty() {
-            self.raw_scrollbars.remove(&id);
+            if self.raw_scrollbars.insert(id) && cfg!(debug_assertions) {
+                self.notification_subscriptions_dirty = true;
+            }
+        } else if !self.raw_scrollbars.is_empty()
+            && self.raw_scrollbars.remove(&id)
+            && cfg!(debug_assertions)
+        {
+            self.notification_subscriptions_dirty = true;
+        }
+        let semantics = element.widget.semantic_properties();
+        if semantics.navigation_barrier_after_content
+            || semantics.preserves_semantic_child_order
+            || semantics::widget_sort_key(&element.widget).is_some()
+        {
+            self.semantic_order_inputs.insert(id);
+            self.semantic_order_epoch += 1;
+        } else if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
+            self.semantic_order_epoch += 1;
+        }
+        if semantics.traversal_parent.is_some() || semantics.traversal_child.is_some() {
+            self.semantic_traversal_links.insert(id);
+        } else if !self.semantic_traversal_links.is_empty() {
+            self.semantic_traversal_links.remove(&id);
+        }
+        if semantics.child_configurations_delegate.is_some() {
+            self.child_semantics_delegates.insert(id);
+        } else if !self.child_semantics_delegates.is_empty() {
+            self.child_semantics_delegates.remove(&id);
         }
         let membership = [
             (
@@ -1943,6 +2749,10 @@ impl TrackedElements {
                         | RenderKind::BackdropFilter { .. }
                 ) || matches!(
                     render,
+                    RenderKind::TwoDimensionalScrollView { config }
+                        if config.overscroll_styles.iter().any(|style| *style != crate::scroll_behavior::OverscrollStyle::None)
+                ) || matches!(
+                    render,
                     RenderKind::CustomLayout {
                         delegate: crate::custom_layout::CustomLayoutDelegate::Flow(delegate),
                     } if !delegate.controllers().is_empty()
@@ -1961,7 +2771,9 @@ impl TrackedElements {
                 &mut self.scroll_views,
                 matches!(
                     render,
-                    RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. }
+                    RenderKind::Scroll { .. }
+                        | RenderKind::SliverViewport { .. }
+                        | RenderKind::TwoDimensionalScrollView { .. }
                 ),
             ),
             (
@@ -1969,12 +2781,14 @@ impl TrackedElements {
                 matches!(kind, WidgetKind::SliverViewport { .. }),
             ),
             (
-                &mut self.wheels,
+                &mut self.advanced_scrollers,
                 matches!(
                     kind,
                     WidgetKind::ListWheelScrollView { .. }
                         | WidgetKind::ListWheelViewport { .. }
                         | WidgetKind::DraggableScrollableSheet { .. }
+                        | WidgetKind::TwoDimensionalScrollView { .. }
+                        | WidgetKind::TwoDimensionalViewport { .. }
                 ),
             ),
             (
@@ -2013,9 +2827,12 @@ impl TrackedElements {
             ),
             (
                 &mut self.transient_portals,
-                element.environment_override.as_ref().is_some_and(|scope| {
-                    scope.value.is::<crate::transient::TransientPortalMarker>()
-                }),
+                element
+                    .environment_override
+                    .as_deref()
+                    .is_some_and(|scope| {
+                        scope.value.is::<crate::transient::TransientPortalMarker>()
+                    }),
             ),
             (
                 &mut self.sibling_blockers,
@@ -2069,16 +2886,38 @@ impl TrackedElements {
         if (tracked | element.tracked) & Self::NOTIFICATION_INPUTS != 0 {
             self.notification_subscriptions_dirty = true;
         }
+        // Re-filing a stateful builder may swap its revision cell.
+        if (tracked | element.tracked) & Self::STATEFUL_LAYOUT_BUILDER != 0 {
+            self.stateful_revisions_stale = true;
+        }
         tracked
     }
 
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
     fn untrack(&mut self, id: ElementId, tracked: u16) {
-        if !self.raw_scrollbars.is_empty() {
-            self.raw_scrollbars.remove(&id);
+        if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
+            self.semantic_order_epoch += 1;
+        }
+        if !self.sensitive_content_scopes.is_empty() {
+            self.sensitive_content_scopes.remove(&id);
+        }
+        if !self.raw_scrollbars.is_empty()
+            && self.raw_scrollbars.remove(&id)
+            && cfg!(debug_assertions)
+        {
+            self.notification_subscriptions_dirty = true;
+        }
+        if !self.semantic_traversal_links.is_empty() {
+            self.semantic_traversal_links.remove(&id);
+        }
+        if !self.child_semantics_delegates.is_empty() {
+            self.child_semantics_delegates.remove(&id);
         }
         if tracked != 0 {
+            if tracked & Self::STATEFUL_LAYOUT_BUILDER != 0 {
+                self.stateful_revisions_stale = true;
+            }
             // Includes both sources and listeners. Conservatively invalidate
             // for other indexed removals too; ordinary leaves are covered by
             // the retained child-list change in `sync_render_children`.
@@ -2089,7 +2928,7 @@ impl TrackedElements {
                 &mut self.text_fields,
                 &mut self.scroll_views,
                 &mut self.sliver_viewports,
-                &mut self.wheels,
+                &mut self.advanced_scrollers,
                 &mut self.stateful_layout_builders,
                 &mut self.selection_boundaries,
                 &mut self.notification_listeners,
@@ -2104,6 +2943,7 @@ impl TrackedElements {
                 set.remove(&id);
             }
         }
+        self.pending_static_scope_updates.remove(&id);
         // Filed by the subscription pass, not by `track`.
         if !self.notification_subscribers.is_empty() {
             self.notification_subscribers.remove(&id);
@@ -2115,4 +2955,34 @@ impl TrackedElements {
 enum InheritedDependencyKind {
     Build,
     Render,
+    Effect,
+}
+
+/// Reused work lists of one transient placement pass.
+#[derive(Default)]
+struct TransientScratch {
+    /// Portals still to resolve, sorted so the next one pops off the end.
+    pending: Vec<(std::cmp::Reverse<usize>, std::cmp::Reverse<ElementId>)>,
+    queued: FastHashSet<ElementId>,
+    active: FastHashSet<crate::transient::TransientSurfaceId>,
+}
+
+/// One stateful layout builder as `refresh_stateful_layout_builders` last
+/// saw it.
+struct StatefulRevision {
+    id: ElementId,
+    revision: Rc<Cell<u64>>,
+    /// The revision value the element had built when last checked.
+    seen: u64,
+}
+
+thread_local! {
+    /// Counts `reset_layout_builder_state` calls that cleared a recorded
+    /// revision. A reset changes what a builder must rebuild for without
+    /// touching its revision cell, so every tree rescans its builders.
+    static LAYOUT_BUILDER_RESETS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn layout_builder_resets() -> u64 {
+    LAYOUT_BUILDER_RESETS.get()
 }

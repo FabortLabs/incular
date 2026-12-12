@@ -8,13 +8,15 @@
 //! use the same physical offsets as painting.
 
 use std::{
+    any::Any,
     collections::{BTreeMap, btree_map::Entry},
     ops::Range,
     rc::Rc,
 };
 
+use crate::scrolling::PrimaryScrollSelection;
 use incular_config::{Axis, AxisDirection, Clip, Constraints};
-use incular_core::{Offset, Rect, Size};
+use incular_core::{DragStartBehavior, Offset, Rect, RestorationKey, RestorationScope, Size};
 use incular_scroll::{
     MeasuredExtentIndex, MetricAttachment, MetricWriteError, ScrollController, ScrollDelta,
     ScrollPhysics, SliverConstraints, ViewportMetricsUpdate,
@@ -32,6 +34,10 @@ pub enum TwoDimensionalConfigError {
     InvalidEstimate,
     /// A cache extent was not finite and non-negative.
     InvalidCacheExtent,
+    /// The inclusive horizontal maximum was below -1.
+    InvalidMaxXIndex,
+    /// The inclusive vertical maximum was below -1.
+    InvalidMaxYIndex,
 }
 
 impl std::fmt::Display for TwoDimensionalConfigError {
@@ -41,7 +47,20 @@ impl std::fmt::Display for TwoDimensionalConfigError {
             Self::VerticalNotVertical => "vertical axis direction must be up or down",
             Self::InvalidEstimate => "row and column estimates must be finite and positive",
             Self::InvalidCacheExtent => "cache extent must be finite and non-negative",
+            Self::InvalidMaxXIndex => "max x index must be at least -1",
+            Self::InvalidMaxYIndex => "max y index must be at least -1",
         })
+    }
+}
+
+fn count_from_max_index(
+    index: isize,
+    error: TwoDimensionalConfigError,
+) -> Result<usize, TwoDimensionalConfigError> {
+    match index {
+        -1 => Ok(0),
+        0.. => Ok(index as usize + 1),
+        _ => Err(error),
     }
 }
 
@@ -69,11 +88,47 @@ pub struct ChildVicinity {
     pub y_index: usize,
 }
 
+/// A signed coordinate pair cannot identify a two-dimensional child.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("child vicinity indices must be nonnegative: ({x_index}, {y_index})")]
+pub struct InvalidChildVicinity {
+    pub x_index: isize,
+    pub y_index: isize,
+}
+
+impl TryFrom<(isize, isize)> for ChildVicinity {
+    type Error = InvalidChildVicinity;
+
+    fn try_from((x_index, y_index): (isize, isize)) -> Result<Self, Self::Error> {
+        if x_index < 0 || y_index < 0 {
+            return Err(InvalidChildVicinity { x_index, y_index });
+        }
+        Ok(Self::new(x_index as usize, y_index as usize))
+    }
+}
+
 impl ChildVicinity {
     /// Creates a child vicinity.
     #[must_use]
     pub const fn new(x_index: usize, y_index: usize) -> Self {
         Self { x_index, y_index }
+    }
+
+    /// Returns the signed difference on the first unequal axis, comparing
+    /// columns before rows. Equal vicinities return zero.
+    #[must_use]
+    pub const fn compare_to(self, other: Self) -> i128 {
+        if self.x_index == other.x_index {
+            self.y_index as i128 - other.y_index as i128
+        } else {
+            self.x_index as i128 - other.x_index as i128
+        }
+    }
+}
+
+impl std::fmt::Display for ChildVicinity {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "(xIndex: {}, yIndex: {})", self.x_index, self.y_index)
     }
 }
 
@@ -82,6 +137,9 @@ pub struct TwoDimensionalChildDelegate<T> {
     row_count: usize,
     column_count: usize,
     builder: Rc<dyn Fn(ChildVicinity) -> Option<T>>,
+    eager_rows: Option<Rc<Vec<Vec<T>>>>,
+    add_repaint_boundaries: bool,
+    add_automatic_keep_alives: bool,
 }
 
 impl<T> Clone for TwoDimensionalChildDelegate<T> {
@@ -90,6 +148,9 @@ impl<T> Clone for TwoDimensionalChildDelegate<T> {
             row_count: self.row_count,
             column_count: self.column_count,
             builder: self.builder.clone(),
+            eager_rows: self.eager_rows.clone(),
+            add_repaint_boundaries: self.add_repaint_boundaries,
+            add_automatic_keep_alives: self.add_automatic_keep_alives,
         }
     }
 }
@@ -102,11 +163,69 @@ impl<T> TwoDimensionalChildDelegate<T> {
         column_count: usize,
         builder: impl Fn(ChildVicinity) -> Option<T> + 'static,
     ) -> Self {
+        Self::from_source(
+            row_count,
+            column_count,
+            builder,
+            "TwoDimensionalChildBuilderDelegate",
+        )
+    }
+
+    fn from_source(
+        row_count: usize,
+        column_count: usize,
+        builder: impl Fn(ChildVicinity) -> Option<T> + 'static,
+        _allocation_class: &'static str,
+    ) -> Self {
+        #[cfg(debug_assertions)]
+        let builder = {
+            let lifetime = incular_core::memory::allocations::ObjectLifetime::new(
+                "widgets",
+                _allocation_class,
+            );
+            // Keep the identity on the existing shared source, so cloning a
+            // descriptor does not allocate or independently dispose it.
+            move |vicinity| {
+                let _lifetime = &lifetime;
+                builder(vicinity)
+            }
+        };
         Self {
             row_count,
             column_count,
             builder: Rc::new(builder),
+            eager_rows: None,
+            add_repaint_boundaries: true,
+            add_automatic_keep_alives: true,
         }
+    }
+
+    /// Creates a finite delegate from inclusive horizontal and vertical
+    /// maxima. An axis with maximum -1 contains no children.
+    pub fn try_from_max_indices(
+        max_x_index: isize,
+        max_y_index: isize,
+        builder: impl Fn(ChildVicinity) -> Option<T> + 'static,
+    ) -> Result<Self, TwoDimensionalConfigError> {
+        let column_count =
+            count_from_max_index(max_x_index, TwoDimensionalConfigError::InvalidMaxXIndex)?;
+        let row_count =
+            count_from_max_index(max_y_index, TwoDimensionalConfigError::InvalidMaxYIndex)?;
+        Ok(Self::new(row_count, column_count, builder))
+    }
+
+    /// Changes this descriptor's finite horizontal bound. A rejected maximum
+    /// leaves the descriptor unchanged. Republish it to update a mounted view.
+    pub fn set_max_x_index(&mut self, index: isize) -> Result<(), TwoDimensionalConfigError> {
+        self.column_count =
+            count_from_max_index(index, TwoDimensionalConfigError::InvalidMaxXIndex)?;
+        Ok(())
+    }
+
+    /// Changes this descriptor's finite vertical bound.
+    pub fn set_max_y_index(&mut self, index: isize) -> Result<(), TwoDimensionalConfigError> {
+        self.row_count = count_from_max_index(index, TwoDimensionalConfigError::InvalidMaxYIndex)?;
+        Ok(())
     }
 
     /// Creates a delegate from a rectangular eager matrix.
@@ -115,13 +234,71 @@ impl<T> TwoDimensionalChildDelegate<T> {
     where
         T: Clone + 'static,
     {
+        Self::from_shared_rows(Rc::new(rows))
+    }
+
+    /// Creates an eager delegate for an existing immutable matrix.
+    /// Distinct descriptors over the same matrix can retain their cells.
+    #[must_use]
+    pub fn from_shared_rows(rows: Rc<Vec<Vec<T>>>) -> Self
+    where
+        T: Clone + 'static,
+    {
         let row_count = rows.len();
         let column_count = rows.iter().map(Vec::len).max().unwrap_or(0);
-        Self::new(row_count, column_count, move |vicinity| {
-            rows.get(vicinity.y_index)
-                .and_then(|row| row.get(vicinity.x_index))
-                .cloned()
-        })
+        let cells = rows.clone();
+        let mut delegate = Self::from_source(
+            row_count,
+            column_count,
+            move |vicinity| {
+                cells
+                    .get(vicinity.y_index)
+                    .and_then(|row| row.get(vicinity.x_index))
+                    .cloned()
+            },
+            "TwoDimensionalChildListDelegate",
+        );
+        delegate.eager_rows = Some(rows);
+        delegate
+    }
+
+    /// Reports whether replacing the old delegate's source invalidates its
+    /// children. Lazy builders may always produce different output; eager
+    /// delegates compare the identity of the original immutable matrix.
+    #[must_use]
+    pub fn should_rebuild(&self, old: &Self) -> bool {
+        match (&self.eager_rows, &old.eager_rows) {
+            (Some(rows), Some(previous)) => !Rc::ptr_eq(rows, previous),
+            _ => true,
+        }
+    }
+
+    fn source_replacement_invalidates(&self, previous: &Self) -> bool {
+        // Like Flutter, replacing a descriptor with itself is not a
+        // delegate update even if the direct builder hook returns true.
+        !Rc::ptr_eq(&self.builder, &previous.builder) && self.should_rebuild(previous)
+    }
+
+    /// Controls whether each mounted widget child owns a repaint boundary.
+    ///
+    /// Enabled by default for both builder and eager list delegates. A
+    /// renderer-neutral viewport layout continues to return the source values.
+    #[must_use]
+    pub fn add_repaint_boundaries(mut self, enabled: bool) -> Self {
+        self.add_repaint_boundaries = enabled;
+        self
+    }
+
+    pub(crate) const fn adds_repaint_boundaries(&self) -> bool {
+        self.add_repaint_boundaries
+    }
+
+    /// Allows mounted cells to request that their state survive scrolling
+    /// outside the cache window. Enabled by default for both delegate types.
+    #[must_use]
+    pub fn add_automatic_keep_alives(mut self, enabled: bool) -> Self {
+        self.add_automatic_keep_alives = enabled;
+        self
     }
 
     /// Returns the finite row count.
@@ -135,10 +312,10 @@ impl<T> TwoDimensionalChildDelegate<T> {
     pub fn column_count(&self) -> usize {
         self.column_count
     }
-}
 
-impl<T: Clone> TwoDimensionalChildDelegate<T> {
-    fn child_at(&self, vicinity: ChildVicinity) -> Option<T> {
+    /// Requests the source child without running the builder outside either bound.
+    #[must_use]
+    pub fn build(&self, vicinity: ChildVicinity) -> Option<T> {
         if vicinity.y_index >= self.row_count || vicinity.x_index >= self.column_count {
             return None;
         }
@@ -206,14 +383,127 @@ pub struct TwoDimensionalScrollable {
     vertical_controller: ScrollController,
     horizontal_physics: ScrollPhysics,
     vertical_physics: ScrollPhysics,
+    physics_is_explicit: [bool; 2],
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     diagonal_drag_behavior: DiagonalDragBehavior,
+    drag_start_behavior: DragStartBehavior,
+    hit_test_behavior: crate::HitTestBehavior,
+    exclude_from_semantics: bool,
     main_axis: Axis,
     drag_lock: std::cell::Cell<DragLock>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TwoDimensionalScrollOptions {
+    directions: (AxisDirection, AxisDirection),
+    diagonal: DiagonalDragBehavior,
+    drag_start: DragStartBehavior,
+}
+
+/// The live scroll positions and gesture settings of a mounted grid.
+pub struct TwoDimensionalScrollableState {
+    controllers: std::cell::RefCell<[ScrollController; 2]>,
+    options: std::cell::Cell<TwoDimensionalScrollOptions>,
+    changed: incular_core::reactivity::DependencySource,
+}
+
+impl TwoDimensionalScrollableState {
+    pub(crate) fn new(
+        horizontal: &ScrollController,
+        vertical: &ScrollController,
+        options: TwoDimensionalScrollOptions,
+    ) -> Self {
+        Self {
+            controllers: std::cell::RefCell::new([horizontal.clone(), vertical.clone()]),
+            options: std::cell::Cell::new(options),
+            changed: Default::default(),
+        }
+    }
+
+    pub(crate) fn sync(
+        &self,
+        horizontal: &ScrollController,
+        vertical: &ScrollController,
+        options: TwoDimensionalScrollOptions,
+    ) {
+        let controllers_changed = {
+            let mut controllers = self.controllers.borrow_mut();
+            let changed = &controllers[0] != horizontal || &controllers[1] != vertical;
+            if changed {
+                *controllers = [horizontal.clone(), vertical.clone()];
+            }
+            changed
+        };
+        let options_changed = self.options.replace(options) != options;
+        if controllers_changed || options_changed {
+            self.changed.notify();
+        }
+    }
+
+    /// Physical directions used by the horizontal and vertical positions.
+    #[must_use]
+    pub fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
+        self.changed.track();
+        self.options.get().directions
+    }
+
+    /// How the mounted view distributes diagonal gesture deltas.
+    #[must_use]
+    pub fn diagonal_drag_behavior(&self) -> DiagonalDragBehavior {
+        self.changed.track();
+        self.options.get().diagonal
+    }
+
+    /// Whether the first drag starts at the down or recognition point.
+    #[must_use]
+    pub fn drag_start_behavior(&self) -> DragStartBehavior {
+        self.changed.track();
+        self.options.get().drag_start
+    }
+
+    /// The currently attached position on the requested axis.
+    #[must_use]
+    pub fn controller(&self, axis: Axis) -> ScrollController {
+        self.changed.track();
+        self.controllers.borrow()[usize::from(axis == Axis::Vertical)].clone()
+    }
+
+    /// The mounted horizontal position.
+    #[must_use]
+    pub fn horizontal_controller(&self) -> ScrollController {
+        self.controller(Axis::Horizontal)
+    }
+
+    /// The mounted vertical position.
+    #[must_use]
+    pub fn vertical_controller(&self) -> ScrollController {
+        self.controller(Axis::Vertical)
+    }
+}
+
 impl TwoDimensionalScrollable {
+    /// Resolves the nearest mounted two-dimensional scroll view, if present.
+    #[must_use]
+    pub fn maybe_of(
+        context: &crate::BuildContext<'_>,
+    ) -> Option<Rc<TwoDimensionalScrollableState>> {
+        let state = context.depend_on_shared::<TwoDimensionalScrollableState>()?;
+        state.changed.track();
+        Some(state)
+    }
+
+    /// Resolves the nearest mounted two-dimensional scroll view.
+    ///
+    /// # Panics
+    /// Panics if the context has no such ancestor. Use [Self::maybe_of]
+    /// when a missing scope is expected.
+    #[must_use]
+    pub fn of(context: &crate::BuildContext<'_>) -> Rc<TwoDimensionalScrollableState> {
+        Self::maybe_of(context)
+            .expect("TwoDimensionalScrollable::of requires an ancestor TwoDimensionalScrollable")
+    }
+
     /// Creates a two-axis scrollable from independent controllers.
     /// Construction touches no shared controller state — axis context
     /// publishes with geometry at layout, so building a model over an
@@ -228,9 +518,13 @@ impl TwoDimensionalScrollable {
             vertical_controller,
             horizontal_physics: ScrollPhysics::clamping(),
             vertical_physics: ScrollPhysics::clamping(),
+            physics_is_explicit: [false; 2],
             horizontal_axis_direction: AxisDirection::Right,
             vertical_axis_direction: AxisDirection::Down,
             diagonal_drag_behavior: DiagonalDragBehavior::None,
+            drag_start_behavior: DragStartBehavior::Start,
+            hit_test_behavior: crate::HitTestBehavior::Opaque,
+            exclude_from_semantics: false,
             main_axis: Axis::Vertical,
             drag_lock: std::cell::Cell::new(DragLock::default()),
         }
@@ -254,10 +548,31 @@ impl TwoDimensionalScrollable {
         self.vertical_controller.clone()
     }
 
+    /// Suppresses both positions' accessibility scroll actions without hiding
+    /// content or disabling touch, keyboard, and programmatic scrolling.
+    pub fn set_exclude_from_semantics(&mut self, exclude: bool) {
+        self.exclude_from_semantics = exclude;
+    }
+
     /// Configures physics independently for each axis.
     pub fn set_physics(&mut self, horizontal: ScrollPhysics, vertical: ScrollPhysics) {
         self.horizontal_physics = horizontal;
         self.vertical_physics = vertical;
+        self.physics_is_explicit = [true; 2];
+    }
+
+    /// Overrides only the given axis. Pass `None` to use its inherited
+    /// policy when mounted, or the clamping default when used independently.
+    pub fn set_axis_physics(&mut self, axis: Axis, physics: Option<ScrollPhysics>) {
+        let (current, explicit) = match axis {
+            Axis::Horizontal => (
+                &mut self.horizontal_physics,
+                &mut self.physics_is_explicit[0],
+            ),
+            Axis::Vertical => (&mut self.vertical_physics, &mut self.physics_is_explicit[1]),
+        };
+        *current = physics.unwrap_or_else(ScrollPhysics::clamping);
+        *explicit = physics.is_some();
     }
 
     /// Configures physical directions as local configuration. Shared
@@ -301,6 +616,11 @@ impl TwoDimensionalScrollable {
     /// Sets diagonal gesture distribution.
     pub fn set_diagonal_drag_behavior(&mut self, behavior: DiagonalDragBehavior) {
         self.diagonal_drag_behavior = behavior;
+    }
+
+    /// Sets which hits this scroll surface passes to siblings behind it.
+    pub fn set_hit_test_behavior(&mut self, behavior: crate::HitTestBehavior) {
+        self.hit_test_behavior = behavior;
     }
 
     /// Returns the physical directions used by the two positions.
@@ -403,7 +723,7 @@ impl TwoDimensionalScrollable {
 
     /// Flutter `_evaluateLockedAxis`: an axis wins when its distance from
     /// `last` exceeds the other's by at least `kTouchSlop`.
-    fn evaluate_locked_axis(last: Option<Offset>, offset: Offset) -> Option<Axis> {
+    pub(crate) fn evaluate_locked_axis(last: Option<Offset>, offset: Offset) -> Option<Axis> {
         let last = last?;
         let differential = (last.x - offset.x).abs() - (last.y - offset.y).abs();
         if differential.abs() >= incular_gestures::constants::TOUCH_SLOP {
@@ -554,6 +874,105 @@ pub struct TwoDimensionalChildLayout<T> {
     pub visible: bool,
 }
 
+/// A two-dimensional child's assigned position, or an unlaid snapshot.
+/// Missing coordinates and visibility are represented without a sentinel.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct TwoDimensionalViewportParentData {
+    pub vicinity: Option<ChildVicinity>,
+    pub layout_offset: Option<Offset>,
+    pub paint_offset: Option<Offset>,
+    pub visible: Option<bool>,
+}
+
+impl std::fmt::Display for TwoDimensionalViewportParentData {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("vicinity=")?;
+        match self.vicinity {
+            Some(vicinity) => write!(f, "{vicinity}")?,
+            None => f.write_str("<unassigned>")?,
+        }
+        for (name, offset) in [
+            ("layoutOffset", self.layout_offset),
+            ("paintOffset", self.paint_offset),
+        ] {
+            write!(f, "; {name}=")?;
+            match offset {
+                Some(offset) => write!(f, "Offset({:.1}, {:.1})", offset.x, offset.y)?,
+                None => f.write_str("null")?,
+            }
+        }
+        if self.visible == Some(true) {
+            f.write_str("; visible; ")
+        } else {
+            f.write_str("; not visible; ")
+        }
+    }
+}
+
+impl<T> TwoDimensionalChildLayout<T> {
+    /// Snapshots the actual layout and paint offsets and whether this child
+    /// intersects the viewport. This does not remeasure or build the child.
+    #[must_use]
+    pub fn parent_data(&self) -> TwoDimensionalViewportParentData {
+        TwoDimensionalViewportParentData {
+            vicinity: Some(self.vicinity),
+            layout_offset: Some(self.layout_offset),
+            paint_offset: Some(self.paint_offset),
+            visible: Some(self.visible),
+        }
+    }
+}
+
+/// Adds typed parent data to a direct child of a two-dimensional viewport.
+/// This data does not request keep-alive or affect the child's layout.
+/// The viewport reads it from the mounted cell, including while it is parked.
+pub struct TwoDimensionalCellData<T> {
+    value: T,
+    child: crate::Widget,
+}
+
+impl<T: 'static> TwoDimensionalCellData<T> {
+    #[must_use]
+    pub fn new(value: T, child: impl Into<crate::Widget>) -> Self {
+        Self {
+            value,
+            child: child.into(),
+        }
+    }
+}
+
+pub(crate) struct TwoDimensionalCellDataEntry(pub(crate) Box<dyn Any>);
+
+impl<T: 'static> From<TwoDimensionalCellData<T>> for crate::Widget {
+    fn from(cell: TwoDimensionalCellData<T>) -> Self {
+        // The declaration's local key identifies the cell. A global
+        // key remains solely on the original child.
+        let local_key = cell
+            .child
+            .key()
+            .filter(|key| key.global_identity().is_none())
+            .cloned();
+        let keep_alive = cell.child.explicit_keep_alive_request();
+        let mut widget = Self::environment_scope_with_notification(
+            TwoDimensionalCellDataEntry(Box::new(cell.value)),
+            cell.child,
+            |_, _| false,
+        )
+        .with_keep_alive_request(keep_alive);
+        widget.set_key(local_key);
+        widget
+    }
+}
+
+/// The direct parent data of an already mounted two-dimensional cell.
+/// Parked cells have no current layout offsets but retain their typed data.
+#[derive(Clone, Copy, Debug)]
+pub struct TwoDimensionalCellParentData<'a, T> {
+    pub layout: TwoDimensionalViewportParentData,
+    pub keep_alive: bool,
+    pub data: Option<&'a T>,
+}
+
 /// A two-dimensional viewport layout result.
 pub struct TwoDimensionalViewportLayout<T> {
     /// Viewport size.
@@ -577,11 +996,20 @@ pub struct TwoDimensionalViewportLayout<T> {
 }
 
 impl<T> TwoDimensionalViewportLayout<T> {
-    /// Hit-tests visible children from front to back.
+    /// Hit-tests visible child boxes from front to back in viewport coordinates.
+    /// Paint overflow is not interactive. Like a render-box hit test, left
+    /// and top edges are included, and right and bottom edges are excluded.
     #[must_use]
     pub fn hit_test(&self, point: Offset) -> Option<ChildVicinity> {
         for child in self.children.iter().rev() {
-            if child.visible && child.paint_rect.contains(point) {
+            let visible = child.paint_extent;
+            let local = point - visible.origin;
+            if child.visible
+                && local.x >= 0.0
+                && local.x < visible.size.width
+                && local.y >= 0.0
+                && local.y < visible.size.height
+            {
                 return Some(child.vicinity);
             }
         }
@@ -604,6 +1032,7 @@ pub struct TwoDimensionalViewport<T> {
     vertical_controller: ScrollController,
     horizontal_physics: ScrollPhysics,
     vertical_physics: ScrollPhysics,
+    physics_is_explicit: [bool; 2],
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
     main_axis: Axis,
@@ -615,6 +1044,7 @@ pub struct TwoDimensionalViewport<T> {
     rows: MeasuredExtentIndex,
     columns: MeasuredExtentIndex,
     cache: BTreeMap<ChildVicinity, T>,
+    last_layout: Option<(Size, Offset)>,
 }
 
 /// Immutable two-dimensional viewport configuration captured by a widget
@@ -628,8 +1058,23 @@ pub struct TwoDimensionalViewportConfig<T> {
     vertical_controller: ScrollController,
     horizontal_physics: ScrollPhysics,
     vertical_physics: ScrollPhysics,
+    physics_is_explicit: [bool; 2],
     horizontal_axis_direction: AxisDirection,
     vertical_axis_direction: AxisDirection,
+    pub(crate) diagonal_drag_behavior: DiagonalDragBehavior,
+    pub(crate) drag_start_behavior: DragStartBehavior,
+    pub(crate) hit_test_behavior: crate::HitTestBehavior,
+    pub(crate) exclude_from_semantics: bool,
+    pub(crate) keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
+    // Native edge chrome is independent of the viewport's clip.
+    pub(crate) overscroll_styles: [crate::scroll_behavior::OverscrollStyle; 2],
+    pub(crate) overscroll_media_size: Option<Size>,
+    pub(crate) decoration_clips: [Clip; 2],
+    pub(crate) increment_calculator: Option<crate::ScrollIncrementCalculator>,
+    pub(crate) restoration_id: Option<RestorationKey>,
+    pub(crate) restoration_bucket: Option<RestorationScope>,
+    pub(crate) primary_selection: PrimaryScrollSelection,
+    pub(crate) uses_primary_scope: bool,
     main_axis: Axis,
     cache_extent: f32,
     cache_extent_style: CacheExtentStyle,
@@ -650,6 +1095,10 @@ impl<T> std::fmt::Debug for TwoDimensionalViewportConfig<T> {
             .field("horizontal_axis_direction", &self.horizontal_axis_direction)
             .field("vertical_axis_direction", &self.vertical_axis_direction)
             .field("main_axis", &self.main_axis)
+            .field("diagonal_drag_behavior", &self.diagonal_drag_behavior)
+            .field("drag_start_behavior", &self.drag_start_behavior)
+            .field("hit_test_behavior", &self.hit_test_behavior)
+            .field("restoration_id", &self.restoration_id)
             .field("cache_extent", &self.cache_extent)
             .field("cache_extent_style", &self.cache_extent_style)
             .field("clip_behavior", &self.clip_behavior)
@@ -663,14 +1112,36 @@ impl<T> PartialEq for TwoDimensionalViewportConfig<T> {
     fn eq(&self, other: &Self) -> bool {
         self.delegate.row_count == other.delegate.row_count
             && self.delegate.column_count == other.delegate.column_count
-            && Rc::ptr_eq(&self.delegate.builder, &other.delegate.builder)
+            && self.delegate.add_repaint_boundaries == other.delegate.add_repaint_boundaries
+            && self.delegate.add_automatic_keep_alives == other.delegate.add_automatic_keep_alives
+            && !self
+                .delegate
+                .source_replacement_invalidates(&other.delegate)
             && self.horizontal_controller == other.horizontal_controller
             && self.vertical_controller == other.vertical_controller
             && self.horizontal_physics == other.horizontal_physics
             && self.vertical_physics == other.vertical_physics
+            && self.physics_is_explicit == other.physics_is_explicit
             && self.horizontal_axis_direction == other.horizontal_axis_direction
             && self.vertical_axis_direction == other.vertical_axis_direction
             && self.main_axis == other.main_axis
+            && self.diagonal_drag_behavior == other.diagonal_drag_behavior
+            && self.drag_start_behavior == other.drag_start_behavior
+            && self.hit_test_behavior == other.hit_test_behavior
+            && self.exclude_from_semantics == other.exclude_from_semantics
+            && self.keyboard_dismiss == other.keyboard_dismiss
+            && self.overscroll_styles == other.overscroll_styles
+            && self.overscroll_media_size == other.overscroll_media_size
+            && self.decoration_clips == other.decoration_clips
+            && self.increment_calculator == other.increment_calculator
+            && self.primary_selection == other.primary_selection
+            && self.uses_primary_scope == other.uses_primary_scope
+            && self.restoration_id == other.restoration_id
+            && match (&self.restoration_bucket, &other.restoration_bucket) {
+                (Some(left), Some(right)) => left.same_location(right),
+                (None, None) => true,
+                _ => false,
+            }
             && self.cache_extent == other.cache_extent
             && self.cache_extent_style == other.cache_extent_style
             && self.clip_behavior == other.clip_behavior
@@ -732,6 +1203,7 @@ impl<T> TwoDimensionalViewport<T> {
             vertical_controller,
             horizontal_physics: ScrollPhysics::clamping(),
             vertical_physics: ScrollPhysics::clamping(),
+            physics_is_explicit: [false; 2],
             horizontal_axis_direction: AxisDirection::Right,
             vertical_axis_direction: AxisDirection::Down,
             main_axis: Axis::Vertical,
@@ -741,18 +1213,19 @@ impl<T> TwoDimensionalViewport<T> {
             row_estimate,
             column_estimate,
             cache: BTreeMap::new(),
+            last_layout: None,
         })
     }
 
-    /// Returns the horizontal controller for attachment claiming.
+    /// Returns the shared controller for the horizontal position.
     #[must_use]
-    pub(crate) fn horizontal_controller(&self) -> ScrollController {
+    pub fn horizontal_controller(&self) -> ScrollController {
         self.horizontal_controller.clone()
     }
 
-    /// Returns the vertical controller for attachment claiming.
+    /// Returns the shared controller for the vertical position.
     #[must_use]
-    pub(crate) fn vertical_controller(&self) -> ScrollController {
+    pub fn vertical_controller(&self) -> ScrollController {
         self.vertical_controller.clone()
     }
 
@@ -763,8 +1236,22 @@ impl<T> TwoDimensionalViewport<T> {
             vertical_controller: self.vertical_controller,
             horizontal_physics: self.horizontal_physics,
             vertical_physics: self.vertical_physics,
+            physics_is_explicit: self.physics_is_explicit,
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
+            diagonal_drag_behavior: DiagonalDragBehavior::None,
+            drag_start_behavior: DragStartBehavior::Start,
+            hit_test_behavior: crate::HitTestBehavior::Opaque,
+            exclude_from_semantics: false,
+            keyboard_dismiss: None,
+            overscroll_styles: [crate::scroll_behavior::OverscrollStyle::None; 2],
+            overscroll_media_size: None,
+            decoration_clips: [Clip::HardEdge; 2],
+            increment_calculator: None,
+            restoration_id: None,
+            restoration_bucket: None,
+            primary_selection: PrimaryScrollSelection::Local,
+            uses_primary_scope: false,
             main_axis: self.main_axis,
             cache_extent: self.cache_extent,
             cache_extent_style: self.cache_extent_style,
@@ -778,6 +1265,68 @@ impl<T> TwoDimensionalViewport<T> {
     pub fn set_physics(&mut self, horizontal: ScrollPhysics, vertical: ScrollPhysics) {
         self.horizontal_physics = horizontal;
         self.vertical_physics = vertical;
+        self.physics_is_explicit = [true; 2];
+    }
+
+    /// Overrides only the given axis. Pass `None` to use its inherited
+    /// policy when mounted, or the clamping default when used independently.
+    pub fn set_axis_physics(&mut self, axis: Axis, physics: Option<ScrollPhysics>) {
+        let (current, explicit) = match axis {
+            Axis::Horizontal => (
+                &mut self.horizontal_physics,
+                &mut self.physics_is_explicit[0],
+            ),
+            Axis::Vertical => (&mut self.vertical_physics, &mut self.physics_is_explicit[1]),
+        };
+        *current = physics.unwrap_or_else(ScrollPhysics::clamping);
+        *explicit = physics.is_some();
+    }
+
+    /// The delegate owned by this viewport. Reading it does not build cells.
+    #[must_use]
+    pub const fn delegate(&self) -> &TwoDimensionalChildDelegate<T> {
+        &self.delegate
+    }
+
+    #[must_use]
+    pub const fn main_axis(&self) -> Axis {
+        self.main_axis
+    }
+
+    #[must_use]
+    pub const fn cache_extent(&self) -> f32 {
+        self.cache_extent
+    }
+
+    #[must_use]
+    pub const fn clip_behavior(&self) -> Clip {
+        self.clip_behavior
+    }
+
+    /// The size published by the last successful layout. A newly created
+    /// viewport has no geometry yet, even when both controllers have
+    /// configured startup offsets.
+    #[must_use]
+    pub fn viewport_dimension(&self) -> Option<Size> {
+        self.last_layout.map(|(size, _)| size)
+    }
+
+    /// The viewport's configured horizontal and vertical directions.
+    #[must_use]
+    pub const fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
+        (self.horizontal_axis_direction, self.vertical_axis_direction)
+    }
+
+    /// Configures both directions before installing or laying out this
+    /// viewport. Invalid horizontal or vertical directions are rejected
+    /// without touching either shared controller.
+    pub fn with_axis_directions(
+        mut self,
+        horizontal: AxisDirection,
+        vertical: AxisDirection,
+    ) -> Result<Self, TwoDimensionalConfigError> {
+        self.try_set_axis_directions(horizontal, vertical)?;
+        Ok(self)
     }
 
     /// Configures physical directions as local configuration, published
@@ -882,6 +1431,18 @@ impl<T> TwoDimensionalViewport<T> {
         )
     }
 
+    fn controller_offsets(&self) -> Offset {
+        Offset::new(
+            self.horizontal_controller.offset(),
+            self.vertical_controller.offset(),
+        )
+    }
+
+    pub(crate) fn scroll_window_is_dirty(&self) -> bool {
+        self.last_layout
+            .is_some_and(|(_, offset)| offset != self.controller_offsets())
+    }
+
     /// Performs a layout pass with each child constrained by its independent
     /// row and column extent, publishing through the checked unattached
     /// path: both axes must be free, validated before anything mutates.
@@ -908,7 +1469,13 @@ impl<T> TwoDimensionalViewport<T> {
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, None)
+        self.layout_with_measure_inner(
+            size,
+            measure,
+            None,
+            TwoDimensionalChildDelegate::build,
+            |_| false,
+        )
     }
 
     /// Lease-driven retained layout: publishes both axes through the
@@ -920,11 +1487,36 @@ impl<T> TwoDimensionalViewport<T> {
         size: Size,
         measure: impl Fn(&T, TwoDimensionalConstraints) -> Size,
         leases: (&MetricAttachment, &MetricAttachment),
+        build_child: impl Fn(&TwoDimensionalChildDelegate<T>, ChildVicinity) -> Option<T>,
+        prepare_child: impl Fn(T, bool, bool) -> T,
+        keep_alive: impl Fn(ChildVicinity) -> bool,
     ) -> Result<TwoDimensionalViewportLayout<T>, MetricWriteError>
     where
         T: Clone,
     {
-        self.layout_with_measure_inner(size, measure, Some(leases))
+        self.layout_with_measure_inner(
+            size,
+            measure,
+            Some(leases),
+            |delegate, vicinity| {
+                build_child(delegate, vicinity).map(|child| {
+                    prepare_child(
+                        child,
+                        delegate.add_repaint_boundaries,
+                        delegate.add_automatic_keep_alives,
+                    )
+                })
+            },
+            keep_alive,
+        )
+    }
+
+    pub(crate) fn cached_child(&self, vicinity: ChildVicinity) -> Option<&T> {
+        self.cache.get(&vicinity)
+    }
+
+    pub(crate) fn cached_child_mut(&mut self, vicinity: ChildVicinity) -> Option<&mut T> {
+        self.cache.get_mut(&vicinity)
     }
 
     /// The single implementation behind every 2D publication path, so
@@ -939,6 +1531,8 @@ impl<T> TwoDimensionalViewport<T> {
         size: Size,
         measure: impl Fn(&T, TwoDimensionalConstraints) -> Size,
         leases: Option<(&MetricAttachment, &MetricAttachment)>,
+        build_child: impl Fn(&TwoDimensionalChildDelegate<T>, ChildVicinity) -> Option<T>,
+        keep_alive: impl Fn(ChildVicinity) -> bool,
     ) -> Result<TwoDimensionalViewportLayout<T>, MetricWriteError>
     where
         T: Clone,
@@ -1009,14 +1603,13 @@ impl<T> TwoDimensionalViewport<T> {
         )?;
 
         let (cache_x, cache_y) = self.cache_padding(size);
-        let row_range =
-            self.rows
-                .materialized_range(self.vertical_controller.offset(), size.height, cache_y);
-        let column_range = self.columns.materialized_range(
-            self.horizontal_controller.offset(),
-            size.width,
-            cache_x,
-        );
+        let window_offset = self.controller_offsets();
+        let row_range = self
+            .rows
+            .materialized_range(window_offset.y, size.height, cache_y);
+        let column_range = self
+            .columns
+            .materialized_range(window_offset.x, size.width, cache_x);
 
         let mut raw_children = Vec::new();
         let mut measured_rows = BTreeMap::<usize, f32>::new();
@@ -1027,7 +1620,7 @@ impl<T> TwoDimensionalViewport<T> {
                 let vicinity = ChildVicinity::new(x_index, y_index);
                 let child = match self.cache.entry(vicinity) {
                     Entry::Occupied(entry) => entry.into_mut(),
-                    Entry::Vacant(entry) => match self.delegate.child_at(vicinity) {
+                    Entry::Vacant(entry) => match build_child(&self.delegate, vicinity) {
                         Some(child) => entry.insert(child),
                         None => continue,
                     },
@@ -1085,6 +1678,7 @@ impl<T> TwoDimensionalViewport<T> {
         );
         self.cache.retain(|vicinity, _| {
             row_range.contains(&vicinity.y_index) && column_range.contains(&vicinity.x_index)
+                || keep_alive(*vicinity)
         });
 
         let viewport_rect = Rect::from_origin_size(Offset::ZERO, size);
@@ -1112,12 +1706,9 @@ impl<T> TwoDimensionalViewport<T> {
                 let paint_extent = paint_rect
                     .intersection(viewport_rect)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                let visible = match self.clip_behavior {
-                    Clip::None => paint_rect.intersects(cache_rect),
-                    Clip::HardEdge | Clip::AntiAlias | Clip::AntiAliasWithSaveLayer => {
-                        paint_rect.intersects(viewport_rect)
-                    }
-                };
+                // Turning off clipping lets partially visible children
+                // paint past the edge, not fully cached children paint.
+                let visible = paint_rect.intersects(viewport_rect);
                 TwoDimensionalChildLayout {
                     vicinity,
                     child,
@@ -1172,6 +1763,7 @@ impl<T> TwoDimensionalViewport<T> {
             size.height + cache_y * 2.0,
             -cache_y,
         );
+        self.last_layout = Some((size, window_offset));
         Ok(TwoDimensionalViewportLayout {
             size,
             content_size,
@@ -1219,6 +1811,96 @@ impl<T> TwoDimensionalViewport<T> {
     }
 }
 
+impl<T> TwoDimensionalViewportConfig<T> {
+    pub(crate) fn use_primary_controller(&mut self, controller: ScrollController) {
+        match self.main_axis {
+            Axis::Horizontal => self.horizontal_controller = controller,
+            Axis::Vertical => self.vertical_controller = controller,
+        }
+        self.uses_primary_scope = true;
+    }
+
+    /// The axis used for child paint order and default reveal queries.
+    #[must_use]
+    pub fn main_axis(&self) -> Axis {
+        self.main_axis
+    }
+
+    /// The configured physical horizontal and vertical directions.
+    #[must_use]
+    pub fn axis_directions(&self) -> (AxisDirection, AxisDirection) {
+        (self.horizontal_axis_direction, self.vertical_axis_direction)
+    }
+
+    pub(crate) fn scrollable_options(&self) -> TwoDimensionalScrollOptions {
+        TwoDimensionalScrollOptions {
+            directions: self.axis_directions(),
+            diagonal: self.diagonal_drag_behavior,
+            drag_start: self.drag_start_behavior,
+        }
+    }
+
+    /// The caller's cache extent, before converting viewport-relative units.
+    #[must_use]
+    pub fn cache_extent(&self) -> f32 {
+        self.cache_extent
+    }
+
+    /// The clip policy for the grid's painting bounds.
+    #[must_use]
+    pub fn clip_behavior(&self) -> Clip {
+        self.clip_behavior
+    }
+
+    pub(crate) fn resolve_scroll_physics(
+        &self,
+        horizontal_parent: ScrollPhysics,
+        vertical_parent: ScrollPhysics,
+    ) -> (ScrollPhysics, ScrollPhysics) {
+        let [horizontal_is_explicit, vertical_is_explicit] = self.physics_is_explicit;
+        (
+            if horizontal_is_explicit {
+                self.horizontal_physics.apply_to(horizontal_parent)
+            } else {
+                horizontal_parent
+            },
+            if vertical_is_explicit {
+                self.vertical_physics.apply_to(vertical_parent)
+            } else {
+                vertical_parent
+            },
+        )
+    }
+
+    pub(crate) fn set_resolved_scroll_physics(
+        &mut self,
+        (horizontal, vertical): (ScrollPhysics, ScrollPhysics),
+    ) {
+        self.horizontal_physics = horizontal;
+        self.vertical_physics = vertical;
+    }
+
+    /// Inner horizontal position first, then its outer vertical position.
+    pub(crate) fn scroll_interactions(
+        &self,
+    ) -> [(&ScrollController, Axis, bool, ScrollPhysics); 2] {
+        [
+            (
+                &self.horizontal_controller,
+                Axis::Horizontal,
+                self.horizontal_axis_direction.is_reversed(),
+                self.horizontal_physics,
+            ),
+            (
+                &self.vertical_controller,
+                Axis::Vertical,
+                self.vertical_axis_direction.is_reversed(),
+                self.vertical_physics,
+            ),
+        ]
+    }
+}
+
 impl<T: Clone> TwoDimensionalViewportConfig<T> {
     pub(crate) fn instantiate(&self) -> TwoDimensionalViewport<T> {
         TwoDimensionalViewport {
@@ -1227,6 +1909,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             vertical_controller: self.vertical_controller.clone(),
             horizontal_physics: self.horizontal_physics,
             vertical_physics: self.vertical_physics,
+            physics_is_explicit: self.physics_is_explicit,
             horizontal_axis_direction: self.horizontal_axis_direction,
             vertical_axis_direction: self.vertical_axis_direction,
             main_axis: self.main_axis,
@@ -1238,6 +1921,7 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             rows: MeasuredExtentIndex::new(self.delegate.row_count(), self.row_estimate),
             columns: MeasuredExtentIndex::new(self.delegate.column_count(), self.column_estimate),
             cache: BTreeMap::new(),
+            last_layout: None,
         }
     }
 
@@ -1246,13 +1930,19 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
             || viewport.delegate.column_count() != self.delegate.column_count()
             || viewport.row_estimate != self.row_estimate
             || viewport.column_estimate != self.column_estimate;
-        let delegate_changed = !Rc::ptr_eq(&viewport.delegate.builder, &self.delegate.builder);
+        let delegate_changed = self
+            .delegate
+            .source_replacement_invalidates(&viewport.delegate)
+            || viewport.delegate.add_repaint_boundaries != self.delegate.add_repaint_boundaries
+            || viewport.delegate.add_automatic_keep_alives
+                != self.delegate.add_automatic_keep_alives;
 
         viewport.delegate = self.delegate.clone();
         viewport.horizontal_controller = self.horizontal_controller.clone();
         viewport.vertical_controller = self.vertical_controller.clone();
         viewport.horizontal_physics = self.horizontal_physics;
         viewport.vertical_physics = self.vertical_physics;
+        viewport.physics_is_explicit = self.physics_is_explicit;
         viewport.horizontal_axis_direction = self.horizontal_axis_direction;
         viewport.vertical_axis_direction = self.vertical_axis_direction;
         viewport.main_axis = self.main_axis;
@@ -1277,6 +1967,19 @@ impl<T: Clone> TwoDimensionalViewportConfig<T> {
 pub struct TwoDimensionalScrollView<T> {
     scrollable: TwoDimensionalScrollable,
     viewport: TwoDimensionalViewport<T>,
+    explicit_controllers: [bool; 2],
+    decoration_clips: [Clip; 2],
+    primary: Option<bool>,
+    restoration_id: Option<RestorationKey>,
+    keyboard_dismiss: Option<crate::ScrollViewKeyboardDismissBehavior>,
+    increment_calculator: Option<crate::ScrollIncrementCalculator>,
+}
+
+pub(crate) const fn grid_restoration_axis_id(axis: Axis) -> &'static str {
+    match axis {
+        Axis::Horizontal => "InnerHorizontalTwoDimensionalScrollable",
+        Axis::Vertical => "OuterVerticalTwoDimensionalScrollable",
+    }
 }
 
 impl<T> TwoDimensionalScrollView<T> {
@@ -1287,7 +1990,43 @@ impl<T> TwoDimensionalScrollView<T> {
         row_estimate: f32,
         column_estimate: f32,
     ) -> Self {
-        let scrollable = TwoDimensionalScrollable::with_new_controllers();
+        Self::with_axis_controllers(delegate, None, None, row_estimate, column_estimate)
+    }
+
+    /// Creates a scroll view with caller-supplied controllers, one per axis.
+    /// Their initial positions are applied when the view first lays out.
+    #[must_use]
+    pub fn with_controllers(
+        delegate: TwoDimensionalChildDelegate<T>,
+        horizontal: ScrollController,
+        vertical: ScrollController,
+        row_estimate: f32,
+        column_estimate: f32,
+    ) -> Self {
+        Self::with_axis_controllers(
+            delegate,
+            Some(horizontal),
+            Some(vertical),
+            row_estimate,
+            column_estimate,
+        )
+    }
+
+    /// Supplies either axis controller independently. A missing controller
+    /// on the main axis can inherit the nearest primary scope when mounted.
+    #[must_use]
+    pub fn with_axis_controllers(
+        delegate: TwoDimensionalChildDelegate<T>,
+        horizontal: Option<ScrollController>,
+        vertical: Option<ScrollController>,
+        row_estimate: f32,
+        column_estimate: f32,
+    ) -> Self {
+        let explicit_controllers = [horizontal.is_some(), vertical.is_some()];
+        let scrollable = TwoDimensionalScrollable::new(
+            horizontal.unwrap_or_default(),
+            vertical.unwrap_or_default(),
+        );
         let viewport = TwoDimensionalViewport::new(
             delegate,
             scrollable.horizontal_controller(),
@@ -1298,7 +2037,114 @@ impl<T> TwoDimensionalScrollView<T> {
         Self {
             scrollable,
             viewport,
+            explicit_controllers,
+            decoration_clips: [Clip::HardEdge; 2],
+            primary: None,
+            restoration_id: None,
+            keyboard_dismiss: None,
+            increment_calculator: None,
         }
+    }
+
+    /// Selects the axis that can use a primary controller, and also controls
+    /// viewport paint order and the gesture lock tie-breaker.
+    #[must_use]
+    pub fn main_axis(mut self, axis: Axis) -> Self {
+        self.scrollable.set_main_axis(axis);
+        self.viewport.set_main_axis(axis);
+        self
+    }
+
+    /// Forces or disables use of a primary controller on the main axis.
+    /// The default follows the enclosing scope's platform and axis policy.
+    /// Supplying a controller for that same axis with `primary(true)` is a
+    /// debug configuration error.
+    #[must_use]
+    pub fn primary(mut self, primary: bool) -> Self {
+        self.primary = Some(primary);
+        self
+    }
+
+    /// Changes the physical directions of the view and its two positions.
+    ///
+    /// # Errors
+    ///
+    /// A direction on the wrong axis is rejected without changing either.
+    pub fn try_set_axis_directions(
+        &mut self,
+        horizontal: AxisDirection,
+        vertical: AxisDirection,
+    ) -> Result<(), TwoDimensionalConfigError> {
+        self.scrollable
+            .try_set_axis_directions(horizontal, vertical)?;
+        self.viewport.try_set_axis_directions(horizontal, vertical)
+    }
+
+    /// Sets which point supplies the first delta after drag recognition.
+    #[must_use]
+    pub fn drag_start_behavior(mut self, behavior: DragStartBehavior) -> Self {
+        self.scrollable.drag_start_behavior = behavior;
+        self
+    }
+
+    /// Clips the overscroll decoration on the given axis, independently of
+    /// the viewport's own clip. Defaults to [`Clip::HardEdge`] on each axis.
+    #[must_use]
+    pub fn decoration_clip_behavior(mut self, axis: Axis, clip: Clip) -> Self {
+        self.decoration_clips[usize::from(axis == Axis::Vertical)] = clip;
+        self
+    }
+
+    /// Configures hit testing on the mounted scroll surface. Defaults to
+    /// opaque; translucent allows hits not claimed by a child through.
+    #[must_use]
+    pub fn hit_test_behavior(mut self, behavior: crate::HitTestBehavior) -> Self {
+        self.scrollable.set_hit_test_behavior(behavior);
+        self
+    }
+
+    /// Sets when a user drag dismisses the keyboard. Without an override,
+    /// the mounted ScrollConfiguration supplies the policy.
+    #[must_use]
+    pub fn keyboard_dismiss_behavior(
+        mut self,
+        behavior: crate::ScrollViewKeyboardDismissBehavior,
+    ) -> Self {
+        self.keyboard_dismiss = Some(behavior);
+        self
+    }
+
+    /// Sets the logical increment used by a scroll action for a mounted
+    /// position. The calculator sees that position's live metrics and can
+    /// return zero to leave it stationary.
+    #[must_use]
+    pub fn increment_calculator(
+        mut self,
+        calculator: impl Fn(crate::ScrollIncrementDetails) -> f32 + 'static,
+    ) -> Self {
+        self.increment_calculator = Some(crate::ScrollIncrementCalculator::new(calculator));
+        self
+    }
+
+    /// Gives this scroll view a stable scope for its two persisted offsets.
+    /// Without a valid identifier and an enclosing restoration scope,
+    /// the scroll view does not bind its controllers to persistence.
+    #[must_use]
+    pub fn restoration_id(mut self, id: impl Into<String>) -> Self {
+        self.restoration_id = RestorationKey::new(id).ok();
+        self
+    }
+
+    /// The configured outer scope identifier, if restoration is enabled.
+    #[must_use]
+    pub fn configured_restoration_id(&self) -> Option<&str> {
+        self.restoration_id.as_ref().map(RestorationKey::as_str)
+    }
+
+    /// The stable child scope identifier for one logical scroll position.
+    #[must_use]
+    pub const fn restoration_axis_id(axis: Axis) -> &'static str {
+        grid_restoration_axis_id(axis)
     }
 
     /// Returns the scrollable model.
@@ -1324,7 +2170,32 @@ impl<T> TwoDimensionalScrollView<T> {
     }
 
     pub(crate) fn into_retained_config(self) -> TwoDimensionalViewportConfig<T> {
-        self.viewport.into_retained_config()
+        let mut config = self.viewport.into_retained_config();
+        // An explicit low-level policy takes precedence only on its own axis.
+        let [horizontal_is_explicit, vertical_is_explicit] = self.scrollable.physics_is_explicit;
+        if !config.physics_is_explicit[0] && horizontal_is_explicit {
+            config.horizontal_physics = self.scrollable.horizontal_physics;
+            config.physics_is_explicit[0] = true;
+        }
+        if !config.physics_is_explicit[1] && vertical_is_explicit {
+            config.vertical_physics = self.scrollable.vertical_physics;
+            config.physics_is_explicit[1] = true;
+        }
+        let explicit = self.explicit_controllers[usize::from(config.main_axis == Axis::Vertical)];
+        debug_assert!(
+            self.primary != Some(true) || !explicit,
+            "TwoDimensionalScrollView.primary was explicitly set to true, but a ScrollController was provided for its main axis."
+        );
+        config.primary_selection = PrimaryScrollSelection::for_view(explicit, self.primary);
+        config.diagonal_drag_behavior = self.scrollable.diagonal_drag_behavior;
+        config.drag_start_behavior = self.scrollable.drag_start_behavior;
+        config.hit_test_behavior = self.scrollable.hit_test_behavior;
+        config.exclude_from_semantics = self.scrollable.exclude_from_semantics;
+        config.restoration_id = self.restoration_id;
+        config.keyboard_dismiss = self.keyboard_dismiss;
+        config.decoration_clips = self.decoration_clips;
+        config.increment_calculator = self.increment_calculator;
+        config
     }
 
     /// Applies one gesture/wheel delta.

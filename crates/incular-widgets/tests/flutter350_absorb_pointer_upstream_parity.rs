@@ -5,7 +5,7 @@ use incular_core::{Color, Offset, PointerPhase, Size};
 use incular_gestures::PointerEvent;
 use incular_semantics::{SemanticActionKind, SemanticRole};
 use incular_widgets::{
-    AbsorbPointer, Column, Expanded, GestureDetector, HitTestBehavior, SizedBox, Widget,
+    AbsorbPointer, Column, Expanded, GestureDetector, SizedBox, Widget,
     internal::{ActionSurface, WidgetTree},
 };
 use std::{
@@ -27,9 +27,9 @@ fn mounted(widget: Widget) -> WidgetTree {
 fn absorber_does_not_block_a_disjoint_sibling() {
     let calls = Rc::new(Cell::new(0));
     let observed = calls.clone();
-    let tap = GestureDetector::new(SizedBox::shrink())
-        .behavior(HitTestBehavior::Translucent)
-        .on_tap(move || observed.set(observed.get() + 1));
+    // As in the original, omit the child. A shrink child gives the
+    // detector zero width, which should never accept a pointer hit.
+    let tap = GestureDetector::default().on_tap(move || observed.set(observed.get() + 1));
     let absorber = AbsorbPointer::new(SizedBox::shrink());
     let mut tree = mounted(
         Column::new([

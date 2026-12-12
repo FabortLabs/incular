@@ -8,15 +8,21 @@ native ports found three distinct issues.
 - Empty FittedBox skipped drawing the retained child but still called
   its painter. It now skips pending child paint while either measured
   dimension is zero. The comparison checks the actual callback, misses
-  at the origin and a singular retained affine transform. Flutter's
-  full 4×4 paint-transform API has no exact analogue, so :16 is partial.
+  at the origin and a singular retained affine transform. The native
+  direct-child paint-transform query now also checks the complete zero
+  4×4 requested by :16, including its Z axis and homogeneous coordinate.
+  It returns zero whether the child or the parent has no area. A nonempty
+  20×10 control still hits and paints the same child and appends its scale
+  to the caller's matrix.
 - The physical model toggled between two widget types when PhysicalModel's
   elevation went from zero to positive. A retained root rejected that
   update. The same retained proxy now stays active, but a completely
   transparent shadow is a compositor passthrough and adds neither an
-  effect command nor visual extent. The test counts zero, one, zero
-  shadow effects over retained updates; it does not claim matching the
-  Flutter ambient/spot shadow kernel.
+  effect command nor visual extent. Flutter emits one logical
+  `drawShadow` at positive elevation. Incular lowers it to separate
+  ambient and spot wgpu effects. The test now checks both passes'
+  offsets, blur and shadow-only masks, and verifies that neither
+  pass exists at zero. This does not claim matching the Flutter kernel.
 - Equivalent PhysicalShape geometry incurred repeated painting from a
   fresh layout builder. The path is already local geometry, so a tight
   positioned painter adopts the retained surface size directly. Equal
@@ -49,11 +55,10 @@ The original first-painter counter now passes at 0, .001, .003, .1 and 1.
 
 The pinned authored `opacity_paint_threshold_test.dart` verifies
 both neighboring representable Rust inputs around half an alpha byte.
-The renderer now applies the same threshold when flattening existing
-cached pictures, not just when generating a new picture. It keeps the
-opacity layer marker and ID, but omits its source commands and visual
-bounds when the effective alpha is zero. The adjacent visible value
-restores the same retained geometry. Targeted compositor, widget
+The renderer applies the same threshold when flattening existing
+cached pictures, not just when generating a new picture. Box Opacity
+now releases its owned effect at zero. The adjacent visible value
+restores the same retained child geometry. Targeted compositor, widget
 opacity and hit/semantics checks passed. This is not a GPU screenshot
 comparison.
 
@@ -62,9 +67,8 @@ comparison.
 All six pinned original opacity compositing cases at
 `rendering/proxy_box_test.dart:346,356,365,386,399,412` passed.
 The native cases inspect the real opacity group, nonzero child draw
-work, and retained generation for zero, partial and full opacity.
-A zero-alpha debug marker can retain a layer identity without any
-source draw, bounds scan or isolation. Repainting the child at half
+work, and retained generation for partial and full opacity.
+At zero, box opacity has no owned layer or source draw. Repainting the child at half
 opacity updates its source generation under the same opacity layer.
 
 The authored probe checks actual Flutter `OpacityLayer.alpha`
@@ -77,3 +81,54 @@ Flutter's raw animation-value query, while submitting no raster work.
 The generic continuous effect API remains unchanged. Fifty-three
 focused native tests and the authored Flutter control passed; no
 GPU device was required or exercised.
+
+## Empty physical layers and shadow bounds
+
+Pinned `proxy_box_test.dart:65,144` both keep an empty physical layer
+non-composited at elevation 0 → 1 → 0; the shape case exercises each
+Flutter target platform. The mounted Incular regression checks the
+same transitions in the display list wgpu consumes. It also grows the
+same retained render object to a nonzero size and back: a shadow group
+appears only while it has a drawable source.
+
+Previously shadow inflation turned a zero-area source rectangle into
+positive render bounds and submitted an unnecessary GPU effect group.
+The compositor no longer inflates empty source bounds or emits a
+PushDropShadow/PopEffect pair for them, though it keeps retained IDs
+and still visits ordinary children. The comparison targets effective
+compositing, not native layer class names or the look of the shadow.
+
+## Detached mouse annotation updates
+
+Pinned :609 replaces opacity and all three callbacks before attaching
+the render mouse region. The native region descriptor accepts the same
+updates with no owner and no events. After mounting two overlapping
+regions, the updated nonopaque region lets the lower region enter and
+delivers only its replacement enter/hover/exit handlers. The old
+closures never run. All ten focused native mouse-region regressions passed.
+
+## Explicit clip debug outlines
+
+Pinned cases at :942, :961, :979 and :997 passed. The native
+comparison mounts the four explicit clip proxies and records their
+actual debug display commands: one two-pixel stroke around the
+resolved local clip geometry and one magenta scissors glyph. It
+checks the 200×200 bounds, outside-corner geometry, repeated gradient
+stops, and command counts through default-disabled, enabled,
+`Clip.none`, restored clipping and disabled again. Incular uses
+one stroked path primitive for all four shapes. These are command
+recording comparisons, not GPU screenshots or nested-clip stacking
+comparisons.
+
+## Retained debug clip scopes
+
+Pinned `widgets/clip_test.dart:354` passed. At 800×600 the default
+ClipRect clips the actual Placeholder stroke and adds no other
+paint. With debugging turned on, the frame adds exactly one
+outline and one label after the clip restores. An authored native
+control nests two clips: the inner outline and label are outside
+their own clip but inside the parent's clip, and the outer marks
+follow the parent's restore. An unchanged debug frame reuses the
+same retained display buffer without repainting. A custom
+clipper's live notification updates both the raster clip and the
+retained debug outline, with no additional child layout.

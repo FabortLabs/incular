@@ -25,8 +25,8 @@ use std::{
 };
 
 use incular_accessibility::{
-    MobileAccessibilityNode, MobileAccessibilityUpdate, Role, SemanticAction, SemanticActionKind,
-    SemanticsHitTestBehavior,
+    CheckedState, MobileAccessibilityNode, MobileAccessibilityUpdate, Role, SemanticAction,
+    SemanticActionKind, SemanticsHitTestBehavior,
 };
 use incular_core::Rect;
 use incular_desktop::DesktopSemanticsEvent;
@@ -67,6 +67,10 @@ struct WindowSemantics {
     /// Created when semantics are enabled.
     host: Option<web_sys::HtmlElement>,
     nodes: HashMap<u64, NodeElement>,
+    roots: Vec<u64>,
+    named_nodes: HashSet<u64>,
+    embedded_views: HashSet<u64>,
+    aria_owners: HashSet<u64>,
 }
 
 struct NodeElement {
@@ -78,6 +82,8 @@ struct NodeElement {
     actions: Vec<SemanticActionKind>,
     /// Kept so the element receives the page focus for this node.
     focus_target: bool,
+    traversal_links: Option<std::sync::Arc<incular_accessibility::SemanticTraversalLinks>>,
+    platform_view_id: Option<u64>,
 }
 
 /// Starts presenting semantics for a window's canvas once enabled.
@@ -89,6 +95,10 @@ pub(crate) fn register(window: WindowId, canvas: web_sys::HtmlCanvasElement) {
                 canvas,
                 host: None,
                 nodes: HashMap::new(),
+                roots: Vec::new(),
+                named_nodes: HashSet::new(),
+                embedded_views: HashSet::new(),
+                aria_owners: HashSet::new(),
             },
         );
         page.enabled
@@ -194,6 +204,8 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
             apply_node(&document, window, semantics, node);
         }
         for native_id in &update.removed {
+            semantics.named_nodes.remove(native_id);
+            semantics.embedded_views.remove(native_id);
             if let Some(node) = semantics.nodes.remove(native_id) {
                 node.element.remove();
             }
@@ -226,18 +238,19 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
                 let _ = parent.element.append_child(child);
             }
         }
-        // Every top-level node, not only the tree's root, belongs to the
-        // window, in the order the nodes appeared.
-        let mut detached = semantics
-            .nodes
-            .iter()
-            .filter(|(_, node)| node.element.parent_node().is_none())
-            .map(|(native_id, node)| (*native_id, node.element.clone()))
-            .collect::<Vec<_>>();
-        detached.sort_unstable_by_key(|(native_id, _)| *native_id);
-        for (_, element) in detached {
-            let _ = host.append_child(&element);
+        // Roots are supplied in framework order, not native ID order.
+        // In particular, reordering named siblings must not change their
+        // physical parent or leave aria-owns in the old order.
+        let roots_reordered = semantics.roots != update.roots;
+        for &root in &update.roots {
+            if let Some(node) = semantics.nodes.get(&root)
+                && (roots_reordered || node.element.parent_node().is_none())
+            {
+                let _ = host.append_child(&node.element);
+            }
         }
+        semantics.roots = update.roots;
+        refresh_named_traversal(window, semantics);
         announce_innermost_text_inputs(&host);
         let focused = semantics
             .nodes
@@ -266,6 +279,16 @@ fn create_host(document: &web_sys::Document) -> Option<web_sys::HtmlElement> {
     Some(host)
 }
 
+pub(crate) fn refresh_canvas_placement(window: WindowId) {
+    let placement = PAGE.with_borrow(|page| {
+        let semantics = page.windows.get(&window)?;
+        Some((semantics.host.as_ref()?.clone(), semantics.canvas.clone()))
+    });
+    if let Some((host, canvas)) = placement {
+        place_host(&host, &canvas);
+    }
+}
+
 fn place_host(host: &web_sys::HtmlElement, canvas: &web_sys::HtmlCanvasElement) {
     let rect = canvas.get_bounding_client_rect();
     let style = host.style();
@@ -275,6 +298,93 @@ fn place_host(host: &web_sys::HtmlElement, canvas: &web_sys::HtmlCanvasElement) 
     );
     let _ = style.set_property("width", &format!("{}px", rect.width()));
     let _ = style.set_property("height", &format!("{}px", rect.height()));
+}
+
+/// The framework already rejects unresolved names and cycles. Keep each
+/// surviving node under its physical DOM parent, and express the independent
+/// reading relationship with ARIA after this update's nodes are attached.
+fn refresh_named_traversal(window: WindowId, semantics: &mut WindowSemantics) {
+    if semantics.named_nodes.is_empty()
+        && semantics.embedded_views.is_empty()
+        && semantics.aria_owners.is_empty()
+    {
+        return;
+    }
+    let mut targets = HashMap::<&str, Option<u64>>::new();
+    let mut sources = Vec::new();
+    for &id in &semantics.named_nodes {
+        let node = &semantics.nodes[&id];
+        let Some(links) = &node.traversal_links else {
+            continue;
+        };
+        if let Some(name) = links.parent_identifier.as_deref() {
+            targets
+                .entry(name)
+                .and_modify(|owner| *owner = None)
+                .or_insert(Some(id));
+        }
+        if let Some(name) = links.child_identifier.as_deref() {
+            sources.push((id, name, &node.element));
+        }
+    }
+    sources.sort_by(|(left_id, _, left), (right_id, _, right)| {
+        use std::cmp::Ordering;
+        use web_sys::Node;
+        let position = left.compare_document_position(right);
+        if position & Node::DOCUMENT_POSITION_DISCONNECTED != 0 {
+            left_id.cmp(right_id)
+        } else if position & Node::DOCUMENT_POSITION_FOLLOWING != 0 {
+            Ordering::Less
+        } else if position & Node::DOCUMENT_POSITION_PRECEDING != 0 {
+            Ordering::Greater
+        } else {
+            Ordering::Equal
+        }
+    });
+    let mut owners = HashMap::<u64, String>::new();
+    for (child, name, _) in sources {
+        if let Some(parent) = targets
+            .get(name)
+            .copied()
+            .flatten()
+            .filter(|&id| id != child)
+        {
+            let children = owners.entry(parent).or_default();
+            if !children.is_empty() {
+                children.push(' ');
+            }
+            children.push_str(&semantic_dom_id(window, child));
+        }
+    }
+    for &id in &semantics.embedded_views {
+        let Some(platform_view_id) = semantics.nodes[&id].platform_view_id else {
+            continue;
+        };
+        let children = owners.entry(id).or_default();
+        if !children.is_empty() {
+            children.push(' ');
+        }
+        // Keep the live browser node inside its canvas placement slot. ARIA
+        // expresses the separate accessibility ownership and reading order.
+        children.push_str(&crate::dom_views::semantic_slot_id(platform_view_id));
+    }
+    for parent in semantics.aria_owners.drain() {
+        if !owners.contains_key(&parent)
+            && let Some(node) = semantics.nodes.get(&parent)
+        {
+            let _ = node.element.remove_attribute("aria-owns");
+        }
+    }
+    for (parent, children) in owners {
+        if let Some(node) = semantics.nodes.get(&parent) {
+            set_or_remove(&node.element, "aria-owns", Some(&children));
+            semantics.aria_owners.insert(parent);
+        }
+    }
+}
+
+fn semantic_dom_id(window: WindowId, native_id: u64) -> String {
+    format!("incular-a11y-{}-{native_id}", u64::from(window))
 }
 
 fn apply_node(
@@ -295,7 +405,8 @@ fn apply_node(
         .map(|existing| {
             (
                 existing.element.clone(),
-                existing.bounds != bounds || existing.accepts_pointer_events != accepts_pointer_events,
+                existing.bounds != bounds
+                    || existing.accepts_pointer_events != accepts_pointer_events,
             )
         });
     let (element, needs_style) = match existing {
@@ -315,7 +426,11 @@ fn apply_node(
         }
     };
     if needs_style {
-        let pointer_events = if accepts_pointer_events { "all" } else { "none" };
+        let pointer_events = if accepts_pointer_events {
+            "all"
+        } else {
+            "none"
+        };
         let _ = element.set_attribute(
             "style",
             &format!(
@@ -327,8 +442,14 @@ fn apply_node(
             ),
         );
     }
-    set_or_remove(&element, "role", role);
     let state = &semantic.state;
+    let role = role.or(state.platform_view_id.is_some().then_some("group"));
+    set_or_remove(&element, "role", role);
+    set_or_remove(
+        &element,
+        "data-incular-embedded-view",
+        state.platform_view_id.map(|id| id.to_string()).as_deref(),
+    );
     let leaf_text = node.children.is_empty() && matches!(semantic.role, Role::Text | Role::Heading);
     let text = if leaf_text {
         semantic.label.as_deref()
@@ -368,11 +489,18 @@ fn apply_node(
         TEXT_INPUT_ATTRIBUTE,
         role.filter(|_| is_text_input(semantic.role)),
     );
-    set_or_remove(
-        &element,
-        "aria-checked",
-        state.checked.map(|checked| checked.to_string()).as_deref(),
-    );
+    let checked = match state.checked {
+        Some(CheckedState::Unchecked) => Some("false"),
+        Some(CheckedState::Checked) => Some("true"),
+        Some(CheckedState::Indeterminate) => Some("mixed"),
+        // A switch can declare its on/off state without a checked field.
+        // Other roles retain their own state and existing checked mapping.
+        None if semantic.role == Role::Switch => {
+            state.toggled.map(|on| if on { "true" } else { "false" })
+        }
+        None => None,
+    };
+    set_or_remove(&element, "aria-checked", checked);
     set_or_remove(
         &element,
         "aria-expanded",
@@ -384,7 +512,8 @@ fn apply_node(
     set_or_remove(
         &element,
         "aria-selected",
-        state.declared_selected()
+        state
+            .declared_selected()
             .filter(|_| matches!(semantic.role, Role::Tab | Role::ListItem))
             .map(|selected| if selected { "true" } else { "false" }),
     );
@@ -394,7 +523,13 @@ fn apply_node(
         state.read_only && is_text_input(semantic.role),
     );
     set_flag(&element, "aria-multiline", state.multiline);
-    set_flag(&element, "aria-required", state.required);
+    set_or_remove(
+        &element,
+        "aria-required",
+        state
+            .required_state()
+            .map(|required| if required { "true" } else { "false" }),
+    );
     set_flag(&element, "aria-invalid", state.is_invalid());
     set_flag(&element, "aria-busy", state.busy);
     let number = |value: Option<f64>| value.map(|value| value.to_string());
@@ -445,6 +580,16 @@ fn apply_node(
         state.set_size.map(|size| size.to_string()).as_deref(),
     );
     set_or_remove(&element, "tabindex", interactive.then_some("-1"));
+    if state.traversal_links.is_some() {
+        semantics.named_nodes.insert(node.native_id);
+    } else {
+        semantics.named_nodes.remove(&node.native_id);
+    }
+    if state.platform_view_id.is_some() {
+        semantics.embedded_views.insert(node.native_id);
+    } else {
+        semantics.embedded_views.remove(&node.native_id);
+    }
     semantics.nodes.insert(
         node.native_id,
         NodeElement {
@@ -454,6 +599,8 @@ fn apply_node(
             accepts_pointer_events,
             actions: semantic.actions.clone(),
             focus_target: state.focused && !state.editable,
+            traversal_links: state.traversal_links.clone(),
+            platform_view_id: state.platform_view_id,
         },
     );
 }
@@ -470,6 +617,7 @@ fn create_node_element(
         .dyn_into::<web_sys::HtmlElement>()
         .ok()?;
     let _ = element.set_attribute(OWNER_ATTRIBUTE, &native_id.to_string());
+    let _ = element.set_attribute("id", &semantic_dom_id(window, native_id));
     let on_click = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
         event.prevent_default();
         event.stop_propagation();
@@ -537,7 +685,7 @@ fn request(window: WindowId, native_id: u64, action: SemanticAction) -> bool {
             semantics
                 .nodes
                 .get(&native_id)
-                .is_some_and(|node| node.supports_action(action.kind()))
+                .is_some_and(|node| node.actions.contains(&action.kind()))
         };
         if offers(native_id) {
             return Some(native_id);
@@ -576,8 +724,11 @@ fn forward_key(window: WindowId, native_id: u64, event: &web_sys::KeyboardEvent)
     }) else {
         return;
     };
-    event.prevent_default();
     event.stop_propagation();
+    if crate::page_events::forward_traversal_key(event, &canvas) {
+        return;
+    }
+    event.prevent_default();
     // Enter and Space activate, as on a native button, whether or not the
     // application's own focus is on this node.
     let plain = !(event.ctrl_key() || event.alt_key() || event.meta_key() || event.shift_key());

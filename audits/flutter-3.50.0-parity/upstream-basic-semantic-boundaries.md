@@ -22,8 +22,21 @@ physical node identities and the parent-to-child relationship while
 preserving the child's independent flag. All 11 focused role tests
 passed.
 
-The Linux branch of `:468` also ran. Flutter's native runtime treats
-a legacy header flag as a trait, allowing it to merge into the
-Dialog; Flutter Web treats it as a distinct role. Incular's
-heading projection is not yet verified against both branches;
-this registration is not counted as paired.
+### Legacy header trait on native and web
+
+The pinned `:468` original passed on Linux and in headless Chrome.
+An unlabelled legacy header under an explicit Dialog merges into the
+Dialog on native, without changing the Dialog role. The native
+retained runtime now does the same, and a separately authored control
+keeps the heading child when the parent requires explicit child nodes.
+The native role and ordinary flag targets passed all 13 tests.
+
+The actual Incular widget tree compiled to WASM and running in headless
+Chrome keeps the same header as a separate Heading node under the
+Dialog. Both the native and browser tests verify the annotation flag
+and node topology, not the operating system's screen-reader output.
+Label or value conflicts are outside this bare-header comparison.
+
+The browser originals and counterpart are runnable with
+`run-reference-linux.sh web-basic` and
+`native-probes/browser-semantic-header/run.sh`, respectively.

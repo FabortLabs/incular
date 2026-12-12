@@ -6,6 +6,7 @@
 //! is stored only in the corresponding closed [`RenderFeatureState`] variant.
 
 use std::{
+    collections::HashMap,
     ops::{Deref, DerefMut},
     rc::Rc,
     sync::Arc,
@@ -21,15 +22,15 @@ use incular_text::{
 use crate::{
     advanced_scrolling::draggable::DraggableSheetConfig,
     advanced_scrolling::{
-        DraggableScrollableState, ListWheelViewport, RawScrollbar, TwoDimensionalViewport,
-        TwoDimensionalViewportLayout, WheelLayout,
+        DraggableScrollableState, ListWheelViewport, RawScrollbar, SignedWheelLayout,
+        SignedWheelViewport, TwoDimensionalViewport, TwoDimensionalViewportLayout, WheelLayout,
     },
-    tree::{ButtonState, RenderKind, RenderObjectId, Widget},
+    tree::{ButtonState, ElementId, RenderKind, RenderObjectId, Widget},
 };
 
 mod layers;
 mod update;
-pub(crate) use layers::RenderLayers;
+pub(crate) use layers::{GridStretchPaint, RenderLayers, ScrollbarThumbPaint};
 
 /// The floating caret and, during drag only, its nearest text position.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,14 +67,67 @@ impl Default for RenderButtonState {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ParagraphHandleBinding {
+    pub(crate) range: TextRange,
+    pub(crate) links: [Option<incular_rendering::LayerLink>; 2],
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct ParagraphHandleBindings {
+    pub(crate) owner: (ElementId, crate::SelectionAreaController),
+    pub(crate) ranges: Vec<ParagraphHandleBinding>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RenderTextState {
     pub(crate) layout: Option<Arc<TextLayout>>,
     /// Width available for position-only alignment updates, when the box
     /// is width-constrained and there are no inline child offsets to move.
     pub(crate) fixed_alignment_width: Option<f32>,
+    paragraph_extras: Option<Box<RenderParagraphExtras>>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct RenderParagraphExtras {
     /// Set only when a rich paragraph omitted one or more inline children.
     inline_visible_children: Option<Box<[RenderObjectId]>>,
+    handle_bindings: Option<Rc<ParagraphHandleBindings>>,
+}
+
+impl RenderTextState {
+    pub(crate) fn paragraph_handle_bindings(&self) -> Option<&Rc<ParagraphHandleBindings>> {
+        self.paragraph_extras.as_ref()?.handle_bindings.as_ref()
+    }
+
+    pub(crate) fn set_paragraph_handle_bindings(
+        &mut self,
+        value: Option<Rc<ParagraphHandleBindings>>,
+    ) {
+        if value.is_some() {
+            self.paragraph_extras
+                .get_or_insert_with(Default::default)
+                .handle_bindings = value;
+        } else if let Some(extra) = &mut self.paragraph_extras {
+            extra.handle_bindings = None;
+            if extra.inline_visible_children.is_none() {
+                self.paragraph_extras = None;
+            }
+        }
+    }
+
+    fn set_inline_visible_children(&mut self, value: Option<Box<[RenderObjectId]>>) {
+        if value.is_some() {
+            self.paragraph_extras
+                .get_or_insert_with(Default::default)
+                .inline_visible_children = value;
+        } else if let Some(extra) = &mut self.paragraph_extras {
+            extra.inline_visible_children = None;
+            if extra.handle_bindings.is_none() {
+                self.paragraph_extras = None;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -85,16 +139,33 @@ pub(crate) struct RenderSelectableTextState {
 /// A text field's laid-out text, read through its line geometry.
 #[derive(Clone, Debug)]
 pub(crate) enum FieldLayout {
-    Whole(Arc<TextLayout>),
+    Whole(
+        Arc<TextLayout>,
+        Option<Rc<crate::tree::password_echo::PasswordProjection>>,
+    ),
     Paragraphs(Arc<TextDocumentLayout>),
 }
 
 impl FieldLayout {
+    pub(crate) fn display_byte_for_masked(&self, masked: usize) -> usize {
+        match self {
+            Self::Whole(_, Some(echo)) => echo.display_byte(masked),
+            _ => masked,
+        }
+    }
+
+    pub(crate) fn masked_byte_for_display(&self, display: usize) -> usize {
+        match self {
+            Self::Whole(_, Some(echo)) => echo.masked_byte(display),
+            _ => display,
+        }
+    }
+
     /// Per-range glyph colors of a styled layout; empty for a single style
     /// or a paragraph layout.
     pub(crate) fn color_runs(&self) -> &[incular_text::TextColorRun] {
         match self {
-            Self::Whole(layout) => &layout.color_runs,
+            Self::Whole(layout, _) => &layout.color_runs,
             Self::Paragraphs(_) => &[],
         }
     }
@@ -106,7 +177,7 @@ impl FieldLayout {
         width_style: BoxWidthStyle,
     ) -> Vec<TextPainterBox> {
         match self {
-            Self::Whole(layout) => layout.boxes_for_selection(range, height_style, width_style),
+            Self::Whole(layout, _) => layout.boxes_for_selection(range, height_style, width_style),
             Self::Paragraphs(layout) => {
                 layout.boxes_for_selection(range, height_style, width_style)
             }
@@ -115,7 +186,7 @@ impl FieldLayout {
 
     pub(crate) fn same_layout(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Whole(left), Self::Whole(right)) => Arc::ptr_eq(left, right),
+            (Self::Whole(left, _), Self::Whole(right, _)) => Arc::ptr_eq(left, right),
             (Self::Paragraphs(left), Self::Paragraphs(right)) => Arc::ptr_eq(left, right),
             _ => false,
         }
@@ -123,7 +194,7 @@ impl FieldLayout {
 
     fn geometry(&self) -> &dyn TextGeometry {
         match self {
-            Self::Whole(layout) => &**layout,
+            Self::Whole(layout, _) => &**layout,
             Self::Paragraphs(layout) => &**layout,
         }
     }
@@ -188,22 +259,39 @@ pub(crate) struct HandwritingGeometry {
     pub(crate) rects: Rc<[incular_platform::FlutterSelectionRect]>,
 }
 
+/// Vertical caret movement remembers its visual line and column even
+/// when the selected caret falls back to a document edge.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct VerticalCaretRun {
+    pub(crate) selection_revision: u64,
+    pub(crate) line: usize,
+    pub(crate) x: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RenderTextFieldState {
     pub(crate) text: RenderTextState,
     /// The paragraph-by-paragraph layout of a field built with
     /// `EditableText::paragraph_layout`; `text.layout` is then empty.
     pub(crate) document: Option<Arc<TextDocumentLayout>>,
+    pub(crate) password_echo: Option<Box<crate::tree::password_echo::PasswordEchoState>>,
     pub(crate) content_revision: u64,
     pub(crate) visual_revision: u64,
+    pub(crate) vertical_caret_run: Option<VerticalCaretRun>,
     pub(crate) scroll_x: f32,
     /// Revision of the optional isolated clip inside the editor picture.
     pub(crate) clip_picture_generation: u64,
+    pub(crate) editable_paint: Option<Box<crate::editable_paint::EditorPaintRecording>>,
     pub(crate) scroll_y: f32,
     pub(crate) focused: bool,
     pub(crate) cursor_frame: CursorFrame,
     pub(crate) floating_cursor: Option<FloatingCaretPaint>,
-    pub(crate) autocorrection_prompt: Option<(incular_text::TextEditingController, u64, incular_text::TextRange)>,
+    pub(crate) handwriting_placeholder_from_end: Option<usize>,
+    pub(crate) autocorrection_prompt: Option<(
+        incular_text::TextEditingController,
+        u64,
+        incular_text::TextRange,
+    )>,
     /// The editing value (content revision and selection), focus and size
     /// whose caret the scroll offsets last revealed. Like Flutter's
     /// `_scheduleShowCaretOnScreen`, the caret is brought into view only
@@ -222,6 +310,14 @@ pub(crate) struct RenderTextFieldState {
     pub(crate) decorations: Arc<[incular_text::StyledTextRun]>,
 }
 
+impl RenderTextFieldState {
+    pub(crate) fn retire_password_echo(&mut self) -> bool {
+        self.password_echo
+            .as_mut()
+            .is_some_and(|echo| echo.retire())
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RenderRawScrollbarState {
     pub(crate) scrollbar: Option<RawScrollbar>,
@@ -235,16 +331,46 @@ pub(crate) struct RenderScrollState {
     pub(crate) dragging: bool,
     /// Flutter's scrollbar fade-out machinery for this viewport.
     pub(crate) fade: crate::advanced_scrolling::ScrollbarFade,
-    /// The controller offset the last frame saw, to notice scrolling.
+    /// The last observed controller offset, to notice scrolling.
     pub(crate) last_offset: Option<f32>,
-    /// Whether the controller had a live activity at the last frame.
+    /// Whether the controller had a live activity when last observed.
     pub(crate) was_active: bool,
+}
+
+impl RenderScrollState {
+    pub(crate) fn record_scroll_activity_for_fade(&mut self, offset: f32, active: bool) {
+        use crate::advanced_scrolling::ScrollbarFadeCommand;
+
+        let scrolled = self.last_offset.is_some_and(|last| last != offset);
+        self.last_offset = Some(offset);
+        if scrolled {
+            self.fade.queue(ScrollbarFadeCommand::Forward);
+            self.fade.queue(ScrollbarFadeCommand::CancelTimer);
+        }
+        if (scrolled || self.was_active) && !active && !self.dragging {
+            self.fade.queue(ScrollbarFadeCommand::StartTimer);
+        }
+        self.was_active = active;
+    }
+}
+
+pub(crate) struct RetainedWheelRow {
+    pub(crate) render: RenderObjectId,
+    pub(crate) layer: incular_rendering::LayerId,
+    pub(crate) source_y: f32,
+    /// Maps the logical flat row's viewport coordinates to the painted plane.
+    pub(crate) flat_to_paint: crate::WheelMatrix,
 }
 
 #[derive(Default)]
 pub(crate) struct RenderWheelState {
     pub(crate) viewport: Option<Box<ListWheelViewport<Widget>>>,
     pub(crate) layout: Option<WheelLayout<Widget>>,
+    pub(crate) signed_viewport: Option<Box<SignedWheelViewport<Widget>>>,
+    pub(crate) signed_layout: Option<SignedWheelLayout<Widget>>,
+    pub(crate) front_facing_children: Vec<RenderObjectId>,
+    pub(crate) projected_rows: Vec<RetainedWheelRow>,
+    pub(crate) band_group: Option<incular_rendering::LayerId>,
     pub(crate) selection: crate::advanced_scrolling::WheelSelectionReporter,
 }
 
@@ -258,6 +384,145 @@ pub(crate) struct RenderDraggableSheetState {
 pub(crate) struct RenderTwoDimensionalState {
     pub(crate) viewport: Option<Box<TwoDimensionalViewport<Widget>>>,
     pub(crate) layout: Option<TwoDimensionalViewportLayout<Widget>>,
+    // Requests follow the mounted element rather than its current vicinity,
+    // so a keyed reorder cannot give the request to another cell.
+    pub(crate) keep_alive: HashMap<ElementId, u8>,
+    restoration: Option<GridRestorationBinding>,
+    pub(crate) descendant_restoration: Option<Rc<crate::navigation::RestorationEnvironment>>,
+    pub(crate) scrollable_scope: Option<Rc<crate::TwoDimensionalScrollableState>>,
+}
+
+struct GridRestorationBinding {
+    bucket: incular_core::RestorationScope,
+    axes: [(
+        incular_scroll::ScrollController,
+        incular_core::RestorationScope,
+    ); 2],
+    key: incular_core::RestorationKey,
+}
+
+impl GridRestorationBinding {
+    fn new(
+        bucket: incular_core::RestorationScope,
+        horizontal: &incular_scroll::ScrollController,
+        vertical: &incular_scroll::ScrollController,
+    ) -> Self {
+        use crate::advanced_scrolling::two_dimensional::grid_restoration_axis_id;
+        use incular_config::Axis;
+        let child = |axis| {
+            bucket.child(
+                incular_core::RestorationKey::new(grid_restoration_axis_id(axis))
+                    .expect("fixed grid restoration scope"),
+            )
+        };
+        let axes = [
+            (horizontal.clone(), child(Axis::Horizontal)),
+            (vertical.clone(), child(Axis::Vertical)),
+        ];
+        let key = incular_core::RestorationKey::new("offset").expect("fixed grid offset key");
+        for (controller, scope) in &axes {
+            controller.bind_restoration(scope.clone(), key.clone());
+        }
+        Self { bucket, axes, key }
+    }
+}
+
+impl Drop for GridRestorationBinding {
+    fn drop(&mut self) {
+        for (controller, scope) in &self.axes {
+            controller.unbind_restoration_if(scope, &self.key);
+        }
+    }
+}
+
+impl RenderTwoDimensionalState {
+    pub(crate) fn sync_scrollable_scope(
+        &mut self,
+        bucket: Option<incular_core::RestorationScope>,
+        horizontal: &incular_scroll::ScrollController,
+        vertical: &incular_scroll::ScrollController,
+        options: Option<crate::advanced_scrolling::two_dimensional::TwoDimensionalScrollOptions>,
+    ) {
+        if let Some(options) = options {
+            self.scrollable_scope
+                .get_or_insert_with(|| {
+                    Rc::new(crate::TwoDimensionalScrollableState::new(
+                        horizontal, vertical, options,
+                    ))
+                })
+                .sync(horizontal, vertical, options);
+            self.descendant_restoration
+                .get_or_insert_with(
+                    || Rc::new(crate::navigation::RestorationEnvironment::tracked()),
+                )
+                .update(bucket.clone());
+        } else {
+            self.descendant_restoration = None;
+            self.scrollable_scope = None;
+        }
+        let unchanged = match (&self.restoration, &bucket) {
+            (Some(binding), Some(bucket)) => {
+                binding.bucket.same_location(bucket)
+                    && &binding.axes[0].0 == horizontal
+                    && &binding.axes[1].0 == vertical
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !unchanged {
+            // Release the old binding before loading the new bucket,
+            // including when a live scene is restored from a replacement.
+            drop(self.restoration.take());
+            self.restoration =
+                bucket.map(|bucket| GridRestorationBinding::new(bucket, horizontal, vertical));
+        }
+    }
+
+    const EXPLICIT_KEEP_ALIVE: u8 = 4;
+
+    pub(crate) fn update_keep_alive(
+        &mut self,
+        cell: ElementId,
+        source: crate::scrolling::SliverKeepAliveSource,
+        keep: bool,
+    ) -> bool {
+        use crate::scrolling::SliverKeepAliveSource::{Automatic, Explicit, Focus};
+        let flag = match source {
+            Automatic => 1,
+            Focus => 2,
+            Explicit => Self::EXPLICIT_KEEP_ALIVE,
+        };
+        let previous = self.keep_alive.get(&cell).copied().unwrap_or(0);
+        let next = if keep {
+            previous | flag
+        } else {
+            previous & !flag
+        };
+        if previous == next {
+            return false;
+        }
+        if next == 0 {
+            self.keep_alive.remove(&cell);
+        } else {
+            self.keep_alive.insert(cell, next);
+        }
+        (previous == 0) != (next == 0)
+    }
+
+    pub(crate) fn retain_mounted_keep_alive(
+        &mut self,
+        mut mounted_explicit: impl FnMut(ElementId) -> Option<bool>,
+    ) {
+        self.keep_alive.retain(|&cell, flags| {
+            let Some(explicit) = mounted_explicit(cell) else {
+                return false;
+            };
+            if !explicit {
+                *flags &= !Self::EXPLICIT_KEEP_ALIVE;
+            }
+            *flags != 0
+        });
+    }
 }
 
 /// Retained divider positions for tables that paint a visible border.
@@ -285,6 +550,10 @@ pub(crate) enum RenderFeatureState {
     TwoDimensional(Box<RenderTwoDimensionalState>),
     TableBorder(Box<RenderTableBorderState>),
     Flow(Vec<RenderObjectId>),
+    Slotted(Vec<RenderObjectId>),
+    /// The alphabetic metric is in `RenderNode::baseline`; `None` here
+    /// means the ideographic metric is absent, not an alphabetic fallback.
+    BaselineMetrics(Option<f32>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,6 +570,8 @@ enum FeatureClass {
     TwoDimensional,
     TableBorder,
     Flow,
+    Slotted,
+    BaselineMetrics,
 }
 
 impl RenderFeatureState {
@@ -319,6 +590,61 @@ impl RenderFeatureState {
             RenderKind::CustomLayout {
                 delegate: crate::custom_layout::CustomLayoutDelegate::Flow(_),
             } => FeatureClass::Flow,
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Slotted(_),
+            } => FeatureClass::Slotted,
+            RenderKind::Baseline { .. }
+            | RenderKind::Flex { .. }
+            | RenderKind::Flexible { .. }
+            | RenderKind::Positioned { .. }
+            | RenderKind::ProxyLayout { .. }
+            | RenderKind::Stack { .. }
+            | RenderKind::IndexedStack { .. }
+            | RenderKind::Wrap { .. }
+            | RenderKind::ListBody { .. }
+            | RenderKind::OverflowBar { .. }
+            | RenderKind::Align { .. }
+            | RenderKind::Padding { .. }
+            | RenderKind::Constrained { .. }
+            | RenderKind::Limited { .. }
+            | RenderKind::Unconstrained { .. }
+            | RenderKind::FittedBox { .. }
+            | RenderKind::AspectRatio { .. }
+            | RenderKind::SizeObserver { .. }
+            | RenderKind::AnimationTicker { .. }
+            | RenderKind::LayoutBuilder
+            | RenderKind::Overflow { .. }
+            | RenderKind::SizedOverflow { .. }
+            | RenderKind::Fractional { .. }
+            | RenderKind::Visibility { .. }
+            | RenderKind::ClipRect { .. }
+            | RenderKind::ClipRRect { .. }
+            | RenderKind::ClipOval { .. }
+            | RenderKind::ClipPath { .. }
+            | RenderKind::Gesture
+            | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
+            | RenderKind::Opacity { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::AnnotatedRegion { .. }
+            | RenderKind::Leader { .. }
+            | RenderKind::Follower { .. }
+            | RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Rotation { .. }
+            | RenderKind::Colored { .. }
+            | RenderKind::Decorated { .. }
+            | RenderKind::BackdropFilter { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
+            | RenderKind::ColorFiltered { .. }
+            | RenderKind::CustomLayout {
+                delegate:
+                    crate::custom_layout::CustomLayoutDelegate::Single(_)
+                    | crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
+            } => FeatureClass::BaselineMetrics,
             RenderKind::Table {
                 border: Some(border),
                 ..
@@ -343,22 +669,27 @@ impl RenderFeatureState {
             Self::TwoDimensional(_) => FeatureClass::TwoDimensional,
             Self::TableBorder(_) => FeatureClass::TableBorder,
             Self::Flow(_) => FeatureClass::Flow,
+            Self::Slotted(_) => FeatureClass::Slotted,
+            Self::BaselineMetrics(_) => FeatureClass::BaselineMetrics,
         }
     }
 
     fn for_kind(kind: &RenderKind) -> Self {
         match kind {
             RenderKind::ListWheelScrollView { config }
-            | RenderKind::ListWheelViewport { config } => Self::Wheel(Box::new(RenderWheelState {
-                viewport: Some(Box::new(config.instantiate())),
-                layout: None,
-                selection: Default::default(),
-            })),
+            | RenderKind::ListWheelViewport { config } => {
+                let mut state = Box::new(RenderWheelState {
+                    viewport: Some(Box::new(config.instantiate())),
+                    ..RenderWheelState::default()
+                });
+                config.create_or_update_signed_model(&mut state.signed_viewport);
+                Self::Wheel(state)
+            }
             RenderKind::TwoDimensionalScrollView { config }
             | RenderKind::TwoDimensionalViewport { config } => {
                 Self::TwoDimensional(Box::new(RenderTwoDimensionalState {
                     viewport: Some(Box::new(config.instantiate())),
-                    layout: None,
+                    ..RenderTwoDimensionalState::default()
                 }))
             }
             _ => match Self::class_for(kind) {
@@ -378,6 +709,8 @@ impl RenderFeatureState {
                 FeatureClass::TwoDimensional => Self::TwoDimensional(Box::default()),
                 FeatureClass::TableBorder => Self::TableBorder(Box::default()),
                 FeatureClass::Flow => Self::Flow(Vec::new()),
+                FeatureClass::Slotted => Self::Slotted(Vec::new()),
+                FeatureClass::BaselineMetrics => Self::BaselineMetrics(None),
             },
         }
     }
@@ -393,10 +726,16 @@ impl RenderFeatureState {
                 Self::Wheel(state),
                 RenderKind::ListWheelScrollView { config }
                 | RenderKind::ListWheelViewport { config },
-            ) => match state.viewport.as_mut() {
-                Some(viewport) => config.update_runtime(viewport.as_mut()),
-                None => state.viewport = Some(Box::new(config.instantiate())),
-            },
+            ) => {
+                match state.viewport.as_mut() {
+                    Some(viewport) => config.update_runtime(viewport.as_mut()),
+                    None => state.viewport = Some(Box::new(config.instantiate())),
+                }
+                config.create_or_update_signed_model(&mut state.signed_viewport);
+                if state.signed_viewport.is_none() {
+                    state.signed_layout = None;
+                }
+            }
             (
                 Self::TwoDimensional(state),
                 RenderKind::TwoDimensionalScrollView { config }
@@ -425,6 +764,8 @@ impl FeatureClass {
             Self::TwoDimensional => "two-dimensional",
             Self::TableBorder => "table-border",
             Self::Flow => "flow",
+            Self::Slotted => "slotted",
+            Self::BaselineMetrics => "baseline-metrics",
         }
     }
 }
@@ -473,6 +814,14 @@ impl RenderObjectPayload {
     /// Replace declarative configuration while preserving local retained state
     /// only when the render kind owns the same feature-state family.
     pub(crate) fn replace_kind(&mut self, kind: RenderKind) {
+        if let RenderFeatureState::Text(state) = &mut self.feature
+            && state.paragraph_handle_bindings().is_some()
+            && !update::paragraph_span_layout_is_unchanged(&self.kind, &kind)
+        {
+            // A layout-level span replacement retires the old selectable
+            // fragments; paint detaches any leaders they used to publish.
+            state.set_paragraph_handle_bindings(None);
+        }
         self.feature.reconcile_for_kind(&kind);
         self.kind = Rc::new(kind);
     }
@@ -487,6 +836,8 @@ pub(crate) struct RenderNode {
     pub(crate) dirty: DirtyFlags,
     /// Retained for state while excluded from presentation by its parent.
     pub(crate) parked: bool,
+    /// A sliver cache child keeps layout and semantics without a paint layer.
+    pub(crate) sliver_cache_only: bool,
     pub(crate) parent_sliver_layers:
         Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
     /// Whether this node or a descendant still has [`DirtyFlags::PAINT`].
@@ -501,7 +852,24 @@ pub(crate) struct RenderNode {
     /// sets it on the node and its ancestors, and the semantics pass enters
     /// only marked subtrees, keeping every other subtree's retained nodes.
     pub(crate) subtree_needs_semantics: bool,
+    /// The semantics pass after which `semantics_dirty` was last marked. A
+    /// pass may consume a subtree without visiting it (a merged inline child,
+    /// a hidden stack slot), leaving marks from an earlier pass behind; only
+    /// marks from the current pass vouch that the ancestors are marked too.
+    pub(crate) semantics_mark_pass: u32,
+    /// The element that owns this node. Set once the element is created;
+    /// read through `WidgetTree::element_for_render`, which also checks
+    /// that the element still renders here.
+    pub(crate) element: Option<ElementId>,
     pub(crate) object: RenderObjectPayload,
+    /// Main-axis index over a long Flex's children for hit testing, built
+    /// on the first hit after its children change.
+    pub(crate) hit_index: std::cell::OnceCell<Box<crate::tree::hit_index::ChildHitIndex>>,
+    /// Set when an intrinsic, dry-layout or dry-baseline probe read this
+    /// node since its layout was last invalidated. Someone above may then
+    /// depend on more than its size, so it cannot bound a relayout
+    /// (Flutter's `RenderBox.markNeedsLayout` with non-empty caches).
+    pub(crate) measured: std::cell::Cell<bool>,
 }
 
 /// How much of a render node's semantics may have changed, as a set of
@@ -531,6 +899,11 @@ impl SemanticsDirty {
     /// have appeared, disappeared or moved below them, so their child lists
     /// are collected again.
     const DescendantContent: Self = Self(8);
+    /// The node's child list changed: the node and the semantic owners
+    /// above it collect their child lists again, and children that are
+    /// still in the list keep their retained nodes. Children new to the
+    /// list are marked [`Self::Subtree`] on their own.
+    pub(crate) const Children: Self = Self(Self::Node.0 | Self::DescendantContent.0);
     /// Only the node's own bounds changed (it was laid out at a new size);
     /// nothing below it moved.
     pub(crate) const OwnBounds: Self = Self(16);
@@ -573,9 +946,10 @@ impl SemanticsDirty {
     /// Whether marking an ancestor with `self` as the descendant's scope
     /// needs to record content on it. A `Node` mark rewrites one retained
     /// node in place: its role and its place in the graph come from its
-    /// widget, and a replaced widget is marked `Subtree`.
+    /// widget, and a replaced widget is marked `Subtree`. A `Children` mark
+    /// changes which nodes sit below the ancestors.
     pub(crate) const fn is_content_scope(self) -> bool {
-        self.has(Self::Subtree)
+        self.has(Self::Subtree) || self.has(Self::DescendantContent)
     }
 
     pub(crate) const fn with_descendant_content(self) -> Self {
@@ -608,6 +982,16 @@ impl DerefMut for RenderNode {
 }
 
 impl RenderNode {
+    pub(crate) fn participates_in_paint(&self) -> bool {
+        !self.parked && !self.sliver_cache_only
+    }
+
+    pub(crate) fn sliver_scope_hides_paint(&self) -> bool {
+        self.parent_sliver_layers
+            .as_ref()
+            .is_some_and(|scopes| scopes.iter().any(|scope| scope.hides_paint()))
+    }
+
     pub(crate) fn feature_matches_kind(&self) -> bool {
         self.object.feature.class() == RenderFeatureState::class_for(self.object.kind())
     }
@@ -626,17 +1010,68 @@ impl RenderNode {
         }
     }
 
+    pub(crate) fn ordered_paint_children(&self) -> Option<&[RenderObjectId]> {
+        match &self.object.feature {
+            RenderFeatureState::Flow(order) | RenderFeatureState::Slotted(order) => Some(order),
+            _ => None,
+        }
+    }
+
     pub(crate) fn inline_visible_children(&self) -> Option<&[RenderObjectId]> {
         match &self.object.feature {
-            RenderFeatureState::Text(state) => state.inline_visible_children.as_deref(),
+            RenderFeatureState::Text(state) => state
+                .paragraph_extras
+                .as_ref()?
+                .inline_visible_children
+                .as_deref(),
+            RenderFeatureState::TextField(state) => state
+                .text
+                .paragraph_extras
+                .as_ref()?
+                .inline_visible_children
+                .as_deref(),
             _ => None,
         }
     }
 
     pub(crate) fn set_inline_visible_children(&mut self, visible: Option<Box<[RenderObjectId]>>) {
-        if let RenderFeatureState::Text(state) = &mut self.object.feature {
-            state.inline_visible_children = visible;
+        match &mut self.object.feature {
+            RenderFeatureState::Text(state) => state.set_inline_visible_children(visible),
+            RenderFeatureState::TextField(state) => state.text.set_inline_visible_children(visible),
+            _ => {}
         }
+    }
+
+    /// Ordinary paragraphs expose the same baseline for either policy.
+    /// A render with distinct metrics never substitutes its alphabetic
+    /// value for an unavailable ideographic one.
+    pub(crate) fn selected_baseline(&self, policy: incular_text::TextBaseline) -> Option<f32> {
+        if policy == incular_text::TextBaseline::Ideographic
+            && let RenderFeatureState::BaselineMetrics(value) = &self.object.feature
+        {
+            return *value;
+        }
+        self.baseline
+    }
+
+    pub(crate) fn shifted_baseline_metrics(&self, dy: f32) -> (Option<f32>, Option<f32>) {
+        use incular_text::TextBaseline::{Alphabetic, Ideographic};
+        (
+            self.selected_baseline(Alphabetic).map(|value| value + dy),
+            self.selected_baseline(Ideographic).map(|value| value + dy),
+        )
+    }
+
+    pub(crate) fn set_baseline_metrics(
+        &mut self,
+        alphabetic: Option<f32>,
+        ideographic: Option<f32>,
+    ) {
+        self.baseline = alphabetic;
+        let RenderFeatureState::BaselineMetrics(value) = &mut self.object.feature else {
+            unreachable!("separate baseline values need the baseline-metrics feature");
+        };
+        *value = ideographic;
     }
 
     pub(crate) fn text_layout(&self) -> Option<&Arc<TextLayout>> {
@@ -659,7 +1094,15 @@ impl RenderNode {
         };
         match &state.document {
             Some(document) => Some(FieldLayout::Paragraphs(document.clone())),
-            None => state.text.layout.clone().map(FieldLayout::Whole),
+            None => state.text.layout.clone().map(|layout| {
+                FieldLayout::Whole(
+                    layout,
+                    state
+                        .password_echo
+                        .as_ref()
+                        .and_then(|echo| echo.laid_out.clone()),
+                )
+            }),
         }
     }
 

@@ -43,6 +43,16 @@ pub struct RasterSourceEffects {
     pub(crate) color_blend_mode: Option<BlendMode>,
     pub(crate) invert_colors: bool,
     pub(crate) opacity: f32,
+    pub(crate) paint_opacity: f32,
+}
+
+impl RasterSourceEffects {
+    /// The configured source tint mode, even before a tint or image exists.
+    /// An absent mode is distinct from explicitly choosing SrcIn.
+    #[must_use]
+    pub const fn color_blend_mode(&self) -> Option<BlendMode> {
+        self.color_blend_mode
+    }
 }
 
 impl Default for RasterSourceEffects {
@@ -52,6 +62,7 @@ impl Default for RasterSourceEffects {
             color_blend_mode: None,
             invert_colors: false,
             opacity: 1.0,
+            paint_opacity: 1.0,
         }
     }
 }
@@ -89,6 +100,14 @@ pub trait FrameTick {
 /// Where a ticker node sits after layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGeometry {
+    /// Full affine placement of the render box relative to its view, even
+    /// when a zero-opacity ancestor skips painting it.
+    pub world_transform: CoreTransform,
+
+    /// False beneath a parked or cache-only sliver child. Unlike paint
+    /// opacity, this means the retained box cannot be a flight endpoint.
+    pub in_painting_sliver_range: bool,
+
     /// Layout rect relative to the nearest scrollable's content (or the
     /// root), ignoring every compositor transform: stable while scrolling.
     pub content_rect: Rect,
@@ -238,7 +257,8 @@ pub(super) struct SemanticBoundsInsets(pub(super) Rc<incular_core::ValueNotifier
 
 impl std::fmt::Debug for SemanticBoundsInsets {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("SemanticBoundsInsets").finish_non_exhaustive()
+        f.debug_struct("SemanticBoundsInsets")
+            .finish_non_exhaustive()
     }
 }
 
@@ -267,8 +287,13 @@ impl PartialEq for OwnedFocusCreation {
 pub(crate) struct SemanticProperties {
     pub(super) label: Option<String>,
     /// Pronunciation for an implicit text label, not its explicit replacement.
-    pub(super) implicit_text_attributes: Option<std::sync::Arc<incular_semantics::SemanticTextAttributes>>,
-    pub(super) paragraph_parts: Option<std::sync::Arc<[super::semantics::paragraph::ParagraphSemanticPart]>>,
+    pub(super) implicit_text_attributes:
+        Option<std::sync::Arc<incular_semantics::SemanticTextAttributes>>,
+    /// Unnamed inline slots merge into the owner in source order. Named
+    /// fragments instead publish their own stable accessibility nodes.
+    pub(super) merge_inline_paragraph: bool,
+    pub(super) paragraph_parts:
+        Option<std::sync::Arc<[super::semantics::paragraph::ParagraphSemanticPart]>>,
     pub(super) description: Option<String>,
     pub(super) hidden: bool,
     /// Boxed: it is several hundred bytes and most widgets that carry
@@ -277,11 +302,17 @@ pub(crate) struct SemanticProperties {
     pub(super) bounds_insets: Option<SemanticBoundsInsets>,
     pub(super) merge_descendants: bool,
     pub(super) tag_for_children: Option<incular_semantics::SemanticsTag>,
+    pub(super) child_configurations_delegate: Option<crate::ChildSemanticsConfigurationsDelegate>,
     pub(super) locale_for_subtree: Option<std::sync::Arc<str>>,
+    pub(crate) traversal_parent: Option<std::sync::Arc<str>>,
+    pub(crate) traversal_child: Option<std::sync::Arc<str>>,
     /// Flutter `alwaysIncludeSemantics` on an opacity widget: keep the child's
     /// semantics even while the opacity is zero.
     pub(super) always_include_semantics: bool,
     pub(super) block_previous_siblings: bool,
+    /// The navigator keeps its closing barrier after its content in reading
+    /// order even though the veil paints before that content.
+    pub(super) navigation_barrier_after_content: bool,
     /// Flutter's `blockUserActions`: affects semantic action exposure only.
     pub(super) block_user_actions: bool,
     pub(super) focus_traversal_policy: Option<FocusTraversalPolicyKind>,
@@ -289,13 +320,17 @@ pub(crate) struct SemanticProperties {
     pub(super) custom_focus_policy: Option<crate::CustomFocusTraversalPolicy>,
     pub(super) custom_focus_request: Option<crate::focus_keyboard::CustomFocusRequest>,
     pub(super) owned_focus_creation: Option<OwnedFocusCreation>,
-    pub(super) focus_traversal_order: Option<incular_gestures::FocusOrder>,
     pub(super) exclude_focus: bool,
     pub(super) exclude_focus_traversal: bool,
     pub(super) undo_history_max_entries: Option<usize>,
+    pub(super) undo_action_controller: Option<crate::UndoHistoryController>,
     pub(super) autofill_group: Option<incular_platform::autofill::AutofillContextAction>,
-    pub(super) focus_scope_autofocus: bool,
+    /// Associates the synthesized semantic wrapper of a FocusScope with
+    /// its actual focus anchor below that wrapper.
+    pub(super) wraps_focus_scope: bool,
+    pub(super) focus_scope_autofocus: crate::focus_keyboard::ScopeAutofocus,
     pub(super) navigation_scope_autofocus: bool,
+    pub(super) navigation_prebuild_slot: Option<usize>,
     pub(super) text_input_type: Option<TextInputTypeHint>,
     pub(super) text_input_action: Option<TextInputActionHint>,
     pub(super) callbacks: SemanticCallbacks,
@@ -312,10 +347,13 @@ pub(crate) struct SemanticProperties {
     /// viewport's scrolling pane. Unlike paint pinning this can change
     /// before or after the first pixel of overlap.
     pub(super) sliver_scroll_excluded: bool,
+    /// This sliver child may still emit semantics, but is not a collection item.
+    pub(super) sliver_collection_index_excluded: bool,
     pub(super) preserves_semantic_child_order: bool,
     // Private sliver parent data, transferred to the retained render
     // before comparing the declarative child. Never part of its identity.
-    pub(super) sliver_layer_placements: Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
+    pub(super) sliver_layer_placements:
+        Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -515,6 +553,7 @@ pub struct ButtonSpec {
     pub(crate) disabled_color: Option<Color>,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
+    pub(crate) autofocus: bool,
     pub(crate) action: ActionId,
     pub(crate) callback: Option<Rc<dyn Fn()>>,
     pub(crate) hover_action: ActionId,
@@ -545,7 +584,11 @@ pub(crate) type AppPrivateCommandCallback =
 #[doc(hidden)]
 #[derive(Clone)]
 pub struct TextFieldSpec {
+    pub(super) overlay_config: Option<Rc<super::editable_overlays::EditableOverlayConfiguration>>,
+    pub(super) mounted_overlays: Option<Rc<super::editable_overlays::MountedEditableOverlays>>,
     pub(crate) controller: TextEditingController,
+    pub(crate) literal_spans: Option<Arc<EditableLiteralSpans>>,
+    pub(crate) inline: Option<Box<(InlinePlaceholders, Vec<Widget>)>>,
     pub(crate) group_id: crate::TapRegionGroupId,
     pub(crate) focus_node: Option<crate::FocusNode>,
     pub(crate) autofocus: bool,
@@ -565,6 +608,8 @@ pub struct TextFieldSpec {
     pub(crate) clip_behavior: incular_config::Clip,
     pub(crate) drag_start_behavior: incular_core::DragStartBehavior,
     pub(crate) fixed_scroll_offset: Option<f32>,
+    pub(crate) scroll_controller: Option<incular_scroll::ScrollController>,
+    pub(crate) scroll_physics: Option<incular_scroll::ScrollPhysics>,
     pub(crate) allow_implicit_caret_scrolling: bool,
     pub(crate) on_editing_complete: Option<Rc<dyn Fn()>>,
     pub(crate) on_submit: Option<Rc<dyn Fn(String)>>,
@@ -574,6 +619,7 @@ pub struct TextFieldSpec {
     pub(crate) on_app_private_command: Option<AppPrivateCommandCallback>,
     pub(crate) content_insertion: Option<crate::ContentInsertionConfiguration>,
     pub(crate) multiline: bool,
+    pub(crate) center_single_line: bool,
     pub(crate) min_lines: Option<usize>,
     pub(crate) max_lines: Option<usize>,
     pub(crate) expands: bool,
@@ -584,6 +630,10 @@ pub struct TextFieldSpec {
     pub(crate) enabled: bool,
     pub(crate) read_only: bool,
     pub(crate) renderer_ignores_pointer: bool,
+    pub(crate) platform_tap_selection: bool,
+    pub(crate) has_selection_gesture_builder: bool,
+    pub(crate) selection_gesture_builder_enabled: bool,
+    pub(crate) selection_force_press_enabled: bool,
     pub(crate) obscure_text: bool,
     pub(crate) obscuring_character: char,
     pub(crate) keyboard_selection_enabled: bool,
@@ -592,6 +642,8 @@ pub struct TextFieldSpec {
     pub(crate) cursor_radius: f32,
     pub(crate) show_cursor: bool,
     pub(crate) paint_cursor_above_text: bool,
+    pub(crate) painters: Option<Rc<crate::editable_paint::EditorPainters>>,
+    pub(crate) selection_handle_links: Option<Rc<[incular_rendering::LayerLink; 2]>>,
     pub(crate) cursor_color: Color,
     pub(crate) mouse_cursor: Option<crate::MouseCursor>,
     pub(crate) background_cursor_color: Option<Color>,
@@ -602,6 +654,7 @@ pub struct TextFieldSpec {
     pub(crate) text_direction: Option<TextDirection>,
     pub(crate) locale: Option<incular_config::Locale>,
     pub(crate) paragraph_layout: bool,
+    pub(crate) infer_autocorrect: bool,
     pub(crate) traits: incular_platform::TextInputTraits,
     pub(crate) scroll_padding: incular_config::EdgeInsets,
     pub(crate) cursor_opacity_animates: bool,
@@ -615,12 +668,28 @@ pub struct TextFieldSpec {
     pub(crate) toolbar_options: Option<crate::ToolbarOptions>,
     /// A shared portal for the ordinary and spell-check builders.
     pub(crate) context_menu: Option<Rc<crate::context_menu::TextContextMenuState>>,
+    pub(crate) show_selection_handles: Option<bool>,
     /// The field's selection handles, present when it has a handles builder.
     pub(crate) selection_handles:
         Option<Rc<crate::text_selection_handles::TextSelectionHandlesState>>,
 }
 
 impl TextFieldSpec {
+    /// Flutter `EditableText._inferAutocorrect` using the active target, not
+    /// the architecture on which this tree happened to be compiled.
+    pub(super) fn autocorrect_for(&self, target: incular_config::TargetPlatform) -> bool {
+        if !self.infer_autocorrect {
+            return self.traits.autocorrect;
+        }
+        cfg!(target_arch = "wasm32")
+            || target != incular_config::TargetPlatform::Ios
+            || !self.traits.autofill_hints.as_ref().is_some_and(|hints| {
+                hints
+                    .iter()
+                    .any(|hint| matches!(hint.as_str(), "username" | "password" | "newPassword"))
+            })
+    }
+
     pub(crate) fn effective_mouse_cursor(&self) -> crate::MouseCursor {
         self.mouse_cursor.unwrap_or(if self.enabled {
             crate::MouseCursor::Text
@@ -670,15 +739,26 @@ pub enum ChildLayoutMode {
     QuarterTurns(i32),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TextStyleSource {
+    #[default]
+    Inherited,
+    Explicit,
+}
+
 /// The paragraph options a `Text` states. `None` inherits the ambient
 /// `DefaultTextStyle` (Flutter null) and is resolved during lowering. For
 /// `max_lines`, `None` inherits and `Some(None)` is an explicit unlimited.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct TextParagraphPolicy {
+    pub(crate) style_source: TextStyleSource,
     pub(crate) align: Option<TextAlign>,
+    pub(crate) text_width_basis: Option<incular_text::TextWidthBasis>,
     pub(crate) soft_wrap: Option<bool>,
     pub(crate) max_lines: Option<Option<usize>>,
     pub(crate) overflow: Option<TextOverflow>,
+    pub(crate) selection_color: Option<Color>,
+    pub(crate) device_pixel_ratio: Option<f64>,
     pub(crate) hyphens: incular_text::Hyphens,
 }
 
@@ -691,21 +771,43 @@ pub(crate) struct DirectionRequirement {
 /// Hit-only geometry of a decoration, independent of its paint layers.
 #[derive(Clone)]
 pub(crate) enum DecorationHitGeometry {
-    Box(Rc<crate::BoxDecoration>),
+    Bounds,
+    Box {
+        decoration: Rc<crate::BoxDecoration>,
+        is_container_background: bool,
+    },
     Shape {
         border: Rc<dyn crate::ShapeBorder>,
-        direction: Option<TextDirection>,
+        needs_direction: bool,
     },
 }
 
 impl DecorationHitGeometry {
-    pub(crate) fn hit_test(&self, size: Size, position: Offset) -> bool {
+    pub(crate) fn hit_test(
+        &self,
+        size: Size,
+        position: Offset,
+        direction: impl FnOnce() -> Option<TextDirection>,
+    ) -> bool {
         match self {
-            Self::Box(decoration) => decoration.hit_test(size, position),
-            Self::Shape { border, direction } => border.hit_test(
+            Self::Bounds => {
+                position.x >= 0.
+                    && position.x < size.width
+                    && position.y >= 0.
+                    && position.y < size.height
+            }
+            Self::Box { decoration, .. } if decoration.directional_border_radius.is_some() => {
+                decoration.hit_test_for_direction(
+                    size,
+                    position,
+                    direction().unwrap_or(TextDirection::Ltr),
+                )
+            }
+            Self::Box { decoration, .. } => decoration.hit_test(size, position),
+            Self::Shape { border, .. } => border.hit_test(
                 Rect::from_origin_size(Offset::ZERO, size),
                 position,
-                *direction,
+                direction(),
             ),
         }
     }
@@ -714,10 +816,26 @@ impl DecorationHitGeometry {
 impl PartialEq for DecorationHitGeometry {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Box(a), Self::Box(b)) => a == b,
+            (Self::Bounds, Self::Bounds) => true,
             (
-                Self::Shape { border: a, direction: direction_a },
-                Self::Shape { border: b, direction: direction_b },
+                Self::Box {
+                    decoration: a,
+                    is_container_background: container_a,
+                },
+                Self::Box {
+                    decoration: b,
+                    is_container_background: container_b,
+                },
+            ) => a == b && container_a == container_b,
+            (
+                Self::Shape {
+                    border: a,
+                    needs_direction: direction_a,
+                },
+                Self::Shape {
+                    border: b,
+                    needs_direction: direction_b,
+                },
             ) => Rc::ptr_eq(a, b) && direction_a == direction_b,
             _ => false,
         }
@@ -739,6 +857,7 @@ pub(crate) enum WidgetKind {
     CustomPaint {
         size: Option<Size>,
         display_list: DisplayList,
+        tight_bounds: Option<Rect>,
         painter: Option<crate::painting_effects::PainterDelegate>,
         foreground: bool,
     },
@@ -752,8 +871,12 @@ pub(crate) enum WidgetKind {
         background: Option<Brush>,
         border: Option<Border>,
         radius: CornerRadii,
+        resolve_paint_radius: bool,
+        paint_position: crate::DecorationPosition,
         hit_decoration: Option<DecorationHitGeometry>,
-        child: Widget,
+        child: Option<Widget>,
+        /// A complex painter shares the content's bounds without sizing it.
+        paint_child: Option<Widget>,
     },
     Banner {
         message: String,
@@ -769,12 +892,16 @@ pub(crate) enum WidgetKind {
     Text {
         text: String,
         style: Arc<TextStyle>,
+        style_source: TextStyleSource,
         /// `None` inherits the ambient `DefaultTextStyle` policy (Flutter null).
         align: Option<TextAlign>,
+        text_width_basis: Option<incular_text::TextWidthBasis>,
         soft_wrap: Option<bool>,
         /// `None` inherits; `Some(None)` is an explicit unlimited paragraph.
         max_lines: Option<Option<usize>>,
         overflow: Option<TextOverflow>,
+        device_pixel_ratio: Option<f64>,
+        selection_color: Option<Color>,
         /// Scales the font size, Flutter `Text.textScaler`; `None` follows the
         /// environment text scale (`MediaQuery.textScalerOf`).
         text_scaler: Option<TextScaler>,
@@ -802,9 +929,11 @@ pub(crate) enum WidgetKind {
     },
     SelectionArea {
         controller: SelectionAreaController,
+        focus_node: Option<crate::FocusNode>,
         child: Widget,
         /// The area's context menu, present when it has a menu builder.
         context_menu: Option<Rc<crate::context_menu::TextContextMenuState>>,
+        selection_handles: Option<Rc<crate::TextSelectionHandlesState>>,
     },
     SelectionContainer {
         delegate: SelectionContainerDelegate,
@@ -823,10 +952,12 @@ pub(crate) enum WidgetKind {
     SemanticsDebugger {
         label_style: Box<TextStyle>,
         max_nodes: usize,
+        input: Rc<crate::semantics_debugger::SemanticsDebuggerInput>,
         child: Widget,
     },
     Image {
         image: Option<ImageHandle>,
+        debug_image_label: Option<Arc<str>>,
         width: Option<f32>,
         height: Option<f32>,
         scale: f32,
@@ -834,18 +965,23 @@ pub(crate) enum WidgetKind {
         repeat: ImageRepeat,
         alignment: crate::AlignmentGeometry,
         sampling: ImageSampling,
+        is_anti_alias: bool,
         blend_mode: BlendMode,
         center_slice: Option<Rect>,
         match_text_direction: bool,
         source_effects: RasterSourceEffects,
+        opacity_animation: Option<incular_animation::DoubleAnimation>,
     },
     TextField(Box<TextFieldSpec>),
     Padding {
-        padding: EdgeInsets,
-        child: Widget,
+        padding: incular_config::EdgeInsetsGeometry,
+        custom_border: Option<crate::CustomBoxBorderHandle>,
+        child: Option<Widget>,
     },
     Constrained {
         constraints: Constraints,
+        fill_axes: (bool, bool),
+        is_sized_box: bool,
         child: Option<Widget>,
     },
     Limited {
@@ -892,10 +1028,13 @@ pub(crate) enum WidgetKind {
     },
     Baseline {
         baseline: f32,
+        baseline_type: incular_text::TextBaseline,
         child: Widget,
     },
     RepaintBoundary {
         child: Widget,
+        enabled: Option<bool>,
+        snapshot: Option<crate::painting_effects::SnapshotConfig>,
     },
     AnimationTicker {
         controller: AnimationController,
@@ -935,17 +1074,20 @@ pub(crate) enum WidgetKind {
         child: Widget,
     },
     Align {
-        alignment: Alignment,
+        alignment: crate::AlignmentGeometry,
         width_factor: Option<f32>,
         height_factor: Option<f32>,
+        is_center: bool,
         child: Option<Widget>,
     },
     Flex {
         axis: Axis,
+        fixed_axis: bool,
         main_axis_alignment: MainAxisAlignment,
         main_axis_size: MainAxisSize,
         cross_axis_alignment: CrossAxisAlignment,
         text_direction: Option<TextDirection>,
+        text_baseline: Option<incular_text::TextBaseline>,
         vertical_direction: VerticalDirection,
         spacing: f32,
         clip_behavior: Clip,
@@ -954,6 +1096,7 @@ pub(crate) enum WidgetKind {
     Flexible {
         flex: u32,
         fit: incular_config::FlexFit,
+        is_expanded: bool,
         child: Widget,
     },
     ListBody {
@@ -991,6 +1134,10 @@ pub(crate) enum WidgetKind {
         border: Option<Rc<crate::TableBorder>>,
         default_vertical_alignment: incular_layout::TableCellVerticalAlignment,
         text_direction: Option<TextDirection>,
+        text_baseline: Option<incular_text::TextBaseline>,
+        row_decoration_slots: Option<Rc<Vec<usize>>>,
+        sparse_grid: Option<Rc<crate::layout::table::SparseTableGrid>>,
+        explicit_row_keys: Option<Rc<Vec<Option<incular_core::KeyHandle>>>>,
         children: Vec<Widget>,
     },
     Stack {
@@ -1050,6 +1197,8 @@ pub(crate) enum WidgetKind {
         child: Option<Widget>,
     },
     LayoutBuilder {
+        preview_layout: PreviewLayoutPolicy,
+        rebuild_key: Option<Key>,
         builder: Rc<LayoutBuilderCallback>,
         environment: Option<InheritedScopeValue>,
         environment_boundary: bool,
@@ -1072,6 +1221,10 @@ pub(crate) enum WidgetKind {
         /// A composed widget that resolves ambient direction before it can
         /// safely build its render subtree.
         direction_requirement: Option<&'static DirectionRequirement>,
+        /// Rust user-code attribution for a failed builder. This is
+        /// diagnostic metadata, not part of retained descriptor identity.
+        #[cfg(debug_assertions)]
+        build_source: Option<&'static std::panic::Location<'static>>,
     },
     Visibility {
         visible: bool,
@@ -1080,6 +1233,8 @@ pub(crate) enum WidgetKind {
         reported_visible: Option<bool>,
         /// Synthetic sliver wraps can publish a ticker gate without a box scope.
         inherited_ticker: bool,
+        /// Synthetic sliver wrappers can change type without another retained node.
+        sliver_topology: Option<super::VisibilityRetentionTopology>,
         hidden: super::HiddenVisibility,
         child: Widget,
     },
@@ -1093,6 +1248,9 @@ pub(crate) enum WidgetKind {
     },
     Scroll {
         controller: ScrollController,
+        restoration_id: Option<Rc<incular_core::RestorationKey>>,
+        primary_selection: crate::scrolling::PrimaryScrollSelection,
+        owns_scroll_position: bool,
         axis: Axis,
         reverse: bool,
         physics: ScrollPhysics,
@@ -1109,6 +1267,8 @@ pub(crate) enum WidgetKind {
         style: RawScrollbarStyle,
         cursor: Option<crate::advanced_scrolling::ScrollbarCursor>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
+        notification_snapshot:
+            Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarNotificationSnapshot>,
         child: Widget,
     },
     ListWheelScrollView {
@@ -1152,6 +1312,7 @@ pub(crate) enum WidgetKind {
     },
     Transform {
         transform: CoreTransform,
+        source_matrix: Option<Rc<incular_core::Matrix4>>,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
         /// Fractional child-size translation resolved at use time against
@@ -1168,6 +1329,12 @@ pub(crate) enum WidgetKind {
         /// Flutter `filterQuality`: when set, the child is rasterized and
         /// resampled through the transform (`ImageFilter.matrix`).
         filter_quality: Option<incular_rendering::FilterQuality>,
+        child: Option<Widget>,
+    },
+    /// A WidgetSpan child's layout and paint are both scaled.
+    InlineScale {
+        font_size: Option<f32>,
+        scaler: Option<TextScaler>,
         child: Widget,
     },
     /// Compositor-only independent transform parts (motion).
@@ -1206,8 +1373,16 @@ pub(crate) enum WidgetKind {
     Blur {
         sigma_x: f32,
         sigma_y: f32,
+        profile: incular_rendering::BlurProfile,
+        tile_mode: incular_rendering::TileMode,
+        sample_bounds: Option<Rect>,
         controller: Option<BlurController>,
         enabled: bool,
+        child: Widget,
+    },
+    ViewportStretch {
+        axis: Axis,
+        strength: f32,
         child: Widget,
     },
     DropShadow {
@@ -1215,11 +1390,18 @@ pub(crate) enum WidgetKind {
         sigma_x: f32,
         sigma_y: f32,
         color: Color,
+        shadow_only: bool,
         controller: Option<DropShadowController>,
+        child: Widget,
+    },
+    ImageFilterChain {
+        stages: Arc<[incular_rendering::ImageFilter]>,
+        enabled: bool,
         child: Widget,
     },
     ColorFiltered {
         filter: Box<ColorFilter>,
+        source_bounded: bool,
         controller: Option<ColorFilterController>,
         child: Option<Widget>,
     },
@@ -1239,6 +1421,7 @@ pub(crate) enum WidgetKind {
         matrix: Option<incular_core::Transform>,
         filter_config: Option<Arc<incular_rendering::ImageFilterConfig>>,
         backdrop_key: Option<incular_rendering::BackdropKey>,
+        grouped: bool,
         child: Option<Widget>,
     },
     AnnotatedRegion {

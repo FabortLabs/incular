@@ -3,14 +3,64 @@
 use super::*;
 use crate::raw_input::PointerPanZoomDetails;
 use incular_gestures::{
-    DEFAULT_TRACKPAD_SCROLL_TO_SCALE_FACTOR, DragCallbacks, PointerDeviceKind, PointerPanZoomEvent,
-    PointerPanZoomPhase, TrackpadDragAxis, TrackpadDragRecognizer,
+    DEFAULT_TRACKPAD_SCROLL_TO_SCALE_FACTOR, DragCallbacks, FlingLimits, PointerDeviceKind,
+    PointerPanZoomEvent, PointerPanZoomPhase, TrackpadDragAxis, TrackpadDragRecognizer,
 };
+
+struct PanZoomListenerRouteEntry {
+    element: ElementId,
+    world_to_local: Option<PointerLocalTransform>,
+}
+
+impl PanZoomListenerRouteEntry {
+    fn local_motion(&self, position: Offset, delta: Offset) -> (Offset, Offset) {
+        match &self.world_to_local {
+            Some(PointerLocalTransform::Affine(affine)) => (
+                affine.transform_point(position),
+                affine.transform_vector(delta),
+            ),
+            Some(PointerLocalTransform::Projective(matrix)) => {
+                incular_gestures::project_pointer_motion(**matrix, position, delta)
+            }
+            None => (position, delta),
+        }
+    }
+}
 
 enum Recognizer {
     Scale,
     SharedDrag(TrackpadDragAxis),
     Drag(Box<TrackpadDragRecognizer>),
+    Viewport(Box<ViewportPanDrag>),
+}
+
+/// Ownership is separate from the recognizer so an end or cancellation can
+/// retire only this stream's activity, including after a reentrant callback.
+struct ViewportPanDrag {
+    recognizer: TrackpadDragRecognizer,
+    controller: ScrollController,
+    attachment: u64,
+    physics: ScrollPhysics,
+    activity: Rc<RefCell<Option<OwnedActivity>>>,
+    release_sample: Rc<Cell<Option<ScrollDragRelease>>>,
+}
+
+impl ViewportPanDrag {
+    fn finish(&self, release: bool) {
+        let activity = self.activity.borrow_mut().take();
+        let recorded = self.release_sample.take();
+        if activity.is_some_and(OwnedActivity::finish)
+            && self.controller.attachment_id() == Some(self.attachment)
+            && self.controller.current_activity_id().is_none()
+        {
+            let velocity = if release {
+                recorded.map_or(0., |sample| sample.velocity)
+            } else {
+                0.
+            };
+            self.controller.request_ballistic(velocity, self.physics);
+        }
+    }
 }
 
 struct Member {
@@ -22,7 +72,7 @@ struct Member {
 pub(super) struct ActivePanZoom {
     target: ElementId,
     members: Vec<Member>,
-    listeners: Vec<RawPointerRouteEntry>,
+    listeners: Vec<PanZoomListenerRouteEntry>,
     last_pan: Offset,
 }
 
@@ -196,26 +246,19 @@ impl WidgetTree {
             let Some(callbacks) = self.listener_callbacks(entry.element) else {
                 continue;
             };
-            let (callback, local_pan) = match event.phase {
-                PointerPanZoomPhase::Start => (callbacks.on_pointer_pan_zoom_start, Offset::ZERO),
-                PointerPanZoomPhase::Update { .. } => (
-                    callbacks.on_pointer_pan_zoom_update,
-                    entry
-                        .world_to_local
-                        .map_or(pan, |transform| transform.transform_point(pan)),
-                ),
-                PointerPanZoomPhase::End => (callbacks.on_pointer_pan_zoom_end, Offset::ZERO),
+            let callback = match event.phase {
+                PointerPanZoomPhase::Start => callbacks.on_pointer_pan_zoom_start,
+                PointerPanZoomPhase::Update { .. } => callbacks.on_pointer_pan_zoom_update,
+                PointerPanZoomPhase::End => callbacks.on_pointer_pan_zoom_end,
             };
             if let Some(callback) = callback {
-                let local_position = entry.world_to_local.map_or(event.position, |transform| {
-                    transform.transform_point(event.position)
-                });
-                // For an affine path the difference of two projected points
-                // equals the mapped vector. Don't subtract rounded absolute
-                // pan positions: that can erase a small measured delta.
-                let local_pan_delta = entry
-                    .world_to_local
-                    .map_or(pan_delta, |transform| transform.transform_vector(pan_delta));
+                let (local_position, _) = entry.local_motion(event.position, Offset::ZERO);
+                let (local_pan, local_pan_delta) =
+                    if matches!(event.phase, PointerPanZoomPhase::Update { .. }) {
+                        entry.local_motion(pan, pan_delta)
+                    } else {
+                        (Offset::ZERO, Offset::ZERO)
+                    };
                 callback(PointerPanZoomDetails {
                     event,
                     pan_delta,
@@ -290,6 +333,15 @@ impl WidgetTree {
                         self.apply_pan_zoom_entries(key, &entries, false);
                     }
                 }
+                Recognizer::Viewport(drag) => {
+                    let observed = drag.recognizer.observe(event);
+                    if event.phase == PointerPanZoomPhase::End {
+                        drag.finish(true);
+                    } else if observed && drag.recognizer.wants_acceptance() {
+                        let entries = self.input.gesture_arena.accept(key, id);
+                        self.apply_pan_zoom_entries(key, &entries, false);
+                    }
+                }
             }
         }
         if event.phase == PointerPanZoomPhase::Start {
@@ -318,11 +370,11 @@ impl WidgetTree {
                         || callbacks.on_pointer_pan_zoom_end.is_some()
                 })
             })
-            .map(|element| RawPointerRouteEntry {
+            .map(|element| PanZoomListenerRouteEntry {
                 element,
                 world_to_local: self
                     .render_id(element)
-                    .and_then(|id| self.pointer_world_to_local(id)),
+                    .and_then(|id| self.pointer_listener_mapping(id)),
             })
             .collect();
         let target = hit
@@ -429,6 +481,33 @@ impl WidgetTree {
                 });
             }
         }
+        // Correlated trackpad pans join the same gesture arena as raw
+        // listeners, scale and application drags. A viewport with no
+        // accepted user range does not contend or acquire an activity.
+        for (element, controller, axis, reverse, physics) in self.scrollable_viewport_chain(target)
+        {
+            if !self
+                .viewport_scroll_behavior(element)
+                .accepts_drag(PointerDeviceKind::Trackpad)
+                || !physics.should_accept_user_offset(
+                    controller.offset(),
+                    controller.min_offset(),
+                    controller.max_offset(),
+                )
+            {
+                continue;
+            }
+            let Some(attachment) = controller.attachment_id() else {
+                continue;
+            };
+            let pan = self
+                .trackpad_viewport_drag(element, controller, attachment, axis, reverse, physics);
+            members.push(Member {
+                element,
+                id: self.input.gesture_arena.add(key, false),
+                recognizer: Recognizer::Viewport(Box::new(pan)),
+            });
+        }
         if members.is_empty() && listeners.is_empty() {
             return None;
         }
@@ -442,6 +521,98 @@ impl WidgetTree {
             },
         );
         Some(())
+    }
+
+    fn trackpad_viewport_drag(
+        &mut self,
+        element: ElementId,
+        controller: ScrollController,
+        attachment: u64,
+        axis: Axis,
+        reverse: bool,
+        physics: ScrollPhysics,
+    ) -> ViewportPanDrag {
+        controller.hold_pending_driven_activity();
+        let held = self.hold_scroll_flings(&controller);
+        let (mut callbacks, release_sample) = Self::scroll_drag_callbacks(
+            ScrollDragDriver::new(&controller),
+            axis,
+            reverse,
+            physics,
+            Rc::new(std::cell::Cell::new(Some(physics.carried_momentum(held)))),
+        );
+        let (gesture_axis, start, update, end) = match axis {
+            Axis::Horizontal => (
+                TrackpadDragAxis::Horizontal,
+                callbacks.on_horizontal_drag_start.take(),
+                callbacks.on_horizontal_drag_update.take(),
+                callbacks.on_horizontal_drag_end.take(),
+            ),
+            Axis::Vertical => (
+                TrackpadDragAxis::Vertical,
+                callbacks.on_vertical_drag_start.take(),
+                callbacks.on_vertical_drag_update.take(),
+                callbacks.on_vertical_drag_end.take(),
+            ),
+        };
+        let activity = Rc::new(RefCell::new(None::<OwnedActivity>));
+        let mut recognizer = TrackpadDragRecognizer::new(
+            gesture_axis,
+            DragCallbacks {
+                on_start: Some(Rc::new({
+                    let controller = controller.clone();
+                    let activity = activity.clone();
+                    move |details| {
+                        if controller.attachment_id() == Some(attachment) {
+                            let new = controller.start_owned_activity(ActivityOrigin::Drag);
+                            activity.replace(Some(new));
+                            if let Some(start) = &start {
+                                start(details);
+                            }
+                        }
+                    }
+                })),
+                on_update: Some(Rc::new({
+                    let activity = activity.clone();
+                    let controller = controller.clone();
+                    move |details| {
+                        let current = activity
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(OwnedActivity::is_current);
+                        if current
+                            && controller.attachment_id() == Some(attachment)
+                            && let Some(update) = &update
+                        {
+                            update(details);
+                        }
+                    }
+                })),
+                on_end: end,
+            },
+        )
+        .with_drag_start_behavior(self.viewport_drag_start_behavior(element));
+        recognizer.set_gesture_settings(self.gesture_settings_at(element));
+        if let Some(local) = self
+            .render_id(element)
+            .and_then(|r| self.pointer_world_to_local(r))
+        {
+            recognizer.set_local_transform(local);
+        }
+        recognizer.set_velocity_tracker(self.viewport_scroll_behavior(element).velocity_tracker);
+        recognizer.set_fling_limits(FlingLimits {
+            min_velocity: Some(physics.min_fling_velocity()),
+            max_velocity: Some(physics.max_fling_velocity()),
+            min_distance: Some(physics.min_fling_distance()),
+        });
+        ViewportPanDrag {
+            recognizer,
+            controller,
+            attachment,
+            physics,
+            activity,
+            release_sample,
+        }
     }
 
     // Shared with touch: a scale can have both kinds of contact enrolled.
@@ -502,6 +673,16 @@ impl WidgetTree {
                             GestureDisposition::Pending => {}
                         }
                     }
+                }
+                (Recognizer::Viewport(drag), GestureDisposition::Accepted) => {
+                    drag.recognizer.accept()
+                }
+                (
+                    Recognizer::Viewport(drag),
+                    GestureDisposition::Rejected | GestureDisposition::Cancelled,
+                ) => {
+                    drag.recognizer.reject(device, pointer);
+                    drag.finish(false);
                 }
                 (Recognizer::Drag(drag), GestureDisposition::Accepted) => drag.accept(),
                 (

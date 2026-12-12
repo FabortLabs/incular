@@ -149,3 +149,172 @@ fn limited_box_caps_cannot_undercut_the_parent_minimum() {
     });
     check_empty(&tree, expected);
 }
+
+fn diagnostic_value(node: &incular_core::DiagnosticsNode, property: &str) -> String {
+    use incular_core::DiagnosticsSerializationOptions;
+    node.properties()
+        .iter()
+        .map(|prop| prop.to_json(DiagnosticsSerializationOptions::default(), &()))
+        .find(|prop| prop["name"] == property)
+        .unwrap_or_else(|| panic!("missing property: {property}"))["description"]
+        .as_str()
+        .expect("diagnostic property has a textual value")
+        .to_owned()
+}
+
+#[test]
+fn diagnostics_distinguish_applied_bounds_from_caps_and_inherited_axes() {
+    let view = Constraints::tight(Size::new(800., 600.));
+    let cases = [
+        (
+            [Some(0.), Some(INFINITE), Some(0.), Some(INFINITE)],
+            true,
+            Constraints::new(0., INFINITE, 0., INFINITE),
+            rect(350., 200., 100., 200.),
+        ),
+        (
+            [Some(10.), Some(500.), Some(0.), Some(INFINITE)],
+            false,
+            Constraints::new(10., 500., 0., INFINITE),
+            rect(395., 300., 10., 0.),
+        ),
+        (
+            [Some(10.), None, None, None],
+            false,
+            Constraints::new(10., 800., 600., 600.),
+            rect(395., 0., 10., 600.),
+        ),
+    ];
+    for (bounds, has_child, actual, expected) in cases {
+        let mut limited = LimitedBox::empty().max_width(100.).max_height(200.);
+        if has_child {
+            limited = limited.child(Widget::from(fixed_child()).with_key(CHILD));
+        }
+        let mut overflow = OverflowBox::new(Widget::from(limited).with_key(LIMITED));
+        if let Some(v) = bounds[0] {
+            overflow = overflow.min_width(v);
+        }
+        if let Some(v) = bounds[1] {
+            overflow = overflow.max_width(v);
+        }
+        if let Some(v) = bounds[2] {
+            overflow = overflow.min_height(v);
+        }
+        if let Some(v) = bounds[3] {
+            overflow = overflow.max_height(v);
+        }
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(overflow.into()).unwrap();
+        tree.layout(view).unwrap();
+        let parent = tree.element_diagnostics(root).unwrap();
+        assert!(
+            diagnostic_value(&parent, "renderObject").starts_with("RenderConstrainedOverflowBox#")
+        );
+        assert_eq!(
+            diagnostic_value(&parent, "constraints"),
+            format!("{view:?}")
+        );
+        assert_eq!(
+            diagnostic_value(&parent, "size"),
+            format!("{:?}", Size::new(800., 600.))
+        );
+        assert_eq!(diagnostic_value(&parent, "alignment"), "Alignment.center");
+        assert_eq!(diagnostic_value(&parent, "fit"), "max");
+        for (name, bound) in ["minWidth", "maxWidth", "minHeight", "maxHeight"]
+            .into_iter()
+            .zip(bounds)
+        {
+            let expected = match bound {
+                None => format!("use parent {name} constraint"),
+                Some(value) if value.is_infinite() => "Infinity".to_owned(),
+                Some(value) => format!("{value:.1}"),
+            };
+            assert_eq!(diagnostic_value(&parent, name), expected, "{name}");
+        }
+        let [limited] = parent.children() else {
+            panic!("one LimitedBox render child")
+        };
+        assert!(diagnostic_value(limited, "renderObject").starts_with("RenderLimitedBox#"));
+        assert_eq!(
+            diagnostic_value(limited, "constraints"),
+            format!("{actual:?}")
+        );
+        assert_eq!(diagnostic_value(limited, "maxWidth"), "100.0");
+        assert_eq!(diagnostic_value(limited, "maxHeight"), "200.0");
+        assert_eq!(
+            diagnostic_value(limited, "size"),
+            format!("{:?}", expected.size)
+        );
+        assert_eq!(
+            diagnostic_value(limited, "offset"),
+            format!("{:?}", expected.origin)
+        );
+        assert_eq!(limited.children().len(), usize::from(has_child));
+        if let [child] = limited.children() {
+            assert_eq!(
+                diagnostic_value(child, "constraints"),
+                format!("{:?}", Constraints::new(0., 100., 0., 200.))
+            );
+            assert_eq!(
+                diagnostic_value(child, "additionalConstraints"),
+                Constraints::tight(Size::new(300., 400.)).to_string()
+            );
+            assert_eq!(
+                diagnostic_value(child, "size"),
+                format!("{:?}", expected.size)
+            );
+        }
+    }
+}
+
+#[test]
+fn overflow_diagnostic_snapshot_reports_live_overrides_and_fit() {
+    use incular_widgets::{Alignment, OverflowBoxFit};
+
+    let view = Constraints::tight(Size::new(800., 600.));
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            OverflowBox::new(SizedBox::square(1.))
+                .min_width(1.)
+                .max_width(2.)
+                .min_height(3.)
+                .max_height(4.)
+                .into(),
+        )
+        .unwrap();
+    tree.layout(view).unwrap();
+    let before = tree.element_diagnostics(root).unwrap();
+    for (name, value) in [
+        ("alignment", "Alignment.center"),
+        ("fit", "max"),
+        ("minWidth", "1.0"),
+        ("maxWidth", "2.0"),
+        ("minHeight", "3.0"),
+        ("maxHeight", "4.0"),
+    ] {
+        assert_eq!(diagnostic_value(&before, name), value);
+    }
+    tree.update(
+        root,
+        OverflowBox::new(SizedBox::square(10.))
+            .min_width(12.)
+            .alignment(Alignment::BOTTOM_RIGHT)
+            .fit(OverflowBoxFit::DeferToChild)
+            .into(),
+    )
+    .unwrap();
+    tree.layout(view).unwrap();
+    let after = tree.element_diagnostics(root).unwrap();
+    assert_eq!(diagnostic_value(&before, "maxWidth"), "2.0");
+    assert_eq!(
+        diagnostic_value(&after, "maxWidth"),
+        "use parent maxWidth constraint"
+    );
+    assert_eq!(diagnostic_value(&after, "minWidth"), "12.0");
+    assert_eq!(diagnostic_value(&after, "fit"), "deferToChild");
+    assert_eq!(
+        diagnostic_value(&after, "alignment"),
+        "Alignment.bottomRight"
+    );
+}

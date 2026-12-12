@@ -17,9 +17,9 @@
 //! native view above the Incular surface ([`PlatformViewCompositing::AboveSurface`]):
 //! Incular content painted over the view's area stays hidden behind it,
 //! clips and transforms other than translation are reduced to the view's
-//! visible bounds, and opacity and filters do not apply. The desktop and web
-//! hosts implement none of this and report
-//! [`PlatformViewCompositing::Unsupported`].
+//! visible bounds, and opacity and filters do not apply. The browser
+//! host uses this limited placement for its built-in HTML nodes. The default
+//! desktop adapter reports [`PlatformViewCompositing::Unsupported`].
 
 use incular_config::TextDirection;
 use incular_core::{IdGenerator, Offset, PointerDeviceKind, PointerPhase, Rect};
@@ -42,7 +42,7 @@ pub fn next_platform_view_id() -> PlatformViewId {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum PlatformViewCompositing {
     /// The host shows no native views. It drops platform view commands, and
-    /// the view's area stays empty. This is every current Incular host.
+    /// the view's area stays empty. This is the default desktop behavior.
     #[default]
     Unsupported,
     /// The host places each native view above the Incular surface at its
@@ -67,8 +67,59 @@ pub struct PlatformViewPointerEvent {
     pub buttons: u32,
 }
 
+/// The host operation that failed during an embedded-view focus change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlatformViewFocusOperation {
+    ClearFocus,
+    SetTextInputClient,
+}
+
+/// An embedded-view focus failure with its framework context preserved.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformViewFocusError {
+    pub id: PlatformViewId,
+    pub operation: PlatformViewFocusOperation,
+    pub context: &'static str,
+    pub error: crate::PlatformOperationError,
+}
+
+/// A native host rejected creation before installing a view.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlatformViewCreationError {
+    pub id: PlatformViewId,
+    pub error: crate::PlatformOperationError,
+}
+
+/// Events reported by a host that embeds native platform views.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PlatformViewHostEvent {
+    /// The host finished creating this previously requested view.
+    Created(PlatformViewId),
+    /// The requested view was not installed. The host owns any cleanup
+    /// of native resources it provisionally allocated for this request.
+    CreationFailed(PlatformViewCreationError),
+    /// The native view took input focus (`flutter/platform_views.viewFocused`).
+    Focused(PlatformViewId),
+    /// A host replied with an error to ClearFocus or SetTextInputClient.
+    FocusFailed {
+        id: PlatformViewId,
+        operation: PlatformViewFocusOperation,
+        error: crate::PlatformOperationError,
+    },
+}
+
+impl PlatformViewHostEvent {
+    #[must_use]
+    pub const fn id(&self) -> PlatformViewId {
+        match self {
+            Self::Created(id) | Self::Focused(id) | Self::FocusFailed { id, .. } => *id,
+            Self::CreationFailed(report) => report.id,
+        }
+    }
+}
+
 /// Commands the runtime sends to a host's platform view support, named
-/// after Flutter's `flutter/platform_views` methods.
+/// after Flutter's platform-view and text-input methods.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlatformViewCommand {
     /// Flutter `create`: make a native view of the registered `view_type`.
@@ -80,6 +131,9 @@ pub enum PlatformViewCommand {
         creation_params: Vec<u8>,
         /// Layout direction for the native view.
         layout_direction: TextDirection,
+        /// Logical layout size and window-space origin at creation. None
+        /// means the adapter explicitly begins creation without layout.
+        initial_layout: Option<Rect>,
     },
     /// Flutter `resize` and `offset`, plus visibility: where the view is in
     /// the window, in logical pixels, after layout. `visible` is `false`
@@ -98,11 +152,24 @@ pub enum PlatformViewCommand {
         id: PlatformViewId,
         event: PlatformViewPointerEvent,
     },
+    /// Flutter `rejectGesture`: discard the identified native contact.
+    /// This is the nonzero Down packet embedder ID, not the framework
+    /// pointer or the most recent sample ID.
+    RejectGesture {
+        id: PlatformViewId,
+        embedder_id: u64,
+    },
+    /// Discard the current Darwin intercepted gesture when the framework
+    /// Down has no separately addressable embedder ID.
+    RejectCurrentDarwinGesture { id: PlatformViewId },
     /// Flutter `setDirection`.
     SetDirection {
         id: PlatformViewId,
         direction: TextDirection,
     },
+    /// Flutter `TextInput.setPlatformViewClient`: the embedded view takes
+    /// ownership of native text input, not a framework editing connection.
+    SetTextInputClient { id: PlatformViewId },
     /// Flutter `clearFocus`: the native view gives up input focus.
     ClearFocus { id: PlatformViewId },
     /// Flutter `dispose`: the native view goes away.
@@ -117,7 +184,10 @@ impl PlatformViewCommand {
             Self::Create { id, .. }
             | Self::Place { id, .. }
             | Self::Pointer { id, .. }
+            | Self::RejectGesture { id, .. }
+            | Self::RejectCurrentDarwinGesture { id }
             | Self::SetDirection { id, .. }
+            | Self::SetTextInputClient { id }
             | Self::ClearFocus { id }
             | Self::Dispose { id } => *id,
         }

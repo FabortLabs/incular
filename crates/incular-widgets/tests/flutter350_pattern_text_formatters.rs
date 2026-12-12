@@ -176,3 +176,60 @@ fn regex_filter_accepts_empty_matches_without_replacing_an_empty_region() {
         .replacement_string("!");
     assert_eq!(apply(&empty, &TextEditingValue::new("abc")).text, "abc");
 }
+
+#[test]
+fn flutter_filtering_example_preserves_an_absent_selection_and_exact_selected_offsets() {
+    use incular_text::{FlutterTextEditingValue, FlutterTextSelection};
+    use incular_widgets::FilteringTextInputFormatter as Filter;
+    let old = FlutterTextEditingValue::default();
+    let source = FlutterTextEditingValue::new("Into the Woods");
+    let selected = FlutterTextEditingValue {
+        selection: FlutterTextSelection::new(11, 14),
+        ..source.clone()
+    };
+    for (filter, expected, offsets) in [
+        (Filter::allow_literal("o"), "*o*oo*", (4, 6)),
+        (Filter::deny_literal("o"), "Int* the W**ds", (11, 14)),
+        (Filter::allow_regex("o+").unwrap(), "*o*oo*", (4, 6)),
+        (Filter::deny_regex("o+").unwrap(), "Int* the W*ds", (11, 13)),
+    ] {
+        let filter = filter.replacement_string("*");
+        let without = filter.format_flutter_edit_update(&old, &source);
+        assert_eq!(without.text, expected);
+        assert_eq!(without.selection.base_offset, -1);
+        assert_eq!(without.selection.extent_offset, -1);
+        let with = filter.format_flutter_edit_update(&old, &selected);
+        assert_eq!(with.text, expected);
+        assert_eq!(
+            (with.selection.base_offset, with.selection.extent_offset),
+            offsets
+        );
+    }
+}
+
+#[test]
+fn flutter_filter_does_not_snap_a_utf16_offset_inside_an_equal_length_replacement() {
+    use incular_text::{FlutterTextEditingValue, FlutterTextSelection, TextRange};
+    use incular_widgets::FilteringTextInputFormatter as Filter;
+    let old = FlutterTextEditingValue::default();
+    let value = FlutterTextEditingValue {
+        selection: FlutterTextSelection::new(4, 3),
+        composing: Some(TextRange::new(1, 3)),
+        ..FlutterTextEditingValue::new("x🦄ay")
+    };
+    let to_ascii = Filter::deny_literal("🦄a").replacement_string("XYZ");
+    let ascii = to_ascii.format_flutter_edit_update(&old, &value);
+    assert_eq!(ascii.text, "xXYZy");
+    assert_eq!(ascii.selection, FlutterTextSelection::new(4, 3));
+    assert_eq!(ascii.composing, Some(TextRange::new(1, 3)));
+
+    let value = FlutterTextEditingValue {
+        selection: FlutterTextSelection::new(3, 2),
+        ..FlutterTextEditingValue::new("aXYz")
+    };
+    let to_emoji = Filter::deny_literal("XY").replacement_string("🦄");
+    let emoji = to_emoji.format_flutter_edit_update(&old, &value);
+    assert_eq!(emoji.text, "a🦄z");
+    assert_eq!(emoji.selection, FlutterTextSelection::new(3, 2));
+    assert_eq!(emoji.composing, None);
+}

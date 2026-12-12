@@ -60,7 +60,7 @@ fn unhandled_button_is_silent(button: u32, install_secondary: bool) {
     });
     let at = Instant::now();
     let down = input(at, 0, 2, button, PointerPhase::Down, Offset::new(30., 30.));
-    assert!(!recognizer.add_pointer(down.clone()));
+    assert!(!recognizer.add_pointer(down));
     assert!(!recognizer.close_arena(2));
     recognizer.handle_event(down);
     recognizer.poll(at + Duration::from_millis(700));
@@ -98,7 +98,7 @@ fn unhandled_button_is_silent(button: u32, install_secondary: bool) {
         }
         let pos = Offset::new(30., 30.);
         let down = input(at, 1000, pointer, allowed, PointerPhase::Down, pos);
-        assert!(recognizer.add_pointer(down.clone()));
+        assert!(recognizer.add_pointer(down));
         assert!(recognizer.close_arena(pointer));
         recognizer.handle_event(down);
         recognizer.poll(at + Duration::from_millis(1500));
@@ -131,7 +131,7 @@ fn retains_the_originating_button(alternate: bool) {
     let start = Offset::new(10., 10.);
     let end = Offset::new(100., 200.);
     let down = input(at, 0, ptr, PRIMARY_POINTER_BUTTON, Down, start);
-    assert!(recognizer.add_pointer(down.clone()));
+    assert!(recognizer.add_pointer(down));
     // The original supplies an unrelated pointer when closing the arena.
     assert!(!recognizer.close_arena(4));
     recognizer.handle_event(down);

@@ -32,7 +32,7 @@ fn default_shader_mask_mounts_with_an_unpainted_sized_box() {
     let _root = tree.mount(mask.into()).unwrap();
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     assert!(
         list.commands()
             .iter()
@@ -79,7 +79,7 @@ fn tightly_sized_centered_mask_passes_local_not_world_bounds() {
     .unwrap();
     tree.layout(Constraints::tight(Size::new(800., 600.)))
         .unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     assert_eq!(*observed.borrow(), [local]);
     let stages: Vec<_> = list
         .commands()
@@ -152,7 +152,7 @@ fn preserved_shader_tracks_reflection_even_when_the_mask_bounds_are_unchanged() 
             tree.update(root, make(x, reflection)).unwrap();
         }
         tree.layout(constraints).unwrap();
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let (bounds, mapping) = list
             .commands()
             .iter()
@@ -213,7 +213,7 @@ fn rotated_overflow_remains_in_the_mask_group_but_outside_its_quad() {
     .unwrap();
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let (bounds, matrix, size) = list
         .commands()
         .iter()

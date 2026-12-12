@@ -170,3 +170,38 @@ fn working_colors_are_encoded_srgb_components() {
         ]
     );
 }
+
+#[test]
+fn encoded_unorm_readback_matches_pinned_straight_alpha_rounding() {
+    let convert = |rgba| {
+        SurfaceAlphaRepresentation::Premultiplied
+            .to_straight_rgba8(wgpu::TextureFormat::Rgba8Unorm, rgba)
+    };
+    let examples = [
+        ([20, 46, 58, 60], [85, 195, 246, 60]),
+        ([1, 1, 2, 2], [128, 128, 255, 2]),
+        ([1, 3, 6, 6], [42, 128, 255, 6]),
+        ([3, 4, 5, 10], [77, 102, 128, 10]),
+        ([1, 9, 11, 18], [14, 128, 156, 18]),
+    ];
+    let mut incorrect = 0;
+    if let Some(path) = std::env::var_os("INCULAR_STRAIGHT_RGBA_REFERENCE") {
+        let root = std::path::Path::new(&path);
+        let associated = std::fs::read(root.join("straight-rgba-rounding-premul.rgba")).unwrap();
+        let straight = std::fs::read(root.join("straight-rgba-rounding-straight.rgba")).unwrap();
+        assert_eq!(associated.len(), 256 * 254 * 4);
+        assert_eq!(associated.len(), straight.len());
+        for (a, b) in associated
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(straight.as_chunks::<4>().0)
+        {
+            incorrect += usize::from(convert(*a) != *b);
+        }
+    }
+    for (a, b) in examples {
+        assert_eq!(convert(a), b, "pinned premultiplied channels {a:?}");
+    }
+    assert_eq!(incorrect, 0, "pinned sweep differences");
+}

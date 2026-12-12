@@ -8,6 +8,16 @@ Semantic owner for menus, tooltips, and popovers. The popup child is a
 renderer-neutral surface partition a desktop backend may detach into a native
 popup.
 
+Attach an `OverlayPortalController` with `.controller(controller.clone())`
+to show and hide the popup without rebuilding its parent. A controller can
+queue a show before mounting and can raise a visible in-view popup by calling
+`show()` again. Use one controller per mounted portal, even in different
+views. Removing the portal clears its visibility; a later show can be queued
+while the controller is detached. Replacing the controller on the same
+mounted portal preserves its popup and its stacking order, unless the new
+controller queued a more recent show. The old controller no longer drives
+that popup.
+
 ## Props
 
 <TypeTable
@@ -69,6 +79,44 @@ fn main() {
 
 See [`TransientPlacement`](/docs/api/navigation/transient-placement) for
 sides, alignment, flip/shift/constrain policy, and dismissal reasons.
+
+## Manual overlay entries
+
+Use `Overlay::wrap(child)` if the host should own the overlay state.
+Changes to the wrapped child retain that state. Use
+`Overlay::wrap_with_sizing(child, clip, true)` to size the overlay
+from its content even with finite loose constraints.
+
+Mount `overlay.host()` in a bounded area to display its entries. The
+host clips paint to its bounds with HardEdge. Use
+`overlay.host_with_clip(mode)` to change the clipping mode. An entry builder can find the nearest
+host with `Overlay::maybe_of(context)`. In an unbounded area, mark an
+entry with `set_can_size_overlay(true)`. The topmost eligible entry
+still mounted in the host sets its size; remaining visible entries
+lay out within those bounds. An entry marked opaque with
+`entry.set_opaque(true)` hides entries beneath it, even if its content
+draws only part of the host. Covered entries unmount by default.
+Use `entry.set_maintain_state(true)` to keep the entry and its child
+state mounted without making it interactive. The host skips its
+layout unless that entry is selected to determine the host's size.
+
+Use `entry.mounted()` or keep the subscription from
+`entry.add_mount_listener(|mounted| ...)` to observe the actual host
+attachment. Entry mutations change the store before the next frame.
+`entry.try_remove()` releases its owner. Dispose only after removal;
+existing listeners receive any final unmount that is still pending.
+
+A manual `OverlayEntry` belongs to one `Overlay` at a time. Cloning an
+entry does not give it a new identity. Remove it before inserting it
+into another overlay, or construct a new entry if both should exist.
+Use `try_insert`, `try_insert_above`, or `try_insert_below` to handle
+an already-owned entry without panicking. A rejected insertion does
+not alter either overlay. Use `try_insert_all` with an
+`OverlayInsertPosition` to insert a group in one update. Any ownership,
+duplicate-entry, or anchor error leaves all ownership and ordering unchanged.
+Use `try_rearrange` to move existing entries and optionally insert new ones.
+Its position applies to the unlisted entries as a group, not the supplied
+entries. A relative anchor must already exist and be in the supplied list.
 
 Related: [`Navigator`](/docs/api/navigation/navigator),
 [`Stack`](/docs/api/layout-widgets/stack).

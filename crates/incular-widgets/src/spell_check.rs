@@ -11,6 +11,15 @@ use incular_text::{TextDecoration, TextEditingValue, TextSpan, TextStyle};
 /// Creates a field-specific checker for an embedder's native spelling service.
 pub type DefaultSpellCheckProvider = Rc<dyn Fn() -> Rc<dyn SpellCheckService>>;
 
+/// An invalid spell-check configuration for an editable field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum SpellCheckConfigurationError {
+    #[error(
+        "spellCheckConfiguration must specify a misspelledTextStyle if spell check behavior is desired"
+    )]
+    MissingMisspelledTextStyle,
+}
+
 /// Flutter's `SpellCheckConfiguration`: whether an editable text checks its
 /// spelling, with which service, and how misspelled words look.
 ///
@@ -26,6 +35,7 @@ pub struct SpellCheckConfiguration {
     misspelled_selection_color: Option<incular_core::Color>,
     toolbar_builder: Option<crate::EditableTextContextMenuBuilder>,
     collapse_suggestion_selection: bool,
+    suggest_deletion: bool,
     enabled: bool,
 }
 
@@ -43,6 +53,17 @@ impl SpellCheckConfiguration {
     #[must_use]
     pub fn disabled() -> Self {
         Self::default()
+    }
+
+    /// Validates a configuration before assigning it to a field.
+    ///
+    /// Enabled configurations need a style, regardless of whether their
+    /// service is supplied directly or by the host at mount time.
+    pub fn validate(&self) -> Result<(), SpellCheckConfigurationError> {
+        if self.enabled && self.misspelled_text_style.is_none() {
+            return Err(SpellCheckConfigurationError::MissingMisspelledTextStyle);
+        }
+        Ok(())
     }
 
     /// The service that checks the text.
@@ -111,6 +132,18 @@ impl SpellCheckConfiguration {
         self.collapse_suggestion_selection
     }
 
+    /// Offers a deletion action beside the spell-check replacements.
+    #[must_use]
+    pub fn suggestion_delete_action(mut self, enabled: bool) -> Self {
+        self.suggest_deletion = enabled;
+        self
+    }
+
+    #[must_use]
+    pub fn offers_suggestion_delete_action(&self) -> bool {
+        self.suggest_deletion
+    }
+
     /// Flutter `spellCheckEnabled`: false only for
     /// [`Self::disabled`].
     #[must_use]
@@ -151,6 +184,7 @@ impl PartialEq for SpellCheckConfiguration {
             && self.misspelled_selection_color == other.misspelled_selection_color
             && crate::util::same_rc(&self.toolbar_builder, &other.toolbar_builder)
             && self.collapse_suggestion_selection == other.collapse_suggestion_selection
+            && self.suggest_deletion == other.suggest_deletion
             && self.enabled == other.enabled
     }
 }
@@ -159,10 +193,17 @@ impl fmt::Debug for SpellCheckConfiguration {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SpellCheckConfiguration")
             .field("enabled", &self.enabled)
-            .field("collapse_suggestion_selection", &self.collapse_suggestion_selection)
+            .field(
+                "collapse_suggestion_selection",
+                &self.collapse_suggestion_selection,
+            )
+            .field("suggestion_delete_action", &self.suggest_deletion)
             .field("service", &self.spell_check_service.is_some())
             .field("misspelled_text_style", &self.misspelled_text_style)
-            .field("misspelled_selection_color", &self.misspelled_selection_color)
+            .field(
+                "misspelled_selection_color",
+                &self.misspelled_selection_color,
+            )
             .field("toolbar_builder", &self.toolbar_builder.is_some())
             .finish()
     }
@@ -277,8 +318,8 @@ fn subtrees_without_composing_region(
         if range.start > pointer {
             children.extend(piece(text, pointer..range.start, style));
         }
-        let cursor_inside = cursor_index
-            .is_some_and(|cursor| range.start <= cursor && cursor <= current.range.end);
+        let cursor_inside =
+            cursor_index.is_some_and(|cursor| range.start <= cursor && cursor <= current.range.end);
         let piece_style = if cursor_inside { style } else { Some(&joint) };
         pointer = range.end;
         children.extend(piece(text, range, piece_style));
@@ -414,13 +455,7 @@ pub(crate) fn build_spell_check_text_span(
             composing_within_current_text_range,
         )
     } else {
-        subtrees_without_composing_region(
-            spans,
-            value,
-            style,
-            misspelled_text_style,
-            caret,
-        )
+        subtrees_without_composing_region(spans, value, style, misspelled_text_style, caret)
     };
     let mut root = TextSpan::new("");
     root.style = style.cloned();

@@ -185,12 +185,11 @@ fn the_flattened_list_keeps_only_active_stages() {
 }
 
 #[test]
-fn general_backdrop_filters_flatten_and_refuse_morphology() {
+fn general_backdrop_filters_include_composed_morphology() {
     // paint-001: a composed or colour backdrop filter reaches the paint
-    // command whole and is active at sigma 0; dilation has no backdrop stage.
+    // command whole and is active at sigma 0, including morphology.
     use incular_rendering::{
-        ColorFilter, ImageFilter, ImageFilterTarget, backdrop_image_filter_executable,
-        backdrop_stage_is_active,
+        ColorFilter, ImageFilter, backdrop_image_filter_executable, backdrop_stage_is_active,
     };
     let composed = ImageFilter::compose(
         ImageFilter::color(ColorFilter::matrix([
@@ -200,13 +199,13 @@ fn general_backdrop_filters_flatten_and_refuse_morphology() {
         ImageFilter::blur(3., 3.),
     );
     assert!(backdrop_image_filter_executable(&composed).is_ok());
-    let refused = backdrop_image_filter_executable(&ImageFilter::compose(
-        ImageFilter::dilate(2., 2.),
-        ImageFilter::blur(1., 1.),
-    ))
-    .expect_err("dilation has no backdrop stage");
-    assert_eq!(refused.filter, ImageFilter::dilate(2., 2.));
-    assert_eq!(refused.target, ImageFilterTarget::Backdrop);
+    assert!(
+        backdrop_image_filter_executable(&ImageFilter::compose(
+            ImageFilter::dilate(2., 2.),
+            ImageFilter::blur(1., 1.),
+        ))
+        .is_ok()
+    );
     let none = GaussianBlur::uniform(0.);
     assert!(backdrop_stage_is_active(none, true, None, Some(&composed)));
     assert!(!backdrop_stage_is_active(
@@ -300,4 +299,32 @@ fn a_sampled_transform_flattens_to_a_matrix_filter_over_the_untransformed_child(
             .iter()
             .any(|command| matches!(command, PaintCommand::PushMatrixFilter { .. }))
     );
+}
+
+#[test]
+fn isolated_opacity_allocates_the_backdrop_clip_not_just_its_child_pictures() {
+    let rect = |x, y, w, h| Rect::from_origin_size(Offset::new(x, y), Size::new(w, h));
+    for (enabled, expected) in [(true, rect(3., 4., 7., 6.)), (false, rect(6., 7., 2., 1.))] {
+        let mut tree = LayerTree::new();
+        let outside = tree.create_clip_rect(rect(2., 2., 8., 8.));
+        let opacity = tree.create_opacity(0.5);
+        let inside = tree.create_clip_rect(rect(3., 4., 10., 10.));
+        let filter =
+            tree.create_backdrop_filter(GaussianBlur::uniform(2.), BlendMode::Src, enabled);
+        let sibling = tree.create_picture(DisplayList::new(), rect(6., 7., 2., 1.));
+        tree.set_children(inside, vec![filter]);
+        tree.set_children(opacity, vec![inside, sibling]);
+        tree.set_children(outside, vec![opacity]);
+        tree.set_root(outside);
+
+        let list = tree.flatten();
+        assert_eq!(
+            list.commands().iter().find_map(|command| match command {
+                PaintCommand::PushOpacity { bounds, .. } => Some(*bounds),
+                _ => None,
+            }),
+            Some(expected),
+        );
+        assert_eq!(tree.scene_bounds(), Some(expected));
+    }
 }

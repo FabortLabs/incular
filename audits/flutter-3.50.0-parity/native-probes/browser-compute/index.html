@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Incular browser compute parity</title>
+<script type="module">
+  let result;
+  try {
+    const {default: init, verify_compute} = await import("./browser_compute.js");
+    await init();
+    result = "PASS\n" + await verify_compute();
+  } catch (error) {
+    result = `FAIL: ${error}`;
+  }
+  await fetch("/result", {method: "POST", body: result});
+</script>

@@ -1082,7 +1082,7 @@ Run through this before calling Rust work done:
 7. Edge cases tested: empty, one, many, huge; NaN; non-ASCII; `0`/`MAX`.
 8. Platform constraints respected (`wasm32` clocks/threads, native crate
    boundaries, dependency allow-list in `specs/architecture.json`).
-9. `cargo fmt`, `cargo check --workspace`, `cargo test-constrained`, and
+9. `cargo fmt`, `cargo check --workspace`, `cargo test-all`, and
    `cargo clippy --workspace --all-targets --all-features -- -D warnings` pass.
 10. Any performance claim is backed by a benchmark or profile, not intuition.
 

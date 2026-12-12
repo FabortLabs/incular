@@ -164,8 +164,9 @@ fn scrolling_reuses_content_pictures() {
     scene.settle();
 
     assert!(scene.controller.jump_to(400.0));
-    let (visits, _) = scene.assert_incremental(PATH_VISITS);
-    assert!(visits > 0, "the viewport repaints its scrollbar");
+    // The content and the scrollbar thumb move as layers; only the thumb
+    // fading in repaints the viewport.
+    let _ = scene.assert_incremental(PATH_VISITS);
 
     assert!(scene.controller.jump_to(4_000.0));
     let _ = scene.assert_incremental(PATH_VISITS);

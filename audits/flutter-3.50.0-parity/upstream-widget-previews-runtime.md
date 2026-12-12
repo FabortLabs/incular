@@ -124,6 +124,25 @@ cargo test --locked -j 1 -p incular-devtools --features preview-watch --test flu
 bash audits/flutter-3.50.0-parity/run-reference-linux.sh tooling preview_detector/preview_detector_regression_178317_test.dart 'PreviewDetector regression test https://github.com/flutter/flutter/issues/178317'
 ```
 
+## Restart after a reported backend gap
+
+A transient native watcher interruption used to propagate to the live
+preview command and end its watch loop. The focused native test injects a
+reported `Interrupted` callback, checks that the watcher requests a rescan,
+then writes a Rust file and receives a real filesystem event from the
+replacement watcher. Current watch roots and source directories must be
+registered before the old subscription is dropped. Its old queue is
+discarded; the replacement keeps events that arrived while it was being
+installed. A second immediate interruption or a resource-limit error is
+reported rather than starting a retry loop.
+
+Two backend tests and 15 neighboring watcher and source-coordinator tests
+passed. A separate CLI-launched Chromium WebGPU test verified that the
+same tab still renders edits, dependency edits and added or removed
+preview modules. That browser test does not inject the interruption. These
+are authored checks, not evidence for the Windows-only pinned test, which
+can involve an interruption that the native backend does not report.
+
 ## Reload completion, retries, and timing
 
 Six pinned hermetic `lsp_preview_detector_test.dart` registrations
@@ -226,19 +245,26 @@ an authored comparison, not another original registration.
 
 ## Local package dependencies in the generated preview scaffold
 
-For `regress_176018_test.dart:46`, pinned Flutter wrote both expected
-local path entries under dependencies and dependency_overrides.
-The full test timed out while fetching the rest of the scaffold's
-tooling dependencies, so the original remains partial.
+The first `regress_176018_test.dart:46` run reached the correct local
+paths but timed out fetching unrelated packages. The unchanged pinned
+case later passed, using real Pub resolution with both workspace
+packages present as dependencies and local overrides.
 
 The native writer builds the scaffold's Cargo.toml from its host
 template. Workspace packages appear as direct paths and crates.io
 patches. A real offline Cargo metadata run resolves a workspace
 example's version-only reference to its local sibling. Regenerating
-without a member removes its dependency and patch, without losing
+without a member removes its dependency and patch without losing
 host metadata. An ambiguous duplicate name leaves the existing
-manifest untouched. Two direct and five adjacent native checks
-passed. This does not claim to launch a browser preview.
+manifest untouched.
+
+A real CLI-launched WebGPU fixture declares a version-only dependency
+on a workspace peer. The generated manifest gives the peer both a
+direct path and a local patch; the compiled factory calls the peer's
+function to choose its color. Chromium paints all 680 expected pixels.
+The project's original lock remains unchanged. This is a paired
+dependency-resolution difference: Cargo's local patches replace
+Flutter's Pub dependency overrides.
 
 ## Disposed analysis contexts
 
@@ -280,3 +306,258 @@ connection and shutdown signals from its host; it is not a browser
 launcher or a DTD implementation.
 
 Four direct and 15 adjacent native preview tests passed.
+
+### Reconfigured preview localization
+
+Pinned `widget_preview_scaffold/test/localizations_test.dart:49` passed.
+The real Incular preview initially mounts an explicitly English
+configuration, then rebuilds the descriptor with Spanish while retaining
+the content element and the same two-language catalog. The previewed
+widget itself reads the active locale and localized greeting, switching
+from Hello to Hola without falling back to the application's locale.
+The catalog is the Rust equivalent of Flutter's delegate configuration.
+All nine focused composition tests passed.
+
+### Empty snapshot and transformed previews
+
+The pinned scaffold's `no_previews_detected_test.dart:16` and
+`custom_previews_test.dart:90` passed. The neutral native gallery
+mounts the help text and accessible documentation link only for an
+empty snapshot. The pointer test invokes the injected documentation
+opener once. When a reloaded snapshot has one preview, there is one
+group and one preview, with neither help text nor link remaining.
+Returning to an empty snapshot restores the help without opening it.
+
+A second mounted case applies a fixed-size transform to each member
+before the shared brightness transform. Both wrappers actually run,
+and the two rendered preview headers match the pinned light and dark
+labels exactly. The snapshot composition is separate from package
+scanning, HTTP serving, and automatic source discovery. All three
+gallery tests and nine composition tests passed.
+
+### Activate help in the generated browser host
+
+Flutter's empty scaffold attaches a tap recognizer that opens its
+widget-preview documentation. The Incular gallery already supported
+an injected opener, but its generated WebGPU host did not supply one.
+In Chromium the link appeared in the semantic tree but actual pointer
+input opened nothing.
+
+The generated host now requests a new documentation tab without an
+opener or referrer. The real CLI-launched Chromium regression verifies
+that initial rendering opens nothing and that a pointer click and
+Enter on the focused semantic link each request exactly one open with
+the correct Incular URL. The test intercepts the browser's opener, so
+it does not visit an external site. This extends the already paired
+empty-preview original to the generated browser host; it does not add
+an original registration to the coverage count.
+
+## Explicit full previewer restart
+
+Pinned `hot_restart_test.dart:11` passed. The neutral
+`previewer_restart_button` exposes Flutter's tooltip and queues
+`PreviewExecutionKind::HotRestart` through the host callback, rather than
+replacing just one preview. The mounted native test activates by pointer and
+accessibility and checks the real execution queue. Nothing is queued at mount
+or pointer down, and each activation is consumed once. This does not claim
+wire compatibility with Dart Tooling Daemon or that a real process restarted;
+Flutter uses a fake DTD endpoint for this scaffold case.
+
+## Source links in construction diagnostics
+
+The pinned scaffold's `error_widget_test.dart:40` passed. A fallible
+native preview factory reports its construction error in that preview's
+slot, leaving its header and sibling previews mounted. The diagnostic
+keeps the full message and selectable frame text. Pointer activation
+forwards exactly the file and package locations, including line and
+column, to the active editor callback; SDK and unparsed frames remain
+inert. Disconnecting removes link roles without removing frame text and
+suppresses already-rendered pointer targets before the next frame.
+Reconnecting restores the links. The host owns URI resolution; this
+pair does not cover render-layout exception isolation, which is separate.
+
+## Isolated preview layout failures
+
+The four pinned scaffold originals `error_widget_test.dart:122,163,221,261`
+passed. Incular now contains failures to the layout of the affected gallery
+entry. The failing expansion reports once; the first frame shows an inert
+placeholder with no paint, semantics, or pointer handlers from the failed
+child. The second frame installs the diagnostic. Headers and healthy entries
+remain outside the boundary. The runtime keeps that frame request on the
+affected window, so composing another window cannot consume it.
+
+The row case uses neutral EditableText rather than Material TextField, and
+recovers on the application's real reassembly route with the same descriptor,
+restoring focus eligibility. A throwing custom single-child layout delegate
+preserves the original message rather than replacing it with the unconstrained
+hint. The CustomPaint case uses Incular's `fill_to_constraints` (the equivalent
+of Flutter's infinite preferred size); a bounded preview still accepts it.
+
+All 51 focused native gallery, diagnostic, composition, sizing, and hot-reload
+checks passed. This covers the scaffold's stated behavior, not Material
+TextField or its decorations, Dart stack-frame decoding, or panics in the
+framework itself.
+
+### Nested builder failures are classified by phase
+
+Two authored probes ran against the pinned scaffold. An ordinary nested
+`Builder` failure paints Flutter's generic `ErrorWidget` and leaves the
+healthy neighbor visible, without installing the preview layout card.
+A nested `LayoutBuilder` failure is instead reported once and installs the
+preview layout card after another frame. Its header and neighbor remain
+visible, and reassembly recovers the original declaration.
+
+The first native probe already passed. Before the fix, the constraint
+callback also produced a generic fallback and no preview layout report.
+Incular now routes only constraint-dependent callbacks inside active
+preview layout through the preview boundary, retaining the original
+message and allowing the same declaration to retry. This does not catch
+framework failures or change ordinary widget build recovery. These
+authored probes do not add to the registered Flutter coverage count.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-probe \
+  preview_nested_builder_failures_test.dart \
+  'An ordinary nested preview Builder uses ErrorWidget' \
+  'A nested preview LayoutBuilder uses the layout error card'
+cargo test --locked --offline -j1 -p incular-widgets \
+  --test flutter350_preview_diagnostic --test flutter350_error_widget_build_boundary \
+  --test flutter350_preview_gallery --test flutter350_preview_composition -- --test-threads=1
+```
+
+## Manifest edits refresh live build inputs before restart
+
+The unchanged pinned `widget_preview_pubspec_test.dart:31` launched the
+headless Chrome preview with a real Dart analysis connection, reported
+`Done loading previews.`, then detected an on-disk pubspec asset-list edit
+and reported the restart request. This fixture checks detection and the
+restart request, not completion of the subsequent app rebuild.
+
+Incular's native filesystem watcher saw a real `Cargo.toml` edit after the
+preview IDE startup handshake. The actual IDE adapter rebuilt the host's
+direct dependencies and local patches from its unmodified template,
+removed the old package name, and wrote the new input fingerprints before
+the connected execution gate received `HotRestart`. A malformed follow-up
+manifest neither changed the generated files nor queued an operation.
+The transport and restart consumer are controlled in the Rust fixture:
+this is not a claim about Dart LSP compatibility, completed recompilation,
+or using Chromium as Incular's native preview host. The six focused
+Incular targets passed 43 tests.
+
+```bash
+CHROME_EXECUTABLE=/path/to/chrome bash audits/flutter-3.50.0-parity/run-reference-linux.sh \
+  tooling-integration widget_preview_pubspec_test.dart 'Modified pubspec.yaml is detected (LSP)'
+cargo test --locked --offline -j1 -p incular-devtools --features preview-watch \
+  --test flutter350_preview_ide --test flutter350_preview_watcher \
+  --test flutter350_preview_reload --test flutter350_preview_execution \
+  --test flutter350_preview_dependencies --test flutter350_preview_manifest -- --test-threads=1
+```
+
+## The mounted preview inspector navigates to the declaration
+
+The unchanged pinned scaffold registration `widget_inspector_test.dart:92`
+selected a mounted preview and emitted exactly one editor event with the
+supplied annotation URI, line 123 and column 456. The native retained
+preview now carries those coordinates into its own mounted element.
+Selecting it through `PreviewInspectorSelection` forwards that location
+to the host's editor callback without rewriting it. It also exposes the
+same explicitly provided source through the DevTools node-details reply.
+
+The native test reselects the same element, selects a child with different
+coordinates, then selects an unmarked child. There is no duplicate event
+and the preview location never leaks to either child. The generated Rust
+registry's `gallery_entry()` preserves the factory, name and annotation
+coordinates; its generated code is compiled and executed in the smoke
+test. The editor handler is controlled at the same boundary as the
+reference fixture. This does not claim to launch an editor, to discover
+general widget creation coordinates automatically, or to pair the separate
+inspector visibility and split-pane registrations.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_test.dart \
+  'WidgetInspector navigates to Preview application location'
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_preview_inspector --test flutter350_preview_gallery \
+  --test flutter350_preview_composition --test flutter350_preview_diagnostic -- --test-threads=1
+INCULAR_PREVIEW_RUSTC_SMOKE="$(command -v rustc)" cargo test --locked --offline -j1 \
+  -p incular-devtools --features preview-watch --test flutter350_preview_codegen \
+  --test flutter350_preview_ide -- --test-threads=1
+```
+
+## The inspector toolbar mounts and removes a real split pane
+
+The unchanged pinned `widget_inspector_test.dart:150` passed: the inspector
+starts hidden; one tap adds its split pane, and a second tap removes it.
+Native `PreviewToolbar::with_inspector_pane` binds the actual inspector
+pane to the same notifier as the toolbar button. The native runtime sends
+real pointer input to the control. It verifies that the inspector mounts
+and unmounts while the preview retains its element and keyboard focus.
+
+An authored probe of Flutter's actual `SplitPane` additionally checked the
+two available-width shares, the 12 logical-pixel divider, full-height
+panes, and exact drag geometry. At width 1012, the initial pane widths
+are 700 and 300. A 100-pixel drag adds `100 * 1000 / 1012` to the first
+pane, not 100; reopening restores the initial fraction. The native pane
+assigns the exact layout extents rather than rounding fractional flex
+weights. The authored geometry check does not add another paired case.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_test.dart \
+  'Embedded DevTools Widget Inspector can be toggled'
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold-probe preview_inspector_split_test.dart \
+  'Preview split uses exact pane fractions and full-width drag deltas'
+cargo test --locked --offline -j1 -p incular-runtime --test flutter350_preview_inspector_pane \
+  --test button_click_focus -- --test-threads=1
+```
+
+## Preview picking is scoped to each visible preview
+
+The unchanged pinned scaffold registrations `widget_inspector_test.dart:17`
+and `:63` passed. With selection disabled, none of the three preview widgets
+has a picker; enabling it scopes picking to each preview rather than the
+gallery itself. Enabling it with an empty gallery still has no picker.
+
+Native `PreviewGallery::inspector_mode` adds a boundary for each preview's
+mounted content, and `PreviewInspectorSelection::pick` tests the actual
+retained hit against those ownership boundaries. With three previews, all
+three exact content elements are pickable only in selection mode.
+Turning selection back off keeps the original live elements. Neither a
+gallery heading, an empty-state help label, nor a diagnostic card captures
+a pick. These surfaces still use their normal hits and actions; they are
+only excluded from preview inspection. The three focused targets passed
+11 native tests.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_test.dart \
+  'WidgetInspector is manually injected into each WidgetPreviewWidget' \
+  'WidgetInspector is not injected with no previews defined'
+cargo test --locked --offline -j1 -p incular-widgets --features devtools \
+  --test flutter350_preview_inspector --test flutter350_preview_gallery \
+  --test flutter350_preview_diagnostic -- --test-threads=1
+```
+
+## Inspector startup and platform-only tooling
+
+The pinned registration `widget_inspector_service_override_test.dart:12`
+passes: the scaffold installs its process-wide inspector before widget
+binding initialization and keeps it through extension registration.
+Incular keeps the preview's caller-owned selection handler through real
+runtime startup, mounting, removal, and a second runtime. A live pick
+reports the exact annotated URI, line 123 and column 456; an ordinary root
+and stale elements produce no editor callback. This is a paired mismatch:
+Incular doesn't replace a process-global inspector or register Dart VM
+extensions. It does not launch an editor in this test.
+
+The exact `preview_pubspec_builder_test.dart:51` passed and retains the
+root project's deferred-component configuration in the generated pubspec.
+Incular's Cargo preview manifest has no deferred-component counterpart;
+the case remains reference-only. The Windows watcher regression at
+`preview_detector_regression_173895_test.dart:63` was skipped by the pinned
+test's platform guard on Linux, so no Windows behavior is claimed.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh scaffold widget_inspector_service_override_test.dart \
+  'Ensure WidgetPreviewScaffoldInspectorService is initialized correctly'
+cargo test --locked --offline -j1 -p incular-runtime --test flutter350_preview_inspector_pane \
+  --test flutter350_preview_soft_restart -- --test-threads=1
+```

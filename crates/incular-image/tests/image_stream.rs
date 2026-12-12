@@ -288,3 +288,65 @@ fn a_sequence_can_fail_before_any_frame_but_cannot_restart_after_failure() {
         ImageLoadState::Failed(ImageError::InvalidDimensions)
     );
 }
+
+#[test]
+fn a_reentrant_recovery_does_not_replace_the_first_error_for_other_listeners() {
+    use std::{cell::RefCell, rc::Rc};
+
+    let (stream, publisher) = ImageStream::frame_sequence();
+    let frame = pixel();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let _first = stream.listen_frame({
+        let seen = seen.clone();
+        let publisher = publisher.clone();
+        let frame = frame.clone();
+        move |result, synchronous| {
+            assert!(!synchronous);
+            seen.borrow_mut().push(result.unwrap_err());
+            assert!(publisher.publish(frame));
+        }
+    });
+    let _second = stream.listen_frame({
+        let seen = seen.clone();
+        move |result, synchronous| {
+            assert!(!synchronous);
+            seen.borrow_mut().push(result.unwrap_err());
+        }
+    });
+    assert!(publisher.publish_recoverable_error(ImageError::InvalidDimensions));
+    assert_eq!(
+        *seen.borrow(),
+        [ImageError::InvalidDimensions, ImageError::InvalidDimensions]
+    );
+    assert_eq!(stream.frame_state(), ImageLoadState::Ready(frame));
+
+    // The old permanent-failure API cannot accidentally become recoverable.
+    let (failed, terminal) = ImageStream::frame_sequence();
+    assert!(terminal.fail_before_first_frame(ImageError::InvalidDimensions));
+    assert!(!terminal.publish_recoverable_error(ImageError::Io("late".into())));
+    assert!(!terminal.report_chunk(ImageChunkEvent::new(1, Some(2))));
+    assert!(!terminal.publish(pixel()));
+    assert_eq!(
+        failed.frame_state(),
+        ImageLoadState::Failed(ImageError::InvalidDimensions)
+    );
+}
+
+#[test]
+fn following_a_ready_sequence_counts_its_latest_frame_as_the_first() {
+    let (source, publisher) = ImageStream::frame_sequence();
+    let (follower, forwarding) = ImageStream::loading();
+    let current = pixel();
+    assert!(publisher.publish_frame(current.clone()));
+    assert!(publisher.publish_frame(current.clone()));
+    assert_eq!(source.frames_published(), 2);
+    assert!(forwarding.follow(&source));
+    assert_eq!(follower.frames_published(), 1);
+
+    assert!(publisher.report_chunk(ImageChunkEvent::new(1, Some(2))));
+    assert!(publisher.publish_recoverable_error(ImageError::InvalidDimensions));
+    assert_eq!(follower.frames_published(), 1);
+    assert!(publisher.publish_frame(current.clone()));
+    assert_eq!(follower.frames_published(), 2);
+    assert_eq!(follower.frame_state(), ImageLoadState::Ready(current));
+}

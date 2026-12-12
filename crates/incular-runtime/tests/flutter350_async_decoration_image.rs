@@ -71,7 +71,7 @@ fn pix() -> ImageHandle {
 fn draws(list: &DisplayList) -> Vec<(u64, Rect)> {
     let mut transforms = vec![Transform::IDENTITY];
     let mut images = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         let current = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => {
@@ -223,7 +223,7 @@ fn a_loaded_decoration_image_is_clipped_by_circles_and_rounded_boxes_only() {
         let list = frame(&mut runtime);
         let mut open_clips = 0;
         let mut images = 0;
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushClip { .. }
                 | PaintCommand::PushClipRRect { .. }
@@ -283,6 +283,7 @@ fn newly_loaded_decoration_images_clip_only_when_their_shape_requires_it() {
         assert!(runtime.frame_requested());
         let list = frame(&mut runtime);
         let operations: Vec<_> = list
+            .expanded()
             .commands()
             .iter()
             .filter_map(|command| match command {

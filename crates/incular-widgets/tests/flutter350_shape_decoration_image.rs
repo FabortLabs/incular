@@ -45,7 +45,7 @@ fn draws(
     let mut output = Vec::new();
     let mut transforms = vec![Transform::IDENTITY];
     let mut clips = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         let current = *transforms.last().unwrap();
         match command {
             PaintCommand::PushTransform { transform } => transforms.push(current.then(*transform)),

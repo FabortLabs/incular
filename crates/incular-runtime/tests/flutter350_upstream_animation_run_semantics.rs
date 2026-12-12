@@ -52,7 +52,7 @@ fn forward_and_reverse_each_use_their_own_duration() {
             ("forward", forward_ms, 10, forward),
             ("reverse", reverse_ms, 210, reverse),
         ] {
-            let _ = if direction == "forward" {
+            if direction == "forward" {
                 animation.forward_on_next_tick()
             } else {
                 animation.reverse_on_next_tick()
@@ -86,12 +86,12 @@ fn linear_velocity_is_halved_at_start_interior_and_zero_when_stopped() {
     let mut results = Vec::new();
     let mut check = |label, lower, upper| results.push((label, animation.velocity(), lower, upper));
 
-    let _ = animation.forward_on_next_tick();
+    animation.forward_on_next_tick();
     frame(0);
     frame(500);
     check("mid-flight", 0.9, 1.1);
 
-    let _ = animation.forward_on_next_tick();
+    animation.forward_on_next_tick();
     check("restart before first frame", 0.4, 0.6);
     frame(0);
     check("restart at first frame", 0.4, 0.6);
@@ -99,7 +99,7 @@ fn linear_velocity_is_halved_at_start_interior_and_zero_when_stopped() {
     check("restart after 5 ms", 0.9, 1.1);
 
     animation.set_value(0.5);
-    let _ = animation.forward_on_next_tick();
+    animation.forward_on_next_tick();
     check("from 0.5 before first frame", 0.4, 0.6);
     frame(0);
     check("from 0.5 at first frame", 0.4, 0.6);
@@ -107,14 +107,14 @@ fn linear_velocity_is_halved_at_start_interior_and_zero_when_stopped() {
     check("from 0.5 after 5 ms", 0.9, 1.1);
 
     animation.set_value(1.0);
-    let _ = animation.forward_on_next_tick();
+    animation.forward_on_next_tick();
     check("from 1.0 before first frame", 0.0, 0.0);
     frame(0);
     check("from 1.0 at first frame", 0.0, 0.0);
     frame(500);
     check("from 1.0 after 500 ms", 0.0, 0.0);
 
-    let _ = animation.forward_on_next_tick();
+    animation.forward_on_next_tick();
     frame(0);
     frame(1000);
     check("already at end", 0.0, 0.0);
@@ -154,13 +154,13 @@ fn check_animate_with_statuses(after_reverse: bool) {
 
     if after_reverse {
         animation.set_value(1.0);
-        let _ = animation.reverse_on_next_tick();
+        animation.reverse_on_next_tick();
         frame(0);
         frame(2000);
         assert_eq!(events.take(), [Completed, Reverse, Dismissed]);
     }
 
-    let _ = animation.animate_with(SecondsSimulation);
+    animation.animate_with(SecondsSimulation);
     frame(0);
     frame(2000);
     assert_eq!(events.take(), [Forward]);

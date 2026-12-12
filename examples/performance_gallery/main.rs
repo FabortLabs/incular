@@ -753,15 +753,14 @@ fn gradients() -> Widget {
         focal: None,
         focal_radius: 0.,
     };
-    let sweep = SweepGradient {
-        center: Offset::new(70., 70.),
-        start_angle: 0.,
-        stops: stops(&[
+    let sweep = SweepGradient::new(
+        Offset::new(70., 70.),
+        0.,
+        stops(&[
             (0., Color::rgba(255, 210, 60, 255)),
             (1., Color::rgba(190, 60, 255, 255)),
         ]),
-        tile_mode: Default::default(),
-    };
+    );
     let rows = Widget::from(Row::new(Vec::<Widget>::from([
         DecoratedBox::new(Widget::box_(Size::new(300., 34.), Color::TRANSPARENT))
             .background(linear)

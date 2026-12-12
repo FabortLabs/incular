@@ -15,7 +15,7 @@ fn painted(widget: Widget) -> Vec<(Offset, RRect)> {
         .expect("layout");
     let mut stack = vec![Offset::ZERO];
     let mut rects = Vec::new();
-    for command in tree.paint().commands() {
+    for command in tree.paint().expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().unwrap();

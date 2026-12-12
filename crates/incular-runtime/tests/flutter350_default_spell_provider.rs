@@ -96,6 +96,7 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
         }
     });
     runtime.set_default_spell_check_provider(Some(factory.clone()));
+    assert!(runtime.tree().text_field_spell_check_enabled(first_field));
     assert_eq!(
         services_created.get(),
         2,
@@ -132,7 +133,7 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
             .text_field_spell_check_results(first_field)
             .is_some()
     );
-    assert!(styled.commands().iter().any(|cmd| {
+    assert!(styled.expanded().commands().iter().any(|cmd| {
         matches!(cmd, PaintCommand::GlyphRun { color, .. } if *color == MISSPELLING)
     }));
 
@@ -146,9 +147,143 @@ fn a_platform_default_is_per_editor_and_never_replaces_an_explicit_checker() {
             .text_field_spell_check_results(first_field)
             .is_none()
     );
-    assert!(!restored.commands().iter().any(|cmd| {
+    assert!(!restored.expanded().commands().iter().any(|cmd| {
         matches!(cmd, PaintCommand::GlyphRun { color, .. } if *color == MISSPELLING)
     }));
     user.insert_text(" remains");
     assert_eq!(override_calls.borrow().len(), 2);
+}
+
+fn assert_native_spell_service_stays_disabled(configuration: Option<SpellCheckConfiguration>) {
+    let controller = TextEditingController::new();
+    controller.set_text("A");
+    let field = EditableText::new(controller.clone())
+        .text_direction(TextDirection::Ltr)
+        .size(Size::new(220., 32.));
+    let field = match configuration {
+        Some(configuration) => field.spell_check_configuration(configuration),
+        None => field,
+    };
+    let mut runtime = Runtime::new(field.into()).unwrap();
+    runtime.set_default_spell_check_provider(Some(Rc::new(|| {
+        panic!("an opted-out field cannot create a platform checker");
+    })));
+    frame(&mut runtime);
+    let field = runtime.tree().text_field_at(Offset::new(8., 12.)).unwrap();
+    assert!(!runtime.tree().text_field_spell_check_enabled(field));
+    controller.insert_text(" teh");
+    frame(&mut runtime);
+    assert!(!runtime.tree().text_field_spell_check_enabled(field));
+    assert!(
+        runtime
+            .tree()
+            .text_field_spell_check_results(field)
+            .is_none()
+    );
+}
+
+#[test]
+fn an_editor_without_a_spell_configuration_stays_disabled() {
+    assert_native_spell_service_stays_disabled(None);
+}
+
+#[test]
+fn an_explicitly_disabled_configuration_never_uses_a_native_service() {
+    assert_native_spell_service_stays_disabled(Some(SpellCheckConfiguration::disabled()));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+#[should_panic(expected = "spellCheckConfiguration must specify a misspelledTextStyle")]
+fn assigning_an_enabled_configuration_without_a_style_asserts() {
+    let _ = EditableText::new(TextEditingController::new())
+        .spell_check_configuration(SpellCheckConfiguration::new());
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn requesting_spelling_without_a_service_reports_once_and_keeps_the_editor_disabled() {
+    use incular_core::FlutterError;
+
+    let reported = Rc::new(RefCell::new(Vec::new()));
+    let editor = TextEditingController::with_text("A");
+    let password = TextEditingController::with_text("hidden");
+    let opted_in = SpellCheckConfiguration::new().misspelled_text_style(
+        TextStyle::new()
+            .color(MISSPELLING)
+            .decoration(TextDecoration::UNDERLINE),
+    );
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |details| {
+                if let Some(error) = details.flutter_error() {
+                    reported.borrow_mut().push(error.to_string());
+                }
+            }
+        },
+        || {
+            let mut runtime = Runtime::new(
+                Column::new([
+                    field(&editor, false, opted_in.clone()),
+                    field(&password, true, opted_in),
+                ])
+                .into(),
+            )
+            .unwrap();
+            frame(&mut runtime);
+            let ids = runtime.tree().text_field_elements().collect::<Vec<_>>();
+            assert_eq!(ids.len(), 2);
+            assert!(
+                ids.into_iter()
+                    .all(|id| !runtime.tree().text_field_spell_check_enabled(id))
+            );
+            let notices = reported.borrow();
+            assert_eq!(
+                notices.len(),
+                1,
+                "the password editor must not request spelling"
+            );
+            assert!(notices[0].starts_with("Spell check was enabled, but no compatible platform or custom spelling service is available."));
+            drop(notices);
+            editor.insert_text("B");
+            assert_eq!(editor.text(), "AB");
+            frame(&mut runtime);
+            assert_eq!(
+                reported.borrow().len(),
+                1,
+                "the mounted editor should not report every frame"
+            );
+        },
+    );
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn installing_platform_spelling_before_the_first_frame_cancels_the_pending_diagnostic() {
+    use incular_core::FlutterError;
+
+    let reported = Rc::new(Cell::new(0));
+    let editor = TextEditingController::with_text("A");
+    let config =
+        SpellCheckConfiguration::new().misspelled_text_style(TextStyle::new().color(MISSPELLING));
+    FlutterError::with_error_handler(
+        {
+            let reported = reported.clone();
+            move |_| reported.set(reported.get() + 1)
+        },
+        || {
+            let mut runtime = Runtime::new(field(&editor, false, config)).unwrap();
+            runtime.set_default_spell_check_provider(Some(Rc::new(|| {
+                Rc::new(Checker {
+                    id: 0,
+                    requests: Requests::default(),
+                })
+            })));
+            frame(&mut runtime);
+            let id = runtime.tree().text_field_elements().next().unwrap();
+            assert!(runtime.tree().text_field_spell_check_enabled(id));
+            assert_eq!(reported.get(), 0);
+        },
+    );
 }

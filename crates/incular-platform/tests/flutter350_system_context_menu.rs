@@ -1,5 +1,6 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::VecDeque,
     convert::Infallible,
     future::{Future, ready},
     pin::pin,
@@ -9,14 +10,95 @@ use std::{
 
 use incular_core::{Offset, Rect, Size};
 use incular_platform::{
-    FlutterPlatformMessenger, SystemContextMenuCommand as Command,
-    SystemContextMenuController as Controller, SystemContextMenuError as Error,
-    SystemContextMenuItem as Item, SystemContextMenus as Menus, TextInputClientId,
-    message_codecs::{JsonMethodCodec, MethodCall},
+    FlutterChannelMicrotask, FlutterInboundMessenger, FlutterPlatformMessenger,
+    SystemContextMenuCommand as Command, SystemContextMenuController as Controller,
+    SystemContextMenuError as Error, SystemContextMenuItem as Item, SystemContextMenus as Menus,
+    TextInputClientId,
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, MethodCall},
 };
 use serde_json::{Value, json};
 
 const CLIENT: Option<TextInputClientId> = Some(TextInputClientId::new(1));
+
+// services/system_context_menu_controller_test.dart:687.
+#[test]
+fn a_late_menu_action_replies_once_without_breaking_the_inbound_pump() {
+    let tasks = Rc::new(RefCell::new(VecDeque::<FlutterChannelMicrotask>::new()));
+    let inbound = FlutterInboundMessenger::new({
+        let tasks = tasks.clone();
+        move |work| tasks.borrow_mut().push_back(work)
+    });
+    let menus = Rc::new(RefCell::new(Menus::default()));
+    let channel = "flutter/platform";
+    inbound.set_message_handler(channel, {
+        let menus = menus.clone();
+        move |packet, respond| {
+            let result = menus
+                .borrow_mut()
+                .reply_to_platform_message(&packet.unwrap())
+                .unwrap();
+            respond(result.or_else(|| {
+                Some(JsonMethodCodec::encode_success_envelope(&json!("other service")).unwrap())
+            }));
+        }
+    });
+    let send = |method: &str, arguments: Value| {
+        let answer = Rc::new(RefCell::new(Vec::new()));
+        let payload = JsonMethodCodec::encode_method_call(&MethodCall {
+            method: method.into(),
+            arguments,
+        })
+        .unwrap();
+        inbound.push(channel, Some(payload), {
+            let answer = answer.clone();
+            move |reply| answer.borrow_mut().push(reply)
+        });
+        loop {
+            let work = tasks.borrow_mut().pop_front();
+            let Some(work) = work else { break };
+            work();
+        }
+        let payloads = answer.borrow();
+        assert_eq!(payloads.len(), 1);
+        JsonMethodCodec::decode_envelope(payloads[0].as_deref().unwrap())
+    };
+    let check_ignored = |reply, diagnostic: &str| {
+        if cfg!(debug_assertions) {
+            assert!(matches!(reply, Err(JsonMethodCodecError::Platform(error))
+                if error.code == "error" && error.details.is_null() && error.stacktrace.is_none()
+                && error.message.as_deref().is_some_and(|message| message.contains(diagnostic))));
+        } else {
+            assert_eq!(reply.unwrap(), Value::Null);
+        }
+    };
+    let action = "ContextMenu.onPerformCustomAction";
+    check_ignored(
+        send(action, json!([0, "test-id"])),
+        "no visible system menu",
+    );
+    assert_eq!(
+        send("System.requestAppExit", Value::Null).unwrap(),
+        "other service"
+    );
+
+    let owner = Controller::new();
+    let (item, calls) = custom("Active");
+    let id = custom_ids(
+        &mut menus.borrow_mut(),
+        &owner,
+        rect(0., 20.),
+        vec![item],
+        &["Active"],
+    )
+    .remove(0);
+    check_ignored(send(action, json!([1, "unknown"])), "no action with ID");
+    assert_eq!(calls.get(), 0);
+    assert_eq!(send(action, json!([1, &id])).unwrap(), Value::Null);
+    assert_eq!(calls.get(), 1);
+    assert!(menus.borrow_mut().hide(&owner).is_some());
+    check_ignored(send(action, json!([1, &id])), "no visible system menu");
+    assert_eq!(calls.get(), 1);
+}
 
 #[derive(Default)]
 struct Wire(Vec<MethodCall<Value>>);
@@ -523,4 +605,109 @@ fn assert_item_title(item: Item) {
     assert_eq!(properties.len(), 1);
     assert_eq!(properties[0]["name"], "title");
     assert_eq!(properties[0]["value"], "my title");
+}
+
+#[test]
+fn every_builtin_system_item_has_the_reference_wire_type_and_title_policy() {
+    let (mut menus, mut wire) = (Menus::default(), Wire::default());
+    let controller = Controller::new();
+    let target = rect(10., 20.);
+    wire.send(
+        menus
+            .show_with_items(
+                &controller,
+                CLIENT,
+                target,
+                vec![
+                    Item::Copy,
+                    Item::Cut,
+                    Item::Paste,
+                    Item::SelectAll,
+                    Item::LookUp("Look Up".into()),
+                    Item::SearchWeb("Search Web".into()),
+                    Item::Share("Share".into()),
+                    Item::LiveText,
+                ],
+            )
+            .unwrap(),
+    );
+    wire.expect(
+        "ContextMenu.showSystemContextMenu",
+        show_args(
+            10.,
+            20.,
+            json!([
+                item("copy"), item("cut"), item("paste"), item("selectAll"),
+                {"type": "lookUp", "callbackId": 0, "title": "Look Up"},
+                {"type": "searchWeb", "callbackId": 0, "title": "Search Web"},
+                {"type": "share", "callbackId": 0, "title": "Share"},
+                item("captureTextFromCamera"),
+            ]),
+        ),
+    );
+}
+
+#[test]
+fn platform_reader_roundtrips_the_live_text_menu_item_without_a_title() {
+    // Flutter's system_context_menu_utils.dart also parses this type in a
+    // test utility. The decoder models the platform reader, not a second
+    // public API for outgoing menu items.
+    #[derive(serde::Deserialize, Debug, PartialEq)]
+    #[serde(tag = "type")]
+    enum NativeSelection {
+        #[serde(rename = "captureTextFromCamera")]
+        LiveText,
+    }
+
+    let (mut menus, mut wire) = (Menus::default(), Wire::default());
+    wire.send(
+        menus
+            .show_with_items(
+                &Controller::new(),
+                CLIENT,
+                rect(0., 10.),
+                vec![Item::LiveText],
+            )
+            .unwrap(),
+    );
+    let call = wire.0.pop().unwrap();
+    let payload = call.arguments;
+    let item = payload["items"][0].clone();
+    assert_eq!(
+        serde_json::from_value::<NativeSelection>(item).unwrap(),
+        NativeSelection::LiveText
+    );
+}
+
+#[test]
+fn standard_copy_and_two_custom_items_keep_their_order_and_action_ids() {
+    let (first, first_hits) = custom("Custom Action 1");
+    let (second, second_hits) = custom("Custom Action 2");
+    let mut menus = Menus::default();
+    let mut wire = Wire::default();
+    let controller = Controller::new();
+    wire.send(
+        menus
+            .show_with_items(
+                &controller,
+                CLIENT,
+                rect(0., 20.),
+                vec![Item::Copy, first, second],
+            )
+            .unwrap(),
+    );
+    let args = wire.0.pop().unwrap().arguments;
+    let [copy, first, second] = args["items"].as_array().unwrap().as_slice() else {
+        panic!("expected a built-in and two custom items")
+    };
+    assert_eq!(copy, &item("copy"));
+    assert_eq!(first["title"], "Custom Action 1");
+    assert_eq!(second["title"], "Custom Action 2");
+    let first_id = first["id"].as_str().unwrap();
+    let second_id = second["id"].as_str().unwrap();
+    assert_ne!(first_id, second_id);
+    assert!(click(&mut menus, first_id).unwrap());
+    assert_eq!((first_hits.get(), second_hits.get()), (1, 0));
+    assert!(click(&mut menus, second_id).unwrap());
+    assert_eq!((first_hits.get(), second_hits.get()), (1, 1));
 }

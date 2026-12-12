@@ -57,3 +57,24 @@ elements are excluded from that comparison, as Flutter's test finder
 excludes them. Changing the count from three to four updates the
 retained grid and shows the fourth tile at (600, 0) at 200×200.
 A drag over the fitting grid leaves its scroll offset at zero.
+
+## Independent cross-axis direction in the raw viewports
+
+The authored pinned [raw viewport probe](reference-probes/test/raw_viewport_cross_axis_test.dart) and
+the mounted `flutter350_regular_grid_layout.rs` fixture both put a
+horizontal grid inside an RTL page. For both `Viewport` and
+`ShrinkWrappingViewport`, the unset cross axis points Down: the first
+and third 40px tiles start at y=240 and y=320, respectively. Explicitly
+setting Up exchanges their bounds without replacing the keyed tile.
+The only tile in the last row moves from y=240 to y=320 as well. A
+physical tap at (270,260) reaches tile 0 before the change and tile 2
+after it, with the main axis and controller unchanged.
+
+A native baseline exposed two independent defects: the regular grid
+delegates ignored the physical direction, and changing the delegate
+alone left normal packed row/column children in their old positions.
+Both delegate variants now use the cross axis independent of ambient
+text direction. The packed grid sets the physical edge for Flex
+placement without reversing logical child order. Focused Rust suite:
+four passes. This is mounted geometry and input evidence, not a golden
+image comparison or extra credit for an upstream registration.

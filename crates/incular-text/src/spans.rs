@@ -33,6 +33,19 @@ pub enum WidgetSpanAlignment {
 }
 
 impl WidgetSpan {
+    /// Object replacement character in the paragraph's UTF-16 stream.
+    pub const PLACEHOLDER_CODE_UNIT: u16 = 0xfffc;
+
+    /// Returns the single placeholder unit at offset zero.
+    #[must_use]
+    pub const fn code_unit_at(&self, index: isize) -> Option<u16> {
+        if index == 0 {
+            Some(Self::PLACEHOLDER_CODE_UNIT)
+        } else {
+            None
+        }
+    }
+
     #[must_use]
     pub const fn new(id: u64) -> Self {
         Self {
@@ -50,6 +63,13 @@ impl WidgetSpan {
             size,
             alignment: WidgetSpanAlignment::TextBottom,
         }
+    }
+
+    /// Adds a local style to this placeholder without changing its identity
+    /// or unit count. It inherits all style fields not supplied here.
+    #[must_use]
+    pub fn with_style(self, style: TextStyle) -> InlineSpan {
+        TextSpan::new("").style(style).child(self).into()
     }
 
     #[must_use]
@@ -96,6 +116,24 @@ pub enum InlineSpanComparison {
 }
 
 impl InlineSpan {
+    /// Reads a UTF-16 code unit without flattening the span tree. Widget
+    /// placeholders occupy one unit, and negative indices are out of range.
+    #[must_use]
+    pub fn code_unit_at(&self, index: isize) -> Option<u16> {
+        self.take_code_unit_at(&mut usize::try_from(index).ok()?)
+    }
+
+    fn take_code_unit_at(&self, remaining: &mut usize) -> Option<u16> {
+        match self {
+            Self::Text(text) => text.take_code_unit_at(remaining),
+            Self::Widget(_) if *remaining == 0 => Some(WidgetSpan::PLACEHOLDER_CODE_UNIT),
+            Self::Widget(_) => {
+                *remaining -= 1;
+                None
+            }
+        }
+    }
+
     #[must_use]
     pub fn compare_to(&self, other: &Self) -> InlineSpanComparison {
         use InlineSpanComparison::{Identical, Layout};
@@ -130,11 +168,77 @@ impl Default for PlainTextOptions {
     }
 }
 
+/// Gesture recognizers supported on a literal rich-text span.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextSpanGestureKind {
+    Tap,
+    LongPress,
+    DoubleTap,
+}
+
+/// One retained span recognizer and its optional callback.
+#[derive(Clone)]
+pub struct TextSpanGesture {
+    pub kind: TextSpanGestureKind,
+    callback: Option<Arc<dyn Fn() + Send + Sync>>,
+}
+
+impl TextSpanGesture {
+    #[must_use]
+    pub fn new(kind: TextSpanGestureKind, callback: impl Fn() + Send + Sync + 'static) -> Self {
+        Self {
+            kind,
+            callback: Some(Arc::new(callback)),
+        }
+    }
+
+    /// Keeps the span's recognizer and literal semantics boundary without
+    /// competing for input or exposing an accessibility action.
+    #[must_use]
+    pub const fn without_handler(kind: TextSpanGestureKind) -> Self {
+        Self {
+            kind,
+            callback: None,
+        }
+    }
+
+    #[must_use]
+    pub const fn has_handler(&self) -> bool {
+        self.callback.is_some()
+    }
+
+    pub fn invoke(&self) {
+        if let Some(callback) = &self.callback {
+            callback();
+        }
+    }
+}
+
+impl fmt::Debug for TextSpanGesture {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("TextSpanGesture").field(&self.kind).finish()
+    }
+}
+
+impl PartialEq for TextSpanGesture {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && match (&self.callback, &other.callback) {
+                (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
+}
+
+impl Eq for TextSpanGesture {}
+
 /// Speech metadata for one literal text span or one inline widget marker.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct InlineSpanSemanticsInformation<'a> {
     pub text: &'a str,
     pub semantics_label: Option<&'a str>,
+    pub gesture: Option<&'a TextSpanGesture>,
     pub semantics_identifier: Option<&'a str>,
     pub is_placeholder: bool,
     pub locale: Option<&'a Locale>,
@@ -198,6 +302,7 @@ impl<'a> InlineSpanSemanticsInformation<'a> {
 pub struct CombinedInlineSpanSemantics<'a> {
     pub text: String,
     pub label: String,
+    pub gesture: Option<&'a TextSpanGesture>,
     pub identifier: Option<&'a str>,
     pub is_placeholder: bool,
     pub string_attributes: Vec<InlineSpanStringAttribute<'a>>,
@@ -215,12 +320,13 @@ pub fn combine_inline_span_semantics<'a>(
     let mut label_units = 0;
     for &span in spans {
         let label = span.semantics_label.unwrap_or(span.text);
-        if span.is_placeholder || span.semantics_identifier.is_some() {
+        if span.is_placeholder || span.semantics_identifier.is_some() || span.gesture.is_some() {
             result.push(std::mem::take(&mut working));
             result.push(CombinedInlineSpanSemantics {
                 text: span.text.to_owned(),
                 label: label.to_owned(),
                 identifier: span.semantics_identifier,
+                gesture: span.gesture,
                 is_placeholder: span.is_placeholder,
                 string_attributes: span.string_attributes().collect(),
             });
@@ -257,7 +363,11 @@ impl InvalidUtf16Span {
 
 impl std::fmt::Display for InvalidUtf16Span {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "invalid UTF-16 while building a TextSpan: {}", self.error)
+        write!(
+            f,
+            "invalid UTF-16 while building a TextSpan: {}",
+            self.error
+        )
     }
 }
 
@@ -314,8 +424,12 @@ pub struct TextSpan {
     pub semantics_identifier: Option<String>,
     pub locale: Option<Locale>,
     pub spell_out: Option<bool>,
-    /// Optional pointer metadata. Only this span’s literal text is hit.
+    /// An optional recognizer over this span's own glyphs.
+    pub gesture: Option<TextSpanGesture>,
+    /// Optional pointer metadata. Only this span's literal text is hit.
     pub mouse: Option<Arc<TextSpanMouse>>,
+    /// An explicit cursor still wins over the recognizer's click default.
+    pub mouse_cursor_override: Option<MouseCursor>,
 }
 
 impl TextSpan {
@@ -330,13 +444,23 @@ impl TextSpan {
             locale: None,
             spell_out: None,
             mouse: None,
+            gesture: None,
+            mouse_cursor_override: None,
         }
+    }
+
+    /// Assigns a tap, double tap, or long press to this literal span only.
+    #[must_use]
+    pub fn recognizer(mut self, gesture: TextSpanGesture) -> Self {
+        self.gesture = Some(gesture);
+        self
     }
 
     /// Cursor over this span's own glyphs. Descendant spans do not inherit it.
     #[must_use]
     pub fn mouse_cursor(mut self, cursor: MouseCursor) -> Self {
         Arc::make_mut(self.mouse.get_or_insert_default()).cursor = cursor;
+        self.mouse_cursor_override = Some(cursor);
         self
     }
 
@@ -452,6 +576,8 @@ impl TextSpan {
             || self.locale != other.locale
             || self.spell_out != other.spell_out
             || self.mouse != other.mouse
+            || self.gesture != other.gesture
+            || self.mouse_cursor_override != other.mouse_cursor_override
         {
             Metadata
         } else {
@@ -473,6 +599,25 @@ impl TextSpan {
             }
         }
         result
+    }
+
+    /// Reads a UTF-16 code unit from the literal text and its children.
+    /// Speech labels are not part of this address space.
+    #[must_use]
+    pub fn code_unit_at(&self, index: isize) -> Option<u16> {
+        self.take_code_unit_at(&mut usize::try_from(index).ok()?)
+    }
+
+    fn take_code_unit_at(&self, remaining: &mut usize) -> Option<u16> {
+        for unit in self.text.encode_utf16() {
+            if *remaining == 0 {
+                return Some(unit);
+            }
+            *remaining -= 1;
+        }
+        self.children
+            .iter()
+            .find_map(|child| child.take_code_unit_at(remaining))
     }
 
     /// The literal laid-out text, preserving widget positions and ignoring
@@ -573,6 +718,7 @@ impl TextSpan {
                 text: &self.text,
                 semantics_label: self.semantics_label.as_deref(),
                 semantics_identifier: self.semantics_identifier.as_deref(),
+                gesture: self.gesture.as_ref(),
                 is_placeholder: false,
                 locale,
                 spell_out,
@@ -587,6 +733,7 @@ impl TextSpan {
                     text: "\u{fffc}",
                     semantics_label: None,
                     semantics_identifier: None,
+                    gesture: None,
                     is_placeholder: true,
                     locale: None,
                     spell_out: false,
@@ -759,7 +906,9 @@ pub struct RichText {
     pub max_lines: Option<usize>,
     pub soft_wrap: bool,
     pub overflow: TextOverflow,
+    pub selection_color: Option<incular_core::Color>,
     pub hyphens: Hyphens,
+    pub text_width_basis: crate::TextWidthBasis,
 }
 
 impl RichText {
@@ -772,7 +921,9 @@ impl RichText {
             max_lines: None,
             soft_wrap: true,
             overflow: TextOverflow::Clip,
+            selection_color: None,
             hyphens: Hyphens::Manual,
+            text_width_basis: crate::TextWidthBasis::Parent,
         }
     }
 
@@ -788,9 +939,21 @@ impl RichText {
     }
 
     #[must_use]
+    pub fn text_width_basis(mut self, basis: crate::TextWidthBasis) -> Self {
+        self.text_width_basis = basis;
+        self
+    }
+
+    #[must_use]
     pub fn text_scaler(mut self, text_scaler: TextScaler) -> Self {
         self.text_scaler = text_scaler;
         self
+    }
+
+    /// Sets Flutter's legacy linear text scaling factor.
+    #[must_use]
+    pub fn text_scale_factor(self, factor: f32) -> Self {
+        self.text_scaler(TextScaler::linear(factor))
     }
 
     #[must_use]
@@ -802,6 +965,13 @@ impl RichText {
     #[must_use]
     pub fn soft_wrap(mut self, soft_wrap: bool) -> Self {
         self.soft_wrap = soft_wrap;
+        self
+    }
+
+    /// Overrides the highlight for selected text in this paragraph.
+    #[must_use]
+    pub fn selection_color(mut self, color: incular_core::Color) -> Self {
+        self.selection_color = Some(color);
         self
     }
 
@@ -823,10 +993,14 @@ impl RichText {
         self.text.plain_text()
     }
 
+    /// Resolves style inheritance before scaling each run's effective size.
     #[must_use]
     pub fn flatten(&self) -> Vec<StyledTextRun> {
-        self.text
-            .flatten(&TextStyle::default().scaled(self.text_scaler))
+        let mut runs = self.text.flatten(&TextStyle::default());
+        for run in &mut runs {
+            run.style.size = self.text_scaler.scale(run.style.size);
+        }
+        runs
     }
 
     #[must_use]
@@ -843,8 +1017,13 @@ impl RichText {
                 .overflow(self.overflow),
         );
         if let Some(base) = runs.first() {
-            engine.apply_discretionary_hyphens(
-                &mut layout, &text, &base.style, &runs, self.hyphens, max_width,
+            let _ = engine.apply_discretionary_hyphens(
+                &mut layout,
+                &text,
+                &base.style,
+                &runs,
+                self.hyphens,
+                max_width,
             );
         }
         layout
@@ -955,8 +1134,13 @@ impl Text {
                 .max_lines(self.max_lines)
                 .overflow(self.overflow),
         );
-        engine.apply_discretionary_hyphens(
-            &mut layout, &self.text, &style, &[], self.hyphens, max_width,
+        let _ = engine.apply_discretionary_hyphens(
+            &mut layout,
+            &self.text,
+            &style,
+            &[],
+            self.hyphens,
+            max_width,
         );
         layout
     }

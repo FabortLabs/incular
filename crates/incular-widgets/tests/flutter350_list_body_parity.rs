@@ -1,6 +1,6 @@
 //! ListBody cross-axis constraints and directional placement from Flutter 3.50.0.
 use incular_config::{Axis, Constraints};
-use incular_core::{Offset, Size};
+use incular_core::{DiagnosticLevel, Offset, Size};
 use incular_widgets::{
     Column, Directionality, ListBody, Row, ScrollController, SingleChildScrollView, SizedBox,
     TextDirection, Widget,
@@ -91,11 +91,17 @@ fn list_body_rejects_a_bounded_main_axis() {
         .child(horizontal(TextDirection::Rtl));
     let mut t = WidgetTree::new();
     t.mount(widget.into()).unwrap();
-    assert!(matches!(
-        t.layout(Constraints::tight(VIEW)),
-        Err(TreeError::InvalidWidgetConfiguration {widget: "ListBody", reason})
-            if reason.starts_with("RenderListBody must have unlimited space along its main axis.")
-    ));
+    assert_layout_diagnostic(
+        &mut t,
+        concat!(
+            "FlutterError\n",
+            "   RenderListBody must have unlimited space along its main axis.\n",
+            "   RenderListBody does not clip or resize its children, so it must\n",
+            "   be placed in a parent that does not constrain the main axis.\n",
+            "   You probably want to put the RenderListBody inside a\n",
+            "   RenderViewport with a matching main axis.\n",
+        ),
+    );
 }
 
 #[test]
@@ -108,11 +114,41 @@ fn nested_list_body_rejects_an_unbounded_cross_axis() {
     let scene = Row::new([outer]).text_direction(TextDirection::Ltr);
     let mut t = WidgetTree::new();
     t.mount(scene.into()).unwrap();
-    assert!(matches!(
-        t.layout(Constraints::tight(VIEW)),
-        Err(TreeError::InvalidWidgetConfiguration {widget: "ListBody", reason})
-            if reason.starts_with("RenderListBody must have a bounded constraint for its cross axis.")
-    ));
+    assert_layout_diagnostic(
+        &mut t,
+        concat!(
+            "FlutterError\n",
+            "   RenderListBody must have a bounded constraint for its cross axis.\n",
+            "   RenderListBody forces its children to expand to fit the\n",
+            "   RenderListBody's container, so it must be placed in a parent that\n",
+            "   constrains the cross axis to a finite dimension.\n",
+            "   If you are attempting to nest a RenderListBody with one direction\n",
+            "   inside one of another direction, you will want to wrap the inner\n",
+            "   one inside a box that fixes the dimension in that direction, for\n",
+            "   example, a RenderIntrinsicWidth or RenderIntrinsicHeight object.\n",
+            "   This is relatively expensive, however.\n",
+        ),
+    );
+}
+
+fn assert_layout_diagnostic(tree: &mut WidgetTree, pinned_text: &str) {
+    let error = tree.layout(Constraints::tight(VIEW)).unwrap_err();
+    let TreeError::LayoutDiagnostics(error) = error else {
+        panic!("expected a structured render layout error, got {error:?}");
+    };
+    assert_eq!(
+        error
+            .diagnostics()
+            .iter()
+            .map(|part| part.level())
+            .collect::<Vec<_>>(),
+        [
+            DiagnosticLevel::Summary,
+            DiagnosticLevel::Info,
+            DiagnosticLevel::Hint
+        ]
+    );
+    assert_eq!(error.to_string_deep(), pinned_text);
 }
 
 #[test]

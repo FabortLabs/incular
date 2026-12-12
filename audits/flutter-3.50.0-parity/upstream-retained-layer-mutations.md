@@ -32,3 +32,13 @@ shape after its geometry changes.
 
 All nine mutation tests and 15 focused color, culling, and effect reuse
 regressions passed without using a GPU.
+
+### Backdrop diagnostics
+
+Pinned :374 passed. Native diagnostics report the configured two-axis
+1.0 Gaussian radius, repeated edge sampling and clear blend mode
+together rather than reporting the dormant 7.0×8.0 fallback blur.
+The same retained layer's actual flattened backdrop command owns
+the named replacement filter and blend operation. This pairs the
+observed diagnostic properties, not the syntax of Dart's formatter.
+Four clip diagnostics and ten mutation/diagnostic native cases passed.

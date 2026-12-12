@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     FlutterPlatformChannelError, FlutterPlatformMessenger, TextInputClientId,
     flutter_platform_channel::invoke_optional_json,
-    message_codecs::{JsonMethodCodec, JsonMethodCodecError},
+    message_codecs::{JsonMethodCodec, JsonMethodCodecError, PlatformException},
 };
 
 const CHANNEL: &str = "flutter/platform";
@@ -33,6 +33,23 @@ pub enum SystemContextMenuItem {
         title: String,
         on_pressed: Rc<dyn Fn()>,
     },
+}
+
+/// An editor menu item before resolving optional titles against the
+/// owning editor's localizations. The wire item always has a resolved title
+/// for Look Up, Search Web, and Share; system-owned titles stay absent.
+#[derive(Clone, PartialEq)]
+pub enum SystemContextMenuItemRequest {
+    Exact(SystemContextMenuItem),
+    LocalizedLookUp,
+    LocalizedSearchWeb,
+    LocalizedShare,
+}
+
+impl From<SystemContextMenuItem> for SystemContextMenuItemRequest {
+    fn from(value: SystemContextMenuItem) -> Self {
+        Self::Exact(value)
+    }
 }
 
 impl PartialEq for SystemContextMenuItem {
@@ -170,6 +187,18 @@ impl SystemContextMenuCommand {
     ) -> Result<(), FlutterPlatformChannelError<M::Error>> {
         invoke_optional_json(messenger, CHANNEL, self.method, self.arguments).await
     }
+}
+
+/// An editor-facing menu request was rejected before or during delivery.
+#[derive(Debug, thiserror::Error)]
+pub enum CheckedSystemContextMenuError {
+    /// The current editor, platform or effective view capability cannot
+    /// display the native editor menu.
+    #[error("the focused editor does not support the native system context menu")]
+    Unsupported,
+    /// The otherwise supported request could not create a platform command.
+    #[error(transparent)]
+    Protocol(#[from] SystemContextMenuError),
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -325,5 +354,32 @@ impl SystemContextMenus {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// Replies to an inbound `flutter/platform` method using a JSON method
+    /// envelope. Late messages and unknown action IDs report a diagnostic
+    /// in checked builds and are ignored in release. A method for another
+    /// service returns `None` so the host can route it.
+    pub fn reply_to_platform_message(
+        &mut self,
+        payload: &[u8],
+    ) -> Result<Option<Vec<u8>>, JsonMethodCodecError> {
+        match self.handle_platform_message(payload) {
+            Ok(true) => JsonMethodCodec::encode_success_envelope(&Value::Null).map(Some),
+            Ok(false) => Ok(None),
+            Err(SystemContextMenuError::Codec(error)) => Err(error),
+            Err(
+                SystemContextMenuError::NoVisibleMenu | SystemContextMenuError::UnknownAction(_),
+            ) if !cfg!(debug_assertions) => {
+                JsonMethodCodec::encode_success_envelope(&Value::Null).map(Some)
+            }
+            Err(error) => JsonMethodCodec::encode_error_envelope(&PlatformException {
+                code: "error".into(),
+                message: Some(error.to_string()),
+                details: Value::Null,
+                stacktrace: None,
+            })
+            .map(Some),
+        }
     }
 }

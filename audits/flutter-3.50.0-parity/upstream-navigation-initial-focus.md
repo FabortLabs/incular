@@ -26,3 +26,19 @@ Flutter's Linux single-line select-all default and Android's retained
 cursor behavior on return. Another test verifies that a page which sets
 `request_focus(false)` cannot steal focus with its own autofocus control.
 All five focused navigation tests passed.
+
+## Navigator-owned directional edge policy
+
+The unchanged `routes_test.dart:2745` case passed. The new mounted
+native counterpart tests a distinct initial modal scope for
+`ClosedLoop`, `LeaveFlutterView`, `ParentScope`, and `Stop`. The route's
+explicit override remains higher priority than the owning navigator
+and ordinary Tab traversal is unchanged.
+
+Native keyboard controls send Up and Down at actual nested focus
+boundaries across all four policies, both with inheritance and with
+an opposing explicit route override. A live navigator update keeps
+the same focus scope and only changes its policy when the outlet
+commits. Pinned Flutter also passed a supplemental key-input probe
+for stopped/wrapped arrows and opposing explicit overrides. All 40
+selected navigation focus, edge, and dialog tests passed.

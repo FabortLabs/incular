@@ -33,10 +33,15 @@ impl FrameTally {
             DrawBatch::StencilRRect { .. } | DrawBatch::StencilPath { .. }
         );
         self.has_destination_blend |= batch_reads_destination(batch);
-        self.reads_destination_in_blend |=
-            matches!(batch, DrawBatch::Blend { mode, .. } if mode.requires_destination_read());
+        self.reads_destination_in_blend |= matches!(
+            batch,
+            DrawBatch::Blend { instance, .. }
+                if instance.options[3] != PRECISE_OPACITY_RESTORE
+        ) && batch_reads_destination(batch);
         match batch {
-            DrawBatch::Rectangles { clip, instances } if *clip != ClipState::Empty => {
+            DrawBatch::Rectangles {
+                clip, instances, ..
+            } if *clip != ClipState::Empty => {
                 self.rectangles += instances.len();
             }
             DrawBatch::Glyphs {
@@ -52,12 +57,15 @@ impl FrameTally {
                 self.rounded += 1;
                 self.stencil_masks += 1;
             }
-            DrawBatch::StencilPath { clip, .. } if *clip != ClipState::Empty => {
-                self.paths += 1;
+            DrawBatch::StencilPath { clip, more, .. } if *clip != ClipState::Empty => {
+                self.paths += 1 + more.len();
                 self.stencil_masks += 1;
             }
-            DrawBatch::Path { clip, .. } if *clip != ClipState::Empty => self.paths += 1,
+            DrawBatch::Path { clip, more, .. } if *clip != ClipState::Empty => {
+                self.paths += 1 + more.len();
+            }
             DrawBatch::Offscreen { clip, .. }
+            | DrawBatch::RetainedLayerImage { clip, .. }
             | DrawBatch::Filtered { clip, .. }
             | DrawBatch::Shadow { clip, .. }
             | DrawBatch::Blend { clip, .. }
@@ -70,9 +78,25 @@ impl FrameTally {
     }
 }
 
+/// The texture a frame draws into: the window surface's next image, or the
+/// owned target of a renderer without a surface.
+pub(super) enum FrameTexture {
+    Surface(wgpu::SurfaceTexture),
+    Headless(wgpu::Texture),
+}
+
+impl FrameTexture {
+    fn texture(&self) -> &wgpu::Texture {
+        match self {
+            Self::Surface(frame) => &frame.texture,
+            Self::Headless(texture) => texture,
+        }
+    }
+}
+
 pub(super) enum SurfaceAcquisition {
     Ready {
-        frame: wgpu::SurfaceTexture,
+        frame: FrameTexture,
         reconfigure_after_present: bool,
     },
     Deferred(FrameSkipReason),
@@ -80,9 +104,18 @@ pub(super) enum SurfaceAcquisition {
 
 impl WgpuRenderer {
     pub(super) fn acquire_surface_texture(&mut self) -> Result<SurfaceAcquisition, RendererError> {
+        let Some(native) = &self.window_gpu.native else {
+            return Ok(match &self.window_gpu.headless_frame {
+                Some(texture) => SurfaceAcquisition::Ready {
+                    frame: FrameTexture::Headless(texture.clone()),
+                    reconfigure_after_present: false,
+                },
+                None => SurfaceAcquisition::Deferred(FrameSkipReason::UnconfiguredSurface),
+            });
+        };
         #[cfg(incular_d3d11)]
-        self.surface.check_configuration()?;
-        let acquired = self.surface.get_current_texture();
+        native.surface.check_configuration()?;
+        let acquired = native.surface.get_current_texture();
         // The status→disposition mapping has exactly one definition
         // (`SurfaceAcquisitionStatus::disposition`, also driven by headless
         // tests); this match only binds frame textures and performs the
@@ -106,7 +139,7 @@ impl WgpuRenderer {
                     _ => return Err(RendererError::SurfaceAcquisitionMismatch),
                 };
                 Ok(SurfaceAcquisition::Ready {
-                    frame,
+                    frame: FrameTexture::Surface(frame),
                     reconfigure_after_present,
                 })
             }
@@ -117,13 +150,25 @@ impl WgpuRenderer {
                     // SurfaceTexture is outstanding would panic, but none
                     // exists on this path.
                     SurfaceAcquisitionStatus::Outdated => {
-                        self.surface.configure(&self.device, &self.config);
+                        native.surface.configure(&self.device, &self.config);
+                        self.presented_scene = None;
                     }
                     SurfaceAcquisitionStatus::Lost => {
-                        self.surface = self.shared.create_surface(self.target.clone())?;
+                        let surface = self.shared.create_surface(native.target.clone())?;
+                        self.window_gpu
+                            .native
+                            .as_mut()
+                            .expect("native after acquisition")
+                            .surface = surface;
                         self.refresh_surface_alpha_plan()?;
-                        self.surface.configure(&self.device, &self.config);
+                        self.window_gpu
+                            .native
+                            .as_ref()
+                            .expect("native after recovery")
+                            .surface
+                            .configure(&self.device, &self.config);
                         self.window_gpu.presentation.surface_lost();
+                        self.presented_scene = None;
                     }
                     SurfaceAcquisitionStatus::Ready
                     | SurfaceAcquisitionStatus::ReadySuboptimal
@@ -173,15 +218,10 @@ impl WgpuRenderer {
             1.0,
             1.0,
         );
-        self.queue
-            .write_buffer(&self.composite_instances, 0, bytemuck::bytes_of(&instance));
+        let instance = self.upload_composite_instance(&instance);
         let bind_group = self
             .create_composite_bind_group(target, "incular straight-alpha presentation bind group");
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular straight-alpha presentation encoder"),
-            });
+        let mut encoder = self.command_encoder();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("incular straight-alpha presentation pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -201,11 +241,7 @@ impl WgpuRenderer {
         pass.set_pipeline(self.straight_alpha_present_pipeline.get()?);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_vertex_buffer(0, self.mesh.slice(..));
-        pass.set_vertex_buffer(
-            1,
-            self.composite_instances
-                .slice(..std::mem::size_of::<GpuCompositeInstance>() as u64),
-        );
+        pass.set_vertex_buffer(1, self.composite_instances.slice(instance));
         pass.draw(0..6, 0..1);
         drop(pass);
         self.submit(encoder);
@@ -292,11 +328,8 @@ impl WgpuRenderer {
         destination: &OffscreenTarget,
         width: u32,
         height: u32,
-        label: &'static str,
     ) {
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self.command_encoder();
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &source._color,
@@ -373,10 +406,6 @@ impl WgpuRenderer {
     /// a blend draw, and the blend shader samples the untouched current target.
     /// This keeps the read and write textures distinct while preserving
     /// painter order and clip/stencil state.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "destination pass threads the frame's target, clear and label state explicitly"
-    )]
     pub(super) fn render_destination_batches(
         &mut self,
         batches: &[DrawBatch],
@@ -384,7 +413,6 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         targets: &mut DestinationTargets,
-        label: &'static str,
         clear: wgpu::Color,
     ) -> Result<(bool, u32, u32, u32), RendererError> {
         let mut current_first = true;
@@ -401,7 +429,7 @@ impl WgpuRenderer {
             if !batch_reads_destination(batch) {
                 continue;
             }
-            let plan = if let DrawBatch::Backdrop { layer, .. } = batch {
+            let plan = if let DrawBatch::Backdrop { layer, group, .. } = batch {
                 let plan = plans[next_plan];
                 next_plan += 1;
                 if plan.is_idle() {
@@ -411,6 +439,9 @@ impl WgpuRenderer {
                     self.counters.backdrop_results_reused += 1;
                     if let Some(entry) = self.effect_cache.get_mut(layer) {
                         entry.last_used_frame = self.counters.frames;
+                    }
+                    if let Some(group) = group {
+                        self.render_backdrop_restore_group(*layer, group, scale)?;
                     }
                     continue;
                 }
@@ -424,13 +455,11 @@ impl WgpuRenderer {
             let segment = BatchSpan::new(&active_stencils, painted);
             let current = targets.current(current_first);
             self.prepare_batch_capacity(segment);
-            self.upload_instance_data(segment, scale, width, height);
+            let bases = self.upload_instance_data(segment, scale, width, height);
             self.prepare_image_bind_groups(segment);
             let current_view = current.color_view.clone();
             let current_stencil = self.offscreen_stencil(targets.width, targets.height, segment);
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+            let mut encoder = self.command_encoder();
             let (draws, text) = self.encode_batches(
                 &mut encoder,
                 &current_view,
@@ -442,6 +471,7 @@ impl WgpuRenderer {
                 clear,
                 None,
                 !first_pass,
+                bases,
             )?;
             self.submit(encoder);
             draw_calls += draws;
@@ -456,13 +486,13 @@ impl WgpuRenderer {
                     sample,
                     op,
                     region,
+                    group,
                 },
                 Some(plan),
             ) = (batch, plan)
             {
-                // The target as painted so far is the backdrop; the
-                // `Filtered` batch after this one draws the filtered copy
-                // into the same target, so nothing flips.
+                // The target as painted so far is the backdrop. A later
+                // batch restores the filtered copy or the isolated group.
                 let current = targets.current(current_first).clone();
                 self.execute_backdrop(
                     *layer,
@@ -475,6 +505,29 @@ impl WgpuRenderer {
                     height,
                     scale,
                 )?;
+                if let Some(group) = group {
+                    self.render_backdrop_restore_group(*layer, group, scale)?;
+                }
+                segment_start = index + 1;
+                continue;
+            }
+
+            #[cfg(not(incular_d3d11))]
+            if let DrawBatch::Blend { clip, instance, .. } = batch
+                && instance.options[3] == PRECISE_OPACITY_RESTORE
+            {
+                let current = targets.current(current_first).clone();
+                let (draws, text, copied) = self.render_precise_opacity_restore(
+                    batch,
+                    *clip,
+                    *instance,
+                    &active_stencils,
+                    &current,
+                    scale,
+                )?;
+                draw_calls += draws;
+                text_draw_calls += text;
+                passes += u32::from(copied);
                 segment_start = index + 1;
                 continue;
             }
@@ -485,26 +538,16 @@ impl WgpuRenderer {
             } else {
                 (second, targets.first.clone())
             };
-            self.copy_color_texture(
-                &current,
-                &alternate,
-                width,
-                height,
-                "incular destination composition copy",
-            );
+            self.copy_color_texture(&current, &alternate, width, height);
             let blend_segment = BatchSpan::new(&active_stencils, std::slice::from_ref(batch));
             self.prepare_batch_capacity(blend_segment);
-            self.upload_instance_data(blend_segment, scale, width, height);
+            let bases = self.upload_instance_data(blend_segment, scale, width, height);
             self.prepare_image_bind_groups(blend_segment);
             let current_view = current.color_view.clone();
             let alternate_view = alternate.color_view.clone();
             let alternate_stencil =
                 self.offscreen_stencil(targets.width, targets.height, blend_segment);
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("incular destination blend pass"),
-                });
+            let mut encoder = self.command_encoder();
             let (draws, text) = self.encode_batches(
                 &mut encoder,
                 &alternate_view,
@@ -516,6 +559,7 @@ impl WgpuRenderer {
                 wgpu::Color::TRANSPARENT,
                 Some(&current_view),
                 true,
+                bases,
             )?;
             self.submit(encoder);
             draw_calls += draws;
@@ -528,13 +572,11 @@ impl WgpuRenderer {
         let trailing = BatchSpan::new(&active_stencils, &batches[segment_start..]);
         let current = targets.current(current_first);
         self.prepare_batch_capacity(trailing);
-        self.upload_instance_data(trailing, scale, width, height);
+        let bases = self.upload_instance_data(trailing, scale, width, height);
         self.prepare_image_bind_groups(trailing);
         let current_view = current.color_view.clone();
         let current_stencil = self.offscreen_stencil(targets.width, targets.height, trailing);
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some(label) });
+        let mut encoder = self.command_encoder();
         let (draws, text) = self.encode_batches(
             &mut encoder,
             &current_view,
@@ -546,12 +588,97 @@ impl WgpuRenderer {
             clear,
             None,
             !first_pass,
+            bases,
         )?;
         self.submit(encoder);
         draw_calls += draws;
         text_draw_calls += text;
         passes += 1;
         Ok((current_first, draw_calls, text_draw_calls, passes))
+    }
+
+    /// Renders the byte-exact restoration in place. Only the receiving
+    /// device pixels are copied out; neighboring content stays in the
+    /// original target and no full-frame ping-pong texture is needed.
+    #[cfg(not(incular_d3d11))]
+    fn render_precise_opacity_restore(
+        &mut self,
+        batch: &DrawBatch,
+        clip: ClipState,
+        instance: GpuCompositeInstance,
+        stencils: &[DrawBatch],
+        current: &OffscreenTarget,
+        scale: f32,
+    ) -> Result<(u32, u32, bool), RendererError> {
+        let (width, height) = (self.target_width, self.target_height);
+        let Some(visible) = clip_device_region(clip, scale, width, height) else {
+            return Ok((0, 0, false));
+        };
+        // These quads come from a device-rounded offscreen allocation.
+        let [x, y, w, h] = instance.rect;
+        let dx = |x: f32| (((x + 1.) * 0.5 * width as f32).round()) as u32;
+        let dy = |y: f32| (((1. - y) * 0.5 * height as f32).round()) as u32;
+        let x0 = dx(x).max(visible.x);
+        let y0 = dy(y).max(visible.y);
+        let x1 = dx(x + w).min(visible.right());
+        let y1 = dy(y + h).min(visible.bottom());
+        if x1 <= x0 || y1 <= y0 {
+            return Ok((0, 0, false));
+        }
+        let (copy_width, copy_height) = (x1 - x0, y1 - y0);
+        let snapshot = self.take_effect_temp(copy_width, copy_height);
+        let mut batch = batch.clone();
+        let DrawBatch::Blend { instance, .. } = &mut batch else {
+            unreachable!("an opacity restore is a blend");
+        };
+        instance.color = [x0 as f32, y0 as f32, 0., 0.];
+        instance.options[1] = copy_width as f32;
+        instance.options[2] = copy_height as f32;
+        let span = BatchSpan::new(stencils, std::slice::from_ref(&batch));
+        self.prepare_batch_capacity(span);
+        let bases = self.upload_instance_data(span, scale, width, height);
+        self.prepare_image_bind_groups(span);
+        let stencil = self.offscreen_stencil(current.width, current.height, span);
+        let mut encoder = self.command_encoder();
+        encoder.copy_texture_to_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &current._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d { x: x0, y: y0, z: 0 },
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyTextureInfo {
+                texture: &snapshot._color,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::Extent3d {
+                width: copy_width,
+                height: copy_height,
+                depth_or_array_layers: 1,
+            },
+        );
+        let rendered = self.encode_batches(
+            &mut encoder,
+            &current.color_view,
+            stencil.as_ref(),
+            span,
+            width,
+            height,
+            scale,
+            wgpu::Color::TRANSPARENT,
+            Some(&snapshot.color_view),
+            true,
+            bases,
+        );
+        if rendered.is_ok() {
+            self.submit(encoder);
+            self.counters.opacity_restore_destination_texels +=
+                u64::from(copy_width) * u64::from(copy_height);
+        }
+        self.recycle_effect_temp(snapshot);
+        rendered.map(|(draws, text)| (draws, text, true))
     }
 
     #[expect(
@@ -576,17 +703,12 @@ impl WgpuRenderer {
             scale,
             1.,
         );
-        self.queue
-            .write_buffer(&self.composite_instances, 0, bytemuck::bytes_of(&instance));
+        let instance = self.upload_composite_instance(&instance);
         let bind_group = self.create_composite_bind_group(
             target,
             "incular destination composition presentation bind group",
         );
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("incular destination composition presentation"),
-            });
+        let mut encoder = self.command_encoder();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("incular destination composition presentation pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -608,11 +730,7 @@ impl WgpuRenderer {
         pass.set_bind_group(1, &self.no_soft_clip.group, &[0]);
         pass.set_bind_group(0, &bind_group, &[]);
         pass.set_vertex_buffer(0, self.mesh.slice(..));
-        pass.set_vertex_buffer(
-            1,
-            self.composite_instances
-                .slice(..std::mem::size_of::<GpuCompositeInstance>() as u64),
-        );
+        pass.set_vertex_buffer(1, self.composite_instances.slice(instance));
         pass.draw(0..6, 0..1);
         drop(pass);
         self.submit(encoder);
@@ -624,6 +742,9 @@ impl WgpuRenderer {
         scale_factor: f64,
     ) -> Result<FrameOutcome, RendererError> {
         let result = self.render_composited(list, scale_factor);
+        // Passes a failed frame recorded still run: caches may already
+        // name the targets they fill.
+        self.flush_commands();
         // A failed/skipped frame may already have admitted shared glyph masks.
         // Make their uploads observable to other windows and release CPU staging.
         self.shared.flush_glyph_uploads();
@@ -637,9 +758,13 @@ impl WgpuRenderer {
                 debug_assert!(stats.presented);
                 self.window_gpu.presentation.record_present();
             }
+            FrameOutcome::Unchanged => self.window_gpu.presentation.record_unchanged(),
             FrameOutcome::Skipped(_) => {
                 self.window_gpu.presentation.record_skipped();
             }
+        }
+        if !matches!(outcome, FrameOutcome::Skipped(_)) {
+            self.prefetch_glyphs(list, normalized_scale(scale_factor));
         }
         Ok(outcome)
     }
@@ -648,8 +773,24 @@ impl WgpuRenderer {
         list: &DisplayList,
         scale_factor: f64,
     ) -> Result<FrameOutcome, RendererError> {
-        #[cfg(not(incular_d3d11))]
-        self.soft_clips.clear();
+        // Includes source retirement for this scene in the frame's counters.
+        let before = self.counters;
+        self.release_opacity_sources(list.retired_opacity_sources());
+        // These entries refer only to the previously submitted display list.
+        // Reuse the allocations, never their pixels or occurrence identity.
+        let canvas_group_count = std::mem::take(&mut self.canvas_group_count);
+        for index in 0..canvas_group_count {
+            let layer = incular_painting::LayerId::canvas_group(index);
+            self.release_opacity_sources(&[layer]);
+            if let Some(entry) = self.effect_cache.remove(&layer) {
+                self.remove_effect_cache_bytes(entry.bytes);
+                self.offscreen_target_pool.recycle(entry.target);
+            }
+        }
+        if !self.retained_layer_images.is_empty() {
+            self.retained_layer_images
+                .retain(|_, image| image.is_live());
+        }
         if !self.window_gpu.presentation.configured {
             // Still driven but presenting nothing (zero-size surface): no
             // frame advances, so age eviction cannot run — but stale shared
@@ -657,10 +798,27 @@ impl WgpuRenderer {
             self.reclaim_stale_textures();
             return Ok(FrameOutcome::Skipped(FrameSkipReason::UnconfiguredSurface));
         }
-        // Profiling deltas: every counter touched between these snapshots is
-        // attributable to this frame without touching individual call sites.
-        let before = self.counters;
         let scale = normalized_scale(scale_factor);
+        // The surface already shows this exact scene at this scale: skip
+        // lowering, uploads, encoding and presentation entirely. Retained
+        // layer images can change pixels under one list, and a capture
+        // needs a frame to read back, so both always render.
+        let slots = list.slot_table();
+        let scene = list
+            .revision()
+            .filter(|_| !list.has_layer_images())
+            .map(|revision| {
+                (
+                    revision,
+                    scale,
+                    slots.map(incular_painting::SlotTable::revision),
+                )
+            });
+        if scene.is_some() && scene == self.presented_scene && !self.capture_requested {
+            return Ok(FrameOutcome::Unchanged);
+        }
+        // Until this frame presents, the surface's contents are not known.
+        self.presented_scene = None;
         let promote_destination = commands_have_destination_blend(list.commands());
         let (target_origin, target_width, target_height) =
             if promote_destination && self.background_color.alpha == 0 {
@@ -671,18 +829,53 @@ impl WgpuRenderer {
         self.target_width = target_width;
         self.target_height = target_height;
         self.target_origin = target_origin;
-        self.offscreen_target_pool.begin_frame(
-            self.counters.frames,
-            self.config.width as usize * self.config.height as usize * 4,
-        );
-        self.begin_backdrop_frame();
         let prepare_started = incular_core::time::Instant::now();
-        let batches = self.lower_commands(
-            list.commands(),
+        // The scene only moved or faded slots since the last lowering: draw
+        // its batches again with a new slot table.
+        let lowered = LoweredScene {
+            revision: list.revision(),
             scale,
-            Transform::translation(Offset::new(-target_origin.x, -target_origin.y)),
-            ClipState::Unbounded,
-        )?;
+            width: self.config.width,
+            height: self.config.height,
+            textures: self.shared.texture_eviction_revision(),
+        };
+        let reuse = !promote_destination
+            && self.slots.key == Some(lowered)
+            && self.slots.prepare(slots, scale, prepare_started);
+        let batches = if reuse {
+            self.counters.slot_table_frames += 1;
+            std::mem::take(&mut self.slots.batches)
+        } else {
+            #[cfg(not(incular_d3d11))]
+            self.soft_clips.clear();
+            self.offscreen_target_pool.begin_frame(
+                self.counters.frames,
+                self.config.width as usize * self.config.height as usize * 4,
+            );
+            self.begin_backdrop_frame();
+            if list.has_layer_images() {
+                self.prepare_retained_layer_images(list.commands())?;
+            }
+            if let Some(sources) = &mut self.draw_sources {
+                sources.clear();
+            }
+            self.slots.begin_lowering(slots, prepare_started);
+            self.lowering_slot = 0;
+            self.glyph_prefetch.begin_lowering();
+            let batches = self.lower_commands(
+                list.commands(),
+                scale,
+                Transform::translation(Offset::new(-target_origin.x, -target_origin.y)),
+                ClipState::Unbounded,
+            );
+            self.glyph_prefetch.end_lowering();
+            self.lowering_slot = 0;
+            self.slots.prepare_lowered(slots, scale, prepare_started);
+            batches?
+        };
+        self.counters.slot_table_upload_bytes +=
+            self.slots
+                .write(&mut self.uploads, &self.queue, &self.slot_buffer);
         let FrameTally {
             rectangles,
             glyphs,
@@ -711,10 +904,12 @@ impl WgpuRenderer {
                 create_path_instance_buffer(&self.device, self.path_instance_capacity);
         }
         let frame_batches = BatchSpan::from(batches.as_slice());
-        self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
+        let frame_bases =
+            self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
         self.prepare_image_bind_groups(frame_batches);
         let prepare_us = us_since(prepare_started);
         let encode_started = incular_core::time::Instant::now();
+        self.submit_us = 0;
         #[cfg(feature = "gpu-profiling")]
         {
             self.profiler_next_pass = self.gpu_timing_supported();
@@ -729,7 +924,7 @@ impl WgpuRenderer {
             }
         };
         let view = frame
-            .texture
+            .texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
         let presentation_target = if self.alpha_plan.requires_straight_alpha_conversion() {
             self.ensure_presentation_target();
@@ -763,7 +958,7 @@ impl WgpuRenderer {
             let first = presentation_target
                 .clone()
                 .unwrap_or_else(|| OffscreenTarget {
-                    _color: frame.texture.clone(),
+                    _color: frame.texture().clone(),
                     color_view: view.clone(),
                     width: target_width,
                     height: target_height,
@@ -782,7 +977,6 @@ impl WgpuRenderer {
                 target_width,
                 target_height,
                 &mut targets,
-                "incular backdrop composition segment",
                 self.scene_background_clear(),
             )?;
             // The first pass is the frame's own; the rest are the extra
@@ -804,7 +998,6 @@ impl WgpuRenderer {
                 target_width,
                 target_height,
                 &mut targets,
-                "incular destination composition segment",
                 self.scene_background_clear(),
             );
             let (current_first, draws, text, passes) = match rendered {
@@ -831,11 +1024,7 @@ impl WgpuRenderer {
             )?;
             (draws + present_draw, text)
         } else {
-            let mut encoder = self
-                .device
-                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("incular frame encoder"),
-                });
+            let mut encoder = self.command_encoder();
             let result = self.encode_batches(
                 &mut encoder,
                 &scene_view,
@@ -847,6 +1036,7 @@ impl WgpuRenderer {
                 self.scene_background_clear(),
                 None,
                 false,
+                frame_bases,
             )?;
             self.submit(encoder);
             result
@@ -854,16 +1044,29 @@ impl WgpuRenderer {
         if let Some(target) = presentation_target.as_ref() {
             draw_calls += self.present_straight_alpha_target(target, &view)?;
         }
+        self.flush_commands();
         if self.capture_requested {
-            self.last_capture = Some(self.capture_surface_texture(&frame.texture));
+            self.last_capture = Some(self.capture_surface_texture(frame.texture()));
             self.capture_requested = false;
         }
-        #[cfg(incular_d3d11)]
-        self.queue.present(frame)?;
-        #[cfg(not(incular_d3d11))]
-        self.queue.present(frame);
+        let present_started = incular_core::time::Instant::now();
+        match frame {
+            #[cfg(incular_d3d11)]
+            FrameTexture::Surface(frame) => self.queue.present(frame)?,
+            #[cfg(not(incular_d3d11))]
+            FrameTexture::Surface(frame) => self.queue.present(frame),
+            // Nothing to present; the readback above, if any, has the pixels.
+            FrameTexture::Headless(_) => {}
+        }
+        let present_us = us_since(present_started);
         if reconfigure_after_present {
-            self.surface.configure(&self.device, &self.config);
+            if let Some(native) = &self.window_gpu.native {
+                native.surface.configure(&self.device, &self.config);
+            }
+        } else {
+            // A frame of a running slot animation is not the scene at rest.
+            self.presented_scene =
+                scene.filter(|_| !slots.is_some_and(|table| table.is_animating(prepare_started)));
         }
         #[cfg(feature = "gpu-profiling")]
         if self.gpu_timing_supported() {
@@ -880,32 +1083,61 @@ impl WgpuRenderer {
                 .push_back(self.counters.frames.saturating_add(1));
             self.pump_gpu_profiler();
         }
-        let submit_us = us_since(encode_started);
-        let encode_us = submit_us;
-        self.counters.frames += 1;
-        // Report this frame's image use to the shared owner (batched,
-        // generation-checked) and drop locally stale entries before the
-        // age-based eviction below. Submitted work stays valid through the
-        // wgpu lifetime contract.
-        self.sync_shared_textures();
-        // Frame-pinned atlas pages protected this frame's emitted batches
-        // from shared eviction; submission is done, so release the pins.
-        self.frame_pinned_glyph_pages.clear();
-        self.shared.release_glyph_frame_protection();
-        self.evict_unused_images();
-        self.evict_unused_path_meshes();
-        self.evict_unused_gradients();
-        self.evict_offscreen_cache();
-        self.offscreen_target_pool
-            .evict_unused(self.counters.frames, OFFSCREEN_POOL_MAX_UNUSED_FRAMES);
-        self.offscreen_stencils
-            .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
-        self.evict_unused_destination_targets();
-        self.trim_instance_staging();
+        // Encoding is the frame's recording time; submitting is the time in
+        // `queue.submit` plus presentation. They no longer overlap, so
+        // adding the phases counts each microsecond once.
+        let submit_us = self.submit_us.saturating_add(present_us);
+        let encode_us = us_since(encode_started).saturating_sub(submit_us);
+        // Keep the batches while a later frame could redraw them with only
+        // the slot table changed.
+        if scene.is_some()
+            && !has_destination_blend
+            && !reconfigure_after_present
+            && self.slots.lowered.len() > 1
+        {
+            crate::batch_vecs::recycle(std::mem::replace(&mut self.slots.batches, batches));
+            self.slots.key = Some(lowered);
+        } else {
+            crate::batch_vecs::recycle(batches);
+            self.slots.key = None;
+        }
+        // A redrawn frame used no resource the lowered one did not: the
+        // resources age by lowered frames, so the kept batches stay valid.
+        if !reuse {
+            self.counters.frames += 1;
+            // Report this frame's image use to the shared owner (batched,
+            // generation-checked) and drop locally stale entries before the
+            // age-based eviction below. Submitted work stays valid through the
+            // wgpu lifetime contract.
+            self.sync_shared_textures();
+            // Frame-pinned atlas pages protected this frame's emitted batches
+            // from shared eviction; submission is done, so release the pins.
+            self.frame_pinned_glyph_pages.clear();
+            self.shared.release_glyph_frame_protection();
+            self.evict_unused_images();
+            self.evict_unused_path_meshes();
+            self.evict_unused_gradients();
+            self.evict_offscreen_cache();
+            self.offscreen_target_pool
+                .evict_unused(self.counters.frames, OFFSCREEN_POOL_MAX_UNUSED_FRAMES);
+            self.offscreen_stencils
+                .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
+            self.evict_unused_destination_targets();
+            self.trim_instance_staging();
+            self.picture_batches.end_frame(self.counters.frames);
+        }
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);
+        self.counters.rectangle_instances += rectangles as u64;
+        self.counters.glyph_instances += glyphs as u64;
+        self.counters.image_instances += images as u64;
         let after = self.counters;
+        let mut draw_breakdown = after.draw_breakdown.since(before.draw_breakdown);
+        draw_breakdown.effects = (after.draw_calls - before.draw_calls)
+            .max(u64::from(draw_calls))
+            .saturating_sub(draw_breakdown.total());
         Ok(FrameOutcome::Presented(RenderStats {
-            draw_calls,
+            draw_calls: u32::try_from(draw_breakdown.total()).unwrap_or(u32::MAX),
+            draw_breakdown,
             rectangle_instances: rectangles as u32,
             glyph_instances: glyphs as u32,
             image_instances: images as u32,

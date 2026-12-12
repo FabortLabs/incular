@@ -35,3 +35,23 @@ reading direction and reverse changes placement without reordering children.
 The six named original Flutter registrations and five authored Flutter checks
 passed. The focused native ListBody, OverflowBar and Wrap targets all passed
 (37 tests, serially).
+
+## Exact layout diagnostics
+
+The unchanged pinned registrations :107 and :139 still pass. The native
+ListBody now returns a structured framework layout error through its
+layout result. Both fixtures match Flutter's complete deep diagnostic:
+the heading, one summary, description, hint, line wrapping, and final
+newline. The input constraints and nested layout are real, not calls to
+a formatting-only test helper. Other ListBody direction and size checks
+stay unchanged. Flutter reports the exception to its test handler;
+Incular exposes the same structured diagnostic as part of its typed
+layout error rather than throwing from Rust.
+
+```bash
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/list_body_test.dart \
+  'Limited space along main axis error' 'Nested ListBody unbounded cross axis error'
+cargo test --locked --offline -j1 -p incular-widgets --test flutter350_list_body_parity \
+  --test flutter350_preview_diagnostic -- --test-threads=1
+cargo test --locked --offline -j1 -p incular-core --test flutter350_framework_errors -- --test-threads=1
+```

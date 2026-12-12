@@ -186,7 +186,7 @@ fn focused_editors_publish_native_text_input_state_and_actions() {
     let commands = runtime.take_text_input_commands();
     assert!(commands.iter().any(|command| matches!(
         command,
-        incular_platform::TextInputCommand::Update { state, .. } if state.text == "hello"
+        incular_platform::TextInputCommand::Update { state, .. } if &*state.text == "hello"
     )));
 
     assert!(
@@ -230,32 +230,49 @@ fn native_text_input_hints_survive_editor_conversion() {
 #[test]
 fn undo_history_widget_configures_runtime_capacity() {
     let controller = TextEditingController::new();
+    controller.set_selection(TextSelection::collapsed(0));
+    let commands = incular_widgets::UndoHistoryController::default();
     let mut runtime = Runtime::new(
         incular_widgets::UndoHistory::new(
             incular_widgets::EditableText::new(controller.clone())
-                .text_direction(incular_widgets::TextDirection::Ltr),
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .undo_controller(commands.clone()),
         )
         .max_entries(1)
         .into(),
     )
     .unwrap();
     let constraints = Constraints::tight(Size::new(220., 50.));
-    runtime.run_frame(constraints).unwrap();
-    let _ = runtime.handle_input(InputEvent::Pointer {
-        phase: PointerPhase::Down,
-        position: Offset::new(5., 5.),
-    });
-    let _ = runtime.handle_input(InputEvent::Text("one".into()));
-    let _ = runtime.handle_input(InputEvent::Text("two".into()));
-    let _ = runtime.handle_input(InputEvent::Key(shortcut_key_down(Code::KeyZ)));
+    let start = Instant::now();
+    let frame = |runtime: &mut Runtime, millis| {
+        runtime
+            .run_frame_at(constraints, start + Duration::from_millis(millis))
+            .unwrap();
+    };
+    frame(&mut runtime, 0);
+    frame(&mut runtime, 500);
+    for (millis, value) in [(1000, "one"), (1500, "onetwo")] {
+        controller.set_value(
+            incular_text::TextEditingValue::new(value)
+                .with_selection(TextSelection::collapsed(value.len())),
+        );
+        frame(&mut runtime, millis);
+    }
+    assert!(commands.undo());
     assert_eq!(controller.text(), "one");
+    assert!(
+        !commands.undo(),
+        "the earlier empty entry should be evicted"
+    );
+    assert!(commands.redo());
+    assert_eq!(controller.text(), "onetwo");
 }
 
 fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
     let mut transforms = vec![Offset::ZERO];
     let mut rect = None;
     let mut glyph = None;
-    for command in list.commands() {
+    for command in incular_rendering::expand_pictures(list.expanded().commands()) {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -264,20 +281,33 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
                 transforms.pop();
             }
             PaintCommand::Rect { rect: bounds, .. }
-            | PaintCommand::HardEdgeRect { rect: bounds, .. } => {
+            | PaintCommand::HardEdgeRect { rect: bounds, .. }
+            | PaintCommand::CanvasRect { rect: bounds, .. } => {
                 rect = Some(bounds.origin + *transforms.last().unwrap());
             }
             PaintCommand::GlyphRun { run, .. } => {
                 glyph = Some(run.origin + *transforms.last().unwrap());
             }
             PaintCommand::Image { .. }
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasShader { .. }
+            | PaintCommand::ClipBacking { .. }
+            | PaintCommand::TintedAtlasSprite { .. }
+            | PaintCommand::LayerImage { .. }
+            | PaintCommand::ClearGlyphRun { .. }
             | PaintCommand::PushSurfacePartition { .. }
             | PaintCommand::PopSurfacePartition
             | PaintCommand::RRect { .. }
             | PaintCommand::Border { .. }
+            | PaintCommand::SolidVertices { .. }
+            | PaintCommand::ColoredVertices { .. }
+            | PaintCommand::GradientVertices { .. }
             | PaintCommand::FillPath { .. }
             | PaintCommand::StrokePath { .. }
+            | PaintCommand::HardEdgePath { .. }
+            | PaintCommand::FilteredPath { .. }
             | PaintCommand::PushClip { .. }
+            | PaintCommand::PushClipRectDifference { .. }
             | PaintCommand::PushClipRRect { .. }
             | PaintCommand::PushClipOval { .. }
             | PaintCommand::PushClipPath { .. }
@@ -285,12 +315,21 @@ fn picture_origins(list: &DisplayList) -> (Offset, Offset) {
             | PaintCommand::PushOpacity { .. }
             | PaintCommand::PopOpacity
             | PaintCommand::PushBlur { .. }
+            | PaintCommand::PushMorphology { .. }
+            | PaintCommand::PushViewportStretch { .. }
             | PaintCommand::PushDropShadow { .. }
             | PaintCommand::PushColorFilter { .. }
+            | PaintCommand::PushImageColorFilter { .. }
+            | PaintCommand::PushImageOpacity { .. }
+            | PaintCommand::PushCanvasLayer { .. }
             | PaintCommand::PushBlend { .. }
             | PaintCommand::PushShaderMask { .. }
             | PaintCommand::PushBackdropFilter { .. }
             | PaintCommand::PushMatrixFilter { .. }
+            | PaintCommand::PushProjectiveTransform { .. }
+            | PaintCommand::Picture { .. }
+            | PaintCommand::PushSlot { .. }
+            | PaintCommand::PopSlot
             | PaintCommand::PopEffect => {}
         }
     }
@@ -969,6 +1008,14 @@ fn confirmed_native_transient_switches_to_work_area_placement_on_next_frame() {
     })
     .unwrap();
     let id = application.primary_window();
+    // The in-window overlay fills the view, so the view is the frame size.
+    application.handle_window_event(WindowEvent::platform(
+        id,
+        PlatformEvent::Metrics(WindowMetrics::new(
+            incular_platform::PhysicalSize::new(100, 100),
+            1.,
+        )),
+    ));
     application
         .run_window_frame_at(
             id,
@@ -1099,7 +1146,12 @@ fn escape_and_parent_deactivation_use_semantic_transient_dismissal() {
     runtime
         .run_frame(Constraints::tight(Size::new(200., 160.)))
         .unwrap();
-    let _ = runtime.handle_input(InputEvent::Key(key_down(Code::Escape)));
+    // Flutter's DismissIntent shortcut matches the logical Escape key.
+    let escape = KeyboardEvent::key_down(
+        KeyboardKey::Named(incular_core::NamedKey::Escape),
+        Code::Escape,
+    );
+    let _ = runtime.handle_input(InputEvent::Key(escape));
     assert_eq!(escape_hits.get(), 1);
     assert!(runtime.frame_requested());
 

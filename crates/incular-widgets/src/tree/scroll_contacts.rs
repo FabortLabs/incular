@@ -129,9 +129,10 @@ impl WidgetTree {
         member: GestureArenaMember,
         action: GestureAction,
     ) -> Option<GestureAction> {
-        let (mut details, horizontal) = match action {
-            GestureAction::HorizontalDrag(details) => (details, true),
-            GestureAction::VerticalDrag(details) => (details, false),
+        let (mut details, axis) = match action {
+            GestureAction::HorizontalDrag(details) => (details, Some(Axis::Horizontal)),
+            GestureAction::VerticalDrag(details) => (details, Some(Axis::Vertical)),
+            GestureAction::Pan(details) => (details, None),
             _ => return Some(action),
         };
         let Some(bracket) = self
@@ -149,19 +150,80 @@ impl WidgetTree {
         else {
             return Some(action);
         };
-        let physical = if horizontal {
-            details.delta.x
-        } else {
-            details.delta.y
-        };
-        let resolved = group.update(key, self.input.scroll_drag_frame_time, physical)?;
-        details.primary_delta = Some(resolved);
-        if horizontal {
-            details.delta.x = resolved;
-            Some(GestureAction::HorizontalDrag(details))
-        } else {
-            details.delta.y = resolved;
-            Some(GestureAction::VerticalDrag(details))
+        match axis {
+            Some(Axis::Horizontal) => {
+                let resolved =
+                    group.update(key, self.input.scroll_drag_frame_time, details.delta.x)?;
+                details.primary_delta = Some(resolved);
+                details.delta.x = resolved;
+                Some(GestureAction::HorizontalDrag(details))
+            }
+            Some(Axis::Vertical) => {
+                let resolved =
+                    group.update(key, self.input.scroll_drag_frame_time, details.delta.y)?;
+                details.primary_delta = Some(resolved);
+                details.delta.y = resolved;
+                Some(GestureAction::VerticalDrag(details))
+            }
+            None if bracket.parallel_grid.is_some() => {
+                if group.strategy == MultitouchDragStrategy::LatestPointer
+                    && group.active != Some(key)
+                {
+                    return None;
+                }
+                if let Some(frame) = &mut group.boundary {
+                    if let Some(stamp) = self.input.scroll_drag_frame_time {
+                        frame.begin(stamp);
+                    }
+                    details.delta =
+                        frame.update_scroll_pan(key, details.delta, group.members.len());
+                }
+                Some(GestureAction::Pan(details))
+            }
+            None => Some(action),
+        }
+    }
+
+    /// Moves an accepted ordinary drag without rebuilding its recognizer,
+    /// slop or velocity history. Other captured axes retain their own leases.
+    pub(super) fn retarget_scroll_contact(
+        input: &mut InputState,
+        previous: &incular_scroll::MetricAttachment,
+        next: &incular_scroll::MetricAttachment,
+    ) {
+        let moved = input.scroll_brackets.values_mut().any(|bracket| {
+            bracket.attachment == previous.id()
+                && bracket.parallel_grid.is_none()
+                && bracket.nested_header_activity.is_none()
+                && bracket
+                    .activity
+                    .as_mut()
+                    .is_some_and(|activity| activity.try_retarget_drag(previous, next))
+        });
+        if !moved {
+            return;
+        }
+        for bracket in input.scroll_brackets.values_mut() {
+            if bracket.attachment == previous.id() {
+                bracket.attachment = next.id();
+                bracket.controller = next.controller().clone();
+                bracket
+                    .drag_driver
+                    .controller
+                    .replace(bracket.controller.clone());
+            }
+        }
+        let windows: Vec<_> = input
+            .scroll_contact_groups
+            .keys()
+            .filter_map(|&(window, id)| (id == previous.id()).then_some(window))
+            .collect();
+        for window in windows {
+            if let Some(group) = input.scroll_contact_groups.remove(&(window, previous.id())) {
+                input
+                    .scroll_contact_groups
+                    .insert((window, next.id()), group);
+            }
         }
     }
 
@@ -187,6 +249,9 @@ impl WidgetTree {
         };
         if let Some(survivor) = self.input.scroll_brackets.get_mut(&next) {
             transfer_activity(&mut bracket.activity, &mut survivor.activity);
+            if survivor.nested_header_activity.is_none() {
+                survivor.nested_header_activity = bracket.nested_header_activity.take();
+            }
             for link in &mut bracket.outer {
                 if let Some(same_ancestor) = survivor
                     .outer

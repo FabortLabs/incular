@@ -10,17 +10,23 @@ pub use incular_gestures::{
     FocusHighlightStrategy, ForcePressDetails, ForcePressGestureRecognizer, GestureAction,
     GestureArena, GestureArenaEntry, GestureArenaKey, GestureArenaMember, GestureCallbacks,
     GestureDecision, GestureDisposition, GestureRecognizer, LongPressDownDetails,
-    LongPressEndDetails, LongPressGestureRecognizer, LongPressMoveUpdateDetails, LongPressStartDetails, PointerButtonClass,
-    PointerDeviceKind, PointerEvent, PointerGestureRecognizer, ScaleEndDetails,
-    ScaleGestureDetector, ScaleStartDetails, ScaleUpdateDetails, ShortcutKey, ShortcutMatch,
-    Shortcuts, TapDownDetails, TapMoveDetails, TapUpDetails, Velocity,
+    LongPressEndDetails, LongPressGestureRecognizer, LongPressMoveUpdateDetails,
+    LongPressStartDetails, PointerButtonClass, PointerDeviceKind, PointerEvent,
+    PointerGestureRecognizer, ScaleEndDetails, ScaleGestureDetector, ScaleStartDetails,
+    ScaleUpdateDetails, ShortcutKey, ShortcutMatch, Shortcuts, TapDownDetails, TapMoveDetails,
+    TapUpDetails, Velocity,
 };
 
 pub use incular_gestures::{
-    PointerSignalError, PointerSignalEvent, PointerSignalResolver as StandalonePointerSignalResolver,
+    PointerSignalError, PointerSignalEvent,
+    PointerSignalResolver as StandalonePointerSignalResolver,
 };
 
 use crate::{Widget, WidgetKind, macros::widget_from_kind};
+
+pub(crate) type PaintedSecondaryTap = Rc<dyn Fn(TapDownDetails, Option<incular_core::Matrix4>)>;
+
+pub(crate) struct SecondaryTapPaintTarget(pub PaintedSecondaryTap);
 
 /// How a gesture detector behaves during hit testing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

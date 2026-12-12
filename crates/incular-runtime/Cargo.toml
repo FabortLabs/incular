@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-runtime"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -30,6 +32,7 @@ incular-semantics = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-rendering = { workspace = true }
+incular-scroll = { workspace = true }
 incular-text = { workspace = true }
 incular-navigation = { workspace = true }
 incular-platform = { workspace = true }
@@ -40,6 +43,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tracing = { workspace = true }
 incular-devtools-protocol = { workspace = true, optional = true }
+incular-gestures = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { workspace = true }
@@ -59,13 +63,14 @@ default = []
 devtools = ["incular-widgets/devtools", "dep:incular-devtools-protocol"]
 # Development-only: root builders resolve patched code and windows can be
 # reassembled after a patch. Has no effect without debug assertions.
-hot-reload = ["incular-core/hot-reload", "incular-assets/hot-reload"]
+hot-reload = ["incular-core/hot-reload"]
 
 [dev-dependencies]
+flate2 = { workspace = true }
+futures-core = { workspace = true }
 accesskit = { workspace = true }
 accesskit_consumer = { workspace = true }
 incular-controls = { workspace = true }
-incular-scroll = { workspace = true }
 incular-text = { workspace = true }
 criterion = { workspace = true }
 serde_json = { workspace = true }
@@ -87,4 +92,8 @@ targets = []
 
 [[bench]]
 name = "reactive_teardown"
+harness = false
+
+[[bench]]
+name = "frame_phases"
 harness = false

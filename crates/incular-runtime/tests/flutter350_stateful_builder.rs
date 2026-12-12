@@ -115,3 +115,47 @@ fn retained_setter_survives_parent_update_but_not_its_own_unmount() {
     assert!(!setter.set_state(|| count.set(2)));
     assert_eq!(count.get(), 1);
 }
+
+#[test]
+fn removing_an_already_dirty_descendant_discards_its_pending_build() {
+    use std::{
+        cell::{Cell, RefCell},
+        rc::Rc,
+    };
+
+    use incular_config::Constraints;
+    use incular_core::Size;
+    use incular_runtime::Runtime;
+    use incular_widgets::{Column, SizedBox, StateSetter, StatefulBuilder, Widget, internal::Key};
+
+    let saved = Rc::new(RefCell::new(None::<StateSetter>));
+    let builds = Rc::new(Cell::new(0));
+    let child = Widget::from(StatefulBuilder::new({
+        let (saved, builds) = (saved.clone(), builds.clone());
+        move |_, setter| {
+            builds.set(builds.get() + 1);
+            saved.replace(Some(setter));
+            SizedBox::square(10.).into()
+        }
+    }))
+    .with_key("dirty descendant");
+    let mut runtime = Runtime::new(Column::new([child]).into()).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let bounds = Constraints::tight(Size::new(80., 40.));
+    runtime.run_frame(bounds).unwrap();
+    let key = Key::from("dirty descendant");
+    let element = runtime.tree().element_with_key(&key).unwrap();
+    let setter = saved.borrow().clone().unwrap();
+    assert_eq!(builds.get(), 1);
+    assert!(setter.set_state(|| {}));
+    runtime
+        .schedule_update(root, Column::new(Vec::<Widget>::new()).into())
+        .unwrap();
+    runtime.run_frame(bounds).unwrap();
+    assert!(!runtime.tree().element_exists(element));
+    assert_eq!(builds.get(), 1);
+    assert!(!setter.set_state(|| panic!("retired setter must not run")));
+    runtime.run_frame(bounds).unwrap();
+    assert_eq!(builds.get(), 1);
+    runtime.tree().verify_invariants().unwrap();
+}

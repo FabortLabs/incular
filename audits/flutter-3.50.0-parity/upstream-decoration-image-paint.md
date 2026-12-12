@@ -50,15 +50,34 @@ reference cases passed. This adds no original registration credit.
 
 ## Flutter-specific paint diagnostics
 
-The remaining five originals passed in the focused reference run.
-:55 and :135 check oversized-decode warnings against the view DPR,
-the specific debug color inversion, and the smaller-image threshold.
-:230, :269, and :312 check the paint-image report hook and its
-cross-frame deduplication, changed sizes, and unnamed source behavior.
-Incular exposes decoded handles and renderer diagnostics, but does not
-expose these oversize-inversion or per-frame image-size callbacks.
-These are reference-only; paint draw count is not a substitute for
-a reported event or warning.
+Pinned :230, :269, and :312 now pair at the actual retained image
+paint. A 300×300 decode in a 200×100 logical box reports a 600×300
+display size at DPR 3, even though the fitted draw is 100×100.
+A real repaint with unchanged image-size metadata does not repeat
+the event, while a resized 200×150 box reports 600×450. A generated
+300×200 bitmap without a label reports `<Unknown Image(300×200)>`.
+An empty box does not emit an event. The observer is debug-only and
+reports for the current retained view; the tests are single-view
+and do not certify multi-view DPR aggregation or timeline posting.
+
+Pinned :55 and :135 now pair the oversized-decode warning and
+visualization. The mip-inclusive estimate exhausts the default
+128 KiB allowance only when the decoded excess is strictly greater.
+For the original 300×300 decode drawn into a 100×50 box at DPR 3,
+the display is 300×150, the excess is 240,000 bytes, and the exact
+warning reports 234KB and the cache-size suggestions. A paint at
+the exact threshold and the larger 290×290 display do not warn or
+add an effect. When enabled, the existing retained image draws once
+in an inverted color group and flips vertically about the box
+center. Disabling the diagnostic restores the authored paint.
+
+An authored Flutter probe and actual Vulkan readback agree on
+non-saturated colors above and below the center of an asymmetric
+image. This also exposed a headless-only double sRGB encode:
+channel 200 came back as 229 before switching the offscreen
+default to the non-sRGB working attachment. Normal and disabled
+captures now return the original pixels, without altering the wgpu
+renderer or the window surface selection policy.
 
 ## Translated fits, repeated tiles, and shape clipping
 
@@ -78,30 +97,57 @@ geometry, not a framebuffer golden or exact backend command types.
 
 ## Decoration image color effects
 
-Four authored Flutter pixel controls passed. The retained native paint
-commands now apply the image's color filter before inversion and
-multiply the resulting alpha by its opacity once. Neither effect
-changes the box background. A source-color filter capable of painting
-transparent input is bounded to the actual image draw, not the
-allocated box. The same path handles fallback images and nine-slices.
-All 19 focused native tests passed. The native comparison evaluates
-the emitted effects and bounds without claiming a wgpu pixel readback.
+Four authored Flutter pixel controls initially passed for filter order
+and box background isolation. That retained-command check did not
+capture Flutter's opacity ordering for `Paint.invertColors`.
+The WGPU pixel check below now covers that case.
 
 ## Image options and diagnostics
 
-The original DecorationImage description now pairs: provider and
-alignment, one-decimal scale and opacity, and default medium quality
-appear in the expected order. An explicit null-fit equivalent is
-omitted; non-default fits and optional settings stay visible.
+The original DecorationImage description pairs: provider and alignment,
+one-decimal scale and opacity, and default medium quality appear in the
+expected order. An explicit null-fit equivalent is omitted; non-default
+fits and optional settings stay visible.
 
-Two originals remain partial. The native nine-slice fixture keeps
-the source center and full destination, the color filter followed by
-inversion, and the outer opacity. High sampling currently lowers to
-linear; the anti-alias paint flag has not been matched. Without a
-direction the native fixture reports a typed image-direction error
-before painting, but does not reproduce Flutter's four diagnostic
-nodes. These probes passed on pinned Flutter, and all 21 focused
-Rust tests passed.
+The original `painting/decoration_test.dart:306` passed on pinned
+Flutter. It records one `drawImageNine` with a green source-replacement
+filter, inversion, half opacity, bottom-left alignment, contain fit,
+vertical repetition, high filter quality and antialiasing. The authored
+pinned raster and required WGPU/GL readback both produce opaque magenta
+for every pixel of the centered 100×100 draw inside the 800×600 frame
+and transparent black everywhere else. Toggling the antialias flag
+does not change nine-slice coverage; high sampling remains linear
+and clamps at each patch. Incular emits bounded patches instead of
+one engine draw.
+
+Before the fix, the image was half-transparent magenta. Flutter
+applies image opacity before its color filter and uses a paint
+inversion matrix whose alpha output is input alpha plus RGB, not
+ordinary color inversion. Controls also compare unfiltered half
+opacity, half-alpha source and source-in replacement, and opaque
+source replacement at zero opacity for both ordinary and nine-slice
+draws. A real rotated fitted-image readback checks that a filter
+capable of replacing transparent input cannot paint beyond the
+ordinary image footprint or into the rest of its allocated box. Later
+[rotated antialiasing controls](upstream-provider-image-edge-and-debug-raster.md#color-filtering-preserves-the-geometric-fringe)
+confirmed that the filter must run before geometric coverage, not
+through a hard clip around an isolated image layer.
+
+### Missing direction for a mirroring image
+
+The pinned original at `:357` passed. The checked painter configuration
+reproduces all four ordered diagnostic nodes verbatim, including the
+typed DecorationImage and ImageConfiguration properties and their
+wide wrapped text. A mounted provider verifies the error is delivered
+before loading or resolving its image. Valid LTR and RTL inputs are
+accepted; independent directional alignment still uses its mount-time
+scope check.
+
+Affine color filters retain their supplied mode and color without
+changing their execution stage, equality, or storage size. An actual
+wgpu GL shader readback returns identical RGBA for the named source
+filter and raw matrix, including transparent input. All 35 selected
+native painting, clipping, filter-value, and GPU checks passed.
 
 ## Paint equality and pending error handlers
 
@@ -119,3 +165,55 @@ the provider again. A paint-changing rebuild also sends exactly one
 failure to the current handler. Both behavior paths were tested for
 mounted box and shape decorations, along with the older stale-stream
 and placeholder cases. All 18 targeted native tests passed.
+
+## Repeated and nested image crossfades
+
+Pinned `painting/decoration_image_lerp_test.dart:21` passed its original
+pixel assertions. The unchanged Dart test was also run in an isolated
+package with `--update-goldens` to capture the full 792×48 frame locally,
+not merely rely on the standard runner's Skia Gold skip. Its packed
+straight RGBA is the fixed original for the retained wgpu/Vulkan test.
+It checks every channel within one byte across all 41 padded cells.
+
+The paired scene includes the explicit green/red percentages and all
+four nested green retargeting sequences. Flutter's center assertions
+read RGB only. The full original image also shows that nested identical
+green can be translucent: at the middle crossfade the center's alpha
+is 192, not 255. The native pixels match this and all transparent gutters
+without changing the original layer contract. The one targeted Vulkan
+readback passed.
+
+## Mixed fits, repeated tiles and nine-slice edges
+
+Pinned `painting/decoration_image_lerp_test.dart:373,885` passed.
+Both locally regenerated original frames are checked against the
+retained wgpu/Vulkan renderer, all 24 cells each. The first is
+576×24 with transparent gutters; the second is 2400×1800 at 3×
+over the original opaque pink backdrop. They cover endpoint fit,
+different repetition axes, opacity, scale and two center slices.
+
+Before the repair, the center-slice texture reads crossed patch
+edges. About 2,300 pixels at 1× and 22,000 at 3× showed the wrong
+neighbor color, in some cases changing a channel by 120 bytes.
+The wgpu sampler now clamps each linear slice at its source texel
+centers. It still shares the ordinary linear sampler and batch
+and adds no per-image instance storage. FilterQuality.none still
+uses nearest and the whole-image fallback is unchanged.
+
+All nine-slice pixels, gutters and alpha remain within one byte.
+Only interpolated RGB inside the ordinary varying-color cells
+allows two bytes at 1× or three at 3× for the two renderers'
+measured filtering/compositing rounding. All three Vulkan frames
+and 21 focused widget tests passed. Hosted Skia Gold was not fetched.
+
+
+## Placeholder ownership at completion
+
+Pinned :847 verifies a single handle is released when the primary
+completes, before another draw. The mounted Incular control now counts
+the decoded resource's owners without acquiring another handle. It
+observes precisely one owner released synchronously on completion. The
+previously retained output remains drawable until the next frame,
+which paints the 100px primary and retires the last 10px placeholder
+pixel owner. A synchronous primary still does not paint the placeholder.
+Both original Flutter cases and 19 focused native tests passed.

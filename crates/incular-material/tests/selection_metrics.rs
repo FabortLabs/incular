@@ -22,7 +22,7 @@ fn painted_rects(switch: Switch) -> (Vec<Rect>, Vec<f32>) {
         let transform = *transforms.last().expect("root transform");
         Rect::from_origin_size(transform.transform_point(rect.origin), rect.size)
     };
-    for command in painted.commands() {
+    for command in painted.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let current = *transforms.last().expect("root transform");

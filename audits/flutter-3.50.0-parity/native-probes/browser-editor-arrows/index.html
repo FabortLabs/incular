@@ -1,0 +1,184 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Incular web editor arrow parity</title>
+<canvas id="surface" tabindex="0" width="201" height="200"></canvas>
+<pre id="results">Running</pre>
+<script type="module">
+  import init, { EditorArrowProbe } from "./browser_editor_arrows.js";
+
+  const output = document.getElementById("results");
+  const surface = document.getElementById("surface");
+  const vertical = "1\n2\n3\n4\n5\n6\n7\n8\n9";
+  const horizontal = "testing";
+  const cases = [
+    [2041, "ArrowUp", vertical, true, false, "5:3"],
+    [2058, "ArrowDown", vertical, true, false, "5:7"],
+    [2075, "ArrowUp", vertical, true, true, "5:0"],
+    [2095, "ArrowDown", vertical, true, true, "5:17"],
+    [2115, "ArrowLeft", horizontal, true, false, "5:4"],
+    [2132, "ArrowRight", horizontal, true, false, "5:6"],
+    [2149, "ArrowLeft", horizontal, false, false, "4:4"],
+    [2168, "ArrowRight", horizontal, false, false, "6:6"],
+    [2187, "ArrowLeft", horizontal, true, true, "5:0"],
+    [2207, "ArrowRight", horizontal, true, true, "5:7"],
+  ];
+
+  let probe;
+  let keyError;
+  const forward = (event) => {
+    try {
+      probe.key(event.key, event.code, event.type === "keydown",
+        event.shiftKey, event.ctrlKey, event.altKey, event.metaKey);
+    } catch (error) {
+      keyError = String(error);
+    }
+  };
+  surface.addEventListener("keydown", forward);
+  surface.addEventListener("keyup", forward);
+  try {
+    await init();
+    const observations = [];
+    const mismatches = [];
+    for (const platform of ["linux", "macOS", "windows"]) {
+      for (const [line, key, text, interactive, full, expected] of cases) {
+        probe = new EditorArrowProbe(platform, text, interactive, 10, 5, false);
+        surface.focus();
+        keyError = null;
+        const init = {
+          key, code: key, shiftKey: true, cancelable: true,
+          metaKey: full && platform === "macOS",
+          altKey: full && platform !== "macOS",
+        };
+        for (const type of ["keydown", "keyup"]) {
+          surface.dispatchEvent(new KeyboardEvent(type, init));
+        }
+        const actual = probe.offsets();
+        const description = `${platform} :${line} ${key} → ${actual}`;
+        observations.push(description);
+        if (keyError || actual !== expected || probe.text() !== text
+          || !probe.focused() || document.activeElement !== surface) {
+          mismatches.push(`${description}, expected ${expected}: ${keyError ?? "state mismatch"}`);
+        }
+        probe.free();
+      }
+    }
+    const composingText = "Now is the time for\nall good people\nto come to the aid\nof their country.";
+    for (const [line, key, shiftKey, interactive = true, expected = "0:3"] of [
+      [2792, "ArrowLeft", true],
+      [2816, "ArrowLeft", true], // This original is named Right but sends Left.
+      ["extra", "ArrowRight", true],
+      [2840, "ArrowUp", true],
+      [2864, "ArrowDown", true],
+      [2888, "Home", false],
+      [2912, "End", false],
+      ["disabled", "ArrowLeft", true, false, "0:0"],
+    ]) {
+      probe = new EditorArrowProbe("linux", composingText, interactive, 12, 5, false);
+      probe.start_composing();
+      surface.focus();
+      keyError = null;
+      for (const type of ["keydown", "keyup"]) {
+        surface.dispatchEvent(new KeyboardEvent(type, { key, code: key, shiftKey }));
+      }
+      const actual = probe.offsets();
+      const description = `linux :${line} composing ${key} → ${actual}`;
+      observations.push(description);
+      if (keyError || actual !== expected || probe.text() !== composingText
+        || !probe.focused() || !probe.composing_unchanged() || document.activeElement !== surface) {
+        mismatches.push(`${description}, expected selection ${expected} and composition 0:3: ${keyError ?? "state mismatch"}`);
+      }
+      probe.free();
+    }
+    const longText = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. ";
+    const close = (actual, expected) => Math.abs(actual - expected) < 0.002;
+    const replayScroll = (platform, line, key, shiftKey, end, ctrlKey, verify) => {
+      const caret = end ? longText.length : 0;
+      probe = new EditorArrowProbe(platform, longText, true, 12, caret, true);
+      surface.focus();
+      keyError = null;
+      const [initial, maximum, viewport] = probe.scroll_metrics();
+      for (const type of ["keydown", "keyup"]) {
+        surface.dispatchEvent(new KeyboardEvent(type, { key, code: key, shiftKey, ctrlKey }));
+      }
+      const [offset] = probe.scroll_metrics();
+      const selection = probe.offsets();
+      const description = `${platform} :${line} ${key} → ${selection}, scroll ${offset}`;
+      observations.push(description);
+      const mismatch = verify({ caret, initial, maximum, viewport, offset, selection });
+      if (keyError || !close(viewport, 200) || !close(initial, end ? maximum : 0)
+        || maximum < 0.8 * viewport || mismatch
+        || probe.text() !== longText || !probe.focused() || document.activeElement !== surface) {
+        mismatches.push(`${description}, initial ${initial}, max ${maximum}, viewport ${viewport}`
+          + `: ${keyError ?? mismatch ?? "state mismatch"}`);
+      }
+      probe.free();
+    };
+
+    for (const [line, key, shift, end] of [
+      [2227, "PageUp", false, true],
+      [2256, "PageUp", true, true],
+      [2283, "PageDown", false, false],
+      [2314, "PageDown", true, false],
+      [2341, "End", false, false],
+      [2369, "End", true, false],
+      [2399, "Home", false, true],
+      [2427, "Home", true, true],
+    ]) {
+      replayScroll("macOS", line, key, shift, end, false, ({
+        caret, initial, maximum, viewport, offset, selection,
+      }) => {
+        const expected = line === 2256 ? `${longText.length}:232`
+          : line === 2314 ? "0:238" : shift
+            ? (end ? `${longText.length}:0` : `0:${longText.length}`)
+            : `${caret}:${caret}`;
+        const expectedOffset = key === "Home" ? 0 : key === "End" ? maximum
+          : initial + (key === "PageUp" ? -0.8 : 0.8) * viewport;
+        const matchesScroll = line === 2256 ? offset < initial
+          : line === 2314 ? offset > initial : close(offset, expectedOffset);
+        return selection === expected && matchesScroll ? null : `expected ${expected}, scroll ${expectedOffset}`;
+      });
+    }
+
+    for (const platform of ["linux", "windows"]) {
+      for (const [line, key, shift, end] of [
+        [2459, "PageUp", false, true],
+        [2482, "PageUp", true, true],
+        [2506, "PageDown", false, false],
+        [2529, "PageDown", true, false],
+        [2555, "End", false, false],
+        [2579, "End", true, false],
+        [2604, "Home", false, true],
+        [2628, "Home", true, true],
+      ]) {
+        replayScroll(platform, line, key, shift, end, false, ({ caret, initial, offset, selection }) => {
+          const [base, extent] = selection.split(":").map(Number);
+          const moves = (value, origin) => end ? value < origin : value > origin;
+          const expectedSelection = moves(extent, caret) && (shift ? base === caret : base === extent);
+          const expectedOffset = key.startsWith("Page") ? moves(offset, initial) : close(offset, initial);
+          return expectedSelection && expectedOffset ? null : "wrong movement, anchor, or scroll";
+        });
+      }
+    }
+
+    for (const [line, key, shift, end] of [
+      [2653, "End", false, false],
+      [2685, "End", true, false],
+      [2720, "Home", false, true],
+      [2752, "Home", true, true],
+    ]) {
+      replayScroll("windows", line, key, shift, end, true, ({ caret, maximum, offset, selection }) => {
+        const target = end ? 0 : longText.length;
+        const expected = `${shift ? caret : target}:${target}`;
+        return selection === expected && close(offset, end ? 0 : maximum) ? null
+          : `expected selection ${expected} at the document scroll edge`;
+      });
+    }
+    output.textContent = [
+      mismatches.length ? "FAIL" : "PASS", ...observations, ...mismatches,
+    ].join("\n");
+  } catch (error) {
+    output.textContent = `FAIL: ${error}`;
+  } finally {
+    await fetch("/result", {method: "POST", body: output.textContent});
+  }
+</script>

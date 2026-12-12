@@ -40,7 +40,7 @@ fn compact_opaque_borders_inset_the_fill_but_not_the_stroke_or_layout() {
             Offset::new(inset, inset),
             Size::new(250. - 2. * inset, 250. - 2. * inset),
         );
-        let list = tree.paint();
+        let list = tree.paint().expanded();
         let compact: Vec<_> = list
             .commands()
             .iter()
@@ -86,7 +86,7 @@ fn low_level_brush_border_preserves_its_original_fill() {
     .unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
     let list = tree.paint();
-    assert!(list.commands().iter().any(|command| matches!(
+    assert!(list.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::RRect { rrect, .. } if rrect.rect == Rect::from_origin_size(Offset::ZERO, size)
     )));
 }
@@ -125,7 +125,7 @@ fn compact_gradient_keeps_the_shader_in_original_box_coordinates() {
     )
     .unwrap();
     tree.layout(Constraints::tight(size)).unwrap();
-    let list = tree.paint();
+    let list = tree.paint().expanded();
     let (fill, shader) = list
         .commands()
         .iter()

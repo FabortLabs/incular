@@ -1,10 +1,7 @@
-use incular_core::memory::{CountingAllocator, heap_stats};
+use incular_core::memory::heap_stats;
 use incular_core::{Color, Size};
 use incular_runtime::Runtime;
 use incular_widgets::Widget;
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 #[test]
 fn completed_child_scopes_release_their_allocations_during_parent_lifetime() {

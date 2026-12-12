@@ -124,15 +124,31 @@ impl fmt::Display for BoxShadow {
 pub(super) fn styled_shadow(
     size: Size,
     shadow: &BoxShadow,
+    rectangle_bounds: Option<Rect>,
     paint: impl FnOnce(&BoxShadow) -> DisplayList,
 ) -> Widget {
+    use incular_rendering::BlurProfile;
     let sigma = crate::utilities::banner_shadow_sigma(shadow.blur_radius);
     if sigma <= f32::EPSILON {
         // A zero-sigma Flutter blur does not install a mask filter.
         return CustomPaint::new(size, paint(shadow)).into();
     }
+    let profile = match shadow.blur_style {
+        BlurStyle::Inner | BlurStyle::Outer if rectangle_bounds.is_some() => {
+            BlurProfile::RectangleCoverageMask
+        }
+        BlurStyle::Inner | BlurStyle::Outer => BlurProfile::CoverageMask,
+        BlurStyle::Normal | BlurStyle::Solid if rectangle_bounds.is_some() => {
+            BlurProfile::RectangleMask
+        }
+        _ => BlurProfile::Gaussian,
+    };
+    let source = |picture| match rectangle_bounds {
+        Some(bounds) => Widget::tight_picture(size, picture, bounds),
+        _ => CustomPaint::new(size, picture).into(),
+    };
     if shadow.blur_style == BlurStyle::Normal {
-        return Widget::blur(sigma, CustomPaint::new(size, paint(shadow)).into());
+        return Widget::shadow_mask_blur(sigma, profile, source(paint(shadow)));
     }
     let opaque = BoxShadow {
         color: Color {
@@ -141,23 +157,21 @@ pub(super) fn styled_shadow(
         },
         ..*shadow
     };
-    let shape: Widget = CustomPaint::new(size, paint(&opaque)).into();
-    let blurred = Widget::blur(sigma, shape.clone());
-    let blend = match shadow.blur_style {
-        BlurStyle::Outer => Some(BlendMode::DstOut),
-        BlurStyle::Inner => Some(BlendMode::DstIn),
-        BlurStyle::Solid => None,
+    let shape = source(paint(&opaque));
+    let blurred = Widget::shadow_mask_blur(sigma, profile, shape.clone());
+    let children = match shadow.blur_style {
+        BlurStyle::Outer => [blurred, Widget::blend(BlendMode::DstOut, shape)],
+        // The blur is the source for SrcIn. Its bounds cover the full blur
+        // halo, including the pixels where the mask destination is clear.
+        // DstIn with a bounded mask source cannot clear outside its quad.
+        BlurStyle::Inner => [shape, Widget::blend(BlendMode::SrcIn, blurred)],
+        BlurStyle::Solid => [blurred, shape],
         BlurStyle::Normal => unreachable!("handled before composing a mask"),
     };
-    let mask = if let Some(mode) = blend {
-        Widget::blend(mode, shape)
-    } else {
-        shape
-    };
-    let group: Widget = Stack::new([blurred, mask]).clip_behavior(Clip::None).into();
+    let group: Widget = Stack::new(children).clip_behavior(Clip::None).into();
     if shadow.color.alpha < 255 {
         Opacity::new(f32::from(shadow.color.alpha) / 255.0, group).into()
-    } else if blend.is_some() {
+    } else if shadow.blur_style != BlurStyle::Solid {
         // Alpha-one opacity layers are flattened. An explicit source-over
         // group isolates these destination reads from earlier content.
         Widget::blend(BlendMode::SrcOver, group)

@@ -4,8 +4,11 @@ All ten pinned `rendering/relative_rect_test.dart` registrations passed.
 The focused Incular target `flutter350_relative_rect` pairs nine of them:
 equality/from-size, directional construction, shift, inflate, deflate,
 intersection, local rect conversion, signed size conversion, and interpolation.
-The tenth (:73) pairs the absent result and equal values only; Rust's copyable
-value cannot assert Dart object identity. It remains partial in the ledger.
+The tenth (:73) also pairs through `RelativeRect::lerp_ref`. The result
+borrows the exact shared fill reference, distinct equal inputs return an
+owned result, two absent endpoints stay absent, and interpolating from
+fill still produces the expected local rectangle. All ten native tests
+passed.
 
 Incular had added the container origin in `to_rect`. The pinned offset test
 reproduced the extra (10, 20) before the fix. `to_rect` is now local and

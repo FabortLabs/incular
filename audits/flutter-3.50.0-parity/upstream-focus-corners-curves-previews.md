@@ -181,8 +181,42 @@ their color. Identical native lists keep the retained shared slice.
 
 Explicit zero spacing and an explicit empty fallback list now override an
 inherited value, while unspecified values still inherit. Both authored
-Flutter checks and their native counterparts pass. The builder validation
-in :317 now also rejects NaN height in debug, but that original remains
-partial because the engine-facing ParagraphStyle override is not paired.
+Flutter checks and their native counterparts pass. The builder and paragraph override validation for :317 are verified
+in [the dedicated text-style comparison](upstream-text-style-height-and-identity.md).
 
 Eleven focused native text-style, text-paint and box-shadow tests passed.
+
+## Ownership of deferred focus requests
+
+The unchanged `focus_manager_test.dart:633` passed again. The retained
+counterpart now checks the scoped state at every boundary. Requesting
+before mounting the child does not grant primary focus, notify a grant,
+or put the child into the empty scope's history. Multiple frames from
+another window do not consume the pending request, even after the
+element has been added to the intended widget tree. The owning frame
+grants it once and records the actual mounted child as the scope's
+focused child.
+
+Dart's application-owned `FocusAttachment` can attach and reparent
+manually before the mounted grant. Incular exposes the same useful
+observable focus behavior through the retained widget and does not
+offer that separate public lifecycle. The case is now a paired API
+difference. The neighboring detachment test now verifies the explicit
+scope anchor, not the outer widget's element ID. All 13 selected native
+focus tests passed.
+
+### A disabled scope discards a queued request from an editor
+
+The authored pinned case requests focus before the EditableText mounts,
+then adds it under a FocusScope that disallows descendant focus. The
+previous sibling stays focused. Enabling the scope does not replay the
+rejected request; a fresh request focuses the editor and lets it receive
+the supplied text.
+
+The mounted Incular test verifies the same sequence, retains the exact
+editor element through reenabling, and sends actual text input before
+and after the fresh request. Only the input after focus reaches the
+field. An older test looking up the scope's focus node now queries the
+actual internal anchor rather than its enclosing wrapper. One pinned
+reference and nine focused native checks passed; this is authored
+coverage, not an additional upstream registration.

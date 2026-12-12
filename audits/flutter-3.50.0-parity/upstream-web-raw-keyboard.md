@@ -28,8 +28,9 @@ named identity take precedence over printable keys and fallback.
 
 Unknown DOM codes are decoded into the same reserved key plane; the
 numeric suffix is a deterministic Incular hash, not Dart's runtime
-hash. This matches the original range assertions. The Dart-specific
-diagnostic string is partial, not counted: Rust preserves the same
-five fields, but renders its own Debug format. The six adjacent
-Fuchsia data cases also passed. This is packet-level verification, not
+hash. This matches the original range assertions. Diagnostic :3214 now
+pairs: the actual converted events report all five original fields in
+order, including both the right-side location and the standard default.
+Dart's runtime hash suffix is omitted. The six adjacent Fuchsia data
+cases also passed. This is packet-level verification, not
 a claim of browser hardware testing.

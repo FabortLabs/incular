@@ -108,5 +108,5 @@ jobs:
       - name: Lint the iOS device target
         run: cargo clippy -p incular --lib --examples --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
 
-# Tests, native GUI scenarios and benchmarks run locally before release, never
-# in CI.
+# Tests and native GUI scenarios run locally before release, never in CI.
+# Benchmarks run in benchmarks.yml.

@@ -17,7 +17,6 @@ pub const FLUTTER_SPELL_CHECK_CHANNEL: &str = "flutter/spellcheck";
 /// The asynchronous reply from a standard method channel, if one was received.
 pub type FlutterSpellCheckReply = Box<dyn FnOnce(Option<Vec<u8>>)>;
 
-
 /// Flutter's `SuggestionSpan`: a misspelled range and the replacements the
 /// spell checker suggests for it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
@@ -256,7 +255,6 @@ impl SpellCheckService for DefaultSpellCheckService {
     }
 }
 
-
 struct FlutterSpellCheckTransport<F>(F);
 
 impl<F> SpellCheckService for FlutterSpellCheckTransport<F>
@@ -285,7 +283,10 @@ where
                     else {
                         return None;
                     };
-                    results.into_iter().map(|span| offsets.decode_span(span)).collect()
+                    results
+                        .into_iter()
+                        .map(|span| offsets.decode_span(span))
+                        .collect()
                 });
                 done(spans);
             }),

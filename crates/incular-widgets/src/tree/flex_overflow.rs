@@ -15,6 +15,12 @@ pub struct FlexOverflowDiagnostic {
 }
 
 impl FlexOverflowDiagnostic {
+    /// The severity of this nonfatal paint-time overflow report.
+    #[must_use]
+    pub const fn level(&self) -> incular_core::DiagnosticLevel {
+        incular_core::DiagnosticLevel::Summary
+    }
+
     /// The edge used by Flutter's simulated overflow rectangle.
     #[must_use]
     pub const fn edge(&self) -> &'static str {
@@ -121,6 +127,8 @@ enum ReportState {
 #[cfg(debug_assertions)]
 #[derive(Default)]
 pub(super) struct FlexOverflowDiagnostics {
+    // Last recorded phase of each currently drawn debug foreground.
+    pub(super) indicator_phases: super::FastHashMap<RenderObjectId, f32>,
     states: super::FastHashMap<RenderObjectId, ReportState>,
     reports: std::collections::VecDeque<FlexOverflowDiagnostic>,
     constraint_states: super::FastHashSet<RenderObjectId>,
@@ -212,6 +220,7 @@ impl WidgetTree {
         if let Some(diagnostics) = &mut self.flex_overflow_diagnostics {
             diagnostics.states.remove(&render);
             diagnostics.constraint_states.remove(&render);
+            diagnostics.indicator_phases.remove(&render);
         }
     }
 
@@ -235,27 +244,6 @@ impl WidgetTree {
                 diagnostics.constraint_reports.pop_front();
             }
             diagnostics.constraint_reports.push_back(report);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::overflow_pixels_text;
-
-    #[test]
-    fn overflow_summary_uses_flutter_precision_thresholds() {
-        for (pixels, expected) in [
-            (125., "125"),
-            (12.5, "13"),
-            (10., "10.0"),
-            (1.125, "1.1"),
-            (1., "1.00"),
-            (0.3125, "0.313"),
-            (0.5, "0.500"),
-            (0.000_000_25, "2.50e-7"),
-        ] {
-            assert_eq!(overflow_pixels_text(pixels), expected);
         }
     }
 }

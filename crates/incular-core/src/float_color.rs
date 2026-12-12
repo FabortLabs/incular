@@ -62,6 +62,58 @@ impl FloatColor {
         Self::new(red, green, blue, self.alpha, destination)
     }
 
+    /// Interpolates straight components in the wider input gamut, keeping
+    /// fractional channels until an explicit conversion to packed color.
+    /// A missing endpoint scales only the other endpoint's alpha. Progress
+    /// may extrapolate; the resulting interpolated channels are clamped.
+    ///
+    /// # Panics
+    /// In debug builds, panics for extended-sRGB inputs, like Flutter.
+    #[must_use]
+    pub fn lerp(start: Option<Self>, end: Option<Self>, t: f64) -> Option<Self> {
+        let supported = |color: Self| color.color_space != ColorSpace::ExtendedSrgb;
+        debug_assert!(
+            start.is_none_or(supported) && end.is_none_or(supported),
+            "convert extended sRGB before interpolating colors"
+        );
+        let clamp = |channel: f64| {
+            if channel.is_nan() {
+                1.0
+            } else {
+                channel.clamp(0.0, 1.0)
+            }
+        };
+        let inverse = 1.0 - t;
+        match (start, end) {
+            (None, None) => None,
+            (Some(color), None) => Some(Self {
+                alpha: clamp(color.alpha * inverse),
+                ..color
+            }),
+            (None, Some(color)) => Some(Self {
+                alpha: clamp(color.alpha * t),
+                ..color
+            }),
+            (Some(start), Some(end)) => {
+                let space = if end.color_space == ColorSpace::DisplayP3 {
+                    end.color_space
+                } else {
+                    start.color_space
+                };
+                let a = start.with_color_space(space);
+                let b = end.with_color_space(space);
+                let lerp = |a, b| clamp(a * inverse + b * t);
+                Some(Self::new(
+                    lerp(a.red, b.red),
+                    lerp(a.green, b.green),
+                    lerp(a.blue, b.blue),
+                    lerp(a.alpha, b.alpha),
+                    space,
+                ))
+            }
+        }
+    }
+
     /// Converts to bounded sRGB primaries, then clamps and rounds the four
     /// encoded components at the renderer's eight-bit boundary.
     #[must_use]

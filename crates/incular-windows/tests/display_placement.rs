@@ -99,7 +99,8 @@ fn native_display_placement_smoke() {
     run_result.expect("desktop event loop failed");
 }
 
-fn main() {
+#[test]
+fn live() {
     #[cfg(target_os = "windows")]
     {
         if std::env::var_os("INCULAR_DESKTOP_LIVE_TESTS").is_none() {

@@ -28,6 +28,7 @@ struct ActiveContextMenu {
 }
 
 thread_local! {
+    static NEXT_EDITABLE_MENU_PRESENTATION: Cell<u64> = const { Cell::new(1) };
     static ACTIVE_CONTEXT_MENU: RefCell<Option<ActiveContextMenu>> = const { RefCell::new(None) };
 }
 
@@ -35,7 +36,10 @@ fn claim_context_menu(owner: &Rc<()>, close: Rc<dyn Fn()>) {
     let owner = Rc::downgrade(owner);
     let previous = ACTIVE_CONTEXT_MENU.with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.as_ref().is_some_and(|active| active.owner.ptr_eq(&owner)) {
+        if slot
+            .as_ref()
+            .is_some_and(|active| active.owner.ptr_eq(&owner))
+        {
             return None;
         }
         slot.replace(ActiveContextMenu { owner, close })
@@ -49,7 +53,10 @@ fn release_context_menu(owner: &Rc<()>) {
     let owner = Rc::downgrade(owner);
     let removed = ACTIVE_CONTEXT_MENU.try_with(|slot| {
         let mut slot = slot.borrow_mut();
-        if slot.as_ref().is_some_and(|active| active.owner.ptr_eq(&owner)) {
+        if slot
+            .as_ref()
+            .is_some_and(|active| active.owner.ptr_eq(&owner))
+        {
             slot.take()
         } else {
             None
@@ -119,7 +126,14 @@ impl ContextMenuController {
     /// Mount one host per controller.
     #[must_use]
     pub fn host(&self, child: impl Into<Widget>) -> Widget {
-        let child = child.into();
+        self.host_impl(child.into(), false)
+    }
+
+    pub(crate) fn host_view_menu(&self, child: Widget) -> Widget {
+        self.host_impl(child, true)
+    }
+
+    fn host_impl(&self, child: Widget, view_menu: bool) -> Widget {
         let state = self.0.clone();
         Widget::stateful_builder(state.revision.clone(), move |_| {
             let builder = state.builder.borrow().clone();
@@ -130,13 +144,19 @@ impl ContextMenuController {
             if let Some(builder) = builder {
                 let weak = Rc::downgrade(&state);
                 let content: Widget = crate::Builder::new(move |context| builder(context)).into();
-                portal = portal
-                    .overlay_child(content.with_key(state.entry.get()))
-                    .on_dismiss(move |_| {
-                        if let Some(state) = weak.upgrade() {
-                            state.remove();
-                        }
-                    });
+                let content = content.with_key(state.entry.get());
+                portal = if view_menu {
+                    // Its anchor is already in overlay coordinates, so do
+                    // not also place the whole builder below the target.
+                    portal.overlay_child_bounds_builder(move |_, _| content.clone())
+                } else {
+                    portal.overlay_child(content)
+                }
+                .on_dismiss(move |_| {
+                    if let Some(state) = weak.upgrade() {
+                        state.remove();
+                    }
+                });
             }
             portal.into()
         })
@@ -224,14 +244,27 @@ pub enum ContextMenuButtonKind {
     Share,
     LiveTextInput,
     Translate,
+    /// A platform-labeled action; the host dismisses it upon completion.
+    ProcessText,
     #[default]
     Custom,
 }
 
 impl ContextMenuButtonKind {
+    /// Flutter's `ContextMenuButtonKind.values`. [`Self::ProcessText`] is an
+    /// Incular platform extension and is not listed.
     pub const VALUES: [Self; 11] = [
-        Self::Cut, Self::Copy, Self::Paste, Self::SelectAll, Self::Delete, Self::LookUp,
-        Self::SearchWeb, Self::Share, Self::LiveTextInput, Self::Translate, Self::Custom,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::SelectAll,
+        Self::Delete,
+        Self::LookUp,
+        Self::SearchWeb,
+        Self::Share,
+        Self::LiveTextInput,
+        Self::Translate,
+        Self::Custom,
     ];
 
     #[must_use]
@@ -262,7 +295,7 @@ impl ContextMenuButtonKind {
             Self::SearchWeb => ContextMenuButtonType::SearchWeb,
             Self::Share => ContextMenuButtonType::Share,
             Self::LiveTextInput => ContextMenuButtonType::LiveTextInput,
-            Self::Translate | Self::Custom => ContextMenuButtonType::Custom,
+            Self::Translate | Self::ProcessText | Self::Custom => ContextMenuButtonType::Custom,
         }
     }
 
@@ -279,6 +312,7 @@ impl ContextMenuButtonKind {
             Self::Share => "share",
             Self::LiveTextInput => "liveTextInput",
             Self::Translate => "translate",
+            Self::ProcessText => "processText",
             Self::Custom => "custom",
         }
     }
@@ -300,8 +334,16 @@ impl From<ContextMenuButtonType> for ContextMenuButtonKind {
 
 impl ContextMenuButtonType {
     pub const VALUES: [Self; 10] = [
-        Self::Cut, Self::Copy, Self::Paste, Self::SelectAll, Self::Delete, Self::LookUp,
-        Self::SearchWeb, Self::Share, Self::LiveTextInput, Self::Custom,
+        Self::Cut,
+        Self::Copy,
+        Self::Paste,
+        Self::SelectAll,
+        Self::Delete,
+        Self::LookUp,
+        Self::SearchWeb,
+        Self::Share,
+        Self::LiveTextInput,
+        Self::Custom,
     ];
 
     #[must_use]
@@ -360,7 +402,10 @@ impl ContextMenuButtonItem {
     /// A disabled button with the supplied kind or legacy type.
     #[must_use]
     pub fn disabled(kind: impl Into<ContextMenuButtonKind>) -> Self {
-        Self { kind: kind.into(), ..Self::default() }
+        Self {
+            kind: kind.into(),
+            ..Self::default()
+        }
     }
 
     /// A `Custom` button with its own label.
@@ -440,7 +485,10 @@ impl Hash for ContextMenuButtonItem {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.kind.hash(state);
         self.label.hash(state);
-        self.on_pressed.as_ref().map(|callback| Rc::as_ptr(callback).cast::<()>()).hash(state);
+        self.on_pressed
+            .as_ref()
+            .map(|callback| Rc::as_ptr(callback).cast::<()>())
+            .hash(state);
     }
 }
 
@@ -472,6 +520,7 @@ pub struct TextContextMenu {
     pub button_items: Vec<ContextMenuButtonItem>,
     spell_check_span: Option<incular_platform::SuggestionSpan>,
     hide: Rc<dyn Fn()>,
+    owner: Weak<TextContextMenuState>,
 }
 
 impl TextContextMenu {
@@ -487,7 +536,13 @@ impl TextContextMenu {
             button_items,
             spell_check_span: None,
             hide,
+            owner: Weak::new(),
         }
+    }
+
+    /// The field menu state this presentation belongs to.
+    pub(crate) fn owner(&self) -> Weak<TextContextMenuState> {
+        self.owner.clone()
     }
 
     /// The misspelled range and replacements for a suggestions toolbar.
@@ -526,9 +581,21 @@ pub struct TextContextMenuState {
     menu: RefCell<Option<Rc<TextContextMenu>>>,
     revision: RefCell<Rc<Cell<u64>>>,
     incarnation: Cell<u64>,
+    disposed: Cell<bool>,
+    system_menu: RefCell<Option<crate::SystemContextMenuRequest>>,
 }
 
 impl RetainedState for TextContextMenuState {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.disposed.set(true);
+        // A captured menu state may outlive the portal. Retire ownership
+        // immediately without scheduling a repaint of a disposed owner.
+        self.menu.borrow_mut().take();
+        release_context_menu(&self.owner);
+    }
+
     fn rebind_revision(&self, revision: Rc<Cell<u64>>) {
         *self.revision.borrow_mut() = revision;
     }
@@ -541,12 +608,39 @@ impl Drop for TextContextMenuState {
 }
 
 impl TextContextMenuState {
-    fn new(revision: Rc<Cell<u64>>) -> Self {
+    pub(crate) fn new(revision: Rc<Cell<u64>>) -> Self {
         Self {
             owner: Rc::new(()),
             menu: RefCell::new(None),
             revision: RefCell::new(revision),
             incarnation: Cell::new(0),
+            disposed: Cell::new(false),
+            system_menu: RefCell::new(None),
+        }
+    }
+
+    /// The native menu a mounted [`SystemContextMenu`](crate::SystemContextMenu)
+    /// in this field's toolbar asks for.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn system_context_menu_request(&self) -> Option<crate::SystemContextMenuRequest> {
+        self.system_menu.borrow().clone()
+    }
+
+    pub(crate) fn request_system_context_menu(&self, request: crate::SystemContextMenuRequest) {
+        let mut current = self.system_menu.borrow_mut();
+        if current.as_ref() != Some(&request) {
+            *current = Some(request);
+        }
+    }
+
+    pub(crate) fn withdraw_system_context_menu(&self, mount: u64) {
+        let mut current = self.system_menu.borrow_mut();
+        if current
+            .as_ref()
+            .is_some_and(|request| request.mount == mount)
+        {
+            *current = None;
         }
     }
 
@@ -597,10 +691,24 @@ impl TextContextMenuState {
         self.show_menu(anchors, button_items, Some(span))
     }
 
+    /// Token for a visible editable toolbar. Deferred host results must
+    /// not act on a dismissed or newer presentation (even of the same field).
+    #[doc(hidden)]
+    pub fn editable_presentation(&self) -> Option<u64> {
+        self.menu
+            .borrow()
+            .as_ref()
+            .filter(|menu| menu.spell_check_span.is_none())
+            .map(|_| self.incarnation.get())
+    }
+
     /// Whether the open toolbar is for spelling rather than editing commands.
     #[must_use]
     pub fn is_spell_check_showing(&self) -> bool {
-        self.menu.borrow().as_ref().is_some_and(|menu| menu.spell_check_span.is_some())
+        self.menu
+            .borrow()
+            .as_ref()
+            .is_some_and(|menu| menu.spell_check_span.is_some())
     }
 
     fn show_menu(
@@ -609,7 +717,14 @@ impl TextContextMenuState {
         button_items: Vec<ContextMenuButtonItem>,
         spell_check_span: Option<incular_platform::SuggestionSpan>,
     ) -> bool {
-        let incarnation = self.incarnation.get().wrapping_add(1);
+        if self.disposed.get() {
+            return false;
+        }
+        let incarnation = NEXT_EDITABLE_MENU_PRESENTATION.with(|next| {
+            let id = next.get();
+            next.set(id.wrapping_add(1));
+            id
+        });
         self.incarnation.set(incarnation);
         let spelling = spell_check_span.is_some();
         let weak = Rc::downgrade(self);
@@ -631,16 +746,18 @@ impl TextContextMenuState {
                 };
                 let hide = hide.clone();
                 let weak = weak.clone();
-                let adaptive = matches!(
+                let defer_hide = matches!(
                     item.kind(),
-                    ContextMenuButtonKind::LookUp | ContextMenuButtonKind::SearchWeb
+                    ContextMenuButtonKind::LookUp
+                        | ContextMenuButtonKind::SearchWeb
                         | ContextMenuButtonKind::Share
+                        | ContextMenuButtonKind::ProcessText
                 );
                 ContextMenuButtonItem {
                     on_pressed: Some(Rc::new(move || {
                         // Retained callbacks cannot edit or send text on behalf
                         // of a dismissed or replaced menu.
-                        if spelling || adaptive {
+                        if spelling || defer_hide {
                             let current = weak.upgrade().is_some_and(|state| {
                                 state.incarnation.get() == incarnation
                                     && if spelling {
@@ -653,7 +770,7 @@ impl TextContextMenuState {
                                 return;
                             }
                         }
-                        if spelling || !adaptive {
+                        if spelling || !defer_hide {
                             hide();
                         }
                         on_pressed();
@@ -667,6 +784,7 @@ impl TextContextMenuState {
             button_items,
             spell_check_span,
             hide,
+            owner: weak.clone(),
         }));
         claim_context_menu(
             &self.owner,
@@ -717,37 +835,8 @@ pub(crate) fn with_editable_toolbars(
     Widget::retained_builder(
         TextContextMenuState::new,
         move |state, _, _| {
-            let menu_and_builder = state.menu.borrow().clone().and_then(|menu| {
-                let builder = if menu.spell_check_span.is_some() {
-                    spell_builder.as_ref()
-                } else {
-                    context_builder.as_ref()
-                };
-                builder.map(|builder| (menu, builder.clone()))
-            });
-            let mut portal = OverlayPortal::new(SizedBox::shrink())
-                .role(TransientRole::ContextMenu)
-                .show(menu_and_builder.is_some());
-            // The dismiss hook and overlay are only needed while the menu
-            // shows; a hidden menu costs a field no closures per build.
-            if let Some((menu, builder)) = menu_and_builder {
-                let weak = Rc::downgrade(state);
-                portal = portal
-                    .on_dismiss(move |_| {
-                        if let Some(state) = weak.upgrade() {
-                            state.hide();
-                        }
-                    })
-                    .anchor_rect(Rect::from_origin_size(
-                        menu.anchors.primary_anchor,
-                        Size::ZERO,
-                    ))
-                    // Flutter `_SelectionToolbarWrapper`: a press on the menu
-                    // is not a tap outside the field, which keeps its focus.
-                    .overlay_child_layout_builder(move |context, _| {
-                        crate::TextFieldTapRegion::new(builder(context, &menu)).into()
-                    });
-            }
+            let portal =
+                editable_toolbar_portal(state, context_builder.as_ref(), spell_builder.as_ref());
             Stack::new([
                 child(state.clone()),
                 Positioned::builder()
@@ -765,6 +854,53 @@ pub(crate) fn with_editable_toolbars(
         },
         false,
     )
+}
+
+/// Identifies a hit inside the toolbar itself, not the full overlay host.
+pub(crate) struct TextToolbarSurface;
+
+pub(crate) fn editable_toolbar_portal(
+    state: &Rc<TextContextMenuState>,
+    context_builder: Option<&EditableTextContextMenuBuilder>,
+    spell_builder: Option<&EditableTextContextMenuBuilder>,
+) -> OverlayPortal {
+    let menu_and_builder = state.menu.borrow().clone().and_then(|menu| {
+        let builder = if menu.spell_check_span.is_some() {
+            spell_builder
+        } else {
+            context_builder
+        };
+        builder.map(|builder| (menu, builder.clone()))
+    });
+    let mut portal = OverlayPortal::new(SizedBox::shrink())
+        .role(TransientRole::ContextMenu)
+        .show(menu_and_builder.is_some());
+    // The dismiss hook and overlay are only needed while the menu
+    // shows; a hidden menu costs a field no closures per build.
+    if let Some((menu, builder)) = menu_and_builder {
+        let weak = Rc::downgrade(state);
+        portal = portal
+            .on_dismiss(move |_| {
+                if let Some(state) = weak.upgrade() {
+                    state.hide();
+                }
+            })
+            .anchor_rect(Rect::from_origin_size(
+                menu.anchors.primary_anchor,
+                Size::ZERO,
+            ));
+        // Flutter `_SelectionToolbarWrapper`: a press on the menu is
+        // inside the field's tap region. Retain one actual Builder
+        // so portal placement does not rebuild unaltered artwork.
+        let content = Widget::from(crate::Builder::new(move |context| {
+            Widget::environment_scope(
+                TextToolbarSurface,
+                crate::TextFieldTapRegion::new(builder(context, &menu)).into(),
+            )
+        }));
+        portal = portal.overlay_child_bounds_builder(move |_, _| content.clone());
+    }
+    portal
 }
 
 /// Flutter's `DesktopTextSelectionToolbarLayoutDelegate`: the toolbar's

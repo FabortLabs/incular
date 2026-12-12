@@ -10,6 +10,10 @@ use incular_gestures::{
 
 type Log = Rc<RefCell<Vec<&'static str>>>;
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one field of the routed pointer sample"
+)]
 fn route(
     recognizer: &mut PointerGestureRecognizer,
     base: Instant,

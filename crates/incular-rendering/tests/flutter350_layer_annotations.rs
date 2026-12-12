@@ -1,4 +1,4 @@
-use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_core::{Color, Matrix4, Offset, Point64, Rect, Size, Transform};
 use incular_rendering::{
     Annotation, AnnotationEntry, AnnotationSearchOptions, Canvas, FillRule, FollowerLayer,
     LayerAnchor, LayerId, LayerLink, LayerTree, Path, RRect,
@@ -38,6 +38,136 @@ fn entry(annotation: i32, local_position: Offset) -> AnnotationEntry<i32> {
         annotation,
         local_position,
     }
+}
+
+fn matrix_with_perspective() -> Matrix4 {
+    let mut values = *Matrix4::IDENTITY.columns();
+    values[11] = 0.005;
+    Matrix4::from_columns(values)
+}
+
+#[test]
+fn perspective_annotations_use_all_eight_pinned_corner_probes() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let back = annotated(&mut tree, 0, false);
+    let perspective = matrix_with_perspective()
+        .multiply(Matrix4::rotation_x(-0.2))
+        .multiply(Matrix4::rotation_y(0.2));
+    let projected = tree.create_projective_transform(perspective);
+    let foreground =
+        tree.create_annotated_region(Annotation::new(1_i32), true, Size::new(30., 40.));
+    let origin = Offset::new(10., 20.);
+    assert!(tree.set_annotation_search_options(
+        foreground,
+        AnnotationSearchOptions {
+            opaque: true,
+            offset: origin
+        },
+    ));
+    tree.set_children(root, vec![back, projected]);
+    tree.set_children(projected, vec![foreground]);
+    tree.set_root(root);
+    let _ = tree.flatten();
+
+    for (x, y, hit, expected_x, expected_y) in [
+        (10.0, 19.7, 0, 10.0, 19.7),
+        (10.1, 19.8, 1, 10.0, 20.0),
+        (10.5, 62.8, 0, 10.5, 62.8),
+        (10.6, 62.7, 1, 10.1, 59.9),
+        (42.6, 40.8, 0, 42.6, 40.8),
+        (42.5, 40.9, 1, 39.9, 40.0),
+        (43.5, 63.5, 0, 43.5, 63.5),
+        (43.4, 63.4, 1, 39.9, 59.9),
+    ] {
+        let global = Offset::new(x, y);
+        let published = tree.find_annotation_entries::<i32>(global);
+        assert_eq!(
+            published,
+            tree.find_annotation_entries_in_layer::<i32>(root, global)
+        );
+        let [result] = &published[..] else {
+            panic!("one hit at {global:?}")
+        };
+        assert_eq!(result.annotation, hit, "{global:?}");
+        // Flutter's test-only layer returns the incoming point without
+        // subtracting its region origin. Public AnnotatedRegionLayer
+        // reports the point relative to its own offset like Incular.
+        let point = result.local_position + if hit == 1 { origin } else { Offset::ZERO };
+        assert!(
+            (point.x - expected_x).abs() <= expected_x * 0.005,
+            "{point:?}"
+        );
+        assert!(
+            (point.y - expected_y).abs() <= expected_y * 0.005,
+            "{point:?}"
+        );
+    }
+    let probe = Offset::new(10.1, 19.8);
+    assert!(tree.update_projective_transform(projected, Matrix4::scale(1., 0., 1.)));
+    assert_eq!(tree.find_annotation::<i32>(probe), Some(1));
+    assert_eq!(tree.find_annotation_in_layer::<i32>(root, probe), Some(0));
+    let _ = tree.flatten();
+    assert_eq!(tree.find_annotation::<i32>(probe), Some(0));
+}
+
+#[test]
+fn projected_clips_check_the_local_shape_and_do_not_hit_behind_the_camera() {
+    let mut values = *Matrix4::IDENTITY.columns();
+    values[3] = 0.02;
+    let matrix = Matrix4::from_columns(values);
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let back = annotated(&mut tree, 0, false);
+    let projected = tree.create_projective_transform(matrix);
+    let clip = tree.create_clip_rect_with_coverage(
+        Rect::from_origin_size(Offset::new(-100., -20.), Size::new(120., 40.)),
+        incular_rendering::ClipCoverage::HardEdge,
+    );
+    let front = annotated(&mut tree, 1, true);
+    tree.set_children(root, vec![back, projected]);
+    tree.set_children(projected, vec![clip]);
+    tree.set_children(clip, vec![front]);
+    tree.set_root(root);
+    let _ = tree.flatten();
+
+    let hit = Offset::new(-50., 2.);
+    assert_eq!(
+        tree.find_annotation_entries(hit),
+        [entry(1, Offset::new(-25., 1.))]
+    );
+    // Outside the local rect, at the inverse horizon, or with W < 0.
+    for miss in [
+        Offset::new(20., 2.),
+        Offset::new(50., 2.),
+        Offset::new(150., -2.),
+    ] {
+        assert_eq!(tree.find_annotation_entries(miss), [entry(0, miss)]);
+    }
+}
+
+#[test]
+fn nested_projective_layers_unproject_each_own_xy_plane() {
+    let outer_matrix = matrix_with_perspective().multiply(Matrix4::rotation_x(0.3));
+    let inner_matrix = matrix_with_perspective().multiply(Matrix4::rotation_y(-0.4));
+    let local = Point64::new(25., 35.);
+    let p = outer_matrix.transform_point(inner_matrix.transform_point(local));
+    let global = Offset::new(p.x as f32, p.y as f32);
+    let mut tree = LayerTree::new();
+    let outer = tree.create_projective_transform(outer_matrix);
+    let inner = tree.create_projective_transform(inner_matrix);
+    let mark = annotated(&mut tree, 8, false);
+    tree.set_children(outer, vec![inner]);
+    tree.set_children(inner, vec![mark]);
+    tree.set_root(outer);
+    let _ = tree.flatten();
+    let result = tree.find_annotation_entries::<i32>(global);
+    let [entry] = &result[..] else {
+        panic!("expected the nested annotation")
+    };
+    assert_eq!(entry.annotation, 8);
+    assert!((entry.local_position.x - 25.).abs() < 0.00001);
+    assert!((entry.local_position.y - 35.).abs() < 0.00001);
 }
 
 #[test]

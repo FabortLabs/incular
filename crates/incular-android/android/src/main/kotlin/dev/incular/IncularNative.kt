@@ -4,8 +4,13 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.HapticFeedbackConstants
+import android.view.SoundEffectConstants
 import android.view.Surface
 import android.view.autofill.AutofillManager
+import android.view.inputmethod.InputMethodManager
 
 /**
  * JNI entry points implemented by `incular-android` (`src/shell.rs`), and the static methods
@@ -20,6 +25,15 @@ internal object IncularNative {
     internal const val ICON_UNSET = -1
     internal const val ICON_DARK = 1
     private var context: Context? = null
+    private val frameWakeHandler = Handler(Looper.getMainLooper())
+    private val frameWake = Runnable { nativeWakeFrame() }
+
+    @JvmStatic private external fun nativeWakeFrame()
+
+    @JvmStatic fun setFrameWakeDelay(millis: Int) {
+        frameWakeHandler.removeCallbacks(frameWake)
+        if (millis >= 0) frameWakeHandler.postDelayed(frameWake, millis.toLong())
+    }
 
     /**
      * Starts the app. [context] is the application context, published to Rust through
@@ -70,16 +84,19 @@ internal object IncularNative {
      * The system settings Flutter reports: dark mode, font scale, bold text, reduced motion (animator
      * transition scale 0) and the locale tags in preference order, joined with commas.
      */
-    @JvmStatic external fun nativeSettings(dark: Boolean, textScale: Float, boldText: Boolean, reducedMotion: Boolean, locales: String)
+    @JvmStatic external fun nativeSettings(
+        dark: Boolean, textScale: Float, boldText: Boolean, reducedMotion: Boolean,
+        brieflyShowPassword: Boolean, locales: String,
+    )
 
-    /** 0 resumed, 1 paused, 2 stopped. */
+    /** 0 resumed, 1 paused, 2 stopped, 3 detached. */
     @JvmStatic external fun nativeLifecycle(state: Int)
 
     /** The keyboard's mirror after an edit; a composing start of -1 means none. */
-    @JvmStatic external fun nativeEditingState(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int)
+    @JvmStatic external fun nativeEditingState(client: Long, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int)
 
     /** The keyboard's action key, an `EditorInfo.IME_ACTION_*` value. */
-    @JvmStatic external fun nativeEditorAction(action: Int)
+    @JvmStatic external fun nativeEditorAction(client: Long, action: Int)
 
     /** A hardware key; returns whether Incular took it. */
     @JvmStatic external fun nativeKey(
@@ -87,16 +104,72 @@ internal object IncularNative {
         flags: Int, deviceId: Int,
     ): Boolean
 
+    /** Horizontal key from the current IME, before adapter-local editing. */
+    @JvmStatic external fun nativeImeHorizontalKey(
+        client: Long, left: Boolean, down: Boolean, metaState: Int, repeat: Boolean,
+    ): Boolean
+
     /** The back button; returns false when the app did not use it and the activity should finish. */
     @JvmStatic external fun nativeBack(): Boolean
+
+    /** Predictive Back stage from Android 14+: start, progress, commit or cancel. */
+    @JvmStatic external fun nativeBackGesture(
+        phase: Int, x: Float, y: Float, progress: Float, swipeEdge: Int,
+    ): Boolean
+
+    /** Updates the Activity's native Back registration after Rust commits a frame. */
+    @JvmStatic fun setFrameworkHandlesBack(handles: Boolean) {
+        activity?.setFrameworkHandlesBack(handles)
+    }
+
+    /** Scribe's safe capability query exists on Android 14 and later. */
+    @JvmStatic fun isScribeAvailable(): Boolean {
+        if (Build.VERSION.SDK_INT < 34) return false
+        val view = input ?: return false
+        val manager = view.context.getSystemService(InputMethodManager::class.java)
+        return manager?.isStylusHandwritingAvailable == true
+    }
+
+    /** Run only after Rust has sent the editor's current input commands. */
+    @JvmStatic fun startScribe() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val view = input ?: return
+        view.context.getSystemService(InputMethodManager::class.java)?.startStylusHandwriting(view)
+    }
+
+    @JvmStatic fun playSystemClick() {
+        activity?.window?.decorView?.playSoundEffect(SoundEffectConstants.CLICK)
+    }
+
+    /** Ordinals are defined by the Rust JNI bridge, not by the SDK constants. */
+    @JvmStatic fun performFrameworkHaptic(kind: Int) {
+        val effect = when (kind) {
+            0 -> HapticFeedbackConstants.LONG_PRESS
+            1 -> HapticFeedbackConstants.VIRTUAL_KEY
+            2 -> HapticFeedbackConstants.KEYBOARD_TAP
+            3 -> HapticFeedbackConstants.CONTEXT_CLICK
+            4 -> HapticFeedbackConstants.CLOCK_TICK
+            5 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.CONFIRM else return
+            6 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.KEYBOARD_TAP else return
+            7 -> if (Build.VERSION.SDK_INT >= 30) HapticFeedbackConstants.REJECT else return
+            else -> return
+        }
+        activity?.window?.decorView?.performHapticFeedback(effect)
+    }
 
     /** Applies the style Rust asked for; see `IncularActivity.applySystemUiOverlayStyle`. */
     @JvmStatic fun setSystemUiOverlayStyle(statusIcons: Int, navIcons: Int, statusColor: Int, navColor: Int, flags: Int) {
         activity?.applySystemUiOverlayStyle(statusIcons, navIcons, statusColor, navColor, flags)
     }
 
-    @JvmStatic fun showTextInput(inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
-        input?.attach(inputType, imeOptions, text, selStart, selEnd, compStart, compEnd, languageTags)
+    @JvmStatic fun finishAfterDeferredBack() {
+        activity?.finish()
+    }
+
+    internal fun isCurrentInput(view: IncularInputView): Boolean = input === view
+
+    @JvmStatic fun showTextInput(client: Long, inputType: Int, imeOptions: Int, text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int, languageTags: String?) {
+        input?.attach(client, inputType, imeOptions, text, selStart, selEnd, compStart, compEnd, languageTags)
     }
 
     @JvmStatic fun updateTextInput(text: String, selStart: Int, selEnd: Int, compStart: Int, compEnd: Int) {

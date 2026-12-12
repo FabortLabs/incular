@@ -26,6 +26,9 @@ pub struct PointerRouteId {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoutedPointerEvent {
     pub event: RawPointerEvent,
+    /// Affine mapping when representable. In a projective widget route,
+    /// the event already carries the exact local coordinates without an
+    /// affine approximation in this field.
     pub transform: Option<Transform>,
 }
 

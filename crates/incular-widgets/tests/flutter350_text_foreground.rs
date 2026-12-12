@@ -15,6 +15,7 @@ fn glyph_color(child: impl Into<Widget>) -> Color {
     tree.layout(Constraints::loose(Size::new(600., 80.)))
         .unwrap();
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .find_map(|cmd| match cmd {
@@ -94,6 +95,7 @@ fn rich_spans_paint_their_own_explicit_foregrounds() {
         .unwrap();
     let colors: Vec<_> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -123,7 +125,110 @@ fn foreground_only_update_repaints_without_reshaping_or_replacing_text() {
     assert_eq!(tree.root_layout_size(), measured);
     assert_eq!(tree.render_id(root), render);
     assert_eq!(tree.diagnostics().layouts, layouts);
-    assert!(display.commands().iter().any(|command| matches!(
+    assert!(display.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::GlyphRun { color, .. } if *color == BLUE
+    )));
+}
+
+#[test]
+fn a_uniform_inline_span_foreground_overrides_the_inherited_widget_style() {
+    use incular_text::{TextForegroundBlend, TextSpan, WidgetSpan};
+    use incular_widgets::SizedBox;
+
+    let inherited = TextStyle::new().color(RED);
+    for blend in [TextForegroundBlend::SrcOver, TextForegroundBlend::Clear] {
+        let label = Text::rich(
+            TextSpan::new("Uniform ")
+                .style(TextStyle::new().foreground_with_blend(BLUE, blend))
+                .child(WidgetSpan::new(1))
+                .child(TextSpan::new("style")),
+        )
+        .inline_child(1, SizedBox::square(20.))
+        .text_direction(TextDirection::Ltr);
+        let mut tree = WidgetTree::new();
+        tree.mount(DefaultTextStyle::new(inherited.clone(), label).into())
+            .unwrap();
+        tree.layout(Constraints::loose(Size::new(600., 80.)))
+            .unwrap();
+        let display = tree.try_paint().unwrap();
+        let runs: Vec<_> = display
+            .expanded()
+            .commands()
+            .iter()
+            .filter_map(|cmd| match cmd {
+                PaintCommand::GlyphRun { color, .. } => {
+                    Some((Some(*color), TextForegroundBlend::SrcOver))
+                }
+                PaintCommand::ClearGlyphRun { .. } => Some((None, TextForegroundBlend::Clear)),
+                _ => None,
+            })
+            .collect();
+        assert!(!runs.is_empty());
+        assert!(
+            runs.iter().all(|&(color, mode)| {
+                mode == blend && color == (blend == TextForegroundBlend::SrcOver).then_some(BLUE)
+            }),
+            "{blend:?}: {runs:?}"
+        );
+    }
+}
+
+#[test]
+fn brush_foreground_preserves_paint_precedence_and_uses_one_paragraph_coordinate_space() {
+    use incular_core::Offset;
+    use incular_rendering::{BlendMode, Brush, GradientStops, LinearGradient, Paint};
+    use incular_text::{TextForegroundPaintError, TextSpan};
+
+    let gradient = LinearGradient::new(
+        Offset::ZERO,
+        Offset::new(50., 0.),
+        GradientStops::from_colors(&[RED, BLUE], None).unwrap(),
+    );
+    let paint = Paint::new()
+        .brush(gradient.clone())
+        .stroke()
+        .stroke_width(2.);
+    let outline = TextStyle::new()
+        .try_foreground_paint(paint.clone())
+        .unwrap();
+    assert_eq!(outline.get_text_style().foreground_paint, Some(&paint));
+    assert_eq!(
+        outline
+            .merge(&TextStyle::new().color(BLUE))
+            .foreground_paint
+            .as_deref(),
+        Some(&paint),
+    );
+    assert!(outline.clone().color(BLUE).foreground_paint.is_none());
+    assert!(
+        outline
+            .lerp(&TextStyle::new().color(BLUE), 0.5)
+            .foreground_paint
+            .is_none()
+    );
+    assert_eq!(
+        TextStyle::new()
+            .try_foreground_paint(Paint::new().blend_mode(BlendMode::Multiply))
+            .err(),
+        Some(TextForegroundPaintError::UnsupportedBlendMode),
+    );
+
+    let label = Text::rich(
+        TextSpan::new("Outlines")
+            .style(outline)
+            .child(TextSpan::new(" solid").style(TextStyle::new().foreground(BLUE))),
+    )
+    .text_direction(TextDirection::Ltr);
+    let mut tree = WidgetTree::new();
+    tree.mount(label.into()).unwrap();
+    tree.layout(Constraints::loose(Size::new(600., 80.)))
+        .unwrap();
+    let display = tree.try_paint().unwrap();
+    assert!(display.expanded().commands().iter().any(|cmd| matches!(cmd,
+        PaintCommand::StrokePath { path, brush: Brush::LinearGradient(actual), stroke }
+            if *actual == gradient && stroke.width == 2. && path.bounds().unwrap().size.width > 20.
+    )));
+    assert!(display.expanded().commands().iter().any(|cmd| matches!(cmd,
+        PaintCommand::GlyphRun { color, .. } if *color == BLUE
     )));
 }

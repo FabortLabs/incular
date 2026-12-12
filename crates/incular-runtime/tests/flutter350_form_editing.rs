@@ -18,6 +18,7 @@ struct Editor {
     field: Rc<FormField>,
     controller: TextEditingController,
     saved: Rc<RefCell<Vec<String>>>,
+    changed: Rc<RefCell<Vec<String>>>,
 }
 
 impl Editor {
@@ -25,13 +26,18 @@ impl Editor {
         let controller = TextEditingController::new();
         let form = Form::new();
         let saved = Rc::new(RefCell::new(Vec::new()));
+        let changed = Rc::new(RefCell::new(Vec::new()));
         let field = Rc::new(form.register(controller.clone()).on_saved({
             let saved = saved.clone();
             move |value| saved.borrow_mut().push(value)
         }));
         let editing = Widget::from(EditableText::new(controller.clone()).on_changed({
             let field = field.clone();
-            move |_| field.notify_user_interaction()
+            let changed = changed.clone();
+            move |value| {
+                changed.borrow_mut().push(value.to_owned());
+                field.notify_user_interaction();
+            }
         }))
         .with_key("form input");
         let mut runtime = Runtime::new(
@@ -48,6 +54,7 @@ impl Editor {
             field,
             controller,
             saved,
+            changed,
         }
     }
 
@@ -122,6 +129,20 @@ fn save_calls_the_field_with_current_text_immediately_including_empty() {
     assert!(editor.controller.text().is_empty());
     assert!(editor.form.save());
     assert_eq!(*editor.saved.borrow(), ["Test", ""]);
+}
+
+#[test]
+fn form_edit_callback_is_synchronous_for_typing_and_removing_the_value() {
+    let mut editor = Editor::new();
+    assert!(editor.changed.borrow().is_empty());
+    editor.focus();
+    assert!(editor.changed.borrow().is_empty());
+    editor.type_text("Test");
+    assert_eq!(*editor.changed.borrow(), ["Test"]);
+    editor.key(Code::KeyA, Modifiers::CONTROL);
+    assert_eq!(*editor.changed.borrow(), ["Test"]);
+    editor.key(Code::Backspace, Modifiers::empty());
+    assert_eq!(*editor.changed.borrow(), ["Test", ""]);
 }
 
 struct BlurForm {
@@ -311,6 +332,68 @@ fn replace_form_input(runtime: &mut Runtime, value: &str) {
 
 fn runtime_shows(runtime: &Runtime, key: &str) -> bool {
     runtime.tree().element_with_key(&Key::from(key)).is_some()
+}
+
+#[test]
+fn form_validation_mode_controls_when_invalid_edits_appear_in_the_ui() {
+    let form = Form::new();
+    let state = form.register_value(Some(String::new()));
+    let controller = TextEditingController::new();
+    let editor = Widget::from(EditableText::new(controller.clone()).on_changed({
+        let state = state.clone();
+        move |text| state.did_change(text.to_owned())
+    }))
+    .with_key("editable-form");
+    let scene = |mode| {
+        let field = GenericFormField::new({
+            let editor = editor.clone();
+            let state = state.clone();
+            move |_: Option<&String>| {
+                let error = state.error_text().map_or_else(
+                    || incular_widgets::SizedBox::shrink().into(),
+                    |error| Widget::from(Text::new(error.clone())).with_key(error.as_str()),
+                );
+                Column::new([editor.clone(), error])
+            }
+        })
+        .state(state.clone())
+        .validator(|value| Some(format!("{}/error", value.map_or("", String::as_str))));
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            form.clone().autovalidate_mode(mode).child(field),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(AutovalidateMode::Disabled)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    form_frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    for value in ["Test", ""] {
+        let error = format!("{value}/error");
+        form.reset();
+        controller.set_text("");
+        runtime
+            .schedule_update(root, scene(AutovalidateMode::Disabled))
+            .unwrap();
+        form_frame(&mut runtime);
+        focus_form_input(&mut runtime, "editable-form");
+        replace_form_input(&mut runtime, value);
+        form_frame(&mut runtime);
+        assert!(!runtime_shows(&runtime, &error));
+        assert!(!form.validate());
+        form_frame(&mut runtime);
+        assert!(runtime_shows(&runtime, &error));
+
+        form.reset();
+        controller.set_text("");
+        runtime
+            .schedule_update(root, scene(AutovalidateMode::Always))
+            .unwrap();
+        form_frame(&mut runtime);
+        focus_form_input(&mut runtime, "editable-form");
+        replace_form_input(&mut runtime, value);
+        form_frame(&mut runtime);
+        assert!(runtime_shows(&runtime, &error));
+    }
 }
 
 #[test]
@@ -595,4 +678,470 @@ fn a_standalone_field_may_have_zero_area() {
         runtime.tree().element_bounds(node).unwrap().size,
         Size::ZERO
     );
+}
+
+#[test]
+fn field_controller_replacement_preserves_focus_and_detaches_old_observers() {
+    let form = Form::new();
+    let field = Rc::new(form.register(TextEditingController::new()));
+    let scene = |controller: TextEditingController| {
+        let editable = Widget::from(EditableText::new(controller).on_changed({
+            let field = field.clone();
+            move |_| field.notify_user_interaction()
+        }))
+        .with_key("replace-controller");
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            form.clone().child(editable),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(field.controller())).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    form_frame(&mut runtime);
+    focus_form_input(&mut runtime, "replace-controller");
+    let focused = runtime.focused_element().unwrap();
+    let root = runtime.tree().root().unwrap();
+    let registration = form.fields().pop().unwrap();
+    let check = |runtime: &Runtime, text| {
+        assert_eq!(runtime.focused_element(), Some(focused));
+        assert_eq!(
+            runtime.tree().text_controller(focused).unwrap().text(),
+            text
+        );
+        assert_eq!(registration.value::<String>().as_deref(), Some(text));
+    };
+    check(&runtime, "");
+
+    let first = TextEditingController::with_text("Foo");
+    runtime
+        .schedule_update(root, scene(field.replace_controller(Some(first.clone()))))
+        .unwrap();
+    form_frame(&mut runtime);
+    check(&runtime, "Foo");
+    first.set_text("Wobble");
+    check(&runtime, "Wobble");
+    replace_form_input(&mut runtime, "Wibble");
+    check(&runtime, "Wibble");
+    assert_eq!(first.text(), "Wibble");
+
+    let second = TextEditingController::with_text("Bar");
+    runtime
+        .schedule_update(root, scene(field.replace_controller(Some(second.clone()))))
+        .unwrap();
+    form_frame(&mut runtime);
+    check(&runtime, "Bar");
+    second.set_text("Xyzzy");
+    check(&runtime, "Xyzzy");
+    let revision = form.revision();
+    first.set_text("Plugh");
+    assert_eq!(
+        form.revision(),
+        revision,
+        "old controller is no longer observed"
+    );
+    check(&runtime, "Xyzzy");
+
+    let editing = second.value();
+    let independent = field.replace_controller(None);
+    assert_eq!(independent.value(), editing);
+    runtime.schedule_update(root, scene(independent)).unwrap();
+    form_frame(&mut runtime);
+    check(&runtime, "Xyzzy");
+    replace_form_input(&mut runtime, "Plover");
+    check(&runtime, "Plover");
+    assert_eq!(first.text(), "Plugh");
+    assert_eq!(second.text(), "Xyzzy");
+}
+
+#[test]
+fn editing_the_first_form_field_updates_errors_on_the_second() {
+    use incular_widgets::ListView;
+
+    let form = Form::new().autovalidate_mode(AutovalidateMode::Always);
+    let first = form.register_value(Some(String::new()));
+    let second = form.register_value(Some(String::new()));
+    let field = |state: incular_widgets::FormFieldState<String>, key: &'static str| {
+        let editor = Widget::from(EditableText::new(TextEditingController::new()).on_changed({
+            let state = state.clone();
+            move |value| state.did_change(value.to_owned())
+        }))
+        .with_key(key);
+        GenericFormField::new({
+            let state = state.clone();
+            move |_: Option<&String>| {
+                let error = state.error_text().map_or_else(
+                    || incular_widgets::SizedBox::shrink().into(),
+                    |error| Widget::from(Text::new(error.clone())).with_key(error.as_str()),
+                );
+                Column::new([editor.clone(), error])
+            }
+        })
+        .state(state)
+    };
+    let a = field(first.clone(), "field-a");
+    let b = field(second.clone(), "field-b").validator({
+        let first = first.clone();
+        move |_| Some(format!("{}/error", first.value().unwrap_or_default()))
+    });
+    let scene = Directionality::new(TextDirection::Ltr, form.child(ListView::new([a, b])));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    form_frame(&mut runtime);
+    focus_form_input(&mut runtime, "field-a");
+    for text in ["Test", ""] {
+        replace_form_input(&mut runtime, text);
+        form_frame(&mut runtime);
+        assert_eq!(first.value().as_deref(), Some(text));
+        assert_eq!(second.error_text(), Some(format!("{text}/error")));
+        assert!(runtime_shows(&runtime, &format!("{text}/error")));
+    }
+}
+
+#[test]
+fn removing_a_focused_invalid_form_field_revokes_it_before_reset_save_and_validate() {
+    let form = Form::new();
+    let saved = Rc::new(RefCell::new(Vec::<String>::new()));
+    let controller = TextEditingController::new();
+    let scene = |remove| {
+        let editor = Widget::from(EditableText::new(controller.clone()).on_changed({
+            let form = form.clone();
+            move |text| {
+                if let Some(field) = form.fields().first() {
+                    let _ = field.did_change(text.to_owned());
+                }
+            }
+        }))
+        .with_key("removed-field");
+        let child: Widget = if remove {
+            incular_widgets::SizedBox::shrink().into()
+        } else {
+            GenericFormField::new(move |_: Option<&String>| editor.clone())
+                .initial_value(String::new())
+                .on_saved({
+                    let saved = saved.clone();
+                    move |text| saved.borrow_mut().push(text)
+                })
+                .validator(|value| {
+                    value
+                        .is_some_and(|value| !value.is_empty())
+                        .then(|| "yes".into())
+                })
+                .into()
+        };
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            form.clone().child(child),
+        ))
+    };
+    let mut runtime = Runtime::new(scene(false)).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    form_frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    focus_form_input(&mut runtime, "removed-field");
+    let focused = runtime.focused_element();
+    let registration = form.fields().pop().unwrap();
+    assert!(form.validate());
+    assert!(saved.borrow().is_empty());
+    replace_form_input(&mut runtime, "Test");
+    assert!(!form.validate());
+    assert!(saved.borrow().is_empty());
+    assert!(
+        !form.save(),
+        "last validation was invalid, but save still invokes the callback"
+    );
+    assert_eq!(*saved.borrow(), ["Test"]);
+
+    runtime.schedule_update(root, scene(true)).unwrap();
+    form_frame(&mut runtime);
+    assert_ne!(runtime.focused_element(), focused);
+    assert!(form.fields().is_empty());
+    assert_eq!(registration.is_valid(), None);
+    form.reset();
+    assert!(form.save());
+    assert!(form.validate());
+    assert_eq!(*saved.borrow(), ["Test"]);
+}
+
+#[test]
+fn form_initial_text_reaches_the_focused_platform_editor_with_or_without_a_caller_controller() {
+    use incular_platform::TextInputCommand;
+
+    for external in [false, true] {
+        let form = Form::new();
+        let controller = external.then(|| TextEditingController::with_text("hello"));
+        let field = Rc::new(match &controller {
+            Some(controller) => form.register(controller.clone()),
+            None => form.register_text("hello"),
+        });
+        let editable = Widget::from(EditableText::new(field.controller()).on_changed({
+            let field = field.clone();
+            move |_| field.notify_user_interaction()
+        }))
+        .with_key("initial-field");
+        let root = Directionality::new(TextDirection::Ltr, form.clone().child(editable));
+        let mut runtime = Runtime::new(root.into()).unwrap();
+        runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+        form_frame(&mut runtime);
+        focus_form_input(&mut runtime, "initial-field");
+        assert!(
+            runtime
+                .take_text_input_commands()
+                .iter()
+                .any(|command| matches!(
+                    command, TextInputCommand::SetClient { state, .. } if &*state.text == "hello"
+                ))
+        );
+        let focus = runtime.focused_element().unwrap();
+        let registration = form.fields().pop().unwrap();
+        assert_eq!(registration.value::<String>().as_deref(), Some("hello"));
+        assert_eq!(
+            runtime.tree().text_controller(focus).unwrap().text(),
+            "hello"
+        );
+        replace_form_input(&mut runtime, "world");
+        form_frame(&mut runtime);
+        assert_eq!(registration.value::<String>().as_deref(), Some("world"));
+        assert_eq!(
+            runtime.tree().text_controller(focus).unwrap().text(),
+            "world"
+        );
+        if let Some(controller) = controller {
+            assert_eq!(controller.text(), "world");
+        }
+    }
+}
+
+#[test]
+fn live_form_reset_restores_the_registered_initial_controller_value() {
+    use incular_platform::TextInputCommand;
+
+    let form = Form::new();
+    let controller = TextEditingController::with_text("Plover");
+    let _field = form.register(controller.clone());
+    let editing = Widget::from(EditableText::new(controller.clone())).with_key("reset-field");
+    let root = Directionality::new(TextDirection::Ltr, form.clone().child(editing));
+    let mut runtime = Runtime::new(root.into()).unwrap();
+    form_frame(&mut runtime);
+    focus_form_input(&mut runtime, "reset-field");
+    let focused = runtime.focused_element().unwrap();
+    let registration = form.fields().pop().unwrap();
+    controller.set_text("Xyzzy");
+    form_frame(&mut runtime);
+    assert_eq!(registration.value::<String>().as_deref(), Some("Xyzzy"));
+    assert_eq!(
+        runtime.tree().text_controller(focused).unwrap().text(),
+        "Xyzzy"
+    );
+    let _ = runtime.take_text_input_commands();
+
+    form.reset();
+    form_frame(&mut runtime);
+    assert_eq!(registration.value::<String>().as_deref(), Some("Plover"));
+    assert_eq!(controller.text(), "Plover");
+    assert_eq!(
+        runtime.tree().text_controller(focused).unwrap().text(),
+        "Plover"
+    );
+    assert_eq!(runtime.focused_element(), Some(focused));
+    assert!(
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(
+                command, TextInputCommand::Update { state, .. } if &*state.text == "Plover"
+            ))
+    );
+}
+
+#[test]
+fn standalone_form_field_autovalidation_has_the_correct_initial_timing() {
+    use incular_semantics::SemanticValidationResult;
+    use std::cell::Cell;
+
+    for (mode, expected) in [
+        (
+            AutovalidateMode::OnUserInteraction,
+            SemanticValidationResult::Valid,
+        ),
+        (AutovalidateMode::Always, SemanticValidationResult::Invalid),
+    ] {
+        let observed = Rc::new(Cell::new(None));
+        let validations = Rc::new(Cell::new(0));
+        let field = GenericFormField::new(|_: Option<&String>| incular_widgets::SizedBox::shrink())
+            .initial_value("foo".to_owned())
+            .autovalidate_mode(mode)
+            .validator({
+                let validations = validations.clone();
+                move |value| {
+                    validations.set(validations.get() + 1);
+                    Some(format!("{}/error", value.unwrap()))
+                }
+            })
+            .wrap_with_semantics({
+                let observed = observed.clone();
+                move |child, state| {
+                    observed.set(Some(state));
+                    child
+                }
+            });
+        let mut runtime = Runtime::new(field.into()).unwrap();
+        form_frame(&mut runtime);
+        assert_eq!(observed.get(), Some(expected));
+        assert_eq!(
+            validations.get(),
+            usize::from(mode == AutovalidateMode::Always)
+        );
+    }
+}
+
+fn mounted_form_editor(field: Rc<FormField>, input: &'static str) -> Widget {
+    let editor = Widget::from(EditableText::new(field.controller()).on_changed({
+        let field = field.clone();
+        move |_| field.notify_user_interaction()
+    }))
+    .with_key(input);
+    incular_widgets::Builder::new(move |_| {
+        let error = field.error().map(|error| {
+            Widget::from(Text::new(error.clone())).with_key(format!("{input}:{error}").as_str())
+        });
+        Column::new(std::iter::once(editor.clone()).chain(error)).into()
+    })
+    .into()
+}
+
+#[test]
+fn first_user_edit_validates_all_fields_after_silent_rebuilds() {
+    let form = Form::new().autovalidate_mode(AutovalidateMode::OnUserInteraction);
+    let fields = ["input-a", "input-b", "input-c"].map(|key| {
+        mounted_form_editor(
+            Rc::new(
+                form.register_text("foo")
+                    .validator(|value| Some(format!("error/{value}"))),
+            ),
+            key,
+        )
+    });
+    let scene = || {
+        Widget::from(Directionality::new(
+            TextDirection::Ltr,
+            form.clone().child(Column::new(fields.clone())),
+        ))
+    };
+    let mut runtime = Runtime::new(scene()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    form_frame(&mut runtime);
+    let root = runtime.tree().root().unwrap();
+    runtime.schedule_update(root, scene()).unwrap();
+    form_frame(&mut runtime);
+    for key in ["input-a", "input-b", "input-c"] {
+        assert!(!runtime_shows(&runtime, &format!("{key}:error/foo")));
+    }
+    focus_form_input(&mut runtime, "input-a");
+    replace_form_input(&mut runtime, "");
+    form_frame(&mut runtime);
+    for label in ["input-a:error/", "input-b:error/foo", "input-c:error/foo"] {
+        assert!(runtime_shows(&runtime, label));
+    }
+}
+
+#[test]
+fn form_always_validation_displays_the_error_before_the_first_edit() {
+    let form = Form::new().autovalidate_mode(AutovalidateMode::Always);
+    let state = form.register_value(Some(String::new()));
+    let field = GenericFormField::new({
+        let state = state.clone();
+        move |_: Option<&String>| {
+            state.error_text().map_or_else(
+                || incular_widgets::SizedBox::shrink().into(),
+                |error| Widget::from(Text::new(error.clone())).with_key(error.as_str()),
+            )
+        }
+    })
+    .state(state)
+    .validator(|value| Some(format!("error/{}", value.map_or("", String::as_str))));
+    let scene = Directionality::new(TextDirection::Ltr, form.child(field));
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    form_frame(&mut runtime);
+    form_frame(&mut runtime);
+    assert!(runtime_shows(&runtime, "error/"));
+}
+
+#[test]
+fn reset_clears_user_validation_until_the_next_actual_edit() {
+    let form = Form::new().autovalidate_mode(AutovalidateMode::OnUserInteraction);
+    let field = Rc::new(
+        form.register_text("foo")
+            .validator(|value| Some(format!("{value}/error"))),
+    );
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        form.clone()
+            .child(mounted_form_editor(field.clone(), "reset-interaction")),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Windows);
+    form_frame(&mut runtime);
+    assert!(!runtime_shows(&runtime, "reset-interaction:foo/error"));
+    focus_form_input(&mut runtime, "reset-interaction");
+    replace_form_input(&mut runtime, "bar");
+    form_frame(&mut runtime);
+    assert!(runtime_shows(&runtime, "reset-interaction:bar/error"));
+
+    form.reset();
+    form_frame(&mut runtime);
+    assert_eq!(field.controller().text(), "foo");
+    assert!(!field.has_interacted_by_user());
+    assert!(!runtime_shows(&runtime, "reset-interaction:foo/error"));
+    assert!(!runtime_shows(&runtime, "reset-interaction:bar/error"));
+    replace_form_input(&mut runtime, "baz");
+    form_frame(&mut runtime);
+    assert!(runtime_shows(&runtime, "reset-interaction:baz/error"));
+}
+
+#[test]
+fn layout_validation_and_save_can_read_an_over_limit_active_composition() {
+    use incular_platform::TextInputState;
+    use incular_widgets::{LengthLimitingTextInputFormatter, MaxLengthEnforcement};
+
+    let form = Form::new();
+    let saved = Rc::new(RefCell::new(Vec::<String>::new()));
+    let field = form
+        .register_text("")
+        .validator(|text| (text.len() > 5).then(|| "Exceeded".into()))
+        .on_saved({
+            let saved = saved.clone();
+            move |text| saved.borrow_mut().push(text)
+        });
+    let controller = field.controller();
+    let editable = EditableText::new(controller.clone()).input_formatter(
+        LengthLimitingTextInputFormatter::with_enforcement(
+            5,
+            MaxLengthEnforcement::TruncateAfterCompositionEnds,
+        ),
+    );
+    let scene = Directionality::new(
+        TextDirection::Ltr,
+        form.clone()
+            .child(Widget::from(editable).with_key("composing-field")),
+    );
+    let mut runtime = Runtime::new(scene.into()).unwrap();
+    form_frame(&mut runtime);
+    focus_form_input(&mut runtime, "composing-field");
+    runtime.handle_text_editing_state(TextInputState {
+        text: "123456".into(),
+        selection_start: 5,
+        selection_end: 5,
+        composing: Some((2, 5)),
+    });
+    assert_eq!(
+        controller
+            .value()
+            .composing
+            .map(|span| (span.start, span.end)),
+        Some((2, 5))
+    );
+    assert!(form.save());
+    assert_eq!(*saved.borrow(), ["123456"]);
+    assert!(!form.validate());
+    assert_eq!(field.error().as_deref(), Some("Exceeded"));
 }

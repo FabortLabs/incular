@@ -20,7 +20,8 @@ fn bounds() -> Constraints {
 /// The alpha of the red overlay painted this frame, if any.
 fn overlay_alpha(runtime: &mut Runtime, now: Instant) -> u8 {
     let (list, _) = runtime.run_frame_at(bounds(), now).expect("frame");
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::RRect {
@@ -66,7 +67,7 @@ fn ripples(runtime: &mut Runtime, now: Instant) -> Vec<(Offset, f32, u8)> {
     let mut translation = Offset::ZERO;
     let mut stack = Vec::new();
     let mut circles = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 stack.push(translation);

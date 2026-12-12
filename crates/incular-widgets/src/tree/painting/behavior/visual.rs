@@ -60,8 +60,12 @@ impl WidgetTree {
                     cache.extend_from(&painter.paint(size));
                 }
                 cache.extend_from(display_list);
+                cache.set_picture_cache_hints(display_list.picture_cache_hints());
             }
-            RenderKind::Colored { color, is_anti_alias } => {
+            RenderKind::Colored {
+                color,
+                is_anti_alias,
+            } => {
                 if size.width > 0. && size.height > 0. {
                     let rect = Rect::from_origin_size(Offset::ZERO, size);
                     cache.push(if is_anti_alias {
@@ -98,7 +102,10 @@ impl WidgetTree {
                     });
                 }
                 if let Some(border) = border {
-                    cache.push(PaintCommand::Border { rrect: RRect::new(rect, radius), border });
+                    cache.push(PaintCommand::Border {
+                        rrect: RRect::new(rect, radius),
+                        border,
+                    });
                 }
             }
             RenderKind::Banner {
@@ -184,6 +191,15 @@ impl WidgetTree {
                         brush: base.into(),
                     });
                 }
+            }
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(ref cell),
+            } => {
+                let list =
+                    crate::painting_effects::custom_paint::guarded_paint(cell.type_name(), || {
+                        cell.read(|render| render.paint(size)).unwrap_or_default()
+                    });
+                cache.extend_from(&list);
             }
             _ => unreachable!("visual paint received a non-visual render kind"),
         }

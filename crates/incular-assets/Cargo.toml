@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-assets"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -24,14 +26,10 @@ path = "src/lib.rs"
 [dependencies]
 base64 = { workspace = true }
 flate2 = { workspace = true }
+futures-channel = { workspace = true }
 futures-core = { workspace = true }
 incular-core = { workspace = true }
 serde_json = { workspace = true }
-
-[features]
-# Development-only hot-reload asset invalidation hooks. Off keeps builds
-# identical; nothing here changes the runtime when the feature is disabled.
-hot-reload = []
 
 [package.metadata.docs.rs]
 all-features = true

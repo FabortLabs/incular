@@ -257,11 +257,29 @@ retargeting an already open submenu when the root choice changes.
 The retained surface tests verify both opposite settings and the
 live update.
 
-These remain partial. The Flutter originals inspect the actual
-nearest versus outer Overlay theater when two Overlay hosts are
-present. Incular's layout portal still uses the owning view as its
-layout coordinate space, and the retained parent-surface observation
-does not prove separate Overlay hosts, clipping, or relative bounds.
+The original cases now pair the actual selected Overlay. A mounted
+regression nests a translated 160 × 110 overlay inside an 800 × 600
+root. The former baseline gave the nearest-overlay menu 800 × 600
+bounds and a view-space anchor at (60,75), instead of 160 × 110 and
+the overlay-local (20,25). Both builders now receive the selected
+host's size and local geometry even when their settings disagree. A
+real pointer tap opens the submenu, and its item straddles the inner
+host's right edge. Paint commands and delivered taps agree one
+logical pixel on each side of that edge: both sides under root mode,
+only the inside under nearest mode. Without a measured Overlay, a
+menu remains eligible for automatic desktop popup presentation.
+
+Both pinned originals and 23 focused native tests passed:
+
+```sh
+bash audits/flutter-3.50.0-parity/run-reference-linux.sh upstream widgets/raw_menu_anchor_test.dart \
+  'Content is shown in the root overlay when useRootOverlay is true' \
+  'Content is shown in the nearest ancestor overlay when useRootOverlay is false'
+cargo test --locked --offline -j1 -p incular-runtime \
+  --test flutter350_overlay_portal_sizing --test flutter350_raw_menu_geometry \
+  --test flutter350_raw_menu_inherited_state --test flutter350_raw_menu_outside_consumption \
+  -- --test-threads=1
+```
 
 ### Group state and focus after closeChildren
 
@@ -354,22 +372,33 @@ Each callback executes once, and neither invocation closes the menu.
 The Rust typed command selects the registry entry by identity and
 preserves each invocation's callback through type erasure.
 
-### Remaining raw menu registration gaps
+### Anchor and group diagnostics and panel clipping
 
-All registrations in the pinned raw_menu_anchor_test.dart now have
-an explicit disposition. Three separate buckets are still open:
+Pinned :1805 and :1830 compare exact visible diagnostics. The anchor
+opens a mounted overlay and reports has focusNode and use nearest
+overlay in order. The group reports has controller. The Rust
+diagnostics carry the types of those properties, but do not retain or
+expose the controller or node. A separate control omits the focus
+property when absent and reports use root overlay when opted in.
 
-- `:1805`/`:1830` pass on Flutter and assert its exact
-  DiagnosticPropertiesBuilder output. The native anchor/group
-  descriptors do not expose that property listing.
-- `:1847` verifies the test helper Panel's default AntiAlias and an
-  explicit HardEdge override, not a default owned by RawMenuAnchor.
-  Incular accepts caller-built panels, but this fixture's explicit
-  clip behavior has not been paired here. No default menu border or
-  extra clip was added to match a test helper.
-- `:3138` overrides Dart's non-final MenuController methods through
-  subclassing. The native concrete, cloneable handle supports app
-  wrappers and request callbacks, but has no drop-in subclass
-  equivalent; this exact case remains reference-only.
+Pinned :1847 compares the caller-owned panel, not a RawMenuAnchor
+default. The same open native panel mounts with the helper's default
+anti-alias ClipPath, then updates to hard edge without losing its
+element or closing. The mounted Container updates both the clip node
+and retained paint coverage; no border draw is added. Nineteen
+focused native geometry, inherited-state and traversal checks passed.
 
-The separate-overlay theater cases remain partial, as noted above.
+### MenuController operation overrides
+
+Pinned :3138 now pairs. An application-defined controller delegate
+replaces subclass overrides on the same native handle passed to
+RawMenuAnchor. Programmatic open calls its override once and mounts
+the real panel; closing through the inherited controller lookup
+calls the close override once and removes the panel.
+
+The default operations are explicit one-shot Rust requests. An
+additional mounted control changes the relative open position and
+omits an initial close. Resuming the normal close still invokes the
+anchor's close-request callback exactly once. Internal anchor-tree
+dismissal keeps its existing behavior. Twenty selected runtime checks
+passed, including inherited controller lookup and outside taps.

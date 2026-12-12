@@ -11,6 +11,7 @@ and [`Restoration`](/docs/api/application/restoration).
 | Constructor | When to use |
 | --- | --- |
 | `new(build)` | Default window options, no restoration |
+| `with_explicit_views(build)` | Require a `View` or `ViewCollection` root |
 | `new_with_options(options, build)` | Custom title/size/chrome |
 | `new_with_restoration(options, config, build)` | Persist state across launches |
 | `new_restorable(id, kind, options, config, build)` | Stable primary-window identity |
@@ -20,6 +21,13 @@ and [`Restoration`](/docs/api/application/restoration).
 
 The build closure takes `&mut BuildContext` and returns the root [`Widget`](/docs/api/layout-widgets/widget). It
 re-runs when state or environment it read changes. Keep it side-effect free.
+
+Use `Application::with_explicit_views(|_| View::primary(child()))` when the
+root must explicitly own its views. The builder can also return a
+`ViewCollection`, including an empty one. Ordinary widget roots are
+rejected by the compiler at this entry point; `Application::new` still
+accepts them. An empty collection paints nothing and retains the primary
+native host window.
 
 ```rust
 use incular::prelude::*;
@@ -228,3 +236,12 @@ let card = preview.build().wrap(Text::new("A preview"));
 
 This API composes a supplied widget. It does not discover source annotations
 or start a preview server.
+
+
+## Flutter-compatible embedders
+
+`Application::bind_flutter_system_channel(&application, &inbound)` registers the
+optional `flutter/system` handler. Pass the same inbound messenger that received
+any early platform packets. Buffered packets run on the host's microtask queue
+after setup; a memory warning evicts cached images before notifying observers.
+Native hosts do not need this binding.

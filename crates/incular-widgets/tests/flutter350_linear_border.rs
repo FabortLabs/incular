@@ -1,9 +1,11 @@
 //! Flutter 3.50 painting/linear_border_test.dart defaults and actual painted edges.
 
+use std::{borrow::Cow, ptr, rc::Rc};
+
 use incular_config::{EdgeInsets, TextDirection};
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{Brush, Canvas, FillRule, PaintCommand};
-use incular_widgets::{BorderSide, LinearBorder, LinearBorderEdge, ShapeBorder};
+use incular_widgets::{BorderSide, LinearBorder, LinearBorderEdge, ShapeBorder, lerp_shape_border};
 
 const SIDE_COLOR: Color = Color::rgba(0, 255, 0, 15);
 const SIDE: BorderSide = BorderSide::solid(SIDE_COLOR, 4.);
@@ -16,6 +18,35 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 fn default_border_edge_has_full_size_and_center_alignment() {
     let edge = LinearBorderEdge::default();
     assert_eq!((edge.size, edge.alignment), (1., 0.));
+}
+
+#[test]
+fn outline_and_edge_lerp_retain_the_exact_shared_inputs() {
+    assert!(lerp_shape_border(None, None, 0.).is_none());
+    let border: Rc<dyn ShapeBorder> = Rc::new(LinearBorder::NONE);
+    let same = lerp_shape_border(Some(&border), Some(&border), 0.5).unwrap();
+    assert!(Rc::ptr_eq(&border, &same));
+    let mut canvas = Canvas::default();
+    same.paint(&mut canvas, rect(0., 0., 30., 20.));
+    assert!(canvas.finish().commands().is_empty());
+
+    assert!(LinearBorderEdge::lerp_ref(None, None, 0.).is_none());
+    let edge = LinearBorderEdge::default();
+    let duplicate = std::hint::black_box(edge);
+    let Some(Cow::Borrowed(same)) = LinearBorderEdge::lerp_ref(Some(&edge), Some(&edge), 0.5)
+    else {
+        panic!("shared edge must be borrowed");
+    };
+    assert!(ptr::eq(same, &edge));
+    assert!(
+        matches!(LinearBorderEdge::lerp_ref(Some(&edge), Some(&duplicate), 0.5), Some(Cow::Owned(value)) if value == edge)
+    );
+    assert_eq!(
+        LinearBorderEdge::lerp_ref(None, Some(&edge), 0.25)
+            .unwrap()
+            .into_owned(),
+        LinearBorderEdge::new(0.25, 0.)
+    );
 }
 
 #[test]
@@ -72,7 +103,7 @@ fn sample_rect(rect: Rect) -> [Offset; 5] {
 fn assert_painted_edge(border: LinearBorder, dir: TextDirection, include: Rect, exclude: Rect) {
     let mut canvas = Canvas::default();
     border.paint_with_direction(&mut canvas, rect(0., 0., 100., 100.), Some(dir));
-    let list = canvas.finish();
+    let list = canvas.finish().expanded();
     let [
         PaintCommand::FillPath {
             path,
@@ -210,7 +241,11 @@ fn an_invalid_edge_size_is_not_silently_painted() {
 
 #[test]
 fn linear_border_diagnostics_list_only_current_sides_and_keep_zero_lengths() {
-    let side = BorderSide::new(Color::rgba(0x12, 0x34, 0x56, 0xff), 10., incular_widgets::BorderStyle::Solid);
+    let side = BorderSide::new(
+        Color::rgba(0x12, 0x34, 0x56, 0xff),
+        10.,
+        incular_widgets::BorderStyle::Solid,
+    );
     let side_label = "BorderSide(color: Color(alpha: 1.0000, red: 0.0706, green: 0.2039, blue: 0.3373, colorSpace: ColorSpace.sRGB), width: 10.0)";
     assert_eq!(
         LinearBorderEdge::new(0.5, -0.5).to_string(),
@@ -242,4 +277,71 @@ fn linear_border_diagnostics_list_only_current_sides_and_keep_zero_lengths() {
             "LinearBorder(side: {side_label}, start: LinearBorderEdge(size: 0.0, alignment: -0.75), end: LinearBorderEdge(size: 0.25, alignment: -0.5), top: LinearBorderEdge(size: 0.5, alignment: 0.5), bottom: LinearBorderEdge(size: 0.75, alignment: 0.75))"
         ),
     );
+}
+
+#[test]
+fn linear_shape_padding_follows_live_direction_without_remounting_the_child() {
+    use incular_config::Constraints;
+    use incular_widgets::{
+        Container, Directionality, ShapeDecoration, Widget, internal::WidgetTree,
+    };
+
+    let border = LinearBorder::start(
+        BorderSide::solid(Color::BLACK, 8.),
+        LinearBorderEdge::default(),
+    )
+    .copy_with(None, None, None, Some(LinearBorderEdge::default()), None);
+    let decoration = ShapeDecoration::new(border);
+    let body = Widget::from(
+        Container::new()
+            .width(100.)
+            .height(60.)
+            .decoration(decoration)
+            .child(Widget::box_(Size::new(13., 7.), Color::WHITE).with_key("linear body")),
+    )
+    .with_key("bordered box");
+    let scene = |direction| Directionality::new(direction, body.clone()).into();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(TextDirection::Ltr)).unwrap();
+    let mut retained = None;
+    for (direction, x) in [
+        (TextDirection::Ltr, 8.),
+        (TextDirection::Rtl, 0.),
+        (TextDirection::Ltr, 8.),
+    ] {
+        tree.update(root, scene(direction)).unwrap();
+        tree.layout(Constraints::at_most(400., 400.)).unwrap();
+        let child = tree.element_with_key(&"linear body".into()).unwrap();
+        let host = tree.element_with_key(&"bordered box".into()).unwrap();
+        let render = tree.render_id(child).unwrap();
+        assert_eq!(render, *retained.get_or_insert(render));
+        let child = tree.element_bounds(child).unwrap();
+        let host = tree.element_bounds(host).unwrap();
+        assert_eq!(host.size, Size::new(100., 60.));
+        assert_eq!(child.size, Size::new(92., 52.));
+        assert_eq!(
+            child.origin - host.origin,
+            Offset::new(x, 8.),
+            "{direction:?}"
+        );
+        let paint = tree.paint();
+        let covered = |point| {
+            paint.expanded().commands().iter().any(|command| {
+                matches!(command, PaintCommand::FillPath {
+                    path, brush: Brush::Solid(Color::BLACK), fill_rule, ..
+                } if path.contains(point, *fill_rule))
+            })
+        };
+        let (start, end) = if direction == TextDirection::Ltr {
+            (4., 96.)
+        } else {
+            (96., 4.)
+        };
+        assert!(covered(Offset::new(start, 30.)), "{direction:?} start");
+        assert!(!covered(Offset::new(end, 30.)), "{direction:?} end");
+        assert!(
+            covered(Offset::new(50., 4.)),
+            "{direction:?} top stays physical"
+        );
+    }
 }

@@ -90,8 +90,11 @@ impl AnimationStyle {
         [
             self.curve.as_ref().map(AnimationStyleProperty::Curve),
             self.duration.map(AnimationStyleProperty::Duration),
-            self.reverse_curve.as_ref().map(AnimationStyleProperty::ReverseCurve),
-            self.reverse_duration.map(AnimationStyleProperty::ReverseDuration),
+            self.reverse_curve
+                .as_ref()
+                .map(AnimationStyleProperty::ReverseCurve),
+            self.reverse_duration
+                .map(AnimationStyleProperty::ReverseDuration),
         ]
         .into_iter()
         .flatten()

@@ -12,12 +12,15 @@ match the original routing. The Rust objects are public
 box-adapter equivalents and PointerWithMetadata drives
 the actual Runtime input path.
 
-Consecutive builders receive (800,600) then (800,594)
-and produce a 6-high and 20-high box (:53). Rust uses
-boxes of the original padding extents, not nested
-RenderSliver geometry objects. Stateful descendant
-growth (:151) matches measured widths 800, heights
-20/200/900 and adjusted max scroll range 0/0/300.
-The original raw SliverGeometry paint fields are
-not exposed by this Rust test. The latter two are partial.
-See `flutter350_sliver_layoutbuilder_parity`.
+The upgraded paired checks record actual mounted sliver geometry rather
+than approximating it with boxes. At :53 consecutive builders receive
+(800,600) then (800,594) and return the original empty asymmetric
+SliverPadding instances. Each child's complete geometry equals its
+builder's, scroll extents are 6 and 20, and the following box starts at 26.
+
+At :151 a real nested SliverToBoxAdapter keeps the same stateful child.
+It stays 800 pixels wide as its height grows from 20 to 200 to 900.
+The mounted builder reports scroll extents 20/200/900, paint extents
+20/200/600, and maximum scroll positions 0/0/300. Both unchanged
+originals and all 14 native `flutter350_sliver_layoutbuilder_parity`
+checks passed.

@@ -26,6 +26,75 @@ pub enum SelectionStatus {
     Uncollapsed,
 }
 
+/// The boundary that a registered paragraph's selection edge moves to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextGranularity {
+    Character,
+    Word,
+    Paragraph,
+    Line,
+    Document,
+}
+
+/// A directional movement of the start or end edge of a selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionExtendDirection {
+    PreviousLine,
+    NextLine,
+    Forward,
+    Backward,
+}
+
+impl SelectionExtendDirection {
+    pub(crate) const fn forward(self) -> bool {
+        matches!(self, Self::Forward | Self::NextLine)
+    }
+
+    pub(crate) const fn vertical(self) -> bool {
+        matches!(self, Self::PreviousLine | Self::NextLine)
+    }
+}
+
+/// Commands supported by the retained paragraph selection path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SelectionEvent {
+    Clear,
+    SelectAll,
+    SelectWord {
+        position: Offset,
+    },
+    /// Moves one selection edge to the character caret nearest a point in
+    /// view coordinates. The other edge of an existing range stays fixed.
+    CharacterEdgeUpdate {
+        position: Offset,
+        is_end: bool,
+    },
+    /// Moves one edge by whole words. If the selection began with a word
+    /// command in this fragment, crossing it keeps that word selected.
+    WordEdgeUpdate {
+        position: Offset,
+        is_end: bool,
+    },
+    /// Selects the logical paragraph under a point in view coordinates.
+    /// With `absorb`, selects the entire addressed fragment and returns
+    /// `SelectionResult::Next`, irrespective of the point.
+    SelectParagraph {
+        position: Offset,
+        absorb: bool,
+    },
+    GranularlyExtend {
+        forward: bool,
+        is_end: bool,
+        granularity: TextGranularity,
+    },
+    DirectionallyExtend {
+        /// The horizontal baseline in view coordinates.
+        dx: f32,
+        is_end: bool,
+        direction: SelectionExtendDirection,
+    },
+}
+
 /// A content-relative selection range in UTF-16 code units, as in Flutter.
 /// Endpoints preserve the anchor and extent, so a backward selection has a
 /// larger start offset. These offsets are not Rust string byte indices.
@@ -173,11 +242,85 @@ impl SelectableChildPolicy {
     }
 }
 
+/// Whether the owning region is still updating its selection in a gesture.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SelectableRegionSelectionStatus {
+    Changing,
+    #[default]
+    Finalized,
+}
+
+/// Read-only listenable for the nearest selection region's gesture status.
+#[derive(Clone, Default)]
+pub struct SelectableRegionSelectionStatusNotifier {
+    value: Rc<std::cell::Cell<SelectableRegionSelectionStatus>>,
+    change: incular_core::ChangeNotifier,
+}
+
+impl PartialEq for SelectableRegionSelectionStatusNotifier {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.value, &other.value)
+    }
+}
+
+impl SelectableRegionSelectionStatusNotifier {
+    #[must_use]
+    pub fn value(&self) -> SelectableRegionSelectionStatus {
+        self.change.track();
+        self.value.get()
+    }
+
+    /// As in Flutter, another update during the same drag notifies again.
+    pub fn add_listener(
+        &self,
+        listener: impl Fn() + 'static,
+    ) -> incular_core::ChangeNotifierSubscription {
+        self.change.add_listener(listener)
+    }
+
+    #[doc(hidden)]
+    pub fn mark_changing(&self) {
+        self.value.set(SelectableRegionSelectionStatus::Changing);
+        self.change.notify_listeners();
+    }
+
+    #[doc(hidden)]
+    pub fn finalize(&self) {
+        if self
+            .value
+            .replace(SelectableRegionSelectionStatus::Finalized)
+            == SelectableRegionSelectionStatus::Changing
+        {
+            self.change.notify_listeners();
+        }
+    }
+}
+
+impl crate::Listenable for SelectableRegionSelectionStatusNotifier {
+    fn track(&self) {
+        let _ = self.value();
+    }
+}
+
+/// Inherited access to a selection region's status, without conflating
+/// gesture timing with the collapsed/uncollapsed geometry of its range.
+pub struct SelectableRegionSelectionStatusScope;
+
+impl SelectableRegionSelectionStatusScope {
+    #[must_use]
+    pub fn maybe_of(
+        context: &crate::BuildContext<'_>,
+    ) -> Option<SelectableRegionSelectionStatusNotifier> {
+        context.depend_on()
+    }
+}
+
 /// A selection-geometry listener.
 type GeometryListener = Rc<dyn Fn(SelectionGeometry) + 'static>;
 
 #[derive(Default)]
 struct SelectionAreaState {
+    status_notifier: SelectableRegionSelectionStatusNotifier,
     selected_text: String,
     range: Option<SelectedContentRange>,
     geometry: SelectionGeometry,
@@ -191,8 +334,8 @@ struct SelectionAreaState {
     next_geometry_listener: u64,
     geometry_listeners: BTreeMap<u64, GeometryListener>,
     geometry_listener_snapshot: Rc<[GeometryListener]>,
-    /// `SelectionArea.onSelectionChanged`: called with the selected content
-    /// whenever the selected text changes; `None` once it is empty.
+    /// `SelectionArea.onSelectionChanged`: a collapsed range has empty
+    /// content; a cleared selection has no content.
     selection_changed: Option<Rc<dyn Fn(Option<SelectedContent>) + 'static>>,
 }
 
@@ -234,6 +377,11 @@ impl SelectionAreaController {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    #[must_use]
+    pub fn selection_status_notifier(&self) -> SelectableRegionSelectionStatusNotifier {
+        self.state.borrow().status_notifier.clone()
     }
 
     /// Text currently selected in this area, suitable for a platform clipboard.
@@ -327,8 +475,9 @@ impl SelectionAreaController {
     }
 
     /// Sets the content callback of `SelectionArea.onSelectionChanged`. It runs
-    /// only when the selected text changes, with the new content (or `None`
-    /// when nothing is selected). Setting it again replaces the previous callback.
+    /// only when the optional selected text changes. A collapsed selection
+    /// reports empty text; a cleared selection reports `None`. Setting it
+    /// again replaces the previous callback.
     pub fn set_selection_changed_listener(
         &self,
         listener: impl Fn(Option<SelectedContent>) + 'static,
@@ -341,9 +490,13 @@ impl SelectionAreaController {
         self.state.borrow_mut().selection_changed = None;
     }
 
-    /// Clears the active range while retaining the fact that selectable
-    /// content exists in the boundary. A disabled boundary always reports
-    /// content, matching Flutter's `_disabledGeometry`.
+    /// Clears this controller's snapshot while retaining whether selectable
+    /// content exists in the boundary. To clear a mounted region's live
+    /// selection and paragraph highlights, use the runtime's
+    /// `clear_selectable_region_selection` operation.
+    ///
+    /// A disabled boundary always reports content, matching Flutter's
+    /// `_disabledGeometry`.
     pub fn clear_selection(&self) {
         let disabled = self.state.borrow().disabled;
         let has_content = disabled || self.registered_child_count() > 0;
@@ -384,16 +537,13 @@ impl SelectionAreaController {
             {
                 return;
             }
-            let content_changed = state.selected_text != selected_text;
-            let content = content_changed
-                .then(|| {
-                    state.selection_changed.clone().map(|callback| {
-                        let content = (!selected_text.is_empty())
-                            .then(|| SelectedContent::new(selected_text.clone()));
-                        (callback, content)
-                    })
-                })
-                .flatten();
+            let had_selection = state.geometry.status != SelectionStatus::None;
+            let has_selection = geometry.status != SelectionStatus::None;
+            let content = state.selection_changed.as_ref().and_then(|callback| {
+                let before = had_selection.then_some(state.selected_text.as_str());
+                let after = has_selection.then_some(selected_text.as_str());
+                (before != after).then(|| (Rc::clone(callback), after.map(SelectedContent::new)))
+            });
             state.selected_text = selected_text;
             state.range = range;
             state.geometry = geometry;
@@ -421,7 +571,7 @@ impl SelectionAreaController {
     }
 }
 
-type SelectedContentCombiner = dyn Fn(&[&str]) -> String;
+pub(crate) type SelectedContentCombiner = dyn Fn(&[&str]) -> String;
 
 /// The concrete retained delegate used by the higher-level selection container widget.
 #[derive(Clone)]

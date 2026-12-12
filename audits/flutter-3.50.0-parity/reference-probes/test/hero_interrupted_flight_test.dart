@@ -107,5 +107,33 @@ void main() {
     expect(find.byKey(homeShuttle), findsNothing);
     await tester.pump(const Duration(milliseconds: 1));
     expect(route, findsNothing);
+
+    // An ordinary pop after a fully settled push makes a new swapped
+    // tween instead of retracing the interrupted push above.
+    navigator.currentState!.push<void>(
+      PageRouteBuilder<void>(
+        transitionDuration: duration,
+        reverseTransitionDuration: duration,
+        pageBuilder: (_, _, _) => page(110, true),
+      ),
+    );
+    await tester.pumpAndSettle();
+    navigator.currentState!.pop<void>();
+    await tester.pump();
+    await tester.pump();
+    final freshReturn = find.byKey(homeShuttle);
+    expect(tester.getTopLeft(freshReturn).dx, closeTo(110, 0.001));
+    await tester.pump(duration * 0.6);
+    for (int tenth = 7; tenth <= 8; tenth++) {
+      await tester.pump(step);
+      final double progress = tenth / 10;
+      final double actual = tester.getTopLeft(freshReturn).dx;
+      expect(actual, closeTo(110 - 100 * progress * progress * progress, 0.001));
+      expect(actual, isNot(closeTo(positions[10 - tenth], 0.001)));
+    }
+    expect(homeBuilds, 1);
+    expect(detailBuilds, 2);
+    await tester.pumpAndSettle();
+    expect(freshReturn, findsNothing);
   });
 }

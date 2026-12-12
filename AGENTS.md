@@ -113,6 +113,7 @@ plans and audits are input, not authority.
 - `incular-cli`: Developer tool that builds, installs and screenshots Incular apps on Android and iOS.
 - `incular-hot-reload-example`: Standalone hot reload example application over the public facade.
 - `incular-parity-harness`: Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.
+- `incular-tests`: The workspace test binary: every crate's integration tests and the examples' tests, linked once.
 
 ## Repository layout
 
@@ -133,6 +134,13 @@ plans and audits are input, not authority.
   - `crates/<crate>/tests/` for crate tests;
   - `crates/incular/tests/` for workspace integration tests;
   - `examples/<example>/tests/` for example tests.
+
+  All of them compile into **one test binary**, the `incular-tests` package.
+  Every crate sets `autotests = false` and lists its test files in
+  `tests/mod.rs`, which `crates/incular-tests/tests/main.rs` mounts. A new test
+  file needs a `#[path = "<file>.rs"] mod <file>;` line in its crate's
+  `tests/mod.rs`; `registration.rs` fails if one is missing. See
+  [crates/incular-tests/README.md](crates/incular-tests/README.md).
 
   Never add `#[cfg(test)]` modules, test helpers or test-only implementations
   under `src/` or beside an example's `main.rs`. Tests exercise the public
@@ -167,7 +175,9 @@ These are constraints of the platforms themselves, not project preferences:
   - Skip unchanged work with dirty flags and generations.
   - Watch the size of types that are stored in bulk: paint commands, layers,
     render kinds, semantic nodes.
-  - Measure before and after with `benchmarks/` or a profile.
+  - Measure before and after with a benchmark (`crates/<crate>/benches/`,
+    run with `python scripts/bench.py`; see `benchmarks/README.md`) or a
+    profile. CI's Benchmarks workflow compares every push with its parent.
 - **`unsafe`** is allowed where it pays for itself. Encapsulate it, write a
   `// SAFETY:` comment, and test it. The workspace denies
   `unsafe_op_in_unsafe_fn`.
@@ -186,7 +196,7 @@ cargo fmt --all -- --check
 cargo check --workspace
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
-cargo test -p <crate> [--test <file>]   # targeted tests for what changed
+cargo nextest run -p incular-tests -E 'test(/^incular_<crate>::/)'   # targeted tests
 ```
 
 CI (`.github/workflows/build.yml`) runs the format, clippy, wasm32 clippy,
@@ -195,14 +205,18 @@ doc link fails CI even when everything else passes. Changes under `docs/`
 also need `npm run lint` and `npm run types:check` in `docs/`, which the
 Documentation workflow runs.
 
-**Prefer targeted tests.** The full suite (`cargo test-constrained`) can take
-more than 30 minutes, so run it only when you truly need it.
+Every test is in the one `incular-tests` binary, so building it once covers
+any filter; filters only choose what runs. Tests are named
+`<crate>::<file>::<test>` (`incular_widgets::retained::...`,
+`examples::counter::...`).
 
-- **Targeted tests:** test every crate you changed:
-  `cargo test -p <crate>`, or `--test <file>` for one test file. Also test the
-  crates that directly depend on an API whose behavior changed. Use
-  `crates/incular/tests/` when facade or cross-crate wiring changed.
-- **Full suite:** run `cargo test-constrained` only when:
+- **Targeted tests:** run the tests of every crate you changed:
+  `cargo nextest run -p incular-tests -E 'test(/^incular_widgets::/)'`, or
+  `test(/^incular_widgets::retained::/)` for one file. Also run the crates that
+  directly depend on an API whose behavior changed, and `incular::` when facade
+  or cross-crate wiring changed.
+- **Full suite:** `cargo nextest run -p incular-tests` (alias
+  `cargo test-all`). Run it when:
   - shared behavior many crates rely on changed (core types, runtime
     scheduling, the widget tree, layout or rendering semantics);
   - you're preparing a release; or
@@ -215,9 +229,10 @@ more than 30 minutes, so run it only when you truly need it.
 - **Windows:** `cargo fmt --all` fails with os error 206 because the command
   line gets too long. Check with `python scripts/check-format.py` and fix with
   `cargo fmt -p <package>`.
-- `.cargo/config.toml` limits builds to 4 jobs, turns off incremental builds
-  and runs tests on one thread. This keeps the machine's memory in check.
-  Use `cargo test-sequential` if the linker still runs out of memory. Run long
+- `.cargo/config.toml` limits builds to 4 jobs and runs plain `cargo test` on
+  one thread. Prefer nextest: it runs each test in its own process, which
+  keeps process-wide state (heap counters, environment, Winit's single event
+  loop, GPU device loss) isolated the way separate binaries used to. Run long
   builds in the background.
 - Run these when they apply:
   - Facade feature flags: `python scripts/check-features.py`.

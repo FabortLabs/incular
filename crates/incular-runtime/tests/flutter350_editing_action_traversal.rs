@@ -39,7 +39,7 @@ fn traverse(reverse: bool, custom_complete: bool) {
     let _ = runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
         selection_start: text.len(),
         selection_end: text.len(),
-        text: text.clone(),
+        text: text.clone().into(),
         composing: Some((0, 2)),
     }));
     assert_eq!(controllers[start].composing(), Some(TextRange::new(0, 2)));

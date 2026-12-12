@@ -211,7 +211,8 @@ fn the_anchor_builder_sees_its_own_controller_and_taps_toggle_its_visual_state()
             .run_frame(Constraints::tight(Size::new(800., 600.)))
             .unwrap()
             .0;
-        list.commands()
+        list.expanded()
+            .commands()
             .iter()
             .filter_map(|cmd| match cmd {
                 PaintCommand::Rect { color, .. }

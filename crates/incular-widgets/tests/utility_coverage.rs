@@ -802,7 +802,10 @@ fn split_view_unbounded_cross_degrades_without_collapse() {
         &mut tree,
         SplitView::horizontal(box_(10., 10.), box_(10., 10.)),
     );
-    tree.layout(Constraints::unbounded()).expect("layout");
+    // Only the cross axis is unbounded: an Expanded pane on an unbounded
+    // main axis is a Flutter RenderFlex error.
+    tree.layout(Constraints::new(0., 200., 0., f32::INFINITY))
+        .expect("layout");
     let root = ltr_child(&tree, scope);
     let kids = tree.children(root).expect("row children").to_vec();
     let (_, divider_size) = bounds(&tree, kids[1]);

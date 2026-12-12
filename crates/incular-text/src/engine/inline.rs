@@ -1,10 +1,13 @@
 //! Inline placeholder boxes (Flutter `PlaceholderSpan`) and paragraph struts
 //! (Flutter `StrutStyle`).
 
-use super::LineBox;
+use super::{
+    LineBox, TextEngine, TextLayout, TextLayoutOptions, TextStyle, is_breakable_unicode_separator,
+};
 use crate::WidgetSpanAlignment;
 use incular_core::{Rect, Size};
 use parley::{AlignmentBaseline, BaselineShift, InlineBox, InlineBoxKind, Layout, VerticalAlign};
+use std::sync::{Arc, OnceLock};
 
 /// The object replacement character a placeholder occupies in plain text.
 pub(super) const PLACEHOLDER_CHAR: char = '\u{fffc}';
@@ -84,7 +87,14 @@ impl TextStrut {
     /// Creates a strut with the supplied metrics and no extra leading.
     #[must_use]
     pub const fn from_metrics(ascent: f32, descent: f32, force: bool) -> Self {
-        Self { ascent, descent, force, box_ascent: ascent, box_descent: descent, raw_ascent: ascent }
+        Self {
+            ascent,
+            descent,
+            force,
+            box_ascent: ascent,
+            box_descent: descent,
+            raw_ascent: ascent,
+        }
     }
 
     pub(super) fn key(self) -> ([u32; 5], bool) {
@@ -210,4 +220,255 @@ pub(super) fn center_middle_boxes(
         }
     }
     true
+}
+
+impl TextEngine {
+    /// Measures temporary layout-only boxes at one text boundary, while
+    /// every public text range in the result still indexes the input text.
+    #[doc(hidden)]
+    pub fn layout_with_transient_placeholders(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+        at: usize,
+        sizes: &[Size],
+    ) -> Arc<TextLayout> {
+        if sizes.is_empty() || !text.is_char_boundary(at) {
+            return self.layout_with_options(text, style, options);
+        }
+        let bytes = PLACEHOLDER_CHAR.len_utf8() * sizes.len();
+        let mut display = String::with_capacity(text.len() + bytes);
+        display.push_str(&text[..at]);
+        display.extend(std::iter::repeat_n(PLACEHOLDER_CHAR, sizes.len()));
+        display.push_str(&text[at..]);
+        self.diagnostics.layouts_requested += 1;
+        self.sync_application_fonts();
+        self.tick_pools();
+        debug_assert!(self.placeholders.is_empty());
+        self.placeholders
+            .extend(sizes.iter().enumerate().map(|(index, &size)| {
+                TextPlaceholder::new(
+                    index as u64,
+                    at + index * PLACEHOLDER_CHAR.len_utf8(),
+                    size,
+                    WidgetSpanAlignment::TextBottom,
+                )
+            }));
+        let mut layout = self.shape_and_wrap(&display, style, options, &[]);
+        self.placeholders.clear();
+        layout.collapse_transient_source_range(at, bytes);
+        if sizes.len() > 1 && options.soft_wrap {
+            layout.hang_whitespace_after_transient_line(text, at, options);
+        }
+        Arc::new(layout)
+    }
+}
+
+impl TextLayout {
+    // SkParagraph keeps breakable whitespace after an isolated inline
+    // box on that line even if the box already fills the available width.
+    // Parley lays that whitespace at the start of the next line instead.
+    fn hang_whitespace_after_transient_line(
+        &mut self,
+        text: &str,
+        at: usize,
+        options: TextLayoutOptions,
+    ) {
+        use crate::TextAlign;
+        let base_rtl = options.text_direction == Some(incular_config::TextDirection::Rtl);
+        let space_end = at
+            + text[at..]
+                .chars()
+                .take_while(|&c| c == ' ' || c == '\t' || is_breakable_unicode_separator(c))
+                .map(char::len_utf8)
+                .sum::<usize>();
+        if space_end == at {
+            return;
+        }
+        let Some(slot) = self
+            .placeholders
+            .iter()
+            .filter(|slot| slot.rect.size.width > 0.)
+            .max_by_key(|slot| slot.id)
+            .copied()
+        else {
+            return;
+        };
+        let lines = Arc::make_mut(&mut self.lines);
+        if slot.line + 1 >= lines.len() {
+            return;
+        }
+        let (before, after) = lines.split_at_mut(slot.line + 1);
+        let space_line = &mut before[slot.line];
+        let following = &mut after[0];
+        if !space_line.clusters.is_empty() || following.start != at || following.end <= space_end {
+            return;
+        }
+        let is_space = |byte: u32| (byte as usize) < space_end;
+        // Parley exposes clusters in visual order. A logically leading
+        // RTL space is at the other end of that sequence.
+        let mut spaces = following
+            .clusters
+            .iter()
+            .filter(|cluster| is_space(cluster.start));
+        let Some(first) = spaces.next() else {
+            return;
+        };
+        let rtl = first.rtl;
+        let (mut left, mut right, mut end) = (first.left, first.right, first.end as usize);
+        for cluster in spaces {
+            if cluster.rtl != rtl || cluster.end as usize > space_end {
+                return;
+            }
+            left = left.min(cluster.left);
+            right = right.max(cluster.right);
+            end = end.max(cluster.end as usize);
+        }
+        let width = (right - left).max(0.);
+        if end != space_end || width <= 0. {
+            return;
+        }
+        // Stay at the logical trailing edge of the isolated box. Flutter
+        // keeps an oversized RTL box inside the paragraph's leading
+        // edge rather than letting the reserved caret margin shift it.
+        let slot_left = slot.rect.origin.x.max(0.);
+        let shift_into_blank_line = if rtl {
+            slot_left - right
+        } else {
+            slot_left + slot.rect.size.width - left
+        };
+        let alignment_shift = match options.align {
+            TextAlign::Center => width * 0.5,
+            TextAlign::Right => width,
+            TextAlign::Start | TextAlign::Justify if base_rtl => width,
+            TextAlign::End if !base_rtl => width,
+            _ => 0.,
+        };
+        let shift_following = alignment_shift - if rtl { 0. } else { width };
+        let mut space_clusters = Vec::new();
+        following.clusters = following
+            .clusters
+            .iter()
+            .filter_map(|cluster| {
+                let mut cluster = *cluster;
+                if is_space(cluster.start) {
+                    cluster.left += shift_into_blank_line;
+                    cluster.right += shift_into_blank_line;
+                    space_clusters.push(cluster);
+                    None
+                } else {
+                    cluster.left += shift_following;
+                    cluster.right += shift_following;
+                    Some(cluster)
+                }
+            })
+            .collect();
+        space_line.clusters = space_clusters.into();
+        let y_shift = following.baseline - space_line.baseline;
+        let mut spaces = Vec::new();
+        let mut suffix = Vec::new();
+        for run in following.runs.iter() {
+            let mut space_glyphs = Vec::new();
+            let mut suffix_glyphs = Vec::new();
+            for glyph in run.glyphs.iter() {
+                let mut glyph = *glyph;
+                if is_space(glyph.cluster) {
+                    glyph.offset.x += shift_into_blank_line;
+                    glyph.offset.y += y_shift;
+                    space_glyphs.push(glyph);
+                } else {
+                    glyph.offset.x += shift_following;
+                    suffix_glyphs.push(glyph);
+                }
+            }
+            for (runs, glyphs) in [(&mut spaces, space_glyphs), (&mut suffix, suffix_glyphs)] {
+                if !glyphs.is_empty() {
+                    runs.push(Arc::new(incular_rendering::GlyphRun {
+                        glyphs: glyphs.into(),
+                        ..(**run).clone()
+                    }));
+                }
+            }
+        }
+        for (line, runs) in [(space_line, spaces), (following, suffix)] {
+            line.glyphs = runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().copied())
+                .collect();
+            line.runs = runs.into();
+        }
+        let (before, after) = lines.split_at_mut(slot.line + 1);
+        let space_line = &mut before[slot.line];
+        let following = &mut after[0];
+        space_line.caret_end = space_end;
+        space_line.end = space_end;
+        space_line.offset = if rtl { slot_left - width } else { slot_left };
+        if slot_left != slot.rect.origin.x {
+            let slots = Arc::make_mut(&mut self.placeholders);
+            if let Some(placed) = slots.iter_mut().find(|placed| placed.id == slot.id) {
+                placed.rect.origin.x = slot_left;
+            }
+        }
+        space_line.hanging_advance += width;
+        space_line.width += width;
+        following.start = space_end;
+        following.offset += alignment_shift;
+        following.width = (following.width - width).max(0.);
+        following.visible_advance = (following.visible_advance - width).max(0.);
+    }
+
+    fn collapse_transient_source_range(&mut self, start: usize, bytes: usize) {
+        let map = |index: usize| {
+            if index <= start {
+                index
+            } else {
+                index.saturating_sub(bytes).max(start)
+            }
+        };
+        self.retained_source_end = map(self.retained_source_end);
+        self.font_run_index = OnceLock::new();
+        self.caret_positions = OnceLock::new();
+        self.line_carets = OnceLock::new();
+        for line in Arc::make_mut(&mut self.lines) {
+            line.start = map(line.start);
+            line.caret_end = map(line.caret_end);
+            line.end = map(line.end);
+            for position in Arc::make_mut(&mut line.glyphs) {
+                position.cluster = map(position.cluster as usize) as u32;
+            }
+            for run in Arc::make_mut(&mut line.runs) {
+                for position in Arc::make_mut(&mut Arc::make_mut(run).glyphs) {
+                    position.cluster = map(position.cluster as usize) as u32;
+                }
+            }
+            line.clusters = line
+                .clusters
+                .iter()
+                .filter_map(|cluster| {
+                    let begin = map(cluster.start as usize) as u32;
+                    let end = map(cluster.end as usize) as u32;
+                    (end > begin).then_some(crate::TextClusterSpan {
+                        start: begin,
+                        end,
+                        ..*cluster
+                    })
+                })
+                .collect();
+        }
+        for run in Arc::make_mut(&mut self.font_runs) {
+            run.range = map(run.range.start)..map(run.range.end);
+        }
+        for run in Arc::make_mut(&mut self.color_runs) {
+            run.range = map(run.range.start)..map(run.range.end);
+        }
+        if let Some(heights) = &mut self.selection_run_heights {
+            for height in Arc::make_mut(heights) {
+                height.range = map(height.range.start)..map(height.range.end);
+            }
+        }
+        for placeholder in Arc::make_mut(&mut self.placeholders) {
+            placeholder.index = map(placeholder.index);
+        }
+    }
 }

@@ -23,7 +23,10 @@ impl PaintFamily {
             | RenderKind::Colored { .. }
             | RenderKind::Decorated { .. }
             | RenderKind::Banner { .. }
-            | RenderKind::Button { .. } => Self::Visual,
+            | RenderKind::Button { .. }
+            | RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
+            } => Self::Visual,
 
             RenderKind::Text { .. }
             | RenderKind::SelectableText { .. }
@@ -35,7 +38,9 @@ impl PaintFamily {
             | RenderKind::Image { .. }
             | RenderKind::TextField(_) => Self::Content,
 
-            RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. } => Self::Scrolling,
+            RenderKind::Scroll { .. }
+            | RenderKind::SliverViewport { .. }
+            | RenderKind::TwoDimensionalScrollView { .. } => Self::Scrolling,
             RenderKind::ShaderMask { .. } => Self::ShaderMask,
 
             RenderKind::Padding { .. }
@@ -48,6 +53,7 @@ impl PaintFamily {
             | RenderKind::Fractional { .. }
             | RenderKind::Baseline { .. }
             | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::Gesture
             | RenderKind::Align { .. }
@@ -75,18 +81,20 @@ impl PaintFamily {
             | RenderKind::ListWheelViewport { .. }
             | RenderKind::DraggableScrollableSheet { .. }
             | RenderKind::DraggableScrollableActuator { .. }
-            | RenderKind::TwoDimensionalScrollView { .. }
             | RenderKind::TwoDimensionalViewport { .. }
             | RenderKind::PersistentHeader { .. }
             | RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Scale { .. }
             | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::FittedBox { .. }
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
+            | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::BackdropFilter { .. }

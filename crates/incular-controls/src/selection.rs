@@ -329,6 +329,7 @@ impl Checkbox {
                 .label(self.label.clone().unwrap_or_default())
                 .state(SemanticState {
                     enabled: self.enabled,
+                    has_enabled_state: true,
                     focusable: self.enabled,
                     checked: Some(self.checked_state()),
                     read_only: self.read_only,
@@ -541,6 +542,7 @@ impl<T: PartialEq + Clone + 'static> Radio<T> {
                 .label(self.label.clone().unwrap_or_default())
                 .state(SemanticState {
                     enabled: self.enabled,
+                    has_enabled_state: true,
                     focusable: self.enabled,
                     checked: Some(is_selected.into()),
                     ..SemanticState::default()
@@ -800,6 +802,7 @@ impl Switch {
             ExplicitSemantics::new(SemanticRole::Switch)
                 .state(SemanticState {
                     enabled: self.enabled,
+                    has_enabled_state: true,
                     focusable: self.enabled,
                     checked: Some(is_on.into()),
                     read_only: self.read_only,

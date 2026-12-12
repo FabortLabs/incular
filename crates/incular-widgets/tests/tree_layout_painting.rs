@@ -288,12 +288,21 @@ fn plain_text_uses_the_documented_natural_default_style() {
 #[test]
 fn icons_fit_and_center_their_declared_logical_box() {
     let icon: Widget = Icon::new(icons::check()).size(12.).into();
-    let context = incular_core::BuildContext::new();
-    let RenderKind::Shape { path, desired, .. } = render_kind(&icon, &context) else {
-        panic!("Icon should retain a shape render kind");
-    };
-    let bounds = path.bounds().expect("check path has geometry");
-    assert_eq!(desired, Size::new(12., 12.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(icon).unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
+    let display = tree.paint();
+    let bounds = display
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::FillPath { path, .. } => path.bounds(),
+            _ => None,
+        })
+        .expect("check path has geometry");
+    assert_eq!(tree.element_bounds(root).unwrap().size, Size::new(12., 12.));
     assert!(bounds.origin.x.abs() < 0.001);
     assert!(bounds.size.width <= 12.001);
     assert!(bounds.size.height <= 12.001);
@@ -785,7 +794,7 @@ fn custom_paint_replays_its_display_list_in_the_retained_picture() {
         .unwrap();
     tree.layout(Constraints::tight(Size::new(10., 8.)))
         .expect("layout");
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { rect, .. } if rect.size == Size::new(4., 3.))
     }));
 }
@@ -1183,7 +1192,7 @@ fn effect_parameter_animation_is_compositor_only_and_keeps_semantics() {
         .expect("compositor update");
     assert!(changed);
     let list = tree.paint();
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushBlur { blur, .. } if blur.sigma_x == 14.)
     }));
     assert_eq!(tree.diagnostics().paints, paints);

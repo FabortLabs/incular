@@ -371,6 +371,12 @@ pub struct GpuResourceSummary {
     /// Backdrop filter stages the queried window drew from their retained
     /// result because nothing they read had changed (cumulative).
     pub backdrop_filters_reused: u64,
+    /// Frames the queried window drew from the batches of an earlier frame
+    /// because the scene only moved or faded slots (cumulative).
+    pub slot_table_frames: u64,
+    /// Instances the queried window left undrawn because the slot table
+    /// kept them outside their clip (cumulative).
+    pub slot_instances_skipped: u64,
 }
 
 /// Optional non-blocking GPU timing sample forwarded by the adapter.
@@ -466,12 +472,9 @@ pub struct AccessibilitySnapshot {
 
 /// Shared, observable view of the latest [`PerformanceSnapshot`].
 ///
-/// The application publishes throttled snapshots (default at most ~5 Hz and
-/// only when the profiler mode is [`ProfilerMode::Diagnostic`] or higher, so
-/// production frames never build one). Overlay builders read
-/// [`PerformanceHub::version`] during their build; publishing bumps that
-/// version through a `Signal`-compatible counter so only overlay elements
-/// rebuild.
+/// Throttled snapshots (at most ~5 Hz) are published when an app explicitly
+/// shows an overlay or a manual diagnostic overlay has a high enough
+/// profiler mode. Publishing invalidates only the subscribed overlay nodes.
 #[derive(Clone)]
 pub struct PerformanceHub {
     inner: std::rc::Rc<HubInner>,
@@ -484,6 +487,9 @@ struct HubInner {
     /// Set by the facade when an overlay element subscribes; publishing is
     /// skipped entirely while nobody observes, keeping idle cost at zero.
     observed: Cell<bool>,
+    /// Mounted WidgetsApp overlays keep an inherited dependency on this
+    /// source. Removing one automatically releases its observation.
+    automatic_overlay: incular_core::reactivity::DependencySource,
     last_publish: Cell<Option<Instant>>,
 }
 impl Default for PerformanceHub {
@@ -493,6 +499,7 @@ impl Default for PerformanceHub {
                 snapshot: RefCell::new(PerformanceSnapshot::default()),
                 version: super::Signal::new(0),
                 observed: Cell::new(false),
+                automatic_overlay: Default::default(),
                 last_publish: Cell::new(None),
             }),
         }
@@ -509,10 +516,24 @@ impl PerformanceHub {
     pub fn version(&self) -> u64 {
         self.inner.version.get()
     }
+    /// Whether a manually installed or mounted WidgetsApp overlay observes metrics.
     #[must_use]
     pub fn observed(&self) -> bool {
-        self.inner.observed.get()
+        self.inner.observed.get() || self.has_automatic_overlay()
     }
+    pub(crate) fn automatic_overlay_source(&self) -> incular_core::reactivity::DependencySource {
+        self.inner.automatic_overlay.clone()
+    }
+
+    fn has_automatic_overlay(&self) -> bool {
+        self.inner.automatic_overlay.subscriber_count() != 0
+    }
+
+    pub(crate) fn observes_samples_in(&self, mode: ProfilerMode) -> bool {
+        self.has_automatic_overlay()
+            || (mode >= ProfilerMode::Diagnostic && self.inner.observed.get())
+    }
+
     pub fn set_observed(&self, observed: bool) {
         self.inner.observed.set(observed);
     }
@@ -533,6 +554,7 @@ impl PerformanceHub {
         let next = self.inner.version.get().wrapping_add(1);
         self.inner.version.set(next);
         self.inner.last_publish.set(Some(Instant::now()));
+        self.inner.automatic_overlay.notify();
     }
 }
 

@@ -232,6 +232,19 @@ impl AssetImage {
         Ok(shared_bundle_image_cache().status_for_key(&key))
     }
 
+    /// Like [`Self::obtain_cache_status`], but directs key errors to the
+    /// supplied reporting hook and returns no status for a failed lookup.
+    pub async fn obtain_cache_status_on_error(
+        &self,
+        configuration: &ImageConfiguration,
+        report: impl FnOnce(ImageError),
+    ) -> Option<BundleImageCacheStatus> {
+        crate::bundled_cache::status_or_report(
+            self.obtain_cache_status(configuration).await,
+            report,
+        )
+    }
+
     fn obtain_key_from_bundle(
         &self,
         bundle: ImageAssetBundle,
@@ -300,7 +313,10 @@ impl AssetImage {
             && let Some(logical) = self.key_name()
         {
             return match resolve_key(
-                bundle, logical.into_owned(), config.target_device_pixel_ratio(), &manifest,
+                bundle,
+                logical.into_owned(),
+                config.target_device_pixel_ratio(),
+                &manifest,
             ) {
                 Ok(key) => cache.resolve_stream_with_size(key, resize),
                 Err(error) => ImageStream::failed(error),
@@ -375,6 +391,15 @@ impl PartialEq for AssetImage {
 impl Eq for AssetImage {}
 
 impl ImageProvider for AssetImage {
+    fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        self.available_bundle(first) == self.available_bundle(second)
+            && first.target_device_pixel_ratio() == second.target_device_pixel_ratio()
+    }
+
     fn hash_identity(&self, state: &mut impl Hasher) {
         self.bundle.hash(state);
         let canonical_name = self.key_name();
@@ -463,6 +488,22 @@ pub struct ExactAssetImage {
     scale: f64,
 }
 
+impl fmt::Display for ExactAssetImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ExactAssetImage(name: \"{}\", scale: {}, bundle: ",
+            self.key_name(),
+            crate::ProviderScale(self.scale)
+        )?;
+        if let Some(bundle) = &self.bundle {
+            write!(f, "{bundle:?})")
+        } else {
+            f.write_str("null)")
+        }
+    }
+}
+
 impl ExactAssetImage {
     #[must_use]
     pub fn new(asset: impl Into<String>) -> Self {
@@ -509,7 +550,10 @@ impl ExactAssetImage {
     /// Reports the exact key in the current UI thread's image cache without
     /// reading its file or changing its eviction order.
     #[must_use]
-    pub fn obtain_cache_status(&self, configuration: &ImageConfiguration) -> BundleImageCacheStatus {
+    pub fn obtain_cache_status(
+        &self,
+        configuration: &ImageConfiguration,
+    ) -> BundleImageCacheStatus {
         shared_bundle_image_cache().status_for_key(&self.obtain_key(configuration))
     }
 }
@@ -525,6 +569,14 @@ impl PartialEq for ExactAssetImage {
 impl Eq for ExactAssetImage {}
 
 impl ImageProvider for ExactAssetImage {
+    fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        select_bundle(self.bundle.as_ref(), first) == select_bundle(self.bundle.as_ref(), second)
+    }
+
     fn hash_identity(&self, state: &mut impl Hasher) {
         self.key_name().hash(state);
         self.bundle.hash(state);
@@ -556,6 +608,10 @@ impl ImageProvider for ExactAssetImage {
                 resize.map(|options| options.physical(config)),
             )
             .map(|stream| stream.with_debug_label(self.key_name().into_owned()))
+    }
+
+    fn retain_resolved_frame(&self, configuration: &ImageConfiguration, image: &ImageHandle) {
+        shared_bundle_image_cache().retain_resolved_asset(self.obtain_key(configuration), image);
     }
 
     fn load_resized(

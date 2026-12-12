@@ -260,3 +260,54 @@ fn moving_contact_defaults_to_primary_and_is_not_hover_when_buttons_are_zero() {
     );
     assert!(!hover.down);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn synthetic_contacts_assert_when_the_device_is_a_trackpad() {
+    use std::panic::catch_unwind;
+    let time = Instant::now();
+    let location = Offset::new(20., 30.);
+    assert!(
+        catch_unwind(|| {
+            RawPointerEvent::contact_down(1, 2, Kind::Trackpad, location, time, None)
+        })
+        .is_err()
+    );
+    assert!(
+        catch_unwind(|| {
+            RawPointerEvent::contact_move(1, 2, Kind::Trackpad, location, Offset::ZERO, time, None)
+        })
+        .is_err()
+    );
+    assert!(
+        catch_unwind(|| {
+            RawPointerEvent::contact_up(1, 2, Kind::Trackpad, location, time, None)
+        })
+        .is_err()
+    );
+}
+
+#[test]
+fn released_contact_defaults_to_zero_and_allows_an_explicit_mask_and_pressure() {
+    use incular_core::{PointerContactMetadata, PointerSampleMetadata};
+
+    let time = Instant::now();
+    let location = Offset::new(20., 30.);
+    let released = RawPointerEvent::contact_up(1, 2, Kind::Stylus, location, time, None);
+    assert_eq!(released.phase, PointerPhase::Up);
+    assert!(!released.down);
+    assert_eq!(released.buttons, 0);
+    assert_eq!(released.pressure(), 0.);
+    assert_eq!(released.position, location);
+    assert_eq!(released.delta, Offset::ZERO);
+    let custom = RawPointerEvent::contact_up(1, 2, Kind::Stylus, location, time, Some(4))
+        .with_sample(
+            PointerSampleMetadata::EMPTY.with_contact(PointerContactMetadata {
+                raw_pressure: Some(0.25),
+                ..PointerContactMetadata::DEFAULT
+            }),
+        );
+    assert!(!custom.down);
+    assert_eq!(custom.buttons, 4);
+    assert_eq!(custom.pressure(), 0.25);
+}

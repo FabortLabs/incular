@@ -40,13 +40,21 @@ impl FileImageWorker {
         resize: Option<ImageResizeOptions>,
         complete: ImageLoadCallback,
     ) {
-        let work = move || {
-            file.load().and_then(|image| match resize {
-                Some(size) => size.resize(image, &ImageConfiguration::empty()),
-                None => Ok(image),
-            })
-        };
+        Self::submit(
+            move || {
+                file.load().and_then(|image| match resize {
+                    Some(size) => size.resize(image, &ImageConfiguration::empty()),
+                    None => Ok(image),
+                })
+            },
+            complete,
+        );
+    }
 
+    pub(crate) fn submit(
+        work: impl FnOnce() -> Result<ImageHandle, ImageError> + Send + 'static,
+        complete: ImageLoadCallback,
+    ) {
         let Some(worker) = CURRENT.with(|slot| slot.borrow().clone()) else {
             complete(work());
             return;

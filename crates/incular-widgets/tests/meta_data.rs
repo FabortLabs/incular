@@ -57,7 +57,9 @@ fn opaque_data_hides_what_is_behind_it_and_translucent_does_not() {
         mount(
             Stack::new([
                 Widget::from(MetaData::new("behind").child(square(100.))),
-                Positioned::new(MetaData::new("front").behavior(behavior).child(square(0.)))
+                // Childless: a box child would hit itself and stop the
+                // stack, as Flutter's RenderColoredBox does.
+                Positioned::new(MetaData::new("front").behavior(behavior))
                     .left(0.)
                     .top(0.)
                     .width(50.)

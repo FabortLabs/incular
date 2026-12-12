@@ -21,9 +21,9 @@ expansions of the same parameterized registration at `:37`.
   -10px, moving its real 40px baseline to 30px. Removing the
   child clears the metric without replacing the box. The direct
   Flutter dry-baseline interface is not implemented in Incular.
-- **Diagnostics (`:93`):** The public Max and centered
-  defaults agree with the rendered fixture; Dart's diagnostic
-  tree and string formatting are not paired.
+- **Diagnostics (`:93`):** The mounted inspector shows all six
+  configured properties. This is a paired presentation mismatch;
+  see the [retained constraint comparison](upstream-limited-box-and-decoration-contracts.md#retained-constraint-diagnostics).
 
 A Max box under an unbounded parent axis still uses a finite
 child extent in Incular rather than producing an infinite render
