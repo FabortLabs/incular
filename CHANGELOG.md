@@ -7,6 +7,12 @@ a version and date when publishing.
 
 - Added synchronous and awaitable typed asset loading, including shared font
   bytes, and per-bundle path overrides for alternate resources.
+- Small scroll steps through long lists do about a tenth less work. A list
+  now finds a row's stored size by dividing its index when its rows are
+  stored in full blocks, instead of searching for it, and checks the
+  ambient text direction once per batch of new rows instead of once per
+  row. A 40 px step takes about 10% fewer instructions per frame and a
+  3 px step about 9% fewer (`benches/scroll_frame.rs`, callgrind).
 
 ## 0.1.6 — 2026-12-12
 
