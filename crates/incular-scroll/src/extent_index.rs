@@ -100,15 +100,36 @@ impl Fenwick {
     }
 
     /// First zero-based slot whose inclusive prefix is strictly greater than
-    /// `target`; `len` is returned when every prefix is at most the target.
-    fn upper_bound(&self, target: f64) -> usize {
-        self.upper_bound_with(target, |_| 0.)
+    /// `target` (`len` when every prefix is at most the target), and the
+    /// prefix before that slot, found in the same descent.
+    fn upper_bound_and_prefix(&self, target: f64) -> (usize, f64) {
+        let mut index = 0usize;
+        let mut accumulated = 0.;
+        let mut bit = self.top_bit();
+        while bit != 0 {
+            let next = index + bit;
+            if next <= self.0.len() {
+                let prefix = accumulated + self.0[next - 1];
+                if prefix <= target {
+                    index = next;
+                    accumulated = prefix;
+                }
+            }
+            bit >>= 1;
+        }
+        (index, accumulated)
+    }
+
+    /// The largest power of two at most `len` (zero when empty), where a
+    /// descent starts so it can reach every slot up to `len` itself.
+    fn top_bit(&self) -> usize {
+        self.0.len().checked_ilog2().map_or(0, |log| 1 << log)
     }
 
     fn upper_bound_with(&self, target: f64, additional: impl Fn(usize) -> f64) -> usize {
         let mut index = 0usize;
         let mut accumulated = 0.;
-        let mut bit = self.0.len().next_power_of_two() >> 1;
+        let mut bit = self.top_bit();
         while bit != 0 {
             let next = index + bit;
             if next <= self.0.len() {
@@ -139,6 +160,10 @@ struct MeasuredExtentState {
     measured_extent_tree: Fenwick,
     unmeasured_count_tree: Fenwick,
     count_tree: Fenwick,
+    /// Every chunk but the last holds exactly [`EXTENT_CHUNK_SIZE`] rows, so
+    /// a row's chunk is its index divided by the chunk size. Set with the
+    /// count tree.
+    uniform_chunks: bool,
     revision: u64,
     structure_revision: u64,
 }
@@ -199,6 +224,10 @@ impl MeasuredExtentState {
         );
         self.count_tree =
             Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.values.len() as f64));
+        self.uniform_chunks = self.chunks.split_last().is_none_or(|(_, full)| {
+            full.iter()
+                .all(|chunk| chunk.values.len() == EXTENT_CHUNK_SIZE)
+        });
         if self.alternating_estimate.is_some() {
             let unmeasured_odd = self.build_unmeasured_odd();
             if let Some(estimate) = &mut self.alternating_estimate {
@@ -270,20 +299,36 @@ impl MeasuredExtentState {
         })
     }
 
+    /// The chunk holding `index` and its slot there, or `None` past the end.
+    ///
+    /// The count tree holds whole numbers, so the prefix gathered while
+    /// descending equals [`Fenwick::prefix`] of the chunk exactly. An index
+    /// past the end descends to `chunks.len()`; the slot is still checked
+    /// against its chunk so a lookup can never index past it.
     fn locate(&self, index: usize) -> Option<(usize, usize)> {
-        if index >= self.len() {
-            return None;
+        if self.uniform_chunks {
+            let (chunk, local) = (index / EXTENT_CHUNK_SIZE, index % EXTENT_CHUNK_SIZE);
+            return self
+                .chunks
+                .get(chunk)
+                .is_some_and(|values| local < values.values.len())
+                .then_some((chunk, local));
         }
-        let chunk = self.count_tree.upper_bound(index as f64);
-        let before = self.count_tree.prefix(chunk) as usize;
-        Some((chunk, index - before))
+        let (chunk, before) = self.count_tree.upper_bound_and_prefix(index as f64);
+        let local = index - before as usize;
+        self.chunks
+            .get(chunk)
+            .is_some_and(|values| local < values.values.len())
+            .then_some((chunk, local))
     }
 
     /// The chunk holding `index` and its slot there. `index` is in range.
     fn locate_in_range(&self, index: usize) -> (usize, usize) {
-        let chunk = self.count_tree.upper_bound(index as f64);
-        let before = self.count_tree.prefix(chunk) as usize;
-        (chunk, index - before)
+        if self.uniform_chunks {
+            return (index / EXTENT_CHUNK_SIZE, index % EXTENT_CHUNK_SIZE);
+        }
+        let (chunk, before) = self.count_tree.upper_bound_and_prefix(index as f64);
+        (chunk, index - before as usize)
     }
 
     /// Extent of the rows of `chunk` before slot `local`.
@@ -392,6 +437,7 @@ impl MeasuredExtentIndex {
             measured_extent_tree: Fenwick::default(),
             unmeasured_count_tree: Fenwick::default(),
             count_tree: Fenwick::default(),
+            uniform_chunks: true,
             revision: 0,
             structure_revision: 0,
         };

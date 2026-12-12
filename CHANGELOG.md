@@ -25,6 +25,12 @@ a version and date when publishing.
   hasher. Rebuilding an unchanged keyed list of 1,000 texts takes 304 µs
   instead of 467 µs, and reversing a keyed list of 10,000 texts 3.6 ms
   instead of 5.5 ms (`benches/reconciliation.rs`, four alternating rounds).
+- Small scroll steps through long lists do about a tenth less work. A list
+  now finds a row's stored size by dividing its index when its rows are
+  stored in full blocks, instead of searching for it, and checks the
+  ambient text direction once per batch of new rows instead of once per
+  row. A 40 px step takes about 10% fewer instructions per frame and a
+  3 px step about 9% fewer (`benches/scroll_frame.rs`, callgrind).
 
 ## 0.1.6 — 2026-12-12
 
