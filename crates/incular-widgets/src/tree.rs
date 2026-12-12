@@ -138,7 +138,7 @@ use crate::selection::{
     SelectableChildPolicy, SelectionAreaController, SelectionContainerDelegate,
     SelectionListenerNotifier,
 };
-use incular_core::fast_hash::{FastHashMap, FastHashSet};
+use incular_core::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
 
 mod autofill;
 mod back_route;

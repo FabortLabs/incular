@@ -6,7 +6,10 @@
 
 use std::{cell::RefCell, rc::Rc};
 
-use icu_properties::{CodePointMapData, props::GeneralCategory};
+use icu_properties::{
+    CodePointMapData,
+    props::{GeneralCategory, GraphemeClusterBreak},
+};
 use icu_segmenter::options::WordBreakInvariantOptions;
 use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
 
@@ -74,7 +77,7 @@ impl TextBoundaryKind {
     #[must_use]
     pub fn leading_at(self, text: &str, position: isize) -> Option<usize> {
         match self {
-            Self::Character => character_leading(text, position),
+            Self::Character => character_at(text, position).0,
             Self::Word => word_leading(text, position),
             Self::Paragraph => paragraph_leading(text, position),
             Self::Document => (position >= 0).then_some(0),
@@ -86,7 +89,7 @@ impl TextBoundaryKind {
     #[must_use]
     pub fn trailing_at(self, text: &str, position: isize) -> Option<usize> {
         match self {
-            Self::Character => character_trailing(text, position),
+            Self::Character => character_at(text, position).1,
             Self::Word => word_trailing(text, position),
             Self::Paragraph => paragraph_trailing(text, position),
             Self::Document => {
@@ -100,21 +103,7 @@ impl TextBoundaryKind {
     #[must_use]
     pub fn at(self, text: &str, position: isize) -> (Option<usize>, Option<usize>) {
         if self == Self::Character {
-            if position < 0 {
-                return (None, Some(0));
-            }
-            let position = clamp_position(text, position);
-            if position >= text.len() {
-                return (Some(text.len()), None);
-            }
-            let mut leading = 0;
-            for boundary in grapheme_boundaries(text) {
-                if boundary > position {
-                    return (Some(leading), Some(boundary));
-                }
-                leading = boundary;
-            }
-            return (Some(leading), Some(text.len()));
+            return character_at(text, position);
         }
         (
             self.leading_at(text, position),
@@ -127,7 +116,7 @@ impl TextBoundaryKind {
     /// text), in the given direction.
     #[must_use]
     pub fn move_beyond(self, text: &str, extent: usize, forward: bool) -> usize {
-        let extent = floor_char_boundary(text, extent);
+        let extent = text.floor_char_boundary(extent);
         if forward {
             self.trailing_at(text, extent as isize)
                 .unwrap_or(text.len())
@@ -209,46 +198,55 @@ fn previous_unit(text: &str, offset: usize) -> isize {
         .map_or(-1, |(index, _)| index as isize)
 }
 
-fn floor_char_boundary(text: &str, offset: usize) -> usize {
-    let mut offset = offset.min(text.len());
-    while offset > 0 && !text.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
-}
-
 fn clamp_position(text: &str, position: isize) -> usize {
-    floor_char_boundary(text, position.max(0) as usize)
+    text.floor_char_boundary(position.max(0) as usize)
 }
 
 // ----- Character -----
 
-fn grapheme_boundaries(text: &str) -> impl Iterator<Item = usize> + '_ {
-    GraphemeClusterSegmenter::new().segment_str(text)
-}
-
-fn character_leading(text: &str, position: isize) -> Option<usize> {
+fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
     if position < 0 {
-        return None;
-    }
-    let position = clamp_position(text, position);
-    grapheme_boundaries(text)
-        .take_while(|boundary| *boundary <= position)
-        .last()
-        .or(Some(0))
-}
-
-fn character_trailing(text: &str, position: isize) -> Option<usize> {
-    if position < 0 {
-        return Some(0);
+        return (None, Some(0));
     }
     let position = clamp_position(text, position);
     if position >= text.len() {
-        return None;
+        return (Some(text.len()), None);
     }
-    grapheme_boundaries(text)
-        .find(|boundary| *boundary > position)
-        .or(Some(text.len()))
+    let start = grapheme_scan_start(text, position);
+    let mut leading = start;
+    for relative in GraphemeClusterSegmenter::new().segment_str(&text[start..]) {
+        let boundary = start + relative;
+        if boundary > position {
+            return (Some(leading), Some(boundary));
+        }
+        leading = boundary;
+    }
+    (Some(leading), Some(text.len()))
+}
+
+// ICU segments forward. Restart only at a guaranteed break under UAX #29:
+// after LF (GB4), or between two ordinary scalars (GB999). Neither can
+// split a CRLF, Indic conjunct, emoji sequence or regional-indicator pair.
+fn grapheme_scan_start(text: &str, position: usize) -> usize {
+    let classes = CodePointMapData::<GraphemeClusterBreak>::new();
+    let mut right = classes.get(
+        text[position..]
+            .chars()
+            .next()
+            .expect("position is inside the text"),
+    );
+    // Bound the extra work on runs with no easy break. A fixed-size suffix
+    // alone would lose context, so fall back to the full string in that case.
+    for (index, c) in text[..position].char_indices().rev().take(32) {
+        let left = classes.get(c);
+        if left == GraphemeClusterBreak::LF
+            || (left == GraphemeClusterBreak::Other && right == GraphemeClusterBreak::Other)
+        {
+            return index + c.len_utf8();
+        }
+        right = left;
+    }
+    0
 }
 
 // ----- Word -----
@@ -413,7 +411,7 @@ fn paragraph_trailing(text: &str, position: isize) -> Option<usize> {
 /// empty range there.
 #[must_use]
 pub fn word_boundary_at(text: &str, offset: usize) -> (usize, usize) {
-    let offset = floor_char_boundary(text, offset);
+    let offset = text.floor_char_boundary(offset);
     if offset >= text.len() {
         return (text.len(), text.len());
     }
@@ -432,7 +430,7 @@ pub fn word_boundary_at(text: &str, offset: usize) -> (usize, usize) {
 #[doc(hidden)]
 #[must_use]
 pub fn accessibility_word_cursor(text: &str, offset: usize, forward: bool) -> Option<usize> {
-    let offset = floor_char_boundary(text, offset);
+    let offset = text.floor_char_boundary(offset);
     let boundaries = word_boundaries(text);
     let current = boundaries
         .partition_point(|&boundary| boundary <= offset)

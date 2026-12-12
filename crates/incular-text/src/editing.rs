@@ -1,6 +1,6 @@
 //! Renderer-independent editing and selection state.
 
-use crate::{TextGeometry, TextStyle};
+use crate::{TextBoundaryKind, TextGeometry, TextStyle};
 use icu_segmenter::GraphemeClusterSegmenter;
 use incular_core::time::Instant;
 use incular_core::{
@@ -195,8 +195,8 @@ impl TextRange {
     /// boundary. This keeps editing operations panic-free for IME byte offsets.
     #[must_use]
     pub fn clamp_to(self, text: &str) -> Self {
-        let start = nearest_char_boundary(text, self.start.min(text.len()));
-        let end = nearest_char_boundary(text, self.end.min(text.len())).max(start);
+        let start = text.floor_char_boundary(self.start);
+        let end = text.floor_char_boundary(self.end).max(start);
         Self::new(start, end)
     }
 
@@ -294,8 +294,8 @@ impl TextSelection {
     /// mapping below resolves it to the shaping-cluster edge instead.
     #[must_use]
     pub fn clamp_to(self, text: &str) -> Self {
-        let base = nearest_char_boundary(text, self.base.min(text.len()));
-        let extent = nearest_char_boundary(text, self.extent.min(text.len()));
+        let base = text.floor_char_boundary(self.base);
+        let extent = text.floor_char_boundary(self.extent);
         Self::new(base, extent)
     }
 }
@@ -362,7 +362,7 @@ impl TextEditingValue {
         let end = range.start + replacement.len();
         let mut same_utf16_length = None;
         let mut adjust = |offset: usize| {
-            let offset = nearest_char_boundary(&self.text, offset.min(self.text.len()));
+            let offset = self.text.floor_char_boundary(offset);
             if offset < range.start || (offset == range.start && !range.is_collapsed()) {
                 return offset;
             }
@@ -1436,20 +1436,7 @@ impl TextEditingController {
     }
 
     pub fn delete_forward(&self) {
-        let next = self.replacing(
-            |value| {
-                if value.selection.is_collapsed() {
-                    next_grapheme_boundary(&value.text, value.selection.extent)
-                        .map_or(TextRange::collapsed(value.selection.extent), |end| {
-                            TextRange::new(value.selection.extent, end)
-                        })
-                } else {
-                    value.selection.range()
-                }
-            },
-            "",
-        );
-        self.update_user(next);
+        self.delete_grapheme(true);
     }
 
     /// Alias used by the Widgets editor API.
@@ -1459,16 +1446,18 @@ impl TextEditingController {
 
     /// Deletes one grapheme cluster behind the caret, or the active selection.
     pub fn backspace(&self) {
+        self.delete_grapheme(false);
+    }
+
+    fn delete_grapheme(&self, forward: bool) {
         let next = self.replacing(
             |value| {
-                if value.selection.is_collapsed() {
-                    previous_grapheme_boundary(&value.text, value.selection.extent)
-                        .map_or(TextRange::collapsed(value.selection.extent), |start| {
-                            TextRange::new(start, value.selection.extent)
-                        })
-                } else {
-                    value.selection.range()
+                if !value.selection.is_collapsed() {
+                    return value.selection.range();
                 }
+                let caret = value.selection.extent;
+                let edge = TextBoundaryKind::Character.move_beyond(&value.text, caret, forward);
+                TextRange::new(caret, edge)
             },
             "",
         );
@@ -1481,15 +1470,16 @@ impl TextEditingController {
     }
 
     pub fn move_left(&self, extend: bool) {
-        let target = self.with_value(|value| {
-            previous_grapheme_boundary(&value.text, value.selection.extent).unwrap_or(0)
-        });
-        self.move_cursor(target, extend);
+        self.move_logical(false, extend);
     }
 
     pub fn move_right(&self, extend: bool) {
+        self.move_logical(true, extend);
+    }
+
+    fn move_logical(&self, forward: bool, extend: bool) {
         let target = self.with_value(|value| {
-            next_grapheme_boundary(&value.text, value.selection.extent).unwrap_or(value.text.len())
+            TextBoundaryKind::Character.move_beyond(&value.text, value.selection.extent, forward)
         });
         self.move_cursor(target, extend);
     }
@@ -1738,8 +1728,7 @@ impl TextEditingController {
         affinity: TextAffinity,
     ) {
         let base = self.with_value(|value| value.selection.base);
-        let target = self
-            .with_value(|value| nearest_char_boundary(&value.text, target.min(value.text.len())));
+        let target = self.with_value(|value| value.text.floor_char_boundary(target));
         let selection = if extend {
             TextSelection::new(base, target)
         } else {
@@ -2307,17 +2296,6 @@ impl TextField {
     }
 }
 
-fn nearest_char_boundary(text: &str, offset: usize) -> usize {
-    if text.is_char_boundary(offset) {
-        return offset;
-    }
-    let mut boundary = offset;
-    while boundary > 0 && !text.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
-    boundary
-}
-
 /// Counts extended grapheme clusters, using the same segmentation as
 /// editor caret movement. An emoji sequence joined by zero-width joiners,
 /// for example, counts as one user-perceived character.
@@ -2327,25 +2305,4 @@ pub fn grapheme_count(text: &str) -> usize {
         .segment_str(text)
         .count()
         .saturating_sub(1)
-}
-
-fn previous_grapheme_boundary(text: &str, offset: usize) -> Option<usize> {
-    let offset = nearest_char_boundary(text, offset.min(text.len()));
-    (offset > 0).then(|| {
-        GraphemeClusterSegmenter::new()
-            .segment_str(text)
-            .take_while(|index| *index < offset)
-            .last()
-            .unwrap_or(0)
-    })
-}
-
-fn next_grapheme_boundary(text: &str, offset: usize) -> Option<usize> {
-    let offset = nearest_char_boundary(text, offset.min(text.len()));
-    (offset < text.len()).then(|| {
-        GraphemeClusterSegmenter::new()
-            .segment_str(text)
-            .find(|index| *index > offset)
-            .unwrap_or(text.len())
-    })
 }

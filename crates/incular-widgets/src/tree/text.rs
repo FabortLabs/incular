@@ -8,7 +8,7 @@ use crate::selection::{
     TextSelectionPoint,
 };
 use incular_rendering::{SelectionResult, SelectionUtils};
-use incular_text::{LineBoundary, TextGeometry};
+use incular_text::{LineBoundary, TextBoundaryKind, TextGeometry};
 use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
@@ -3370,11 +3370,7 @@ impl WidgetTree {
             .filter(|selection| selection.extent.element == id)
             .map(|selection| selection.extent.byte)
             .unwrap_or(0);
-        let byte = if right {
-            next_grapheme_boundary(text, current)
-        } else {
-            previous_grapheme_boundary(text, current)
-        };
+        let byte = TextBoundaryKind::Character.move_beyond(text, current, right);
         let point = StaticSelectionPoint {
             element: id,
             byte,
@@ -5230,10 +5226,10 @@ impl WidgetTree {
                     (
                         TextRange::new(
                             range.start,
-                            next_grapheme_boundary(&value.text, range.start),
+                            TextBoundaryKind::Character.move_beyond(&value.text, range.start, true),
                         ),
                         TextRange::new(
-                            previous_grapheme_boundary(&value.text, range.end),
+                            TextBoundaryKind::Character.move_beyond(&value.text, range.end, false),
                             range.end,
                         ),
                     )
@@ -6242,20 +6238,6 @@ pub(super) fn valid_boundary(text: &str, offset: usize) -> usize {
     text.floor_char_boundary(offset)
 }
 
-pub(super) fn previous_grapheme_boundary(text: &str, offset: usize) -> usize {
-    GraphemeClusterSegmenter::new()
-        .segment_str(text)
-        .take_while(|index| *index < offset)
-        .last()
-        .unwrap_or(0)
-}
-
-pub(super) fn next_grapheme_boundary(text: &str, offset: usize) -> usize {
-    GraphemeClusterSegmenter::new()
-        .segment_str(text)
-        .find(|index| *index > offset)
-        .unwrap_or(text.len())
-}
 /// Byte-to-x fallback for lines without shaped caret stops (genuinely
 /// empty or stop-free lines). Shaped lines resolve through
 /// `line_caret_x_for_affinity` first; this keeps the alignment offset
