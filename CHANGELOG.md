@@ -5,6 +5,8 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Moving the caret, extending a selection and deleting a character in long
+  text fields now scan from a nearby grapheme boundary when possible.
 - Added synchronous and awaitable typed asset loading, including shared font
   bytes, and per-bundle path overrides for alternate resources.
 - Changing text and scrolling long lists do less work. Text layout reuses
