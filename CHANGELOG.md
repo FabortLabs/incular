@@ -121,6 +121,15 @@ a version and date when publishing.
   through a component's builder to the box it builds. In that column a
   hover frame takes 107 µs instead of 540 µs and a scroll frame 269 µs
   instead of 861 µs.
+- Rebuilding long lists is about a third faster. A rebuild checked each
+  child list's keys for duplicates three times (with a SipHash set that grew
+  from empty), hashed every reused child's id against the usually empty set
+  of departing elements, and looked environment values up in SipHash maps.
+  Keys are now checked once, in a set sized up front with the fast hasher,
+  the departing set is skipped when empty, and the environment uses the fast
+  hasher. Rebuilding an unchanged keyed list of 1,000 texts takes 304 µs
+  instead of 467 µs, and reversing a keyed list of 10,000 texts 3.6 ms
+  instead of 5.5 ms (`benches/reconciliation.rs`, four alternating rounds).
 - `incular-rendering`: a picture layer repainted with new content copies
   it into its retained recording's buffer when nothing else holds that
   recording, instead of allocating a new copy. Resizing a screen of 125
