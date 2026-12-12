@@ -7,6 +7,13 @@ a version and date when publishing.
 
 - Added synchronous and awaitable typed asset loading, including shared font
   bytes, and per-bundle path overrides for alternate resources.
+- Changing text and scrolling long lists do less work. Text layout reuses
+  its word and line breakers between paragraphs and walks each run's glyphs
+  fewer times, and scroll views and lazy lists use a faster
+  hash for their child maps. Changing all 1,000 texts in a column four times
+  takes about 12% fewer instructions, and scrolling a long text list by a
+  page about 14% fewer (callgrind instruction counts; the scroll numbers
+  come from `benches/scroll_frame.rs`).
 - Small scroll steps through long lists do about a tenth less work. A list
   now finds a row's stored size by dividing its index when its rows are
   stored in full blocks, instead of searching for it, and checks the
@@ -135,6 +142,15 @@ and reduces work during layout, semantics updates, rendering, and shader startup
   through a component's builder to the box it builds. In that column a
   hover frame takes 107 µs instead of 540 µs and a scroll frame 269 µs
   instead of 861 µs.
+- Rebuilding long lists is about a third faster. A rebuild checked each
+  child list's keys for duplicates three times (with a SipHash set that grew
+  from empty), hashed every reused child's id against the usually empty set
+  of departing elements, and looked environment values up in SipHash maps.
+  Keys are now checked once, in a set sized up front with the fast hasher,
+  the departing set is skipped when empty, and the environment uses the fast
+  hasher. Rebuilding an unchanged keyed list of 1,000 texts takes 304 µs
+  instead of 467 µs, and reversing a keyed list of 10,000 texts 3.6 ms
+  instead of 5.5 ms (`benches/reconciliation.rs`, four alternating rounds).
 - `incular-rendering`: a picture layer repainted with new content copies
   it into its retained recording's buffer when nothing else holds that
   recording, instead of allocating a new copy. Resizing a screen of 125

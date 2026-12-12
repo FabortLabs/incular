@@ -8,7 +8,9 @@ name: Screenshots
 on:
   push:
     branches: [master, 'feat/mobile']
+    paths-ignore: ['docs/**', '**.md', 'harness/**']
   pull_request:
+    paths-ignore: ['docs/**', '**.md', 'harness/**']
   workflow_dispatch:
     inputs:
       examples:
@@ -213,6 +215,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Start booting the simulator
+        # A fresh simulator spends minutes on first-boot data migration;
+        # let that run while the bundles build instead of after.
+        run: |
+          device=$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')
+          echo "Booting $device"
+          xcrun simctl boot "$device"
+          echo "SIMULATOR=$device" >> "$GITHUB_ENV"
       - name: Install Rust target
         run: rustup target add aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -220,15 +231,12 @@ jobs:
           key: ios-sim
       - name: Build app bundles
         # Failures repeat in the run step, which reports every example.
+        # The Build workflow no longer builds these bundles: this step and
+        # the run step are where a simulator build failure shows.
         continue-on-error: true
         run: python3 scripts/screenshots.py ios --build-only --release ${EXAMPLES:+--examples "$EXAMPLES"}
-      - name: Boot simulator
-        run: |
-          device=$(xcrun simctl list devices available --json \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r in sorted(d, reverse=True) if "iOS" in r for x in d[r] if x["name"].startswith("iPhone")))')
-          echo "Booting $device"
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
+      - name: Wait for the simulator
+        run: xcrun simctl bootstatus "$SIMULATOR" -b
       - name: Run examples and take screenshots
         run: python3 scripts/screenshots.py ios --release ${EXAMPLES:+--examples "$EXAMPLES"}
       - name: Upload screenshots

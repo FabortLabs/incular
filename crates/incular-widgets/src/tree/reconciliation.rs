@@ -2008,7 +2008,13 @@ impl WidgetTree {
             // A still pointer also needs a new cursor for config-only updates.
             self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
         }
-        self.check_widget_child_keys(Some(id), widget)?;
+        // Prevalidation already checked the sibling keys of a descriptor it
+        // cached (in either direction mode, since keys do not depend on it),
+        // and any later change to the descriptor clears that cache. Checking
+        // again would hash every key of a long keyed list twice per rebuild.
+        if !widget.validation_cached(true) {
+            self.check_widget_child_keys(Some(id), widget)?;
+        }
         let render = self
             .element_live(id, "retained element must remain live")
             .render;
@@ -2415,7 +2421,7 @@ impl WidgetTree {
                 let (new_decorations, new_cells) =
                     desired.split_at(new_slots.as_ref().map_or(0, |slots| slots.len()));
                 let mut reconciled =
-                    self.reconcile_children(id, old_decorations, new_decorations, false)?;
+                    self.reconcile_children(id, old_decorations, new_decorations, false, false)?;
                 reconciled.extend(self.reconcile_table_rows(
                     id,
                     old_cells,
@@ -2425,7 +2431,21 @@ impl WidgetTree {
                 )?);
                 reconciled
             }
-            _ => self.reconcile_children(id, &previous, desired, true)?,
+            _ => {
+                // A cached descriptor already had exactly these sibling keys
+                // checked by prevalidation. Tables with explicit row keys are
+                // the exception: validation checks their cells row by row,
+                // while this path compares the whole child list.
+                let keys_checked = widget.validation_cached(true)
+                    && !matches!(
+                        widget.kind(),
+                        WidgetKind::Table {
+                            explicit_row_keys: Some(_),
+                            ..
+                        }
+                    );
+                self.reconcile_children(id, &previous, desired, true, keys_checked)?
+            }
         };
         let missing_table_graft = matches!(
             widget.kind(),
@@ -2643,7 +2663,7 @@ impl WidgetTree {
                     old
                 };
             // Departures would occupy a slot and offset later rows.
-            let reconciled = self.reconcile_children(parent, old, row, false)?;
+            let reconciled = self.reconcile_children(parent, old, row, false, false)?;
             // The cell's arena parent is the table itself, not its virtual
             // row. An earlier row may have already taken a GlobalKey out
             // of this table. Do not retire or reuse its stale old slot.
@@ -2671,8 +2691,11 @@ impl WidgetTree {
         previous: &[ElementId],
         desired: &[&Widget],
         retain_departures: bool,
+        keys_checked: bool,
     ) -> Result<Vec<ElementId>, TreeError> {
-        self.check_keys_borrowed(Some(parent), None, desired.iter().copied())?;
+        if !keys_checked {
+            self.check_keys_borrowed(Some(parent), None, desired.iter().copied())?;
+        }
         self.diagnostics.child_list_scans += 1;
         let mut start = 0;
         let mut old_end = previous.len();
@@ -3489,7 +3512,10 @@ impl WidgetTree {
     where
         K: Clone + Eq + std::hash::Hash,
     {
-        let mut seen = HashSet::with_capacity(desired.len());
+        let mut seen = FastHashSet::with_capacity_and_hasher(
+            desired.len(),
+            incular_core::fast_hash::FastBuildHasher::default(),
+        );
         // Generated children form one incoming sibling set. A global key in
         // an unchanged child must still conflict with the same key in another
         // child, even when reconciliation skips the first child's subtree.
@@ -3547,7 +3573,7 @@ impl WidgetTree {
             .iter()
             .cloned()
             .zip(old_children.iter().copied())
-            .collect::<HashMap<_, _>>();
+            .collect::<FastHashMap<_, _>>();
         // Sibling widget keys share the static path's uniqueness
         // contract: duplicates fail here, before any mutation, rather
         // than aliasing one element twice or mounting silently.
@@ -3556,7 +3582,7 @@ impl WidgetTree {
         // Transaction-local keyed index over retained widget keys. Each
         // old element is filed once and keyed moves pop, so an old
         // element is handed out at most once without rescanning.
-        let mut keyed_index: HashMap<Key, Vec<ElementId>> = HashMap::new();
+        let mut keyed_index: FastHashMap<Key, Vec<ElementId>> = FastHashMap::default();
         for id in old_children.iter().copied() {
             if let Some(key) = self
                 .elements
@@ -3707,7 +3733,7 @@ impl WidgetTree {
     /// discarded element unmounts below.
     fn take_keyed_move(
         &mut self,
-        index: &mut HashMap<Key, Vec<ElementId>>,
+        index: &mut FastHashMap<Key, Vec<ElementId>>,
         widget: &Widget,
     ) -> Option<ElementId> {
         let key = widget.key()?;

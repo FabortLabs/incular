@@ -12,6 +12,7 @@ Usage:
 
     python scripts/bench.py list
     python scripts/bench.py run --label head --out .tmp/bench [--filter text] [--root dir]
+        [--shard 1/4] [--targets-of .tmp/bench/head.json]
     python scripts/bench.py compare .tmp/bench/base.json .tmp/bench/head.json \
         [--threshold 10] [--summary report.md]
     python scripts/bench.py ab --base-root ../base-worktree --filter text_layout [--rounds 4]
@@ -20,6 +21,11 @@ Usage:
 Criterion directory (`CRITERION_HOME`), so equal benchmark names in
 different crates never overwrite each other. Results are keyed
 `<crate>/<target>/<benchmark id>`.
+
+`--shard K/N` runs the K-th of N groups of targets, balanced by the CI
+seconds recorded in `benchmarks/ci-target-seconds.json`, so CI can measure
+the groups on separate runners. `--targets-of` runs exactly the targets of
+an earlier result file, so the base of a shard measures what its head did.
 
 `compare` prints a Markdown table and exits with status 1 when a timing
 benchmark slowed down by more than the threshold with non-overlapping
@@ -53,6 +59,10 @@ METRIC = re.compile(r"([A-Za-z][\w.]*)=(-?\d+(?:\.\d+)?)")
 CRITERION_ARGS = ["--warm-up-time", "1", "--measurement-time", "3", "--noplot"]
 # Count metrics named with one of these must never grow.
 MUST_NOT_GROW = ("allocations", "misses")
+# Seconds each target took on the CI runner, used only to balance shards.
+# Refresh it from the `seconds` of a recent CI result file when a target is
+# added or changes a lot; a target missing here counts as the median.
+SHARD_SECONDS = Path(__file__).resolve().parent.parent / "benchmarks" / "ci-target-seconds.json"
 
 
 def targets() -> list[dict]:
@@ -77,6 +87,25 @@ def targets() -> list[dict]:
                 }
             )
     return sorted(found, key=lambda t: (t["package"], t["name"]))
+
+
+def shard(keys: list[str], spec: str) -> set[str]:
+    """The keys of shard `K/N`: longest targets first, each to the group
+    with the fewest seconds so far, so every shard takes about as long."""
+    index, _, count = spec.partition("/")
+    index, count = int(index), int(count)
+    if not 1 <= index <= count:
+        raise SystemExit(f"--shard {spec}: expected K/N with 1 <= K <= N")
+    seconds = json.loads(SHARD_SECONDS.read_text(encoding="utf-8")) if SHARD_SECONDS.is_file() else {}
+    known = sorted(seconds.values())
+    default = known[len(known) // 2] if known else 1
+    totals = [0.0] * count
+    groups: list[set[str]] = [set() for _ in range(count)]
+    for key in sorted(keys, key=lambda key: (-seconds.get(key, default), key)):
+        group = min(range(count), key=lambda group: (totals[group], group))
+        totals[group] += seconds.get(key, default)
+        groups[group].add(key)
+    return groups[index - 1]
 
 
 def cargo_bench(target: dict, extra: list[str], env: dict) -> subprocess.CompletedProcess:
@@ -244,15 +273,24 @@ def run(args: argparse.Namespace) -> int:
         "timing": {},
         "allocation": {},
         "failed": [],
+        "targets": [],
+        "seconds": {},
     }
     print("Environment:", json.dumps(report["environment"], indent=1), flush=True)
     run_started = time.monotonic()
+    selected = []
     for target in targets():
         key = f"{target['package']}/{target['name']}"
         if args.filter and args.filter not in key:
             continue
         if getattr(args, "targets", None) is not None and key not in args.targets:
             continue
+        selected.append((key, target))
+    if spec := getattr(args, "shard", None):
+        chosen = shard([key for key, _ in selected], spec)
+        selected = [(key, target) for key, target in selected if key in chosen]
+    for key, target in selected:
+        report["targets"].append(key)
         env = dict(os.environ)
         started = time.monotonic()
         if target["kind"] == "timing":
@@ -269,7 +307,8 @@ def run(args: argparse.Namespace) -> int:
                 report["allocation"][f"{key}/{name}"] = float(value)
         if done.returncode != 0:
             report["failed"].append(key)
-        print(f"  {key}: {time.monotonic() - started:.0f} s", flush=True)
+        report["seconds"][key] = round(time.monotonic() - started)
+        print(f"  {key}: {report['seconds'][key]} s", flush=True)
     report["environment"]["duration_s"] = round(time.monotonic() - run_started)
     path = out / f"{args.label}.json"
     path.write_text(json.dumps(report, indent=1, sort_keys=True), encoding="utf-8")
@@ -527,7 +566,10 @@ def main() -> int:
     runner.add_argument("--out", default=".tmp/bench", help="results directory")
     runner.add_argument("--filter", help="only targets whose <crate>/<target> contains this")
     runner.add_argument("--root", default=str(ROOT), help="checkout to benchmark")
-    runner.set_defaults(targets=None)
+    runner.add_argument("--shard", help="K/N: only the K-th of N balanced groups of targets")
+    runner.add_argument(
+        "--targets-of", type=Path, help="only the targets an earlier result file measured"
+    )
     comparer = commands.add_parser("compare", help="compare two saved runs")
     comparer.add_argument("base")
     comparer.add_argument("head")
@@ -554,6 +596,12 @@ def main() -> int:
         return 0
     if args.command == "ab":
         return ab(args)
+    if args.command == "run":
+        args.targets = (
+            json.loads(args.targets_of.read_text(encoding="utf-8"))["targets"]
+            if args.targets_of
+            else None
+        )
     return run(args) if args.command == "run" else compare(args)
 
 
