@@ -646,12 +646,17 @@ pub(super) fn first_duplicate_widget_key<'a>(
     widgets: impl IntoIterator<Item = &'a Widget>,
 ) -> Option<&'a Key> {
     // Small child lists compare keys from an inline buffer; only larger
-    // lists pay for a hash set.
+    // lists pay for a hash set. Every rebuild of a keyed list runs this, so
+    // the set is sized for the whole list up front (no rehash as it grows)
+    // and uses the fast hasher: keys come from the application, like the
+    // other element-keyed maps.
     const INLINE: usize = 8;
     let mut inline: [Option<&Key>; INLINE] = [None; INLINE];
     let mut count = 0;
-    let mut spilled: Option<HashSet<&Key>> = None;
-    for key in widgets.into_iter().filter_map(Widget::key) {
+    let mut spilled: Option<FastHashSet<&Key>> = None;
+    let widgets = widgets.into_iter();
+    let siblings = widgets.size_hint().0;
+    for key in widgets.filter_map(Widget::key) {
         if let Some(set) = spilled.as_mut() {
             if !set.insert(key) {
                 return Some(key);
@@ -663,7 +668,11 @@ pub(super) fn first_duplicate_widget_key<'a>(
             inline[count] = Some(key);
             count += 1;
         } else {
-            let mut set: HashSet<&Key> = inline.iter().flatten().copied().collect();
+            let mut set = FastHashSet::with_capacity_and_hasher(
+                siblings.max(INLINE + 1),
+                incular_core::fast_hash::FastBuildHasher::default(),
+            );
+            set.extend(inline.iter().flatten().copied());
             if !set.insert(key) {
                 return Some(key);
             }
