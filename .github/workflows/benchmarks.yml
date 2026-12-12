@@ -6,6 +6,12 @@ name: Benchmarks
 # measured back to back on one machine cancels most of the noise of shared
 # hosted runners; comparing against numbers stored from other runs would not.
 #
+# The targets are split into four shards of about equal length (balanced by
+# benchmarks/ci-target-seconds.json), each measured on its own runner. Every
+# shard still runs head and base of its own targets back to back on one
+# machine, so the pairing above holds; the job "Benchmarks (Linux)" passes
+# only when every shard does.
+#
 # Compared with: the previous head of the branch for a push, the base branch
 # for a pull request, or the `base` input for a manual run. The job fails
 # when a timing slowed down beyond the threshold with non-overlapping
@@ -51,10 +57,14 @@ env:
   CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
-  benchmarks:
-    name: Benchmarks (Linux)
+  shard:
+    name: Benchmarks (Linux, ${{ matrix.shard }}/4)
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -69,7 +79,7 @@ jobs:
         run: rustup toolchain install stable --profile minimal
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          key: benchmarks
+          key: benchmarks-${{ matrix.shard }}
       - name: Choose the base commit
         id: base
         env:
@@ -87,16 +97,17 @@ jobs:
           echo "Comparing $(git rev-parse --short HEAD) with $(git rev-parse --short "$sha")"
           git worktree add --detach "$RUNNER_TEMP/base" "$sha"
       - name: Benchmark the head commit
-        run: python scripts/bench.py run --label head --out bench-results ${FILTER:+--filter "$FILTER"}
+        run: python scripts/bench.py run --label head --out bench-results --shard "$SHARD/4" ${FILTER:+--filter "$FILTER"}
         env:
           FILTER: ${{ github.event.inputs.filter }}
+          SHARD: ${{ matrix.shard }}
       - name: Benchmark the base commit
         # The base may predate a benchmark or fail to build one; compare
         # reports what is missing rather than stopping here.
+        # It measures exactly the targets the head did, so both sides of a
+        # shard cover the same set even when the base has other targets.
         continue-on-error: true
-        run: python scripts/bench.py run --label base --out bench-results --root "$RUNNER_TEMP/base" ${FILTER:+--filter "$FILTER"}
-        env:
-          FILTER: ${{ github.event.inputs.filter }}
+        run: python scripts/bench.py run --label base --out bench-results --root "$RUNNER_TEMP/base" --targets-of bench-results/head.json
       - name: Compare
         # Slower timings are measured again, base first, before they count:
         # on a shared runner one pass flags identical code.
@@ -107,8 +118,23 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: benchmarks-${{ github.sha }}
+          name: benchmarks-${{ github.sha }}-${{ matrix.shard }}
           path: |
             bench-results/*.json
             bench-results/confirm/*.json
           if-no-files-found: ignore
+
+  benchmarks:
+    # One stable check name for the four shards.
+    name: Benchmarks (Linux)
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every shard passed
+        env:
+          RESULT: ${{ needs.shard.result }}
+        run: |
+          echo "Shards: $RESULT"
+          [ "$RESULT" = success ]
