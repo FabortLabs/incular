@@ -33,7 +33,7 @@ impl TypedAsset for Arc<str> {
 
 impl dyn AssetBundle {
     /// Reads and decodes a fresh value. For shared parsed values use
-    /// [Self::load_cached_structured_binary_data].
+    /// `load_cached_structured_binary_data`.
     ///
     /// # Errors
     /// Returns the transport or decoder error.
