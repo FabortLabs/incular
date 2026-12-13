@@ -205,11 +205,12 @@ neighboring allocations. CPU staging is released after submission.
 Per-pass instance data is packed by vertex stream, preserving its original
 within-stream order. At most six nonempty stream writes replace the former
 per-batch writes. Draw batches remain in painter order; this is upload batching,
-not draw sorting. A stream starting at offset zero in the same buffer reuses
-its known contents: identical data needs no write, and edits upload one
+not draw sorting. Each pass reuses the known bytes at its offset in the
+same buffer: identical data needs no write, and edits upload one
 four-byte-aligned span from the first changed word through the last. Any
-unknown tail is included. Appended passes and replacement buffers still
-receive full streams. This saves transfer bytes, not CPU packing work.
+unknown tail is included. A replacement buffer starts empty. A single CPU
+shadow per stream tracks all passes, not one copy per pass; its allocated
+capacity is reported separately. This saves transfer bytes, not CPU packing work.
 The `rounded_rects` benchmark compares one recolor with changing all colors.
 [Memory evidence](../../benchmarks/desktop/GPU-UPLOADS.md).
 

@@ -290,8 +290,8 @@ fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
     check(128, &[5, 64, 125], 120 * 96 + 4);
     check(64, &[5], 0); // Unchanged shorter prefix keeps the known tail.
     check(128, &[5, 64, 125], 0);
-    check(64, &[], 4); // Changed prefix replaces the record.
-    check(128, &[], 64 * 96); // The unknown suffix must be written.
+    check(64, &[], 4); // A short patch leaves colors 64 and 125 in the tail.
+    check(128, &[], 61 * 96 + 4); // Restore just the span between them.
     check(256, &[], 256 * 96); // Growth replaces the GPU buffer.
     check(256, &[255], 4);
     check(256, &[0, 255], 4);

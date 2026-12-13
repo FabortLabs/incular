@@ -139,6 +139,14 @@ impl WgpuRenderer {
                 .sum(),
             self.instance_staging.len() as u64,
         );
+        push(
+            "Instance shadows (CPU)",
+            self.instance_uploaded
+                .iter()
+                .map(|data| data.capacity() as u64)
+                .sum(),
+            self.instance_uploaded.len() as u64,
+        );
         sort_largest_first(&mut entries);
         entries
     }
