@@ -68,6 +68,60 @@ fn bench(c: &mut Criterion) {
     group.bench_function("column_10k/pointer", |b| {
         b.iter(|| std::hint::black_box(tree.pointer_hit_test(std::hint::black_box(point))))
     });
+    // A moving pointer crosses the entire surface, not just the best/worst
+    // sibling. Include small and entirely overlapping controls.
+    for (name, count) in [
+        ("small", 16),
+        ("wrap", 1024),
+        ("stack", 1024),
+        ("dense", 1024),
+        ("list", 1024),
+    ] {
+        use incular_widgets::{ListBody, Positioned, Stack, Wrap};
+        let tile = || Widget::box_(Size::new(10., 10.), Color::BLACK);
+        let cells = (0..count).map(|_| tile());
+        let widget: Widget = match name {
+            "list" => Column::new([ListBody::new(cells)]).into(),
+            "stack" => Stack::new((0..count).map(|i| {
+                let i = (i * 137) % count;
+                Positioned::new(tile())
+                    .left((i % 32) as f32 * 10.)
+                    .top((i / 32) as f32 * 10.)
+            }))
+            .into(),
+            "dense" => Stack::new(cells).into(),
+            _ => Wrap::new(cells).text_direction(TextDirection::Ltr).into(),
+        };
+        let size = match name {
+            "list" => Size::new(10., 10240.),
+            "small" => Size::new(40., 40.),
+            _ => Size::new(320., 320.),
+        };
+        let mut tree = WidgetTree::default();
+        tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+            .unwrap();
+        tree.layout(Constraints::tight(size)).unwrap();
+        let _ = tree.paint();
+        let point = |i: usize| match name {
+            "dense" => Offset::new(5., 5.),
+            "list" => Offset::new(5., 5. + 10. * i as f32),
+            _ => {
+                let columns = (size.width / 10.) as usize;
+                Offset::new(
+                    5. + 10. * (i % columns) as f32,
+                    5. + 10. * (i / columns) as f32,
+                )
+            }
+        };
+        assert!(tree.pointer_hit_test(point(0)).target().is_some());
+        group.bench_function(format!("spatial_{name}_{count}/pointer"), |b| {
+            let mut i = 0;
+            b.iter(|| {
+                i = (i + 37) % count;
+                std::hint::black_box(tree.pointer_hit_test(std::hint::black_box(point(i))))
+            })
+        });
+    }
     group.finish();
 }
 

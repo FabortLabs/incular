@@ -862,7 +862,7 @@ pub(crate) struct RenderNode {
     /// that the element still renders here.
     pub(crate) element: Option<ElementId>,
     pub(crate) object: RenderObjectPayload,
-    /// Main-axis index over a long Flex's children for hit testing, built
+    /// Spatial index over a large layout's children for hit testing, built
     /// on the first hit after its children change.
     pub(crate) hit_index: std::cell::OnceCell<Box<crate::tree::hit_index::ChildHitIndex>>,
     /// Set when an intrinsic, dry-layout or dry-baseline probe read this
