@@ -13,6 +13,59 @@ use incular_widgets::{
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+fn expect_reported_builder_panic<T>(expected: &'static str, operation: impl FnOnce() -> T) {
+    use incular_core::FlutterError;
+    // The normal widget boundary reports and recovers. These tests need an
+    // aborted frame, so rethrow the selected report only in this operation.
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        FlutterError::with_error_handler(
+            move |details| {
+                if details.summary().to_string() == expected {
+                    std::panic::panic_any(expected);
+                }
+                FlutterError::present_error(details);
+            },
+            operation,
+        )
+    }));
+    let Err(error) = result else {
+        panic!("expected the reported builder failure to abort this frame: {expected}");
+    };
+    assert_eq!(error.downcast_ref::<&str>(), Some(&expected));
+}
+
+fn assert_route_duplicate_key(error: OutletError) {
+    use incular_widgets::internal::GeneratedChildIdentity;
+    let OutletError::Frame(TreeError::InvalidGeneratedChild {
+        child: GeneratedChildIdentity::LayoutBuilder,
+        source,
+        ..
+    }) = error
+    else {
+        panic!("expected a generated route-child failure, got {error:?}");
+    };
+    assert!(matches!(*source, TreeError::DuplicateKey { key, .. } if key == Key::from(7_u64)));
+}
+
+fn assert_primary_route_scope(runtime: &Runtime) {
+    let element = runtime
+        .focused_element()
+        .expect("page scope has primary focus");
+    let scope = runtime
+        .tree()
+        .focus_node_at(element)
+        .and_then(|node| node.scope_owner())
+        .expect("focus is parked on a scope, not a content control");
+    assert!(scope.has_primary_focus());
+}
+
+fn finish_route_scope_focus_frame(runtime: &mut Runtime, outlet: &Rc<RefCell<RouteOutlet>>) {
+    assert_primary_route_scope(runtime);
+    // Scope focus is applied after the committed navigation frame. Its
+    // single follow-up is distinct from a pending navigation revision.
+    present_outer_tree(runtime, outlet);
+}
+
 fn focus_child(node: &FocusNode) -> Widget {
     Focus::new(Widget::box_(Size::new(40., 40.), Color::WHITE))
         .node(node.clone())
@@ -199,54 +252,252 @@ fn outlet_push_pop_restores_focus_without_manual_drive() {
 }
 
 #[test]
+fn flutter_350_compatible_unkeyed_page_retains_route_editor_and_focus() {
+    use incular_widgets::EditableText;
+
+    // C24: Flutter 3.50.0 keeps the route for a new compatible Page of
+    // the same type even when both page keys are absent. Run a stable
+    // page key first to control for the editor and focus fixture.
+    for keyed in [true, false] {
+        let navigator = Navigator::new();
+        let controller = TextEditingController::with_text("draft");
+        let editor_key = Key::from(7301_u64);
+        let editor_page = || {
+            let editor = EditableText::new(controller.clone())
+                .text_direction(TextDirection::Ltr)
+                .size(Size::new(120., 32.));
+            let page = Page::new("editor", Widget::from(editor).with_key(editor_key.clone()));
+            if keyed {
+                page.key(PageKey::new("editor").unwrap())
+            } else {
+                page
+            }
+        };
+        navigator.set_pages([editor_page()]).unwrap();
+        let mut harness = harness(&navigator);
+        let before_route = navigator.current().unwrap().id;
+        let before_editor = harness
+            .runtime
+            .tree()
+            .element_with_key(&editor_key)
+            .unwrap();
+        let editor_bounds = harness
+            .runtime
+            .tree()
+            .element_bounds(before_editor)
+            .unwrap();
+        tap(
+            &mut harness,
+            editor_bounds.origin.x + 3.,
+            editor_bounds.origin.y + 3.,
+        );
+        assert_eq!(
+            harness.runtime.focused_element(),
+            Some(before_editor),
+            "editor must own focus before reconciliation (keyed={keyed})"
+        );
+
+        navigator.set_pages([editor_page()]).unwrap();
+        present(&mut harness);
+        let after_editor = harness
+            .runtime
+            .tree()
+            .element_with_key(&editor_key)
+            .unwrap();
+        // The external controller does not establish retained widget state;
+        // check the mounted element identity and its active focus instead.
+        assert_eq!(
+            (
+                navigator.current().unwrap().id,
+                after_editor,
+                harness.runtime.focused_element()
+            ),
+            (before_route, before_editor, Some(before_editor)),
+            "compatible page should retain (route ID, editor element, focused element), keyed={keyed}"
+        );
+    }
+}
+
+#[test]
+fn flutter_350_page_update_keeps_mounted_pageless_focus() {
+    let navigator = Navigator::new();
+    let base = || plain_page("editor").key(PageKey::new("editor").unwrap());
+    navigator.set_pages([base()]).unwrap();
+    let mut harness = harness(&navigator);
+    let dialog_node = FocusNode::new();
+    let dialog = navigator.push(Route::new("dialog", focus_child(&dialog_node)));
+    present(&mut harness);
+    tab_until(&mut harness.runtime, &dialog_node);
+    let before_focus = harness.runtime.focused_element().expect("dialog focus");
+
+    navigator.set_pages([base()]).unwrap();
+    present(&mut harness);
+    assert_eq!(navigator.current().unwrap().id, dialog);
+    assert_eq!(harness.runtime.focused_element(), Some(before_focus));
+    assert!(dialog_node.has_focus());
+}
+
+fn assert_focus_restored_after_superseded_navigation(settle_destination: bool) {
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    let original_node = FocusNode::new();
+    let original = navigator.push_page(focus_page("original", &original_node));
+    present(&mut harness);
+    tab_until(&mut harness.runtime, &original_node);
+    let original_focus = harness.runtime.focused_element().expect("original focus");
+
+    let push_once = Cell::new(true);
+    let intermediate = LayoutBuilder::new({
+        let navigator = navigator.clone();
+        move |_, _| {
+            if push_once.take() {
+                navigator.push_page(plain_page("actual destination"));
+            }
+            Widget::box_(Size::new(40., 40.), BLUE)
+        }
+    });
+    navigator.push_page(Page::new("superseded", intermediate));
+    present(&mut harness);
+    assert_eq!(navigator.current().unwrap().name, "actual destination");
+    assert!(harness.outlet.borrow().needs_frame());
+    if settle_destination {
+        present(&mut harness);
+    }
+    assert_eq!(
+        original_node.has_focus(),
+        !settle_destination,
+        "only committing the eventual destination releases the previous focus",
+    );
+
+    navigator.pop();
+    navigator.pop();
+    present(&mut harness);
+    assert_eq!(navigator.current().unwrap().id, original);
+    assert!(harness.runtime.tree().element_exists(original_focus));
+    assert_eq!(harness.runtime.focused_element(), Some(original_focus));
+    assert!(original_node.has_focus());
+}
+
+#[test]
+fn outlet_restores_focus_after_superseded_navigation_attempt() {
+    assert_focus_restored_after_superseded_navigation(true);
+}
+
+#[test]
+fn outlet_restores_focus_after_superseded_navigation_unwinds_before_commit() {
+    assert_focus_restored_after_superseded_navigation(false);
+}
+
+#[test]
+fn outlet_restores_directly_focused_nodes_even_if_tab_traversal_skips_them() {
+    for disable_while_covered in [true, false] {
+        let navigator = Navigator::new();
+        let mut harness = harness(&navigator);
+        let node = FocusNode::new();
+        node.set_skip_traversal(true);
+        let original = navigator.push_page(focus_page("original", &node));
+        present(&mut harness);
+        let _ = harness
+            .runtime
+            .handle_input(InputEvent::Key(key_down(Code::Tab)));
+        assert!(!node.has_focus(), "Tab must not choose the node");
+        node.request_focus();
+        present(&mut harness);
+        let original_focus = harness.runtime.focused_element().expect("direct focus");
+        assert!(node.has_focus());
+
+        navigator.push_page(plain_page("second"));
+        present(&mut harness);
+        assert!(!node.has_focus());
+        navigator.push_page(plain_page("third"));
+        present(&mut harness);
+        if disable_while_covered {
+            node.set_can_request_focus(false);
+        }
+        assert!(navigator.pop_until(|route| route.id == original));
+        present(&mut harness);
+        let expected = (!disable_while_covered).then_some(original_focus);
+        assert_eq!(harness.runtime.focused_element(), expected);
+        assert_eq!(node.has_focus(), !disable_while_covered);
+    }
+}
+
+#[test]
 fn outlet_reorder_preserves_and_repush_forgets() {
     let navigator = Navigator::new();
     let mut harness = harness(&navigator);
-    let key = |name: &str| PageKey::new(name).unwrap();
+    let keyed =
+        |name: &str, node: &FocusNode| focus_page(name, node).key(PageKey::new(name).unwrap());
     let node_a = FocusNode::new();
     let node_b = FocusNode::new();
-    navigator.push_page(focus_page("a", &node_a));
-    navigator.push_page(focus_page("b", &node_b));
+    navigator
+        .set_pages([keyed("a", &node_a), keyed("b", &node_b)])
+        .unwrap();
     present(&mut harness);
-    // Only the active route is focusable through the outlet: B is on top.
+    let b = navigator.current().unwrap().id;
     tab_until(&mut harness.runtime, &node_b);
-    // Keyed reorder deactivates B without removing it: the record survives
-    // reconciliation and restores after reordering back.
+    let b_focus = harness.runtime.focused_element().unwrap();
+
+    // Move the same keyed routes, not unkeyed-to-keyed replacements.
     navigator
-        .set_pages([
-            Page::new("b", focus_child(&node_b)).key(key("b")),
-            Page::new("a", focus_child(&node_a)).key(key("a")),
-        ])
+        .set_pages([keyed("b", &node_b), keyed("a", &node_a)])
         .unwrap();
     present(&mut harness);
-    assert!(node_b.has_focus());
-    tab_until(&mut harness.runtime, &node_a);
+    assert_eq!(navigator.routes()[0].id, b);
+    assert!(node_b.has_primary_focus());
+    assert_eq!(harness.runtime.focused_element(), Some(b_focus));
+    present(&mut harness);
+    assert!(
+        node_b.has_primary_focus(),
+        "a quiet frame does not move primary focus"
+    );
     navigator
-        .set_pages([
-            Page::new("a", focus_child(&node_a)).key(key("a")),
-            Page::new("b", focus_child(&node_b)).key(key("b")),
-        ])
+        .set_pages([keyed("b", &node_b), keyed("a", &node_a)])
         .unwrap();
     present(&mut harness);
-    assert!(node_b.has_focus());
-    // Permanent removal forgets through the outlet: re-pushing the same key
-    // mounts a fresh route with no history to restore and a fresh binding.
-    navigator.pop();
-    navigator.pop();
+    assert!(
+        node_b.has_primary_focus(),
+        "compatible rebuilding is focus-neutral"
+    );
+
+    node_a.request_focus();
     present(&mut harness);
-    assert_eq!(harness.runtime.focused_element(), None);
-    let node_a2 = FocusNode::new();
-    navigator.push_page(focus_page("a", &node_a2));
+    assert!(node_a.has_primary_focus());
+    let a_focus = harness.runtime.focused_element().unwrap();
+    assert!(!node_b.has_focus());
+
+    navigator
+        .set_pages([keyed("a", &node_a), keyed("b", &node_b)])
+        .unwrap();
     present(&mut harness);
-    assert_eq!(harness.runtime.focused_element(), None);
-    assert!(!node_a2.has_focus());
-    let fresh_id = navigator.current().expect("repushed route").id;
-    let fresh_scope = harness
-        .outlet
-        .borrow()
-        .route_task_scope(fresh_id)
-        .expect("repushed route is bound");
-    assert!(!fresh_scope.is_cancelled());
+    assert_eq!(navigator.current().unwrap().id, b);
+    assert!(!node_b.has_focus(), "no implicit restore on reorder");
+    assert!(node_a.has_primary_focus());
+    assert_eq!(harness.runtime.focused_element(), Some(a_focus));
+
+    // Reintroducing a removed page key must not reuse the dead lifetime
+    // or focus record, even though its declarative key matches.
+    let scope = harness.outlet.borrow().route_task_scope(b).unwrap();
+    navigator.set_pages([keyed("a", &node_a)]).unwrap();
+    present(&mut harness);
+    assert!(scope.is_cancelled());
+    assert!(!node_b.has_focus());
+    let new_b = FocusNode::new();
+    navigator
+        .set_pages([keyed("a", &node_a), keyed("b", &new_b)])
+        .unwrap();
+    present(&mut harness);
+    let fresh_id = navigator.current().unwrap().id;
+    assert_ne!(fresh_id, b);
+    assert!(!new_b.has_focus());
+    assert!(
+        !harness
+            .outlet
+            .borrow()
+            .route_task_scope(fresh_id)
+            .unwrap()
+            .is_cancelled()
+    );
 }
 
 #[test]
@@ -450,7 +701,7 @@ fn outlet_opaque_page_retains_without_painting_below() {
     // Mounted lifetime: the covered route stays mounted (retained), but its
     // opaque cover means no paint below, no focus below, and no input below.
     assert!(harness.runtime.tree().element_exists(ea));
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, BLUE));
     assert!(
         !paints(&commands, RED),
@@ -480,7 +731,7 @@ fn outlet_transparent_popup_paints_and_passes_through() {
     present(&mut harness);
     // Visible underlying content paints, keeps semantics, and receives
     // input where the popup does not cover it.
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, RED));
     assert!(paints(&commands, BLUE));
     assert!(
@@ -517,7 +768,7 @@ fn outlet_modal_barrier_blocks_input_and_semantics() {
     present(&mut harness);
     // Translucent-safe paint-through still paints below, but the veil
     // absorbs pointer input and hides background semantics.
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, BLUE));
     tap(&mut harness, 100., 100.);
     assert_eq!(taps_a.get(), 0);
@@ -588,7 +839,7 @@ fn outlet_disposes_unretained_covered_content() {
     // Disposal unmounts the covered route (no paint, no focus, no element)
     // while its navigator lifetime — and lifetime-bound tasks — persist.
     assert!(!harness.runtime.tree().element_exists(ea));
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(!paints(&commands, RED));
     tab_until(&mut harness.runtime, &node_b);
     let lifetime_a = navigator
@@ -681,6 +932,9 @@ fn outlet_rejects_overlay_routes_explicitly() {
     );
     let navigator = Navigator::new();
     let mut harness = harness(&navigator);
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    harness.outlet.borrow_mut().set_host_overlay_routes(false);
     navigator.push(Route::new("a", Widget::box_(Size::new(200., 200.), RED)));
     navigator.push(
         Route::new("b", Widget::box_(Size::new(40., 40.), GREEN)).overlay(vec![OverlayEntry::new(
@@ -904,11 +1158,9 @@ fn nested_inner_focus_not_saved_by_outer() {
     );
     outer.pop();
     present_outer_tree(&mut runtime, &outlet_outer);
-    // The return leaves focus alone instead of yanking the inner element
-    // back: the slot is empty (node flags for unmounted elements go stale
-    // through the frame drain, so the slot is authoritative here), outer A
-    // was never focused, and the inner route stays mounted and alive.
-    assert_eq!(runtime.focused_element(), None);
+    // Returning parks focus on the surviving route scope rather than
+    // yanking back the nested content control. The inner route is still alive.
+    assert_primary_route_scope(&runtime);
     assert!(!node_a.has_focus());
     assert!(inner.current().is_some());
     let _ = (node_b, node_c);
@@ -1248,7 +1500,7 @@ fn outlet_transient_routes_never_bind() {
     );
     let id = navigator.current().expect("route A").id;
     assert!(harness.outlet.borrow().route_task_scope(id).is_some());
-    assert_eq!(harness.runtime.focused_element(), None);
+    assert_primary_route_scope(&harness.runtime);
 }
 
 fn two_focus_route(name: &str, first: &FocusNode, second: &FocusNode, color: Color) -> Page {
@@ -1272,7 +1524,15 @@ fn outlet_rebuild_failure_consumes_nothing() {
     let mut harness = harness(&navigator);
     let node_a1 = FocusNode::new();
     let node_a2 = FocusNode::new();
-    navigator.push_page(two_focus_route_page("a", &node_a1, &node_a2));
+    let node_a3 = FocusNode::new();
+    navigator.push_page(Page::new(
+        "a",
+        Column::new([
+            focus_child(&node_a1),
+            focus_child(&node_a2),
+            focus_child(&node_a3),
+        ]),
+    ));
     present(&mut harness);
     tab_until(&mut harness.runtime, &node_a1);
     let ea1 = harness.runtime.focused_element().expect("A1 focused");
@@ -1292,10 +1552,7 @@ fn outlet_rebuild_failure_consumes_nothing() {
         Err(error) => error,
         Ok(_) => panic!("duplicate keys must fail the rebuild"),
     };
-    assert!(
-        matches!(error, OutletError::Frame(TreeError::DuplicateKey { .. })),
-        "unexpected failure: {error:?}"
-    );
+    assert_route_duplicate_key(error);
     // Nothing consumed at the integration level: A still active and bound,
     // and the bad route — alive in the navigator — was never bound. And
     // nothing disturbed at the tree level either: the failed update never
@@ -1318,13 +1575,22 @@ fn outlet_rebuild_failure_consumes_nothing() {
     tab_until(&mut harness.runtime, &node_a2);
     let _ea2 = harness.runtime.focused_element().expect("A2 focused");
     assert!(navigator.lifetime_of(rb).is_none());
-    // The dropped save never committed: disabling the current target clears
-    // both the node flag and the runtime slot (no stale focus owner), and
-    // presenting must not resurrect the pre-failure focus through a stale
-    // record.
+    // Establish different live scope history from the pre-failure A1
+    // capture, so a legitimate fallback cannot mask a stale restore.
+    node_a3.request_focus();
+    present(&mut harness);
+    assert!(node_a3.has_primary_focus());
+    node_a2.request_focus();
+    present(&mut harness);
+    assert!(node_a2.has_primary_focus());
     node_a2.set_can_request_focus(false);
     present(&mut harness);
-    assert_eq!(harness.runtime.focused_element(), None);
+    assert!(
+        node_a3.has_primary_focus(),
+        "restore live scope history, not the failed route capture"
+    );
+    assert!(!node_a1.has_focus());
+    assert!(!node_a2.has_focus());
 }
 
 fn two_focus_route_page(name: &str, first: &FocusNode, second: &FocusNode) -> Page {
@@ -1375,10 +1641,7 @@ fn outlet_failed_attempt_causes_no_side_effects() {
         Constraints::tight(Size::new(200., 200.)),
     )
     .expect_err("duplicate keys fail the rebuild");
-    assert!(matches!(
-        error,
-        OutletError::Frame(TreeError::DuplicateKey { .. })
-    ));
+    assert_route_duplicate_key(error);
     // Exact fallout: one drive (begin ran, reconcile did not), A's binding
     // untouched, the offender unbound, focus unmoved, and the task still
     // completes through the real scheduler afterwards.
@@ -1433,15 +1696,13 @@ fn outlet_frame_panic_retries_without_overwriting_save() {
     ));
     let rb = navigator.current().expect("route B").id;
     let outlet = harness.outlet.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("builder boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut harness.runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    let error = result.expect_err("builder panic unwinds the frame");
-    assert_eq!(error.downcast_ref::<&str>(), Some(&"builder boom"));
+    });
     // Exact post-failure state: the failed frame committed nothing — B is
     // alive but unbound — while established state holds.
     assert!(navigator.lifetime_of(rb).expect("B alive").is_live());
@@ -1575,7 +1836,10 @@ fn outlet_restore_schedules_followup_for_stale_visuals() {
         .into();
     navigator.push_page(Page::new(
         "a",
-        Column::new(vec![surface_widget, focus_child(&node_plain)]),
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            Column::new(vec![surface_widget, focus_child(&node_plain)]),
+        ),
     ));
     present(&mut harness);
     // Discover the surface through its ring (order-independent): tab until
@@ -1584,12 +1848,15 @@ fn outlet_restore_schedules_followup_for_stale_visuals() {
         let _ = harness
             .runtime
             .handle_input(InputEvent::Key(key_down(Code::Tab)));
-        if paints_focus_ring(repaint(&mut harness).commands(), YELLOW) {
+        if paints_focus_ring(repaint(&mut harness).expanded().commands(), YELLOW) {
             break;
         }
     }
     let surface = harness.runtime.focused_element().expect("surface focused");
-    assert!(paints_focus_ring(repaint(&mut harness).commands(), YELLOW));
+    assert!(paints_focus_ring(
+        repaint(&mut harness).expanded().commands(),
+        YELLOW
+    ));
     navigator.push_page(focus_page("b", &node_b));
     present(&mut harness);
     tab_until(&mut harness.runtime, &node_b);
@@ -1603,14 +1870,14 @@ fn outlet_restore_schedules_followup_for_stale_visuals() {
         "restore schedules its follow-up"
     );
     assert!(
-        !paints_focus_ring(stale.commands(), YELLOW),
+        !paints_focus_ring(stale.expanded().commands(), YELLOW),
         "presenting frame predates the restore"
     );
     assert!(!semantics_marks_focused(&harness.runtime, "a-btn"));
     // The follow-up frame finalizes every focus-dependent output with no
     // further navigation.
     let fresh = present(&mut harness);
-    assert!(paints_focus_ring(fresh.commands(), YELLOW));
+    assert!(paints_focus_ring(fresh.expanded().commands(), YELLOW));
     assert!(semantics_marks_focused(&harness.runtime, "a-btn"));
     tab_until(&mut harness.runtime, &node_plain);
     assert!(harness.runtime.focused_element().is_some());
@@ -1637,7 +1904,7 @@ fn outlet_covered_veil_deactivates_with_its_route() {
     );
     navigator.push(Route::new("c", tappable_rect(RED, 200., 200., &taps_c)));
     present(&mut harness);
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     assert!(paints(&commands, RED));
     assert!(!paints(&commands, GREEN), "covered veil paints nothing");
     assert!(!paints(&commands, BLUE));
@@ -1650,7 +1917,7 @@ fn outlet_covered_veil_deactivates_with_its_route() {
     // Uncover: veil and content reactivate together.
     navigator.pop();
     present(&mut harness);
-    let commands = repaint(&mut harness).commands().to_vec();
+    let commands = repaint(&mut harness).expanded().commands().to_vec();
     eprintln!("UNCOVER DUMP: {commands:#?}");
     assert!(paints(&commands, GREEN));
     assert!(paints(&commands, BLUE));
@@ -1815,6 +2082,9 @@ fn outlet_failed_attempt_output_and_followup_agree() {
     // every step through the supported operation alone.
     let navigator = Navigator::new();
     let mut harness = harness(&navigator);
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    harness.outlet.borrow_mut().set_host_overlay_routes(false);
     let node_a = FocusNode::new();
     let node_b = FocusNode::new();
     navigator.push_page(focus_page("a", &node_a));
@@ -1853,7 +2123,7 @@ fn outlet_failed_attempt_output_and_followup_agree() {
     navigator.pop();
     let recovered = present(&mut harness);
     assert!(
-        paints(recovered.commands(), BLUE),
+        paints(recovered.expanded().commands(), BLUE),
         "recovery output presents the committed incoming route"
     );
     // The way back restores the original save and schedules its follow-up
@@ -1993,14 +2263,13 @@ fn outlet_production_lifecycle_combined() {
         }))]),
     ));
     let outlet = outlet_outer.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("combined boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut runtime1,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("builder panic unwinds the frame");
+    });
     drop(outlet);
     present_outer_tree(&mut runtime1, &outlet_outer);
     tab_until(&mut runtime1, &node_d);
@@ -2092,8 +2361,8 @@ fn outlet_combined_receipt_scheduling_closeout() {
     let _ = outlet_outer.borrow().widget();
     let _ = outlet_inner.borrow().widget();
     let quiet = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(quiet.commands(), RED));
-    assert!(paints(quiet.commands(), BLUE));
+    assert!(paints(quiet.expanded().commands(), RED));
+    assert!(paints(quiet.expanded().commands(), BLUE));
     assert!(!runtime1.frame_requested());
     assert!(node_a.has_focus());
     // Skipped nested composition: solo outer, inner advancing slotless.
@@ -2109,7 +2378,7 @@ fn outlet_combined_receipt_scheduling_closeout() {
         focus_widget(&node_d, Widget::box_(Size::new(40., 40.), YELLOW)),
     ));
     present_outer_tree(&mut runtime1, &outlet_outer);
-    assert_eq!(runtime1.focused_element(), None);
+    assert_primary_route_scope(&runtime1);
     assert!(outlet_inner.borrow().needs_frame());
     assert!(
         runtime1.frame_requested(),
@@ -2131,6 +2400,12 @@ fn outlet_combined_receipt_scheduling_closeout() {
         Constraints::tight(Size::new(200., 200.)),
     )
     .expect_err("duplicate keys fail the rebuild");
+    // The retained declarative page keeps its imperative routes across
+    // list updates. Dismiss the intentionally malformed route explicitly.
+    assert_eq!(
+        outer_nav.pop().expect("dismiss malformed route").name,
+        "bad"
+    );
     outer_nav
         .set_pages([Page::new(
             "solo",
@@ -2160,8 +2435,8 @@ fn outlet_combined_receipt_scheduling_closeout() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let remounted = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), YELLOW));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), YELLOW));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!runtime1.frame_requested(), "consumed work idles");
     let oa2 = outer_nav.current().expect("outer route").id;
@@ -2284,9 +2559,9 @@ fn outlet_combined_ownership_flow() {
     drop(outlet_for_trip);
     drop(outlet_inner_for_trip);
     let covered = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(covered.commands(), GREEN));
-    assert!(!paints(covered.commands(), RED));
-    assert!(!paints(covered.commands(), BLUE));
+    assert!(paints(covered.expanded().commands(), GREEN));
+    assert!(!paints(covered.expanded().commands(), RED));
+    assert!(!paints(covered.expanded().commands(), BLUE));
     assert!(node_a.has_focus());
     assert!(outlet_outer.borrow().needs_frame());
     assert!(
@@ -2305,8 +2580,8 @@ fn outlet_combined_ownership_flow() {
         focus_widget(&node_d, Widget::box_(Size::new(40., 40.), GREEN)),
     ));
     let slotless = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(slotless.commands(), YELLOW));
-    assert!(!paints(slotless.commands(), GREEN));
+    assert!(paints(slotless.expanded().commands(), YELLOW));
+    assert!(!paints(slotless.expanded().commands(), GREEN));
     assert_eq!(runtime1.focused_element(), None);
     assert!(outlet_inner.borrow().needs_frame());
     assert!(runtime1.frame_requested());
@@ -2332,6 +2607,9 @@ fn outlet_combined_ownership_flow() {
     )
     .expect_err("duplicate keys fail the rebuild");
     assert!(!inner_b_scope.is_cancelled());
+    // A compatible page-list update retains its attached pageless
+    // routes. Explicitly remove the offending pageless transaction.
+    assert_eq!(outer_nav.pop().expect("offending route").name, "bad");
     outer_nav
         .set_pages([Page::new(
             "solo",
@@ -2358,8 +2636,8 @@ fn outlet_combined_ownership_flow() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let remounted = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), GREEN));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), GREEN));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!outlet_outer.borrow().needs_frame());
     assert!(!runtime1.frame_requested(), "consumed work idles");
@@ -2382,7 +2660,16 @@ fn outlet_combined_ownership_flow() {
     let inner_drives = outlet_inner.borrow().frame_drive_count();
     inner_nav.push_page(Page::new("e", Widget::box_(Size::new(40., 40.), YELLOW)));
     let ie = inner_nav.current().expect("inner route").id;
+    let before_detach_focus = runtime1.focused_element();
     present_outer_tree(&mut runtime1, &outlet_outer);
+    if runtime1.frame_requested() {
+        assert_ne!(
+            runtime1.focused_element(),
+            before_detach_focus,
+            "only the cleared content focus can request the follow-up",
+        );
+        present_outer_tree(&mut runtime1, &outlet_outer);
+    }
     assert_eq!(
         outlet_inner.borrow().frame_drive_count(),
         inner_drives,
@@ -2399,9 +2686,9 @@ fn outlet_combined_ownership_flow() {
     );
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested reattaches");
     let reactivated = present_outer_tree_output(&mut runtime1, &outlet_outer);
-    assert!(paints(reactivated.commands(), RED));
-    assert!(paints(reactivated.commands(), YELLOW));
-    assert!(!paints(reactivated.commands(), GREEN));
+    assert!(paints(reactivated.expanded().commands(), RED));
+    assert!(paints(reactivated.expanded().commands(), YELLOW));
+    assert!(!paints(reactivated.expanded().commands(), GREEN));
     assert!(
         outlet_inner.borrow().frame_drive_count() > inner_drives,
         "reactivation drives again"
@@ -2949,6 +3236,9 @@ fn nested_unsupported_rejected_with_outlet_identity() {
     // integration state moves — no drives, no captures, no bindings.
     let (outer, inner, mut runtime, outlet_outer, outlet_inner, node_a, node_b) =
         nested_inside_setup();
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    outlet_inner.borrow_mut().set_host_overlay_routes(false);
     inner.push_page(focus_page("b", &node_b));
     present_outer_tree(&mut runtime, &outlet_outer);
     tab_until(&mut runtime, &node_a);
@@ -3008,6 +3298,9 @@ fn nested_valid_siblings_present_and_recover_independently() {
     let outlet_outer = Rc::new(RefCell::new(RouteOutlet::new(&outer, &parent)));
     let outlet_first = Rc::new(RefCell::new(RouteOutlet::new(&first_nav, &parent)));
     let outlet_second = Rc::new(RefCell::new(RouteOutlet::new(&second_nav, &parent)));
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    outlet_second.borrow_mut().set_host_overlay_routes(false);
     let node_a = FocusNode::new();
     let node_b = FocusNode::new();
     let first_for_page = outlet_first.clone();
@@ -3419,14 +3712,13 @@ fn outlet_retry_keeps_original_save_despite_intervening_focus() {
         .presentation(RoutePresentation::popup(None)),
     );
     let outlet = harness.outlet.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("cover boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut harness.runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("cover panic unwinds the frame");
+    });
     // The outgoing route stayed mounted under its transparent cover, so
     // focus moves within it before the retry.
     tab_until(&mut harness.runtime, &node_a2);
@@ -3448,6 +3740,9 @@ fn outlet_unsupported_introduced_mid_build_fails_explicitly() {
     // original save once the offender is gone.
     let navigator = Navigator::new();
     let mut harness = harness(&navigator);
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    harness.outlet.borrow_mut().set_host_overlay_routes(false);
     let node_a = FocusNode::new();
     let node_b = FocusNode::new();
     navigator.push_page(focus_page("a", &node_a));
@@ -3557,9 +3852,9 @@ fn outlet_same_id_replacement_paints_old_then_new() {
     // First present: stale paint (OLD child), committed bookkeeping, and
     // newer work still scheduled.
     let first = present(&mut harness);
-    assert!(paints(first.commands(), RED));
+    assert!(paints(first.expanded().commands(), RED));
     assert!(
-        !paints(first.commands(), GREEN),
+        !paints(first.expanded().commands(), GREEN),
         "the presenting frame predates the mid-build replacement"
     );
     let rb = navigator.current().expect("route B").id;
@@ -3573,7 +3868,7 @@ fn outlet_same_id_replacement_paints_old_then_new() {
     );
     // Second present: the NEW child paints and nothing remains scheduled.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), GREEN));
+    assert!(paints(second.expanded().commands(), GREEN));
     assert!(!harness.outlet.borrow().needs_frame());
     tab_until(&mut harness.runtime, &node_new);
     navigator.pop();
@@ -3664,19 +3959,22 @@ fn outlet_transparent_top_reorder_paints_and_hits_in_order() {
     // First present paints the OLD order (B occludes A under the
     // transparent top) and still owes a frame for the reorder.
     let first = present(&mut harness);
-    assert!(paints(first.commands(), BLUE));
-    assert!(paints(first.commands(), GREEN));
+    assert!(paints(first.expanded().commands(), BLUE));
+    assert!(paints(first.expanded().commands(), GREEN));
     assert!(
-        !paints(first.commands(), RED),
+        !paints(first.expanded().commands(), RED),
         "paint follows the composed order, not the committed one"
     );
     assert!(harness.outlet.borrow().needs_frame());
     // Second present paints the NEW order with the top still
     // transparent; taps hit the new top lower.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), RED));
-    assert!(paints(second.commands(), GREEN));
-    assert!(!paints(second.commands(), BLUE), "A now occludes B");
+    assert!(paints(second.expanded().commands(), RED));
+    assert!(paints(second.expanded().commands(), GREEN));
+    assert!(
+        !paints(second.expanded().commands(), BLUE),
+        "A now occludes B"
+    );
     assert!(!harness.outlet.borrow().needs_frame());
     tap(&mut harness, 100., 100.);
     assert_eq!(taps_a.get(), 1);
@@ -3687,7 +3985,8 @@ fn outlet_transparent_top_reorder_paints_and_hits_in_order() {
     // lifetimes exactly and the live top tabs normally.
     navigator.pop();
     present(&mut harness);
-    assert_eq!(harness.runtime.focused_element(), None);
+    assert_primary_route_scope(&harness.runtime);
+    assert!(!node_a.has_focus());
     let routes = navigator.routes();
     assert_eq!(routes.len(), 2);
     let (rb, ra) = (routes[0].id, routes[1].id);
@@ -3733,7 +4032,7 @@ fn outlet_modal_barrier_same_key_update_repaints() {
             assert_eq!(result.expect("update never cancels"), 7_u8);
             completed_for_completion.store(true, Ordering::Release);
         });
-    assert!(paints(repaint(&mut harness).commands(), GREEN));
+    assert!(paints(repaint(&mut harness).expanded().commands(), GREEN));
     // Same key, new barrier: the veil repaints, the route ID holds, and
     // the task completes through the preserved lifetime.
     navigator
@@ -3746,9 +4045,9 @@ fn outlet_modal_barrier_same_key_update_repaints() {
         .unwrap();
     assert_eq!(navigator.current().expect("retained").id, id);
     present(&mut harness);
-    assert!(paints(repaint(&mut harness).commands(), RED));
+    assert!(paints(repaint(&mut harness).expanded().commands(), RED));
     assert!(
-        !paints(repaint(&mut harness).commands(), GREEN),
+        !paints(repaint(&mut harness).expanded().commands(), GREEN),
         "the old veil is gone"
     );
     pump_until(&mut harness.runtime, &completed);
@@ -3799,7 +4098,7 @@ fn outlet_modal_pushed_mid_build_abandons_before_veil_paint() {
     );
     let first = present(&mut harness);
     assert!(
-        !paints(first.commands(), GREEN),
+        !paints(first.expanded().commands(), GREEN),
         "the abandoned frame mounts no veil for the unbuilt modal"
     );
     assert!(node_a.has_focus());
@@ -3811,7 +4110,7 @@ fn outlet_modal_pushed_mid_build_abandons_before_veil_paint() {
     assert!(harness.outlet.borrow().needs_frame());
     // Recovery presents veil plus content; the way back restores A.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), GREEN));
+    assert!(paints(second.expanded().commands(), GREEN));
     assert!(!harness.outlet.borrow().needs_frame());
     navigator.pop();
     present(&mut harness);
@@ -3860,10 +4159,13 @@ fn outlet_rebuild_phase_navigation_consumes_pre_trip_snapshot() {
     ));
     let first = present(&mut harness);
     assert!(
-        !paints(first.commands(), YELLOW),
+        !paints(first.expanded().commands(), YELLOW),
         "C pushed mid-rebuild never composed"
     );
-    assert!(paints(first.commands(), BLUE), "pre-trip content painted");
+    assert!(
+        paints(first.expanded().commands(), BLUE),
+        "pre-trip content painted"
+    );
     assert!(node_a.has_focus());
     let rc = navigator.current().expect("C pushed").id;
     assert!(
@@ -3876,7 +4178,7 @@ fn outlet_rebuild_phase_navigation_consumes_pre_trip_snapshot() {
     );
     // The next present converges: mounts C, commits, clears the flag.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(!harness.outlet.borrow().needs_frame());
     navigator.pop();
     navigator.pop();
@@ -3920,9 +4222,9 @@ fn outlet_same_attempt_discard_changes_nothing() {
     // The frame composes A and T, then the callback navigates and
     // discards: B never composes although the trip ran.
     let first = present(&mut harness);
-    assert!(paints(first.commands(), GREEN));
+    assert!(paints(first.expanded().commands(), GREEN));
     assert!(
-        !paints(first.commands(), BLUE),
+        !paints(first.expanded().commands(), BLUE),
         "B pushed mid-frame never composed"
     );
     assert!(node_a.has_focus());
@@ -3944,7 +4246,7 @@ fn outlet_same_attempt_discard_changes_nothing() {
     // for covering A: the orphan sweep clears through the scheduler,
     // which is scheduling, not staleness.)
     let second = present(&mut harness);
-    assert!(paints(second.commands(), BLUE));
+    assert!(paints(second.expanded().commands(), BLUE));
     assert!(!harness.outlet.borrow().needs_frame());
     navigator.pop();
     navigator.pop();
@@ -3981,7 +4283,7 @@ fn outlet_nested_same_attempt_discard_changes_nothing() {
     // The trip is armed from construction: it fires on this present's
     // layout, after the slot builder consumed the pre-trip stack.
     let first = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         outlet_inner.borrow().needs_frame(),
         "inner keeps its build-time consumption"
@@ -3996,7 +4298,7 @@ fn outlet_nested_same_attempt_discard_changes_nothing() {
         "the live route binds although never mounted"
     );
     let second = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!runtime.frame_requested());
     let _ = (outer, node_a);
@@ -4039,7 +4341,7 @@ fn outlet_discarded_composition_authorizes_no_frame() {
     )
     .expect("unmounted present still reconciles")
     .0;
-    assert!(!paints(unmounted.commands(), BLUE));
+    assert!(!paints(unmounted.expanded().commands(), BLUE));
     let rb = navigator.current().expect("route B").id;
     assert!(
         harness.outlet.borrow().route_task_scope(rb).is_some(),
@@ -4065,7 +4367,7 @@ fn outlet_discarded_composition_authorizes_no_frame() {
     frame(&mut harness.runtime);
     RouteOutlet::attach(&harness.outlet, &mut harness.runtime).expect("outlet reattaches");
     let remounted = present(&mut harness);
-    assert!(paints(remounted.commands(), BLUE));
+    assert!(paints(remounted.expanded().commands(), BLUE));
     assert!(!harness.outlet.borrow().needs_frame());
     assert!(harness.outlet.borrow().route_task_scope(rb).is_some());
 }
@@ -4212,6 +4514,7 @@ fn outlet_nested_layout_navigation_keeps_build_consumption() {
                 .run_frame(Constraints::tight(Size::new(200., 200.)))
                 .expect("repaint")
                 .0
+                .expanded()
                 .commands(),
             YELLOW
         ),
@@ -4273,7 +4576,7 @@ fn outlet_scheduler_loop_converges_and_idles() {
         .presentation(RoutePresentation::popup(None)),
     );
     let first = present(&mut harness);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         harness.runtime.frame_requested(),
         "stale output schedules its follow-up"
@@ -4286,7 +4589,7 @@ fn outlet_scheduler_loop_converges_and_idles() {
     }
     assert_eq!(rounds, 1, "exactly one follow-up converges");
     let settled = repaint(&mut harness);
-    assert!(paints(settled.commands(), YELLOW));
+    assert!(paints(settled.expanded().commands(), YELLOW));
     assert!(!harness.outlet.borrow().needs_frame());
     assert!(!harness.runtime.frame_requested(), "settled tree idles");
     assert!(node_a.has_focus());
@@ -4358,10 +4661,11 @@ fn outlet_deferred_revision_requests_again() {
     ));
     drop(outlet_inner_for_page);
     let remounted = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), BLUE));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), BLUE));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!outlet_outer.borrow().needs_frame());
+    finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(!runtime.frame_requested(), "executed work idles");
     let _ = outer;
 }
@@ -4401,15 +4705,15 @@ fn outlet_mid_build_navigation_schedules_followup_frame() {
     );
     // Stale but successful: no yellow yet, follow-up scheduled.
     let first = present(&mut harness);
-    assert!(!paints(first.commands(), YELLOW));
-    assert!(paints(first.commands(), BLUE));
+    assert!(!paints(first.expanded().commands(), YELLOW));
+    assert!(paints(first.expanded().commands(), BLUE));
     assert!(
         harness.runtime.frame_requested(),
         "mid-build navigation schedules a follow-up"
     );
     // Follow-up renders the newer content, then goes idle.
     let second = present(&mut harness);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(
         !harness.runtime.frame_requested(),
         "stable completion schedules nothing"
@@ -4443,7 +4747,7 @@ fn outlet_nested_stale_content_wakes_root_driver() {
     // Stale but successful: no yellow yet, follow-up scheduled although
     // the outer navigator never moved.
     let first = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         runtime.frame_requested(),
         "nested staleness wakes the root driver"
@@ -4455,7 +4759,7 @@ fn outlet_nested_stale_content_wakes_root_driver() {
     );
     // Recovery renders the newer content, then goes idle.
     let second = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(second.commands(), YELLOW));
+    assert!(paints(second.expanded().commands(), YELLOW));
     assert!(
         !runtime.frame_requested(),
         "stable completion schedules nothing"
@@ -4474,6 +4778,9 @@ fn outlet_rejected_configuration_schedules_no_retry() {
     // and popping the offender recovers cleanly.
     let navigator = Navigator::new();
     let mut harness = harness(&navigator);
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    harness.outlet.borrow_mut().set_host_overlay_routes(false);
     let node_a = FocusNode::new();
     navigator.push_page(focus_page("a", &node_a));
     present(&mut harness);
@@ -4542,7 +4849,7 @@ fn outlet_failed_present_resets_schedule_suppression() {
         }))]),
     ));
     let first = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(!paints(first.commands(), YELLOW));
+    assert!(!paints(first.expanded().commands(), YELLOW));
     assert!(
         runtime.frame_requested(),
         "mid-frame inner navigation schedules a follow-up"
@@ -4590,8 +4897,9 @@ fn outlet_failed_present_resets_schedule_suppression() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let recovered = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(recovered.commands(), YELLOW));
+    assert!(paints(recovered.expanded().commands(), YELLOW));
     assert!(!outlet_inner.borrow().needs_frame());
+    finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(
         !runtime.frame_requested(),
         "consumed work schedules nothing further"
@@ -4636,14 +4944,13 @@ fn outlet_panicking_present_resets_schedule_suppression() {
         }))]),
     ));
     let outlet = outlet_outer.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("schedule boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("builder panic unwinds the frame");
+    });
     drop(outlet);
     outer
         .set_pages([Page::new("solo", Widget::box_(Size::new(40., 40.), RED))])
@@ -4670,7 +4977,8 @@ fn outlet_panicking_present_resets_schedule_suppression() {
     drop(outlet_inner_for_page);
     RouteOutlet::attach_nested(&outlet_outer, &outlet_inner).expect("nested attaches");
     let recovered = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(recovered.commands(), YELLOW));
+    assert!(paints(recovered.expanded().commands(), YELLOW));
+    finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(!runtime.frame_requested());
     let _ = outer;
 }
@@ -4721,6 +5029,7 @@ fn outlet_scheduling_tracks_participation() {
     present_outer_tree(&mut runtime, &outlet_outer);
     assert!(!outlet_outer.borrow().needs_frame());
     assert!(!outlet_inner.borrow().needs_frame());
+    finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(!runtime.frame_requested(), "converged tree idles");
     // Slotless with inner work outstanding: first success flags...
     outer
@@ -4731,8 +5040,8 @@ fn outlet_scheduling_tracks_participation() {
         .unwrap();
     inner.push_page(Page::new("c", Widget::box_(Size::new(40., 40.), YELLOW)));
     let stale = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(stale.commands(), GREEN));
-    assert!(!paints(stale.commands(), YELLOW));
+    assert!(paints(stale.expanded().commands(), GREEN));
+    assert!(!paints(stale.expanded().commands(), YELLOW));
     assert!(outlet_inner.borrow().needs_frame());
     assert!(
         runtime.frame_requested(),
@@ -4779,11 +5088,12 @@ fn outlet_scheduling_tracks_participation() {
         .unwrap();
     drop(outlet_inner_for_page);
     let remounted = present_outer_tree_output(&mut runtime, &outlet_outer);
-    assert!(paints(remounted.commands(), RED));
-    assert!(paints(remounted.commands(), BLUE));
-    assert!(!paints(remounted.commands(), GREEN));
+    assert!(paints(remounted.expanded().commands(), RED));
+    assert!(paints(remounted.expanded().commands(), BLUE));
+    assert!(!paints(remounted.expanded().commands(), GREEN));
     assert!(!outlet_inner.borrow().needs_frame());
     assert!(!outlet_outer.borrow().needs_frame());
+    finish_route_scope_focus_frame(&mut runtime, &outlet_outer);
     assert!(!runtime.frame_requested(), "consumed revision idles");
     let _ = outer;
 }
@@ -4796,6 +5106,9 @@ fn outlet_preflight_failure_preserves_attempt_state() {
     // recovers through the kept capture with the original save.
     let navigator = Navigator::new();
     let mut harness = harness(&navigator);
+    // Overlay hosting is on by default; this test exercises the typed
+    // rejection an application opts into when it hosts entries itself.
+    harness.outlet.borrow_mut().set_host_overlay_routes(false);
     let node_a = FocusNode::new();
     navigator.push_page(focus_page("a", &node_a));
     present(&mut harness);
@@ -4885,14 +5198,13 @@ fn outlet_retry_after_below_removal_commits_promptly() {
         .key(kb.clone()),
     );
     let outlet = harness.outlet.clone();
-    let result = catch_unwind(AssertUnwindSafe(|| {
+    expect_reported_builder_panic("retry boom", || {
         RouteOutlet::present_frame(
             &outlet,
             &mut harness.runtime,
             Constraints::tight(Size::new(200., 200.)),
         )
-    }));
-    result.expect_err("builder panic unwinds the frame");
+    });
     // The failed composition publishes nothing: newer work is still owed
     // even though builders ran before the panic.
     assert!(
@@ -4917,4 +5229,1039 @@ fn outlet_retry_after_below_removal_commits_promptly() {
         node_a.has_focus(),
         "the way back restores the promptly committed save"
     );
+}
+
+/// Flutter's `ModalRoute.of` plus `RouteObserver`/`RouteAware`: a page's
+/// content finds its route, subscribes, and hears pushes and pops relative
+/// to it.
+#[test]
+fn modal_route_of_and_route_observer_follow_the_stack() {
+    use incular_navigation::{ModalRoute, RouteAware, RouteAwareCallbacks, RouteObserver};
+    let navigator = Navigator::new();
+    let observer = RouteObserver::new();
+    observer.attach(&navigator);
+    let mut harness = harness(&navigator);
+    harness.outlet.borrow_mut().set_modal_route_scopes(true);
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let found = Rc::new(RefCell::new(None::<ModalRoute>));
+    let subscriber: Rc<RefCell<Option<Rc<dyn RouteAware>>>> = Rc::new(RefCell::new(None));
+    let content = {
+        let (log, found, subscriber, observer) = (
+            log.clone(),
+            found.clone(),
+            subscriber.clone(),
+            observer.clone(),
+        );
+        incular_widgets::Builder::new(move |context| {
+            let route = ModalRoute::of(context).expect("route content sees its route");
+            if subscriber.borrow().is_none() {
+                let entry = |name: &'static str| {
+                    let log = log.clone();
+                    move || log.borrow_mut().push(name.to_owned())
+                };
+                let aware: Rc<dyn RouteAware> = Rc::new(
+                    RouteAwareCallbacks::new()
+                        .on_push(entry("push"))
+                        .on_pop(entry("pop"))
+                        .on_push_next(entry("push_next"))
+                        .on_pop_next(entry("pop_next")),
+                );
+                observer.subscribe(&aware, route.id());
+                *subscriber.borrow_mut() = Some(aware);
+            }
+            *found.borrow_mut() = Some(route);
+            Widget::box_(Size::new(40., 40.), Color::WHITE)
+        })
+    };
+    navigator.push_page(Page::new("home", content));
+    present(&mut harness);
+    let home = found.borrow().clone().expect("built");
+    assert_eq!(home.settings().name(), "home");
+    assert!(home.is_current() && home.is_first() && !home.can_pop());
+
+    navigator.push_page(plain_page("details"));
+    present(&mut harness);
+    assert!(!home.is_current());
+    navigator.pop();
+    present(&mut harness);
+    navigator.pop();
+    present(&mut harness);
+    assert!(!home.is_active());
+    assert_eq!(*log.borrow(), ["push", "push_next", "pop_next", "pop"]);
+}
+
+fn present_at(harness: &mut OutletHarness, now: incular_core::time::Instant) -> DisplayList {
+    RouteOutlet::present_frame_at(
+        &harness.outlet,
+        &mut harness.runtime,
+        Constraints::tight(Size::new(200., 200.)),
+        now,
+    )
+    .expect("present frame")
+    .0
+}
+
+/// A fading page transition over `millis` that records its secondary
+/// animation's value.
+fn fading_route(
+    name: &str,
+    color: Color,
+    millis: u64,
+    secondary: &Rc<Cell<f32>>,
+) -> (Route, incular_navigation::RouteAnimation) {
+    let secondary = secondary.clone();
+    let animation = incular_navigation::RouteAnimation::new(
+        Duration::from_millis(millis),
+        Duration::from_millis(millis),
+        move |animation, below, child| {
+            secondary.set(below.value());
+            incular_widgets::FadeTransition::from_animation(animation.clone(), child)
+        },
+    );
+    let route = Route::new(name, Widget::box_(Size::new(40., 40.), color))
+        .transition(RouteTransition::Animated(animation.clone()));
+    (route, animation)
+}
+
+#[test]
+fn page_routes_animate_in_over_the_page_below_and_out_when_popped() {
+    let navigator = Navigator::new();
+    let below_secondary = Rc::new(Cell::new(-1.0));
+    let top_secondary = Rc::new(Cell::new(-1.0));
+    let (home, home_animation) = fading_route("home", BLUE, 100, &below_secondary);
+    navigator.push(home);
+    let mut harness = harness(&navigator);
+    // A route present on the first frame starts complete (`didAdd`).
+    assert!(home_animation.animation().is_completed());
+
+    let start = incular_core::time::Instant::now();
+    let (top, top_animation) = fading_route("top", GREEN, 100, &top_secondary);
+    navigator.push(top);
+    let list = present_at(&mut harness, start);
+    assert_eq!(
+        top_animation.animation().status(),
+        incular_widgets::AnimationStatus::Forward
+    );
+    assert!(paints(list.expanded().commands(), BLUE));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "alpha zero does not paint"
+    );
+    assert_eq!(top_animation.animation().value(), 0.0);
+    let list = present_at(&mut harness, start + Duration::from_millis(50));
+    assert!((top_animation.animation().value() - 0.5).abs() < 1e-4);
+    // The page below stays while the new page animates in, and its
+    // secondary animation follows the new page.
+    assert!(paints(list.expanded().commands(), BLUE) && paints(list.expanded().commands(), GREEN));
+    assert!(
+        (below_secondary.get() - 0.5).abs() < 1e-4,
+        "{}",
+        below_secondary.get()
+    );
+    present_at(&mut harness, start + Duration::from_millis(100));
+    let list = present_at(&mut harness, start + Duration::from_millis(116));
+    assert!(top_animation.animation().is_completed());
+    assert!(
+        !paints(list.expanded().commands(), BLUE),
+        "a settled page hides the page below"
+    );
+
+    // Popping animates the page out on top of the page below.
+    let popped = start + Duration::from_millis(200);
+    assert!(navigator.pop().is_some());
+    let list = present_at(&mut harness, popped);
+    assert_eq!(
+        top_animation.animation().status(),
+        incular_widgets::AnimationStatus::Reverse
+    );
+    assert!(paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), BLUE));
+    let list = present_at(&mut harness, popped + Duration::from_millis(50));
+    assert!((top_animation.animation().value() - 0.5).abs() < 1e-4);
+    assert!(paints(list.expanded().commands(), GREEN));
+    present_at(&mut harness, popped + Duration::from_millis(116));
+    assert!(top_animation.animation().is_dismissed());
+    let list = present_at(&mut harness, popped + Duration::from_millis(132));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "the dismissed page is gone"
+    );
+    assert!(paints(list.expanded().commands(), BLUE));
+    assert_eq!(below_secondary.get(), 0.0);
+}
+
+/// Flutter keeps the route below painted while a page fades in over it: an
+/// opaque fade occludes only once its opacity animation has completed.
+#[test]
+fn fading_page_reveals_the_route_below_until_its_fade_completes() {
+    let navigator = Navigator::new();
+    navigator.push(Route::new("home", Widget::box_(Size::new(40., 40.), BLUE)));
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    navigator.push(
+        Route::new("fade", Widget::box_(Size::new(40., 40.), GREEN))
+            .transition(RouteTransition::fade_in(Duration::from_millis(100), start)),
+    );
+    let list = present_at(&mut harness, start);
+    assert!(paints(list.expanded().commands(), BLUE));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "alpha zero does not paint"
+    );
+    let list = present_at(&mut harness, start + Duration::from_millis(50));
+    assert!(
+        paints(list.expanded().commands(), BLUE),
+        "the route below shows while the fade runs"
+    );
+    assert!(
+        paints(list.expanded().commands(), GREEN),
+        "the fading page paints at positive opacity"
+    );
+    present_at(&mut harness, start + Duration::from_millis(116));
+    let list = present_at(&mut harness, start + Duration::from_millis(132));
+    assert!(
+        !paints(list.expanded().commands(), BLUE),
+        "a completed opaque fade hides the route below"
+    );
+}
+
+/// Flutter's popped route stays mounted through its reverse transition, both
+/// for a fade route and for a `PageRouteBuilder` route with its default
+/// 300 ms route animation.
+#[test]
+fn popped_fade_and_default_page_routes_stay_mounted_through_reverse() {
+    for default_page in [false, true] {
+        let navigator = Navigator::new();
+        navigator.push(Route::new("home", Widget::box_(Size::new(40., 40.), BLUE)));
+        let mut harness = harness(&navigator);
+        let start = incular_core::time::Instant::now();
+        let top = Widget::box_(Size::new(40., 40.), GREEN);
+        if default_page {
+            navigator.push(incular_navigation::PageRouteBuilder::new("top", top).build());
+        } else {
+            navigator.push(
+                Route::new("top", top)
+                    .transition(RouteTransition::fade_in(Duration::from_millis(300), start)),
+            );
+        }
+        present_at(&mut harness, start);
+        present_at(&mut harness, start + Duration::from_millis(320));
+        let popped = start + Duration::from_millis(400);
+        assert!(navigator.pop().is_some());
+        present_at(&mut harness, popped);
+        let list = present_at(&mut harness, popped + Duration::from_millis(150));
+        assert!(
+            paints(list.expanded().commands(), GREEN),
+            "the popped route is still mounted mid reverse (default_page={default_page})"
+        );
+        let list = present_at(&mut harness, popped + Duration::from_millis(284));
+        assert!(
+            paints(list.expanded().commands(), GREEN),
+            "the popped route is mounted until its reverse ends (default_page={default_page})"
+        );
+        // The 300 ms reverse is done on this frame (strictly after its end). Flutter ticks the
+        // animation before the build, so the dismissed route is finalized
+        // and gone from this same frame (navigation__navigator__fade_pop_timeline,
+        // frame 44), and its animation reports dismissed on it.
+        let list = present_at(&mut harness, popped + Duration::from_millis(316));
+        assert!(
+            !paints(list.expanded().commands(), GREEN),
+            "the popped route leaves on the frame its reverse ends (default_page={default_page})"
+        );
+        assert!(paints(list.expanded().commands(), BLUE));
+    }
+}
+
+/// The popped route's controller hears its dismissal on the frame the route
+/// leaves, even though the route no longer mounts to be ticked by the frame
+/// (Flutter's `AnimationStatus.dismissed` drives `finalizeRoute`).
+#[test]
+fn popped_route_reports_dismissed_on_the_frame_it_leaves() {
+    let navigator = Navigator::new();
+    navigator.push(Route::new("home", Widget::box_(Size::new(40., 40.), BLUE)));
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    let transition = RouteTransition::fade_in(Duration::from_millis(100), start);
+    let controller = transition.animation().expect("fade animation");
+    navigator
+        .push(Route::new("top", Widget::box_(Size::new(40., 40.), GREEN)).transition(transition));
+    present_at(&mut harness, start);
+    present_at(&mut harness, start + Duration::from_millis(120));
+    let statuses = Rc::new(RefCell::new(Vec::new()));
+    controller.add_status_listener({
+        let statuses = statuses.clone();
+        move |status| statuses.borrow_mut().push(status)
+    });
+    let popped = start + Duration::from_millis(200);
+    assert!(navigator.pop().is_some());
+    present_at(&mut harness, popped);
+    let list = present_at(&mut harness, popped + Duration::from_millis(116));
+    assert!(!paints(list.expanded().commands(), GREEN));
+    assert!(controller.is_dismissed());
+    assert_eq!(
+        statuses.borrow().last(),
+        Some(&incular_widgets::AnimationStatus::Dismissed)
+    );
+}
+
+/// Flutter's `OverlayRoute` inserts its entries into the navigator's overlay
+/// (`routes.dart` `OverlayRoute.install`), and `ModalRoute` creates a barrier
+/// entry and a content entry: the outlet hosts overlay routes by default,
+/// paints their entries in order above the route below, and an entry's
+/// barrier blocks taps below it and dismisses its route.
+#[test]
+fn outlet_hosts_overlay_route_entries_with_barriers() {
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    let below_taps = Rc::new(Cell::new(0));
+    navigator.push(Route::new("home", tappable_box(BLUE, 200., &below_taps)));
+    present(&mut harness);
+    navigator.push(
+        Route::new("entries", Widget::box_(Size::new(1., 1.), RED)).overlay(vec![
+            OverlayEntry::new(Widget::box_(Size::new(20., 20.), GREEN)),
+            OverlayEntry::new(Widget::box_(Size::new(30., 30.), RED))
+                .modal(ModalBarrier::default()),
+        ]),
+    );
+    let list = present(&mut harness);
+    assert!(
+        paints(list.expanded().commands(), BLUE),
+        "overlay entries are not opaque"
+    );
+    assert!(paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), RED));
+    // The barrier covers the page below: the tap dismisses the overlay
+    // route instead of reaching the page.
+    tap(&mut harness, 150., 150.);
+    assert_eq!(below_taps.get(), 0);
+    assert_eq!(navigator.routes().len(), 1, "the barrier pops its route");
+    let list = present(&mut harness);
+    assert!(!paints(list.expanded().commands(), GREEN) && !paints(list.expanded().commands(), RED));
+    tap(&mut harness, 150., 150.);
+    assert_eq!(below_taps.get(), 1);
+}
+
+/// Flutter `OverlayState` marks the overlay dirty on insert and remove, so a
+/// host build that read its entries rebuilds with the new stack. The host is
+/// a `Builder` that reads `Overlay::entries`, as an application hosts overlay
+/// entries in an `OverlayPortal`.
+#[test]
+fn overlay_host_rebuilds_when_entries_are_added_and_removed() {
+    let overlay = incular_navigation::Overlay::new();
+    let builds = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+    let host = {
+        let (overlay, builds) = (overlay.clone(), builds.clone());
+        incular_widgets::Builder::new(move |_| {
+            builds.set(builds.get() + 1);
+            incular_widgets::Text::new(format!("entries {}", overlay.entries().len()))
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into()
+        })
+    };
+    let mut tree = incular_widgets::internal::WidgetTree::new();
+    tree.mount(host.into()).expect("mount");
+    let layout = |tree: &mut incular_widgets::internal::WidgetTree| {
+        tree.layout(incular_config::Constraints::loose(Size::new(200., 200.)))
+            .expect("layout");
+    };
+    layout(&mut tree);
+    assert_eq!(builds.get(), 1);
+
+    let first = overlay.insert(OverlayEntry::new(Widget::box_(
+        Size::new(40., 40.),
+        Color::WHITE,
+    )));
+    layout(&mut tree);
+    assert_eq!(builds.get(), 2);
+
+    // Removal is by identity: removing the lower entry rebuilds too.
+    overlay.insert(OverlayEntry::new(Widget::box_(
+        Size::new(40., 40.),
+        Color::WHITE,
+    )));
+    layout(&mut tree);
+    assert_eq!(builds.get(), 3);
+    assert!(overlay.remove(first).is_some());
+    layout(&mut tree);
+    assert_eq!(builds.get(), 4);
+    assert_eq!(overlay.entries().len(), 1);
+
+    // A miss changes nothing and rebuilds nothing.
+    assert!(overlay.remove(first).is_none());
+    layout(&mut tree);
+    assert_eq!(builds.get(), 4);
+}
+
+/// Flutter installs `_ModalScope` on every route (`routes.dart`
+/// `ModalRoute.buildPage`), so `ModalRoute.of` needs no opt-in. Route content
+/// below the scope still prevalidates: a duplicate key inside it fails the
+/// rebuild atomically (navigation-001).
+#[test]
+fn modal_route_scope_is_on_by_default_and_route_content_still_fails_atomically() {
+    use incular_navigation::ModalRoute;
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    assert!(harness.outlet.borrow().modal_route_scopes());
+    let found = Rc::new(RefCell::new(None::<String>));
+    let content = {
+        let found = found.clone();
+        incular_widgets::Builder::new(move |context| {
+            *found.borrow_mut() =
+                ModalRoute::of(context).map(|route| route.settings().name().to_owned());
+            Widget::box_(Size::new(40., 40.), Color::WHITE)
+        })
+    };
+    navigator.push_page(Page::new("home", content));
+    present(&mut harness);
+    assert_eq!(found.borrow().as_deref(), Some("home"));
+    let mounted = harness.runtime.tree().element_count();
+    navigator.push(Route::new(
+        "bad",
+        Column::new(vec![
+            Widget::box_(Size::new(40., 40.), BLUE).with_key(7_u64),
+            Widget::box_(Size::new(40., 40.), GREEN).with_key(7_u64),
+        ]),
+    ));
+    let error = RouteOutlet::present_frame(
+        &harness.outlet,
+        &mut harness.runtime,
+        Constraints::tight(Size::new(200., 200.)),
+    )
+    .expect_err("duplicate keys fail the rebuild");
+    assert_route_duplicate_key(error);
+    assert_eq!(
+        harness.runtime.tree().element_count(),
+        mounted,
+        "nothing mounted"
+    );
+}
+
+/// A keyed page with a 100 ms fading route animation.
+fn fading_page(name: &str, color: Color) -> (Page, incular_navigation::RouteAnimation) {
+    let unused = Rc::new(Cell::new(0.0));
+    let (route, animation) = fading_route(name, color, 100, &unused);
+    let page = Page::new(name, route.child)
+        .key(PageKey::new(name).expect("valid key"))
+        .transition(route.transition);
+    (page, animation)
+}
+
+/// Flutter's `DefaultTransitionDelegate` pushes only the new top. The middle
+/// page is admitted without a transition after the top finishes (:4007).
+#[test]
+fn set_pages_animates_only_the_new_top_page() {
+    let navigator = Navigator::new();
+    let (home, _) = fading_page("home", BLUE);
+    navigator.set_pages([home.clone()]).expect("pages");
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    let (middle, middle_animation) = fading_page("middle", RED);
+    let (top, top_animation) = fading_page("top", GREEN);
+    navigator.set_pages([home, middle, top]).expect("pages");
+    let first = present_at(&mut harness, start);
+    assert!(paints(first.expanded().commands(), BLUE));
+    assert!(!paints(first.expanded().commands(), RED));
+    assert!(middle_animation.animation().is_dismissed());
+    assert_eq!(
+        top_animation.animation().status(),
+        incular_widgets::AnimationStatus::Forward
+    );
+    let during = present_at(&mut harness, start + Duration::from_millis(30));
+    assert!(paints(during.expanded().commands(), BLUE));
+    assert!(!paints(during.expanded().commands(), RED));
+    assert!(middle_animation.animation().is_dismissed());
+    assert!((top_animation.animation().value() - 0.3).abs() < 1e-6);
+
+    present_at(&mut harness, start + Duration::from_millis(150));
+    let settled = present_at(&mut harness, start + Duration::from_millis(166));
+    assert!(paints(settled.expanded().commands(), GREEN));
+    assert!(!paints(settled.expanded().commands(), RED));
+    assert!(top_animation.animation().is_completed());
+    assert!(middle_animation.animation().is_completed());
+}
+
+/// The removed old top pops where it was; a page removed below it leaves at
+/// once (`markForComplete`).
+#[test]
+fn set_pages_pops_the_removed_top_and_drops_pages_below_it() {
+    let navigator = Navigator::new();
+    let (home, _) = fading_page("home", BLUE);
+    let (middle, _) = fading_page("middle", RED);
+    let (top, top_animation) = fading_page("top", GREEN);
+    navigator
+        .set_pages([home.clone(), middle, top])
+        .expect("pages");
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    navigator.set_pages([home]).expect("pages");
+    let list = present_at(&mut harness, start);
+    assert_eq!(
+        top_animation.animation().status(),
+        incular_widgets::AnimationStatus::Reverse
+    );
+    assert!(paints(list.expanded().commands(), GREEN));
+    assert!(
+        !paints(list.expanded().commands(), RED),
+        "the middle page left at once"
+    );
+}
+
+/// Replacing the top page pushes the new page over the page below and drops
+/// the old one at once, as Flutter's default delegate does.
+#[test]
+fn set_pages_replacing_the_top_drops_the_old_page_at_once() {
+    let navigator = Navigator::new();
+    let (home, _) = fading_page("home", BLUE);
+    let (old, _) = fading_page("old", RED);
+    navigator.set_pages([home.clone(), old]).expect("pages");
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    let (new, new_animation) = fading_page("new", GREEN);
+    navigator.set_pages([home, new]).expect("pages");
+    let list = present_at(&mut harness, start);
+    assert_eq!(
+        new_animation.animation().status(),
+        incular_widgets::AnimationStatus::Forward
+    );
+    assert!(!paints(list.expanded().commands(), RED));
+    assert!(paints(list.expanded().commands(), BLUE));
+}
+
+/// A custom delegate decides instead: here every page is added and removed
+/// without animation.
+#[test]
+fn a_transition_delegate_can_add_and_remove_pages_without_animation() {
+    let navigator = Navigator::new();
+    navigator.set_transition_delegate(|transition: &mut incular_navigation::PageTransition| {
+        for record in transition.history_mut() {
+            record.mark_for_add();
+        }
+        for record in transition.exiting_mut() {
+            record.mark_for_remove();
+        }
+    });
+    let (home, _) = fading_page("home", BLUE);
+    navigator.set_pages([home.clone()]).expect("pages");
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    let (top, top_animation) = fading_page("top", GREEN);
+    navigator.set_pages([home.clone(), top]).expect("pages");
+    present_at(&mut harness, start);
+    assert!(top_animation.animation().is_completed());
+
+    navigator.set_pages([home]).expect("pages");
+    let list = present_at(&mut harness, start + Duration::from_millis(16));
+    assert!(
+        !paints(list.expanded().commands(), GREEN),
+        "the top page left at once"
+    );
+    assert!(paints(list.expanded().commands(), BLUE));
+}
+
+/// support-002: Flutter's `PredictiveBackRoute`. A two-route stack whose top
+/// route fades in over 100 ms, observed by the navigator, has settled.
+fn predictive_back_stack() -> (
+    Navigator,
+    OutletHarness,
+    incular_navigation::RouteAnimation,
+    incular_core::time::Instant,
+) {
+    let navigator = Navigator::new();
+    let unused = Rc::new(Cell::new(0.0));
+    let (home, _) = fading_route("home", BLUE, 100, &unused);
+    navigator.push(home);
+    let mut harness = harness(&navigator);
+    let start = incular_core::time::Instant::now();
+    let (top, top_animation) = fading_route("top", GREEN, 100, &unused);
+    navigator.push(top);
+    present_at(&mut harness, start);
+    present_at(&mut harness, start + Duration::from_millis(150));
+    assert!(top_animation.animation().is_completed());
+    (navigator, harness, top_animation, start)
+}
+
+fn swipe(progress: f32) -> incular_widgets::PredictiveBackEvent {
+    incular_widgets::PredictiveBackEvent::new(
+        Some(Offset::new(12., 100.)),
+        progress,
+        incular_widgets::SwipeEdge::Left,
+    )
+}
+
+fn back_gesture(harness: &mut OutletHarness, event: incular_widgets::BackGestureEvent) {
+    harness
+        .runtime
+        .handle_platform_event(PlatformEvent::BackGesture(event));
+}
+
+#[test]
+fn a_predictive_back_swipe_drives_the_top_route_and_pops_on_commit() {
+    use incular_widgets::BackGestureEvent;
+    let (navigator, mut harness, top_animation, start) = predictive_back_stack();
+    assert!(navigator.pop_gesture_enabled());
+
+    back_gesture(&mut harness, BackGestureEvent::Start(swipe(0.)));
+    assert!(navigator.user_gesture_in_progress());
+    back_gesture(&mut harness, BackGestureEvent::Update(swipe(0.25)));
+    // The route follows the finger: its animation is `1 - progress`, and
+    // frames do not move it.
+    let list = present_at(&mut harness, start + Duration::from_millis(200));
+    assert!((top_animation.animation().value() - 0.75).abs() < 1e-4);
+    assert!(paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), BLUE));
+    present_at(&mut harness, start + Duration::from_millis(260));
+    assert!((top_animation.animation().value() - 0.75).abs() < 1e-4);
+
+    back_gesture(&mut harness, BackGestureEvent::Commit);
+    assert!(!navigator.user_gesture_in_progress());
+    assert!(!navigator.can_pop(), "the commit popped the route");
+    // The exit continues from where the gesture left the route.
+    present_at(&mut harness, start + Duration::from_millis(300));
+    present_at(&mut harness, start + Duration::from_millis(337));
+    let value = top_animation.animation().value();
+    assert!((value - 0.375).abs() < 0.02, "{value}");
+    present_at(&mut harness, start + Duration::from_millis(400));
+    let list = present_at(&mut harness, start + Duration::from_millis(420));
+    assert!(!paints(list.expanded().commands(), GREEN) && paints(list.expanded().commands(), BLUE));
+}
+
+#[test]
+fn a_cancelled_predictive_back_swipe_animates_the_route_back_in() {
+    use incular_widgets::BackGestureEvent;
+    let (navigator, mut harness, top_animation, start) = predictive_back_stack();
+    back_gesture(&mut harness, BackGestureEvent::Start(swipe(0.1)));
+    back_gesture(&mut harness, BackGestureEvent::Update(swipe(0.5)));
+    present_at(&mut harness, start + Duration::from_millis(200));
+    assert!((top_animation.animation().value() - 0.5).abs() < 1e-4);
+
+    back_gesture(&mut harness, BackGestureEvent::Cancel);
+    assert!(!navigator.user_gesture_in_progress());
+    present_at(&mut harness, start + Duration::from_millis(210));
+    present_at(&mut harness, start + Duration::from_millis(235));
+    let value = top_animation.animation().value();
+    assert!((value - 0.75).abs() < 0.02, "{value}");
+    let list = present_at(&mut harness, start + Duration::from_millis(400));
+    assert!(top_animation.animation().is_completed());
+    assert!(navigator.can_pop());
+    assert!(paints(list.expanded().commands(), GREEN));
+}
+
+#[test]
+fn back_buttons_do_not_follow_back_gestures() {
+    use incular_widgets::{BackGestureEvent, PredictiveBackEvent, SwipeEdge};
+    let (navigator, mut harness, top_animation, _) = predictive_back_stack();
+    // A back button reported as a gesture has no touch position.
+    let button = PredictiveBackEvent::new(None, 0., SwipeEdge::Left);
+    assert!(button.is_button_event());
+    assert!(
+        !harness
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Start(button))
+    );
+    assert!(
+        !harness
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Commit)
+    );
+    assert!(navigator.can_pop() && top_animation.animation().is_completed());
+    // The root route has nothing to pop to.
+    navigator.pop();
+    assert!(!navigator.pop_gesture_enabled());
+    assert!(
+        !harness
+            .runtime
+            .handle_back_gesture(BackGestureEvent::Start(swipe(0.)))
+    );
+}
+
+#[test]
+fn static_barrier_default_pops_only_the_nearest_outlet() {
+    use incular_widgets::ModalBarrier as ModalBarrierWidget;
+
+    let outer = Navigator::new();
+    let inner = Navigator::new();
+    let mut runtime = Runtime::new(SizedBox::shrink().into()).unwrap();
+    let parent = runtime.spawner().scope();
+    let outer_outlet = Rc::new(RefCell::new(RouteOutlet::new(&outer, &parent)));
+    let inner_outlet = Rc::new(RefCell::new(RouteOutlet::new(&inner, &parent)));
+    outer.push(Route::new("outer base", Widget::box_(Size::ZERO, BLUE)));
+    outer.push(Route::new(
+        "outer current",
+        SizedBox::from_dimensions(
+            Some(200.),
+            Some(200.),
+            Some(RouteOutlet::nested_widget(&inner_outlet)),
+        ),
+    ));
+    inner.push(Route::new("inner base", ModalBarrierWidget::new()));
+    inner.push(Route::new("inner current", ModalBarrierWidget::new()));
+
+    runtime
+        .register_builder(runtime.tree().root().unwrap(), {
+            let outer_outlet = outer_outlet.clone();
+            move || {
+                SizedBox::from_dimensions(
+                    Some(200.),
+                    Some(200.),
+                    Some(outer_outlet.borrow().widget()),
+                )
+                .into()
+            }
+        })
+        .unwrap();
+    frame(&mut runtime);
+    RouteOutlet::attach(&outer_outlet, &mut runtime).unwrap();
+    RouteOutlet::attach_nested(&outer_outlet, &inner_outlet).unwrap();
+    present_outer_tree(&mut runtime, &outer_outlet);
+
+    let tap = |runtime: &mut Runtime| {
+        for phase in [PointerPhase::Down, PointerPhase::Up] {
+            let _ = runtime.handle_input(InputEvent::Pointer {
+                phase,
+                position: Offset::new(100., 100.),
+            });
+        }
+    };
+    tap(&mut runtime);
+    present_outer_tree(&mut runtime, &outer_outlet);
+    assert_eq!(inner.current().unwrap().name, "inner base");
+    assert_eq!(outer.current().unwrap().name, "outer current");
+
+    // The only route of the nearest navigator must not pop or fall through
+    // to the outer navigator, even when the outer stack could have popped.
+    tap(&mut runtime);
+    present_outer_tree(&mut runtime, &outer_outlet);
+    assert_eq!(inner.routes().len(), 1);
+    assert_eq!(outer.routes().len(), 2);
+}
+
+#[test]
+fn flutter_350_simultaneous_route_pops_restore_the_surviving_focus_scope() {
+    use incular_widgets::{FocusScope, FocusScopeNode};
+
+    fn route(name: &str, key: &Key, child_focus: Option<&FocusNode>) -> Page {
+        let marker = Widget::box_(Size::new(40., 40.), Color::WHITE).with_key(key.clone());
+        let child: Widget = if let Some(node) = child_focus {
+            Column::new([marker, focus_child(node)]).into()
+        } else {
+            marker
+        };
+        Page::new(name, child)
+    }
+
+    fn scope_at(harness: &OutletHarness, key: &Key) -> FocusScopeNode {
+        let tree = harness.runtime.tree();
+        let page = tree.element_with_key(key).expect("route body");
+        FocusScope::maybe_of(tree, page).expect("each mounted route has an implicit focus scope")
+    }
+
+    for with_focused_child in [false, true] {
+        let navigator = Navigator::new();
+        let mut harness = harness(&navigator);
+        let keys = ["root body", "second body", "third body"].map(Key::from);
+        let leaf = FocusNode::new();
+
+        let root = navigator.push_page(route("root", &keys[0], None));
+        present(&mut harness);
+        let home = scope_at(&harness, &keys[0]);
+        assert!(home.has_focus());
+
+        navigator.push_page(route(
+            "second",
+            &keys[1],
+            with_focused_child.then_some(&leaf),
+        ));
+        present(&mut harness);
+        let second = scope_at(&harness, &keys[1]);
+        assert_eq!([home.has_focus(), second.has_focus()], [false, true]);
+        if with_focused_child {
+            let _ = harness
+                .runtime
+                .handle_input(InputEvent::Key(key_down(Code::Tab)));
+            present(&mut harness);
+            assert!(second.has_focus());
+            assert!(!second.has_primary_focus());
+            assert!(leaf.has_primary_focus());
+        }
+
+        navigator.push_page(route("third", &keys[2], None));
+        present(&mut harness);
+        let third = scope_at(&harness, &keys[2]);
+        assert_eq!(
+            [home.has_focus(), second.has_focus(), third.has_focus()],
+            [false, false, true]
+        );
+
+        assert!(navigator.pop_until(|route| route.id == root));
+        present(&mut harness);
+        assert_eq!(
+            [home.has_focus(), second.has_focus(), third.has_focus()],
+            [true, false, false]
+        );
+    }
+}
+
+#[test]
+fn rejected_route_keeps_the_committed_editor_receiving_keys_until_a_page_commits() {
+    use incular_widgets::EditableText;
+
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    harness.outlet.borrow_mut().set_host_overlay_routes(false);
+    let controller = TextEditingController::with_text("");
+    let key = Key::from("committed editor");
+    navigator.push_page(Page::new(
+        "editor",
+        Widget::from(
+            EditableText::new(controller.clone())
+                .text_direction(TextDirection::Ltr)
+                .autofocus(true)
+                .select_all_on_focus(false),
+        )
+        .with_key(key.clone()),
+    ));
+    present(&mut harness);
+    let editor = harness
+        .runtime
+        .tree()
+        .element_with_key(&key)
+        .expect("editor");
+    assert_eq!(harness.runtime.focused_element(), Some(editor));
+
+    let once = Cell::new(true);
+    navigator.push_page(Page::new(
+        "speculative",
+        LayoutBuilder::new({
+            let navigator = navigator.clone();
+            move |_, _| {
+                if once.take() {
+                    navigator.push(
+                        Route::new("unsupported", Widget::box_(Size::new(10., 10.), BLUE)).overlay(
+                            vec![OverlayEntry::new(Widget::box_(Size::new(10., 10.), BLUE))],
+                        ),
+                    );
+                }
+                Widget::box_(Size::new(40., 40.), GREEN)
+            }
+        }),
+    ));
+    let failure = RouteOutlet::present_frame(
+        &harness.outlet,
+        &mut harness.runtime,
+        Constraints::tight(Size::new(200., 200.)),
+    )
+    .expect_err("mid-build navigation cannot commit");
+    assert!(matches!(
+        failure,
+        OutletError::UnsupportedPresentation { .. }
+    ));
+    assert_eq!(harness.runtime.focused_element(), Some(editor));
+    let _ = harness
+        .runtime
+        .handle_input(InputEvent::Text("held".into()));
+    assert_eq!(controller.text(), "held");
+
+    assert_eq!(
+        navigator.pop().expect("offending route").name,
+        "unsupported"
+    );
+    present(&mut harness);
+    assert_primary_route_scope(&harness.runtime);
+    let _ = harness
+        .runtime
+        .handle_input(InputEvent::Text("not the editor".into()));
+    assert_eq!(controller.text(), "held");
+
+    navigator.pop();
+    present(&mut harness);
+    assert_eq!(harness.runtime.focused_element(), Some(editor));
+    let _ = harness
+        .runtime
+        .handle_input(InputEvent::Text(" again".into()));
+    assert_eq!(controller.text(), "held again");
+}
+
+#[test]
+fn flutter_350_dialog_request_focus_true_moves_focus_and_false_preserves_the_editor() {
+    use incular_widgets::{EditableText, FocusScope};
+
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    let controller = TextEditingController::with_text("");
+    let focus = FocusNode::new();
+    let editor_key = Key::from("requestFocus editor");
+    let dialog_key = Key::from("requestFocus dialog");
+    navigator.push_page(Page::new(
+        "editor",
+        Widget::from(
+            EditableText::new(controller.clone())
+                .text_direction(TextDirection::Ltr)
+                .focus_node(focus.clone()),
+        )
+        .with_key(editor_key.clone()),
+    ));
+    present(&mut harness);
+    focus.request_focus();
+    present(&mut harness);
+    let editor = harness
+        .runtime
+        .tree()
+        .element_with_key(&editor_key)
+        .unwrap();
+    assert!(focus.has_primary_focus());
+
+    let dialog = |request| {
+        Route::new(
+            "dialog",
+            Widget::box_(Size::new(40., 40.), Color::WHITE).with_key(dialog_key.clone()),
+        )
+        .dialog()
+        .request_focus(request)
+    };
+    let dialog_scope = |runtime: &Runtime| {
+        let tree = runtime.tree();
+        let page = tree.element_with_key(&dialog_key).expect("dialog");
+        FocusScope::maybe_of(tree, page).expect("explicit dialog scope")
+    };
+
+    navigator.push(dialog(true));
+    present(&mut harness);
+    let requested = dialog_scope(&harness.runtime);
+    assert!(requested.has_primary_focus());
+    assert!(!focus.has_focus());
+    let _ = harness
+        .runtime
+        .handle_input(InputEvent::Text("not the editor".into()));
+    assert_eq!(controller.text(), "");
+
+    navigator.pop();
+    present(&mut harness);
+    assert_eq!(harness.runtime.focused_element(), Some(editor));
+    assert!(focus.has_primary_focus());
+    assert!(!requested.has_focus());
+
+    navigator.push(dialog(false));
+    present(&mut harness);
+    let neutral = dialog_scope(&harness.runtime);
+    assert!(!neutral.has_focus());
+    assert_eq!(harness.runtime.focused_element(), Some(editor));
+    assert!(focus.has_primary_focus());
+    let _ = harness
+        .runtime
+        .handle_input(InputEvent::Text("still here".into()));
+    assert_eq!(controller.text(), "still here");
+    present(&mut harness);
+    assert!(
+        focus.has_primary_focus(),
+        "later presentation is still neutral"
+    );
+}
+
+#[test]
+fn flutter_350_modal_route_reports_default_and_explicit_request_focus() {
+    use incular_navigation::{ModalRoute, PageRouteBuilder};
+
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    navigator.push_page(plain_page("home"));
+    present(&mut harness);
+    for requested in [None, Some(false)] {
+        let seen = Rc::new(Cell::new(None));
+        let builder = PageRouteBuilder::new(
+            "page2",
+            LayoutBuilder::new({
+                let seen = seen.clone();
+                move |context, _| {
+                    seen.set(ModalRoute::of(context).map(|route| route.request_focus()));
+                    Widget::box_(Size::new(20., 20.), BLUE)
+                }
+            }),
+        )
+        .transition(RouteTransition::None);
+        navigator.push(match requested {
+            Some(value) => builder.request_focus(value).build(),
+            None => builder.build(),
+        });
+        present(&mut harness);
+        assert_eq!(seen.get(), Some(requested.unwrap_or(true)));
+        navigator.pop();
+        present(&mut harness);
+    }
+}
+
+#[test]
+fn an_opaque_page_can_decline_automatic_focus_without_restoring_text_focus_to_it() {
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    let owner = FocusNode::new();
+    navigator.push_page(focus_page("committed", &owner));
+    present(&mut harness);
+    owner.request_focus();
+    present(&mut harness);
+    let old = harness.runtime.focused_element().unwrap();
+    navigator.push_page(plain_page("opt-out").request_focus(false));
+    present(&mut harness);
+    assert_eq!(harness.runtime.focused_element(), Some(old));
+    present(&mut harness);
+    assert_eq!(harness.runtime.focused_element(), Some(old));
+    assert!(owner.has_primary_focus());
+}
+
+#[test]
+fn flutter_350_stacked_dialogs_restore_the_editor_below_a_neutral_route() {
+    use incular_widgets::{EditableText, FocusScope};
+
+    let navigator = Navigator::new();
+    let mut harness = harness(&navigator);
+    let controller = TextEditingController::with_text("");
+    let editor = FocusNode::new();
+    navigator.push_page(Page::new(
+        "editor",
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .focus_node(editor.clone())
+            .select_all_on_focus(false),
+    ));
+    present(&mut harness);
+    editor.request_focus();
+    present(&mut harness);
+    assert!(editor.has_primary_focus());
+
+    let dialog = |name, request| {
+        Route::new(
+            name,
+            Widget::box_(Size::new(40., 40.), Color::WHITE).with_key(Key::from(name)),
+        )
+        .dialog()
+        .request_focus(request)
+    };
+    let scope = |runtime: &Runtime, name| {
+        let tree = runtime.tree();
+        let child = tree.element_with_key(&Key::from(name)).expect("dialog");
+        FocusScope::maybe_of(tree, child).expect("dialog scope")
+    };
+    let type_text = |runtime: &mut Runtime, text: &str| {
+        let _ = runtime.handle_input(InputEvent::Text(text.into()));
+    };
+
+    navigator.push(dialog("neutral", false));
+    present(&mut harness);
+    assert!(editor.has_primary_focus());
+    assert!(!scope(&harness.runtime, "neutral").has_focus());
+    type_text(&mut harness.runtime, "before");
+    assert_eq!(controller.text(), "before");
+
+    navigator.push(dialog("focused", true));
+    present(&mut harness);
+    assert!(
+        scope(&harness.runtime, "focused").has_primary_focus(),
+        "opt-in must take primary focus even though the immediately previous route did not have it"
+    );
+    assert!(!editor.has_focus());
+    type_text(&mut harness.runtime, "not sent to the editor");
+    assert_eq!(controller.text(), "before");
+
+    assert_eq!(navigator.pop().unwrap().name, "focused");
+    present(&mut harness);
+    assert!(!scope(&harness.runtime, "neutral").has_focus());
+    assert!(editor.has_primary_focus());
+    type_text(&mut harness.runtime, " after");
+    assert_eq!(controller.text(), "before after");
 }

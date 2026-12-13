@@ -8,13 +8,29 @@ use incular_config::{Constraints, EdgeInsets, RuntimeEnvironment, WrapCrossAlign
 use incular_core::{Color, Offset, PointerPhase, Size};
 use incular_gestures::PointerEvent;
 use incular_widgets::{
-    OverflowBar, SafeArea, Widget,
+    Directionality, OverflowBar, SafeArea, TextDirection, Widget,
     internal::{ElementId, SplitPosition, SplitView, WidgetTree},
 };
 use std::{cell::RefCell, rc::Rc, time::Instant};
 
 fn box_(w: f32, h: f32) -> Widget {
     Widget::box_(Size::new(w, h), Color::WHITE)
+}
+
+fn mount_ltr(tree: &mut WidgetTree, widget: impl Into<Widget>) -> ElementId {
+    tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+        .expect("mount Directionality")
+}
+
+fn ltr_child(tree: &WidgetTree, scope: ElementId) -> ElementId {
+    tree.children(scope)
+        .and_then(|children| children.first().copied())
+        .expect("Directionality child is materialized")
+}
+
+fn tight_ltr(tree: &mut WidgetTree, scope: ElementId, w: f32, h: f32) -> ElementId {
+    tight(tree, scope, w, h);
+    ltr_child(tree, scope)
 }
 
 fn tight(tree: &mut WidgetTree, root: ElementId, w: f32, h: f32) {
@@ -27,6 +43,18 @@ fn only_child(tree: &WidgetTree, id: ElementId) -> ElementId {
     let kids = tree.children(id).expect("element has children");
     assert_eq!(kids.len(), 1, "expected a single child");
     kids[0]
+}
+
+/// The widget a SafeArea wraps. Flutter 3.50 `SafeArea.build`
+/// (widgets/safe_area.dart:113-136) composes `Padding` over
+/// `MediaQuery.removePadding`, so the child sits below several single-child
+/// elements rather than directly under the SafeArea root.
+fn safe_area_leaf(tree: &WidgetTree, root: ElementId) -> ElementId {
+    let mut id = root;
+    while let Some([only]) = tree.children(id) {
+        id = *only;
+    }
+    id
 }
 
 fn bounds(tree: &WidgetTree, id: ElementId) -> (Offset, Size) {
@@ -73,7 +101,7 @@ fn safe_area_applies_all_edges() {
         .mount(SafeArea::new(box_(50., 50.)).into())
         .expect("mount");
     tight(&mut tree, root, 200., 200.);
-    let (origin, size) = bounds(&tree, only_child(&tree, root));
+    let (origin, size) = bounds(&tree, safe_area_leaf(&tree, root));
     assert_eq!(origin, Offset::new(10., 20.));
     // The box fills the padded area, proving the padding was subtracted.
     assert_eq!(size, Size::new(160., 140.));
@@ -96,7 +124,7 @@ fn safe_area_disabled_edges_fall_to_minimum() {
         )
         .expect("mount");
     tight(&mut tree, root, 200., 200.);
-    let (origin, _) = bounds(&tree, only_child(&tree, root));
+    let (origin, _) = bounds(&tree, safe_area_leaf(&tree, root));
     assert_eq!(origin, Offset::new(5., 20.));
 }
 
@@ -116,12 +144,12 @@ fn safe_area_minimum_raises_padding() {
         )
         .expect("mount");
     tight(&mut tree, root, 200., 200.);
-    let (origin, _) = bounds(&tree, only_child(&tree, root));
+    let (origin, _) = bounds(&tree, safe_area_leaf(&tree, root));
     assert_eq!(origin, Offset::new(50., 50.));
 }
 
 #[test]
-fn safe_area_nested_accumulates() {
+fn safe_area_nested_consumes_padding_once() {
     let mut tree = WidgetTree::new();
     tree.set_environment(environment_with(
         EdgeInsets::only(10., 20., 30., 40.),
@@ -132,11 +160,13 @@ fn safe_area_nested_accumulates() {
         .mount(SafeArea::new(SafeArea::new(box_(50., 50.))).into())
         .expect("mount");
     tight(&mut tree, root, 300., 300.);
-    let inner = only_child(&tree, root);
-    let (origin, size) = bounds(&tree, only_child(&tree, inner));
-    assert_eq!(origin, Offset::new(20., 40.));
-    // Both padding layers subtract: 300 - 2*(10+30) by 300 - 2*(20+40).
-    assert_eq!(size, Size::new(220., 180.));
+    // Flutter 3.50 `SafeArea.build` (widgets/safe_area.dart:128-135) wraps
+    // its child in `MediaQuery.removePadding` for every enabled side, so the
+    // inner SafeArea reads zero padding and adds nothing: the insets apply
+    // once, 300 - (10+30) by 300 - (20+40).
+    let (origin, size) = bounds(&tree, safe_area_leaf(&tree, root));
+    assert_eq!(origin, Offset::new(10., 20.));
+    assert_eq!(size, Size::new(260., 240.));
 }
 
 // A device with a 20px persistent home indicator and a 180px keyboard.
@@ -163,7 +193,7 @@ fn keyboard_shown() -> RuntimeEnvironment {
 }
 
 fn child_height(tree: &WidgetTree, root: ElementId) -> f32 {
-    bounds(tree, only_child(tree, root)).1.height
+    bounds(tree, safe_area_leaf(tree, root)).1.height
 }
 
 #[test]
@@ -268,11 +298,7 @@ fn safe_area_nested_maintained_accumulates_from_snapshot() {
         )
         .expect("mount");
     tight(&mut tree, root, 400., 400.);
-    let inner = only_child(&tree, root);
-    assert_eq!(
-        bounds(&tree, only_child(&tree, inner)).1.height,
-        400. - 2. * PERSISTENT_BOTTOM
-    );
+    assert_eq!(child_height(&tree, root), 400. - 2. * PERSISTENT_BOTTOM);
 }
 
 #[test]
@@ -310,12 +336,20 @@ fn safe_area_disabled_bottom_and_minimum_ignore_maintenance() {
 }
 
 #[test]
-fn safe_area_tracks_padding_and_safe_margin_not_occlusion() {
+fn safe_area_geometry_uses_persistent_padding_and_forwards_occlusion() {
     let mut tree = WidgetTree::new();
     tree.set_environment(keyboard_shown());
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0.));
+    let child = incular_widgets::Builder::new({
+        let seen = seen.clone();
+        move |context| {
+            seen.set(context.view_insets().bottom);
+            box_(50., 50.)
+        }
+    });
     let root = tree
         .mount(
-            SafeArea::new(box_(50., 50.))
+            SafeArea::new(child)
                 .maintain_bottom_view_padding(true)
                 .into(),
         )
@@ -333,27 +367,28 @@ fn safe_area_tracks_padding_and_safe_margin_not_occlusion() {
     tight(&mut tree, root, FRAME, FRAME);
     assert_eq!(child_height(&tree, root), FRAME - 30.);
 
-    // Occlusion 180 -> 100 with padding fixed: padding is unaffected, and
-    // the transient change alone dirties nothing in this tree.
+    // Occlusion 180 -> 100 with padding fixed: geometry stays fixed, but
+    // descendants still receive the new inset through the media scope.
     let dirty = tree.set_environment(environment_with(
         EdgeInsets::ZERO,
         bottom_only(30.),
         bottom_only(100.),
     ));
-    assert!(!dirty, "occlusion alone must not dirty SafeArea");
+    assert!(dirty, "descendants must see the live keyboard inset");
     tight(&mut tree, root, FRAME, FRAME);
     assert_eq!(child_height(&tree, root), FRAME - 30.);
 
-    // Usable margin 0 -> 40 above the persistent 30: safe margin still
-    // participates in the maintained edge.
+    assert_eq!(seen.get(), 100.);
+    // Usable margin 0 -> 40 above persistent 30: maintained geometry
+    // still uses the persistent value, not the larger usable value.
     let dirty = tree.set_environment(environment_with(
         bottom_only(40.),
         bottom_only(30.),
         bottom_only(100.),
     ));
-    assert!(dirty, "safe-margin change must dirty SafeArea");
+    assert!(dirty, "inherited padding changed");
     tight(&mut tree, root, FRAME, FRAME);
-    assert_eq!(child_height(&tree, root), FRAME - 40.);
+    assert_eq!(child_height(&tree, root), FRAME - 30.);
 }
 
 #[test]
@@ -444,33 +479,45 @@ fn split_view_builder_defaults_match_constructors() {
         incular_config::Axis::Vertical,
     ] {
         let mut via_builder = WidgetTree::new();
-        let builder_root = via_builder
-            .mount(
-                SplitView::builder()
-                    .axis(axis)
-                    .first(box_(10., 10.))
-                    .second(box_(10., 10.))
-                    .build()
-                    .into(),
-            )
-            .expect("mount");
-        via_builder
-            .layout(Constraints::tight(Size::new(200., 100.)))
-            .expect("layout");
+        let builder = SplitView::builder()
+            .axis(axis)
+            .first(box_(10., 10.))
+            .second(box_(10., 10.))
+            .build();
+        let builder_scope = (axis == incular_config::Axis::Horizontal)
+            .then(|| mount_ltr(&mut via_builder, builder.clone()));
+        let builder_root = if let Some(scope) = builder_scope {
+            via_builder
+                .layout(Constraints::tight(Size::new(200., 100.)))
+                .expect("layout");
+            ltr_child(&via_builder, scope)
+        } else {
+            let root = via_builder.mount(builder.into()).expect("mount");
+            via_builder
+                .layout(Constraints::tight(Size::new(200., 100.)))
+                .expect("layout");
+            root
+        };
         let mut via_ctor = WidgetTree::new();
-        let ctor_root = via_ctor
-            .mount(
-                (if axis == incular_config::Axis::Horizontal {
-                    SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                } else {
-                    SplitView::vertical(box_(10., 10.), box_(10., 10.))
-                })
-                .into(),
-            )
-            .expect("mount");
-        via_ctor
-            .layout(Constraints::tight(Size::new(200., 100.)))
-            .expect("layout");
+        let ctor = if axis == incular_config::Axis::Horizontal {
+            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+        } else {
+            SplitView::vertical(box_(10., 10.), box_(10., 10.))
+        };
+        let ctor_scope = (axis == incular_config::Axis::Horizontal)
+            .then(|| mount_ltr(&mut via_ctor, ctor.clone()));
+        let ctor_root = if let Some(scope) = ctor_scope {
+            via_ctor
+                .layout(Constraints::tight(Size::new(200., 100.)))
+                .expect("layout");
+            ltr_child(&via_ctor, scope)
+        } else {
+            let root = via_ctor.mount(ctor.into()).expect("mount");
+            via_ctor
+                .layout(Constraints::tight(Size::new(200., 100.)))
+                .expect("layout");
+            root
+        };
         let builder_kids = via_builder.children(builder_root).expect("kids").to_vec();
         let ctor_kids = via_ctor.children(ctor_root).expect("kids").to_vec();
         assert_eq!(builder_kids.len(), ctor_kids.len());
@@ -488,10 +535,11 @@ fn split_view_builder_defaults_match_constructors() {
 #[test]
 fn split_view_horizontal_fraction_geometry() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(SplitView::horizontal(box_(10., 10.), box_(10., 10.)).into())
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.)),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     assert_eq!(kids.len(), 3);
     let (_, first_size) = bounds(&tree, kids[0]);
@@ -523,15 +571,13 @@ fn split_view_vertical_axis_geometry() {
 #[test]
 fn split_view_first_extent_clamps_to_minimum() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .first_extent(60.)
-                .min_first(80.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+            .first_extent(60.)
+            .min_first(80.),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     let (_, first_size) = bounds(&tree, kids[0]);
     assert_eq!(first_size.width, 80.);
@@ -540,15 +586,13 @@ fn split_view_first_extent_clamps_to_minimum() {
 #[test]
 fn split_view_extent_limits_clamp_both_panes() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .first_extent(190.)
-                .max_first(70.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+            .first_extent(190.)
+            .max_first(70.),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     let (_, first_size) = bounds(&tree, kids[0]);
     assert_eq!(first_size.width, 70.);
@@ -557,16 +601,14 @@ fn split_view_extent_limits_clamp_both_panes() {
     // min both resolve inside [min_second, max_second].
     for (extent, expected) in [(190., 60.), (10., 20.)] {
         let mut tree = WidgetTree::new();
-        let root = tree
-            .mount(
-                SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                    .second_extent(extent)
-                    .max_second(60.)
-                    .min_second(20.)
-                    .into(),
-            )
-            .expect("mount");
-        tight(&mut tree, root, 200., 100.);
+        let scope = mount_ltr(
+            &mut tree,
+            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+                .second_extent(extent)
+                .max_second(60.)
+                .min_second(20.),
+        );
+        let root = tight_ltr(&mut tree, scope, 200., 100.);
         let kids = tree.children(root).expect("row children").to_vec();
         let (_, second_size) = bounds(&tree, kids[2]);
         assert_eq!(second_size.width, expected);
@@ -584,15 +626,13 @@ fn split_view_split_offset_aliases_first_extent() {
 #[test]
 fn split_view_divider_thickness_sets_both_extents() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .divider_thickness(4.)
-                .divider_color(Color::rgba(255, 0, 0, 255))
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+            .divider_thickness(4.)
+            .divider_color(Color::rgba(255, 0, 0, 255)),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     let (divider_origin, divider_size) = bounds(&tree, kids[1]);
     assert_eq!(divider_origin, Offset::new(10., 0.));
@@ -602,14 +642,11 @@ fn split_view_divider_thickness_sets_both_extents() {
 #[test]
 fn split_view_from_end_positions_second_pane() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .second_extent(70.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.)).second_extent(70.),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     let (second_origin, second_size) = bounds(&tree, kids[2]);
     assert_eq!(second_size.width, 70.);
@@ -620,8 +657,8 @@ fn divider_x(split: SplitView) -> f32 {
     // Oversized panes clamp to their flex share, so the divider position
     // exposes the resolved fraction.
     let mut tree = WidgetTree::new();
-    let root = tree.mount(split.into()).expect("mount");
-    tight(&mut tree, root, 208., 100.);
+    let scope = mount_ltr(&mut tree, split);
+    let root = tight_ltr(&mut tree, scope, 208., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     bounds(&tree, kids[1]).0.x
 }
@@ -647,14 +684,11 @@ fn split_view_fraction_clamps_to_unit_range() {
 #[test]
 fn split_view_unequal_panes_position_divider() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .first_extent(40.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.)).first_extent(40.),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     let (divider_origin, divider_size) = bounds(&tree, kids[1]);
     let (_, second_size) = bounds(&tree, kids[2]);
@@ -682,10 +716,11 @@ fn split_view_unequal_panes_position_divider() {
 #[test]
 fn split_view_divider_spans_cross_axis_for_hit() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(SplitView::horizontal(box_(10., 10.), box_(10., 10.)).into())
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.)),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let hit_at = |tree: &WidgetTree, point: Offset| {
         tree.hit_test(point)
             .and_then(|render| tree.element_for_render(render))
@@ -698,16 +733,15 @@ fn split_view_divider_spans_cross_axis_for_hit() {
         Offset::new(12., 49.),
         Offset::new(14., 0.5),
     ] {
-        assert_ne!(
-            hit_at(&tree, point),
-            Some(root),
+        assert!(
+            hit_at(&tree, point).is_some_and(|hit| hit != root),
             "divider must be hittable at {point:?}"
         );
     }
-    // Just outside the 8px strip — clear of the 10px panes — the root
-    // background answers again.
+    // Just outside the 8px strip — clear of the 10px panes — nothing is
+    // hit: the row has no hit surface of its own.
     for point in [Offset::new(9.5, 10.), Offset::new(18.5, 90.)] {
-        assert_eq!(hit_at(&tree, point), Some(root));
+        assert_eq!(hit_at(&tree, point), None);
     }
 
     let mut tree = WidgetTree::new();
@@ -720,15 +754,14 @@ fn split_view_divider_spans_cross_axis_for_hit() {
         Offset::new(95., 17.5),
         Offset::new(50., 12.),
     ] {
-        assert_ne!(
-            hit_at(&tree, point),
-            Some(root),
+        assert!(
+            hit_at(&tree, point).is_some_and(|hit| hit != root),
             "vertical divider must be hittable at {point:?}"
         );
     }
     // Clear of the centered 10px panes above and below the strip.
     for point in [Offset::new(5., 9.5), Offset::new(5., 18.5)] {
-        assert_eq!(hit_at(&tree, point), Some(root));
+        assert_eq!(hit_at(&tree, point), None);
     }
 }
 
@@ -739,17 +772,16 @@ fn split_view_constrained_cross_extent_bounds_divider() {
     // itself is loose so the fixed-size parent can actually resolve to 60:
     // a tight parent would win over the child, as with any ConstrainedBox.
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            incular_widgets::SizedBox::new()
-                .width(200.)
-                .height(60.)
-                .child(SplitView::horizontal(box_(10., 10.), box_(10., 10.)))
-                .into(),
-        )
-        .expect("mount");
+    let scope = mount_ltr(
+        &mut tree,
+        incular_widgets::SizedBox::new()
+            .width(200.)
+            .height(60.)
+            .child(SplitView::horizontal(box_(10., 10.), box_(10., 10.))),
+    );
     tree.layout(Constraints::loose(Size::new(200., 100.)))
         .expect("layout");
+    let root = ltr_child(&tree, scope);
     let row = only_child(&tree, root);
     let kids = tree.children(row).expect("row children").to_vec();
     let (divider_origin, divider_size) = bounds(&tree, kids[1]);
@@ -766,10 +798,15 @@ fn split_view_unbounded_cross_degrades_without_collapse() {
     // instead of failing: enforcement has nothing to clamp to and the
     // inner alignment falls back to child size.
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(SplitView::horizontal(box_(10., 10.), box_(10., 10.)).into())
-        .expect("mount");
-    tree.layout(Constraints::unbounded()).expect("layout");
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.)),
+    );
+    // Only the cross axis is unbounded: an Expanded pane on an unbounded
+    // main axis is a Flutter RenderFlex error.
+    tree.layout(Constraints::new(0., 200., 0., f32::INFINITY))
+        .expect("layout");
+    let root = ltr_child(&tree, scope);
     let kids = tree.children(root).expect("row children").to_vec();
     let (_, divider_size) = bounds(&tree, kids[1]);
     assert_eq!(divider_size, Size::new(8., 0.));
@@ -780,14 +817,12 @@ fn split_view_pan_reports_main_axis_delta() {
     let deltas = Rc::new(RefCell::new(Vec::new()));
     let moved = deltas.clone();
     let mut tree = WidgetTree::new();
-    tree.mount(
+    let scope = mount_ltr(
+        &mut tree,
         SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-            .on_split_changed(move |delta| moved.borrow_mut().push(delta))
-            .into(),
-    )
-    .expect("mount");
-    tree.layout(Constraints::tight(Size::new(200., 100.)))
-        .expect("layout");
+            .on_split_changed(move |delta| moved.borrow_mut().push(delta)),
+    );
+    let _root = tight_ltr(&mut tree, scope, 200., 100.);
     let now = Instant::now();
     let down = PointerEvent {
         pointer: 5,
@@ -799,20 +834,36 @@ fn split_view_pan_reports_main_axis_delta() {
         tree.dispatch_device_gesture_in_window(9, 11, down)
             .is_some()
     );
+    // The divider's pan recognizer is the arena's sole member, so Flutter
+    // 3.41.7 accepts it right after the press (gestures/arena.dart:254-255
+    // `_resolveByDefault`) without waiting for kPanSlop. Under the default
+    // `DragStartBehavior.start`, `_checkDrag` starts the pan at the press with
+    // no pending delta (gestures/monodrag.dart:796-812), so every move is an
+    // update reporting its own `DragUpdateDetails.delta`: 40px, then 20px.
     let mv = PointerEvent {
         pointer: 5,
-        position: Offset::new(32., 70.),
+        position: Offset::new(52., 70.),
         phase: PointerPhase::Move,
         time: now,
     };
     assert!(tree.dispatch_device_gesture_in_window(9, 11, mv).is_some());
+    assert_eq!(
+        *deltas.borrow(),
+        vec![40.],
+        "the first move after a sole acceptance is an update"
+    );
+    let mv = PointerEvent {
+        position: Offset::new(72., 70.),
+        ..mv
+    };
+    assert!(tree.dispatch_device_gesture_in_window(9, 11, mv).is_some());
     let up = PointerEvent {
         phase: PointerPhase::Up,
-        position: Offset::new(32., 70.),
+        position: Offset::new(72., 70.),
         ..down
     };
     let _ = tree.dispatch_device_gesture_in_window(9, 11, up);
-    assert_eq!(*deltas.borrow(), vec![20.]);
+    assert_eq!(*deltas.borrow(), vec![40., 20.]);
 }
 
 fn pointer_at(x: f32, phase: PointerPhase) -> PointerEvent {
@@ -830,64 +881,70 @@ fn split_view_callback_replacement_applies_to_new_gestures() {
     let second = Rc::new(RefCell::new(Vec::new()));
     let first_moved = first.clone();
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .on_split_changed(move |delta| first_moved.borrow_mut().push(delta))
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+            .on_split_changed(move |delta| first_moved.borrow_mut().push(delta)),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let drag = |tree: &mut WidgetTree| {
         assert!(
             tree.dispatch_device_gesture_in_window(9, 11, pointer_at(12., PointerPhase::Down))
                 .is_some()
         );
+        // The sole pan recognizer wins at the press (Flutter 3.41.7
+        // gestures/arena.dart:254-255), so both moves are updates: 40px, 20px.
         assert!(
-            tree.dispatch_device_gesture_in_window(9, 11, pointer_at(32., PointerPhase::Move))
+            tree.dispatch_device_gesture_in_window(9, 11, pointer_at(52., PointerPhase::Move))
                 .is_some()
         );
-        let _ = tree.dispatch_device_gesture_in_window(9, 11, pointer_at(32., PointerPhase::Up));
+        assert!(
+            tree.dispatch_device_gesture_in_window(9, 11, pointer_at(72., PointerPhase::Move))
+                .is_some()
+        );
+        let _ = tree.dispatch_device_gesture_in_window(9, 11, pointer_at(72., PointerPhase::Up));
     };
     drag(&mut tree);
-    assert_eq!(*first.borrow(), vec![20.]);
+    assert_eq!(*first.borrow(), vec![40., 20.]);
 
     // A replacement callback observes gestures started after the update;
     // the old one stays isolated. (An in-flight stream keeps the
     // recognizer cloned at down-time; the lifecycle is unchanged.)
     let second_moved = second.clone();
     tree.update(
-        root,
-        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-            .on_split_changed(move |delta| second_moved.borrow_mut().push(delta))
-            .into(),
+        scope,
+        Directionality::new(
+            TextDirection::Ltr,
+            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+                .on_split_changed(move |delta| second_moved.borrow_mut().push(delta)),
+        )
+        .into(),
     )
     .expect("update");
     tight(&mut tree, root, 200., 100.);
     drag(&mut tree);
-    assert_eq!(*first.borrow(), vec![20.]);
-    assert_eq!(*second.borrow(), vec![20.]);
+    assert_eq!(*first.borrow(), vec![40., 20.]);
+    assert_eq!(*second.borrow(), vec![40., 20.]);
 }
 
 #[test]
 fn split_view_mounted_fraction_change_moves_divider() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(500., 10.), box_(500., 10.))
-                .split_fraction(0.25)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 208., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(500., 10.), box_(500., 10.)).split_fraction(0.25),
+    );
+    let root = tight_ltr(&mut tree, scope, 208., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     assert_eq!(bounds(&tree, kids[1]).0.x, 50.);
 
     tree.update(
-        root,
-        SplitView::horizontal(box_(500., 10.), box_(500., 10.))
-            .split_fraction(0.75)
-            .into(),
+        scope,
+        Directionality::new(
+            TextDirection::Ltr,
+            SplitView::horizontal(box_(500., 10.), box_(500., 10.)).split_fraction(0.75),
+        )
+        .into(),
     )
     .expect("update");
     tight(&mut tree, root, 208., 100.);
@@ -900,24 +957,26 @@ fn split_view_removal_during_drag_delivers_nothing() {
     let deltas = Rc::new(RefCell::new(Vec::new()));
     let moved = deltas.clone();
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            incular_widgets::Container::with_child(
-                SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                    .on_split_changed(move |delta| moved.borrow_mut().push(delta)),
-            )
-            .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        incular_widgets::ClipRect::new(
+            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+                .on_split_changed(move |delta| moved.borrow_mut().push(delta)),
+        ),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     assert!(
         tree.dispatch_device_gesture_in_window(9, 11, pointer_at(12., PointerPhase::Down))
             .is_some()
     );
     // Unmount the divider mid-drag through a same-type parent update.
     tree.update(
-        root,
-        incular_widgets::Container::with_child(box_(50., 50.)).into(),
+        scope,
+        Directionality::new(
+            TextDirection::Ltr,
+            incular_widgets::ClipRect::new(box_(50., 50.)),
+        )
+        .into(),
     )
     .expect("update");
     tight(&mut tree, root, 200., 100.);
@@ -935,14 +994,12 @@ fn split_view_removal_during_drag_delivers_nothing() {
 #[test]
 fn split_view_colored_divider_renders_full_height_bar() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .divider_color(Color::rgba(255, 0, 0, 255))
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+            .divider_color(Color::rgba(255, 0, 0, 255)),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     // Walk the single-child chain (detector, hit box, align, visual) to
     // the painted bar; every link down to the bar spans the full height.
@@ -971,23 +1028,23 @@ fn split_view_colored_divider_renders_full_height_bar() {
 #[test]
 fn split_view_replacement_updates_geometry() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-                .first_extent(40.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        SplitView::horizontal(box_(10., 10.), box_(10., 10.)).first_extent(40.),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("row children").to_vec();
     let (divider_origin, _) = bounds(&tree, kids[1]);
     assert_eq!(divider_origin.x, 40.);
 
     tree.update(
-        root,
-        SplitView::horizontal(box_(10., 10.), box_(10., 10.))
-            .split_position(SplitPosition::FromStart(90.))
-            .into(),
+        scope,
+        Directionality::new(
+            TextDirection::Ltr,
+            SplitView::horizontal(box_(10., 10.), box_(10., 10.))
+                .split_position(SplitPosition::FromStart(90.)),
+        )
+        .into(),
     )
     .expect("update");
     tight(&mut tree, root, 200., 100.);
@@ -1006,14 +1063,11 @@ fn overflow_bar_builder_defaults_match_new() {
 #[test]
 fn overflow_bar_single_row_applies_spacing() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            OverflowBar::new([box_(30., 10.), box_(30., 10.)])
-                .spacing(5.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 100.);
+    let scope = mount_ltr(
+        &mut tree,
+        OverflowBar::new([box_(30., 10.), box_(30., 10.)]).spacing(5.),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 100.);
     let kids = tree.children(root).expect("bar children").to_vec();
     assert_eq!(kids.len(), 2);
     let (first_origin, _) = bounds(&tree, kids[0]);
@@ -1025,15 +1079,13 @@ fn overflow_bar_single_row_applies_spacing() {
 #[test]
 fn overflow_bar_wraps_with_overflow_spacing() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            OverflowBar::new([box_(30., 10.), box_(30., 10.)])
-                .spacing(5.)
-                .overflow_spacing(7.)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 40., 200.);
+    let scope = mount_ltr(
+        &mut tree,
+        OverflowBar::new([box_(30., 10.), box_(30., 10.)])
+            .spacing(5.)
+            .overflow_spacing(7.),
+    );
+    let root = tight_ltr(&mut tree, scope, 40., 200.);
     let kids = tree.children(root).expect("bar children").to_vec();
     assert_eq!(kids.len(), 2);
     let (first_origin, _) = bounds(&tree, kids[0]);
@@ -1045,15 +1097,13 @@ fn overflow_bar_wraps_with_overflow_spacing() {
 #[test]
 fn overflow_bar_cross_alignment_centers_run() {
     let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(
-            OverflowBar::new([box_(30., 10.), box_(30., 20.)])
-                .spacing(5.)
-                .overflow_alignment(WrapCrossAlignment::Center)
-                .into(),
-        )
-        .expect("mount");
-    tight(&mut tree, root, 200., 200.);
+    let scope = mount_ltr(
+        &mut tree,
+        OverflowBar::new([box_(30., 10.), box_(30., 20.)])
+            .spacing(5.)
+            .overflow_alignment(WrapCrossAlignment::Center),
+    );
+    let root = tight_ltr(&mut tree, scope, 200., 200.);
     let kids = tree.children(root).expect("bar children").to_vec();
     let (first_origin, _) = bounds(&tree, kids[0]);
     let (second_origin, _) = bounds(&tree, kids[1]);

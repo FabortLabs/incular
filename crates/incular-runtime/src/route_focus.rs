@@ -42,15 +42,10 @@ pub type RouteFocusOwner = Rc<dyn Fn(&WidgetTree, ElementId) -> Option<RouteId>>
 ///   focus) takes the route's own autofocus target when it names one;
 ///   valid focus is never displaced for a missing record.
 ///
-/// Eligibility reuses the tree's authoritative focus rule instead of a
-/// parallel predicate: the target must be live in the arena (detached
-/// elements fail here, including reused slots whose generation changed)
-/// and a member of [`WidgetTree::focusable_elements`], which already
-/// encodes enabled state, `ExcludeFocus`, and inactive subtrees
-/// (`IndexedStack` non-indexed children, `descendants_are_focusable`).
-/// Hidden-but-mounted subtrees (`Visibility`, `Offstage`) stay eligible by
-/// framework design — they retain focus — while ownership comes from the
-/// [`RouteFocusOwner`] oracle.
+/// Restoration uses the same eligibility as a direct request, through
+/// [`WidgetTree::can_request_focus`]. Detached, disabled or excluded
+/// targets cannot receive focus, but a node omitted from Tab traversal
+/// can still receive it. Ownership comes from the [`RouteFocusOwner`].
 ///
 /// Route identity and element identity stay separate throughout: records
 /// are keyed by [`RouteId`], targets are [`ElementId`] values validated
@@ -70,6 +65,10 @@ impl RouteFocusState {
             saved: HashMap::new(),
             owner_of: Rc::new(owner_of),
         }
+    }
+
+    pub(crate) fn has_saved_target(&self, route: RouteId) -> bool {
+        matches!(self.saved.get(&route), Some(Some(_)))
     }
 
     /// Records the currently focused element as `route`'s focus. Call when
@@ -92,6 +91,13 @@ impl RouteFocusState {
             runtime.tree().element_exists(*id)
                 && (self.owner_of)(runtime.tree(), *id) == Some(route)
         })
+    }
+
+    /// Reports the route that owns the actual live primary focus.
+    pub(crate) fn current_owner(&self, runtime: &Runtime) -> Option<RouteId> {
+        runtime
+            .focused_element()
+            .and_then(|id| (self.owner_of)(runtime.tree(), id))
     }
 
     /// Commits a previously captured save into `route`'s record.
@@ -120,12 +126,17 @@ impl RouteFocusState {
         let current = runtime.focused_element();
         let vacant =
             current.is_none_or(|id| Self::orphaned(runtime, navigator, &self.owner_of, id));
-        if vacant
-            && let Some(auto) = runtime.tree().autofocus_element()
-            && (self.owner_of)(runtime.tree(), auto) == Some(route)
-        {
-            runtime.set_focus(Some(auto));
-            return;
+        if vacant {
+            let tree = runtime.tree();
+            // During activation the previous route may still be mounted
+            // and focusable until the committed frame releases its staged
+            // focus. Filter ownership before choosing the first candidate.
+            if let Some(auto) =
+                tree.autofocus_element_where(|id| (self.owner_of)(tree, id) == Some(route))
+            {
+                runtime.set_focus(Some(auto));
+                return;
+            }
         }
         if let Some(current) = current
             && Self::orphaned(runtime, navigator, &self.owner_of, current)
@@ -142,9 +153,7 @@ impl RouteFocusState {
         route: RouteId,
         id: ElementId,
     ) -> bool {
-        runtime.tree().element_exists(id)
-            && runtime.tree().focusable_elements().contains(&id)
-            && owner_of(runtime.tree(), id) == Some(route)
+        runtime.tree().can_request_focus(id) && owner_of(runtime.tree(), id) == Some(route)
     }
 
     /// Orphaned focus has no live owner to keep it: a dead or unfocusable
@@ -157,8 +166,7 @@ impl RouteFocusState {
         owner_of: &RouteFocusOwner,
         id: ElementId,
     ) -> bool {
-        !runtime.tree().element_exists(id)
-            || !runtime.tree().focusable_elements().contains(&id)
+        !runtime.tree().can_request_focus(id)
             || owner_of(runtime.tree(), id)
                 .is_some_and(|owner| navigator.lifetime_of(owner).is_none())
     }
@@ -182,6 +190,26 @@ impl RouteFocusState {
             .is_none_or(|current| Self::orphaned(runtime, navigator, &self.owner_of, current));
         if vacant {
             self.restore_saved(runtime, navigator, route);
+        }
+    }
+
+    /// The previous route became current again before any transition
+    /// committed. Its captured focus belongs to this return, not to the
+    /// persistent per-route history. Do not displace valid newer focus.
+    pub(crate) fn restore_capture_if_vacant(
+        &self,
+        runtime: &mut Runtime,
+        navigator: &Navigator,
+        route: RouteId,
+        captured: ElementId,
+    ) {
+        if navigator.lifetime_of(route).is_some()
+            && runtime
+                .focused_element()
+                .is_none_or(|current| Self::orphaned(runtime, navigator, &self.owner_of, current))
+            && Self::eligible(runtime, &self.owner_of, route, captured)
+        {
+            runtime.set_focus(Some(captured));
         }
     }
 

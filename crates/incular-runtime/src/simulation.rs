@@ -5,19 +5,19 @@
 //! after resolving semantic labels to retained layout bounds. No OS cursor,
 //! keyboard device, focus, or desktop screenshot API is involved.
 
-use super::{
-    Application, Constraints, InputEvent, WindowHandle, WindowId, profiling::GpuResourceSummary,
-};
+use super::{Application, WindowHandle, profiling::GpuResourceSummary};
+use incular_config::Constraints;
+use incular_core::time::Instant;
 use incular_core::{
-    Code, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers, NamedKey, Offset,
+    Code, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers, NamedKey, Offset,
     PointerPhase, Rect,
 };
-use incular_semantics::SemanticActionKind;
+use incular_platform::WindowId;
+use incular_semantics::{SemanticAction, SemanticActionKind};
 use std::collections::{HashMap, HashSet};
-use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const SIMULATION_REPLY_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_SIMULATION_REQUESTS_PER_TURN: usize = 64;
@@ -87,51 +87,56 @@ impl Screenshot {
 }
 
 /// Failure returned by an in-process simulation command.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum SimulationError {
     /// The target application's event loop is not running, has stopped, or
     /// the application was dropped before the request was serviced.
+    #[error("the Incular simulation bridge is disconnected")]
     Disconnected,
     /// The target event loop did not service the request in time.
+    #[error("the Incular simulation request timed out")]
     Timeout,
     /// The requested retained window no longer exists.
+    #[error("simulation window {0} was not found")]
     WindowNotFound(WindowId),
     /// The requested retained window was closed while the command was queued.
+    #[error("simulation window {0} was closed")]
     WindowClosed(WindowId),
     /// No semantic node with the requested exact label was found.
+    #[error("no semantic element labeled {0:?} was found")]
     ElementNotFound(String),
     /// The command contained a value that cannot represent native input.
+    #[error("invalid simulation input: {0}")]
     InvalidInput(String),
     /// The renderer could not produce a window frame for a capture request.
+    #[error("window capture unavailable: {0}")]
     CaptureUnavailable(String),
     /// The runtime or renderer failed while servicing a frame request.
+    #[error("simulation frame failed: {0}")]
     FrameFailed(String),
+    /// The application panicked on its UI thread; the message is the panic's.
+    /// Every later call returns it too, so a script stops at the failure
+    /// instead of reading a stale frame.
+    #[error("the application panicked: {0}")]
+    AppPanicked(String),
 }
-
-impl fmt::Display for SimulationError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Disconnected => {
-                formatter.write_str("the Incular simulation bridge is disconnected")
-            }
-            Self::Timeout => formatter.write_str("the Incular simulation request timed out"),
-            Self::WindowNotFound(id) => write!(formatter, "simulation window {id} was not found"),
-            Self::WindowClosed(id) => write!(formatter, "simulation window {id} was closed"),
-            Self::ElementNotFound(label) => {
-                write!(formatter, "no semantic element labeled {label:?} was found")
-            }
-            Self::InvalidInput(message) => write!(formatter, "invalid simulation input: {message}"),
-            Self::CaptureUnavailable(message) => {
-                write!(formatter, "window capture unavailable: {message}")
-            }
-            Self::FrameFailed(message) => write!(formatter, "simulation frame failed: {message}"),
-        }
-    }
-}
-
-impl std::error::Error for SimulationError {}
 
 type Reply<T> = mpsc::SyncSender<Result<T, SimulationError>>;
+
+/// Coordinate space of a simulated pointer position.
+///
+/// Layout, semantics and pointer events use logical pixels;
+/// [`Simulation::capture`] returns physical pixels. A physical point is
+/// divided by the window's current scale factor on the UI thread, so the
+/// conversion always uses the scale the frame was laid out with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PointSpace {
+    /// Logical pixels: the space of layout bounds and widget sizes.
+    #[default]
+    Logical,
+    /// Physical pixels: the space of [`Screenshot`] pixels.
+    Physical,
+}
 
 pub(crate) enum SimulationRequest {
     Input {
@@ -142,9 +147,19 @@ pub(crate) enum SimulationRequest {
     ClickAt {
         window_id: WindowId,
         position: Offset,
+        space: PointSpace,
         reply: Reply<()>,
     },
+    ScaleFactor {
+        window_id: WindowId,
+        reply: Reply<f64>,
+    },
     ClickLabel {
+        window_id: WindowId,
+        label: String,
+        reply: Reply<()>,
+    },
+    FocusLabel {
         window_id: WindowId,
         label: String,
         reply: Reply<()>,
@@ -167,25 +182,84 @@ pub(crate) struct SimulationBridge {
     sender: mpsc::Sender<SimulationRequest>,
     wake: Mutex<Option<Arc<dyn super::RuntimeWake>>>,
     accepting: AtomicBool,
+    /// The message of a panic on the application's UI thread.
+    panic: Arc<Mutex<Option<String>>>,
+}
+
+thread_local! {
+    /// Panic slots of the simulation bridges created on this thread (the
+    /// UI thread of their applications).
+    static PANIC_SLOTS: std::cell::RefCell<Vec<std::sync::Weak<Mutex<Option<String>>>>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Records a UI-thread panic in the bridges created on the panicking
+/// thread, then runs the previous hook. Installed once per process.
+fn install_panic_recorder() {
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let message = info
+                .payload()
+                .downcast_ref::<&str>()
+                .map(|message| (*message).to_owned())
+                .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "non-string panic payload".to_owned());
+            let message = match info.location() {
+                Some(location) => format!("{message} at {location}"),
+                None => message,
+            };
+            let _ = PANIC_SLOTS.try_with(|slots| {
+                slots.borrow_mut().retain(|slot| {
+                    let Some(slot) = slot.upgrade() else {
+                        return false;
+                    };
+                    if let Ok(mut recorded) = slot.lock() {
+                        recorded.get_or_insert_with(|| message.clone());
+                    }
+                    true
+                });
+            });
+            previous(info);
+        }));
+    });
 }
 
 impl SimulationBridge {
     pub(crate) fn new(sender: mpsc::Sender<SimulationRequest>) -> Self {
+        install_panic_recorder();
+        let panic = Arc::new(Mutex::new(None));
+        let _ = PANIC_SLOTS.try_with(|slots| slots.borrow_mut().push(Arc::downgrade(&panic)));
         Self {
             sender,
             wake: Mutex::new(None),
             accepting: AtomicBool::new(true),
+            panic,
         }
     }
 
+    /// The recorded UI-thread panic, as the error to report.
+    fn panicked(&self) -> Option<SimulationError> {
+        self.panic
+            .lock()
+            .ok()
+            .and_then(|recorded| recorded.clone())
+            .map(SimulationError::AppPanicked)
+    }
+
     fn enqueue(&self, request: SimulationRequest) -> Result<(), SimulationError> {
+        if let Some(error) = self.panicked() {
+            return Err(error);
+        }
         if !self.accepting.load(Ordering::Acquire) {
             return Err(SimulationError::Disconnected);
         }
         self.sender
             .send(request)
             .map_err(|_| SimulationError::Disconnected)?;
-        if let Some(wake) = self.wake.lock().expect("simulation wake mutex").as_ref() {
+        let wake = self.wake.lock().expect("simulation wake mutex").clone();
+        if let Some(wake) = wake {
             wake.wake();
         }
         Ok(())
@@ -225,11 +299,16 @@ impl SimulationWaiters {
         window_id: WindowId,
         result: Result<T, SimulationError>,
     ) {
-        if let Some(pending) = waiters.remove(&window_id) {
-            for reply in pending {
-                let _ = reply.send(result.clone());
-            }
+        let Some(mut pending) = waiters.remove(&window_id) else {
+            return;
+        };
+        let Some(last) = pending.pop() else {
+            return;
+        };
+        for reply in pending {
+            let _ = reply.send(result.clone());
         }
+        let _ = last.send(result);
     }
 
     /// Reports whether a simulator is waiting for the next presented frame.
@@ -276,8 +355,8 @@ impl SimulationWaiters {
     }
 
     /// Completes simulator waiters after the native renderer has presented a
-    /// frame. `capture` is supplied only when a renderer serviced a pending
-    /// capture request.
+    /// frame. `capture` is supplied only for a frame that was asked for one;
+    /// capture waiters outlive frames already in flight when they enlisted.
     pub(crate) fn complete_frame(
         &mut self,
         window_id: WindowId,
@@ -288,14 +367,13 @@ impl SimulationWaiters {
             return;
         }
         Self::settle(&mut self.frame, window_id, Ok(()));
-        let result = capture
-            .map(|result| result.map_err(SimulationError::CaptureUnavailable))
-            .unwrap_or_else(|| {
-                Err(SimulationError::CaptureUnavailable(
-                    "the renderer did not return a capture".into(),
-                ))
-            });
-        Self::settle(&mut self.capture, window_id, result);
+        if let Some(result) = capture {
+            Self::settle(
+                &mut self.capture,
+                window_id,
+                result.map_err(SimulationError::CaptureUnavailable),
+            );
+        }
     }
 
     /// Fails simulator requests when a native frame cannot be produced.
@@ -404,8 +482,63 @@ impl Simulation {
         self.mouse().click(label)
     }
 
+    /// Clicks at `position` in logical pixels; the same as
+    /// [`Self::click_logical`]. Use [`Self::click_physical`] for a point read
+    /// off a [`Self::capture`] screenshot.
     pub fn click_at(&self, position: Offset) -> Result<(), SimulationError> {
-        self.mouse().click_at(position)
+        self.mouse().click_logical(position)
+    }
+
+    /// Clicks at `position` in logical pixels, the space layout bounds and
+    /// widget sizes use.
+    pub fn click_logical(&self, position: Offset) -> Result<(), SimulationError> {
+        self.mouse().click_logical(position)
+    }
+
+    /// Clicks at `position` in physical pixels, the space of
+    /// [`Self::capture`] screenshots. The runtime divides it by the window's
+    /// current scale factor before dispatch.
+    pub fn click_physical(&self, position: Offset) -> Result<(), SimulationError> {
+        self.mouse().click_physical(position)
+    }
+
+    /// Clicks at `position` in the given coordinate space.
+    pub fn click_in(&self, position: Offset, space: PointSpace) -> Result<(), SimulationError> {
+        self.mouse().click_in(position, space)
+    }
+
+    /// The window's current scale factor: physical pixels per logical pixel.
+    /// Divide a screenshot point by it to get the logical point.
+    pub fn scale_factor(&self) -> Result<f64, SimulationError> {
+        self.request(|reply| SimulationRequest::ScaleFactor {
+            window_id: self.window_id,
+            reply,
+        })
+    }
+
+    /// Gives keyboard focus to the first enabled semantic node whose label
+    /// exactly matches `label`; a text field also matches by its placeholder.
+    /// Focusable nodes take focus through their semantic focus action (no
+    /// pointer event, so no tap side effects); anything else is clicked at
+    /// its center, as a user would to focus it.
+    pub fn focus(&self, label: impl Into<String>) -> Result<(), SimulationError> {
+        self.request(|reply| SimulationRequest::FocusLabel {
+            window_id: self.window_id,
+            label: label.into(),
+            reply,
+        })
+    }
+
+    /// Focuses the field labeled `label` (see [`Self::focus`]) and types
+    /// `text` into it at the caret. [`Self::type_text`] alone delivers text
+    /// only to an already focused field.
+    pub fn type_into(
+        &self,
+        label: impl Into<String>,
+        text: impl Into<String>,
+    ) -> Result<(), SimulationError> {
+        self.focus(label)?;
+        self.type_text(text)
     }
 
     pub fn move_mouse_to(&self, position: Offset) -> Result<(), SimulationError> {
@@ -445,6 +578,9 @@ impl Simulation {
     }
 
     /// Requests and returns the next rendered frame for this window.
+    ///
+    /// The screenshot is in physical pixels. Click a point read off it with
+    /// [`Self::click_physical`], or convert it with [`Self::scale_factor`].
     pub fn capture(&self) -> Result<Screenshot, SimulationError> {
         self.request(|reply| SimulationRequest::Capture {
             window_id: self.window_id,
@@ -473,10 +609,17 @@ impl Simulation {
     ) -> Result<T, SimulationError> {
         let (sender, receiver) = mpsc::sync_channel(1);
         self.bridge.enqueue(build(sender))?;
+        // A panic on the UI thread drops the pending reply (or stalls it):
+        // report the panic rather than a bare disconnect or timeout.
         match receiver.recv_timeout(SIMULATION_REPLY_TIMEOUT) {
             Ok(result) => result,
-            Err(mpsc::RecvTimeoutError::Timeout) => Err(SimulationError::Timeout),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(SimulationError::Disconnected),
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                Err(self.bridge.panicked().unwrap_or(SimulationError::Timeout))
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(self
+                .bridge
+                .panicked()
+                .unwrap_or(SimulationError::Disconnected)),
         }
     }
 
@@ -528,10 +671,27 @@ impl SimulationMouse {
             })
     }
 
+    /// Clicks at `position` in logical pixels (see [`Self::click_logical`]).
     pub fn click_at(&self, position: Offset) -> Result<(), SimulationError> {
+        self.click_logical(position)
+    }
+
+    /// Clicks at `position` in logical pixels.
+    pub fn click_logical(&self, position: Offset) -> Result<(), SimulationError> {
+        self.click_in(position, PointSpace::Logical)
+    }
+
+    /// Clicks at `position` in physical (screenshot) pixels.
+    pub fn click_physical(&self, position: Offset) -> Result<(), SimulationError> {
+        self.click_in(position, PointSpace::Physical)
+    }
+
+    /// Clicks at `position` in the given coordinate space.
+    pub fn click_in(&self, position: Offset, space: PointSpace) -> Result<(), SimulationError> {
         self.simulation.request(|reply| SimulationRequest::ClickAt {
             window_id: self.simulation.window_id,
             position,
+            space,
             reply,
         })
     }
@@ -828,9 +988,16 @@ impl Application {
             SimulationRequest::ClickAt {
                 window_id,
                 position,
+                space,
                 reply,
             } => {
-                let _ = reply.send(self.dispatch_simulation_click(window_id, position));
+                let result = self
+                    .simulation_logical_point(window_id, position, space)
+                    .and_then(|position| self.dispatch_simulation_click(window_id, position));
+                let _ = reply.send(result);
+            }
+            SimulationRequest::ScaleFactor { window_id, reply } => {
+                let _ = reply.send(self.simulation_scale_factor(window_id));
             }
             SimulationRequest::ClickLabel {
                 window_id,
@@ -839,15 +1006,22 @@ impl Application {
             } => {
                 let trigger = format!("click({label:?})");
                 let result = self
-                    .simulation_label_bounds(window_id, &label)
-                    .and_then(|bounds| {
+                    .simulation_label_target(window_id, &label)
+                    .and_then(|target| {
                         self.dispatch_simulation_click_prepared(
                             window_id,
-                            bounds.center(),
+                            target.bounds.center(),
                             &trigger,
                         )
                     });
                 let _ = reply.send(result);
+            }
+            SimulationRequest::FocusLabel {
+                window_id,
+                label,
+                reply,
+            } => {
+                let _ = reply.send(self.simulation_focus_label(window_id, &label));
             }
             SimulationRequest::WaitForFrame { window_id, reply } => {
                 if self.contains_window(window_id) {
@@ -885,34 +1059,75 @@ impl Application {
         window_id: WindowId,
         event: InputEvent,
     ) -> Result<(), SimulationError> {
-        let trigger = format!("simulation::{}", super::diagnostic_input_trigger(&event));
-        self.dispatch_simulation_input_with_trigger(window_id, event, &trigger)
+        self.dispatch_simulation_input_with_trigger(window_id, event, None)
     }
 
     fn dispatch_simulation_input_with_trigger(
         &mut self,
         window_id: WindowId,
         event: InputEvent,
-        trigger: &str,
+        trigger: Option<&str>,
     ) -> Result<(), SimulationError> {
         if let InputEvent::Pointer { position, .. } | InputEvent::PointerWithId { position, .. } =
             &event
         {
             valid_offset(*position)?;
         }
-        if let InputEvent::Scroll { delta } = &event {
-            valid_offset(*delta)?;
+        match &event {
+            InputEvent::Scroll { delta } => valid_offset(*delta)?,
+            InputEvent::ScrollAt { position, delta } => {
+                valid_offset(*position)?;
+                valid_offset(*delta)?;
+            }
+            _ => {}
         }
         if !self.contains_window(window_id) {
             return Err(SimulationError::WindowNotFound(window_id));
         }
         let applied = self.with_window_mut(window_id, |record| {
             record.input_events = record.input_events.wrapping_add(1);
-            let _ = record.runtime.handle_input_with_trigger(event, trigger);
+            let _ = match trigger {
+                Some(trigger) => record.runtime.handle_input_with_trigger(event, trigger),
+                None => {
+                    record.runtime.tree().set_diagnostic_input_trigger(
+                        Some("simulation::"),
+                        &event,
+                        super::diagnostic_input_trigger,
+                    );
+                    record.runtime.handle_input_timed(event)
+                }
+            };
         });
         applied
             .map(|_| ())
             .ok_or(SimulationError::WindowNotFound(window_id))
+    }
+
+    fn simulation_scale_factor(&mut self, window_id: WindowId) -> Result<f64, SimulationError> {
+        self.with_window_mut(window_id, |record| record.metrics.scale_factor)
+            .ok_or(SimulationError::WindowNotFound(window_id))
+    }
+
+    fn simulation_logical_point(
+        &mut self,
+        window_id: WindowId,
+        position: Offset,
+        space: PointSpace,
+    ) -> Result<Offset, SimulationError> {
+        valid_offset(position)?;
+        match space {
+            PointSpace::Logical => Ok(position),
+            PointSpace::Physical => {
+                let scale = self.simulation_scale_factor(window_id)?;
+                if !(scale.is_finite() && scale > 0.0) {
+                    return Err(SimulationError::InvalidInput(format!(
+                        "window scale factor {scale} cannot convert physical pixels"
+                    )));
+                }
+                let scale = scale as f32;
+                Ok(Offset::new(position.x / scale, position.y / scale))
+            }
+        }
     }
 
     fn dispatch_simulation_click(
@@ -941,7 +1156,7 @@ impl Application {
                 phase: PointerPhase::Move,
                 position,
             },
-            trigger,
+            Some(trigger),
         )?;
         self.dispatch_simulation_input_with_trigger(
             window_id,
@@ -949,7 +1164,7 @@ impl Application {
                 phase: PointerPhase::Down,
                 position,
             },
-            trigger,
+            Some(trigger),
         )?;
         self.dispatch_simulation_input_with_trigger(
             window_id,
@@ -957,7 +1172,7 @@ impl Application {
                 phase: PointerPhase::Up,
                 position,
             },
-            trigger,
+            Some(trigger),
         )
     }
 
@@ -982,25 +1197,36 @@ impl Application {
         Ok(())
     }
 
-    fn simulation_label_bounds(
+    /// Resolves `label` to a visible semantic node: an exact label match,
+    /// or a text field whose placeholder matches. Nodes that activate win
+    /// over static ones (a button over its own text). Only controls carry an
+    /// enabled state; plain text, images and headings are never "disabled",
+    /// so a card is found by the title text inside it.
+    fn simulation_label_target(
         &mut self,
         window_id: WindowId,
         label: &str,
-    ) -> Result<Rect, SimulationError> {
+    ) -> Result<LabelTarget, SimulationError> {
+        // Targets resolve through semantics, which a native host leaves off
+        // until something needs them.
+        self.set_semantics_enabled(window_id, true);
         self.ensure_simulation_layout(window_id)?;
         let viewport = self
             .window_diagnostics(window_id)
             .map(|diagnostics| Rect::from_origin_size(Offset::ZERO, diagnostics.logical_size))
             .ok_or(SimulationError::WindowNotFound(window_id))?;
         let result = self.registry.borrow().get(window_id).and_then(|record| {
+            let tree = record.runtime.tree();
             let mut fallback = None;
-            record
-                .runtime
-                .tree()
-                .semantics()
+            tree.semantics()
                 .iter()
-                .find_map(|(_, node)| {
-                    if node.label.as_deref() != Some(label) || !node.state.enabled {
+                .find_map(|(id, node)| {
+                    let matches = node.label.as_deref() == Some(label)
+                        || tree
+                            .element_for_semantic_node(id)
+                            .and_then(|element| tree.text_field_placeholder(element))
+                            == Some(label);
+                    if !matches || (!node.state.enabled && carries_enabled_state(node.role)) {
                         return None;
                     }
                     // Semantic trees can retain children just outside a
@@ -1012,15 +1238,47 @@ impl Application {
                     if visible_bounds.size.width <= 0.0 || visible_bounds.size.height <= 0.0 {
                         return None;
                     }
+                    let target = LabelTarget {
+                        node: id,
+                        bounds: visible_bounds,
+                        focusable: node.actions.contains(&SemanticActionKind::Focus),
+                    };
                     if node.actions.contains(&SemanticActionKind::Activate) {
-                        return Some(visible_bounds);
+                        return Some(target);
                     }
-                    fallback = Some(visible_bounds);
+                    fallback.get_or_insert(target);
                     None
                 })
                 .or(fallback)
         });
         result.ok_or_else(|| SimulationError::ElementNotFound(label.to_owned()))
+    }
+
+    fn simulation_focus_label(
+        &mut self,
+        window_id: WindowId,
+        label: &str,
+    ) -> Result<(), SimulationError> {
+        let target = self.simulation_label_target(window_id, label)?;
+        if target.focusable {
+            let focused = self
+                .with_window_mut(window_id, |record| {
+                    let focused = record
+                        .runtime
+                        .dispatch_semantic_action(target.node, SemanticAction::Focus);
+                    record.runtime.request_frame();
+                    focused
+                })
+                .ok_or(SimulationError::WindowNotFound(window_id))?;
+            if focused {
+                return Ok(());
+            }
+        }
+        self.dispatch_simulation_click_prepared(
+            window_id,
+            target.bounds.center(),
+            &format!("focus({label:?})"),
+        )
     }
 
     pub fn simulation_capture_pending(&self, window_id: WindowId) -> bool {
@@ -1066,8 +1324,9 @@ impl Application {
     }
 
     /// Completes simulator waiters after the native renderer has presented a
-    /// frame. `capture` is supplied only when a renderer serviced a pending
-    /// capture request.
+    /// frame. Pass `capture` only for a frame that was asked for one (an
+    /// error when the renderer produced none); capture waiters stay pending
+    /// through frames that were already in flight when they enlisted.
     pub fn complete_simulation_frame(
         &mut self,
         window_id: WindowId,
@@ -1090,6 +1349,36 @@ impl Application {
     pub(crate) fn stop_simulation(&self) {
         self.simulation_bridge.stop();
     }
+}
+
+/// A semantic node a label resolved to.
+struct LabelTarget {
+    node: incular_semantics::SemanticNodeId,
+    bounds: Rect,
+    focusable: bool,
+}
+
+/// Roles whose `enabled` state is meaningful. Every other role (text,
+/// images, headings, containers) has no enabled state, so its default
+/// `enabled: false` must not hide it from label lookup.
+fn carries_enabled_state(role: incular_semantics::Role) -> bool {
+    use incular_semantics::Role;
+    matches!(
+        role,
+        Role::Button
+            | Role::TextField
+            | Role::TextArea
+            | Role::SearchField
+            | Role::Checkbox
+            | Role::Radio
+            | Role::Switch
+            | Role::Slider
+            | Role::MenuItem
+            | Role::MenuItemCheckbox
+            | Role::MenuItemRadio
+            | Role::Tab
+            | Role::Link
+    )
 }
 
 trait RectCenter {

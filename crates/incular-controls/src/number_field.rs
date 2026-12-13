@@ -157,7 +157,7 @@ impl From<Root> for Widget {
         });
         Widget::environment_scope(
             scope,
-            Widget::stateful_layout_builder(revision, move |_, _| child.clone()),
+            Widget::stateful_builder(revision, move |_| child.clone()),
         )
     }
 }
@@ -193,24 +193,28 @@ impl Input {
 impl From<Input> for Widget {
     fn from(value: Input) -> Self {
         let child = value.child;
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             let Some(scope) = context.depend_on::<NumberFieldScope>() else {
                 return child.clone();
             };
             let scope_for_edit = scope.clone();
-            let editor: Widget = EditableText::new(scope.editor.clone()).into();
-            let editor = editor.with_edit_callbacks(
-                None,
-                Some(Rc::new(move |text: &str| {
+            let editor: Widget = EditableText::new(scope.editor.clone())
+                .center_single_line_vertically(true)
+                .selection_color(crate::EDITOR_SELECTION_COLOR)
+                .on_changed(move |text: &str| {
                     if let Ok(number) = text.trim().parse::<f64>() {
                         scope_for_edit.commit(number);
                     }
-                })),
-            );
+                })
+                .into();
             incular_widgets::Stack::new([
                 child.clone(),
-                incular_widgets::Positioned::fill(incular_widgets::Opacity::new(0.0, editor))
-                    .into(),
+                // Keep the invisible editor in the semantics tree; a zero-alpha
+                // Opacity drops it otherwise (Flutter `alwaysIncludeSemantics`).
+                incular_widgets::Positioned::fill(
+                    incular_widgets::Opacity::new(0.0, editor).always_include_semantics(true),
+                )
+                .into(),
             ])
             .into()
         }))
@@ -252,7 +256,7 @@ impl From<Decrement> for Widget {
 }
 
 fn action_part(child: Widget, direction: f64) -> Widget {
-    Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+    Widget::from(incular_widgets::Builder::new(move |context| {
         let Some(scope) = context.depend_on::<NumberFieldScope>() else {
             return child.clone();
         };

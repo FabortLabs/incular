@@ -1,8 +1,9 @@
-//! Tokio-backed application work and the UI-thread completion bridge.
+//! Application work and the UI-thread completion bridge.
 //!
-//! Tokio owns every general future, timer, and blocking job. This module owns
-//! only Incular-specific lifetime metadata and a bounded message drain into the
-//! retained UI runtime; it never polls a user future itself.
+//! The target executor (Tokio on native targets, browser microtasks on
+//! `wasm32`) owns every general future, timer, and blocking job. This module
+//! owns only Incular-specific lifetime metadata and a bounded message drain
+//! into the retained UI runtime; it never polls a user future itself.
 
 use std::{
     collections::HashMap,
@@ -13,25 +14,31 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
 };
 
 use incular_platform::WindowId;
 use incular_widgets::internal::ElementId;
-use tokio::{
-    runtime::{Builder, Handle, Runtime as TokioRuntime},
-    task::{AbortHandle, JoinHandle},
+
+use crate::{
+    Runtime,
+    executor::{AbortHandle, Completion, Executor},
 };
 
-use crate::Runtime;
-
 const DEFAULT_UI_MESSAGE_BUDGET: usize = 128;
-const SHUTDOWN_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// Native event-loop wake bridge. Implementations are thread-safe and must
 /// never borrow the retained UI runtime directly.
 pub trait RuntimeWake: Send + Sync + 'static {
     fn wake(&self);
+}
+
+pub(crate) fn install_scheduled_task_wake(wake: &Arc<dyn RuntimeWake>) {
+    let wake = Arc::downgrade(wake);
+    incular_animation::scheduler::set_scheduled_task_wake(move || {
+        if let Some(wake) = wake.upgrade() {
+            wake.wake();
+        }
+    });
 }
 
 /// Failure of Tokio-backed work as observed by the UI owner.
@@ -98,7 +105,7 @@ impl<T, E> AsyncState<T, E> {
 /// task handles whose cancellation errors are owned by the runtime.
 pub type AsyncValue<T> = AsyncState<T, TaskFailure>;
 
-/// A cancellation and diagnostics handle for Tokio work tracked by Incular.
+/// A cancellation and diagnostics handle for application work tracked by Incular.
 /// It intentionally is not another `JoinHandle`: use [`TokioHandle`] for
 /// direct Tokio APIs when component ownership is not required.
 #[derive(Clone)]
@@ -119,7 +126,7 @@ impl TaskHandle {
     }
 }
 
-/// A typed UI-observable result of a Tokio task. This wrapper adds ownership
+/// A typed UI-observable result of a application task. This wrapper adds ownership
 /// and cancellation metadata; it does not implement `Future` or duplicate
 /// Tokio's join API.
 pub struct Task<T> {
@@ -149,7 +156,7 @@ impl<T> Task<T> {
     }
 }
 
-/// Structured Incular ownership for Tokio tasks. Scopes may be associated with
+/// Structured Incular ownership for application tasks. Scopes may be associated with
 /// a generational element identity; completions verify that identity on the UI
 /// thread before running a local callback.
 #[derive(Clone)]
@@ -194,11 +201,20 @@ impl TaskScope {
                 parent: Arc::downgrade(&self.state),
             }),
         };
-        self.state
+        let mut siblings = self
+            .state
             .child_scopes
             .lock()
-            .expect("task scope children mutex")
-            .push(Arc::downgrade(&child.state));
+            .expect("task scope children mutex");
+        if siblings.len() == siblings.capacity() {
+            // A weak reference still owns the child's Arc allocation after
+            // its last strong owner drops. Reclaim dead siblings at growth
+            // boundaries and leave room for another batch of registrations.
+            siblings.retain(|sibling| sibling.strong_count() != 0);
+            let live = siblings.len();
+            siblings.reserve(live.max(1));
+        }
+        siblings.push(Arc::downgrade(&child.state));
         child
     }
 
@@ -333,9 +349,12 @@ impl TaskControl {
 
 /// The explicit Tokio handle exposed for advanced libraries. Direct tasks use
 /// Tokio/application lifetime; they are not automatically component-scoped.
-pub type TokioHandle = Handle;
+///
+/// Browser targets have no Tokio runtime; use the spawner APIs there.
+#[cfg(not(target_arch = "wasm32"))]
+pub type TokioHandle = tokio::runtime::Handle;
 
-/// UI-thread-only helper that launches Tokio work with Incular owner tracking.
+/// UI-thread-only helper that launches application work with Incular owner tracking.
 #[derive(Clone)]
 pub struct RuntimeSpawner {
     scheduler: Weak<std::cell::RefCell<TaskScheduler>>,
@@ -344,11 +363,15 @@ pub struct RuntimeSpawner {
 }
 
 impl RuntimeSpawner {
+    pub(crate) const fn application_scope(&self) -> &TaskScope {
+        &self.application_scope
+    }
+
     pub(crate) const fn window_id(&self) -> Option<WindowId> {
         self.window_id
     }
 
-    /// Starts application-scoped Tokio work. Its output is observed through the
+    /// Starts application-scoped application work. Its output is observed through the
     /// returned state handle; use `spawn_into` to update UI-local state.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
     where
@@ -370,7 +393,7 @@ impl RuntimeSpawner {
             .spawn_task(scope, future)
     }
 
-    /// Starts Tokio work and invokes `complete` later on the UI thread. The
+    /// Starts application work and invokes `complete` later on the UI thread. The
     /// callback may capture non-`Send` `Signal`s because only the `Send` output
     /// crosses the Tokio/UI boundary.
     pub fn spawn_into<F, T>(
@@ -437,6 +460,7 @@ impl RuntimeSpawner {
     }
 
     #[must_use]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn tokio_handle(&self) -> TokioHandle {
         self.scheduler
             .upgrade()
@@ -501,11 +525,15 @@ impl RuntimeBridge {
         if !self.accepting.load(Ordering::Acquire) {
             return;
         }
+        // Count before sending: once sent, the UI thread may receive and
+        // decrement before this thread runs again, which would wrap the
+        // counter if the increment came second.
+        let queued = self.queued.fetch_add(1, Ordering::AcqRel) + 1;
         if self.sender.send(message).is_err() {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
             return;
         }
         self.messages_enqueued.fetch_add(1, Ordering::Relaxed);
-        let queued = self.queued.fetch_add(1, Ordering::AcqRel) + 1;
         self.queue_peak.fetch_max(queued, Ordering::Relaxed);
         self.request_wake();
     }
@@ -523,7 +551,7 @@ impl RuntimeBridge {
 
     fn set_wake(&self, wake: Arc<dyn RuntimeWake>) {
         *self.wake.lock().expect("runtime wake mutex") = Some(wake.clone());
-        if self.queued.load(Ordering::Acquire) > 0 {
+        if self.wake_pending.load(Ordering::Acquire) || self.queued.load(Ordering::Acquire) > 0 {
             self.wakes.fetch_add(1, Ordering::Relaxed);
             wake.wake();
         }
@@ -567,14 +595,13 @@ pub(crate) enum UiWork {
 }
 
 /// Owns a Tokio runtime and a UI-thread message receiver. It is not an
-/// executor implementation: it starts Tokio tasks and drains their owned UI
+/// executor implementation: it starts application tasks and drains their owned UI
 /// completion messages fairly.
 pub(crate) struct TaskScheduler {
     bridge: Arc<RuntimeBridge>,
     receiver: mpsc::Receiver<RuntimeMessage>,
     pending: HashMap<u64, PendingTask>,
-    tokio: Option<TokioRuntime>,
-    handle: TokioHandle,
+    executor: Executor,
     application_scope: TaskScope,
     next_task: u64,
     diagnostics: RuntimeDiagnostics,
@@ -582,12 +609,6 @@ pub(crate) struct TaskScheduler {
 
 impl TaskScheduler {
     pub(crate) fn new() -> Rc<std::cell::RefCell<Self>> {
-        let tokio = Builder::new_multi_thread()
-            .enable_time()
-            .enable_io()
-            .build()
-            .expect("Tokio runtime construction");
-        let handle = tokio.handle().clone();
         let (sender, receiver) = mpsc::channel();
         let bridge = Arc::new(RuntimeBridge {
             sender,
@@ -604,8 +625,7 @@ impl TaskScheduler {
             bridge,
             receiver,
             pending: HashMap::new(),
-            tokio: Some(tokio),
-            handle,
+            executor: Executor::new(),
             application_scope: TaskScope::new(),
             next_task: 1,
             diagnostics: RuntimeDiagnostics::default(),
@@ -630,8 +650,9 @@ impl TaskScheduler {
         spawner
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn tokio_handle(&self) -> TokioHandle {
-        self.handle.clone()
+        self.executor.handle()
     }
 
     fn next_control(&mut self, scope: &TaskScope) -> Arc<TaskControl> {
@@ -735,11 +756,10 @@ impl TaskScheduler {
         T: Send + 'static,
     {
         self.diagnostics.blocking_jobs_spawned += 1;
-        let join = self.handle.spawn_blocking(work);
-        self.register_join(
+        self.register(
             scope,
             true,
-            join,
+            |executor, complete| executor.spawn_blocking(work, complete),
             move |outcome, runtime| {
                 let failure = outcome.as_ref().err().cloned();
                 let callback = panic::catch_unwind(AssertUnwindSafe(|| complete(outcome, runtime)));
@@ -764,15 +784,23 @@ impl TaskScheduler {
         F: std::future::Future<Output = T> + Send + 'static,
         T: Send + 'static,
     {
-        let join = self.handle.spawn(future);
-        self.register_join(scope, false, join, finish, discard)
+        self.register(
+            scope,
+            false,
+            |executor, complete| executor.spawn(future, complete),
+            finish,
+            discard,
+        )
     }
 
-    fn register_join<T>(
+    /// Starts work only after its control exists, so work whose scope is
+    /// already cancelled (or whose runtime stopped) is never handed to the
+    /// executor at all.
+    fn register<T>(
         &mut self,
         scope: &TaskScope,
         blocking: bool,
-        join: JoinHandle<T>,
+        start: impl FnOnce(&Executor, Completion<T>) -> AbortHandle,
         finish: impl FnOnce(Result<T, TaskFailure>, &mut Runtime) -> Option<TaskFailure> + 'static,
         discard: impl FnOnce() + 'static,
     ) -> TaskHandle
@@ -784,7 +812,6 @@ impl TaskScheduler {
             control: control.clone(),
         };
         if control.is_cancelled() {
-            join.abort();
             discard();
             self.diagnostics.tasks_cancelled += u64::from(!blocking);
             self.diagnostics.blocking_results_discarded += u64::from(blocking);
@@ -796,17 +823,14 @@ impl TaskScheduler {
         let result_for_completion = result.clone();
         let complete_id = control.id;
         let bridge = self.bridge.clone();
-        *control.abort.lock().expect("task abort mutex") = Some(join.abort_handle());
-        self.handle.spawn(async move {
-            let outcome = match join.await {
-                Ok(value) => Ok(value),
-                Err(error) if error.is_cancelled() => Err(TaskFailure::Cancelled),
-                Err(error) if error.is_panic() => Err(TaskFailure::Panicked),
-                Err(_) => Err(TaskFailure::RuntimeStopped),
-            };
-            *result_for_completion.lock().expect("task result mutex") = Some(outcome);
-            bridge.enqueue(RuntimeMessage::TaskCompleted(complete_id));
-        });
+        let abort = start(
+            &self.executor,
+            Box::new(move |outcome| {
+                *result_for_completion.lock().expect("task result mutex") = Some(outcome);
+                bridge.enqueue(RuntimeMessage::TaskCompleted(complete_id));
+            }),
+        );
+        *control.abort.lock().expect("task abort mutex") = Some(abort);
         self.pending.insert(
             control.id,
             PendingTask {
@@ -830,7 +854,8 @@ impl TaskScheduler {
         // Clearing before the drain prevents a producer racing with this turn
         // from being lost: it will enqueue one new native user event.
         self.bridge.wake_pending.store(false, Ordering::Release);
-        let mut work = Vec::new();
+        let queued = self.bridge.queued.load(Ordering::Acquire);
+        let mut work = Vec::with_capacity(queued.min(DEFAULT_UI_MESSAGE_BUDGET));
         let mut processed = 0;
         while processed < DEFAULT_UI_MESSAGE_BUDGET {
             let message = match self.receiver.try_recv() {
@@ -911,6 +936,19 @@ impl TaskScheduler {
         }
     }
 
+    /// Wakes the native scheduler to inspect retained frame demand. The
+    /// render root already stores the work, so no UI message is necessary.
+    pub(crate) fn visual_update_notifier(&self) -> impl Fn() + 'static + use<> {
+        let bridge = Arc::downgrade(&self.bridge);
+        move || {
+            if let Some(bridge) = bridge.upgrade()
+                && bridge.accepting.load(Ordering::Acquire)
+            {
+                bridge.request_wake();
+            }
+        }
+    }
+
     pub(crate) fn dispatcher_for(&self, window_id: Option<WindowId>) -> UiDispatcher {
         UiDispatcher {
             bridge: self.bridge.clone(),
@@ -940,11 +978,7 @@ impl TaskScheduler {
         while self.receiver.try_recv().is_ok() {
             self.bridge.queued.fetch_sub(1, Ordering::AcqRel);
         }
-        if let Some(tokio) = self.tokio.take() {
-            // Tokio does not force-stop an already-running blocking closure.
-            // The bounded wait keeps UI shutdown from hanging indefinitely.
-            tokio.shutdown_timeout(SHUTDOWN_TIMEOUT);
-        }
+        self.executor.shutdown();
     }
 
     pub(crate) fn diagnostics(&self) -> RuntimeDiagnostics {

@@ -4,7 +4,7 @@ use incular_config::{Brightness, Clip, EdgeInsets};
 use incular_controls::{ButtonStyle, StateValue};
 use incular_core::{Color, HslColor, Lerp, Size};
 use incular_text::TextStyle;
-use incular_widgets::{Border, BorderRadius};
+use incular_widgets::{Border, BorderRadius, MouseCursor, SystemUiOverlayStyle};
 use std::time::Duration;
 
 use super::helpers::mix;
@@ -314,7 +314,8 @@ impl Default for ColorScheme {
     }
 }
 
-fn relative_luminance(color: Color) -> f32 {
+/// WCAG relative luminance, as Flutter's `Color.computeLuminance`.
+pub(crate) fn relative_luminance(color: Color) -> f32 {
     fn channel(value: u8) -> f32 {
         let value = value as f32 / 255.0;
         if value <= 0.03928 {
@@ -491,6 +492,9 @@ pub struct ComponentThemeData {
     pub overlay_color: Option<Color>,
     pub shadow_color: Option<Color>,
     pub surface_tint_color: Option<Color>,
+    /// Flutter's `AppBarTheme.systemOverlayStyle`: overrides the style an
+    /// app bar derives from its background.
+    pub system_overlay_style: Option<SystemUiOverlayStyle>,
     pub elevation: Option<f32>,
     pub padding: Option<EdgeInsets>,
     pub margin: Option<EdgeInsets>,
@@ -526,7 +530,7 @@ pub struct ComponentThemeData {
     pub disabled_color: Option<Color>,
     pub icon_size: Option<f32>,
     pub opacity: Option<f32>,
-    pub mouse_cursor: Option<String>,
+    pub mouse_cursor: Option<MouseCursor>,
     pub selected_item_color: Option<Color>,
     pub unselected_item_color: Option<Color>,
     pub surface_color: Option<Color>,
@@ -550,6 +554,12 @@ impl ComponentThemeData {
     #[must_use]
     pub fn background_color(mut self, value: Color) -> Self {
         self.background_color = Some(value);
+        self
+    }
+
+    #[must_use]
+    pub fn system_overlay_style(mut self, value: SystemUiOverlayStyle) -> Self {
+        self.system_overlay_style = Some(value);
         self
     }
 
@@ -644,8 +654,8 @@ impl ComponentThemeData {
     }
 
     #[must_use]
-    pub fn mouse_cursor(mut self, value: impl Into<String>) -> Self {
-        self.mouse_cursor = Some(value.into());
+    pub fn mouse_cursor(mut self, value: MouseCursor) -> Self {
+        self.mouse_cursor = Some(value);
         self
     }
 
@@ -722,7 +732,7 @@ component_theme_aliases!(
 // these aliases preserve the canonical entry points without creating a
 // second theme-resolution system.
 macro_rules! component_theme_wrappers {
-    ($($name:ident = $data:ident),+ $(,)?) => { $(#[allow(dead_code)] pub type $name = $data;)+ };
+    ($($name:ident = $data:ident),+ $(,)?) => { $(pub type $name = $data;)+ };
 }
 
 component_theme_wrappers!(
@@ -733,11 +743,9 @@ component_theme_wrappers!(
     BottomNavigationBarTheme = BottomNavigationBarThemeData,
     BottomSheetTheme = BottomSheetThemeData,
     CardTheme = CardThemeData,
-    CheckboxTheme = CheckboxThemeData,
     ChipTheme = ChipThemeData,
     DialogTheme = DialogThemeData,
     DividerTheme = DividerThemeData,
-    DrawerTheme = DrawerThemeData,
     ElevatedButtonTheme = ElevatedButtonThemeData,
     FilledButtonTheme = FilledButtonThemeData,
     FloatingActionButtonTheme = FloatingActionButtonThemeData,
@@ -749,15 +757,10 @@ component_theme_wrappers!(
     NavigationDrawerTheme = NavigationDrawerThemeData,
     NavigationRailTheme = NavigationRailThemeData,
     OutlinedButtonTheme = OutlinedButtonThemeData,
-    RadioTheme = RadioThemeData,
     SnackBarTheme = SnackBarThemeData,
-    SwitchTheme = SwitchThemeData,
     TextButtonTheme = TextButtonThemeData,
     TextSelectionTheme = TextSelectionThemeData,
-    TooltipTheme = TooltipThemeData,
 );
 
-#[allow(dead_code)]
 pub type PopupMenuTheme = crate::menus::PopupMenuThemeData;
-#[allow(dead_code)]
 pub type TabBarTheme = crate::navigation::TabBarThemeData;

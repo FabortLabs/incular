@@ -4,7 +4,7 @@ impl WidgetTree {
     pub(super) fn paint_visual_kind(
         &mut self,
         id: RenderObjectId,
-        kind: RenderKind,
+        kind: &RenderKind,
         size: Size,
         cache: &mut DisplayList,
     ) -> Option<Color> {
@@ -19,7 +19,7 @@ impl WidgetTree {
                 .flatten(),
             _ => None,
         };
-        match kind {
+        match *kind {
             RenderKind::Box { color, .. } => {
                 if color.alpha > 0 {
                     cache.push(PaintCommand::Rect {
@@ -29,45 +29,90 @@ impl WidgetTree {
                 }
             }
             RenderKind::Shape {
-                path, fill, stroke, ..
+                ref path,
+                ref fill,
+                ref stroke,
+                ..
             } => {
                 if let Some(brush) = fill {
                     cache.push(PaintCommand::FillPath {
                         path: path.clone(),
-                        brush,
+                        brush: brush.clone(),
                         fill_rule: FillRule::NonZero,
                     });
                 }
-                if let Some((brush, stroke)) = stroke {
+                if let Some((brush, stroke)) = stroke.as_deref() {
                     cache.push(PaintCommand::StrokePath {
-                        path,
-                        brush,
-                        stroke,
+                        path: path.clone(),
+                        brush: brush.clone(),
+                        stroke: *stroke,
                     });
                 }
             }
-            RenderKind::CustomPaint { display_list, .. } => {
-                cache.extend_from(&display_list);
-            }
-            RenderKind::Decorated {
-                background,
-                border,
-                radius,
+            RenderKind::CustomPaint {
+                ref display_list,
+                ref painter,
                 ..
             } => {
-                let rrect = RRect::new(Rect::from_origin_size(Offset::ZERO, size), radius);
-                if let Some(brush) = background {
-                    cache.push(PaintCommand::RRect { rrect, brush });
+                // Flutter paints the painter before the child; the child is
+                // a separate sibling node in this composition.
+                if let Some(painter) = painter {
+                    cache.extend_from(&painter.paint(size));
+                }
+                cache.extend_from(display_list);
+                cache.set_picture_cache_hints(display_list.picture_cache_hints());
+            }
+            RenderKind::Colored {
+                color,
+                is_anti_alias,
+            } => {
+                if size.width > 0. && size.height > 0. {
+                    let rect = Rect::from_origin_size(Offset::ZERO, size);
+                    cache.push(if is_anti_alias {
+                        PaintCommand::Rect { rect, color }
+                    } else {
+                        PaintCommand::HardEdgeRect { rect, color }
+                    });
+                }
+            }
+            RenderKind::Decorated {
+                ref background,
+                border,
+                radius,
+                background_inset,
+                ..
+            } => {
+                let rect = Rect::from_origin_size(Offset::ZERO, size);
+                let fill_width = size.width - background_inset * 2.;
+                let fill_height = size.height - background_inset * 2.;
+                if let Some(brush) = background
+                    && (background_inset == 0. || (fill_width > 0. && fill_height > 0.))
+                {
+                    let fill = if background_inset == 0. {
+                        rect
+                    } else {
+                        Rect::from_origin_size(
+                            Offset::new(background_inset, background_inset),
+                            Size::new(fill_width, fill_height),
+                        )
+                    };
+                    cache.push(PaintCommand::RRect {
+                        rrect: RRect::new(fill, radius),
+                        brush: brush.clone(),
+                    });
                 }
                 if let Some(border) = border {
-                    cache.push(PaintCommand::Border { rrect, border });
+                    cache.push(PaintCommand::Border {
+                        rrect: RRect::new(rect, radius),
+                        border,
+                    });
                 }
             }
             RenderKind::Banner {
                 location,
                 layout_direction,
                 color,
-                text_style,
+                ref text_style,
                 ..
             } => {
                 let geometry = crate::utilities::banner_geometry(size, location, layout_direction);
@@ -99,7 +144,7 @@ impl WidgetTree {
                         for run in line.runs.iter() {
                             cache.push(PaintCommand::GlyphRun {
                                 run: run.clone(),
-                                color: text_style.color,
+                                color: text_style.effective_foreground_color(),
                             });
                         }
                     }
@@ -146,6 +191,15 @@ impl WidgetTree {
                         brush: base.into(),
                     });
                 }
+            }
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(ref cell),
+            } => {
+                let list =
+                    crate::painting_effects::custom_paint::guarded_paint(cell.type_name(), || {
+                        cell.read(|render| render.paint(size)).unwrap_or_default()
+                    });
+                cache.extend_from(&list);
             }
             _ => unreachable!("visual paint received a non-visual render kind"),
         }

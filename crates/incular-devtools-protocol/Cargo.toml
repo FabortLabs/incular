@@ -3,17 +3,20 @@ name = "incular-devtools-protocol"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 description = "Typed, versioned wire protocol between Incular targets and DevTools"
 readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-devtools-protocol"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 

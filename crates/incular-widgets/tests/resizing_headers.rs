@@ -1184,7 +1184,7 @@ fn shrink_wrap_converges_when_estimate_smaller_than_content() {
     assert_eq!(tree.render_size(row_render), Some(Size::new(200., 120.)));
     assert_eq!(tree.render_origin(row_render), Offset::ZERO);
     assert_eq!(tree.hit_test(Offset::new(100., 60.)), Some(row_render));
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 120.) && *color == Color::WHITE
@@ -1498,7 +1498,7 @@ fn shrink_wrap_viewport_dependent_content_uses_bounded_fallback() {
         Some(Some(root)),
         "hit beyond the retained viewport must reach the outer viewport"
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 400.) && *color == Color::WHITE
@@ -1553,7 +1553,7 @@ fn shrink_wrap_viewport_dependent_content_converges_when_capped() {
             .map(|hit| tree.element_for_render(hit)),
         Some(Some(root))
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 250.) && *color == Color::WHITE
@@ -1589,21 +1589,16 @@ fn shrink_wrap_fallback_keeps_reverse_offset_coherent() {
     );
     assert_eq!(outer.content_extent(), 400.);
     assert_eq!(outer.max_offset(), 200.);
-    // Learning the retained content moves the reversed origin; the anchor
-    // correction keeps the anchored child visually stable instead of
-    // scrolling to the middle, so the offset settles at the trailing edge
-    // with the row still at the content origin.
-    assert_eq!(outer.offset(), 200.);
+    // Flutter 3.41.7 keeps scroll offset zero at the leading edge of the
+    // axis direction, so the reversed viewport starts at offset 0 and learning
+    // the retained content does not move it.
+    assert_eq!(outer.offset(), 0.);
     let inner_viewport = tree.children(root).expect("outer child")[0];
     let row = tree.children(inner_viewport).expect("inner row")[0];
     let row_render = tree.render_id(row).expect("row render");
-    assert_eq!(tree.render_origin(row_render), Offset::ZERO);
-    assert_eq!(
-        tree.hit_test(Offset::new(100., 10.))
-            .map(|hit| tree.element_for_render(hit)),
-        Some(Some(row)),
-        "hit maps through the reversed origin to the row"
-    );
+    // computeAbsolutePaintOffset, AxisDirection.up: the 400px inner viewport
+    // (layoutOffset 0) is painted at 200 - 0 - 400 = -200.
+    assert_eq!(tree.render_origin(row_render), Offset::new(0., -200.));
     // A mid-range offset shifts the retained frame without disturbing it.
     assert!(outer.jump_to(150.));
     tree.layout(constraints).expect("scrolled layout");
@@ -1618,9 +1613,19 @@ fn shrink_wrap_fallback_keeps_reverse_offset_coherent() {
             .map(|hit| tree.element_for_render(hit)),
         Some(Some(row))
     );
-    // Clamping pins a wild offset to the retained range; the snapshot's
-    // paint, hit testing, and semantic bounds follow the clamped origin.
+    // A wild jump settles on the retained range; the snapshot's paint, hit
+    // testing, and semantic bounds follow the settled origin. Flutter's
+    // `jumpTo` keeps the requested pixels and `goBallistic(0)` springs them
+    // back to the edge over the following frames
+    // (widgets/scroll_position_with_single_context.dart:197-206; scroll-001).
     outer.jump_to(10_000.);
+    assert_eq!(outer.offset(), 10_000.);
+    let base = std::time::Instant::now();
+    let mut frame = 1;
+    while tree.pump_scroll_flings(base + std::time::Duration::from_millis(16 * frame), false) {
+        frame += 1;
+        assert!(frame < 600, "spring back settles");
+    }
     tree.layout(constraints).expect("clamped layout");
     assert_eq!(outer.offset(), 200.);
     assert_eq!(outer.offset(), outer.max_offset());
@@ -1635,7 +1640,7 @@ fn shrink_wrap_fallback_keeps_reverse_offset_coherent() {
             .map(|hit| tree.element_for_render(hit)),
         Some(Some(row))
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 400.) && *color == Color::WHITE
@@ -1647,7 +1652,9 @@ fn shrink_wrap_fallback_keeps_reverse_offset_coherent() {
         .find_map(|(id, node)| (node.label.as_deref() == Some("row")).then_some((id, node.bounds)))
         .expect("row semantics");
     assert_eq!(bounds.origin, Offset::ZERO);
-    assert_eq!(bounds.size, Size::new(200., 400.));
+    // The retained row still paints as a 400px box above, but its public
+    // accessibility bounds expose only the visible 200px viewport portion.
+    assert_eq!(bounds.size, Size::new(200., 200.));
 }
 
 #[test]
@@ -1692,7 +1699,7 @@ fn nested_natural_header_with_mismatched_initial_content() {
     let inner_render = tree.render_id(inner).expect("inner render");
     assert_eq!(tree.render_size(inner_render), Some(Size::new(200., 100.)));
     assert_eq!(tree.render_origin(inner_render), Offset::ZERO);
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 100.) && *color == Color::WHITE
@@ -1761,7 +1768,9 @@ fn controller_driven_text_change_revalidates_same_delegate() {
     let slivers: Vec<Box<dyn Sliver>> = vec![
         Box::new(
             SliverNaturalHeader::new(Widget::from(
-                EditableText::new(edit.clone()).multiline(true),
+                EditableText::new(edit.clone())
+                    .text_direction(incular_widgets::TextDirection::Ltr)
+                    .multiline(true),
             ))
             .scroll_behavior(SliverHeaderScrollBehavior::Pinned)
             .overscroll_behavior(SliverHeaderOverscrollBehavior::Stretch),
@@ -1795,6 +1804,9 @@ fn controller_driven_text_change_revalidates_same_delegate() {
         "long text must lengthen the editor: {short} -> {grown}"
     );
     assert_eq!(controller.content_extent(), 800. + grown);
+    // The second text must add more than the 40px stretch: Flutter's
+    // EditableText is exactly its lines tall (19px each here, no inner
+    // padding), so it adds several lines rather than relying on padding.
     // Growth during overscroll, beyond the old stretched total: the next
     // completed layout carries the authoritative extent with no manual
     // recovery step, settling through Scroll's extent policy.
@@ -1802,7 +1814,7 @@ fn controller_driven_text_change_revalidates_same_delegate() {
     let stretch = -controller.offset();
     assert!(stretch > 0.);
     let stale_total = grown + stretch;
-    edit.set_text("Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua pack my box with five dozen liquor jugs how vexingly quick daft zebras jump");
+    edit.set_text("Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua pack my box with five dozen liquor jugs how vexingly quick daft zebras jump sphinx of black quartz judge my vow the five boxing wizards jump quickly");
     tree.layout(constraints).expect("overscroll growth layout");
     tree.update_compositor(Instant::now()).expect("compositor");
     assert_eq!(controller.offset(), 0.);
@@ -1941,7 +1953,7 @@ fn nested_shrink_wrap_content_change_during_outer_overscroll() {
         header_hit, body_hit,
         "hits must identify header versus body descendants"
     );
-    assert!(tree.paint().commands().iter().any(|command| matches!(
+    assert!(tree.paint().expanded().commands().iter().any(|command| matches!(
         command,
         PaintCommand::Rect { rect, color }
             if rect.origin == Offset::ZERO && rect.size == Size::new(200., 100.) && *color == Color::WHITE
@@ -2108,4 +2120,74 @@ fn fixed_size_inner_viewport_activity_preserves_outer_measurement() {
     assert!(controller.jump_to(0.));
     tree.layout(constraints).expect("recovered layout");
     assert_eq!(tree.render_size(header), Some(Size::new(200., 100.)));
+}
+
+#[test]
+fn pinning_moves_header_semantics_between_panes_without_rebuilding() {
+    use incular_widgets::{Directionality, TextDirection, Viewport};
+    let controller = ScrollController::new();
+    let header = SliverResizingHeader::new(
+        40.,
+        100.,
+        Semantics::new(Widget::box_(Size::new(200., 100.), Color::WHITE))
+            .container(true)
+            .label("Filter choices"),
+    );
+    let body = SliverToBoxAdapter::new(
+        Semantics::new(Widget::box_(Size::new(200., 800.), Color::BLACK))
+            .container(true)
+            .label("Results"),
+    );
+    let slivers = vec![Box::new(header) as Box<dyn Sliver>, Box::new(body)];
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new(slivers)
+                .controller(controller.clone())
+                .cache_extent(1000.),
+        )
+        .into(),
+    )
+    .unwrap();
+    let view = Constraints::tight(Size::new(200., 200.));
+    tree.layout(view).unwrap();
+    tree.update_semantics();
+    let rebuilds = tree.diagnostics().rebuilds;
+    let mut child_id = None;
+    for (offset, excluded) in [(0., false), (80., true), (20., false)] {
+        controller.jump_to(offset);
+        tree.layout(view).unwrap();
+        tree.update_semantics();
+        let (id, node) = tree
+            .semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some("Filter choices"))
+            .unwrap();
+        if let Some(previous) = child_id {
+            assert_eq!(id, previous);
+        }
+        child_id = Some(id);
+        // As in Flutter, the label keeps its own tagged structural parent;
+        // that parent moves between the viewport's panes.
+        assert!(!node.is_tagged(Viewport::exclude_from_scrolling_tag()));
+        let parent = tree
+            .semantics()
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&id))
+            .unwrap();
+        assert_eq!(
+            parent.is_tagged(Viewport::exclude_from_scrolling_tag()),
+            excluded
+        );
+        let pane = tree
+            .semantics()
+            .iter()
+            .map(|(_, node)| node)
+            .find(|node| node.children.contains(&parent.id))
+            .unwrap();
+        assert_eq!(pane.state.has_implicit_scrolling, !excluded);
+        assert_eq!(tree.diagnostics().rebuilds, rebuilds);
+    }
 }

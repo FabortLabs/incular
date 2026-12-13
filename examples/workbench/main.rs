@@ -5,11 +5,8 @@
 //! retained editing, semantics, navigation, a virtualized list, painting,
 //! image loading, and compositor-safe transition widgets.
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use incular::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular::prelude::*;
 
@@ -28,7 +25,7 @@ fn text(value: impl Into<String>, size: f32, color: Color) -> Widget {
 
 fn card(child: impl Into<Widget>) -> Widget {
     DecoratedBox::new(Padding::all(14., child))
-        .background(Color::rgba(30, 39, 58, 255))
+        .background(DEMO_SURFACE)
         .radius(12.)
         .into()
 }
@@ -43,7 +40,7 @@ fn action(label: &str, callback: impl Fn() + 'static) -> Widget {
             8.,
             Text::new(label).color(Color::WHITE),
         ))
-        .background(Color::rgba(56, 112, 205, 255))
+        .background(DEMO_ACTION)
         .radius(8.),
     )
     .on_tap(move || pointer_callback());
@@ -75,13 +72,20 @@ impl LocalizationCatalog for WorkbenchCatalog {
     }
 
     fn message(&self, locale: &Locale, key: &str) -> Option<&str> {
-        match (locale.to_string().as_str(), key) {
+        match (locale.id.language.as_str(), key) {
             (value, "greeting") if value.starts_with("fr") => Some("Bonjour"),
             (_, "greeting") => Some("Hello"),
             _ => None,
         }
     }
 }
+
+// Local lagoon palette.
+const DEMO_CANVAS: Color = Color::rgba(14, 32, 33, 255);
+const DEMO_SURFACE: Color = Color::rgba(24, 49, 49, 255);
+const DEMO_ELEVATED: Color = Color::rgba(35, 66, 64, 255);
+const DEMO_TEXT: Color = Color::rgba(235, 247, 236, 255);
+const DEMO_ACTION: Color = Color::rgba(32, 111, 89, 255);
 
 #[path = "../tests/support/mod.rs"]
 pub(crate) mod example_support;
@@ -90,7 +94,9 @@ pub(crate) mod simulations;
 
 fn main() {
     let count = Signal::new(0_u32);
-    let async_state = Signal::new(AsyncState::<String, String>::Idle);
+    // Builders may read state but cannot mutate it. The async task below
+    // replaces this initial presentation when its completion arrives.
+    let async_state = Signal::new(AsyncState::<String, String>::Loading);
     let started = Rc::new(Cell::new(false));
     let navigator = Navigator::new();
     navigator.push(Route::new("home", text("Home route", 22., Color::WHITE)));
@@ -141,12 +147,13 @@ fn main() {
     let app_second_focus = second_focus.clone();
     let app_actions = actions.clone();
     let app_shortcuts = shortcuts.clone();
-    let app = Application::new(move |cx| {
+    let app = Application::new(move |cx| -> Widget {
+        let root: Widget = {
+        let content: Widget = {
         let viewport = cx.viewport();
         let scale_factor = cx.scale_factor();
         let brightness = cx.brightness();
         if !app_started.replace(true) {
-            app_async.set(AsyncState::Loading);
             if let Some(scope) = cx.restoration_scope()
                 && let Ok(key) = RestorationKey::new("workbench-editor")
             {
@@ -155,7 +162,7 @@ fn main() {
             let result = app_async.clone();
             cx.spawn_into(
                 async {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    incular::runtime::sleep(Duration::from_millis(500)).await;
                     "Tokio task completed".to_owned()
                 },
                 move |value, _| {
@@ -359,7 +366,9 @@ fn main() {
                     let nav = app_navigator.clone();
                     let revision = app_navigation_revision.clone();
                     move || {
-                        let _ = nav.pop();
+                        if nav.can_pop() {
+                            let _ = nav.pop();
+                        }
                         revision.update(|value| *value = value.saturating_add(1));
                     }
                 }),
@@ -377,7 +386,7 @@ fn main() {
                 .into(),
                 PageView::builder(3, |index| {
                     DecoratedBox::new(Padding::all(16., Text::new(format!("Page {index}"))))
-                        .background(Color::rgba(45, 67, 100, 255))
+                        .background(DEMO_ELEVATED)
                 })
                 .into(),
                 RotationTransition::from_turns(0.25, Text::new("RotationTransition (compositor)"))
@@ -425,6 +434,14 @@ fn main() {
             home,
         ]))))
         .into()
+        };
+        Container::new()
+            .background(DEMO_CANVAS)
+            .alignment(Alignment::TOP_LEFT)
+            .child(DefaultTextStyle::new(TextStyle::new().color(DEMO_TEXT), content))
+            .into()
+        };
+        Directionality::new(TextDirection::Ltr, root).into()
     })
     .expect("valid workbench application");
 

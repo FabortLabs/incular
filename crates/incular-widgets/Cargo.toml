@@ -3,17 +3,20 @@ name = "incular-widgets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 description = "Widgets, built-in components, and layout foundations for Incular"
 readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-widgets"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -21,7 +24,12 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+futures-channel = { workspace = true }
+tracing = { workspace = true }
+bitflags = { workspace = true }
+thiserror = { workspace = true }
 typed-builder = { workspace = true }
+smart-default = { workspace = true }
 incular-semantics = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
@@ -33,10 +41,17 @@ incular-text = { workspace = true }
 incular-devtools-protocol = { workspace = true, optional = true }
 icu_segmenter = { workspace = true }
 incular-animation = { workspace = true }
+incular-assets = { workspace = true }
 incular-image = { workspace = true }
 incular-platform = { workspace = true }
+regex = { workspace = true }
 serde_json = { workspace = true }
+url = { workspace = true }
+percent-encoding = { workspace = true }
 stacker = { workspace = true }
+
+[target.'cfg(any(target_os = "android", target_vendor = "apple"))'.dependencies]
+libc = { workspace = true }
 
 [features]
 default = []
@@ -46,10 +61,15 @@ devtools = ["dep:incular-devtools-protocol"]
 
 [dev-dependencies]
 criterion = { workspace = true }
+image = { workspace = true }
 proptest = { workspace = true }
 
 [[bench]]
 name = "reconciliation"
+harness = false
+
+[[bench]]
+name = "subtree_skipping"
 harness = false
 
 [[bench]]
@@ -68,3 +88,35 @@ harness = false
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
 targets = []
+
+[[bench]]
+name = "frame"
+harness = false
+
+[[bench]]
+name = "retained_heap"
+harness = false
+
+[[bench]]
+name = "hit_test"
+harness = false
+
+[[bench]]
+name = "scroll_frame"
+harness = false
+
+[[bench]]
+name = "notification_retention"
+harness = false
+
+[[bench]]
+name = "scroll_semantics_scaling"
+harness = false
+
+[[bench]]
+name = "idle_motion"
+harness = false
+
+[[bench]]
+name = "relayout_boundary"
+harness = false

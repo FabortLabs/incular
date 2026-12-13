@@ -1,4 +1,4 @@
-use crate::winit_adapter::mouse_button_mask;
+use super::winit_adapter::mouse_button_mask;
 use incular_core::PointerPhase;
 use incular_platform::NativePointerSample;
 use incular_widgets::MouseCursor;
@@ -17,34 +17,29 @@ pub(crate) struct PointerDeviceRegistry {
     next: u64,
 }
 
+fn next_public_id(next: &mut u64) -> u64 {
+    *next = next
+        .checked_add(1)
+        .expect("pointer device id space exhausted");
+    *next
+}
+
 impl PointerDeviceRegistry {
     pub(crate) fn id(&mut self, device: DeviceId) -> u64 {
-        if let Some(id) = self.ids.get(&device).copied() {
-            return id;
-        }
-        let id = self
-            .next
-            .checked_add(1)
-            .expect("pointer device id space exhausted");
-        self.next = id;
-        self.ids.insert(device, id);
-        id
+        *self
+            .ids
+            .entry(device)
+            .or_insert_with(|| next_public_id(&mut self.next))
     }
 
     /// Resolves a backend-local opaque device token into the same public ID
     /// namespace as Winit devices. Keeping separate source maps prevents a
     /// native token such as `1` from aliasing Winit's first allocated device.
     fn native_id(&mut self, device: u64) -> u64 {
-        if let Some(id) = self.native_ids.get(&device).copied() {
-            return id;
-        }
-        let id = self
-            .next
-            .checked_add(1)
-            .expect("pointer device id space exhausted");
-        self.next = id;
-        self.native_ids.insert(device, id);
-        id
+        *self
+            .native_ids
+            .entry(device)
+            .or_insert_with(|| next_public_id(&mut self.next))
     }
 
     /// Resolves the fallback Winit device and, when present, the OS adapter's
@@ -125,7 +120,9 @@ pub(crate) struct NativeCursorCoordinator {
 }
 
 impl NativeCursorCoordinator {
-    /// Returns a native cursor only when the effective portable cursor changed.
+    /// Returns a native cursor only when switching to a managed cursor.
+    /// Remember uncontrolled transitions even though they issue no native
+    /// request: the next managed region must take control back.
     pub(crate) fn update(&mut self, cursor: MouseCursor) -> Option<CursorIcon> {
         let cursor = if cursor == MouseCursor::Defer {
             MouseCursor::Basic
@@ -136,13 +133,14 @@ impl NativeCursorCoordinator {
             return None;
         }
         self.applied = Some(cursor);
-        Some(native_cursor_icon(cursor))
+        native_cursor_icon(cursor)
     }
 }
 
 #[must_use]
-pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> CursorIcon {
-    match cursor {
+pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> Option<CursorIcon> {
+    Some(match cursor {
+        MouseCursor::Uncontrolled => return None,
         MouseCursor::Defer | MouseCursor::Basic => CursorIcon::Default,
         MouseCursor::Click => CursorIcon::Pointer,
         MouseCursor::Text => CursorIcon::Text,
@@ -154,5 +152,5 @@ pub(crate) const fn native_cursor_icon(cursor: MouseCursor) -> CursorIcon {
         MouseCursor::ResizeVertical => CursorIcon::NsResize,
         MouseCursor::ResizeUpLeftDownRight => CursorIcon::NwseResize,
         MouseCursor::ResizeUpRightDownLeft => CursorIcon::NeswResize,
-    }
+    })
 }

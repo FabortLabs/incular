@@ -166,13 +166,20 @@ fn slider_drag_reports_a_continuous_quantized_value() {
         phase: PointerPhase::Down,
         position: Offset::new(20., 3.),
     });
+    // Flutter 3.41.7 gestures/monodrag.dart: the move that crosses the touch
+    // hit slop (18px) only starts the drag; updates carry the movement after
+    // it. The slider therefore follows the 90px between this move and the next.
     let _ = runtime.handle_input(InputEvent::Pointer {
         phase: PointerPhase::Move,
-        position: Offset::new(110., 3.),
+        position: Offset::new(40., 3.),
+    });
+    let _ = runtime.handle_input(InputEvent::Pointer {
+        phase: PointerPhase::Move,
+        position: Offset::new(130., 3.),
     });
     let _ = runtime.handle_input(InputEvent::Pointer {
         phase: PointerPhase::Up,
-        position: Offset::new(110., 3.),
+        position: Offset::new(130., 3.),
     });
     runtime.run_frame(constraints).expect("slider drag frame");
     assert!((observed.get() - 0.5).abs() < f32::EPSILON);
@@ -316,7 +323,8 @@ fn state_layer_builders_receive_combined_live_button_state() {
     let states = Rc::new(RefCell::new(Vec::<ControlState>::new()));
     let observed = states.clone();
     let app = Application::new(move |_| {
-        Widget::from(
+        Directionality::new(
+            TextDirection::Ltr,
             Button::new("Live")
                 .style(ButtonStyle::new().foreground_builder({
                     let observed = observed.clone();
@@ -327,6 +335,7 @@ fn state_layer_builders_receive_combined_live_button_state() {
                 }))
                 .on_click(|| {}),
         )
+        .into()
     })
     .expect("application");
     let mut runtime = app.into_runtime();

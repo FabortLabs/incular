@@ -3,17 +3,19 @@ name = "incular-macos"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 description = "macOS platform integration for Incular"
 readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-macos"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true
@@ -37,17 +39,13 @@ objc2-app-kit = { workspace = true }
 objc2-user-notifications = { workspace = true }
 raw-window-handle = { workspace = true }
 sys-locale = { workspace = true }
-tray-icon = { workspace = true }
 url = { workspace = true }
 
 [features]
+native-gpu = ["incular-desktop/metal"]
 default = []
 devtools = ["incular-desktop/devtools"]
-
-[[test]]
-name = "application_shell"
-path = "tests/application_shell.rs"
-harness = false
+hot-reload = ["incular-desktop/hot-reload"]
 
 [package.metadata.docs.rs]
 all-features = true

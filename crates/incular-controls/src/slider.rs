@@ -5,9 +5,10 @@ use incular_config::Axis;
 use incular_core::{Color, KeyboardKey, NamedKey};
 use incular_semantics::{Role as SemanticRole, SemanticAction, SemanticState};
 use incular_widgets::{
-    Container, FocusNode, GestureDetector, HitTestBehavior, KeyboardListener, Positioned,
-    Semantics, Stack, TapUpDetails, Widget,
+    Container, DragStartDetails, DragUpdateDetails, FocusNode, GestureDetector, HitTestBehavior,
+    KeyboardListener, Positioned, Semantics, Stack, TapUpDetails, Widget,
 };
+use smart_default::SmartDefault;
 use std::cell::Cell;
 use std::rc::Rc;
 use typed_builder::TypedBuilder;
@@ -214,23 +215,16 @@ impl RangeSliderModel {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, TypedBuilder)]
+#[derive(Clone, Copy, Debug, PartialEq, TypedBuilder, SmartDefault)]
 pub struct Range {
     #[builder(default = 0.0)]
     pub min: f32,
+    #[default(1.0)]
     #[builder(default = 1.0)]
     pub max: f32,
+    #[default(0.01)]
     #[builder(default = 0.01)]
     pub step: f32,
-}
-impl Default for Range {
-    fn default() -> Self {
-        Self {
-            min: 0.,
-            max: 1.,
-            step: 0.01,
-        }
-    }
 }
 impl Range {
     #[must_use]
@@ -258,6 +252,8 @@ pub struct Root {
     revision: Rc<Cell<u64>>,
     #[builder(default)]
     range: Range,
+    #[builder(default, setter(strip_option))]
+    interaction_step: Option<f32>,
     #[builder(default = Axis::Horizontal)]
     orientation: Axis,
     #[builder(default = true)]
@@ -352,6 +348,14 @@ impl Root {
         self.range.step = value.abs().max(f32::EPSILON);
         self
     }
+    /// Sets the keyboard and accessibility adjustment separately from
+    /// pointer quantization. Ordinary discrete sliders use the same step.
+    #[must_use]
+    pub fn interaction_step(mut self, step: f32) -> Self {
+        self.interaction_step = (step.is_finite() && step > 0.).then_some(step);
+        self
+    }
+
     #[must_use]
     pub fn vertical(mut self) -> Self {
         self.orientation = Axis::Vertical;
@@ -623,7 +627,7 @@ impl Root {
                     tapped_ratio = 1.0 - tapped_ratio;
                 }
                 let next = range.clamp(range.min + tapped_ratio * (range.max - range.min));
-                update_value(&value, &revision, &callback, next);
+                update_value(&value, &revision, callback.as_deref(), next);
             }
         };
         let drag_value = value.clone();
@@ -634,14 +638,25 @@ impl Root {
         let drag_rtl = self.rtl;
         let drag_started = Rc::new(Cell::new(false));
         let drag_started_for_update = drag_started.clone();
-        let drag = move |delta: incular_core::Offset| {
+        // Flutter's `_currentDragValue`: seeded from the value where the drag
+        // starts, then moved by each update's primary delta and clamped only
+        // when it is reported.
+        let drag_position = Rc::new(Cell::new(current_value));
+        let drag_start = {
+            let drag_value = value.clone();
+            let drag_position = drag_position.clone();
+            move |_: DragStartDetails| drag_position.set(drag_value.get())
+        };
+        let drag = move |details: DragUpdateDetails| {
+            let primary = details.primary_delta.unwrap_or(0.);
             let travel = if orientation == Axis::Horizontal {
                 let direction = if drag_rtl { -1.0 } else { 1.0 };
-                direction * delta.x / track_extent
+                direction * primary / track_extent
             } else {
-                -delta.y / track_extent
+                -primary / track_extent
             };
-            let next = range.clamp(current_value + travel * (range.max - range.min));
+            drag_position.set(drag_position.get() + travel * (range.max - range.min));
+            let next = range.clamp(drag_position.get());
             if (next - drag_value.get()).abs() <= f32::EPSILON {
                 return;
             }
@@ -669,7 +684,9 @@ impl Root {
                 detector
             };
             if self.drag_enabled && orientation == Axis::Horizontal {
-                let detector = detector.on_horizontal_drag_update(drag);
+                let detector = detector
+                    .on_horizontal_drag_start(drag_start)
+                    .on_horizontal_drag_update(drag);
                 if let Some(callback) = drag_end_callback {
                     let drag_value = value.clone();
                     let drag_started = drag_started.clone();
@@ -684,7 +701,9 @@ impl Root {
                     detector.into()
                 }
             } else if self.drag_enabled {
-                let detector = detector.on_vertical_drag_update(drag);
+                let detector = detector
+                    .on_vertical_drag_start(drag_start)
+                    .on_vertical_drag_update(drag);
                 if let Some(callback) = drag_end_callback {
                     let drag_value = value.clone();
                     let drag_started = drag_started.clone();
@@ -705,6 +724,7 @@ impl Root {
             visual
         };
 
+        let interaction_step = self.interaction_step.unwrap_or(range.step);
         // Sliders are keyboard controls as well as pointer controls. Keep the
         // value and callback in the same retained cells used by pointer drag,
         // so arrow/Home/End/repeat events cannot diverge from mouse behavior.
@@ -760,8 +780,9 @@ impl Root {
                     let next = match &event.key {
                         KeyboardKey::Named(NamedKey::Home) => keyboard_range.min,
                         KeyboardKey::Named(NamedKey::End) => keyboard_range.max,
-                        _ => keyboard_range
-                            .clamp(current + action.unwrap_or(1.0) * keyboard_range.step),
+                        _ => {
+                            keyboard_range.clamp(current + action.unwrap_or(1.0) * interaction_step)
+                        }
                     };
                     if (next - current).abs() > f32::EPSILON {
                         keyboard_value.set(next);
@@ -792,7 +813,7 @@ impl Root {
                 numeric_value: Some(f64::from(range.clamp(current_value))),
                 numeric_min: Some(f64::from(range.min)),
                 numeric_max: Some(f64::from(range.max)),
-                numeric_step: Some(f64::from(range.step)),
+                numeric_step: Some(f64::from(interaction_step)),
                 ..SemanticState::default()
             });
         if self.enabled {
@@ -801,11 +822,11 @@ impl Root {
             let increment_revision = revision.clone();
             let increment_callback = callback.clone();
             semantics = semantics.on_increase(move || {
-                let next = range.clamp(increment_value.get() + range.step);
+                let next = range.clamp(increment_value.get() + interaction_step);
                 update_value(
                     &increment_value,
                     &increment_revision,
-                    &increment_callback,
+                    increment_callback.as_deref(),
                     next,
                 );
             });
@@ -813,11 +834,11 @@ impl Root {
             let decrement_revision = revision;
             let decrement_callback = callback;
             semantics = semantics.on_decrease(move || {
-                let next = range.clamp(decrement_value.get() - range.step);
+                let next = range.clamp(decrement_value.get() - interaction_step);
                 update_value(
                     &decrement_value,
                     &decrement_revision,
-                    &decrement_callback,
+                    decrement_callback.as_deref(),
                     next,
                 );
             });
@@ -829,7 +850,7 @@ impl Root {
 fn update_value(
     value: &Rc<Cell<f32>>,
     revision: &Rc<Cell<u64>>,
-    callback: &Option<Rc<dyn Fn(f32) + 'static>>,
+    callback: Option<&dyn Fn(f32)>,
     next: f32,
 ) {
     if (next - value.get()).abs() <= f32::EPSILON {
@@ -845,7 +866,7 @@ impl From<Root> for Widget {
     fn from(value: Root) -> Self {
         let value = Rc::new(value);
         let revision = value.revision.clone();
-        Widget::stateful_layout_builder(revision, move |context, _| {
+        Widget::stateful_builder(revision, move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)
         })

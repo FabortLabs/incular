@@ -8,7 +8,7 @@
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Size};
 use incular_rendering::PaintCommand;
-use incular_text::{TextAlign, TextStyle};
+use incular_text::{TextAffinity, TextAlign, TextStyle};
 use incular_widgets::internal::*;
 use incular_widgets::{Column, SelectionAreaController, Visibility};
 
@@ -62,18 +62,38 @@ fn shared_byte_keeps_affinity_without_creating_content() {
     // run boundary (upstream left, downstream right). Dragging between
     // those two points stays on one byte: affinity differs, content
     // stays empty, and the collapsed handle follows the anchor side.
+    // Recover the two hit positions from the retained font layout rather
+    // than assuming the runner has the font used to record pixel coordinates.
     let controller = SelectionAreaController::new();
-    let (mut tree, _, labels) = mount_area(controller.clone(), vec![text_label("hi שלום bye")]);
+    let sized = Widget::selectable_text_styled(
+        "hi שלום bye",
+        TextStyle::default().font_size(16.),
+        TextAlign::Start,
+    );
+    let (mut tree, _, labels) = mount_area(controller.clone(), vec![sized]);
     assert_eq!(labels.len(), 1);
     let id = labels[0];
-    let y = mid_y(&tree, id);
-    let origin_x = tree.element_bounds(id).expect("bounds").origin.x;
-    drag(
-        &mut tree,
-        id,
-        Offset::new(origin_x + 17.3, y),
-        Offset::new(origin_x + 54.07, y),
-    );
+    let (transform, size) = tree.element_geometry(id).unwrap();
+    let layout = tree.text_layout(tree.render_id(id).unwrap()).unwrap();
+    let point = |affinity| {
+        let stop = layout
+            .line_caret_positions(0)
+            .iter()
+            .find(|stop| stop.offset == 3 && stop.affinity == affinity)
+            .expect("separate stop for this bidi affinity");
+        [0., -0.1, 0.1]
+            .into_iter()
+            .map(|delta| Offset::new(stop.x + delta, size.height / 2.))
+            .find(|&local| {
+                let position = layout.closest_text_position(local);
+                position.offset == 3 && position.affinity == affinity
+            })
+            .map(|local| transform.transform_point(local))
+            .expect("each affinity can be hit without moving the logical caret")
+    };
+    let left = point(TextAffinity::Upstream);
+    let right = point(TextAffinity::Downstream);
+    drag(&mut tree, id, left, right);
     assert_eq!(controller.selected_text(), "");
     let forward = controller.selection_geometry();
     let forward_x = forward
@@ -83,12 +103,7 @@ fn shared_byte_keeps_affinity_without_creating_content() {
         .x;
     assert!(forward.end_selection_point.is_none());
 
-    drag(
-        &mut tree,
-        id,
-        Offset::new(origin_x + 54.07, y),
-        Offset::new(origin_x + 17.3, y),
-    );
+    drag(&mut tree, id, right, left);
     assert_eq!(controller.selected_text(), "");
     let backward_x = controller
         .selection_geometry()
@@ -121,7 +136,9 @@ fn cross_element_drags_normalize_copy_order() {
         labels[1],
         Offset::new(10_000., bottom + 8.),
     );
-    assert_eq!(controller.selected_text(), "alpha\nbeta");
+    // Labels join with no separator (`SelectableRegionState.getSelectedContent`,
+    // selectable_region.dart:2826, and RenderParagraph.getSelectedContent).
+    assert_eq!(controller.selected_text(), "alphabeta");
     let forward_geometry = controller.selection_geometry();
     drag_across(
         &mut tree,
@@ -130,7 +147,7 @@ fn cross_element_drags_normalize_copy_order() {
         labels[0],
         Offset::new(2., top + 8.),
     );
-    assert_eq!(controller.selected_text(), "alpha\nbeta");
+    assert_eq!(controller.selected_text(), "alphabeta");
     let backward_geometry = controller.selection_geometry();
     assert_eq!(
         forward_geometry.start_selection_point, backward_geometry.start_selection_point,
@@ -165,7 +182,7 @@ fn keyed_reorder_keeps_selection_on_elements() {
         before[1],
         Offset::new(10_000., 60.),
     );
-    assert_eq!(controller.selected_text(), "alpha\nbeta");
+    assert_eq!(controller.selected_text(), "alphabeta");
 
     // Reordering by key permutes element identities instead of
     // replacing them. Endpoints stick to their elements while coverage
@@ -198,7 +215,7 @@ fn keyed_reorder_keeps_selection_on_elements() {
     .expect("reorder back");
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
-    assert_eq!(controller.selected_text(), "alpha\nbeta");
+    assert_eq!(controller.selected_text(), "alphabeta");
 }
 
 #[test]
@@ -225,7 +242,7 @@ fn removed_endpoint_degrades_without_panic_and_recovers() {
         labels[1],
         Offset::new(10_000., top + 40.),
     );
-    assert_eq!(controller.selected_text(), "alpha\nbeta");
+    assert_eq!(controller.selected_text(), "alphabeta");
 
     // Dropping the extent element leaves a stale endpoint behind. The
     // generational ID resolves to nothing, so tree queries degrade to
@@ -237,6 +254,7 @@ fn removed_endpoint_degrades_without_panic_and_recovers() {
     assert_eq!(controller.selected_text(), "");
     let highlights = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter(
@@ -310,8 +328,68 @@ fn hidden_and_nested_content_follow_ownership() {
     // Offstage-but-maintained content still copies; nested boundaries
     // own their leaves and stay out of the ancestor selection.
     assert!(tree.selectable_text_select_all(labels[0]));
-    assert_eq!(controller.selected_text(), "shown\nconcealed");
+    assert_eq!(controller.selected_text(), "shownconcealed");
     // Plain hiding without maintain flags replaces the child at
     // conversion, so it never enters selection either.
     let _ = area;
+}
+
+/// Flutter's `Text` registers its paragraph with the enclosing
+/// `SelectionContainer.maybeOf` registrar, so plain text under a
+/// `SelectionArea` is selectable (scenario
+/// `text__selection_area_long_press_drag`), while `SelectionContainer.disabled`
+/// and text outside any area opt out.
+#[test]
+fn plain_text_under_a_selection_area_is_selectable() {
+    let controller = SelectionAreaController::new();
+    let (mut tree, _, labels) = mount_area(
+        controller.clone(),
+        vec![
+            incular_widgets::Text::new("alpha beta")
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into(),
+            incular_widgets::Text::new("gamma delta")
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into(),
+            incular_widgets::SelectionContainer::disabled(
+                incular_widgets::Text::new("skip")
+                    .text_direction(incular_widgets::TextDirection::Ltr),
+            )
+            .into(),
+        ],
+    );
+    assert!(tree.is_selectable_text(labels[0]));
+    assert!(tree.is_selectable_text(labels[1]));
+    let disabled_text = tree.children(labels[2]).expect("container child")[0];
+    assert!(!tree.is_selectable_text(disabled_text));
+    let (first_y, second_y) = (mid_y(&tree, labels[0]), mid_y(&tree, labels[1]));
+    drag_across(
+        &mut tree,
+        labels[0],
+        Offset::new(1., first_y),
+        labels[1],
+        Offset::new(150., second_y),
+    );
+    assert_eq!(controller.selected_text(), "alpha betagamma delta");
+    // The selected paragraphs paint their highlight.
+    let highlights = tree
+        .paint()
+        .expanded()
+        .commands()
+        .iter()
+        .filter(
+            |command| matches!(command, PaintCommand::Rect { color, .. } if *color == incular_widgets::DefaultSelectionStyle::DEFAULT_COLOR),
+        )
+        .count();
+    assert!(highlights >= 2, "{highlights}");
+
+    let mut standalone = WidgetTree::new();
+    let text = standalone
+        .mount(
+            incular_widgets::Text::new("alone")
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into(),
+        )
+        .expect("mount");
+    assert!(!standalone.is_selectable_text(text));
 }

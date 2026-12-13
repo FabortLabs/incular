@@ -5,11 +5,20 @@
 //! Glyph x positions, caret edges, and pointer mapping must agree in
 //! text-area coordinates for pure RTL and mixed-direction text under
 //! start/center/end alignment.
+//!
+//! Directions are explicit, as in Flutter's `EditableText.textDirection`:
+//! pure Hebrew fields are `rtl` (so `TextAlign.start` is the visual right),
+//! mixed "hi שלום bye" fields are `ltr`. The paragraph direction is never
+//! guessed from the content.
+
+/// The 8 px text inset these geometry expectations measure. It belongs to
+/// field wrappers; the bare editor has none, as in Flutter.
+const INSET: incular_config::EdgeInsets = incular_config::EdgeInsets::all(8.);
 
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::PaintCommand;
-use incular_text::{TextAffinity, TextAlign, TextEditingController};
+use incular_text::{TextAffinity, TextAlign, TextEditingController, TextStyle};
 use incular_widgets::internal::*;
 use std::time::Instant;
 
@@ -19,7 +28,11 @@ fn mount_field(
 ) -> (WidgetTree, ElementId) {
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Widget::from(build(EditableText::new(controller))))
+        .mount(Widget::from(build(
+            EditableText::new(controller)
+                .content_padding(INSET)
+                .text_direction(incular_widgets::TextDirection::Ltr),
+        )))
         .expect("mount field");
     (tree, root)
 }
@@ -32,7 +45,7 @@ fn layout_tight(tree: &mut WidgetTree, width: f32, height: f32) {
 fn glyph_edges(list: &incular_rendering::DisplayList) -> Vec<(f32, f32)> {
     let mut shift = Offset::ZERO;
     let mut edges = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 shift = shift + transform.translation_offset();
@@ -62,7 +75,8 @@ fn ink_bounds(edges: &[(f32, f32)]) -> (f32, f32) {
 }
 
 fn colored_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
@@ -88,11 +102,14 @@ fn rtl_logical_edges_map_to_visual_edges() {
     // Pure RTL: logical start sits at the visual right, logical end at
     // the visual left, under every alignment.
     let width = 300.;
-    let avail = width - 16.;
+    let avail = width - 16. - 3.;
     for align in [TextAlign::Start, TextAlign::Center, TextAlign::End] {
         let controller = TextEditingController::with_text("שלום");
         let (mut tree, root) = mount_field(controller.clone(), |field| {
-            field.text_align(align).size(Size::new(width, 32.))
+            field
+                .text_direction(incular_widgets::TextDirection::Rtl)
+                .text_align(align)
+                .size(Size::new(width, 32.))
         });
         layout_tight(&mut tree, width, 32.);
         tree.set_focused(root, true, Instant::now())
@@ -103,7 +120,8 @@ fn rtl_logical_edges_map_to_visual_edges() {
             TextAlign::Start => (8. + avail - advance, 8. + avail),
             TextAlign::Center => (8. + (avail - advance) / 2., 8. + (avail + advance) / 2.),
             TextAlign::End => (8., 8. + advance),
-            TextAlign::Justify => (8., 8. + advance),
+            TextAlign::Justify | TextAlign::Left => (8., 8. + advance),
+            TextAlign::Right => (8. + avail - advance, 8. + avail),
         };
         assert!(
             (ink_min - expect_min).abs() < 2.5,
@@ -119,6 +137,7 @@ fn rtl_logical_edges_map_to_visual_edges() {
         let cursor = Color::rgba(255, 0, 0, 255);
         let (mut tree, root) = mount_field(controller.clone(), |field| {
             field
+                .text_direction(incular_widgets::TextDirection::Rtl)
                 .text_align(align)
                 .cursor_color(cursor)
                 .size(Size::new(width, 32.))
@@ -151,6 +170,7 @@ fn rtl_partial_selection_covers_its_visual_span() {
     let controller = TextEditingController::with_text("שלום");
     let (mut tree, root) = mount_field(controller.clone(), |field| {
         field
+            .text_direction(incular_widgets::TextDirection::Rtl)
             .text_align(TextAlign::Start)
             .selection_color(highlight)
             .size(Size::new(300., 32.))
@@ -172,10 +192,13 @@ fn rtl_partial_selection_covers_its_visual_span() {
 fn mixed_direction_partial_selection_matches_cluster_spans() {
     // "hi שלום bye": selecting the Hebrew run plus its surrounding
     // spaces must cover exactly their visual span.
+    // Flutter 3.41.7 painting/text_painter.dart:41 kDefaultFontSize = 14.0; the
+    // ink positions pinned below were measured at 16.0, so the size is explicit.
     let highlight = Color::rgba(0, 255, 0, 255);
     let controller = TextEditingController::with_text("hi שלום bye");
     let (mut tree, root) = mount_field(controller.clone(), |field| {
         field
+            .style(TextStyle::default().font_size(16.0))
             .text_align(TextAlign::Start)
             .selection_color(highlight)
             .size(Size::new(300., 32.))
@@ -189,20 +212,26 @@ fn mixed_direction_partial_selection_matches_cluster_spans() {
     let painted = tree.paint();
     let rects = colored_rects(&painted, highlight);
     // Bytes 2..12 tile the space (ink 12.93..17.31), the Hebrew run,
-    // and the next space (ink 54.07..58.45) with no visual gap: one
-    // merged span, in field coordinates (+8 area offset).
-    assert_eq!(
-        rects.len(),
-        1,
-        "contiguous visual coverage merges: {rects:?}"
-    );
+    // and the next space (ink 54.07..58.45), in field coordinates (+8 area
+    // offset). Flutter's getBoxesForSelection returns one box per bidi run
+    // and RenderEditable paints each, so the boxes abut with no gap.
+    assert_eq!(rects.len(), 3, "one box per bidi run: {rects:?}");
+    let mut sorted = rects.clone();
+    sorted.sort_by(|a, b| a.origin.x.total_cmp(&b.origin.x));
+    for pair in sorted.windows(2) {
+        assert!(
+            ((pair[0].origin.x + pair[0].size.width) - pair[1].origin.x).abs() < 0.01,
+            "contiguous visual coverage: {rects:?}"
+        );
+    }
+    let last = sorted.last().unwrap();
     assert!(
-        (rects[0].origin.x - 20.93).abs() < 2.0,
+        (sorted[0].origin.x - 20.93).abs() < 2.0,
         "span starts at the first space ink, got {}",
-        rects[0].origin.x
+        sorted[0].origin.x
     );
     assert!(
-        ((rects[0].origin.x + rects[0].size.width) - 66.45).abs() < 2.0,
+        ((last.origin.x + last.size.width) - 66.45).abs() < 2.0,
         "span ends at the second space ink: {rects:?}"
     );
 }
@@ -227,7 +256,8 @@ fn mixed_affinities_at_run_edges_select_visual_sides() {
     relayout(&mut tree, 300., 32.);
     let upstream = colored_rects(&tree.paint(), cursor)[0].origin.x;
     controller.set_selection_with_affinity(TextSelection::collapsed(11), TextAffinity::Downstream);
-    controller.reset_caret(Instant::now());
+    // No caret reset or byte-offset change: affinity alone must invalidate
+    // the retained cursor drawing and move it to the other run edge.
     relayout(&mut tree, 300., 32.);
     let downstream = colored_rects(&tree.paint(), cursor)[0].origin.x;
     assert!(
@@ -245,6 +275,7 @@ fn pointer_maps_rtl_and_mixed_text() {
     let controller = TextEditingController::with_text("שלום");
     let (mut tree, root) = mount_field(controller.clone(), |field| {
         field
+            .text_direction(incular_widgets::TextDirection::Rtl)
             .text_align(TextAlign::Start)
             .size(Size::new(width, 32.))
     });
@@ -322,6 +353,8 @@ fn rtl_wrapping_and_width_change_stay_consistent() {
         root,
         Widget::from(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .text_align(TextAlign::Start)
                 .multiline(true)
                 .selection_color(highlight)
@@ -392,10 +425,12 @@ fn newline_only_selection_paints_no_highlight() {
         colored_rects(&painted, highlight).is_empty(),
         "the invisible break highlights nothing"
     );
+    // Flutter paints the blinking caret only for a collapsed selection
+    // (editable_text.dart:4630-4635, text-008), so a range hides it.
     assert_eq!(
         colored_rects(&painted, cursor).len(),
-        1,
-        "the caret still shows"
+        0,
+        "a non-collapsed selection hides the caret"
     );
 }
 
@@ -512,4 +547,80 @@ fn ligature_and_combining_carets_snap_to_cluster_edges() {
         base < after && after < tail,
         "cluster edges order left to right"
     );
+}
+
+#[test]
+fn restoration_keeps_the_original_visual_caret_edge_at_a_bidi_boundary() {
+    use incular_core::{RestorationBackend, RestorationKey, RestorationScope};
+    use serde_json::{Value, json};
+    use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+    #[derive(Default)]
+    struct Store(RefCell<BTreeMap<Vec<RestorationKey>, Value>>);
+    impl RestorationBackend for Store {
+        fn read_value(&self, path: &[RestorationKey]) -> Option<Value> {
+            self.0.borrow().get(path).cloned()
+        }
+        fn write_value(&self, path: &[RestorationKey], value: Value) {
+            self.0.borrow_mut().insert(path.to_vec(), value);
+        }
+        fn remove_value(&self, path: &[RestorationKey]) {
+            self.0.borrow_mut().remove(path);
+        }
+    }
+
+    let scope = RestorationScope::root(Rc::new(Store::default()));
+    let key = RestorationKey::new("editor").unwrap();
+    let text = "hi שלום bye";
+    let cursor = Color::rgba(255, 0, 0, 255);
+    let paint_caret = |editor: TextEditingController| {
+        let (mut tree, root) = mount_field(editor, |field| field.cursor_color(cursor));
+        layout_tight(&mut tree, 300., 32.);
+        tree.set_focused(root, true, Instant::now()).unwrap();
+        colored_rects(&tree.paint(), cursor)[0].origin.x
+    };
+
+    let editor = TextEditingController::with_text(text);
+    editor.bind_restoration(scope.clone(), key.clone());
+    editor.set_selection_with_affinity(TextSelection::collapsed(11), TextAffinity::Upstream);
+    let live_caret = paint_caret(editor);
+    let restored = TextEditingController::restored(scope.clone(), key.clone());
+    assert_eq!(
+        restored.selection_if_set(),
+        Some(TextSelection::collapsed(11))
+    );
+    assert_eq!(
+        paint_caret(restored.clone()),
+        live_caret,
+        "the same offset must restore to the same edge"
+    );
+    assert_eq!(restored.caret_affinity(), TextAffinity::Upstream);
+
+    scope.set_json(
+        &key,
+        json!({"text": text, "selection": {"base": 11, "extent": 11}}),
+    );
+    let legacy = TextEditingController::restored(scope.clone(), key.clone());
+    assert_eq!(legacy.caret_affinity(), TextAffinity::Downstream);
+    assert!(
+        paint_caret(legacy) - live_caret > 5.,
+        "the legacy record defaults to the opposite edge"
+    );
+
+    let edit = TextEditingController::restored(scope.clone(), key.clone());
+    edit.set_text("no selection yet");
+    assert_eq!(
+        TextEditingController::restored(scope.clone(), key.clone()).selection_if_set(),
+        None
+    );
+    let span = TextSelection::new(3, 0);
+    edit.apply_autofill_value(
+        incular_text::TextEditingValue::new("reverse").with_selection(span),
+        true,
+        TextAffinity::Downstream,
+        true,
+    );
+    let restored = TextEditingController::restored(scope, key);
+    assert_eq!(restored.selection_if_set(), Some(span));
+    assert!(restored.selection_is_directional());
 }

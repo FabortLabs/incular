@@ -5,12 +5,12 @@ use incular_core::Size;
 use incular_semantics::{SemanticAction, SemanticActionKind, SemanticRole};
 use incular_widgets::{
     Column, Semantics, SizedBox, Text, Widget,
-    internal::{ExplicitSemantics, WidgetTree},
+    internal::{ExplicitSemantics, Key, WidgetTree},
 };
 
 #[test]
 fn semantic_state_and_explicit_actions_survive_widget_conversion() {
-    let semantics = Semantics::new(SizedBox::shrink())
+    let semantics = Semantics::new(SizedBox::square(12.))
         .role(SemanticRole::Checkbox)
         .label("Remember me")
         .value("on")
@@ -32,18 +32,38 @@ fn semantic_state_and_explicit_actions_survive_widget_conversion() {
     assert!(explicit.state.enabled);
     assert!(explicit.state.selected);
     assert_eq!(explicit.state.checked, Some(true.into()));
-    assert!(explicit.state.focused);
+    // An unmounted descriptor carries a declaration, not the focus state
+    // produced by a retained semantics pass.
+    assert_eq!(explicit.state.declared_focused, Some(true));
+    assert_eq!(explicit.state.declared_input_focusable(), Some(true));
     assert!(explicit.state.read_only);
     assert!(explicit.state.multiline);
     assert_eq!(
         explicit.actions,
         vec![SemanticActionKind::Focus, SemanticActionKind::Activate]
     );
+
+    let mut tree = WidgetTree::new();
+    tree.mount(semantics.into()).unwrap();
+    tree.layout(Constraints::loose(Size::new(200., 100.)))
+        .unwrap();
+    tree.update_semantics();
+    let root = tree.semantics().root().unwrap();
+    let retained = tree.semantics().node(root).unwrap();
+    assert_eq!(retained.state.input_focus_state(), Some(true));
+    assert!(retained.state.focusable);
+    assert_eq!(retained.state.checked, Some(true.into()));
+    assert!(
+        !retained.actions.contains(&SemanticActionKind::Focus),
+        "a declaration alone does not install a keyboard focus target",
+    );
 }
 
 #[test]
 fn default_semantics_remain_independent_when_a_cloned_descriptor_is_labeled() {
-    let plain: Widget = Text::new("visible text").into();
+    let plain: Widget = Text::new("visible text")
+        .text_direction(incular_widgets::TextDirection::Ltr)
+        .into();
     let sibling = plain.clone();
     let labeled = plain.clone().accessibility_label("accessible name");
 
@@ -67,32 +87,44 @@ fn default_semantics_remain_independent_when_a_cloned_descriptor_is_labeled() {
 }
 
 #[test]
-fn first_semantics_pass_wires_parent_child_edges() {
-    let child: Widget = Text::new("child").into();
-    let root: Widget = Widget::from(Column::new([child]))
-        .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("parent"));
+fn a_labeled_container_merges_text_until_child_nodes_are_explicit() {
+    let scene = |explicit| -> Widget {
+        let child = Text::new("child").text_direction(incular_widgets::TextDirection::Ltr);
+        Semantics::new(Column::new([child]))
+            .label("parent")
+            .container(true)
+            .explicit_child_nodes(explicit)
+            .into()
+    };
     let mut tree = WidgetTree::new();
-    tree.mount(root).expect("mount semantics tree");
-    tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
-        .expect("layout semantics tree");
+    let element = tree.mount(scene(false)).expect("mount semantics tree");
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+            .expect("layout semantics tree");
+        tree.update_semantics();
+    };
+    frame(&mut tree);
+    let id = tree.semantics().root().expect("semantic root");
+    let merged = tree.semantics().node(id).expect("merged root");
+    assert_eq!(merged.label.as_deref(), Some("parent\nchild"));
+    assert!(merged.children.is_empty());
 
-    tree.update_semantics();
-
-    let root = tree.semantics().root().expect("semantic root");
-    let root = tree.semantics().node(root).expect("semantic root node");
-    assert_eq!(root.label.as_deref(), Some("parent"));
-    assert_eq!(root.children.len(), 1);
-    let child = tree
-        .semantics()
-        .node(root.children[0])
-        .expect("semantic child node");
+    tree.update(element, scene(true)).unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.semantics().root(), Some(id));
+    let parent = tree.semantics().node(id).expect("semantic parent");
+    assert_eq!(parent.label.as_deref(), Some("parent"));
+    let [child] = parent.children.as_slice() else {
+        panic!("expected one explicit semantic child");
+    };
+    let child = tree.semantics().node(*child).expect("semantic child");
     assert_eq!(child.label.as_deref(), Some("child"));
 }
 
 #[test]
 fn semantic_node_ids_survive_reorder_and_prune_removal() {
     let labeled = |key: u64, label: &str| {
-        Widget::from(Text::new(label))
+        Widget::from(Text::new(label).text_direction(incular_widgets::TextDirection::Ltr))
             .with_key(key)
             .semantics(ExplicitSemantics::new(SemanticRole::Group).label(label.to_owned()))
     };
@@ -137,4 +169,224 @@ fn semantic_node_ids_survive_reorder_and_prune_removal() {
     tree.update_semantics();
     assert_eq!(node_for(&tree, "a"), Some(a_before));
     assert!(node_for(&tree, "b").is_none());
+}
+
+#[test]
+fn large_semantic_sibling_graph_preserves_order_and_ids_after_reorder() {
+    const CHILD_COUNT: usize = 10_000;
+
+    let build = |order: &[usize]| {
+        let children = order
+            .iter()
+            .map(|&index| {
+                Widget::from(SizedBox::shrink())
+                    .with_key(Key::Value(index as u64))
+                    .semantics(
+                        ExplicitSemantics::new(SemanticRole::Group).label(format!("item-{index}")),
+                    )
+            })
+            .collect::<Vec<_>>();
+        Widget::from(Column::new(children))
+            .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("parent"))
+    };
+    let forward: Vec<_> = (0..CHILD_COUNT).collect();
+    let reversed: Vec<_> = forward.iter().copied().rev().collect();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(build(&forward)).expect("mount large graph");
+    tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+        .expect("layout large graph");
+    tree.update_semantics();
+
+    let parent = tree.semantics().root().expect("semantic root");
+    let original_ids = tree
+        .semantics()
+        .node(parent)
+        .expect("semantic parent")
+        .children
+        .clone();
+    assert_eq!(original_ids.len(), CHILD_COUNT);
+    let original_labels: Vec<_> = original_ids
+        .iter()
+        .map(|id| {
+            tree.semantics()
+                .node(*id)
+                .expect("semantic child")
+                .label
+                .as_deref()
+                .expect("child label")
+                .to_owned()
+        })
+        .collect();
+    let expected_labels: Vec<_> = forward
+        .iter()
+        .map(|index| format!("item-{index}"))
+        .collect();
+    assert_eq!(original_labels, expected_labels);
+
+    tree.update(root, build(&reversed))
+        .expect("reorder semantic children");
+    tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+        .expect("layout reordered graph");
+    tree.update_semantics();
+
+    let parent_after = tree.semantics().root().expect("semantic root after update");
+    assert_eq!(parent_after, parent);
+    let reordered_ids = &tree
+        .semantics()
+        .node(parent_after)
+        .expect("semantic parent after update")
+        .children;
+    assert_eq!(reordered_ids.len(), CHILD_COUNT);
+    assert_eq!(
+        reordered_ids.to_vec(),
+        original_ids.iter().copied().rev().collect::<Vec<_>>(),
+        "reordering preserves each keyed semantic node identity"
+    );
+    let reordered_labels: Vec<_> = reordered_ids
+        .iter()
+        .map(|id| {
+            tree.semantics()
+                .node(*id)
+                .expect("reordered semantic child")
+                .label
+                .as_deref()
+                .expect("reordered child label")
+                .to_owned()
+        })
+        .collect();
+    let expected_reversed: Vec<_> = reversed
+        .iter()
+        .map(|index| format!("item-{index}"))
+        .collect();
+    assert_eq!(reordered_labels, expected_reversed);
+}
+
+#[test]
+fn disabled_semantics_skip_collection_and_release_the_graph() {
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Column::new([Widget::from(
+            Text::new("alpha").text_direction(incular_widgets::TextDirection::Ltr),
+        )])
+        .into(),
+    )
+    .expect("mount");
+    tree.layout(Constraints::loose(Size::new(200., 200.)))
+        .expect("layout");
+    tree.update_semantics();
+    assert_eq!(tree.semantics().len(), 1);
+    let revision = tree.semantics().revision();
+
+    tree.set_semantics_enabled(false);
+    assert!(tree.semantics().is_empty());
+    assert_eq!(tree.semantics().root(), None);
+    tree.update_semantics();
+    assert!(
+        tree.semantics().is_empty(),
+        "disabled pass collects nothing"
+    );
+
+    tree.set_semantics_enabled(true);
+    tree.update_semantics();
+    assert_eq!(tree.semantics().len(), 1);
+    assert!(
+        tree.semantics().revision() > revision,
+        "a rebuilt graph must never reuse an earlier revision"
+    );
+}
+
+#[test]
+fn semantics_debugger_keeps_collection_running_while_disabled() {
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        incular_widgets::SemanticsDebugger::new(
+            Text::new("alpha").text_direction(incular_widgets::TextDirection::Ltr),
+        )
+        .into(),
+    )
+    .expect("mount");
+    tree.set_semantics_enabled(false);
+    tree.layout(Constraints::loose(Size::new(200., 200.)))
+        .expect("layout");
+    tree.update_semantics();
+    assert_eq!(tree.semantics().len(), 1);
+}
+
+/// A layout-only parent creates no semantic node, so its semantic children
+/// are all roots. Each one must be published, not only the first.
+#[test]
+fn every_top_level_semantic_node_is_a_root() {
+    let labeled = |key: u64, label: &str| {
+        Widget::from(Text::new(label).text_direction(incular_widgets::TextDirection::Ltr))
+            .with_key(key)
+            .semantics(ExplicitSemantics::new(SemanticRole::Group).label(label.to_owned()))
+    };
+    let build = |labels: &[(u64, &str)]| {
+        Widget::from(Column::new(
+            labels
+                .iter()
+                .map(|&(key, label)| labeled(key, label))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    let root_labels = |tree: &WidgetTree| -> Vec<String> {
+        let semantics = tree.semantics();
+        semantics
+            .roots()
+            .iter()
+            .map(|id| {
+                semantics
+                    .node(*id)
+                    .expect("live root")
+                    .label
+                    .clone()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let parentless = |tree: &WidgetTree| {
+        let semantics = tree.semantics();
+        let mut parentless: Vec<_> = semantics
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| !semantics.iter().any(|(_, node)| node.children.contains(id)))
+            .collect();
+        parentless.sort_by_key(|id| id.0);
+        let mut roots = semantics.roots().to_vec();
+        roots.sort_by_key(|id| id.0);
+        assert_eq!(parentless, roots, "every parentless node is a root");
+    };
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+            .expect("layout forest");
+        tree.update_semantics();
+        parentless(tree);
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(build(&[(1, "a"), (2, "b"), (3, "c")]))
+        .expect("mount forest");
+    frame(&mut tree);
+    assert_eq!(root_labels(&tree), ["a", "b", "c"]);
+    let first = tree.semantics().root().expect("designated root");
+    assert_eq!(tree.semantics().roots()[0], first);
+
+    tree.update(root, build(&[(3, "c"), (1, "a")])).unwrap();
+    frame(&mut tree);
+    assert_eq!(root_labels(&tree), ["c", "a"]);
+    assert!(tree.semantics().roots().contains(&first));
+
+    // A semantic parent turns the former roots into its children.
+    tree.update(
+        root,
+        build(&[(3, "c"), (1, "a")])
+            .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("parent")),
+    )
+    .unwrap();
+    frame(&mut tree);
+    assert_eq!(root_labels(&tree), ["parent"]);
+
+    tree.set_semantics_enabled(false);
+    assert!(tree.semantics().roots().is_empty());
 }

@@ -3,9 +3,10 @@
 //! Wrap flows children into runs bounded by the main-axis maximum, with
 //! `spacing` inside a run and `run_spacing` between runs; alignment
 //! distributes leftover main space and the vertical/text directions
-//! reverse visual order. Table places row-major cells in max-content
-//! columns with max-content row heights; `columns` floors at one and
-//! ragged tails fill left to right. Both delegate to `incular-layout`.
+//! reverse visual order. Table places row-major cells in columns (Flutter
+//! defaults to flex columns; these tests opt into intrinsic, max-content
+//! columns) at tight column widths with max-content row heights; `columns`
+//! floors at one and ragged tails fill left to right. Both delegate to `incular-layout`.
 
 use incular_config::{
     Axis, Constraints, TextDirection, VerticalDirection, WrapAlignment, WrapCrossAlignment,
@@ -13,7 +14,7 @@ use incular_config::{
 use incular_core::{Color, Offset, Size};
 use incular_semantics::SemanticRole;
 use incular_widgets::{
-    Semantics, Table, Widget, Wrap,
+    Semantics, Table, TableColumnWidth, Widget, Wrap,
     internal::{ActionId, ElementId, WidgetTree, action},
 };
 
@@ -41,6 +42,7 @@ fn wrap_flows_into_runs_with_spacing() {
     let root = tree
         .mount(
             Wrap::new([box_(60., 20.), box_(60., 20.), box_(60., 20.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .spacing(5.)
                 .into(),
         )
@@ -60,6 +62,7 @@ fn wrap_run_spacing_separates_runs() {
     let root = tree
         .mount(
             Wrap::new([box_(60., 20.), box_(60., 20.), box_(60., 20.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .spacing(5.)
                 .run_spacing(7.)
                 .into(),
@@ -75,7 +78,11 @@ fn wrap_run_spacing_separates_runs() {
 fn wrap_unequal_children_size_cross_to_the_largest() {
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Wrap::new([box_(30., 10.), box_(40., 30.)]).into())
+        .mount(
+            Wrap::new([box_(30., 10.), box_(40., 30.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into(),
+        )
         .expect("mount");
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
@@ -89,6 +96,7 @@ fn wrap_main_alignment_distributes_leftover() {
     let root = tree
         .mount(
             Wrap::new([box_(30., 10.), box_(30., 10.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .alignment(WrapAlignment::SpaceBetween)
                 .into(),
         )
@@ -106,6 +114,7 @@ fn wrap_cross_alignment_places_unequal_heights() {
     let root = tree
         .mount(
             Wrap::new([box_(30., 10.), box_(30., 30.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .cross_axis_alignment(WrapCrossAlignment::End)
                 .into(),
         )
@@ -124,6 +133,7 @@ fn wrap_run_alignment_distributes_extra_cross_space() {
     let root = tree
         .mount(
             Wrap::new([box_(30., 10.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .run_alignment(WrapAlignment::Center)
                 .into(),
         )
@@ -147,22 +157,33 @@ fn wrap_text_direction_reverses_visual_order() {
     assert_eq!(bounds(&tree, kids[0]).0, 0.);
     assert_eq!(bounds(&tree, kids[1]).0, 30.);
 
+    // Flutter 3.41.7 rendering/wrap.dart RenderWrap._areAxesFlipped (rtl =>
+    // flipHorizontal) with WrapAlignment.start: _distributeSpace returns the
+    // free space as leading space when flipped. The run is 30 + 40 = 70 in a
+    // 100px container, so the free space is 30. The last child (40px) starts
+    // at x = 30 and the first child (30px) at x = 70, which ends at the edge.
     tree.update(root, build(TextDirection::Rtl))
         .expect("flip direction");
     tree.layout(Constraints::tight(Size::new(100., 50.)))
         .expect("layout");
     let kids = children_of(&tree, root);
-    assert_eq!(bounds(&tree, kids[0]).0, 40.);
-    assert_eq!(bounds(&tree, kids[1]).0, 0.);
+    assert_eq!(bounds(&tree, kids[0]).0, 70.);
+    assert_eq!(bounds(&tree, kids[1]).0, 30.);
 }
 
 #[test]
 fn wrap_vertical_direction_reverses_runs() {
-    // Vertical axis with Up reverses run order.
+    // Vertical axis with Up. Flutter 3.41.7 rendering/wrap.dart
+    // RenderWrap._areAxesFlipped: for Axis.vertical the main axis flips with
+    // verticalDirection (flipMainAxis = flipVertical). The main-axis flip
+    // orders children within a run bottom-up; run order follows the cross
+    // axis (textDirection), which this scenario does not flip. This scenario
+    // has one run, so the assertions cover the main-axis order.
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
             Wrap::new([box_(30., 40.), box_(30., 40.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .direction(Axis::Vertical)
                 .vertical_direction(VerticalDirection::Up)
                 .into(),
@@ -170,9 +191,13 @@ fn wrap_vertical_direction_reverses_runs() {
         .expect("mount");
     tree.layout(Constraints::tight(Size::new(50., 100.)))
         .expect("layout");
+    // Flutter 3.41.7 rendering/wrap.dart RenderWrap._distributeSpace
+    // (WrapAlignment.start, flipped => leading space = free space). The run is
+    // 40 + 40 = 80 in a 100px container, so the free space is 20. The last
+    // child starts at y = 20 and the first child at y = 60, at the bottom edge.
     let kids = children_of(&tree, root);
-    assert_eq!(bounds(&tree, kids[0]).1, 40.);
-    assert_eq!(bounds(&tree, kids[1]).1, 0.);
+    assert_eq!(bounds(&tree, kids[0]).1, 60.);
+    assert_eq!(bounds(&tree, kids[1]).1, 20.);
 }
 
 #[test]
@@ -181,6 +206,7 @@ fn wrap_unbounded_main_axis_keeps_one_run() {
     let root = tree
         .mount(
             Wrap::new([box_(60., 20.), box_(60., 20.)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .spacing(5.)
                 .into(),
         )
@@ -194,14 +220,20 @@ fn wrap_unbounded_main_axis_keeps_one_run() {
 fn wrap_keyed_reorder_permutes_identities() {
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Wrap::new([keyed(30., 10., 1), keyed(40., 10., 2), keyed(50., 10., 3)]).into())
+        .mount(
+            Wrap::new([keyed(30., 10., 1), keyed(40., 10., 2), keyed(50., 10., 3)])
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into(),
+        )
         .expect("mount");
     tree.layout(Constraints::tight(Size::new(200., 50.)))
         .expect("layout");
     let before = children_of(&tree, root);
     tree.update(
         root,
-        Wrap::new([keyed(50., 10., 3), keyed(30., 10., 1), keyed(40., 10., 2)]).into(),
+        Wrap::new([keyed(50., 10., 3), keyed(30., 10., 1), keyed(40., 10., 2)])
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into(),
     )
     .expect("reorder");
     tree.layout(Constraints::tight(Size::new(200., 50.)))
@@ -232,17 +264,25 @@ fn wrap_builder_defaults_match_default_and_lowering() {
 
 #[test]
 fn table_max_content_columns_and_rows() {
-    // Column widths are max-content; row heights are max-content.
+    // Intrinsic columns are max-content; row heights are max-content.
+    // Flutter 3.41.7 defaults to `FlexColumnWidth` (rendering/table.dart:377),
+    // so max-content columns are opted into with `IntrinsicColumnWidth`. Each
+    // cell is laid out with `BoxConstraints.tightFor(width: widths[x])`
+    // (rendering/table.dart:1375), so a narrower cell fills its column.
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Table::new(2, [box_(30., 10.), box_(50., 20.), box_(40., 15.)]).into())
+        .mount(
+            Table::new(2, [box_(30., 10.), box_(50., 20.), box_(40., 15.)])
+                .default_column_width(TableColumnWidth::Intrinsic)
+                .into(),
+        )
         .expect("mount");
     tree.layout(Constraints::loose(Size::new(300., 300.)))
         .expect("layout");
     // Column 0 is max(30, 40) = 40 from the two rows; column 1 is 50.
     assert_eq!(bounds(&tree, root), (0., 0., 90., 35.));
     let kids = children_of(&tree, root);
-    assert_eq!(bounds(&tree, kids[0]), (0., 0., 30., 10.));
+    assert_eq!(bounds(&tree, kids[0]), (0., 0., 40., 10.));
     assert_eq!(bounds(&tree, kids[1]), (40., 0., 50., 20.));
     assert_eq!(bounds(&tree, kids[2]), (0., 20., 40., 15.));
 }
@@ -263,6 +303,7 @@ fn table_ragged_tail_fills_left_to_right() {
                     box_(20., 5.),
                 ],
             )
+            .default_column_width(TableColumnWidth::Intrinsic)
             .into(),
         )
         .expect("mount");
@@ -270,21 +311,31 @@ fn table_ragged_tail_fills_left_to_right() {
         .expect("layout");
     let kids = children_of(&tree, root);
     assert_eq!(kids.len(), 5);
-    assert_eq!(bounds(&tree, kids[4]), (0., 35., 20., 5.));
+    // The tail cell takes column 0's tight 40px width (table.dart:1375).
+    assert_eq!(bounds(&tree, kids[4]), (0., 35., 40., 5.));
 }
 
 #[test]
 fn table_columns_change_reconfigures_rows() {
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Table::new(2, [box_(30., 10.), box_(50., 20.)]).into())
+        .mount(
+            Table::new(2, [box_(30., 10.), box_(50., 20.)])
+                .default_column_width(TableColumnWidth::Intrinsic)
+                .into(),
+        )
         .expect("mount");
     tree.layout(Constraints::loose(Size::new(300., 300.)))
         .expect("layout");
     assert_eq!(bounds(&tree, root), (0., 0., 80., 20.));
 
-    tree.update(root, Table::new(1, [box_(30., 10.), box_(50., 20.)]).into())
-        .expect("reconfigure columns");
+    tree.update(
+        root,
+        Table::new(1, [box_(30., 10.), box_(50., 20.)])
+            .default_column_width(TableColumnWidth::Intrinsic)
+            .into(),
+    )
+    .expect("reconfigure columns");
     tree.layout(Constraints::loose(Size::new(300., 300.)))
         .expect("layout");
     // One column: two rows, width is the max cell.
@@ -298,7 +349,11 @@ fn table_columns_floor_at_one_and_cells_replace() {
     // Zero columns floors to one.
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Table::new(0, [box_(10., 10.), box_(20., 20.)]).into())
+        .mount(
+            Table::new(0, [box_(10., 10.), box_(20., 20.)])
+                .default_column_width(TableColumnWidth::Intrinsic)
+                .into(),
+        )
         .expect("mount");
     tree.layout(Constraints::loose(Size::new(300., 300.)))
         .expect("layout");
@@ -308,7 +363,9 @@ fn table_columns_floor_at_one_and_cells_replace() {
     let before = children_of(&tree, root);
     tree.update(
         root,
-        Table::new(1, [box_(10., 10.), box_(20., 20.), box_(5., 5.)]).into(),
+        Table::new(1, [box_(10., 10.), box_(20., 20.), box_(5., 5.)])
+            .default_column_width(TableColumnWidth::Intrinsic)
+            .into(),
     )
     .expect("replace cells");
     tree.layout(Constraints::loose(Size::new(300., 300.)))
@@ -317,7 +374,9 @@ fn table_columns_floor_at_one_and_cells_replace() {
     assert_eq!(after.len(), 3);
     assert_eq!(after[0], before[0]);
     assert_eq!(after[1], before[1]);
-    assert_eq!(bounds(&tree, after[2]), (0., 30., 5., 5.));
+    // The single intrinsic column is 20px wide and every cell is laid out
+    // at that tight width (Flutter rendering/table.dart:1375).
+    assert_eq!(bounds(&tree, after[2]), (0., 30., 20., 5.));
 }
 
 #[test]
@@ -341,6 +400,7 @@ fn wrap_and_table_hit_and_semantics_follow_layout() {
             action(Size::new(60., 20.), Color::WHITE, ActionId(2)),
             action(Size::new(60., 20.), Color::WHITE, ActionId(3)),
         ])
+        .text_direction(incular_widgets::TextDirection::Ltr)
         .spacing(5.)
         .into(),
     )
@@ -374,6 +434,7 @@ fn wrap_and_table_hit_and_semantics_follow_layout() {
                 cell(40., 15., "c"),
             ],
         )
+        .default_column_width(TableColumnWidth::Intrinsic)
         .into(),
     )
     .expect("mount");

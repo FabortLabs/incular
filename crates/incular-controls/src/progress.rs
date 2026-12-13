@@ -11,17 +11,21 @@ use incular_widgets::internal::{AnimationRetargetBridge, ExplicitSemantics};
 use incular_widgets::{
     AnimationController, BorderRadius, BoxDecoration, Container, Positioned, Stack, Widget,
 };
+use smart_default::SmartDefault;
 use std::{cell::Cell, rc::Rc, time::Duration};
 use typed_builder::TypedBuilder;
 
-#[derive(Clone, TypedBuilder)]
+#[derive(Clone, TypedBuilder, SmartDefault)]
 pub struct Root {
+    #[default(Some(0.))]
     #[builder(default = Some(0.), setter(strip_option))]
     value: Option<f32>,
     #[builder(default = 0.)]
     min: f32,
+    #[default(1.)]
     #[builder(default = 1.)]
     max: f32,
+    #[default(180.)]
     #[builder(default = 180., setter(transform = |width: f32| width.max(0.)))]
     width: f32,
     #[builder(default, setter(transform = |height: f32| Some(height.max(0.))))]
@@ -30,20 +34,6 @@ pub struct Root {
     label: Option<String>,
     #[builder(default, setter(strip_option, into))]
     child: Option<Widget>,
-}
-
-impl Default for Root {
-    fn default() -> Self {
-        Self {
-            value: Some(0.),
-            min: 0.,
-            max: 1.,
-            width: 180.,
-            height: None,
-            label: None,
-            child: None,
-        }
-    }
 }
 
 impl Root {
@@ -205,7 +195,7 @@ impl From<Root> for Widget {
             let revision = Rc::new(Cell::new(0_u64));
             let value_for_build = value.clone();
             let controller_for_build = controller.clone();
-            let animated = Widget::stateful_layout_builder(revision.clone(), move |context, _| {
+            let animated = Widget::stateful_builder(revision.clone(), move |context| {
                 let theme = crate::theme::current_control_theme(context);
                 value_for_build.build_with_phase(&theme, controller_for_build.value())
             });
@@ -222,7 +212,7 @@ impl From<Root> for Widget {
                 animated,
             );
         }
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)
         }))

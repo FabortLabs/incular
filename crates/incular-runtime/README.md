@@ -62,6 +62,14 @@ motion, and input capability. `BuildContext` records typed field reads so an
 unrelated environment change does not rebuild the root just because, for
 example, it only reads text scale.
 
+## Flutter system channel
+
+Opt-in Flutter-compatible embedders can register a fully constructed
+application with `Application::bind_flutter_system_channel`. Pass the existing
+`FlutterInboundMessenger` so packets buffered before startup drain on the
+host's microtask queue. The messenger does not keep the application alive.
+Use the normal native host events when no Flutter channel is needed.
+
 ## Multi-window runtime
 
 An `Application` owns exactly one Tokio runtime and can own many retained
@@ -212,6 +220,13 @@ service lifetime must opt into `KeepRunning`. `Application::debug_dump` and
 per-window diagnostics expose frame, input, metric, retained-tree, semantics,
 and stale-command state without leaking native details.
 
+## Flutter-compatible text input
+
+Flutter-compatible embedders can route complete editing-state updates to
+`Runtime::handle_flutter_text_input_editing_call`. It checks the active
+client and converts valid UTF-16 boundaries before applying a native edit.
+Malformed ranges never change stored text, selection, or composition.
+
 ## Opt-in state restoration
 
 The default file-backed restoration store resolves its persistent location with
@@ -263,3 +278,22 @@ factories safely; it does not restore arbitrary window position or DPI. A user
 closing an auxiliary restorable window removes it from the next session, while
 application shutdown preserves active descriptors. Restoration storage is not
 encrypted: never place passwords, tokens, or other secrets in it.
+
+`Runtime::hardware_keyboard()` reports physical positions, portable logical
+keys, and lock toggles observed so far. The runtime updates it before routing
+the event to the widget tree.
+
+Register a window-wide handler with `Runtime::add_hardware_key_handler` and
+keep its subscription alive. Every handler and the focused keyboard scope
+receive the event before unhandled events fall back to editing or traversal.
+
+`Runtime::set_keyboard_event_debug_listener` enables diagnostics for delivered
+key events, including pressed state before/after and irregular transitions.
+
+## Accessibility demand
+
+Native hosts request semantics per window. An application or inspector can
+call `Application::ensure_semantics(window)` and keep the returned handle to
+request the same tree. Dropping one handle does not override another handle or
+a native request. `on_semantics_enabled_changed` reports transitions of the
+combined state. The next accessibility frame publishes or releases nodes.

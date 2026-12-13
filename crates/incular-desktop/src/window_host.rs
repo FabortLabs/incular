@@ -4,9 +4,10 @@ use crate::{
     input::WindowInputState, pointer::NativeCursorCoordinator,
 };
 use accesskit_winit::Adapter as AccessKitAdapter;
-use incular_accessibility::AccessKitProjection;
-use incular_platform::{NoopContentSensitivityBackend, WindowId as IncularWindowId, WindowMetrics};
-use incular_wgpu::WgpuRenderer;
+use incular_accessibility::{AccessKitProjection, MobileAccessibilityProjection};
+use incular_host::HostSurface;
+use incular_platform::{NoopContentSensitivityBackend, WindowId};
+use incular_runtime::{Application, SemanticsHandle};
 use std::sync::Arc;
 use winit::window::Window;
 /// One AccessKit adapter/projection pair belongs to exactly one native window.
@@ -15,19 +16,65 @@ pub(crate) struct NativeAccessibilityState {
     pub(crate) adapter: AccessKitAdapter,
     pub(crate) projection: AccessKitProjection,
     pub(crate) active: bool,
+    pub(crate) service: ServiceAccessibility,
+}
+
+/// The platform service (e.g. a browser page) and AccessKit are independent
+/// consumers of the same retained semantics. One must not deactivate the
+/// tree on behalf of the other.
+#[derive(Default)]
+pub(crate) struct ServiceAccessibility {
+    projection: MobileAccessibilityProjection,
+    demand: Option<SemanticsHandle>,
+}
+
+impl ServiceAccessibility {
+    /// Returns true only when a new consumer needs its initial snapshot.
+    pub(crate) fn activate(&mut self, application: &mut Application, id: WindowId) -> bool {
+        if self.demand.is_some() {
+            return false;
+        }
+        let Some(demand) = application.ensure_semantics(id) else {
+            return false;
+        };
+        self.projection.activate();
+        self.demand = Some(demand);
+        true
+    }
+
+    pub(crate) fn projection(&mut self) -> Option<&mut MobileAccessibilityProjection> {
+        self.demand.as_ref().map(|_| &mut self.projection)
+    }
 }
 pub(crate) struct NativeWindowState {
-    pub(crate) id: IncularWindowId,
-    pub(crate) renderer: WgpuRenderer,
-    pub(crate) retry: crate::presentation::PresentationRetry,
-    pub(crate) metrics: WindowMetrics,
+    pub(crate) surface: HostSurface,
     pub(crate) input: WindowInputState,
     pub(crate) native_cursor: NativeCursorCoordinator,
     pub(crate) environment: DesktopEnvironmentProvider,
     pub(crate) external_file_drag: ExternalFileDragState,
     pub(crate) accessibility: NativeAccessibilityState,
     pub(crate) content_sensitivity: NoopContentSensitivityBackend,
+    /// Runtime stats of frames queued on the compositor thread, oldest
+    /// first, recorded to DevTools as each one settles.
+    #[cfg(feature = "devtools")]
+    pub(crate) pending_frames: std::collections::VecDeque<incular_runtime::FrameStats>,
+    /// Set while a window that should be visible stays hidden until its
+    /// first frame, as Flutter's Windows and Linux runners do; the deadline
+    /// shows it anyway if that frame never comes.
+    pub(crate) reveal_deadline: Option<incular_core::time::Instant>,
     /// Must outlive every field that was created from this window's raw
     /// handles. Struct fields drop in declaration order, so keep it last.
     pub(crate) window: Arc<Window>,
+}
+
+impl NativeWindowState {
+    /// Shows a window held hidden for its first frame. Returns whether it
+    /// was waiting.
+    pub(crate) fn reveal(&mut self) -> bool {
+        if self.reveal_deadline.take().is_none() {
+            return false;
+        }
+        self.window.set_visible(true);
+        true
+    }
 }

@@ -1,0 +1,464 @@
+//! Text boundaries used by keyboard caret movement and deletion.
+//!
+//! Character, word, paragraph, and document boundaries use the unchanged
+//! UTF-8 text. A line boundary additionally depends on the layout.
+//! This mirrors Flutter's logical boundaries without exposing UTF-16 indices.
+
+use std::{cell::RefCell, rc::Rc};
+
+use icu_properties::{
+    CodePointMapData,
+    props::{GeneralCategory, GraphemeClusterBreak},
+};
+use icu_segmenter::options::WordBreakInvariantOptions;
+use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
+
+use crate::{TextGeometry, TextLineRef, TextRange};
+
+type WordBreaks = Rc<dyn Fn(&str) -> Option<Vec<usize>>>;
+
+thread_local! {
+    static WORD_SEGMENTER: RefCell<Option<WordBreaks>> = const { RefCell::new(None) };
+}
+
+/// Replaces word segmentation on the calling (UI) thread. `segment` returns
+/// the ascending UTF-8 byte offsets of a text's word boundaries, including
+/// `0` and its length, or `None` to use the built-in segmenter.
+///
+/// The built-in segmenter follows UAX #29 everywhere. On native targets it
+/// also segments Chinese, Japanese, Thai, Lao, Khmer and Burmese with ICU's
+/// word dictionaries. The web host supplies the browser's word segmenter.
+pub fn set_word_segmenter(segment: impl Fn(&str) -> Option<Vec<usize>> + 'static) {
+    WORD_SEGMENTER.set(Some(Rc::new(segment)));
+}
+
+fn word_boundaries(text: &str) -> Vec<usize> {
+    if let Some(segment) = WORD_SEGMENTER.with_borrow(Clone::clone)
+        && let Some(boundaries) = segment(text)
+    {
+        return boundaries;
+    }
+    #[cfg(all(target_os = "windows", not(feature = "bundled-dictionaries")))]
+    if !text.is_ascii()
+        && let Some(boundaries) = crate::windows_segmentation::word_boundaries(text)
+    {
+        return boundaries;
+    }
+    #[cfg(any(
+        feature = "bundled-dictionaries",
+        not(any(target_os = "windows", target_arch = "wasm32"))
+    ))]
+    let segmenter = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+    #[cfg(all(
+        not(feature = "bundled-dictionaries"),
+        any(target_os = "windows", target_arch = "wasm32")
+    ))]
+    let segmenter =
+        WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
+    segmenter.segment_str(text).collect()
+}
+
+/// The string-only boundary kinds a caret can move or delete by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TextBoundaryKind {
+    /// Grapheme clusters (`CharacterBoundary`).
+    Character,
+    /// Words with spaces and punctuation skipped (`moveByWordBoundary`).
+    Word,
+    /// Paragraphs ended by a line terminator (`ParagraphBoundary`).
+    Paragraph,
+    /// The whole text (`DocumentBoundary`).
+    Document,
+}
+
+impl TextBoundaryKind {
+    /// Flutter's `TextBoundary.getLeadingTextBoundaryAt`: the boundary at or
+    /// before `position`, or `None` when there is none.
+    #[must_use]
+    pub fn leading_at(self, text: &str, position: isize) -> Option<usize> {
+        match self {
+            Self::Character => character_at(text, position).0,
+            Self::Word => word_leading(text, position),
+            Self::Paragraph => paragraph_leading(text, position),
+            Self::Document => (position >= 0).then_some(0),
+        }
+    }
+
+    /// Flutter's `TextBoundary.getTrailingTextBoundaryAt`: the boundary after
+    /// `position`, or `None` when there is none.
+    #[must_use]
+    pub fn trailing_at(self, text: &str, position: isize) -> Option<usize> {
+        match self {
+            Self::Character => character_at(text, position).1,
+            Self::Word => word_trailing(text, position),
+            Self::Paragraph => paragraph_trailing(text, position),
+            Self::Document => {
+                (position < 0 || (position as usize) < text.len()).then_some(text.len())
+            }
+        }
+    }
+
+    /// Returns both endpoints, using `None` for an unavailable side rather
+    /// than Flutter's negative sentinel. Offsets are UTF-8 byte positions.
+    #[must_use]
+    pub fn at(self, text: &str, position: isize) -> (Option<usize>, Option<usize>) {
+        if self == Self::Character {
+            return character_at(text, position);
+        }
+        (
+            self.leading_at(text, position),
+            self.trailing_at(text, position),
+        )
+    }
+
+    /// Flutter's `_moveBeyondTextBoundary`: the closest boundary to `extent`
+    /// that is not `extent` itself (unless already at the start or end of the
+    /// text), in the given direction.
+    #[must_use]
+    pub fn move_beyond(self, text: &str, extent: usize, forward: bool) -> usize {
+        let extent = text.floor_char_boundary(extent);
+        if forward {
+            self.trailing_at(text, extent as isize)
+                .unwrap_or(text.len())
+        } else {
+            // x - 1 avoids getting stuck at a boundary that maps to itself.
+            self.leading_at(text, previous_unit(text, extent))
+                .unwrap_or(0)
+        }
+    }
+}
+
+/// Logical boundaries of already laid-out lines. A hard line terminator
+/// belongs to the preceding line for selection, but is excluded from the
+/// returned text range.
+pub struct LineBoundary<'a> {
+    layout: &'a dyn TextGeometry,
+}
+
+impl<'a> LineBoundary<'a> {
+    #[must_use]
+    pub fn new(layout: &'a dyn TextGeometry) -> Self {
+        Self { layout }
+    }
+
+    /// Returns the containing line, clamping negative input to the start.
+    #[must_use]
+    pub fn at(&self, position: isize) -> Option<TextRange> {
+        let line = self.line_at(position)?;
+        Some(TextRange::new(line.start(), line.caret_end()))
+    }
+
+    /// Returns the measured line corresponding to the logical boundary.
+    #[must_use]
+    pub fn line_at(&self, position: isize) -> Option<TextLineRef<'a>> {
+        let position = position.max(0) as usize;
+        let shaped = self
+            .layout
+            .get_line(self.layout.line_for_offset(position))?;
+        if shaped.start() <= position && position <= shaped.caret_end() {
+            return Some(shaped);
+        }
+        // line_for_offset uses half-open shaped ranges. A hard break can
+        // start at caret_end even though it has no glyph in that range.
+        let mut low = 0;
+        let mut high = self.layout.line_count();
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.layout.get_line(middle)?.start() <= position {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let line = self.layout.get_line(low.checked_sub(1)?)?;
+        (position <= line.caret_end()).then_some(line)
+    }
+
+    /// Returns no leading boundary before the start of the text.
+    #[must_use]
+    pub fn leading_at(&self, position: isize) -> Option<usize> {
+        if position < 0 {
+            return None;
+        }
+        self.at(position).map(|range| range.start)
+    }
+
+    /// Returns the last text position on the containing line.
+    #[must_use]
+    pub fn trailing_at(&self, position: isize) -> Option<usize> {
+        self.at(position).map(|range| range.end)
+    }
+}
+
+/// The byte offset one character before `offset`, or -1 at the start.
+fn previous_unit(text: &str, offset: usize) -> isize {
+    text[..offset]
+        .char_indices()
+        .next_back()
+        .map_or(-1, |(index, _)| index as isize)
+}
+
+fn clamp_position(text: &str, position: isize) -> usize {
+    text.floor_char_boundary(position.max(0) as usize)
+}
+
+// ----- Character -----
+
+fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
+    if position < 0 {
+        return (None, Some(0));
+    }
+    let position = clamp_position(text, position);
+    if position >= text.len() {
+        return (Some(text.len()), None);
+    }
+    let start = grapheme_scan_start(text, position);
+    let mut leading = start;
+    for relative in GraphemeClusterSegmenter::new().segment_str(&text[start..]) {
+        let boundary = start + relative;
+        if boundary > position {
+            return (Some(leading), Some(boundary));
+        }
+        leading = boundary;
+    }
+    (Some(leading), Some(text.len()))
+}
+
+// ICU segments forward. Restart only at a guaranteed break under UAX #29:
+// after LF (GB4), or between two ordinary scalars (GB999). Neither can
+// split a CRLF, Indic conjunct, emoji sequence or regional-indicator pair.
+fn grapheme_scan_start(text: &str, position: usize) -> usize {
+    let classes = CodePointMapData::<GraphemeClusterBreak>::new();
+    let mut right = classes.get(
+        text[position..]
+            .chars()
+            .next()
+            .expect("position is inside the text"),
+    );
+    // Bound the extra work on runs with no easy break. A fixed-size suffix
+    // alone would lose context, so fall back to the full string in that case.
+    for (index, c) in text[..position].char_indices().rev().take(32) {
+        let left = classes.get(c);
+        if left == GraphemeClusterBreak::LF
+            || (left == GraphemeClusterBreak::Other && right == GraphemeClusterBreak::Other)
+        {
+            return index + c.len_utf8();
+        }
+        right = left;
+    }
+    0
+}
+
+// ----- Word -----
+
+fn is_newline(c: char) -> bool {
+    // WordBoundary._isNewline: a carriage return is not a hard line break.
+    matches!(
+        c,
+        '\u{000A}' | '\u{0085}' | '\u{000B}' | '\u{000C}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+fn is_space_separator_or_punctuation(c: char) -> bool {
+    matches!(
+        CodePointMapData::<GeneralCategory>::new().get(c),
+        GeneralCategory::SpaceSeparator
+            | GeneralCategory::ConnectorPunctuation
+            | GeneralCategory::DashPunctuation
+            | GeneralCategory::OpenPunctuation
+            | GeneralCategory::ClosePunctuation
+            | GeneralCategory::InitialPunctuation
+            | GeneralCategory::FinalPunctuation
+            | GeneralCategory::OtherPunctuation
+    )
+}
+
+/// `Paragraph.getWordBoundary`: the UAX #29 word containing `position`.
+fn word_range_at(text: &str, position: usize) -> (usize, usize) {
+    let mut start = 0;
+    let mut end = text.len();
+    for boundary in word_boundaries(text) {
+        if boundary <= position {
+            start = boundary;
+        } else {
+            end = boundary;
+            break;
+        }
+    }
+    if position >= text.len() {
+        start = text.len();
+    }
+    (start, end)
+}
+
+/// `WordBoundary._skipSpacesAndPunctuations`: whether a word-break `offset`
+/// is a place a word move may stop at. Breaks next to spaces or punctuation
+/// are skipped, except where a hard break (text edge, newline) applies.
+fn stops_at(text: &str, offset: usize, forward: bool) -> bool {
+    let before = text[..offset].chars().next_back();
+    let after = text[offset..].chars().next();
+    // "inner" is the character before the break in the search direction.
+    let (inner, outer) = if forward {
+        (before, after)
+    } else {
+        (after, before)
+    };
+    let hard_break = match (inner, outer) {
+        (Some(inner), Some(outer)) => is_newline(inner) || is_newline(outer),
+        _ => true,
+    };
+    hard_break || inner.is_some_and(|c| !is_space_separator_or_punctuation(c))
+}
+
+fn word_leading(text: &str, position: isize) -> Option<usize> {
+    let mut position = position;
+    loop {
+        if position < 0 {
+            return None;
+        }
+        let (start, _) = word_range_at(text, clamp_position(text, position));
+        if stops_at(text, start, false) {
+            return Some(start);
+        }
+        position = start as isize - 1;
+    }
+}
+
+fn word_trailing(text: &str, position: isize) -> Option<usize> {
+    let mut position = clamp_position(text, position);
+    loop {
+        let (_, end) = word_range_at(text, position);
+        if stops_at(text, end, true) {
+            return Some(end);
+        }
+        position = end;
+    }
+}
+
+// ----- Paragraph -----
+
+fn is_line_terminator(c: char) -> bool {
+    matches!(
+        c,
+        '\u{000A}' | '\u{000B}' | '\u{000C}' | '\u{000D}' | '\u{0085}' | '\u{2028}' | '\u{2029}'
+    )
+}
+
+fn paragraph_leading(text: &str, position: isize) -> Option<usize> {
+    if position < 0 || text.is_empty() {
+        return None;
+    }
+    let position = clamp_position(text, position);
+    if position >= text.len() {
+        return Some(text.len());
+    }
+    if position == 0 {
+        return Some(0);
+    }
+    let mut index = position;
+    let char_at = |index: usize| text[index..].chars().next();
+    let char_before = |index: usize| text[..index].chars().next_back();
+    // A CRLF pair counts as one terminator: step back over both.
+    if index > 1 && char_at(index) == Some('\n') && char_before(index) == Some('\r') {
+        index = previous_unit(text, index - 1).max(0) as usize;
+    } else if char_at(index).is_some_and(is_line_terminator) {
+        index = previous_unit(text, index).max(0) as usize;
+    }
+    while index > 0 {
+        if let Some(c) = char_at(index)
+            && is_line_terminator(c)
+        {
+            return Some(index + c.len_utf8());
+        }
+        index = previous_unit(text, index).max(0) as usize;
+    }
+    Some(0)
+}
+
+fn paragraph_trailing(text: &str, position: isize) -> Option<usize> {
+    if text.is_empty() {
+        return None;
+    }
+    if position < 0 {
+        return Some(0);
+    }
+    let position = clamp_position(text, position);
+    if position >= text.len() {
+        return None;
+    }
+    let mut index = position;
+    loop {
+        let c = text[index..].chars().next()?;
+        if is_line_terminator(c) {
+            // A CRLF pair ends the paragraph after both characters.
+            let next = index + c.len_utf8();
+            return Some(if c == '\r' && text[next..].starts_with('\n') {
+                next + 1
+            } else {
+                next
+            });
+        }
+        index += c.len_utf8();
+        if index == text.len() {
+            return Some(index);
+        }
+    }
+}
+
+/// Flutter's `TextPainter.getWordBoundary`: the UAX #29 word segment that
+/// contains `offset` (whitespace and punctuation runs are segments too), as
+/// a `(start, end)` byte range. An offset at the end of the text yields the
+/// empty range there.
+#[must_use]
+pub fn word_boundary_at(text: &str, offset: usize) -> (usize, usize) {
+    let offset = text.floor_char_boundary(offset);
+    if offset >= text.len() {
+        return (text.len(), text.len());
+    }
+    let boundaries = word_boundaries(text);
+    let mut start = 0;
+    for boundary in boundaries {
+        if boundary > offset {
+            return (start, boundary);
+        }
+        start = boundary;
+    }
+    (start, text.len())
+}
+
+/// The next/previous visible word's beginning for an assistive cursor move.
+#[doc(hidden)]
+#[must_use]
+pub fn accessibility_word_cursor(text: &str, offset: usize, forward: bool) -> Option<usize> {
+    let offset = text.floor_char_boundary(offset);
+    let boundaries = word_boundaries(text);
+    let current = boundaries
+        .partition_point(|&boundary| boundary <= offset)
+        .saturating_sub(1);
+    let visible_word = |pair: &&[usize]| {
+        text.get(pair[0]..pair[1])
+            .is_some_and(|word| word.chars().any(|c| !is_layout_whitespace(c)))
+    };
+    if forward {
+        boundaries.windows(2).skip(current + 1).find(visible_word)
+    } else {
+        boundaries.windows(2).take(current).rev().find(visible_word)
+    }
+    .map(|word| word[0])
+}
+
+/// Flutter's `TextLayoutMetrics.isWhitespace` for one character.
+#[must_use]
+pub const fn is_layout_whitespace(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0009..=0x000D
+            | 0x001C..=0x0020
+            | 0x00A0
+            | 0x1680
+            | 0x2000..=0x200A
+            | 0x202F
+            | 0x205F
+            | 0x3000
+    )
+}

@@ -19,9 +19,31 @@ use incular_widgets::{
 };
 use std::time::{Duration, Instant};
 
+fn grid_key(index: usize) -> incular_widgets::internal::Key {
+    incular_widgets::internal::Key::Value(850_000 + index as u64)
+}
+
+fn grid_cell(index: usize) -> Widget {
+    Widget::box_(Size::new(80., 40.), Color::WHITE).with_key(grid_key(index))
+}
+
 fn grid_boxes(count: usize) -> Vec<Widget> {
+    (0..count).map(grid_cell).collect()
+}
+
+fn mounted_grid_cells(
+    tree: &WidgetTree,
+    count: usize,
+) -> Vec<incular_widgets::internal::ElementId> {
     (0..count)
-        .map(|_| Widget::box_(Size::new(80., 40.), Color::WHITE))
+        .filter_map(|index| tree.element_with_key(&grid_key(index)))
+        .collect()
+}
+
+fn grid_cell_origins(tree: &WidgetTree, count: usize) -> Vec<Offset> {
+    mounted_grid_cells(tree, count)
+        .iter()
+        .map(|&cell| tree.element_bounds(cell).expect("cell bounds").origin)
         .collect()
 }
 
@@ -43,6 +65,23 @@ fn mount_tight(
     tree.layout(Constraints::tight(Size::new(w, h)))
         .expect("layout");
     root
+}
+
+// Keep the ambient direction while retaining the GridView element for
+// descriptor replacement. Geometry checks resolve the actual tile keys.
+fn mount_grid(
+    tree: &mut WidgetTree,
+    grid: GridView,
+    w: f32,
+    h: f32,
+) -> incular_widgets::internal::ElementId {
+    let scope = mount_tight(
+        tree,
+        incular_widgets::Directionality::new(incular_widgets::TextDirection::Ltr, grid).into(),
+        w,
+        h,
+    );
+    tree.children(scope).expect("grid child")[0]
 }
 
 fn subtree_geometry(
@@ -89,23 +128,17 @@ fn single_child_scroll_view_builder_defaults_match_new() {
 #[test]
 fn grid_view_builder_defaults_match_new() {
     let mut via_builder = WidgetTree::new();
-    let builder_root = mount_tight(
+    let builder_root = mount_grid(
         &mut via_builder,
         GridView::typed_builder()
             .children(grid_boxes(4))
             .grid_delegate(SliverGridDelegate::fixed_cross_axis_count(2))
-            .build()
-            .into(),
+            .build(),
         200.,
         200.,
     );
     let mut via_ctor = WidgetTree::new();
-    let ctor_root = mount_tight(
-        &mut via_ctor,
-        GridView::count(2, grid_boxes(4)).into(),
-        200.,
-        200.,
-    );
+    let ctor_root = mount_grid(&mut via_ctor, GridView::count(2, grid_boxes(4)), 200., 200.);
     // The generated builder with an explicit 2-count delegate lays out
     // exactly like the matching constructor.
     assert_eq!(
@@ -123,6 +156,7 @@ fn single_child_scroll_view_axis_change_reflows() {
             Widget::box_(Size::new(40., 30.), Color::WHITE),
             Widget::box_(Size::new(40., 30.), Color::WHITE),
         ])
+        .text_direction(incular_widgets::TextDirection::Ltr)
     };
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -203,8 +237,8 @@ fn single_child_scroll_view_controller_replacement_isolates_old() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(second.offset(), 0.);
-    assert!(second.jump_to(100.));
+    assert_eq!(second.offset(), 100.);
+    assert!(second.jump_to(120.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     // The detached handle keeps its own record without moving the view.
@@ -212,11 +246,11 @@ fn single_child_scroll_view_controller_replacement_isolates_old() {
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert_eq!(first.offset(), 0.);
-    assert_eq!(second.offset(), 100.);
+    assert_eq!(second.offset(), 120.);
     let kids = tree.children(root).expect("items").to_vec();
     assert_eq!(
         tree.element_bounds(kids[0]).expect("bounds").origin,
-        Offset::new(0., -100.)
+        Offset::new(0., -120.)
     );
 }
 
@@ -253,60 +287,47 @@ fn single_child_scroll_view_physics_replacement_changes_input() {
 #[test]
 fn grid_view_count_lays_rows_and_cells() {
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
-        &mut tree,
-        GridView::count(2, grid_boxes(4)).into(),
-        200.,
-        200.,
-    );
-    let rows = tree.children(root).expect("rows").to_vec();
-    assert_eq!(rows.len(), 2);
-    // Two columns of aspect 1 in 200px: 100px cells in 100px rows.
+    mount_grid(&mut tree, GridView::count(2, grid_boxes(4)), 200., 200.);
     assert_eq!(
-        tree.element_bounds(rows[0]).expect("bounds").size,
-        Size::new(200., 100.)
+        grid_cell_origins(&tree, 4),
+        [
+            Offset::new(0., 0.),
+            Offset::new(100., 0.),
+            Offset::new(0., 100.),
+            Offset::new(100., 100.)
+        ],
     );
-    let cells = tree.children(rows[0]).expect("cells").to_vec();
-    assert_eq!(cells.len(), 2);
-    assert_eq!(
-        tree.element_bounds(cells[0]).expect("bounds").origin,
-        Offset::new(0., 0.)
-    );
-    assert_eq!(
-        tree.element_bounds(cells[1]).expect("bounds").origin,
-        Offset::new(100., 0.)
-    );
-    assert_eq!(
-        tree.element_bounds(rows[1]).expect("bounds").origin,
-        Offset::new(0., 100.)
-    );
+    for cell in mounted_grid_cells(&tree, 4) {
+        assert_eq!(
+            tree.element_bounds(cell).unwrap().size,
+            Size::new(100., 100.)
+        );
+    }
 }
 
 #[test]
 fn grid_view_constructors_agree() {
     // count, max-extent (resolving to 2 columns in 200px), and builder
     // with the same delegate lay out identically.
+    // Flutter 3.41.7 rendering/sliver_grid.dart SliverGridDelegateWithMaxCrossAxisExtent:
+    // crossAxisCount = (crossAxisExtent / maxCrossAxisExtent).ceil(), so 200 / 90 gives 3
+    // columns (66.67px each), not 2. A max extent of 120 gives ceil(200 / 120) = 2 columns
+    // of (200 - 0) / 2 = 100px, which is the scenario this test is meant to cover.
     let mut by_count = WidgetTree::new();
-    let count_root = mount_tight(
-        &mut by_count,
-        GridView::count(2, grid_boxes(4)).into(),
-        200.,
-        200.,
-    );
+    let count_root = mount_grid(&mut by_count, GridView::count(2, grid_boxes(4)), 200., 200.);
     let mut by_extent = WidgetTree::new();
-    let extent_root = mount_tight(
+    let extent_root = mount_grid(
         &mut by_extent,
-        GridView::extent(90., grid_boxes(4)).into(),
+        GridView::extent(120., grid_boxes(4)),
         200.,
         200.,
     );
     let mut by_builder = WidgetTree::new();
-    let builder_root = mount_tight(
+    let builder_root = mount_grid(
         &mut by_builder,
         GridView::builder(4, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
             Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .into(),
+        }),
         200.,
         200.,
     );
@@ -323,17 +344,10 @@ fn grid_view_constructors_agree() {
 #[test]
 fn grid_view_delegate_change_reflows_columns() {
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
-        &mut tree,
-        GridView::count(2, grid_boxes(4)).into(),
-        200.,
-        200.,
-    );
+    let root = mount_grid(&mut tree, GridView::count(2, grid_boxes(4)), 200., 200.);
     let row_height = |tree: &WidgetTree| {
-        tree.element_bounds(tree.children(root).expect("rows")[0])
-            .expect("bounds")
-            .size
-            .height
+        let first = tree.element_with_key(&grid_key(0)).expect("first tile");
+        tree.element_bounds(first).expect("bounds").size.height
     };
     assert_eq!(row_height(&tree), 100.);
     // Three columns of aspect 1 in 200px: 200/3 rows.
@@ -358,12 +372,7 @@ fn grid_view_delegate_change_reflows_columns() {
 #[test]
 fn grid_view_axis_reverse_and_shrink_wrap() {
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
-        &mut tree,
-        GridView::count(2, grid_boxes(4)).into(),
-        200.,
-        200.,
-    );
+    let root = mount_grid(&mut tree, GridView::count(2, grid_boxes(4)), 200., 200.);
     // Horizontal: the same 2-count forms 100x200 columns.
     tree.update(
         root,
@@ -375,20 +384,33 @@ fn grid_view_axis_reverse_and_shrink_wrap() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     assert_eq!(
-        child_origins(&tree, root),
-        vec![Offset::new(0., 0.), Offset::new(100., 0.)]
+        grid_cell_origins(&tree, 4),
+        [
+            Offset::new(0., 0.),
+            Offset::new(0., 100.),
+            Offset::new(100., 0.),
+            Offset::new(100., 100.)
+        ]
     );
-    // Reverse with overflowing content anchors the trailing edge: five
-    // items in two columns are three 100px rows in a 200px viewport.
+    // Flutter 3.41.7 rendering/viewport.dart computeAbsolutePaintOffset,
+    // AxisDirection.up: y = size.height - layoutOffset - paintExtent. Five
+    // items in two columns are three 100px rows in a 200px viewport, so the
+    // first row (layoutOffset 0) sits at the bottom edge: 200 - 0 - 100.
     tree.update(root, GridView::count(2, grid_boxes(5)).reverse(true).into())
         .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
-    assert_eq!(child_origins(&tree, root)[0], Offset::new(0., -100.));
+    assert_eq!(grid_cell_origins(&tree, 5)[0], Offset::new(0., 100.));
     // Shrink-wrap sizes to the 200px content in loose bounds.
     let mut loose = WidgetTree::new();
     let shrink_root = loose
-        .mount(GridView::count(2, grid_boxes(4)).shrink_wrap(true).into())
+        .mount(
+            incular_widgets::Directionality::new(
+                incular_widgets::TextDirection::Ltr,
+                GridView::count(2, grid_boxes(4)).shrink_wrap(true),
+            )
+            .into(),
+        )
         .expect("mount");
     loose
         .layout(Constraints::loose(Size::new(200., 300.)))
@@ -405,14 +427,13 @@ fn grid_view_controller_and_physics_replacement() {
     let second = ScrollController::new();
     let controller = first.clone();
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
+    let root = mount_grid(
         &mut tree,
         GridView::builder(100, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
             Widget::box_(Size::new(80., 40.), Color::WHITE)
         })
         .controller(controller)
-        .physics(ScrollPhysics::clamping())
-        .into(),
+        .physics(ScrollPhysics::clamping()),
         100.,
         100.,
     );
@@ -447,37 +468,39 @@ fn grid_view_controller_and_physics_replacement() {
 #[test]
 fn grid_view_padding_and_cache_lifetime() {
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
+    mount_grid(
         &mut tree,
         GridView::count(2, grid_boxes(4))
             .padding(EdgeInsets::all(10.))
-            .cache_extent(0.)
-            .into(),
+            .cache_extent(0.),
         200.,
         200.,
     );
     // Padding offsets the first row; zero cache keeps the two rows.
-    assert_eq!(child_origins(&tree, root)[0], Offset::new(10., 10.));
+    assert_eq!(grid_cell_origins(&tree, 4)[0], Offset::new(10., 10.));
     // Widening the cache on a large grid materializes more rows, and
     // narrowing it releases them with unmount accounting.
     let mut large = WidgetTree::new();
-    let big = mount_tight(
+    let big = mount_grid(
         &mut large,
-        GridView::builder(100, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .cache_extent(0.)
-        .into(),
+        GridView::builder(
+            100,
+            SliverGridDelegate::fixed_cross_axis_count(2),
+            grid_cell,
+        )
+        .cache_extent(0.),
         100.,
         100.,
     );
-    assert_eq!(large.children(big).expect("rows").len(), 2);
+    assert_eq!(mounted_grid_cells(&large, 100).len(), 4);
     large
         .update(
             big,
-            GridView::builder(100, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-                Widget::box_(Size::new(80., 40.), Color::WHITE)
-            })
+            GridView::builder(
+                100,
+                SliverGridDelegate::fixed_cross_axis_count(2),
+                grid_cell,
+            )
             .cache_extent(500.)
             .into(),
         )
@@ -485,14 +508,16 @@ fn grid_view_padding_and_cache_lifetime() {
     large
         .layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(large.children(big).expect("rows").len(), 12);
+    assert_eq!(mounted_grid_cells(&large, 100).len(), 24);
     let unmounted = large.diagnostics().items_unmounted;
     large
         .update(
             big,
-            GridView::builder(100, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-                Widget::box_(Size::new(80., 40.), Color::WHITE)
-            })
+            GridView::builder(
+                100,
+                SliverGridDelegate::fixed_cross_axis_count(2),
+                grid_cell,
+            )
             .cache_extent(0.)
             .into(),
         )
@@ -500,16 +525,19 @@ fn grid_view_padding_and_cache_lifetime() {
     large
         .layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(large.children(big).expect("rows").len(), 2);
+    assert_eq!(mounted_grid_cells(&large, 100).len(), 4);
     assert!(large.diagnostics().items_unmounted > unmounted);
 }
 
 #[test]
-fn scroll_viewports_always_clip() {
-    // Viewport clipping is unconditional: with no per-view override left,
-    // both viewports still emit exactly one viewport clip.
+fn scroll_viewports_clip_when_their_content_overflows() {
+    // A grid with three rows and an oversized box each paint one clip.
     for widget in [
-        GridView::count(2, grid_boxes(4)).into(),
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            GridView::count(2, grid_boxes(6)),
+        )
+        .into(),
         SingleChildScrollView::new(Widget::box_(Size::new(80., 300.), Color::WHITE)).into(),
     ] {
         let mut tree = WidgetTree::new();
@@ -527,9 +555,8 @@ fn scroll_viewports_always_clip() {
 }
 
 #[test]
-fn animated_list_mounts_items_at_default_extent() {
-    // The animated collection lays resting items out at its 48px default
-    // item extent.
+fn animated_list_mounts_items_at_their_measured_extent() {
+    // A stable row follows its builder, not the unmeasured 48 px estimate.
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
@@ -541,8 +568,8 @@ fn animated_list_mounts_items_at_default_extent() {
         child_origins(&tree, root),
         vec![
             Offset::new(0., 0.),
-            Offset::new(0., 48.),
-            Offset::new(0., 96.)
+            Offset::new(0., 40.),
+            Offset::new(0., 80.)
         ]
     );
 }
@@ -639,7 +666,7 @@ fn animated_list_constructors_and_builders_agree() {
 
 #[test]
 fn animated_list_direction_reverse_cache_and_physics() {
-    // Horizontal lays 48px columns; reverse with overflowing content
+    // Horizontal lays the measured 80 px columns; reverse with overflowing content
     // anchors the trailing edge; the never-scrollable policy gates input
     // (the scroll position itself stays internal to the animated list, so
     // only acceptance is asserted here).
@@ -657,8 +684,8 @@ fn animated_list_direction_reverse_cache_and_physics() {
         child_origins(&tree, root),
         vec![
             Offset::new(0., 0.),
-            Offset::new(48., 0.),
-            Offset::new(96., 0.)
+            Offset::new(80., 0.),
+            Offset::new(160., 0.)
         ]
     );
     assert!(!tree.scroll_at(Offset::new(100., 100.), Offset::new(20., 0.)));
@@ -672,10 +699,11 @@ fn animated_list_direction_reverse_cache_and_physics() {
         200.,
         200.,
     );
-    // Five 48px items are 240px in a 200px viewport: trailing anchor.
+    // Flutter 3.50.0 computeAbsolutePaintOffset, AxisDirection.up: the first
+    // 40 px item (layoutOffset 0) sits at the bottom edge: 200 - 0 - 40 = 160.
     assert_eq!(
         child_origins(&reverse, reverse_root)[0],
-        Offset::new(0., -40.)
+        Offset::new(0., 160.)
     );
 
     let mut cached = WidgetTree::new();
@@ -688,7 +716,7 @@ fn animated_list_direction_reverse_cache_and_physics() {
         100.,
         100.,
     );
-    assert_eq!(cached.children(cache_root).expect("items").len(), 5);
+    assert_eq!(cached.children(cache_root).expect("items").len(), 3);
     cached
         .update(
             cache_root,
@@ -709,19 +737,17 @@ fn animated_grid_direction_reverse_cache_and_physics() {
     // Horizontal fills column-major; reverse with overflowing content
     // anchors the trailing edge; the never-scrollable policy gates input.
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
+    mount_tight(
         &mut tree,
-        AnimatedGrid::new(4, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .scroll_direction(Axis::Horizontal)
-        .physics(ScrollPhysics::clamping().never_scrollable())
-        .into(),
+        AnimatedGrid::new(4, SliverGridDelegate::fixed_cross_axis_count(2), grid_cell)
+            .scroll_direction(Axis::Horizontal)
+            .physics(ScrollPhysics::clamping().never_scrollable())
+            .into(),
         200.,
         200.,
     );
     assert_eq!(
-        child_origins(&tree, root),
+        grid_cell_origins(&tree, 4),
         vec![
             Offset::new(0., 0.),
             Offset::new(0., 100.),
@@ -732,41 +758,42 @@ fn animated_grid_direction_reverse_cache_and_physics() {
     assert!(!tree.scroll_at(Offset::new(100., 100.), Offset::new(20., 0.)));
 
     let mut reverse = WidgetTree::new();
-    let reverse_root = mount_tight(
+    mount_tight(
         &mut reverse,
-        AnimatedGrid::new(6, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .reverse(true)
-        .into(),
+        AnimatedGrid::new(6, SliverGridDelegate::fixed_cross_axis_count(2), grid_cell)
+            .reverse(true)
+            .into(),
         200.,
         200.,
     );
-    // Six cells are three 100px rows in a 200px viewport: trailing anchor.
-    assert_eq!(
-        child_origins(&reverse, reverse_root)[0],
-        Offset::new(0., -100.)
-    );
+    // Flutter 3.41.7 computeAbsolutePaintOffset, AxisDirection.up: six cells
+    // are three 100px rows, and the first row sits at the bottom edge:
+    // 200 - 0 - 100 = 100.
+    assert_eq!(grid_cell_origins(&reverse, 6)[0], Offset::new(0., 100.));
 
     let mut cached = WidgetTree::new();
     let cache_root = mount_tight(
         &mut cached,
-        AnimatedGrid::new(100, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
+        AnimatedGrid::new(
+            100,
+            SliverGridDelegate::fixed_cross_axis_count(2),
+            grid_cell,
+        )
         .controller(AnimatedListController::new(100))
         .cache_extent(0.)
         .into(),
         100.,
         100.,
     );
-    let flat = cached.children(cache_root).expect("items").len();
+    let flat = mounted_grid_cells(&cached, 100).len();
     cached
         .update(
             cache_root,
-            AnimatedGrid::new(100, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-                Widget::box_(Size::new(80., 40.), Color::WHITE)
-            })
+            AnimatedGrid::new(
+                100,
+                SliverGridDelegate::fixed_cross_axis_count(2),
+                grid_cell,
+            )
             .controller(AnimatedListController::new(100))
             .cache_extent(500.)
             .into(),
@@ -775,7 +802,7 @@ fn animated_grid_direction_reverse_cache_and_physics() {
     cached
         .layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert!(cached.children(cache_root).expect("items").len() > flat);
+    assert!(mounted_grid_cells(&cached, 100).len() > flat);
 }
 
 #[test]
@@ -796,16 +823,12 @@ fn animated_grid_mounts_cells_and_delegate_change() {
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
-        AnimatedGrid::new(4, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .into(),
+        AnimatedGrid::new(4, SliverGridDelegate::fixed_cross_axis_count(2), grid_cell).into(),
         200.,
         200.,
     );
-    // Unlike GridView rows, the animated grid exposes cells directly.
     assert_eq!(
-        child_origins(&tree, root),
+        grid_cell_origins(&tree, 4),
         vec![
             Offset::new(0., 0.),
             Offset::new(100., 0.),
@@ -813,18 +836,17 @@ fn animated_grid_mounts_cells_and_delegate_change() {
             Offset::new(100., 100.)
         ]
     );
+    let second = tree.element_with_key(&grid_key(1)).unwrap();
     tree.update(
         root,
-        AnimatedGrid::new(4, SliverGridDelegate::fixed_cross_axis_count(3), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .into(),
+        AnimatedGrid::new(4, SliverGridDelegate::fixed_cross_axis_count(3), grid_cell).into(),
     )
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
-    let cells = tree.children(root).expect("items").to_vec();
+    let cells = mounted_grid_cells(&tree, 4);
     assert_eq!(cells.len(), 4);
+    assert_eq!(cells[1], second);
     assert_eq!(
         tree.element_bounds(cells[1]).expect("bounds").origin,
         Offset::new(200. / 3., 0.)
@@ -838,48 +860,44 @@ fn animated_grid_constructors_and_replacement() {
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
-        AnimatedGrid::new(2, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .controller(first.clone())
-        .into(),
+        AnimatedGrid::new(2, SliverGridDelegate::fixed_cross_axis_count(2), grid_cell)
+            .controller(first.clone())
+            .into(),
         200.,
         200.,
     );
-    assert_eq!(tree.children(root).expect("items").len(), 2);
+    assert_eq!(mounted_grid_cells(&tree, 4).len(), 2);
     for widget in [
-        AnimatedGrid::animated(2, SliverGridDelegate::fixed_cross_axis_count(2), |_, _| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
+        AnimatedGrid::animated(
+            2,
+            SliverGridDelegate::fixed_cross_axis_count(2),
+            |index, _| grid_cell(index),
+        )
         .into(),
         AnimatedGrid::with_animation_builder(
             2,
             SliverGridDelegate::fixed_cross_axis_count(2),
-            |_, _| Widget::box_(Size::new(80., 40.), Color::WHITE),
+            |index, _| grid_cell(index),
         )
         .into(),
-        AnimatedGrid::new(2, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .animation_builder(|_, _| Widget::box_(Size::new(80., 40.), Color::WHITE))
-        .removed_item_builder(|_| Widget::box_(Size::new(80., 40.), Color::WHITE))
-        .into(),
+        AnimatedGrid::new(2, SliverGridDelegate::fixed_cross_axis_count(2), grid_cell)
+            .animation_builder(|index, _| grid_cell(index))
+            .removed_item_builder(|_| Widget::box_(Size::new(80., 40.), Color::WHITE))
+            .into(),
     ] {
         let mut other = WidgetTree::new();
-        let other_root = mount_tight(&mut other, widget, 200., 200.);
-        assert_eq!(other.children(other_root).expect("items").len(), 2);
+        mount_tight(&mut other, widget, 200., 200.);
+        assert_eq!(mounted_grid_cells(&other, 4).len(), 2);
     }
     // Controller replacement swaps the attached item source.
     tree.update(
         root,
-        AnimatedGrid::new(2, SliverGridDelegate::fixed_cross_axis_count(2), |_| {
-            Widget::box_(Size::new(80., 40.), Color::WHITE)
-        })
-        .controller(second.clone())
-        .into(),
+        AnimatedGrid::new(2, SliverGridDelegate::fixed_cross_axis_count(2), grid_cell)
+            .controller(second.clone())
+            .into(),
     )
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
-    assert_eq!(tree.children(root).expect("items").len(), 4);
+    assert_eq!(mounted_grid_cells(&tree, 4).len(), 4);
 }

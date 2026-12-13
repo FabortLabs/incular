@@ -12,13 +12,11 @@
 //! repaint-contained and rebuilds only when the performance hub publishes.
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
+use incular::time::Instant;
 use incular::widgets::internal::{
     Effects, Key, PathView, ScrollView, TranslationController, performance_overlay_placeholder,
 };
-use std::{
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::OnceCell, rc::Rc, time::Duration};
 
 const SCENARIOS: [&str; 15] = [
     "100k widgets",
@@ -38,14 +36,14 @@ const SCENARIOS: [&str; 15] = [
     "doc edit",
 ];
 
-const CANVAS: Color = Color::rgba(11, 16, 27, 255);
-const SURFACE: Color = Color::rgba(22, 30, 45, 255);
-const SURFACE_RAISED: Color = Color::rgba(29, 40, 59, 255);
-const BORDER: Color = Color::rgba(58, 75, 103, 255);
-const PRIMARY: Color = Color::rgba(82, 124, 255, 255);
-const PRIMARY_SOFT: Color = Color::rgba(50, 74, 132, 255);
-const TEXT_PRIMARY: Color = Color::rgba(242, 246, 255, 255);
-const TEXT_MUTED: Color = Color::rgba(157, 174, 201, 255);
+const CANVAS: Color = Color::rgba(30, 27, 25, 255);
+const SURFACE: Color = Color::rgba(46, 40, 35, 255);
+const SURFACE_RAISED: Color = Color::rgba(64, 53, 43, 255);
+const BORDER: Color = Color::rgba(112, 89, 67, 255);
+const PRIMARY: Color = Color::rgba(255, 193, 112, 255);
+const PRIMARY_SOFT: Color = Color::rgba(97, 64, 36, 255);
+const TEXT_PRIMARY: Color = Color::rgba(251, 243, 227, 255);
+const TEXT_MUTED: Color = Color::rgba(202, 184, 157, 255);
 const SUCCESS: Color = Color::rgba(70, 205, 151, 255);
 
 fn gallery_text(value: impl Into<String>, size: f32, color: Color) -> Widget {
@@ -107,7 +105,7 @@ fn scenario_tile(
                 .border(Border::new(1., border))
                 .radius(12.)
                 .into(),
-            gallery_text(label, 15., TEXT_PRIMARY),
+            gallery_text(label, 15., if active { CANVAS } else { TEXT_PRIMARY }),
         ])
         .alignment(Alignment::CENTER),
     )
@@ -224,6 +222,8 @@ fn main() {
 
     let shared_window_count = Signal::new(1_u32);
     let recon_tick = Signal::new(0_u64);
+    let recon_rows = OnceCell::new();
+    let recon_scroll = ScrollController::new();
     let reorder_flip = Signal::new(0_u64);
     let doc_edits = Signal::new(0_u64);
     let gesture_hits = Signal::new(0_u32);
@@ -244,102 +244,107 @@ fn main() {
             minimum_logical_size: Some(Size::new(800., 560.)),
             ..WindowOptions::default()
         },
-        move |cx| {
-            let selected = scenario_for_build.get();
-            let workload = scenario_view(
-                selected,
-                &scenario_for_build,
-                &translation,
-                &shared_window_count,
-                &recon_tick,
-                &reorder_flip,
-                &doc_edits,
-                &gesture_hits,
-                cx,
-            )
-            .into();
-            let navigation = navigation(selected, &scenario_for_build);
-            let header = gallery_header(selected);
-            let scroll = dashboard_scroll.clone();
+        move |cx| -> Widget {
+            let root: Widget = {
+                let selected = scenario_for_build.get();
+                let workload = scenario_view(
+                    selected,
+                    &scenario_for_build,
+                    &translation,
+                    &shared_window_count,
+                    &recon_tick,
+                    &recon_rows,
+                    &recon_scroll,
+                    &reorder_flip,
+                    &doc_edits,
+                    &gesture_hits,
+                    cx,
+                )
+                .into();
+                let navigation = navigation(selected, &scenario_for_build);
+                let header = gallery_header(selected);
+                let scroll = dashboard_scroll.clone();
 
-            let dashboard: Widget = LayoutBuilder::new(move |_, constraints| {
-                let width = constraints.max_width().max(640.);
-                let height = constraints.max_height().max(640.);
-                let content_width = (width - 48.).max(592.);
-                let body_height = (height - 142.).max(640.);
+                let dashboard: Widget = LayoutBuilder::new(move |_, constraints| {
+                    let width = constraints.max_width().max(640.);
+                    let height = constraints.max_height().max(640.);
+                    let content_width = (width - 48.).max(592.);
+                    let body_height = (height - 142.).max(640.);
 
-                let body: Widget = if content_width >= 1_280. {
-                    ConstrainedBox::new(
-                        Constraints::tight(Size::new(content_width, body_height)),
-                        Row::new([
-                            ConstrainedBox::new(
-                                Constraints::tight(Size::new(350., body_height)),
-                                navigation.clone(),
-                            )
-                            .into(),
-                            gap(16., 1.),
-                            Expanded::new(panel(Center::new(workload.clone())))
-                                .flex(3)
+                    let body: Widget = if content_width >= 1_280. {
+                        ConstrainedBox::new(
+                            Constraints::tight(Size::new(content_width, body_height)),
+                            Row::new([
+                                ConstrainedBox::new(
+                                    Constraints::tight(Size::new(350., body_height)),
+                                    navigation.clone(),
+                                )
                                 .into(),
-                            gap(16., 1.),
-                            ConstrainedBox::new(
-                                Constraints::tight(Size::new(380., body_height)),
-                                diagnostics_panel(),
-                            )
-                            .into(),
-                        ]),
-                    )
-                    .into()
-                } else {
-                    ConstrainedBox::new(
-                        Constraints::new(content_width, content_width, 0., f32::INFINITY),
-                        Column::new([
-                            navigation.clone(),
-                            gap(1., 16.),
-                            panel(Center::new(workload.clone())),
-                            gap(1., 16.),
-                            diagnostics_panel(),
-                        ]),
-                    )
-                    .into()
-                };
-
-                SizedBox::from_size(Size::new(width, height))
-                    .child(
-                        DecoratedBox::new(ScrollView::vertical(
-                            scroll.clone(),
-                            Padding::all(
-                                24.,
-                                Column::new([
-                                    ConstrainedBox::new(
-                                        Constraints::new(
-                                            content_width,
-                                            content_width,
-                                            0.,
-                                            f32::INFINITY,
-                                        ),
-                                        header.clone(),
-                                    )
+                                gap(16., 1.),
+                                Expanded::new(panel(Center::new(workload.clone())))
+                                    .flex(3)
                                     .into(),
-                                    gap(1., 16.),
-                                    body,
-                                ]),
-                            ),
-                        ))
-                        .background(CANVAS),
-                    )
-                    .into()
-            })
-            .into();
+                                gap(16., 1.),
+                                ConstrainedBox::new(
+                                    Constraints::tight(Size::new(380., body_height)),
+                                    diagnostics_panel(),
+                                )
+                                .into(),
+                            ]),
+                        )
+                        .into()
+                    } else {
+                        ConstrainedBox::new(
+                            Constraints::new(content_width, content_width, 0., f32::INFINITY),
+                            Column::new([
+                                navigation.clone(),
+                                gap(1., 16.),
+                                panel(Center::new(workload.clone())),
+                                gap(1., 16.),
+                                diagnostics_panel(),
+                            ]),
+                        )
+                        .into()
+                    };
 
-            Stack::new([
-                dashboard,
-                Positioned::new(performance_overlay_placeholder())
-                    .top(500.)
-                    .right(44.)
-                    .into(),
-            ])
-            .into()
+                    SizedBox::from_size(Size::new(width, height))
+                        .child(
+                            DecoratedBox::new(ScrollView::vertical(
+                                scroll.clone(),
+                                Padding::all(
+                                    24.,
+                                    Column::new([
+                                        ConstrainedBox::new(
+                                            Constraints::new(
+                                                content_width,
+                                                content_width,
+                                                0.,
+                                                f32::INFINITY,
+                                            ),
+                                            header.clone(),
+                                        )
+                                        .into(),
+                                        gap(1., 16.),
+                                        body,
+                                    ]),
+                                ),
+                            ))
+                            .background(CANVAS),
+                        )
+                        .into()
+                })
+                .into();
+
+                Stack::new([
+                    dashboard,
+                    Positioned::new(performance_overlay_placeholder())
+                        .top(500.)
+                        .right(44.)
+                        .into(),
+                ])
+                .into()
+            };
+            Directionality::new(TextDirection::Ltr, root).into()
         },
     )
     .expect("valid application");
@@ -347,6 +352,12 @@ fn main() {
     app.set_refresh_rate_hz(Some(60.));
 
     let primary = *app.active_window_ids().first().expect("primary window");
+    app.run_window_frame_at(
+        primary,
+        Constraints::tight(Size::new(1000., 640.)),
+        Instant::now(),
+    )
+    .expect("initial performance gallery frame");
     if let Err(error) = incular::install_performance_overlay(&mut app, primary) {
         eprintln!("performance overlay unavailable: {error:?}");
     }
@@ -361,7 +372,7 @@ fn main() {
 fn schedule_autopilot(app: &mut Application, scenario: Signal<usize>) {
     app.spawn_into(
         async {
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            incular::runtime::sleep(Duration::from_secs(4)).await;
         },
         move |result, runtime| {
             if result.is_ok() {
@@ -375,7 +386,7 @@ fn schedule_autopilot(app: &mut Application, scenario: Signal<usize>) {
 fn schedule_autopilot_tick(runtime: &mut Runtime, scenario: Signal<usize>) {
     runtime.spawn_into(
         async {
-            tokio::time::sleep(Duration::from_secs(4)).await;
+            incular::runtime::sleep(Duration::from_secs(4)).await;
         },
         move |result, runtime| {
             if result.is_ok() {
@@ -386,13 +397,18 @@ fn schedule_autopilot_tick(runtime: &mut Runtime, scenario: Signal<usize>) {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each retained workload takes its own state handle"
+)]
 pub(crate) fn scenario_view(
     selected: usize,
     _scenario: &Signal<usize>,
     translation: &TranslationController,
     shared_window_count: &Signal<u32>,
     recon_tick: &Signal<u64>,
+    recon_rows: &OnceCell<Vec<Widget>>,
+    recon_scroll: &ScrollController,
     reorder_flip: &Signal<u64>,
     doc_edits: &Signal<u64>,
     gesture_hits: &Signal<u32>,
@@ -414,7 +430,14 @@ pub(crate) fn scenario_view(
             Some(opener) => multi_window(shared_window_count, opener),
             None => Widget::from(Text::new("window opening unavailable")),
         },
-        12 => reconciliation_10k(recon_tick),
+        12 => {
+            let rows = recon_rows.get_or_init(|| {
+                (0..10_000)
+                    .map(|index| Widget::from(Text::new(format!("row {index}"))))
+                    .collect()
+            });
+            reconciliation_10k(recon_tick, rows, recon_scroll)
+        }
         13 => keyed_reorder(reorder_flip),
         14 => document_edit(doc_edits),
         _ => Widget::from(Text::new("unknown")),
@@ -436,24 +459,28 @@ fn labeled(title: &str, child: impl Into<Widget>) -> Widget {
     .into()
 }
 
-/// Parent rebuilds every flip; 10k children are byte-identical and must hit
-/// the identical-widget bailout (watch Scan/Bail and Built on the overlay).
-fn reconciliation_10k(ticks: &Signal<u64>) -> Widget {
+/// Parent rebuilds every flip; cached descriptors let reconciliation scan
+/// all 10k children without allocating new labels or replacing the scroll
+/// controller (watch Scan/Bail and Built on the overlay).
+fn reconciliation_10k(
+    ticks: &Signal<u64>,
+    rows: &[Widget],
+    controller: &ScrollController,
+) -> Widget {
     let generation = ticks.get();
-    let rows: Vec<Widget> = (0..10_000)
-        .map(|index| Widget::from(Text::new(format!("row {index}"))))
-        .collect();
     let bump = ticks.clone();
-    let controller = ScrollController::new();
     labeled(
-        "Parent rebuilds; 10k identical children cost ~zero",
+        "Parent rebuilds; unchanged children skip rebuild work",
         Widget::from(Column::new(Vec::<Widget>::from([
             RawMaterialButton::new(format!("rebuild parent (generation {generation})"))
                 .on_press(move || bump.update(|value| *value += 1))
                 .into(),
             viewport(
                 Size::new(680., 460.),
-                ScrollView::vertical(controller, Widget::from(Column::new(rows))),
+                ScrollView::vertical(
+                    controller.clone(),
+                    Widget::from(Column::new(rows.iter().cloned())),
+                ),
             ),
         ]))),
     )
@@ -634,10 +661,12 @@ fn many_images() -> Widget {
             .into()
         })
         .collect();
-    let rows = grid
-        .chunks(10)
-        .map(|chunk| Widget::from(Row::new(chunk.to_vec())))
-        .collect::<Vec<_>>();
+    let mut grid = grid.into_iter();
+    let rows = std::iter::from_fn(|| {
+        let row: Vec<Widget> = grid.by_ref().take(10).collect();
+        (!row.is_empty()).then(|| Widget::from(Row::new(row)))
+    })
+    .collect::<Vec<_>>();
     let controller = ScrollController::new();
     labeled(
         "200 image instances over few textures",
@@ -684,10 +713,12 @@ fn many_paths() -> Widget {
             .into()
         })
         .collect();
-    let rows = grid
-        .chunks(6)
-        .map(|chunk| Widget::from(Row::new(chunk.to_vec())))
-        .collect::<Vec<_>>();
+    let mut grid = grid.into_iter();
+    let rows = std::iter::from_fn(|| {
+        let row: Vec<Widget> = grid.by_ref().take(6).collect();
+        (!row.is_empty()).then(|| Widget::from(Row::new(row)))
+    })
+    .collect::<Vec<_>>();
     let controller = ScrollController::new();
     labeled(
         "120 tessellated vector stars",
@@ -712,20 +743,24 @@ fn gradients() -> Widget {
             (0.5, Color::rgba(90, 255, 140, 255)),
             (1., Color::rgba(90, 140, 255, 255)),
         ]),
+        tile_mode: Default::default(),
     };
     let radial = RadialGradient {
         center: Offset::new(70., 70.),
         radius: 70.,
         stops: stops(&[(0., Color::WHITE), (1., Color::rgba(20, 20, 40, 255))]),
+        tile_mode: Default::default(),
+        focal: None,
+        focal_radius: 0.,
     };
-    let sweep = SweepGradient {
-        center: Offset::new(70., 70.),
-        start_angle: 0.,
-        stops: stops(&[
+    let sweep = SweepGradient::new(
+        Offset::new(70., 70.),
+        0.,
+        stops(&[
             (0., Color::rgba(255, 210, 60, 255)),
             (1., Color::rgba(190, 60, 255, 255)),
         ]),
-    };
+    );
     let rows = Widget::from(Row::new(Vec::<Widget>::from([
         DecoratedBox::new(Widget::box_(Size::new(300., 34.), Color::TRANSPARENT))
             .background(linear)
@@ -815,9 +850,11 @@ fn gesture_stress(hits: &Signal<u32>) -> Widget {
     }
     let display = hits.clone();
     let mut rows: Vec<Widget> = vec![Widget::from(Text::new(format!("taps: {}", display.get())))];
-    for chunk in cells.chunks(6) {
-        rows.push(Widget::from(Row::new(chunk.to_vec())));
-    }
+    let mut cells = cells.into_iter();
+    rows.extend(std::iter::from_fn(|| {
+        let row: Vec<Widget> = cells.by_ref().take(6).collect();
+        (!row.is_empty()).then(|| Widget::from(Row::new(row)))
+    }));
     let controller = ScrollController::new();
     labeled(
         "300 independent gesture regions",
@@ -864,7 +901,10 @@ pub(crate) fn multi_window(shared: &Signal<u32>, manager: WindowOpener) -> Widge
                             title: "Gallery sibling".into(),
                             ..WindowOptions::default()
                         },
-                        move |_cx| shared_counter_window(&sibling_shared),
+                        move |_cx| -> Widget {
+                            let root: Widget = shared_counter_window(&sibling_shared);
+                            Directionality::new(TextDirection::Ltr, root).into()
+                        },
                     );
                     if opened.is_err() {
                         eprintln!("gallery sibling window unavailable");

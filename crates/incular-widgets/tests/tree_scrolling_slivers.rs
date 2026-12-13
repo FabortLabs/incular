@@ -55,7 +55,16 @@ fn scroll_positions_are_logical_clamped_and_clip_the_viewport() {
             Offset::new(0., 70.),
         ]
     );
+    // Flutter `jumpTo` keeps the requested position and `goBallistic(0)` springs
+    // it back to the edge over the following frames (scroll-001).
     assert!(controller.jump_to(10_000.));
+    assert_eq!(controller.offset(), 10_000.);
+    let base = Instant::now();
+    let mut frame = 1;
+    while tree.pump_scroll_flings(base + std::time::Duration::from_millis(16 * frame), false) {
+        frame += 1;
+        assert!(frame < 600, "spring back settles");
+    }
     assert_eq!(controller.offset(), 100.);
     tree.update_compositor(Instant::now())
         .expect("compositor update");
@@ -70,7 +79,15 @@ fn scroll_positions_are_logical_clamped_and_clip_the_viewport() {
             Offset::new(0., 60.),
         ]
     );
+    // A jump before the start is sprung back to the leading edge next frame.
     assert!(controller.jump_to(-1.));
+    assert_eq!(controller.offset(), -1.);
+    let base = Instant::now();
+    let mut frame = 1;
+    while tree.pump_scroll_flings(base + std::time::Duration::from_millis(16 * frame), false) {
+        frame += 1;
+        assert!(frame < 600, "spring back settles");
+    }
     assert_eq!(controller.offset(), 0.);
 }
 
@@ -80,11 +97,14 @@ fn horizontal_scroll_preserves_axis_in_layout_transform_and_hit_testing() {
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
-            incular_widgets::internal::SingleChildScrollView::new(incular_widgets::Row::new(
-                (0..5)
-                    .map(|_| Widget::box_(Size::new(40., 30.), Color::WHITE))
-                    .collect::<Vec<_>>(),
-            ))
+            incular_widgets::internal::SingleChildScrollView::new(
+                incular_widgets::Row::new(
+                    (0..5)
+                        .map(|_| Widget::box_(Size::new(40., 30.), Color::WHITE))
+                        .collect::<Vec<_>>(),
+                )
+                .text_direction(incular_widgets::TextDirection::Ltr),
+            )
             .scroll_direction(Axis::Horizontal)
             .controller(controller.clone())
             .into(),
@@ -138,7 +158,7 @@ fn horizontal_scroll_preserves_axis_in_layout_transform_and_hit_testing() {
 }
 
 #[test]
-fn reverse_scroll_starts_at_the_physical_trailing_edge() {
+fn reverse_scroll_mirrors_children_about_the_viewport() {
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = tree
@@ -159,25 +179,31 @@ fn reverse_scroll_starts_at_the_physical_trailing_edge() {
     assert_eq!(controller.max_offset(), 100.);
     let children = tree.children(root).unwrap().to_vec();
     assert_eq!(children.len(), 5);
-    // Logical offset zero maps to the physical end for reverse views.
+    // Flutter 3.41.7 rendering/viewport.dart computeAbsolutePaintOffset,
+    // AxisDirection.up: y = size.height - (layoutOffset - scrollOffset) -
+    // paintExtent. At offset 0 the first child (layoutOffset 0) is at the
+    // leading, bottom edge: 100 - 0 - 40 = 60; the last (layoutOffset 160) is
+    // at 100 - 160 - 40 = -100.
     assert_eq!(
         tree.render_origin(tree.render_id(children[0]).unwrap()).y,
-        -100.
+        60.
     );
     assert_eq!(
         tree.render_origin(tree.render_id(children[4]).unwrap()).y,
-        60.
+        -100.
     );
     assert!(controller.jump_to(100.));
     tree.update_compositor(Instant::now())
         .expect("compositor update");
+    // At offset 100: child 0 is at 100 - (0 - 100) - 40 = 160 and the last
+    // child at 100 - (160 - 100) - 40 = 0.
     assert_eq!(
         tree.render_origin(tree.render_id(children[0]).unwrap()).y,
-        0.
+        160.
     );
     assert_eq!(
         tree.render_origin(tree.render_id(children[4]).unwrap()).y,
-        160.
+        0.
     );
 }
 
@@ -199,21 +225,27 @@ fn page_view_static_children_fill_viewport_and_preserve_reverse_direction() {
     tree.layout(Constraints::tight(Size::new(100., 40.)))
         .expect("layout");
     assert_eq!(controller.max_offset(), 100.);
-    let pages = tree.children(root).expect("page children");
+    // Flutter 3.41.7 widgets/page_view.dart cacheExtent 0.0 (viewport style): only the
+    // visible page is built at offset 0, rendering/sliver_fixed_extent_list.dart
+    // targetLastIndex = getMaxChildIndexForScrollOffset(0 + 100) = 0.
+    let pages = tree.children(root).expect("page children").to_vec();
+    assert_eq!(pages.len(), 1);
     assert_eq!(
         tree.render_size(tree.render_id(pages[0]).unwrap()),
         Some(Size::new(100., 40.))
     );
+    assert_eq!(tree.render_origin(tree.render_id(pages[0]).unwrap()).x, 0.);
+    // Scrolling to the second page builds it and releases the first.
+    assert!(controller.jump_to(100.));
+    tree.layout(Constraints::tight(Size::new(100., 40.)))
+        .expect("layout");
+    let pages = tree.children(root).expect("page children").to_vec();
+    assert_eq!(pages.len(), 1);
     assert_eq!(
-        tree.render_size(tree.render_id(pages[1]).unwrap()),
+        tree.render_size(tree.render_id(pages[0]).unwrap()),
         Some(Size::new(100., 40.))
     );
-    assert!(controller.jump_to(100.));
-    assert_eq!(
-        tree.render_origin(tree.render_id(pages[0]).unwrap()).x,
-        -100.
-    );
-    assert_eq!(tree.render_origin(tree.render_id(pages[1]).unwrap()).x, 0.);
+    assert_eq!(tree.render_origin(tree.render_id(pages[0]).unwrap()).x, 0.);
 
     let reverse_controller = incular_widgets::PageController::new();
     let mut reverse_tree = WidgetTree::new();
@@ -235,15 +267,13 @@ fn page_view_static_children_fill_viewport_and_preserve_reverse_direction() {
     let reverse_pages = reverse_tree
         .children(reverse_root)
         .expect("reverse page children");
+    // Flutter 3.41.7 rendering/viewport.dart computeAbsolutePaintOffset, AxisDirection.left:
+    // x = size.width - layoutOffset - paintExtent. Page 0 at layoutOffset 0 gives
+    // 100 - 0 - 100 = 0; the unbuilt trailing page would sit at -100.
+    assert_eq!(reverse_pages.len(), 1);
     assert_eq!(
         reverse_tree
             .render_origin(reverse_tree.render_id(reverse_pages[0]).unwrap())
-            .x,
-        -100.
-    );
-    assert_eq!(
-        reverse_tree
-            .render_origin(reverse_tree.render_id(reverse_pages[1]).unwrap())
             .x,
         0.
     );
@@ -546,7 +576,7 @@ fn million_item_sliver_list_deep_jump_builds_only_destination_rows() {
 }
 
 #[test]
-fn variable_measurements_above_visible_anchor_compensate_scroll_offset() {
+fn deep_variable_sliver_jump_keeps_the_requested_pixels_while_measuring_rows() {
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     tree.mount(
@@ -566,10 +596,86 @@ fn variable_measurements_above_visible_anchor_compensate_scroll_offset() {
     let target = 900_000. * 48.;
     assert!(controller.jump_to(target));
     tree.layout(constraints).expect("layout");
-    // Cached rows before the first visible row grow from their 48px
-    // estimates to their 80px laid-out height. The controller compensates
-    // so the logical anchor stays in place.
-    assert!(controller.offset() > target);
+    // A programmatic seek specifies physical pixels, not a provisional
+    // row index. Measuring previously skipped rows must not rewrite it.
+    assert_eq!(controller.offset(), target);
+    let diagnostics = tree.sliver_viewport_diagnostics().expect("viewport");
+    assert_eq!(diagnostics.scroll_offset, target);
+    assert!(diagnostics.materialized_item_count < 100);
+    tree.layout(constraints).expect("idle frame");
+    assert_eq!(controller.offset(), target, "no delayed anchor correction");
+}
+
+#[test]
+fn cached_predecessor_reflows_an_idle_list_without_stealing_scroll_pixels() {
+    use incular_core::ValueNotifier;
+    use incular_widgets::{ListView, ValueListenableBuilder};
+
+    for list_view in [false, true] {
+        let controller = ScrollController::new();
+        let height = ValueNotifier::new(48f32);
+        let anchor = Key::Value(22);
+        let cached = Key::Value(18);
+        let builder = {
+            let height = height.clone();
+            let anchor = anchor.clone();
+            let cached = cached.clone();
+            move |index| {
+                if index == 18 {
+                    return Widget::from(ValueListenableBuilder::new(
+                        height.clone(),
+                        |_, size, _| Widget::box_(Size::new(100., size), Color::WHITE),
+                    ))
+                    .with_key(cached.clone());
+                }
+                let row = Widget::box_(Size::new(100., 48.), Color::WHITE);
+                if index == 22 {
+                    row.with_key(anchor.clone())
+                } else {
+                    row
+                }
+            }
+        };
+        let view: Widget = if list_view {
+            ListView::builder(80, builder)
+                .controller(controller.clone())
+                .into()
+        } else {
+            CustomScrollView::new(vec![
+                Box::new(SliverList::builder(80, builder)) as Box<dyn Sliver>
+            ])
+            .controller(controller.clone())
+            .into()
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(view).expect("mount");
+        let constraints = Constraints::tight(Size::new(100., 200.));
+        tree.layout(constraints).expect("first layout");
+        assert!(controller.jump_to(1056.));
+        tree.layout(constraints).expect("jump");
+        assert_eq!(controller.offset(), 1056.);
+        let row = tree.element_with_key(&anchor).expect("anchor");
+        let cached_row = tree.element_with_key(&cached).expect("cached predecessor");
+        let y = |tree: &WidgetTree| tree.element_bounds(row).expect("anchor bounds").origin.y;
+        assert_eq!(y(&tree), 0.);
+        assert_eq!(tree.element_layout_size(cached_row).unwrap().height, 48.);
+
+        for new_height in [80., 40., 48.] {
+            assert!(height.set_value(new_height));
+            tree.layout(constraints).expect("idle reflow");
+            assert_eq!(tree.element_with_key(&anchor), Some(row));
+            assert_eq!(
+                tree.element_layout_size(cached_row).unwrap().height,
+                new_height
+            );
+            assert_eq!(controller.offset(), 1056., "ListView={list_view}");
+            assert_eq!(y(&tree), new_height - 48., "ListView={list_view}");
+        }
+
+        assert!(controller.jump_to(1104.));
+        tree.layout(constraints).expect("repeat jump");
+        assert_eq!(controller.offset(), 1104.);
+    }
 }
 
 #[test]
@@ -702,6 +808,9 @@ fn sliver_slot_replaces_an_incompatible_retained_widget() {
 #[test]
 fn scrollbar_geometry_and_drag_share_the_controller() {
     let controller = ScrollController::new();
+    // Flutter RawScrollbar thumbVisibility defaults to false; this test inspects the thumb
+    // at rest, so it shows the thumb as a Flutter scrollbar test does.
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     tree.mount(
         incular_widgets::SingleChildScrollView::new(Widget::box_(
@@ -714,9 +823,13 @@ fn scrollbar_geometry_and_drag_share_the_controller() {
     .unwrap();
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
+    settle_scrollbar_fade(&mut tree);
     let geometry = tree.scrollbar_diagnostics().pop().unwrap();
     assert!(geometry.visible);
-    assert_eq!(geometry.thumb.size.height, 24.);
+    // Flutter 3.41.7 widgets/scrollbar.dart _setThumbExtent: thumbExtent =
+    // max(min(track, minOverscrollLength = 18), track * fractionVisible = 100 * 0.1 = 10) = 18,
+    // then clamped to [min(minLength = 18, track), track] = 18.
+    assert_eq!(geometry.thumb.size.height, 18.);
     assert_eq!(geometry.thumb.origin.y, 0.);
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Down, Offset::new(95., 10.)));
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 60.)));
@@ -760,6 +873,8 @@ fn scrollbar_geometry_round_trips_offsets_and_thumb_tops() {
 #[test]
 fn sliver_list_small_thumb_drag_is_continuous_and_reversible() {
     let controller = ScrollController::new();
+    // Flutter hides the thumb at rest; show it as a scrollbar test does.
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     tree.mount(fixed_sliver_list(100, 40., controller.clone(), |_| {
         Widget::box_(Size::new(100., 40.), Color::WHITE)
@@ -767,6 +882,7 @@ fn sliver_list_small_thumb_drag_is_continuous_and_reversible() {
     .unwrap();
     tree.layout(Constraints::tight(Size::new(100., 600.)))
         .expect("layout");
+    settle_scrollbar_fade(&mut tree);
     let geometry = tree.scrollbar_diagnostics().pop().unwrap();
     assert_eq!(controller.max_offset(), 3_400.);
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Down, Offset::new(95., 5.)));
@@ -785,6 +901,8 @@ fn sliver_list_small_thumb_drag_is_continuous_and_reversible() {
 #[test]
 fn sliver_list_minimum_thumb_drag_uses_actual_travel_and_stays_bounded() {
     let controller = ScrollController::new();
+    // Inspects the thumb at rest; Flutter RawScrollbar hides it unless thumbVisibility is set.
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     tree.mount(fixed_sliver_list(
         1_000_000,
@@ -795,15 +913,20 @@ fn sliver_list_minimum_thumb_drag_uses_actual_travel_and_stays_bounded() {
     .unwrap();
     tree.layout(Constraints::tight(Size::new(100., 600.)))
         .expect("layout");
+    settle_scrollbar_fade(&mut tree);
     let geometry = tree.scrollbar_diagnostics().pop().unwrap();
-    assert_eq!(geometry.thumb.size.height, 24.);
-    assert_eq!(geometry.thumb_travel, 576.);
+    // Flutter 3.41.7 widgets/scrollbar.dart: fractionVisible is ~1.5e-5, so the thumb is the
+    // minimum 18px (minLength); travel = track 600 - thumb 18 = 582.
+    assert_eq!(geometry.thumb.size.height, 18.);
+    assert_eq!(geometry.thumb_travel, 582.);
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Down, Offset::new(95., 12.)));
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 13.)));
     let one_pixel = controller.offset();
     assert!((one_pixel - geometry.max_scroll_extent / geometry.thumb_travel).abs() < 0.1);
     assert!(one_pixel < controller.max_offset());
-    assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 300.)));
+    // Grab offset 12px: a pointer at y = 303 puts the thumb top at 291, the middle of the
+    // 582px travel, so the offset is half of max and row 500,000 is materialized.
+    assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 303.)));
     let middle = controller.offset();
     assert!(middle > controller.max_offset() * 0.45 && middle < controller.max_offset() * 0.55);
     tree.layout(Constraints::tight(Size::new(100., 600.)))
@@ -811,7 +934,9 @@ fn sliver_list_minimum_thumb_drag_uses_actual_travel_and_stays_bounded() {
     let middle_rows = tree.sliver_viewport_diagnostics().unwrap();
     assert!(middle_rows.materialized_range.contains(&(500_000usize)));
     assert!(middle_rows.materialized_item_count < 100);
-    assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 588.)));
+    // The grab offset is 12px, so a pointer at y = 594 puts the thumb top at 582, the full
+    // travel, which maps to max_offset.
+    assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 594.)));
     assert_eq!(controller.offset(), controller.max_offset());
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Move, Offset::new(95., 300.)));
     assert!(controller.offset() < controller.max_offset());
@@ -821,6 +946,8 @@ fn sliver_list_minimum_thumb_drag_uses_actual_travel_and_stays_bounded() {
 #[test]
 fn scrollbar_does_not_scroll_when_thumb_has_no_travel() {
     let controller = ScrollController::new();
+    // Inspects the thumb at rest; Flutter RawScrollbar hides it unless thumbVisibility is set.
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     tree.mount(
         incular_widgets::SingleChildScrollView::new(Widget::box_(
@@ -831,8 +958,12 @@ fn scrollbar_does_not_scroll_when_thumb_has_no_travel() {
         .into(),
     )
     .unwrap();
-    tree.layout(Constraints::tight(Size::new(100., 20.)))
+    // Flutter 3.41.7 widgets/scrollbar.dart: the thumb is clamped to [min(18, track), track].
+    // With a track of 20 the thumb is 18 and travel is 2, so the no-travel case needs a
+    // track no taller than the 18px minimum thumb: here 18, which gives travel 0.
+    tree.layout(Constraints::tight(Size::new(100., 18.)))
         .expect("layout");
+    settle_scrollbar_fade(&mut tree);
     let geometry = tree.scrollbar_diagnostics().pop().unwrap();
     assert_eq!(geometry.thumb_travel, 0.);
     assert!(tree.scrollbar_pointer(incular_core::PointerPhase::Down, Offset::new(95., 10.)));
@@ -843,6 +974,8 @@ fn scrollbar_does_not_scroll_when_thumb_has_no_travel() {
 #[test]
 fn scrollbar_stays_synchronized_after_wheel_and_programmatic_offset_changes() {
     let controller = ScrollController::new();
+    // Flutter hides the thumb at rest; show it as a scrollbar test does.
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     tree.mount(
         incular_widgets::SingleChildScrollView::new(Widget::box_(
@@ -855,6 +988,7 @@ fn scrollbar_stays_synchronized_after_wheel_and_programmatic_offset_changes() {
     .unwrap();
     tree.layout(Constraints::tight(Size::new(100., 600.)))
         .expect("layout");
+    settle_scrollbar_fade(&mut tree);
     assert!(tree.scroll_at(Offset::new(50., 50.), Offset::new(0., 600.)));
     let after_wheel = tree.scrollbar_diagnostics().pop().unwrap();
     assert!(after_wheel.thumb.origin.y > after_wheel.track.origin.y);
@@ -1142,19 +1276,14 @@ fn transfer_unequal_rebuild_holds_anchor() {
             assert!(kids.contains(id), "seeded={seeded}: no element lost");
         }
         let window = window_keys(&tree, &kids, &keys);
-        // Total composition (hand-derived best-available accounting):
-        // materialized rows contribute adopted/measured truth, rows
-        // never visited contribute honest estimates — seeded exactness
-        // where the variant carries explicit knowledge (48.0 lazy
-        // fallback elsewhere) — plus retained truth in slots whose
-        // rows left the window (same content, informative, harmless).
-        // Bare here: truth rows 0..=10 (550) + retained row-11 truth
-        // (74) + 28 fallbacks (1344) = 1968, max 1868.
+        // Flutter estimates the unseen tail from the active sample:
+        // rows 0..=10 total 550px, so 40 × (550 / 11) − 100 = 1900.
+        // The Incular indexed extent builder supplies exact sizes instead.
         if seeded {
             assert_eq!(max, 4220.);
         } else {
             assert_eq!(window, (0..11).collect::<Vec<_>>());
-            assert_eq!(max, 1868.);
+            assert_eq!(max, 1900.);
         }
         for key in [4u64, 5, 6] {
             assert!(
@@ -1233,12 +1362,10 @@ fn transfer_insertion_before_viewport_keeps_pixels() {
         if seeded {
             assert_eq!(max, 4270.);
         } else {
-            // The reused old row 10 also established its 70px measurement
-            // before leaving the cache: 50 + sum(30..=70 step 4) + 29*48.
-            assert_eq!(
-                max,
-                50. + base_heights(11).iter().sum::<f32>() + 29. * 48. - 100.
-            );
+            // Eleven active rows (new 50px plus old rows 0 through 9)
+            // measure 530px. Flutter extrapolates that sample to 41 rows.
+            let sampled_max = (41. * 530. / 11. - 100.) as f32;
+            assert!((max - sampled_max).abs() < 0.001);
         }
     }
 }
@@ -1304,12 +1431,8 @@ fn transfer_removal_before_viewport_keeps_pixels() {
         if seeded {
             assert_eq!(max, 4190.);
         } else {
-            // Surviving measurements belong to old rows 1..=11, including
-            // the row reconciled before the final cache window narrowed.
-            assert_eq!(
-                max,
-                base_heights(12)[1..].iter().sum::<f32>() + 28. * 48. - 100.
-            );
+            // The 10 surviving sampled rows measure 520px.
+            assert_eq!(max, 39. * (520. / 10.) - 100.);
         }
     }
 }
@@ -1372,7 +1495,7 @@ fn transfer_distant_reorder_keeps_pixels() {
             // Same multiset in new positions: adopted truth rows
             // 0..=10 sums identically (550), plus retained row-11
             // truth (74, same content) with 28 fallbacks (1344).
-            assert_eq!(max, 1868.);
+            assert_eq!(max, 1900.);
         }
     }
 }
@@ -1429,41 +1552,20 @@ fn transfer_replacement_content_revalidates_coherently() {
             !dump.contains("label=Some(\"row5\")"),
             "seeded={seeded}: stale labels gone"
         );
-        if seeded {
-            // Forty uniform 44px rows: total 1760, max 1660. Offset
-            // holds (exact seeds, nothing to refine); rows at 44px
-            // pitch paint at -18, 26, 70.
-            assert_eq!(offset, 150.);
-            assert_eq!(max, 1660.);
-            assert_eq!(
-                paint,
-                vec![
-                    Offset::new(0., -18.),
-                    Offset::new(0., 26.),
-                    Offset::new(0., 70.)
-                ]
-            );
-        } else {
-            // Bare replacement: no row identity survives, so the
-            // transferred guesses are demoted and the first sight
-            // refines like fresh estimates — the anchor holds the
-            // newly measured content stable instead of jumping.
-            // Estimates place row 3 at 144; truth is 132; the -12
-            // correction lands at 138 with rows at 44px pitch. Twelve
-            // rows materialize (12×44 measured) with 28 fallbacks:
-            // total 1872, max 1772 — honest estimates, no stale rows.
-            assert_eq!(offset, 138.);
-            assert_eq!(kids.len(), 12);
-            assert_eq!(max, 1772.);
-            assert_eq!(
-                paint,
-                vec![
-                    Offset::new(0., -6.),
-                    Offset::new(0., 38.),
-                    Offset::new(0., 82.)
-                ]
-            );
-        }
+        // The new 44px rows replace every identity. Flutter keeps the
+        // literal position, rather than anchoring to a provisional slot.
+        // Its measured cache sample and the exact indexed totals agree.
+        assert_eq!(offset, 150.);
+        assert_eq!(kids.len(), 12);
+        assert_eq!(max, 1660.);
+        assert_eq!(
+            paint,
+            vec![
+                Offset::new(0., -18.),
+                Offset::new(0., 26.),
+                Offset::new(0., 70.)
+            ]
+        );
     }
 }
 
@@ -1579,7 +1681,10 @@ fn offscreen_transfers_are_provisional_until_materialized_or_seeded() {
         controller.jump_to(0.);
         tree.layout(constraints).unwrap();
         assert_eq!(prefix_builds.get(), 10);
-        assert_eq!(controller.max_offset(), 10. * 20. + 90. * 48. - 100.);
+        // At zero Flutter's sample has 10 × 20 and 4 × 48 = 392px over
+        // 14 rows. Explicit indexed extents remain authoritative.
+        let expected = if seeded { 4420. } else { 2700. };
+        assert_eq!(controller.max_offset(), expected);
         let (_, _, paint, _, dump) = snapshot(&mut tree, &controller, root);
         assert!(paint.contains(&Offset::new(0., 20.)));
         assert!(dump.contains("row1000"));
@@ -1712,7 +1817,11 @@ fn dynamic_keyed_type_change_remounts() {
     tree.update(
         root,
         CustomScrollView::new(vec![Box::new(SliverList::builder(1, |_| {
-            Widget::from(incular_widgets::Text::new("seven")).with_key(Key::Value(7))
+            Widget::from(
+                incular_widgets::Text::new("seven")
+                    .text_direction(incular_widgets::TextDirection::Ltr),
+            )
+            .with_key(Key::Value(7))
         })) as Box<dyn Sliver>])
         .controller(controller.clone())
         .into(),
@@ -1754,7 +1863,7 @@ fn decorated_sliver_paints_its_background_and_border() {
         .expect("compositor update");
     let list = tree.paint();
     assert!(
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::RRect {
@@ -1766,7 +1875,7 @@ fn decorated_sliver_paints_its_background_and_border() {
         "configured background must paint"
     );
     assert!(
-        list.commands().iter().any(|command| {
+        list.expanded().commands().iter().any(|command| {
             matches!(
                 command,
                 PaintCommand::Border { border, .. }

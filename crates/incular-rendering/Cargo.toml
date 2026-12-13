@@ -3,17 +3,20 @@ name = "incular-rendering"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 description = "Renderer-neutral scene, canvas, display-list, and compositor APIs for Incular"
 readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-rendering"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -21,10 +24,24 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+smart-default = { workspace = true }
 incular-core = { workspace = true }
+incular-config = { workspace = true }
 incular-assets = { workspace = true }
 incular-image = { workspace = true }
 kurbo = { workspace = true }
+i_curve = { workspace = true }
+
+[dev-dependencies]
+criterion = { workspace = true }
+
+[[bench]]
+name = "paths"
+harness = false
+
+[[bench]]
+name = "flatten"
+harness = false
 
 [package.metadata.docs.rs]
 all-features = true

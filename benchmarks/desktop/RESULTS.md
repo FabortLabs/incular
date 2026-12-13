@@ -4,12 +4,25 @@ Windows AMD Radeon 610M, three idle-qualified launches each. Decimal MB; CPU is 
 
 | Application | Private resident MB | Private committed MB | Idle CPU | Qualified launches |
 | --- | ---: | ---: | ---: | ---: |
-| Incular | **103.76** | **136.22** | 0.00% | 3/3 |
+| Incular | **94.70** | **114.50** | 0.00% | 3/3 |
+| Incular, previous result | 103.76 | 136.22 | 0.00% | 3/3 |
 | Electron | 104.40 | 196.98 | 0.00% | 3/3 |
 
-The new Incular executable plus the retained VC runtime DLL totals **11.01 MB**; the bundle manifest still describes the previous validated package. The memory result above uses the new executable. The retained Electron installed bundle is 386.14 MB.
+The Incular executable plus the VC runtime DLL totals **10.31 MB** (10,305,976 bytes). The retained Electron installed bundle is 386.14 MB. The three Incular launches ranged from 94.33 to 95.19 MB private resident.
 
-Incular's new result is 0.64 MB below the retained same-host Electron result; Electron was not rerun for this change. QuickGUI's macOS chart uses a different OS and memory metric, so it is not a same-machine comparison.
+Incular is now 9.70 MB below the retained same-host Electron result; Electron was not rerun. On this AMD integrated GPU, a bare native D3D12 window measured about 84.6 MB ([AMD-HARDWARE.md](AMD-HARDWARE.md)), and most of the remaining private memory is driver-owned. QuickGUI's macOS chart uses a different OS and memory metric, so it is not a same-machine comparison.
+
+Changes since the previous result, all with unchanged features, backends and pixels (five captured states identical):
+
+- `Container` no longer clips by default, so the full-window stencil buffer is only allocated for frames that draw rounded or path clips.
+- System fonts are shared memory maps instead of private copies, and first-frame glyph uploads are no longer padded per glyph.
+- Paint writes straight into retained compositor layers instead of assembling a discarded display list; layers, render objects and widget payloads are smaller.
+- Tokio starts on first use (47 to 15 idle threads), semantics are built only while assistive technology listens, text layouts derive caret stops on demand, and retained arenas grow by half instead of doubling.
+- Rare large render, widget and feature payloads are boxed (a render kind is 96 instead of 152 bytes), and display lists grow from one command instead of four.
+- Frames skip leader-link publication when no leader layers exist, look up diagnostic names only when reporting, and prune action handlers only after bindings change.
+- The distribution profile uses fat LTO.
+
+Rust heap at idle fell from 12.41 MB live / 16.51 MB peak to 5.92 MB / 6.39 MB.
 
 - [Hardware findings and methodology](AMD-HARDWARE.md)
 - [Paired memory and disk reductions](MEMORY-DISK.md)

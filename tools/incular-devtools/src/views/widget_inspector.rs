@@ -1,41 +1,46 @@
-use super::{
-    DANGER, PRIMARY, SUCCESS, TEXT_MUTED, TEXT_PRIMARY, compact_button, gap, section, ui_text,
+use super::clipboard::Clipboard;
+use super::icons::IconName;
+use super::shared::{
+    badge, caption, check_chip, column, heading, icon_button, input_style, key_value, mono,
+    picker_button, quiet_button, refresh, tab_list, text_style,
 };
+use super::{compact_button, danger, gap, primary, text_muted, text_primary, ui_text};
 use crate::{
-    inspector::{InspectorSection, Shared, debug_value, editable_value, parse_debug_value},
+    inspector::{InspectorSection, Shared, debug_value, editable_value},
     transport::ClientBridge,
 };
 use incular::controls::TextField;
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
 use incular::widgets::internal::TextEditingController;
-use incular::widgets::internal::icons;
 use incular_devtools_protocol::{
-    DebugOption, DevWidgetId, DevWindowId, NodeDetails, RequestMethod, SignalSubscriber,
-    SignalSummary, WindowSummary,
+    DevWindowId, NodeDetails, RequestMethod, SignalSubscriber, SignalSummary, WindowSummary,
 };
-use std::{cell::RefCell, collections::HashSet, rc::Rc, sync::Arc};
+use std::{collections::HashSet, sync::Arc};
 
 pub(crate) struct InspectorData {
-    pub(crate) error: Option<String>,
     pub(crate) windows: Vec<WindowSummary>,
     pub(crate) active_window: Option<DevWindowId>,
     pub(crate) select_mode: bool,
-    pub(crate) debug_options: HashSet<DebugOption>,
-    pub(crate) animation_scale: f32,
+    pub(crate) hover_highlight: bool,
     pub(crate) details: Vec<String>,
     pub(crate) selected_details: Option<NodeDetails>,
     pub(crate) has_selection: bool,
     pub(crate) signals: Vec<SignalSummary>,
     pub(crate) selected_signal: Option<SignalSummary>,
     pub(crate) signal_subscribers: Vec<SignalSubscriber>,
-    pub(crate) row_count: usize,
 }
 
 pub(crate) struct InspectorWidgets {
     pub(crate) content: Widget,
     pub(crate) search_field: Widget,
     pub(crate) tree_list: Widget,
+    pub(crate) toolbar: Widget,
+    pub(crate) header: Widget,
+    pub(crate) tabs: Widget,
+    pub(crate) breadcrumbs: Widget,
+    pub(crate) tree_controls: Widget,
+    pub(crate) tree_status: String,
 }
 
 pub(crate) struct InspectorBuildContext {
@@ -44,10 +49,15 @@ pub(crate) struct InspectorBuildContext {
     pub(crate) tick: Signal<u64>,
     pub(crate) search: TextEditingController,
     pub(crate) signal_value: TextEditingController,
-    pub(crate) property_value: TextEditingController,
-    pub(crate) property_binding: Rc<RefCell<Option<(DevWidgetId, String)>>>,
+    pub(crate) property_editors: super::property_editor::PropertyEditors,
     pub(crate) inspector_section: Signal<InspectorSection>,
+    pub(crate) visual_tools_open: Signal<bool>,
     pub(crate) tree_scroll: ScrollController,
+    pub(crate) tree_focus: FocusNode,
+    pub(crate) workspace_focus: FocusNode,
+    pub(crate) property_filter: TextEditingController,
+    pub(crate) collapsed_groups: Signal<HashSet<&'static str>>,
+    pub(crate) clipboard: Clipboard,
 }
 
 pub(crate) fn build_inspector(
@@ -60,59 +70,54 @@ pub(crate) fn build_inspector(
         tick,
         search,
         signal_value,
-        property_value,
-        property_binding,
+        property_editors,
         inspector_section,
+        visual_tools_open,
         tree_scroll,
+        tree_focus,
+        workspace_focus,
+        property_filter,
+        collapsed_groups,
+        clipboard,
     } = context;
     let InspectorData {
-        error,
         windows,
         active_window,
         select_mode,
-        debug_options,
-        animation_scale,
+        hover_highlight,
         details,
         selected_details,
         has_selection,
         signals,
         selected_signal,
         signal_subscribers,
-        row_count,
     } = data;
-    let mut inspector_controls = Vec::new();
-    let mut debug_controls = Vec::new();
-    let mut animation_controls = Vec::new();
+    let mut window_controls = Vec::new();
+    let mut selection_controls = Vec::new();
     let mut signal_body = Vec::new();
 
-    if let Some(error) = error.as_ref() {
-        inspector_controls.push(ui_text(format!("Connection error: {error}"), 13., DANGER));
-    }
     for window in windows {
         let window_bridge = bridge.clone();
         let window_shared = Arc::clone(&shared);
         let window_tick = tick.clone();
-        inspector_controls.push(compact_button(
+        window_controls.push(quiet_button(
             format!(
                 "{} · {:.0}×{:.0}",
                 window.title, window.logical_size[0], window.logical_size[1]
             ),
             active_window == Some(window.id),
+            true,
             move || {
-                if let Ok(mut state) = window_shared.lock() {
-                    state.active_window = Some(window.id);
-                    state.nodes.clear();
-                    state.rows.clear();
-                    state.selected = None;
-                    state.hovered = None;
-                    state.details = None;
-                    state.selected_frame = None;
-                    state.selected_range = None;
-                    state.range_anchor = None;
-                    state.timeline_offset = 0;
-                    state.tree_retry_sent = false;
+                let requests = window_shared
+                    .lock()
+                    .map(|mut state| state.choose_window(window.id))
+                    .unwrap_or_default();
+                if requests.is_empty() {
+                    return;
                 }
-                window_bridge.send_or_report(RequestMethod::GetWidgetTree { window: window.id });
+                for request in requests {
+                    window_bridge.send_or_report(request);
+                }
                 window_tick.update(|value| {
                     *value = value
                         .checked_add(1)
@@ -124,143 +129,81 @@ pub(crate) fn build_inspector(
     let selection_bridge = bridge.clone();
     let selection_shared = Arc::clone(&shared);
     let selection_tick = tick.clone();
-    inspector_controls.push(
-        RawMaterialButton::new(if select_mode {
-            "Stop selecting"
-        } else {
-            "Select widget in target"
-        })
-        .size(Size::new(0., 34.))
-        .padding(EdgeInsets::symmetric(12., 7.))
-        .label_style(TextStyle {
-            size: 13.,
-            color: TEXT_PRIMARY,
-            ..TextStyle::default()
-        })
-        .color(if select_mode { DANGER } else { PRIMARY })
-        .on_press(move || {
-            let selection = selection_shared.lock().ok().and_then(|mut state| {
-                state.select_mode = !state.select_mode;
-                state
-                    .active_window
-                    .map(|window| (window, state.select_mode))
-            });
-            if let Some((window, enabled)) = selection {
-                selection_bridge.send_or_report(if enabled {
-                    RequestMethod::StartInspectMode { window }
+    let picker = picker_button(select_mode, active_window.is_some(), move || {
+        super::tree::inspect_mode(&selection_shared, &selection_bridge, &selection_tick, None);
+    });
+    for (label, forward) in [("← Back", false), ("Forward →", true)] {
+        let shared = shared.clone();
+        let bridge = bridge.clone();
+        let tick = tick.clone();
+        let enabled = shared.lock().is_ok_and(|state| {
+            state.history_cursor.is_some_and(|cursor| {
+                if forward {
+                    state
+                        .selection_history
+                        .iter()
+                        .skip(cursor + 1)
+                        .any(|id| state.nodes.contains_key(id))
                 } else {
-                    RequestMethod::StopInspectMode { window }
-                });
+                    state
+                        .selection_history
+                        .iter()
+                        .take(cursor)
+                        .any(|id| state.nodes.contains_key(id))
+                }
+            })
+        });
+        selection_controls.push(quiet_button(label, false, enabled, move || {
+            let id = shared
+                .lock()
+                .ok()
+                .and_then(|mut state| state.selection_history_step(forward));
+            if let Some(id) = id {
+                super::tree::select(&shared, &bridge, &tick, id);
             }
-            selection_tick.update(|value| {
-                *value = value
-                    .checked_add(1)
-                    .expect("DevTools UI revision exhausted")
-            });
-        })
-        .into(),
-    );
+        }));
+    }
+    {
+        let shared = shared.clone();
+        let bridge = bridge.clone();
+        let tick = tick.clone();
+        selection_controls.push(quiet_button(
+            "Reveal selection",
+            false,
+            has_selection,
+            move || {
+                let id = shared.lock().ok().and_then(|mut state| {
+                    let selected = state.selected?;
+                    state.focused_root = None;
+                    state.set_search("");
+                    Some(selected)
+                });
+                if let Some(id) = id {
+                    super::tree::select(&shared, &bridge, &tick, id);
+                }
+            },
+        ));
+    }
     let clear_bridge = bridge.clone();
     let clear_shared = Arc::clone(&shared);
     let clear_tick = tick.clone();
-    inspector_controls.push(compact_button("Clear selection", false, move || {
-        let window = clear_shared.lock().ok().and_then(|mut state| {
-            state.selected = None;
-            state.hovered = None;
-            state.details = None;
-            state.active_window
-        });
-        if let Some(window) = window {
-            clear_bridge.send_or_report(RequestMethod::HighlightNode { window, id: None });
-        }
-        clear_tick.update(|value| {
-            *value = value
-                .checked_add(1)
-                .expect("DevTools UI revision exhausted")
-        });
-    }));
-    let collapse_shared = Arc::clone(&shared);
-    let collapse_tick = tick.clone();
-    inspector_controls.push(compact_button("Collapse tree", false, move || {
-        if let Ok(mut state) = collapse_shared.lock() {
-            state.collapse_all();
-        }
-        collapse_tick.update(|value| {
-            *value = value
-                .checked_add(1)
-                .expect("DevTools UI revision exhausted")
-        });
-    }));
-    let expand_shared = Arc::clone(&shared);
-    let expand_tick = tick.clone();
-    inspector_controls.push(compact_button("Expand tree", false, move || {
-        if let Ok(mut state) = expand_shared.lock() {
-            state.expand_all();
-        }
-        expand_tick.update(|value| {
-            *value = value
-                .checked_add(1)
-                .expect("DevTools UI revision exhausted")
-        });
-    }));
-
-    for (option, label) in [
-        (DebugOption::LayoutBounds, "Bounds: selected"),
-        (DebugOption::LayoutBoundsSubtree, "Bounds: subtree"),
-        (DebugOption::LayoutBoundsWholeWindow, "Bounds: whole window"),
-        (DebugOption::PaddingContent, "Padding/content"),
-        (DebugOption::Baselines, "Baselines"),
-        (DebugOption::Clips, "Clips"),
-        (DebugOption::HitTestRegions, "Hit test"),
-        (DebugOption::SemanticsBounds, "Semantics bounds"),
-        (DebugOption::ScrollViewports, "Scroll viewports"),
-        (DebugOption::LayerBoundaries, "Layer boundaries"),
-        (DebugOption::HighlightBuild, "BUILD flash"),
-        (DebugOption::HighlightLayout, "LAYOUT flash"),
-        (DebugOption::HighlightPaint, "PAINT flash"),
-        (DebugOption::HighlightSemantics, "SEMANTICS flash"),
-        (DebugOption::HighlightComposite, "COMPOSITE flash"),
-        (DebugOption::RepaintRainbow, "Repaint rainbow"),
-    ] {
-        let option_bridge = bridge.clone();
-        let option_shared = Arc::clone(&shared);
-        let option_tick = tick.clone();
-        let enabled = debug_options.contains(&option);
-        debug_controls.push(compact_button(label, enabled, move || {
-            let enabled = if let Ok(mut state) = option_shared.lock() {
-                if !state.debug_options.insert(option) {
-                    state.debug_options.remove(&option);
-                    false
-                } else {
-                    true
-                }
-            } else {
-                false
-            };
-            option_bridge.send_or_report(RequestMethod::SetDebugOption {
-                name: option,
-                enabled,
-            });
-            option_tick.update(|value| {
+    selection_controls.push(quiet_button(
+        "Clear selection",
+        false,
+        has_selection,
+        move || {
+            if let Ok(mut state) = clear_shared.lock() {
+                state.selected = None;
+                state.details = None;
+            }
+            super::hover::clear(&clear_shared, &clear_bridge);
+            clear_tick.update(|value| {
                 *value = value
                     .checked_add(1)
                     .expect("DevTools UI revision exhausted")
             });
-        }));
-    }
-    for (scale, label) in [
-        (1., "Animations 1×"),
-        (0.5, "Animations 0.5×"),
-        (0.25, "Animations 0.25×"),
-        (0.1, "Animations 0.1×"),
-        (0., "Pause animations"),
-    ] {
-        let animation_bridge = bridge.clone();
-        animation_controls.push(compact_button(label, scale == animation_scale, move || {
-            animation_bridge.send_or_report(RequestMethod::SetAnimationSpeed { scale })
-        }));
-    }
-
+        },
+    ));
     let signals_bridge = bridge.clone();
     signal_body.push(compact_button("Refresh signal list", false, move || {
         signals_bridge.send_or_report(RequestMethod::ListSignals)
@@ -308,15 +251,15 @@ pub(crate) fn build_inspector(
                 signal.name.as_deref().unwrap_or("<unnamed>")
             ),
             14.,
-            TEXT_PRIMARY,
+            text_primary(),
         ));
         if signal_subscribers.is_empty() {
-            signal_body.push(ui_text("No retained subscribers.", 13., TEXT_MUTED));
+            signal_body.push(ui_text("No retained subscribers.", 13., text_muted()));
         } else {
             signal_body.extend(
                 signal_subscribers
                     .into_iter()
-                    .map(|subscriber| ui_text(subscriber.path, 13., TEXT_MUTED)),
+                    .map(|subscriber| ui_text(subscriber.path, 13., text_muted())),
             );
         }
         if signal.editable {
@@ -346,357 +289,500 @@ pub(crate) fn build_inspector(
         signal_body.push(ui_text(
             "No debug-enabled signals are registered by this target.",
             13.,
-            TEXT_MUTED,
+            text_muted(),
         ));
     }
 
-    let search_field: Widget = TextField::new(search)
-        .placeholder("Filter widget tree; press Enter")
-        .on_submit({
-            let search_shared = Arc::clone(&shared);
-            let search_tick = tick.clone();
-            move |query| {
-                if let Ok(mut state) = search_shared.lock() {
-                    state.search = query;
-                    state.rebuild_rows();
-                }
-                search_tick.update(|value| {
-                    *value = value
-                        .checked_add(1)
-                        .expect("DevTools UI revision exhausted")
-                });
-            }
-        })
-        .into();
-    let list_shared = Arc::clone(&shared);
-    let list_bridge = bridge.clone();
-    let list_tick = tick.clone();
-    let tree_list: Widget = CustomScrollView::new(vec![Box::new(SliverFixedExtentList::new(
-        row_count,
-        32.,
-        move |index| {
-            let snapshot = list_shared.lock().ok().and_then(|state| {
-                let row = state.rows.get(index)?.clone();
-                let node = state.nodes.get(&row.id)?;
-                Some((
-                    state.row_label(&row),
-                    row,
-                    state.selected,
-                    state.hovered,
-                    state.expanded.contains(&node.id),
-                    !node.child_ids.is_empty(),
-                ))
-            });
-            let Some((label, row, selected, hovered, expanded, has_children)) = snapshot else {
-                return Widget::from(Text::new("<stale row>"));
-            };
-            let color = if selected == Some(row.id) {
-                Color::rgba(46, 112, 202, 255)
-            } else if hovered == Some(row.id) {
-                Color::rgba(43, 57, 78, 255)
-            } else {
-                Color::rgba(25, 32, 45, 255)
-            };
-            let hover_shared = Arc::clone(&list_shared);
-            let hover_bridge = list_bridge.clone();
-            let hover_tick = list_tick.clone();
-            let hover_id = row.id;
-            let exit_shared = Arc::clone(&list_shared);
-            let exit_bridge = list_bridge.clone();
-            let exit_tick = list_tick.clone();
-            let exit_id = row.id;
-            let press_shared = Arc::clone(&list_shared);
-            let press_bridge = list_bridge.clone();
-            let press_tick = list_tick.clone();
-            let disclosure: Widget = if has_children {
-                let icon: Widget = Icon::new(icons::chevron_right())
-                    .size(14.)
-                    .brush(if selected == Some(row.id) {
-                        TEXT_PRIMARY
-                    } else {
-                        TEXT_MUTED
-                    })
+    let tree = super::tree::build(
+        Arc::clone(&shared),
+        bridge.clone(),
+        tick.clone(),
+        search,
+        tree_scroll,
+        (tree_focus, workspace_focus),
+    );
+    let selected_node = shared
+        .lock()
+        .ok()
+        .and_then(|state| state.selected.and_then(|id| state.nodes.get(&id).cloned()));
+    let tools_open = visual_tools_open.get();
+    let mut tabs: Vec<super::shared::TabOption> = Vec::with_capacity(6);
+    for (section, label) in [
+        (InspectorSection::Properties, "Properties"),
+        (InspectorSection::Layout, "Layout"),
+        (InspectorSection::Signals, "Signals"),
+        (InspectorSection::Why, "Why"),
+        (InspectorSection::Semantics, "Semantics"),
+    ] {
+        let section_signal = inspector_section.clone();
+        let tools = visual_tools_open.clone();
+        tabs.push((
+            label.to_owned(),
+            !tools_open && inspector_section.get() == section,
+            Box::new(move || {
+                tools.set(false);
+                section_signal.set(section);
+            }),
+        ));
+    }
+    let tools = visual_tools_open.clone();
+    tabs.push((
+        "Overlays".to_owned(),
+        tools_open,
+        Box::new(move || {
+            tools.set(true);
+        }),
+    ));
+
+    let details_content = if tools_open {
+        super::overlays::overlays_panel(&shared, &bridge, &tick, false)
+    } else if has_selection {
+        if inspector_section.get() == InspectorSection::Properties {
+            if let Some(details) = selected_details.as_ref() {
+                let filter = property_filter.text().to_lowercase();
+                let filter_tick = tick.clone();
+                let reset_bridge = bridge.clone();
+                let reset_editors = property_editors.clone();
+                let reset_tick = tick.clone();
+                let filter_field: Widget = SizedBox::new()
+                    .height(30.)
+                    .child(
+                        TextField::new(property_filter.clone())
+                            .size(Size::new(0., 18.))
+                            .style(input_style())
+                            .placeholder("Filter properties…")
+                            .on_changed(move |_| {
+                                refresh(&filter_tick);
+                            }),
+                    )
                     .into();
-                let icon = if expanded {
-                    Transform::rotation(std::f32::consts::FRAC_PI_2, icon).into()
-                } else {
-                    icon
-                };
-                let toggle_shared = Arc::clone(&list_shared);
-                let toggle_tick = list_tick.clone();
-                RawMaterialButton::new(if expanded { "Collapse" } else { "Expand" })
-                    .size(Size::new(28., 28.))
-                    .padding(EdgeInsets::all(6.))
-                    .content(icon)
-                    .color(Color::TRANSPARENT)
-                    .on_press(move || {
-                        if let Ok(mut state) = toggle_shared.lock() {
-                            state.toggle_expanded(row.id);
-                        }
-                        toggle_tick.update(|value| {
-                            *value = value
-                                .checked_add(1)
-                                .expect("DevTools UI revision exhausted")
-                        });
-                    })
-                    .into()
-            } else {
-                gap(28., 28.)
-            };
-            let content = Align::new(
-                Alignment::CENTER_LEFT,
-                Padding::new(
-                    EdgeInsets::symmetric(8., 6.),
-                    ui_text(
-                        label.clone(),
-                        13.,
-                        if selected == Some(row.id) {
-                            TEXT_PRIMARY
-                        } else {
-                            TEXT_MUTED
-                        },
-                    ),
-                ),
-            );
-            let selection: Widget = RawMaterialButton::new(label)
-                .size(Size::new(0., 30.))
-                .content(content)
-                .color(color)
-                .on_hover(move || {
-                    let window = hover_shared.lock().ok().and_then(|mut state| {
-                        state.hovered = Some(hover_id);
-                        state.active_window
-                    });
-                    if let Some(window) = window {
-                        hover_bridge.send_or_report(RequestMethod::HighlightNode {
-                            window,
-                            id: Some(hover_id),
-                        });
-                    }
-                    hover_tick.update(|value| {
-                        *value = value
-                            .checked_add(1)
-                            .expect("DevTools UI revision exhausted")
-                    });
-                })
-                .on_exit(move || {
-                    let (window, selected) = exit_shared
-                        .lock()
-                        .ok()
-                        .map(|mut state| {
-                            if state.hovered == Some(exit_id) {
-                                state.hovered = None;
-                            }
-                            (state.active_window, state.selected)
-                        })
-                        .unwrap_or((None, None));
-                    if let Some(window) = window {
-                        exit_bridge.send_or_report(RequestMethod::HighlightNode {
-                            window,
-                            id: selected,
-                        });
-                    }
-                    exit_tick.update(|value| {
-                        *value = value
-                            .checked_add(1)
-                            .expect("DevTools UI revision exhausted")
-                    });
-                })
-                .on_press(move || {
-                    let window = if let Ok(mut state) = press_shared.lock() {
-                        state.selected = Some(row.id);
-                        state.reveal(row.id);
-                        state.active_window
-                    } else {
-                        None
-                    };
-                    if let Some(window) = window {
-                        press_bridge.send_or_report(RequestMethod::GetNodeDetails { id: row.id });
-                        press_bridge.send_or_report(RequestMethod::HighlightNode {
-                            window,
-                            id: Some(row.id),
-                        });
-                    }
-                    press_tick.update(|value| {
-                        *value = value
-                            .checked_add(1)
-                            .expect("DevTools UI revision exhausted")
-                    });
-                })
-                .into();
-            Row::new([
-                gap(row.depth as f32 * 16., 1.),
-                disclosure,
-                gap(4., 1.),
-                Expanded::new(selection).into(),
-            ])
-            .into()
-        },
-    )) as Box<dyn Sliver>])
-    .controller(tree_scroll)
-    .into();
-
-    let mut property_editor = Vec::new();
-    if inspector_section.get() == InspectorSection::Properties
-        && let Some(details) = selected_details.as_ref()
-        && let Some(property) = details.properties.iter().find(|property| property.editable)
-    {
-        let binding = (details.id, property.name.clone());
-        if property_binding.borrow().as_ref() != Some(&binding) {
-            property_value.set_text(debug_value(&property.value));
-            *property_binding.borrow_mut() = Some(binding);
-        }
-        property_editor.push(ui_text(
-            format!(
-                "Edit {}{}",
-                property.name,
-                if property.overridden {
-                    " · DEV OVERRIDE"
-                } else {
-                    ""
+                let show_reset = details.properties.iter().any(|p| p.overridden)
+                    || property_editors.has_originals();
+                let mut header: Vec<Widget> = vec![Expanded::new(filter_field).into()];
+                if show_reset {
+                    header.push(gap(8., 1.));
+                    header.push(compact_button("Reset all overrides", false, move || {
+                        reset_editors.forget_originals();
+                        reset_bridge.send_or_report(RequestMethod::ResetOverrides);
+                        refresh(&reset_tick);
+                    }));
                 }
-            ),
-            13.,
-            if property.overridden {
-                SUCCESS
-            } else {
-                TEXT_PRIMARY
-            },
-        ));
-        let property_bridge = bridge.clone();
-        let property_tick = tick.clone();
-        let id = details.id;
-        let name = property.name.clone();
-        let template = property.value.clone();
-        property_editor.push(
-            TextField::new(property_value)
-                .placeholder("Enter a value and press Enter")
-                .on_submit(move |input| {
-                    if let Some(value) = parse_debug_value(&template, &input) {
-                        property_bridge.send_or_report(RequestMethod::EditProperty {
-                            id,
-                            name: name.clone(),
-                            value,
-                        });
-                        property_tick.update(|value| {
-                            *value = value
-                                .checked_add(1)
-                                .expect("DevTools UI revision exhausted")
-                        });
-                    }
+                let mut properties = vec![Row::new(header).into(), gap(1., 8.)];
+                let mut matched = 0;
+                let env = super::property_editor::RowEnv {
+                    editors: property_editors.clone(),
+                    bridge: bridge.clone(),
+                    tick: tick.clone(),
+                };
+                let property_error = shared.lock().ok().and_then(|state| {
+                    state
+                        .property_error
+                        .as_ref()
+                        .filter(|(id, _, _)| *id == details.id)
+                        .cloned()
+                });
+                for property in details.properties.iter().filter(|property| {
+                    filter.is_empty()
+                        || property.name.to_lowercase().contains(&filter)
+                        || debug_value(&property.value)
+                            .to_lowercase()
+                            .contains(&filter)
+                }) {
+                    matched += 1;
+                    let error = property_error
+                        .as_ref()
+                        .filter(|(_, name, _)| *name == property.name)
+                        .map(|(_, _, message)| message.as_str());
+                    properties.push(super::property_editor::property_row(
+                        &env, details.id, property, error,
+                    ));
+                }
+                if matched == 0 {
+                    properties.push(ui_text(
+                        "No properties match this filter.",
+                        12.,
+                        text_muted(),
+                    ));
+                }
+                let mut identity = vec![key_value("Widget id", details.id.to_string())];
+                if let Some(key) = &details.key {
+                    identity.push(key_value("Key", key.clone()));
+                }
+                if let Some(source) = &details.source {
+                    identity.push(key_value(
+                        "Source",
+                        format!("{}:{}", source.file, source.line),
+                    ));
+                }
+                identity.push(key_value(
+                    "Local offset",
+                    details.state.offset.map_or_else(
+                        || "Unavailable".into(),
+                        |offset| format!("{:.1}, {:.1}", offset[0], offset[1]),
+                    ),
+                ));
+                let work: Vec<Widget> = [
+                    ("BUILD", details.state.builds),
+                    ("LAYOUT", details.state.layouts),
+                    ("PAINT", details.state.paints),
+                    ("COMPOSITE", details.state.composites),
+                ]
+                .into_iter()
+                .map(|(label, count)| {
+                    Expanded::new(column([
+                        mono(count.to_string(), 20., text_primary()),
+                        gap(1., 4.),
+                        ui_text(label, 9., text_muted()),
+                    ]))
+                    .into()
                 })
-                .into(),
-        );
-        if property.overridden {
-            let reset_bridge = bridge.clone();
-            property_editor.push(compact_button(
-                "Reset property overrides",
-                false,
-                move || reset_bridge.send_or_report(RequestMethod::ResetOverrides),
+                .collect();
+                column([
+                    property_group("Widget properties", &collapsed_groups, column(properties)),
+                    gap(1., 18.),
+                    property_group("Identity & position", &collapsed_groups, column(identity)),
+                    gap(1., 18.),
+                    property_group(
+                        "Retained work",
+                        &collapsed_groups,
+                        Padding::new(EdgeInsets::symmetric(0., 8.), Row::new(work)).into(),
+                    ),
+                ])
+            } else if let Some(node) = selected_node.as_ref() {
+                let mut identity = vec![
+                    key_value("Widget id", node.id.to_string()),
+                    key_value("Children", node.child_ids.len().to_string()),
+                ];
+                if let Some(key) = &node.key {
+                    identity.push(key_value("Key", key.clone()));
+                }
+                if let Some(label) = &node.label {
+                    identity.push(key_value("Label", label.clone()));
+                }
+                column([
+                    property_group("Identity & position", &collapsed_groups, column(identity)),
+                    gap(1., 18.),
+                    ui_text(
+                        "Detailed properties are not available yet.",
+                        12.,
+                        text_muted(),
+                    ),
+                ])
+            } else {
+                ui_text(
+                    "The selected widget is no longer retained.",
+                    12.,
+                    text_muted(),
+                )
+            }
+        } else if inspector_section.get() == InspectorSection::Layout {
+            let mut body = Vec::new();
+            if let Some(layout) = selected_details
+                .as_ref()
+                .and_then(|details| details.layout.as_ref())
+            {
+                body.push(super::geometry::box_model(layout));
+                body.push(gap(1., 16.));
+                let constraints = vec![
+                    key_value(
+                        "Incoming",
+                        layout
+                            .incoming_constraints
+                            .as_ref()
+                            .map_or_else(|| "Unavailable".into(), debug_value),
+                    ),
+                    key_value(
+                        "Baseline",
+                        layout
+                            .baseline
+                            .map_or_else(|| "—".into(), |value| format!("{value:.1}")),
+                    ),
+                    key_value(
+                        "Clip",
+                        layout.clip.map_or_else(
+                            || "None".into(),
+                            |rect| {
+                                format!(
+                                    "{:.1}, {:.1} · {:.1} × {:.1}",
+                                    rect[0], rect[1], rect[2], rect[3]
+                                )
+                            },
+                        ),
+                    ),
+                ];
+                body.push(property_group(
+                    "Constraints & clipping",
+                    &collapsed_groups,
+                    column(constraints),
+                ));
+                body.push(gap(1., 16.));
+            }
+            body.push(property_group(
+                "Layout decisions",
+                &collapsed_groups,
+                column(details.into_iter().skip(2).map(|line| {
+                    Padding::new(
+                        EdgeInsets::symmetric(0., 4.),
+                        ui_text(line, 11., text_muted()),
+                    )
+                    .into()
+                })),
             ));
+            column(body)
+        } else {
+            let title = match inspector_section.get() {
+                InspectorSection::Signals => "Consumed signals",
+                InspectorSection::Why => "Invalidation causes",
+                InspectorSection::Semantics => "Accessibility semantics",
+                _ => "Diagnostics",
+            };
+            let mut body = vec![property_group(
+                title,
+                &collapsed_groups,
+                column(details.into_iter().skip(1).map(|line| {
+                    Padding::new(
+                        EdgeInsets::symmetric(0., 4.),
+                        ui_text(line, 12., text_muted()),
+                    )
+                    .into()
+                })),
+            )];
+            if inspector_section.get() == InspectorSection::Signals {
+                body.push(gap(1., 16.));
+                body.push(property_group(
+                    "Signal registry",
+                    &collapsed_groups,
+                    column(signal_body),
+                ));
+            }
+            column(body)
         }
-        property_editor.push(gap(1., 10.));
-    } else if inspector_section.get() == InspectorSection::Properties && selected_details.is_some()
-    {
-        property_editor.push(ui_text(
-            "This widget exposes read-only retained properties.",
-            12.,
-            TEXT_MUTED,
-        ));
-        property_editor.push(gap(1., 8.));
-    }
-
-    let details_content = if has_selection {
-        let mut detail_tabs = Vec::new();
-        for (section, label) in [
-            (InspectorSection::Properties, "Properties"),
-            (InspectorSection::Layout, "Layout"),
-            (InspectorSection::Signals, "Signals"),
-            (InspectorSection::Why, "Why"),
-            (InspectorSection::Semantics, "Semantics"),
-        ] {
-            let section_signal = inspector_section.clone();
-            detail_tabs.push(compact_button(
-                label,
-                inspector_section.get() == section,
-                move || {
-                    section_signal.set(section);
-                },
-            ));
-        }
-        Column::new([
-            Wrap::new(detail_tabs).spacing(8.).run_spacing(8.).into(),
-            gap(1., 12.),
-            Column::new(property_editor).into(),
-            Column::new(
-                details
-                    .into_iter()
-                    .map(|line| ui_text(line, 13., TEXT_MUTED)),
-            )
-            .into(),
-        ])
-        .into()
     } else {
-        Column::new([
-            ui_text("Nothing selected", 18., TEXT_PRIMARY),
-            gap(1., 6.),
-            ui_text(
-                "Choose a row in the tree or start target selection, then point at the running application.",
-                13.,
-                TEXT_MUTED,
-            ),
-        ])
+        Padding::new(
+            EdgeInsets::symmetric(6., 36.),
+            column([
+                crate::logo::mark(56., crate::logo::BRAND_VIOLET),
+                gap(1., 18.),
+                heading("Inspect your application", 20.),
+                gap(1., 12.),
+                ui_text(
+                    "Pick a widget in the target window, or select one from the tree.",
+                    13.,
+                    text_muted(),
+                ),
+                gap(1., 24.),
+                mono("Ctrl + Shift + C", 12., primary()),
+                gap(1., 6.),
+                ui_text("Toggle the widget picker", 11., text_muted()),
+                gap(1., 20.),
+                mono("↑ ↓   ← →", 12., text_primary()),
+                gap(1., 6.),
+                ui_text(
+                    "Move through the tree and expand branches",
+                    11.,
+                    text_muted(),
+                ),
+            ]),
+        )
         .into()
     };
-    let content = Column::new([
-        ui_text("Widgets", 22., TEXT_PRIMARY),
-        ui_text(
-            "Explore retained widgets, layout decisions, and target overlays.",
-            13.,
-            TEXT_MUTED,
-        ),
-        gap(1., 16.),
-        section(
-            "Selection",
-            "Target window and widget-picking controls",
-            Wrap::new(inspector_controls)
-                .spacing(8.)
-                .run_spacing(8.)
+    let identity = selected_details
+        .as_ref()
+        .map(|details| {
+            (
+                details.type_name.clone(),
+                details.id,
+                details.key.clone(),
+                details
+                    .state
+                    .size
+                    .map(|size| format!("{:.0} × {:.0}", size[0], size[1])),
+            )
+        })
+        .or_else(|| {
+            selected_node
+                .as_ref()
+                .map(|node| (node.type_name.clone(), node.id, node.key.clone(), None))
+        });
+    let copy_text = selected_details.as_ref().map(widget_text).or_else(|| {
+        selected_node.as_ref().map(|node| {
+            format!(
+                "{} {}{}",
+                node.type_name,
+                node.id,
+                node.key
+                    .as_ref()
+                    .map(|key| format!(" #{key}"))
+                    .unwrap_or_default()
+            )
+        })
+    });
+    let selected_header = if let Some((kind, id, key, size)) = identity {
+        let mut title = vec![
+            Expanded::new(
+                Text::new(kind)
+                    .style(text_style(18., text_primary()).font_weight(FontWeight::W600))
+                    .max_lines(Some(1))
+                    .overflow(TextOverflow::Ellipsis),
+            )
+            .into(),
+        ];
+        if let Some(size) = size {
+            title.push(gap(10., 1.));
+            title.push(badge(size, primary()));
+        }
+        if let Some(text) = copy_text {
+            let clipboard = clipboard.clone();
+            title.push(gap(6., 1.));
+            title.push(icon_button(
+                IconName::Copy,
+                "Copy widget details",
+                false,
+                move || clipboard.copy(text.clone(), "the widget details"),
+            ));
+        }
+        column([
+            Row::new(title)
+                .cross_axis_alignment(CrossAxisAlignment::Center)
                 .into(),
-        ),
-        gap(1., 12.),
-        section(
-            "Selected widget",
-            "Properties and retained layout diagnostics",
-            details_content,
-        ),
-        gap(1., 12.),
-        section(
-            "Visual debugging",
-            "Overlay real retained geometry without changing application layout",
-            Wrap::new(debug_controls).spacing(8.).run_spacing(8.).into(),
-        ),
-        gap(1., 12.),
-        section(
-            "Animation speed",
-            "Slow or pause target animations while inspecting frames",
-            Wrap::new(animation_controls)
-                .spacing(8.)
-                .run_spacing(8.)
+            gap(1., 4.),
+            mono(
+                format!(
+                    "{id}{}",
+                    key.map(|key| format!("  ·  #{key}")).unwrap_or_default()
+                ),
+                11.,
+                text_muted(),
+            ),
+            gap(1., 10.),
+            Wrap::new(selection_controls)
+                .spacing(2.)
+                .run_spacing(2.)
                 .into(),
-        ),
-        gap(1., 12.),
-        section(
-            "Signals",
-            "Inspect writes, subscribers, and explicitly editable debug values",
-            Column::new(signal_body).into(),
-        ),
-    ])
-    .into();
-
-    InspectorWidgets {
-        content,
-        search_field,
-        tree_list,
+        ])
+    } else {
+        column([
+            heading("Inspector", 16.),
+            gap(1., 4.),
+            ui_text("Select a widget to see its details", 12., text_muted()),
+        ])
+    };
+    let mut toolbar = vec![
+        picker,
+        gap(10., 1.),
+        if select_mode {
+            super::shared::kbd("Esc")
+        } else {
+            super::shared::shortcut_keys("Ctrl+Shift+C")
+        },
+        gap(18., 1.),
+        caption("Window"),
+        gap(8., 1.),
+    ];
+    toolbar.extend(window_controls);
+    toolbar.push(super::shared::spacer());
+    if select_mode {
+        toolbar.push(ui_text(
+            "Hover the app to preview, click to inspect, Esc to cancel",
+            12.,
+            danger(),
+        ));
+        toolbar.push(gap(12., 1.));
     }
+    {
+        let (shared, bridge, tick) = (shared.clone(), bridge.clone(), tick.clone());
+        toolbar.push(check_chip(
+            "Highlight on hover",
+            hover_highlight,
+            move || {
+                super::hover::set_enabled(&shared, &bridge, &tick, !hover_highlight);
+            },
+        ));
+    }
+    InspectorWidgets {
+        content: details_content,
+        search_field: tree.search,
+        tree_list: tree.list,
+        toolbar: Row::new(toolbar)
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .into(),
+        header: selected_header,
+        tabs: Align::new(Alignment::CENTER_LEFT, tab_list(tabs)).into(),
+        breadcrumbs: tree.breadcrumbs,
+        tree_controls: tree.controls,
+        tree_status: tree.status,
+    }
+}
+
+/// Plain-text form of a widget's details for the clipboard.
+pub(crate) fn widget_text(details: &NodeDetails) -> String {
+    let mut lines = vec![format!(
+        "{} {}{}",
+        details.type_name,
+        details.id,
+        details
+            .key
+            .as_ref()
+            .map(|key| format!(" #{key}"))
+            .unwrap_or_default()
+    )];
+    if let Some(source) = &details.source {
+        lines.push(format!("source: {}:{}", source.file, source.line));
+    }
+    if let Some(size) = details.state.size {
+        lines.push(format!("size: {:.1} × {:.1}", size[0], size[1]));
+    }
+    if let Some(offset) = details.state.offset {
+        lines.push(format!("offset: {:.1}, {:.1}", offset[0], offset[1]));
+    }
+    for property in &details.properties {
+        lines.push(format!("  {}", crate::inspector::property_line(property)));
+    }
+    lines.join("\n")
+}
+
+fn property_group(
+    title: &'static str,
+    collapsed: &Signal<HashSet<&'static str>>,
+    body: Widget,
+) -> Widget {
+    let closed = collapsed.get().contains(&title);
+    let state = collapsed.clone();
+    let header: Widget = super::shared::state_surface(
+        RawMaterialButton::new(title)
+            .size(Size::new(0., 34.))
+            .content(Padding::new(
+                EdgeInsets::symmetric(8., 0.),
+                Row::new([
+                    super::shared::glyph(
+                        if closed {
+                            IconName::ChevronRight
+                        } else {
+                            IconName::ChevronDown
+                        },
+                        13.,
+                        text_muted(),
+                    ),
+                    gap(8., 1.),
+                    heading(title, 12.5),
+                    Expanded::new(gap(1., 1.)).into(),
+                ])
+                .cross_axis_alignment(CrossAxisAlignment::Center),
+            ))
+            .on_press(move || {
+                state.update(|groups| {
+                    if !groups.insert(title) {
+                        groups.remove(title);
+                    }
+                });
+            }),
+        Color::TRANSPARENT,
+        8.,
+    );
+    let mut children = vec![header];
+    if !closed {
+        children.push(gap(1., 6.));
+        children.push(Padding::new(EdgeInsets::symmetric(8., 0.), body).into());
+    }
+    super::shared::well(Padding::all(6., column(children)).into())
 }

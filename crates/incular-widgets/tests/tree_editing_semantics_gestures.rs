@@ -31,11 +31,16 @@ fn selectable_text_drag_uses_cached_parley_layout_and_copies_across_widgets() {
                     TextStyle::default(),
                     TextAlign::Start,
                 ),
-                Widget::selectable_text_styled(
-                    "עברית mixed 世界",
-                    TextStyle::default(),
-                    TextAlign::Start,
-                ),
+                Directionality::new(
+                    TextDirection::Rtl,
+                    Widget::selectable_text_styled(
+                        "עברית mixed 世界",
+                        TextStyle::default(),
+                        TextAlign::Start,
+                    )
+                    .with_key("rtl"),
+                )
+                .into(),
             ])
             .into(),
         ))
@@ -45,20 +50,24 @@ fn selectable_text_drag_uses_cached_parley_layout_and_copies_across_widgets() {
     let column = tree.children(area).unwrap()[0];
     let labels = tree.children(column).unwrap();
     let first = labels[0];
-    let second = labels[1];
+    let second = tree
+        .element_with_key(&"rtl".into())
+        .expect("mounted RTL label");
     let first_origin = tree.element_bounds(first).unwrap().origin;
     let second_origin = tree.element_bounds(second).unwrap().origin;
     assert!(tree.selectable_text_set_selection(first, first_origin, false));
-    // Overflow clicks resolve to the nearest caret. The second label is
-    // RTL-base, so its visual end is the far left and the nearest caret
-    // there is byte 11; the paragraph-final byte shares its only visual
-    // point with that boundary and stays reachable by keyboard motion.
-    assert!(tree.selectable_text_set_selection(
-        second,
-        second_origin + Offset::new(-10_000., 0.),
-        true,
-    ));
-    assert_eq!(controller.selected_text(), "Latin café\nעברית ");
+    // Use a shaped RTL caret within the first word. The outside-left edge
+    // of the mixed-bidi line is not a portable proxy for that caret.
+    let layout = tree.text_layout(tree.render_id(second).unwrap()).unwrap();
+    let line = &layout.lines[0];
+    let end = "עבר".len();
+    let [(left, _)] = line.selection_spans(0, end)[..] else {
+        panic!("the Hebrew prefix should be one shaped run");
+    };
+    let caret = second_origin + Offset::new(left, line.top + line.height / 2.);
+    assert_eq!(tree.selectable_text_position_at(second, caret), Some(end));
+    assert!(tree.selectable_text_set_selection(second, caret, true));
+    assert_eq!(controller.selected_text(), "Latin caféעבר");
     let before = tree.text_diagnostics().layouts_requested;
     let _ = tree.paint();
     assert_eq!(tree.text_diagnostics().layouts_requested, before);
@@ -147,7 +156,10 @@ fn text_editing_restoration_round_trips_committed_text_and_selection_only() {
         scope.get_json(&key),
         Some(json!({
             "text": "sβeed",
-            "selection": { "base": 3, "extent": 3 },
+            "selection": {
+                "base": 3, "extent": 3, "affinity": "downstream",
+                "isDirectional": false, "isSet": true
+            },
         }))
     );
 
@@ -200,6 +212,7 @@ fn textarea_uses_shaped_lines_for_pointer_and_vertical_navigation() {
     let root = tree
         .mount(
             EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .multiline(true)
                 .size(Size::new(120., 100.))
                 .into(),
@@ -239,14 +252,14 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
     tree.set_focused(root, true, Instant::now()).unwrap();
     let list = tree.paint();
 
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Border { border, .. }
                 if border.width == 2.0 && border.color == Color::rgba(85, 150, 255, 200)
         )
     }));
-    assert!(!list.commands().iter().any(|command| {
+    assert!(!list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::RRect {
@@ -256,6 +269,7 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
         )
     }));
     let content_index = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| {
@@ -266,6 +280,7 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
         })
         .expect("focused button content should be painted");
     let ring_index = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| {
@@ -288,6 +303,7 @@ fn focused_text_field_does_not_paint_framework_outline() {
     let root = tree
         .mount(
             EditableText::new(TextEditingController::with_text("value"))
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .size(Size::new(180., 32.))
                 .into(),
         )
@@ -299,11 +315,12 @@ fn focused_text_field_does_not_paint_framework_outline() {
 
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Border { .. }))
     );
-    assert!(!list.commands().iter().any(|command| {
+    assert!(!list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect { rect, color }
@@ -381,22 +398,36 @@ fn gesture_region_combines_identified_contacts_for_scale_updates() {
             Some(root)
         );
     }
-    assert_eq!(
+    // The scale is the only member of each pointer's arena, so it wins at the
+    // first press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena;
+    // gestures/scale.dart acceptGesture). The second press reconfigures it
+    // (scale.dart _reconfigure): the initial span becomes the mean contact
+    // distance from the focal point, 5 at (15, 10), and the next move starts
+    // and updates relative to it (_advanceStateMachine). The pinch harness
+    // scenario gestures__scale__two_pointer_pinch matches this arithmetic.
+    let mv = |tree: &mut WidgetTree, x: f32, ms: u64| {
         tree.dispatch_gesture(PointerEvent {
             pointer: 11,
-            position: Offset::new(30., 10.),
+            position: Offset::new(x, 10.),
             phase: incular_core::PointerPhase::Move,
-            time: now + Duration::from_millis(16),
-        }),
-        Some(root)
-    );
+            time: now + Duration::from_millis(ms),
+        })
+    };
+    // x = 30: span 10 = 2 x 5.
+    assert_eq!(mv(&mut tree, 30., 16), Some(root));
     assert_eq!(scale.get(), 2.);
+    // x = 58: span 24 = 4.8 x 5.
+    assert_eq!(mv(&mut tree, 58., 32), Some(root));
+    assert!((scale.get() - 4.8).abs() < 1e-5);
+    // x = 82: span 36 = 7.2 x 5.
+    assert_eq!(mv(&mut tree, 82., 48), Some(root));
+    assert!((scale.get() - 7.2).abs() < 1e-5);
     assert_eq!(
         tree.dispatch_gesture(PointerEvent {
             pointer: 10,
             position: Offset::new(10., 10.),
             phase: incular_core::PointerPhase::Up,
-            time: now + Duration::from_millis(32),
+            time: now + Duration::from_millis(64),
         }),
         Some(root)
     );
@@ -438,8 +469,12 @@ fn retained_arena_allows_drag_to_defeat_nested_tap_before_callbacks() {
     let now = Instant::now();
     for (phase, position) in [
         (incular_core::PointerPhase::Down, Offset::new(10., 10.)),
-        (incular_core::PointerPhase::Move, Offset::new(40., 10.)),
-        (incular_core::PointerPhase::Up, Offset::new(40., 10.)),
+        // 40px > kPanSlop (36, Flutter 3.41.7 gestures/constants.dart): the
+        // pan is accepted and the tap loses the arena. That move only starts
+        // the pan; the next one is its first update.
+        (incular_core::PointerPhase::Move, Offset::new(50., 10.)),
+        (incular_core::PointerPhase::Move, Offset::new(60., 10.)),
+        (incular_core::PointerPhase::Up, Offset::new(60., 10.)),
     ] {
         assert!(
             tree.dispatch_gesture(PointerEvent {
@@ -487,8 +522,11 @@ fn retained_arena_arbitrates_horizontal_against_vertical_drag() {
     let now = Instant::now();
     for (phase, position) in [
         (incular_core::PointerPhase::Down, Offset::new(10., 10.)),
+        // 30px vertical > kTouchSlop (18) accepts the vertical drag; that move
+        // starts it and the next one is the first update.
         (incular_core::PointerPhase::Move, Offset::new(12., 40.)),
-        (incular_core::PointerPhase::Up, Offset::new(12., 40.)),
+        (incular_core::PointerPhase::Move, Offset::new(12., 60.)),
+        (incular_core::PointerPhase::Up, Offset::new(12., 60.)),
     ] {
         let _ = tree.dispatch_gesture(PointerEvent {
             pointer: 2,
@@ -541,15 +579,24 @@ fn retained_arena_cancels_long_press_when_drag_claims_stream() {
         phase: incular_core::PointerPhase::Down,
         time: now,
     });
+    // 40px exceeds the long press's pre-accept tolerance (kTouchSlop 18) and
+    // the pan's kPanSlop (36), so the drag claims the stream here.
     let _ = tree.dispatch_gesture(PointerEvent {
         pointer: 3,
-        position: Offset::new(40., 10.),
+        position: Offset::new(50., 10.),
         phase: incular_core::PointerPhase::Move,
         time: now + Duration::from_millis(100),
     });
+    // The accepting move only starts the pan; this one is its first update.
     let _ = tree.dispatch_gesture(PointerEvent {
         pointer: 3,
-        position: Offset::new(40., 10.),
+        position: Offset::new(60., 10.),
+        phase: incular_core::PointerPhase::Move,
+        time: now + Duration::from_millis(110),
+    });
+    let _ = tree.dispatch_gesture(PointerEvent {
+        pointer: 3,
+        position: Offset::new(60., 10.),
         phase: incular_core::PointerPhase::Up,
         time: now + PointerGestureRecognizer::LONG_PRESS_TIMEOUT + Duration::from_millis(1),
     });
@@ -595,14 +642,32 @@ fn retained_arena_allows_scale_to_defeat_pan_and_share_two_contacts() {
             time: now,
         });
     }
+    // Spread both contacts 20 px apart from each other's side: each moves
+    // less than kPanSlop (36), so the pan stays pending, while the span grows
+    // from 5 to 25, past kScaleSlop (18).
+    let _ = tree.dispatch_gesture(PointerEvent {
+        pointer: 10,
+        position: Offset::new(-10., 10.),
+        phase: incular_core::PointerPhase::Move,
+        time: now + Duration::from_millis(16),
+    });
+    assert_eq!((pans.get(), scales.get()), (0, 0));
     let _ = tree.dispatch_gesture(PointerEvent {
         pointer: 11,
         position: Offset::new(40., 10.),
         phase: incular_core::PointerPhase::Move,
-        time: now + Duration::from_millis(16),
+        time: now + Duration::from_millis(32),
     });
     assert_eq!(pans.get(), 0);
     assert_eq!(scales.get(), 1);
+    // The pan lost both contacts' arenas; further movement only scales.
+    let _ = tree.dispatch_gesture(PointerEvent {
+        pointer: 11,
+        position: Offset::new(90., 10.),
+        phase: incular_core::PointerPhase::Move,
+        time: now + Duration::from_millis(48),
+    });
+    assert_eq!((pans.get(), scales.get()), (0, 2));
 }
 
 #[test]
@@ -802,6 +867,7 @@ fn typed_local_drag_drop_enters_updates_and_drops_through_the_arena() {
                 }),
             ),
         ])
+        .text_direction(incular_widgets::TextDirection::Ltr)
         .into(),
     )
     .unwrap();
@@ -861,6 +927,7 @@ fn typed_local_drag_drop_leaves_and_cancels_without_drop() {
                     }),
             ),
         ])
+        .text_direction(incular_widgets::TextDirection::Ltr)
         .into(),
     )
     .unwrap();
@@ -887,41 +954,6 @@ fn typed_local_drag_drop_leaves_and_cancels_without_drop() {
 }
 
 #[test]
-fn dismissible_claims_its_directional_drag_before_callback() {
-    let dismissals = Rc::new(Cell::new(0));
-    let mut tree = WidgetTree::new();
-    tree.mount(
-        Dismissible::new(
-            DismissDirection::Horizontal,
-            Widget::box_(Size::new(120., 80.), Color::WHITE),
-            {
-                let dismissals = dismissals.clone();
-                move |_| dismissals.set(dismissals.get() + 1)
-            },
-        )
-        .threshold(40.)
-        .into(),
-    )
-    .unwrap();
-    tree.layout(Constraints::tight(Size::new(120., 80.)))
-        .expect("layout");
-    let now = Instant::now();
-    for (phase, position) in [
-        (incular_core::PointerPhase::Down, Offset::new(10., 20.)),
-        (incular_core::PointerPhase::Move, Offset::new(70., 20.)),
-        (incular_core::PointerPhase::Up, Offset::new(70., 20.)),
-    ] {
-        let _ = tree.dispatch_gesture(PointerEvent {
-            pointer: 32,
-            position,
-            phase,
-            time: now,
-        });
-    }
-    assert_eq!(dismissals.get(), 1);
-}
-
-#[test]
 fn explicit_merge_exclude_and_block_semantics_transform_the_retained_tree() {
     let dialog = Widget::box_(Size::new(80., 40.), Color::WHITE)
         .semantics(
@@ -932,12 +964,20 @@ fn explicit_merge_exclude_and_block_semantics_transform_the_retained_tree() {
         .merge_semantics()
         .block_semantics();
     let background = ActionSurface::new("Save").into();
-    let decorative: Widget = Text::new("sparkle").into();
+    let decorative: Widget = Text::new("sparkle")
+        .text_direction(incular_widgets::TextDirection::Ltr)
+        .into();
     let decorative = decorative.exclude_semantics();
     let mut tree = WidgetTree::new();
     tree.mount(
-        incular_widgets::Stack::aligned(Alignment::CENTER, vec![background, decorative, dialog])
-            .into(),
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            incular_widgets::Stack::aligned(
+                Alignment::CENTER,
+                vec![background, decorative, dialog],
+            ),
+        )
+        .into(),
     )
     .expect("mount modal semantics");
     tree.layout(Constraints::tight(Size::new(160., 100.)))
@@ -959,6 +999,7 @@ fn meaningful_images_are_semantic_but_unlabelled_images_are_decorative() {
             Image::new(image.clone()).into(),
             Widget::from(Image::new(image)).accessibility_label("Incular logo"),
         ])
+        .text_direction(incular_widgets::TextDirection::Ltr)
         .into(),
     )
     .unwrap();

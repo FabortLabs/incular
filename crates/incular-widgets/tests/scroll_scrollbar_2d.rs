@@ -20,7 +20,33 @@ use incular_widgets::{
     TwoDimensionalChildDelegate, TwoDimensionalConstraints, TwoDimensionalScrollView,
     TwoDimensionalScrollable, TwoDimensionalViewport, internal::TreeError,
 };
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+/// Plays Flutter's `RawScrollbar` fade-in (`_kScrollbarFadeDuration`, 300 ms,
+/// widgets/scrollbar.dart): the thumb is transparent at rest and cannot be
+/// painted or pressed until the fade has run.
+fn settle_fade(tree: &mut WidgetTree) {
+    let start = Instant::now();
+    tree.pump_scrollbar_fades(start);
+    tree.pump_scrollbar_fades(start + Duration::from_millis(300));
+}
+
+/// A standalone scrollbar with `thumbVisibility: true`, fully faded in.
+fn shown_bar(controller: ScrollController) -> RawScrollbar {
+    let mut bar = RawScrollbar::new(controller);
+    bar.set_style(RawScrollbarStyle {
+        thumb_visibility: Some(true),
+        ..RawScrollbarStyle::default()
+    });
+    settle_bar(&mut bar);
+    bar
+}
+
+fn settle_bar(bar: &mut RawScrollbar) {
+    let start = Instant::now();
+    bar.tick(start);
+    bar.tick(start + Duration::from_millis(300));
+}
 
 fn rows(count: usize) -> Vec<Widget> {
     (0..count)
@@ -40,14 +66,40 @@ fn mount_tight(
     root
 }
 
+/// These automatic-scrollbar fixtures paint white list rows. The neutral
+/// track and thumb are rectangular, unlike an explicitly rounded overlay.
+/// Rects are in the scene's coordinates: the thumb is a picture at the
+/// origin of its own translated layer.
+fn scrollbar_rect_fills(tree: &mut WidgetTree) -> Vec<(incular_core::Rect, Color)> {
+    let mut offsets = vec![Offset::ZERO];
+    let mut fills = Vec::new();
+    for command in visible(&tree.paint()).commands() {
+        let offset = *offsets.last().unwrap();
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                offsets.push(offset + transform.translation_offset());
+            }
+            PaintCommand::PopTransform => {
+                offsets.pop();
+            }
+            PaintCommand::Rect { rect, color } if *color != Color::WHITE => fills.push((
+                incular_core::Rect::from_origin_size(rect.origin + offset, rect.size),
+                *color,
+            )),
+            PaintCommand::RRect {
+                brush: incular_rendering::Brush::Solid(color),
+                ..
+            } if *color != Color::WHITE => panic!("automatic scrollbar rounded a neutral fill"),
+            _ => {}
+        }
+    }
+    fills
+}
+
 fn thumb_rects(tree: &mut WidgetTree) -> Vec<incular_core::Rect> {
-    tree.paint()
-        .commands()
-        .iter()
-        .filter_map(|command| match command {
-            PaintCommand::RRect { rrect, .. } => Some(rrect.rect),
-            _ => None,
-        })
+    scrollbar_rect_fills(tree)
+        .into_iter()
+        .map(|(rect, _)| rect)
         .collect()
 }
 
@@ -59,7 +111,10 @@ fn grid_view() -> TwoDimensionalScrollView<incular_widgets::ChildVicinity> {
 fn overlay_scrollbar_thumb_tracks_extents() {
     // Five 40px rows in a 100px viewport scroll 100px; the painted thumb
     // is viewport/content of the track and sits at the offset fraction.
+    // Flutter 3.41.7 widgets/scrollbar.dart: thumbVisibility null keeps the
+    // thumb hidden at rest, so this scenario sets thumbVisibility: true.
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     mount_tight(
         &mut tree,
@@ -69,11 +124,12 @@ fn overlay_scrollbar_thumb_tracks_extents() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     tree.update_compositor(Instant::now()).expect("compositor");
     assert_eq!(controller.max_offset(), 100.);
     let thumbs = thumb_rects(&mut tree);
     assert_eq!(thumbs.len(), 1);
-    // 100/200 of the 100px track, floored by the 24px minimum.
+    // Flutter RenderScrollbar thumb length: max(minLength 18.0, 100 * 100 / 200) = 50.
     assert_eq!(thumbs[0].size.height, 50.);
     assert_eq!(thumbs[0].origin.y, 0.);
 
@@ -102,7 +158,10 @@ fn overlay_scrollbar_thumb_tracks_extents() {
 
 #[test]
 fn overlay_scrollbar_style_toggles_paint() {
+    // Flutter 3.41.7 widgets/scrollbar.dart: the default-style thumb is only
+    // painted at rest with thumbVisibility: true.
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     mount_tight(
         &mut tree,
@@ -112,6 +171,7 @@ fn overlay_scrollbar_style_toggles_paint() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     tree.update_compositor(Instant::now()).expect("compositor");
     // Default style: transparent track, one thumb rrect.
     assert_eq!(thumb_rects(&mut tree).len(), 1);
@@ -130,22 +190,19 @@ fn overlay_scrollbar_style_toggles_paint() {
     tree.update_compositor(Instant::now()).expect("compositor");
     let rects = thumb_rects(&mut tree);
     assert_eq!(rects.len(), 2);
-    assert_eq!(rects[0].size, Size::new(8., 100.));
+    assert_eq!(rects[0].size, Size::new(6., 100.));
 
-    // Hover-reveal hides the whole overlay — track included — until
-    // hovered, while content still scrolls programmatically.
+    // Without thumbVisibility the overlay fades out (track included), while
+    // content keeps its offset.
     controller.set_scrollbar_thumb_visibility(false);
-    assert!(controller.jump_to(40.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
+    settle_fade(&mut tree);
     tree.update_compositor(Instant::now()).expect("compositor");
     assert_eq!(thumb_rects(&mut tree).len(), 0);
-    assert_eq!(controller.offset(), 40.);
-    // The viewport still owns hit testing: hovering the track reveals
-    // both rects on the repaint the hover itself schedules.
+    assert_eq!(controller.offset(), 10.);
+    // Flutter's hitTestInteractive lets a hovering mouse reach a transparent
+    // scrollbar (padded around the thumb), which brings it back into view.
     assert!(tree.scrollbar_pointer(PointerPhase::Move, Offset::new(96., 50.)));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
+    settle_fade(&mut tree);
     tree.update_compositor(Instant::now()).expect("compositor");
     assert_eq!(thumb_rects(&mut tree).len(), 2);
 }
@@ -153,6 +210,7 @@ fn overlay_scrollbar_style_toggles_paint() {
 #[test]
 fn overlay_scrollbar_drag_and_track_share_geometry() {
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     mount_tight(
         &mut tree,
@@ -162,22 +220,29 @@ fn overlay_scrollbar_drag_and_track_share_geometry() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     // The thumb occupies the top 50px of the right-edge track.
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)));
     assert!(tree.scrollbar_pointer(PointerPhase::Move, Offset::new(96., 60.)));
     assert_eq!(controller.offset(), 100.);
     assert!(tree.scrollbar_pointer(PointerPhase::Up, Offset::new(96., 60.)));
 
-    // A track click below the thumb pages one viewport toward it; a click
+    // A track click below the thumb animates 80% of a viewport; a click
     // above pages back. Both derive from the same painted geometry.
     assert!(controller.jump_to(0.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 90.)));
-    assert_eq!(controller.offset(), 100.);
+    let now = Instant::now();
+    tree.pump_scroll_flings(now, false);
+    tree.pump_scroll_flings(now + std::time::Duration::from_millis(100), false);
+    assert_eq!(controller.offset(), 80.);
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)));
+    let next = now + std::time::Duration::from_millis(120);
+    tree.pump_scroll_flings(next, false);
+    tree.pump_scroll_flings(next + std::time::Duration::from_millis(100), false);
     assert_eq!(controller.offset(), 0.);
 }
 
@@ -189,6 +254,7 @@ fn retained_thumb_drag_brackets_one_activity() {
     use incular_core::PointerPhase;
     use incular_scroll::ScrollNotificationType::{End, Start, Update};
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     mount_tight(
         &mut tree,
@@ -198,6 +264,7 @@ fn retained_thumb_drag_brackets_one_activity() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
@@ -225,6 +292,7 @@ fn retained_press_during_open_activity_takes_over_silently() {
     use incular_core::PointerPhase;
     use incular_scroll::ScrollNotificationType::{End, Start, Update};
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     mount_tight(
         &mut tree,
@@ -234,6 +302,7 @@ fn retained_press_during_open_activity_takes_over_silently() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
@@ -258,6 +327,7 @@ fn retained_reentrant_end_starts_fresh_bracket() {
     use incular_core::PointerPhase;
     use incular_scroll::ScrollNotificationType::{End, Start, Update};
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     mount_tight(
         &mut tree,
@@ -267,6 +337,7 @@ fn retained_reentrant_end_starts_fresh_bracket() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let controller_for_listener = controller.clone();
     let taken_handle = std::rc::Rc::new(std::cell::RefCell::new(None));
@@ -318,6 +389,7 @@ fn retained_replacement_mid_drag_ends_old_bracket() {
     use incular_core::PointerPhase;
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
@@ -327,6 +399,7 @@ fn retained_replacement_mid_drag_ends_old_bracket() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     let old_ends = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let new_ends = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counted_old = old_ends.clone();
@@ -356,9 +429,15 @@ fn retained_replacement_mid_drag_ends_old_bracket() {
     assert!(tree.scrollbar_pointer(PointerPhase::Move, Offset::new(96., 60.)));
     assert_eq!(replacement.offset(), 100.);
     assert_eq!(controller.offset(), 0.);
+    // The move lands on the replacement as a changed jump outside any open
+    // bracket there, so it brackets itself Start, Update, End, as Flutter's
+    // jumpTo does (scroll_position_with_single_context.dart:197-206;
+    // scroll-005). That self-contained End is the replacement's only one.
+    assert_eq!(new_ends.get(), 1);
     assert!(tree.scrollbar_pointer(PointerPhase::Up, Offset::new(96., 60.)));
+    // Release closes only the held controller's bracket.
     assert_eq!(old_ends.get(), 1);
-    assert_eq!(new_ends.get(), 0);
+    assert_eq!(new_ends.get(), 1);
     assert!(replacement.begin_activity());
     assert!(replacement.end_activity());
 }
@@ -371,6 +450,7 @@ fn retained_unmount_and_close_end_drag_bracket() {
     use incular_core::PointerPhase;
     use incular_scroll::ScrollNotificationType::End;
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
@@ -380,6 +460,7 @@ fn retained_unmount_and_close_end_drag_bracket() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     let ends = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counted = ends.clone();
     let _subscription = controller.add_listener(move |notification| {
@@ -399,6 +480,7 @@ fn retained_unmount_and_close_end_drag_bracket() {
     assert_eq!(ends.get(), 1, "unmount ends the open drag");
     assert_eq!(controller.metric_owner(), None);
     let second = ScrollController::new();
+    second.set_scrollbar_thumb_visibility(true);
     let second_ends = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let counted_second = second_ends.clone();
     let _second_subscription = second.add_listener(move |notification| {
@@ -416,6 +498,7 @@ fn retained_unmount_and_close_end_drag_bracket() {
         100.,
         100.,
     );
+    settle_fade(&mut closed);
     assert!(closed.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)));
     drop(closed);
     assert_eq!(second.metric_owner(), None);
@@ -426,7 +509,10 @@ fn retained_unmount_and_close_end_drag_bracket() {
 
 #[test]
 fn overlay_scrollbar_cached_paint_updates_hit_geometry() {
+    // Flutter 3.41.7 widgets/scrollbar.dart: thumbVisibility: true keeps the
+    // thumb painted at rest so its cached paint and hit geometry can be read.
     let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
@@ -436,6 +522,7 @@ fn overlay_scrollbar_cached_paint_updates_hit_geometry() {
         100.,
         100.,
     );
+    settle_fade(&mut tree);
     tree.update_compositor(Instant::now()).expect("compositor");
     let _ = tree.paint();
     let before = tree.diagnostics();
@@ -462,45 +549,55 @@ fn overlay_scrollbar_cached_paint_updates_hit_geometry() {
 
 #[test]
 fn raw_scrollbar_geometry_covers_orientations() {
+    // Flutter 3.50.0 widgets/scrollbar.dart: `_kScrollbarThickness` is 6.0 and
+    // the thumb length is max(minLength 18.0, trackExtent * viewport / content).
+    // Each position has content spanning five of its own viewport lengths.
+    // The thumb is shown explicitly (thumbVisibility: true) so geometry is visible.
     for (orientation, track_origin, track_size, thumb_size) in [
         (
             RawScrollbarOrientation::Right,
-            Offset::new(112., 0.),
-            Size::new(8., 100.),
-            Size::new(8., 24.),
+            Offset::new(114., 0.),
+            Size::new(6., 100.),
+            Size::new(6., 20.),
         ),
         (
             RawScrollbarOrientation::Left,
             Offset::new(0., 0.),
-            Size::new(8., 100.),
-            Size::new(8., 24.),
+            Size::new(6., 100.),
+            Size::new(6., 20.),
         ),
         (
             RawScrollbarOrientation::Bottom,
-            Offset::new(0., 92.),
-            Size::new(120., 8.),
-            Size::new(24., 8.),
+            Offset::new(0., 94.),
+            Size::new(120., 6.),
+            Size::new(24., 6.),
         ),
         (
             RawScrollbarOrientation::Top,
             Offset::new(0., 0.),
-            Size::new(120., 8.),
-            Size::new(24., 8.),
+            Size::new(120., 6.),
+            Size::new(24., 6.),
         ),
     ] {
+        let axis = match orientation {
+            RawScrollbarOrientation::Bottom | RawScrollbarOrientation::Top => Axis::Horizontal,
+            _ => Axis::Vertical,
+        };
+        let viewport = axis.main_extent(track_size);
         let controller = ScrollController::new();
         controller
-            .try_set_metrics_context(Axis::Vertical, false)
+            .try_set_metrics_context(axis, false)
             .expect("free controller declares context");
         controller
-            .update_extents(500., 100.)
+            .update_extents(5. * viewport, viewport)
             .expect("free controller publishes");
         let mut bar = RawScrollbar::new(controller);
         bar.set_style(RawScrollbarStyle {
             orientation,
+            thumb_visibility: Some(true),
             ..RawScrollbarStyle::default()
         });
-        // 100/500 of the 100px track, floored by the 24px minimum.
+        settle_bar(&mut bar);
         let geometry = bar.geometry(Size::new(120., 100.));
         assert!(geometry.visible);
         assert_eq!(geometry.track.origin, track_origin);
@@ -521,10 +618,18 @@ fn raw_scrollbar_reversed_and_empty_extents() {
         .update_extents(500., 100.)
         .expect("free controller publishes");
     controller.jump_to(0.);
-    let bar = RawScrollbar::new(controller);
+    // Flutter 3.41.7 widgets/scrollbar.dart: thumbVisibility: true. Thumb length
+    // max(18, 100 * 100 / 500) = 20, travel 100 - 20 = 80, and the reversed
+    // offset fraction 1 - 0 = 1 puts the thumb at 80.
+    let mut bar = RawScrollbar::new(controller);
+    bar.set_style(RawScrollbarStyle {
+        thumb_visibility: Some(true),
+        ..RawScrollbarStyle::default()
+    });
+    settle_bar(&mut bar);
     let geometry = bar.geometry(Size::new(120., 100.));
     assert!(geometry.visible);
-    assert_eq!(geometry.thumb.origin.y, 76.);
+    assert_eq!(geometry.thumb.origin.y, 80.);
 
     // Nothing scrollable means nothing painted and no input accepted.
     let controller = ScrollController::new();
@@ -551,9 +656,12 @@ fn raw_scrollbar_drag_track_and_replacement() {
         .update_extents(500., 100.)
         .expect("free controller publishes");
     controller.jump_to(200.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    // Flutter 3.41.7 widgets/scrollbar.dart: thumbVisibility: true, so the
+    // thumb is hit-testable without a scroll or hover.
+    let mut bar = shown_bar(controller.clone());
     let size = Size::new(120., 100.);
     let geometry = bar.geometry(size);
+    // Thumb length 20, offset 200/400 -> thumb top 0.5 * 80 = 40.
     // Dragging the painted thumb to the track end reaches the max through
     // the same geometry paint used: no second formula.
     let thumb_point = Offset::new(
@@ -563,7 +671,9 @@ fn raw_scrollbar_drag_track_and_replacement() {
     assert!(bar.hit_test(size, thumb_point));
     assert!(bar.pointer_down(size, thumb_point));
     assert!(bar.is_dragging());
-    assert!(bar.pointer_move(size, Offset::new(116., 88.)));
+    // Grab offset 50 - 40 = 10; the thumb's leading edge reaches the travel
+    // end (80) with the pointer at 80 + 10 = 90.
+    assert!(bar.pointer_move(size, Offset::new(116., 90.)));
     assert_eq!(controller.offset(), controller.max_offset());
     bar.pointer_up();
     assert!(!bar.is_dragging());
@@ -587,8 +697,16 @@ fn raw_scrollbar_drag_track_and_replacement() {
     assert!(controller.jump_to(50.));
     assert_eq!(bar.controller().offset(), 50.);
     assert_eq!(other_bar.controller().offset(), 0.);
-    // Restyling drops an active drag rather than retargeting it.
-    assert!(bar.pointer_down(size, thumb_point));
+    // Restyling drops an active drag rather than retargeting it. At offset
+    // 50 the thumb top is 0.125 * 80 = 10, so the grab point is recomputed
+    // from the current geometry to land on the thumb.
+    let current = bar.geometry(size);
+    let grab_again = Offset::new(
+        current.thumb.origin.x + current.thumb.size.width * 0.5,
+        current.thumb.origin.y + current.thumb.size.height * 0.5,
+    );
+    assert!(bar.pointer_down(size, grab_again));
+    assert!(bar.is_dragging());
     bar.set_style(RawScrollbarStyle::default());
     assert!(!bar.is_dragging());
 }
@@ -1162,7 +1280,7 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     };
     let panicking = || {
         TwoDimensionalChildDelegate::new(10, 12, |_| -> Option<Widget> {
-            panic!("application measurement failure")
+            panic!("application child builder failure")
         })
     };
     let view = |delegate: TwoDimensionalChildDelegate<Widget>| -> Widget {
@@ -1181,13 +1299,25 @@ fn two_dimensional_layout_panic_preserves_the_pair_for_retry() {
     assert!(vertical.begin_activity());
     let horizontal_attachment = horizontal.attachment_id().expect("H owned");
     let vertical_attachment = vertical.attachment_id().expect("V owned");
-    // Swapping in the failing delegate clears the child cache, so the
-    // next layout actually measures — straight into the panic.
+    // The mounted child builder itself is contained. Deliberately fail
+    // from the framework's reporter, outside that recovery boundary.
     tree.update(root, view(panicking())).expect("update");
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        tree.layout(Constraints::tight(Size::new(100., 100.)))
+        incular_core::FlutterError::with_error_handler(
+            |details| {
+                assert_eq!(
+                    details.summary().as_str(),
+                    "application child builder failure"
+                );
+                panic!("application error reporter failed");
+            },
+            || tree.layout(Constraints::tight(Size::new(100., 100.))),
+        )
     }));
-    assert!(outcome.is_err(), "measurement panic propagates");
+    assert_eq!(
+        outcome.unwrap_err().downcast_ref::<&str>().copied(),
+        Some("application error reporter failed"),
+    );
     // Pair preserved across the unwind: same owners, same identities,
     // activities still open — nothing torn down, nothing orphaned.
     assert_eq!(horizontal.metric_owner(), Some(tree.tree_id()));
@@ -1585,7 +1715,7 @@ fn raw_thumb_drag_brackets_one_activity() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     let thumb_center = Offset::new(116., 12.);
     assert!(bar.pointer_down(size, thumb_center));
     assert!(bar.is_dragging());
@@ -1621,7 +1751,7 @@ fn raw_pointer_down_without_movement() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     bar.pointer_up();
     assert_eq!(events.borrow().as_slice(), &[Start, End]);
@@ -1630,9 +1760,13 @@ fn raw_pointer_down_without_movement() {
 
 #[test]
 fn raw_track_click_stays_programmatic() {
-    // Track clicks page without any bracket; the stray release emits
-    // nothing either.
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    // A track click pages programmatically: it opens no drag of its own,
+    // and the stray release emits nothing. The page move itself is a
+    // changed jump, which Flutter brackets as Start, Update, End
+    // (scroll_position_with_single_context.dart:197-206; scroll-005).
+    // Flutter's `handleTrackTapDown` animates the page with `moveTo` over
+    // 100ms (widgets/scrollbar.dart:1846-1881), which brackets the same way.
+    use incular_scroll::ScrollNotificationType::{End, Start, Update};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1646,19 +1780,12 @@ fn raw_track_click_stays_programmatic() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 90.)));
     assert!(!bar.is_dragging());
     bar.pointer_up();
     assert_eq!(controller.offset(), 100.);
-    assert!(
-        !events
-            .borrow()
-            .iter()
-            .any(|kind| matches!(kind, Start | End)),
-        "track clicks bracket nothing: {:?}",
-        events.borrow()
-    );
+    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
 }
 
 #[test]
@@ -1691,7 +1818,7 @@ fn raw_replacement_mid_drag_ends_old_bracket() {
         false
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     // Viewport swaps to the replacement; the model still holds the old.
     assert!(bar.pointer_move(size, Offset::new(116., 50.)));
@@ -1725,7 +1852,7 @@ fn raw_style_change_ends_dropped_drag() {
         false
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(bar.pointer_move(size, Offset::new(116., 50.)));
     bar.set_style(RawScrollbarStyle::default());
@@ -1753,7 +1880,7 @@ fn raw_dropped_mid_drag_model_aborts_silently() {
         false
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     drop(bar);
     assert_eq!(ends.get(), 0, "model drop stays silent");
@@ -1782,7 +1909,7 @@ fn raw_press_during_open_activity_takes_over_silently() {
     });
     assert!(controller.begin_activity());
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(bar.pointer_move(size, Offset::new(116., 50.)));
     assert!(controller.offset() > 0.);
@@ -1793,8 +1920,8 @@ fn raw_press_during_open_activity_takes_over_silently() {
 #[test]
 fn raw_takeover_mid_drag_stays_silent_on_release() {
     // Another bracket taking over mid-drag retires the drag's token: the
-    // stale release emits nothing and the newer activity stays open.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    // stale movement is ignored, release emits nothing, and the newer activity stays open.
+    use incular_scroll::ScrollNotificationType::{End, Start};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1808,15 +1935,20 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(controller.end_activity());
     assert!(controller.begin_activity());
-    assert!(bar.pointer_move(size, Offset::new(116., 50.)));
+    assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
+    assert_eq!(
+        controller.offset(),
+        0.,
+        "the retired press cannot move the new activity"
+    );
     bar.pointer_up();
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, End, Start, Update],
+        &[Start, End, Start],
         "stale release adds no End"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
@@ -1826,9 +1958,9 @@ fn raw_takeover_mid_drag_stays_silent_on_release() {
 #[test]
 fn raw_reentrant_start_listener_takes_over_quietly() {
     // A Start listener taking ownership mid-press bumps the generation
-    // without emitting: the press's moves and release still bracket
-    // exactly once around it.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    // without emitting. The retired pointer cannot move or finish that
+    // activity, but the listener's live handle can finish it once.
+    use incular_scroll::ScrollNotificationType::{End, Start};
     let controller = ScrollController::new();
     controller
         .update_extents(500., 100.)
@@ -1853,14 +1985,19 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
-    assert!(bar.pointer_move(size, Offset::new(116., 50.)));
+    assert!(!bar.pointer_move(size, Offset::new(116., 50.)));
+    assert_eq!(
+        controller.offset(),
+        0.,
+        "the retired press cannot move the new activity"
+    );
     bar.pointer_up();
     // The press token went stale at takeover, so release stayed silent;
     // the retained takeover token still owns the open bracket. (The
     // subscription stays: it only takes over once, on Start.)
-    assert_eq!(events.borrow().as_slice(), &[Start, Update]);
+    assert_eq!(events.borrow().as_slice(), &[Start]);
     let taken = taken_handle
         .borrow_mut()
         .take()
@@ -1868,7 +2005,7 @@ fn raw_reentrant_start_listener_takes_over_quietly() {
     assert!(!controller.begin_activity());
     assert!(taken.is_current(), "retained takeover is current");
     assert!(taken.finish());
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Start, End]);
 }
 
 #[test]
@@ -1906,7 +2043,7 @@ fn raw_reentrant_end_listener_begins_fresh() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     assert!(bar.pointer_move(size, Offset::new(116., 50.)));
     bar.pointer_up();
@@ -1952,7 +2089,7 @@ fn raw_clone_mid_drag_does_not_cancel_original_bracket() {
         }
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     assert!(bar.pointer_down(size, Offset::new(116., 12.)));
     let clone = bar.clone();
     drop(clone);
@@ -1985,7 +2122,7 @@ fn raw_start_panic_releases_claim_without_stranding() {
         false
     });
     let size = Size::new(120., 100.);
-    let mut bar = RawScrollbar::new(controller.clone());
+    let mut bar = shown_bar(controller.clone());
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         bar.pointer_down(size, Offset::new(116., 12.))
     }));
@@ -2015,4 +2152,239 @@ fn two_dimensional_delegate_and_constraints() {
         TwoDimensionalConstraints::new(30., 20.).constrain(Size::new(100., 100.)),
         Size::new(30., 20.)
     );
+}
+
+/// Alpha of the first painted scrollbar fill, or `None` when hidden.
+fn painted_alpha(tree: &mut WidgetTree, now: Instant) -> Option<u8> {
+    tree.update_compositor(now).expect("compositor");
+    scrollbar_rect_fills(tree)
+        .first()
+        .map(|(_, color)| color.alpha)
+}
+
+fn ms(millis: u64) -> Duration {
+    Duration::from_millis(millis)
+}
+
+fn mount_list(tree: &mut WidgetTree, controller: &ScrollController) {
+    mount_tight(
+        tree,
+        incular_widgets::ListView::new(rows(5))
+            .controller(controller.clone())
+            .into(),
+        100.,
+        100.,
+    );
+}
+
+#[test]
+fn overlay_scrollbar_reveals_on_scroll_and_fades_out_after_the_timer() {
+    // Flutter 3.41.7 widgets/scrollbar.dart RawScrollbarState: with
+    // thumbVisibility null the thumb is hidden at rest, a scroll
+    // notification fades it in over _kScrollbarFadeDuration (300 ms) and the
+    // end of the scroll starts a _kScrollbarTimeToFade (600 ms) timer that
+    // fades it out again over another 300 ms (Curves.fastOutSlowIn).
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    mount_list(&mut tree, &controller);
+    let t0 = Instant::now();
+    tree.pump_scrollbar_fades(t0);
+    tree.pump_scrollbar_fades(t0 + ms(1_000));
+    assert_eq!(painted_alpha(&mut tree, t0), None, "hidden at rest");
+    assert!(
+        !tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)),
+        "a transparent scrollbar cannot be pressed"
+    );
+
+    assert!(tree.scroll_at(Offset::new(50., 50.), Offset::new(0., 20.)));
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .expect("layout");
+    let t1 = t0 + ms(2_000);
+    assert!(
+        tree.pump_scrollbar_fades(t1),
+        "a fade in flight keeps requesting frames"
+    );
+    assert_eq!(painted_alpha(&mut tree, t1), None, "fade starts at zero");
+    tree.pump_scrollbar_fades(t1 + ms(150));
+    let half = painted_alpha(&mut tree, t1).expect("partly faded in");
+    tree.pump_scrollbar_fades(t1 + ms(300));
+    let full = painted_alpha(&mut tree, t1).expect("fully faded in");
+    assert!(half > 0 && half < full, "{half} not between 0 and {full}");
+
+    // Held for timeToFade after the scroll ended, then fading out.
+    tree.pump_scrollbar_fades(t1 + ms(599));
+    assert_eq!(painted_alpha(&mut tree, t1), Some(full));
+    tree.pump_scrollbar_fades(t1 + ms(750));
+    let fading = painted_alpha(&mut tree, t1).expect("still partly visible");
+    assert!(fading < full, "{fading} should be fading from {full}");
+    tree.pump_scrollbar_fades(t1 + ms(900));
+    assert_eq!(painted_alpha(&mut tree, t1), None, "faded out");
+    assert!(
+        !tree.pump_scrollbar_fades(t1 + ms(1_000)),
+        "settled: no more frames requested"
+    );
+}
+
+#[test]
+fn overlay_scrollbar_hover_holds_it_in_view_until_the_pointer_leaves() {
+    // handleHover brings the scrollbar into view and cancels the fade timer;
+    // handleHoverExit restarts it.
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    mount_list(&mut tree, &controller);
+    let t0 = Instant::now();
+    tree.pump_scrollbar_fades(t0);
+    assert_eq!(painted_alpha(&mut tree, t0), None);
+
+    assert!(tree.scrollbar_pointer(PointerPhase::Move, Offset::new(96., 10.)));
+    tree.pump_scrollbar_fades(t0 + ms(100));
+    tree.pump_scrollbar_fades(t0 + ms(400));
+    let full = painted_alpha(&mut tree, t0).expect("hover reveals it");
+    // Far longer than timeToFade, and still held.
+    tree.pump_scrollbar_fades(t0 + ms(5_000));
+    assert_eq!(painted_alpha(&mut tree, t0), Some(full));
+
+    // Leaving restarts the 600 ms timer, then the 300 ms fade.
+    tree.scrollbar_pointer(PointerPhase::Move, Offset::new(20., 50.));
+    tree.pump_scrollbar_fades(t0 + ms(6_000));
+    tree.pump_scrollbar_fades(t0 + ms(6_599));
+    assert_eq!(painted_alpha(&mut tree, t0), Some(full));
+    tree.pump_scrollbar_fades(t0 + ms(6_900));
+    tree.pump_scrollbar_fades(t0 + ms(6_901));
+    assert_eq!(painted_alpha(&mut tree, t0), None);
+}
+
+#[test]
+fn overlay_scrollbar_thumb_press_holds_it_until_release() {
+    // handleThumbPressStart cancels the timer and keeps the scrollbar shown
+    // for the whole drag; handleThumbPressEnd restarts timeToFade.
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    mount_list(&mut tree, &controller);
+    let t0 = Instant::now();
+    tree.pump_scrollbar_fades(t0);
+    assert!(tree.scrollbar_pointer(PointerPhase::Move, Offset::new(96., 10.)));
+    tree.pump_scrollbar_fades(t0 + ms(10));
+    tree.pump_scrollbar_fades(t0 + ms(310));
+    let full = painted_alpha(&mut tree, t0).expect("revealed by hover");
+
+    assert!(tree.scrollbar_pointer(PointerPhase::Down, Offset::new(96., 10.)));
+    assert!(tree.scrollbar_pointer(PointerPhase::Move, Offset::new(96., 30.)));
+    tree.pump_scrollbar_fades(t0 + ms(400));
+    tree.pump_scrollbar_fades(t0 + ms(10_000));
+    assert_eq!(
+        painted_alpha(&mut tree, t0),
+        Some(full),
+        "held for the whole drag"
+    );
+
+    assert!(tree.scrollbar_pointer(PointerPhase::Up, Offset::new(96., 30.)));
+    tree.pump_scrollbar_fades(t0 + ms(11_000));
+    tree.pump_scrollbar_fades(t0 + ms(11_599));
+    assert_eq!(painted_alpha(&mut tree, t0), Some(full));
+    tree.pump_scrollbar_fades(t0 + ms(11_900));
+    tree.pump_scrollbar_fades(t0 + ms(11_901));
+    assert_eq!(painted_alpha(&mut tree, t0), None);
+}
+
+#[test]
+fn overlay_scrollbar_with_thumb_visibility_never_fades_out() {
+    let controller = ScrollController::new();
+    controller.set_scrollbar_thumb_visibility(true);
+    let mut tree = WidgetTree::new();
+    mount_list(&mut tree, &controller);
+    let t0 = Instant::now();
+    tree.pump_scrollbar_fades(t0);
+    assert_eq!(painted_alpha(&mut tree, t0), None, "fades in, not instant");
+    tree.pump_scrollbar_fades(t0 + ms(300));
+    let full = painted_alpha(&mut tree, t0).expect("faded in");
+    assert!(controller.jump_to(30.));
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .expect("layout");
+    tree.pump_scrollbar_fades(t0 + ms(400));
+    tree.pump_scrollbar_fades(t0 + ms(60_000));
+    assert_eq!(painted_alpha(&mut tree, t0), Some(full));
+}
+
+#[test]
+fn raw_scrollbar_fade_follows_scroll_hover_and_timer() {
+    use incular_widgets::PointerDeviceKind;
+    let controller = ScrollController::new();
+    controller
+        .try_set_metrics_context(Axis::Vertical, false)
+        .expect("free controller declares context");
+    controller
+        .update_extents(500., 100.)
+        .expect("free controller publishes");
+    let size = Size::new(120., 100.);
+    let mut bar = RawScrollbar::new(controller.clone());
+    let t0 = Instant::now();
+    bar.tick(t0);
+    assert_eq!(bar.opacity(), 0.0);
+    assert!(!bar.geometry(size).visible, "transparent paints nothing");
+    assert!(!bar.pointer_down(size, Offset::new(116., 12.)));
+
+    // A mouse hovering the padded track brings it into view.
+    bar.pointer_hover(size, Offset::new(116., 12.), PointerDeviceKind::Mouse);
+    bar.tick(t0 + ms(10));
+    bar.tick(t0 + ms(310));
+    assert_eq!(bar.opacity(), 1.0);
+    // Leaving restarts timeToFade.
+    bar.pointer_exit();
+    bar.tick(t0 + ms(400));
+    bar.tick(t0 + ms(999));
+    assert_eq!(bar.opacity(), 1.0);
+    bar.tick(t0 + ms(1_300));
+    assert_eq!(bar.opacity(), 0.0);
+
+    // Scrolling reveals it again and holds it for timeToFade.
+    controller.jump_to(40.);
+    bar.tick(t0 + ms(2_000));
+    bar.tick(t0 + ms(2_300));
+    assert_eq!(bar.opacity(), 1.0);
+    bar.tick(t0 + ms(2_599));
+    assert_eq!(bar.opacity(), 1.0);
+    bar.tick(t0 + ms(2_900));
+    assert_eq!(bar.opacity(), 0.0);
+}
+
+#[test]
+fn raw_scrollbar_fade_uses_its_fade_duration_and_time_to_fade() {
+    use incular_widgets::PointerDeviceKind;
+    assert_eq!(
+        RawScrollbarStyle::default().fade_duration,
+        std::time::Duration::from_millis(300)
+    );
+    assert_eq!(
+        RawScrollbarStyle::default().time_to_fade,
+        std::time::Duration::from_millis(600)
+    );
+    let controller = ScrollController::new();
+    controller
+        .try_set_metrics_context(Axis::Vertical, false)
+        .expect("free controller declares context");
+    controller
+        .update_extents(500., 100.)
+        .expect("free controller publishes");
+    let size = Size::new(120., 100.);
+    let mut bar = RawScrollbar::new(controller.clone());
+    bar.set_style(RawScrollbarStyle {
+        fade_duration: ms(100),
+        time_to_fade: ms(200),
+        ..RawScrollbarStyle::default()
+    });
+    let t0 = Instant::now();
+    bar.tick(t0);
+    bar.pointer_hover(size, Offset::new(116., 12.), PointerDeviceKind::Mouse);
+    bar.tick(t0 + ms(10));
+    // Fades in over the 100 ms fade duration.
+    bar.tick(t0 + ms(110));
+    assert_eq!(bar.opacity(), 1.0);
+    // Leaving starts the 200 ms timer, then a 100 ms fade out.
+    bar.pointer_exit();
+    bar.tick(t0 + ms(120));
+    bar.tick(t0 + ms(319));
+    assert_eq!(bar.opacity(), 1.0);
+    bar.tick(t0 + ms(420));
+    assert_eq!(bar.opacity(), 0.0);
 }

@@ -3,82 +3,88 @@ use super::super::*;
 impl WidgetTree {
     pub(super) fn layout_effect_kind(
         &mut self,
-        _id: RenderObjectId,
-        kind: RenderKind,
+        id: RenderObjectId,
+        kind: &RenderKind,
         children: &[RenderObjectId],
         constraints: Constraints,
-    ) -> Result<(Size, Vec<Offset>), TreeError> {
-        Ok(match kind {
-            RenderKind::Translate { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints.loosen())?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, vec![Offset::ZERO])
-                } else {
-                    (constraints.constrain(Size::ZERO), Vec::new())
-                }
-            }
-            RenderKind::Transform { .. }
+    ) -> Result<(Size, ChildOffsets), TreeError> {
+        Ok(match *kind {
+            RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
             | RenderKind::Scale { .. }
-            | RenderKind::Rotation { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints.loosen())?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, vec![Offset::ZERO])
-                } else {
-                    (constraints.constrain(Size::ZERO), Vec::new())
-                }
-            }
-            RenderKind::FittedBox { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(
-                        child,
-                        Constraints::new(0., f32::INFINITY, 0., f32::INFINITY),
-                    )?;
-                    let child_size = self
-                        .render_live(child, "retained render must remain live")
-                        .size;
-                    (constraints.constrain(child_size), vec![Offset::ZERO])
-                } else {
-                    (constraints.constrain(Size::ZERO), Vec::new())
-                }
-            }
-            RenderKind::Opacity { .. } => {
-                if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints.loosen())?;
-                    let size = constraints.constrain(
-                        self.render_live(child, "retained render must remain live")
-                            .size,
-                    );
-                    (size, vec![Offset::ZERO])
-                } else {
-                    (constraints.constrain(Size::ZERO), Vec::new())
-                }
-            }
-            RenderKind::Blur { .. }
-            | RenderKind::DropShadow { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Rotation { .. }
+            | RenderKind::Opacity { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
-            | RenderKind::Blend { .. }
-            | RenderKind::ShaderMask { .. }
             | RenderKind::BackdropFilter { .. }
+            | RenderKind::ShaderMask { .. }
             | RenderKind::AnnotatedRegion { .. }
             | RenderKind::Leader { .. }
             | RenderKind::Follower { .. } => {
+                self.layout_baseline_proxy(id, children.first().copied(), constraints)?
+            }
+            RenderKind::InlineScale { scale } => {
                 if let Some(&child) = children.first() {
-                    self.layout_render(child, constraints.loosen())?;
+                    self.layout_render(child, inline_scaler_child_bounds(constraints, scale))?;
+                    let child = self.render_live(child, "inline child must remain live");
+                    let size = scaled_inline_size(child.size, constraints, scale);
+                    let baseline = child.baseline.map(|baseline| baseline * scale);
+                    self.render_live_mut(id, "inline scale must remain live")
+                        .baseline = baseline;
+                    (size, ChildOffsets::One(Offset::ZERO))
+                } else {
+                    self.render_live_mut(id, "inline scale must remain live")
+                        .baseline = None;
+                    (constraints.smallest(), ChildOffsets::default())
+                }
+            }
+            RenderKind::FittedBox { fit, .. } => {
+                if let Some(&child) = children.first() {
+                    self.layout_render(child, Constraints::unbounded())?;
+                    let child = self.render_live(child, "retained render must remain live");
+                    let child_size = child.size;
+                    let (alphabetic, ideographic) = child.shifted_baseline_metrics(0.);
+                    // Flutter asks the unconstrained child for its real
+                    // baseline; the paint fit does not change this metric.
+                    self.render_live_mut(id, "fitted render must remain live")
+                        .set_baseline_metrics(alphabetic, ideographic);
+                    let size = fitted_box_layout_size(fit, constraints, child_size);
+                    (size, ChildOffsets::One(Offset::ZERO))
+                } else {
+                    self.render_live_mut(id, "fitted render must remain live")
+                        .set_baseline_metrics(None, None);
+                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
+                }
+            }
+            RenderKind::ViewportStretch { axis, strength } => {
+                let (size, baseline, offsets) = if let Some(&child) = children.first() {
+                    self.layout_render(child, constraints)?;
+                    let child = self.render_live(child, "stretch child must remain live");
+                    (child.size, child.baseline, ChildOffsets::One(Offset::ZERO))
+                } else {
+                    (constraints.smallest(), None, ChildOffsets::default())
+                };
+                let size = constraints.constrain(size);
+                let node = self.render_live_mut(id, "stretch render must remain live");
+                node.baseline = baseline;
+                if let Some(layer) = node.object.layers.viewport_stretch() {
+                    self.compositor
+                        .update_viewport_stretch(layer, axis, strength, size);
+                }
+                (size, offsets)
+            }
+            RenderKind::DropShadow { .. } | RenderKind::Blend { .. } => {
+                if let Some(&child) = children.first() {
+                    self.layout_render(child, constraints)?;
                     let size = constraints.constrain(
                         self.render_live(child, "retained render must remain live")
                             .size,
                     );
-                    (size, vec![Offset::ZERO])
+                    (size, ChildOffsets::One(Offset::ZERO))
                 } else {
-                    (constraints.constrain(Size::ZERO), Vec::new())
+                    (constraints.constrain(Size::ZERO), ChildOffsets::default())
                 }
             }
             _ => unreachable!("effect layout received a non-effect render kind"),

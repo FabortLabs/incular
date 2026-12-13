@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Container::builder()
             .padding(EdgeInsets::all(24.0))
             .alignment(Alignment::CENTER)
-            .child(Text::new("Hello, Incular!"))
+            .child(Text::new("Hello, Incular!").text_direction(TextDirection::Ltr))
             .build()
             .into()
     })?;
@@ -38,7 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Try Incular
 
-You’ll need Rust **1.89 or newer**, a desktop environment, and a compatible GPU driver. Platform-specific setup is covered in the [installation guide](https://github.com/FabortLabs/incular/blob/master/docs/content/docs/introduction/installation.mdx).
+You’ll need Rust **1.99 or newer**, a desktop environment, and a compatible GPU driver. Platform-specific setup is covered in the [installation guide](https://fabortlabs.github.io/incular/docs/introduction/installation/).
 
 ```text
 git clone https://github.com/FabortLabs/incular.git
@@ -50,9 +50,9 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 
 ## Documentation
 
-- [What is Incular?](https://github.com/FabortLabs/incular/blob/master/docs/content/docs/introduction/what-is-incular.mdx) — the framework’s mental model
-- [Quick start](https://github.com/FabortLabs/incular/blob/master/docs/content/docs/introduction/quick-start.mdx) — build an app and add reactive state
-- [API overview](https://github.com/FabortLabs/incular/blob/master/docs/content/docs/api/overview.mdx) — modules, preludes, and feature flags
+- [What is Incular?](https://fabortlabs.github.io/incular/docs/introduction/what-is-incular/) — the framework’s mental model
+- [Quick start](https://fabortlabs.github.io/incular/docs/introduction/quick-start/) — build an app and add reactive state
+- [API overview](https://fabortlabs.github.io/incular/docs/api/overview/) — modules, preludes, and feature flags
 - [Example gallery](https://github.com/FabortLabs/incular/blob/master/examples/README.md)
 - [Architecture](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md) — crate responsibilities and design boundaries
 
@@ -60,10 +60,15 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 
 | Feature | Purpose | Default |
 | --- | --- | --- |
-| `desktop` | Native desktop runner and WGPU backend | Yes |
+| `desktop` | Native runner with Direct3D 11 on Windows, Metal on macOS, or Vulkan on Linux | Yes |
+| `desktop-host` | Native desktop runner; pair it with at least one backend below | Via `desktop` |
+| `d3d11`, `dx12`, `metal`, `vulkan`, `gl` | Select desktop backends. On Windows, enabling DX12, Vulkan, OpenGL or DevTools selects WGPU. | Optional |
+| `static-dxc` | Bundle DXC for the DX12 backend, so first frames compile shaders in about a second on machines without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC and needs the Visual Studio component "C++ ATL for latest build tools". | No |
+| `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Windows uses system ICU by default (Windows 10 version 1903 or later). | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
 | `devtools` | Diagnostics transport and runtime instrumentation | No |
+| `hot-reload` | Live code patching in debug builds under `dx serve --hot-patch` | No |
 
 The main `incular::prelude` contains the neutral framework API. Import themed controls from `incular::controls_prelude` and Material components from `incular::material_prelude`.
 

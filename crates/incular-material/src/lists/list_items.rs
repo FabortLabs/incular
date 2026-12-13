@@ -13,7 +13,7 @@ use incular_core::Color;
 use incular_semantics::SemanticAction;
 use incular_widgets::internal::{ActionSurface, Expanded};
 use incular_widgets::{
-    BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, FocusScope, GestureDetector,
+    BorderRadius, BoxDecoration, Column, ConstrainedBox, Container, GestureDetector,
     HitTestBehavior, Positioned, Row, Semantics, SizedBox, Stack, Text, Widget,
 };
 use typed_builder::TypedBuilder;
@@ -119,7 +119,7 @@ impl Badge {
 impl From<Badge> for Widget {
     fn from(value: Badge) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             let surfaces = context.depend_on_shared::<SurfaceComponentThemes>();
             value.build_with_theme(
                 &current_control_theme(context),
@@ -338,37 +338,38 @@ impl ListTile {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None)
+        self.build_with_theme(theme, None, incular_config::TextDirection::Ltr)
     }
 
     fn build_with_theme(
         &self,
         theme: &ControlTheme,
         inherited: Option<&ComponentThemeData>,
+        direction: incular_config::TextDirection,
     ) -> Widget {
         let inherited = inherited.cloned().unwrap_or_default();
         let mut padding = self
             .content_padding
             .or(inherited.padding)
-            .unwrap_or_else(|| EdgeInsets::symmetric(16.0, if self.dense { 8.0 } else { 12.0 }));
-        if let Some(min_vertical) = self.min_vertical_padding {
-            padding.top = padding.top.max(min_vertical);
-            padding.bottom = padding.bottom.max(min_vertical);
-        }
-        let mut row = tile_row_configured(
-            self.leading.clone(),
-            self.title.clone(),
-            self.subtitle.clone(),
-            self.trailing.clone(),
-            self.dense,
+            .unwrap_or_else(|| default_tile_padding(direction));
+        // `_ListTileDefaultsM3.minVerticalPadding`.
+        let min_vertical = self.min_vertical_padding.unwrap_or(8.0);
+        padding.top = padding.top.max(min_vertical);
+        padding.bottom = padding.bottom.max(min_vertical);
+        let mut row = TileRow {
+            leading: self.leading.clone(),
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            trailing: self.trailing.clone(),
+            dense: self.dense,
             padding,
-            self.selected,
-            self.enabled,
-            theme,
-            self.min_leading_width,
-            self.horizontal_title_gap,
-            self.title_alignment,
-        );
+            selected: self.selected,
+            enabled: self.enabled,
+            min_leading_width: self.min_leading_width,
+            horizontal_title_gap: self.horizontal_title_gap,
+            title_alignment: self.title_alignment,
+        }
+        .build(theme);
         let tile_color = if self.selected {
             self.selected_tile_color.unwrap_or(theme.colors.selection)
         } else {
@@ -406,16 +407,12 @@ impl ListTile {
             .hover_color(Color::TRANSPARENT)
             .pressed_color(Color::TRANSPARENT)
             .disabled_color(theme.colors.disabled_surface)
-            .enabled(self.enabled);
+            .enabled(self.enabled)
+            .autofocus(self.autofocus && self.enabled);
         if let Some(callback) = self.on_tap.clone() {
             surface = surface.on_click(move || callback());
         }
         let raw: Widget = surface.into();
-        let raw = if self.autofocus && self.enabled {
-            FocusScope::new(raw).autofocus(true).into()
-        } else {
-            raw
-        };
         let raw = if let Some(callback) = self.on_long_press.clone() {
             GestureDetector::new(raw)
                 .behavior(HitTestBehavior::Opaque)
@@ -443,142 +440,166 @@ impl ListTile {
 impl From<ListTile> for Widget {
     fn from(value: ListTile) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             let content = context.depend_on_shared::<ContentComponentThemes>();
             value.build_with_theme(
                 &current_control_theme(context),
                 content.as_ref().map(|themes| &themes.list_tile_theme),
+                context.text_direction().unwrap_or_default(),
             )
         }))
     }
 }
 
-/// A full-row checkbox tile.  The controls crate owns the retained checkbox
-/// state and semantic role; this component only composes its visual row.
-#[derive(Clone, TypedBuilder)]
-pub struct CheckboxListTile {
-    #[builder(setter(into))]
-    value: bool,
-    #[builder(setter(into))]
-    title: Widget,
-    #[builder(default, setter(strip_option, into))]
-    subtitle: Option<Widget>,
-    #[builder(default, setter(strip_option, into))]
-    secondary: Option<Widget>,
-    #[builder(default = true)]
-    enabled: bool,
-    #[builder(default)]
-    selected: bool,
-    #[builder(default)]
-    dense: bool,
-    #[builder(default, setter(strip_option))]
-    content_padding: Option<EdgeInsets>,
-    #[builder(default, setter(strip_option, into))]
-    semantic_label: Option<String>,
-    #[builder(
-        default,
-        setter(
-            fn transform<F>(callback: F) -> Option<Rc<dyn Fn(bool) + 'static>>
-            where
-                F: Fn(bool) + 'static,
-            {
-                Some(Rc::new(callback))
+/// Declares a boolean selection list tile: its fields, builder, setters and
+/// widget conversion. Each tile supplies only its own `build`.
+macro_rules! toggle_list_tile {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Clone, TypedBuilder)]
+        pub struct $name {
+            #[builder(setter(into))]
+            value: bool,
+            #[builder(setter(into))]
+            title: Widget,
+            #[builder(default, setter(strip_option, into))]
+            subtitle: Option<Widget>,
+            #[builder(default, setter(strip_option, into))]
+            secondary: Option<Widget>,
+            #[builder(default = true)]
+            enabled: bool,
+            #[builder(default)]
+            selected: bool,
+            #[builder(default)]
+            dense: bool,
+            #[builder(default, setter(strip_option))]
+            content_padding: Option<EdgeInsets>,
+            #[builder(default, setter(strip_option, into))]
+            semantic_label: Option<String>,
+            #[builder(
+                default,
+                setter(
+                    fn transform<F>(callback: F) -> Option<Rc<dyn Fn(bool) + 'static>>
+                    where
+                        F: Fn(bool) + 'static,
+                    {
+                        Some(Rc::new(callback))
+                    }
+                )
+            )]
+            on_changed: Option<Rc<dyn Fn(bool) + 'static>>,
+        }
+
+        impl $name {
+            #[must_use]
+            pub fn new(value: bool, title: impl Into<Widget>) -> Self {
+                Self {
+                    value,
+                    title: title.into(),
+                    subtitle: None,
+                    secondary: None,
+                    enabled: true,
+                    selected: false,
+                    dense: false,
+                    content_padding: None,
+                    semantic_label: None,
+                    on_changed: None,
+                }
             }
-        )
-    )]
-    on_changed: Option<Rc<dyn Fn(bool) + 'static>>,
+
+            #[must_use]
+            pub fn value(mut self, value: bool) -> Self {
+                self.value = value;
+                self
+            }
+
+            #[must_use]
+            pub fn subtitle(mut self, subtitle: impl Into<Widget>) -> Self {
+                self.subtitle = Some(subtitle.into());
+                self
+            }
+
+            #[must_use]
+            pub fn secondary(mut self, secondary: impl Into<Widget>) -> Self {
+                self.secondary = Some(secondary.into());
+                self
+            }
+
+            #[must_use]
+            pub fn enabled(mut self, enabled: bool) -> Self {
+                self.enabled = enabled;
+                self
+            }
+
+            #[must_use]
+            pub fn selected(mut self, selected: bool) -> Self {
+                self.selected = selected;
+                self
+            }
+
+            #[must_use]
+            pub fn dense(mut self, dense: bool) -> Self {
+                self.dense = dense;
+                self
+            }
+
+            #[must_use]
+            pub fn content_padding(mut self, content_padding: EdgeInsets) -> Self {
+                self.content_padding = Some(content_padding);
+                self
+            }
+
+            #[must_use]
+            pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
+                self.semantic_label = Some(label.into());
+                self
+            }
+
+            #[must_use]
+            pub fn on_changed(mut self, callback: impl Fn(bool) + 'static) -> Self {
+                self.on_changed = Some(Rc::new(callback));
+                self
+            }
+        }
+
+        impl From<$name> for Widget {
+            fn from(value: $name) -> Self {
+                let value = Rc::new(value);
+                Widget::from(incular_widgets::Builder::new(move |context| {
+                    value.build(&current_control_theme(context))
+                }))
+            }
+        }
+    };
 }
 
+toggle_list_tile!(
+    /// A full-row checkbox tile.  The controls crate owns the retained checkbox
+    /// state and semantic role; this component only composes its visual row.
+    CheckboxListTile
+);
+
 impl CheckboxListTile {
-    #[must_use]
-    pub fn new(value: bool, title: impl Into<Widget>) -> Self {
-        Self {
-            value,
-            title: title.into(),
-            subtitle: None,
-            secondary: None,
-            enabled: true,
-            selected: false,
-            dense: false,
-            content_padding: None,
-            semantic_label: None,
-            on_changed: None,
-        }
-    }
-
-    #[must_use]
-    pub fn value(mut self, value: bool) -> Self {
-        self.value = value;
-        self
-    }
-
-    #[must_use]
-    pub fn subtitle(mut self, subtitle: impl Into<Widget>) -> Self {
-        self.subtitle = Some(subtitle.into());
-        self
-    }
-
-    #[must_use]
-    pub fn secondary(mut self, secondary: impl Into<Widget>) -> Self {
-        self.secondary = Some(secondary.into());
-        self
-    }
-
-    #[must_use]
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-
-    #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    #[must_use]
-    pub fn dense(mut self, dense: bool) -> Self {
-        self.dense = dense;
-        self
-    }
-
-    #[must_use]
-    pub fn content_padding(mut self, content_padding: EdgeInsets) -> Self {
-        self.content_padding = Some(content_padding);
-        self
-    }
-
-    #[must_use]
-    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
-        self.semantic_label = Some(label.into());
-        self
-    }
-
-    #[must_use]
-    pub fn on_changed(mut self, callback: impl Fn(bool) + 'static) -> Self {
-        self.on_changed = Some(Rc::new(callback));
-        self
-    }
-
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
         let indicator = Checkbox::new(self.value)
             .enabled(false)
             .build(theme)
             .exclude_semantics();
-        let row = tile_row(
-            Some(indicator),
-            self.title.clone(),
-            self.subtitle.clone(),
-            self.secondary.clone(),
-            self.dense,
-            self.content_padding.unwrap_or_else(|| {
-                EdgeInsets::symmetric(16.0, if self.dense { 8.0 } else { 12.0 })
-            }),
-            self.selected,
-            self.enabled,
-            theme,
-        );
+        let row = TileRow {
+            leading: Some(indicator),
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            trailing: self.secondary.clone(),
+            dense: self.dense,
+            padding: selection_tile_padding(self.content_padding, self.dense),
+            selected: self.selected,
+            enabled: self.enabled,
+            min_leading_width: None,
+            horizontal_title_gap: None,
+            title_alignment: ListTileTitleAlignment::TitleHeight,
+        }
+        .build(theme);
         let mut root = incular_controls::checkbox::Root::new()
             .checked(self.value)
             .enabled(self.enabled)
@@ -593,15 +614,6 @@ impl CheckboxListTile {
             Some(label) => Semantics::new(visual).label(label).into(),
             None => visual,
         }
-    }
-}
-
-impl From<CheckboxListTile> for Widget {
-    fn from(value: CheckboxListTile) -> Self {
-        let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
-            value.build(&current_control_theme(context))
-        }))
     }
 }
 
@@ -723,19 +735,20 @@ impl<T: PartialEq + Clone + 'static> RadioListTile<T> {
         let indicator = Radio::new(self.value.clone(), self.group_value.clone())
             .build(theme)
             .exclude_semantics();
-        let row = tile_row(
-            Some(indicator),
-            self.title.clone(),
-            self.subtitle.clone(),
-            self.secondary.clone(),
-            self.dense,
-            self.content_padding.unwrap_or_else(|| {
-                EdgeInsets::symmetric(16.0, if self.dense { 8.0 } else { 12.0 })
-            }),
-            self.selected,
-            self.enabled,
-            theme,
-        );
+        let row = TileRow {
+            leading: Some(indicator),
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            trailing: self.secondary.clone(),
+            dense: self.dense,
+            padding: selection_tile_padding(self.content_padding, self.dense),
+            selected: self.selected,
+            enabled: self.enabled,
+            min_leading_width: None,
+            horizontal_title_gap: None,
+            title_alignment: ListTileTitleAlignment::TitleHeight,
+        }
+        .build(theme);
         let mut surface = ActionSurface::with_child(row)
             .color(Color::TRANSPARENT)
             .hover_color(Color::TRANSPARENT)
@@ -762,138 +775,39 @@ impl<T: PartialEq + Clone + 'static> RadioListTile<T> {
 impl<T: PartialEq + Clone + 'static> From<RadioListTile<T>> for Widget {
     fn from(value: RadioListTile<T>) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&current_control_theme(context))
         }))
     }
 }
 
-/// A full-row switch tile.  The controls crate's compound switch retains the
-/// checked semantics while this wrapper supplies the Material tile anatomy.
-#[derive(Clone, TypedBuilder)]
-pub struct SwitchListTile {
-    #[builder(setter(into))]
-    value: bool,
-    #[builder(setter(into))]
-    title: Widget,
-    #[builder(default, setter(strip_option, into))]
-    subtitle: Option<Widget>,
-    #[builder(default, setter(strip_option, into))]
-    secondary: Option<Widget>,
-    #[builder(default = true)]
-    enabled: bool,
-    #[builder(default)]
-    selected: bool,
-    #[builder(default)]
-    dense: bool,
-    #[builder(default, setter(strip_option))]
-    content_padding: Option<EdgeInsets>,
-    #[builder(default, setter(strip_option, into))]
-    semantic_label: Option<String>,
-    #[builder(
-        default,
-        setter(
-            fn transform<F>(callback: F) -> Option<Rc<dyn Fn(bool) + 'static>>
-            where
-                F: Fn(bool) + 'static,
-            {
-                Some(Rc::new(callback))
-            }
-        )
-    )]
-    on_changed: Option<Rc<dyn Fn(bool) + 'static>>,
-}
+toggle_list_tile!(
+    /// A full-row switch tile.  The controls crate's compound switch retains the
+    /// checked semantics while this wrapper supplies the Material tile anatomy.
+    SwitchListTile
+);
 
 impl SwitchListTile {
-    #[must_use]
-    pub fn new(value: bool, title: impl Into<Widget>) -> Self {
-        Self {
-            value,
-            title: title.into(),
-            subtitle: None,
-            secondary: None,
-            enabled: true,
-            selected: false,
-            dense: false,
-            content_padding: None,
-            semantic_label: None,
-            on_changed: None,
-        }
-    }
-
-    #[must_use]
-    pub fn value(mut self, value: bool) -> Self {
-        self.value = value;
-        self
-    }
-
-    #[must_use]
-    pub fn subtitle(mut self, subtitle: impl Into<Widget>) -> Self {
-        self.subtitle = Some(subtitle.into());
-        self
-    }
-
-    #[must_use]
-    pub fn secondary(mut self, secondary: impl Into<Widget>) -> Self {
-        self.secondary = Some(secondary.into());
-        self
-    }
-
-    #[must_use]
-    pub fn enabled(mut self, enabled: bool) -> Self {
-        self.enabled = enabled;
-        self
-    }
-
-    #[must_use]
-    pub fn selected(mut self, selected: bool) -> Self {
-        self.selected = selected;
-        self
-    }
-
-    #[must_use]
-    pub fn dense(mut self, dense: bool) -> Self {
-        self.dense = dense;
-        self
-    }
-
-    #[must_use]
-    pub fn content_padding(mut self, content_padding: EdgeInsets) -> Self {
-        self.content_padding = Some(content_padding);
-        self
-    }
-
-    #[must_use]
-    pub fn semantic_label(mut self, label: impl Into<String>) -> Self {
-        self.semantic_label = Some(label.into());
-        self
-    }
-
-    #[must_use]
-    pub fn on_changed(mut self, callback: impl Fn(bool) + 'static) -> Self {
-        self.on_changed = Some(Rc::new(callback));
-        self
-    }
-
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
         let indicator = Switch::new(self.value)
             .enabled(false)
             .build(theme)
             .exclude_semantics();
-        let row = tile_row(
-            self.secondary.clone(),
-            self.title.clone(),
-            self.subtitle.clone(),
-            Some(indicator),
-            self.dense,
-            self.content_padding.unwrap_or_else(|| {
-                EdgeInsets::symmetric(16.0, if self.dense { 8.0 } else { 12.0 })
-            }),
-            self.selected,
-            self.enabled,
-            theme,
-        );
+        let row = TileRow {
+            leading: self.secondary.clone(),
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            trailing: Some(indicator),
+            dense: self.dense,
+            padding: selection_tile_padding(self.content_padding, self.dense),
+            selected: self.selected,
+            enabled: self.enabled,
+            min_leading_width: None,
+            horizontal_title_gap: None,
+            title_alignment: ListTileTitleAlignment::TitleHeight,
+        }
+        .build(theme);
         let mut root = incular_controls::switch::Root::new()
             .checked(self.value)
             .enabled(self.enabled)
@@ -909,17 +823,8 @@ impl SwitchListTile {
     }
 }
 
-impl From<SwitchListTile> for Widget {
-    fn from(value: SwitchListTile) -> Self {
-        let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
-            value.build(&current_control_theme(context))
-        }))
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tile_row(
+/// One list-tile row: leading, title block and trailing slots.
+struct TileRow {
     leading: Option<Widget>,
     title: Widget,
     subtitle: Option<Widget>,
@@ -928,88 +833,93 @@ fn tile_row(
     padding: EdgeInsets,
     selected: bool,
     enabled: bool,
-    theme: &ControlTheme,
-) -> Widget {
-    tile_row_configured(
-        leading,
-        title,
-        subtitle,
-        trailing,
-        dense,
-        padding,
-        selected,
-        enabled,
-        theme,
-        None,
-        None,
-        ListTileTitleAlignment::TitleHeight,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn tile_row_configured(
-    leading: Option<Widget>,
-    title: Widget,
-    subtitle: Option<Widget>,
-    trailing: Option<Widget>,
-    dense: bool,
-    padding: EdgeInsets,
-    selected: bool,
-    enabled: bool,
-    theme: &ControlTheme,
     min_leading_width: Option<f32>,
     horizontal_title_gap: Option<f32>,
     title_alignment: ListTileTitleAlignment,
-) -> Widget {
-    let title = if let Some(subtitle) = subtitle {
-        Column::new([title, subtitle])
-            .main_axis_size(MainAxisSize::Min)
-            .alignment(CrossAxisAlignment::Start)
-            .spacing(if dense { 2.0 } else { 4.0 })
-            .into()
-    } else {
-        title
-    };
-    let title_alignment = match title_alignment {
-        ListTileTitleAlignment::Top => CrossAxisAlignment::Start,
-        ListTileTitleAlignment::Bottom => CrossAxisAlignment::End,
-        ListTileTitleAlignment::Center | ListTileTitleAlignment::TitleHeight => {
-            CrossAxisAlignment::Center
-        }
-        // A three-line tile keeps the title block vertically centered in the
-        // available tile, matching the Material list's title-height policy.
-        ListTileTitleAlignment::ThreeLine => CrossAxisAlignment::Center,
-    };
-    let title_gap = horizontal_title_gap.unwrap_or(16.0);
-    let mut children = Vec::with_capacity(5);
-    if let Some(leading) = leading {
-        let minimum = min_leading_width.unwrap_or(56.0);
-        let leading: Widget = ConstrainedBox::new(
-            Constraints::new(minimum, f32::INFINITY, 0.0, f32::INFINITY),
+}
+
+/// `_ListTileDefaultsM3.contentPadding`: 16 at the start, 24 at the end.
+fn default_tile_padding(direction: incular_config::TextDirection) -> EdgeInsets {
+    incular_config::EdgeInsetsDirectional::only(16.0, 0.0, 24.0, 0.0).resolve(direction)
+}
+
+/// Default padding of checkbox, radio and switch tiles, which are list
+/// tiles in Flutter: the list tile's, with its 8 px minimum vertical
+/// padding.
+fn selection_tile_padding(content_padding: Option<EdgeInsets>, _dense: bool) -> EdgeInsets {
+    let mut padding =
+        content_padding.unwrap_or_else(|| default_tile_padding(incular_config::TextDirection::Ltr));
+    padding.top = padding.top.max(8.0);
+    padding.bottom = padding.bottom.max(8.0);
+    padding
+}
+
+impl TileRow {
+    fn build(self, theme: &ControlTheme) -> Widget {
+        let TileRow {
             leading,
-        )
-        .into();
-        children.push(leading);
-        children.push(SizedBox::new().width(title_gap).into());
-    }
-    children.push(Expanded::new(title).into());
-    if let Some(trailing) = trailing {
-        children.push(SizedBox::new().width(title_gap).into());
-        children.push(trailing);
-    }
-    let row: Widget = Row::new(children)
-        .main_axis_size(MainAxisSize::Max)
-        .alignment(title_alignment)
-        .into();
-    Container::new()
-        .padding(padding)
-        .color(if selected {
-            theme.colors.selection
-        } else if !enabled {
-            theme.colors.disabled_surface
+            title,
+            subtitle,
+            trailing,
+            dense,
+            padding,
+            selected,
+            enabled,
+            min_leading_width,
+            horizontal_title_gap,
+            title_alignment,
+        } = self;
+        let title = if let Some(subtitle) = subtitle {
+            Column::new([title, subtitle])
+                .main_axis_size(MainAxisSize::Min)
+                .alignment(CrossAxisAlignment::Start)
+                .spacing(if dense { 2.0 } else { 4.0 })
+                .into()
         } else {
-            Color::TRANSPARENT
-        })
-        .child(row)
-        .into()
+            title
+        };
+        let title_alignment = match title_alignment {
+            ListTileTitleAlignment::Top => CrossAxisAlignment::Start,
+            ListTileTitleAlignment::Bottom => CrossAxisAlignment::End,
+            ListTileTitleAlignment::Center | ListTileTitleAlignment::TitleHeight => {
+                CrossAxisAlignment::Center
+            }
+            // A three-line tile keeps the title block vertically centered in the
+            // available tile, matching the Material list's title-height policy.
+            ListTileTitleAlignment::ThreeLine => CrossAxisAlignment::Center,
+        };
+        let title_gap = horizontal_title_gap.unwrap_or(16.0);
+        let mut children = Vec::with_capacity(5);
+        if let Some(leading) = leading {
+            // `_ListTileDefaultsM3.minLeadingWidth`.
+            let minimum = min_leading_width.unwrap_or(24.0);
+            let leading: Widget = ConstrainedBox::new(
+                Constraints::new(minimum, f32::INFINITY, 0.0, f32::INFINITY),
+                leading,
+            )
+            .into();
+            children.push(leading);
+            children.push(SizedBox::new().width(title_gap).into());
+        }
+        children.push(Expanded::new(title).into());
+        if let Some(trailing) = trailing {
+            children.push(SizedBox::new().width(title_gap).into());
+            children.push(trailing);
+        }
+        let row: Widget = Row::new(children)
+            .main_axis_size(MainAxisSize::Max)
+            .alignment(title_alignment)
+            .into();
+        Container::new()
+            .padding(padding)
+            .color(if selected {
+                theme.colors.selection
+            } else if !enabled {
+                theme.colors.disabled_surface
+            } else {
+                Color::TRANSPARENT
+            })
+            .child(row)
+            .into()
+    }
 }

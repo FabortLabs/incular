@@ -20,7 +20,11 @@ use incular_widgets::{
 
 fn sized_children(count: usize) -> Vec<Widget> {
     (0..count)
-        .map(|index| Text::new(format!("item{index}")).into())
+        .map(|index| {
+            Text::new(format!("item{index}"))
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into()
+        })
         .collect()
 }
 
@@ -45,19 +49,22 @@ fn wheel_reports_selection_on_update_but_defers_on_end() {
         .layout(Size::new(100.0, 100.0))
         .expect("free controller publishes");
     assert_eq!(first.selected_index, Some(0));
-    assert_eq!(*reported.borrow(), vec![0]);
+    // Flutter seeds `_lastReportedItemIndex` with the initial item and
+    // reports only changes from it (widgets/list_wheel_scroll_view.dart:748-773),
+    // so the starting item is never reported at mount.
+    assert!(reported.borrow().is_empty());
 
     // An unchanged layout reports nothing new.
     let _ = viewport
         .layout(Size::new(100.0, 100.0))
         .expect("free controller publishes");
-    assert_eq!(*reported.borrow(), vec![0]);
+    assert!(reported.borrow().is_empty());
 
     assert!(viewport.jump_to_item(5));
     let _ = viewport
         .layout(Size::new(100.0, 100.0))
         .expect("free controller publishes");
-    assert_eq!(*reported.borrow(), vec![0, 5]);
+    assert_eq!(*reported.borrow(), vec![5]);
 
     // End-of-scroll mode stays silent through scrolls and layouts and
     // reports exactly once when the viewport settles.
@@ -610,4 +617,74 @@ fn wheel_retained_semantics_expose_items_without_scroll_actions() {
     assert!(!dump.contains("Activate"), ":\n{dump}");
     assert!(!dump.contains("ScrollForward"), ":\n{dump}");
     assert!(!dump.contains("ScrollBackward"), ":\n{dump}");
+}
+
+#[test]
+fn perspective_projects_real_reference_row_coordinates_and_inverts_for_hits() {
+    let controller = FixedExtentScrollController::with_item_extent(10, 100.);
+    let mut viewport = ListWheelViewport::new(
+        controller.controller(),
+        100.,
+        WheelChildDelegate::children(numbered(100)),
+    );
+    viewport.set_projection(WheelProjection::new(2., 0.003, 0.15, 1.));
+    let layout = viewport
+        .layout_with_measure(Size::new(800., 600.), |_, _| Size::new(100., 100.))
+        .unwrap();
+    // Recorded via each actual render child's transform to the Flutter wheel.
+    let expected = [
+        (
+            7,
+            [
+                [333.18525, 39.16335],
+                [376.684_2, 58.28952],
+                [425.77831, 79.87584],
+            ],
+        ),
+        (
+            9,
+            [
+                [346.451_9, 154.34757],
+                [396.80582, 198.58441],
+                [449.77949, 245.12276],
+            ],
+        ),
+        (10, [[350., 250.], [400., 300.], [450., 350.]]),
+        (
+            11,
+            [
+                [349.909_2, 354.87724],
+                [396.80582, 401.415_6],
+                [441.383_2, 445.65243],
+            ],
+        ),
+        (
+            13,
+            [
+                [340.02636, 520.12416],
+                [376.684_2, 541.710_5],
+                [409.16419, 560.836_7],
+            ],
+        ),
+    ];
+    for (index, expected) in expected {
+        let row = layout
+            .children
+            .iter()
+            .find(|row| row.index == index)
+            .unwrap();
+        for (relative, [x, y]) in [0., 50., 100.].into_iter().zip(expected) {
+            let source = row.untransformed_rect.origin + Offset::new(relative, relative);
+            let projected = row.transform.project_point(source).unwrap().point;
+            assert!(
+                (projected.x - x).abs() < 0.002 && (projected.y - y).abs() < 0.002,
+                "row {index}, child point ({relative}, {relative}): {projected:?} vs ({x}, {y})"
+            );
+            let back = row.transform.inverse_transform_point(projected).unwrap();
+            assert!((back.x - source.x).abs() < 0.002 && (back.y - source.y).abs() < 0.002);
+            if relative == 50. {
+                assert_eq!(layout.hit_test(Offset::new(x, y)), Some(index));
+            }
+        }
+    }
 }

@@ -1,3 +1,6 @@
+mod sparse;
+use sparse::SparseExtents;
+
 use std::{cell::RefCell, rc::Rc};
 
 /// A shared, chunked prefix index for lazily measured item extents.
@@ -36,24 +39,25 @@ const EXTENT_CHUNK_SIZE: usize = 256;
 struct ExtentChunk {
     /// `None` means the row still uses the index-wide estimate.
     values: Vec<Option<f32>>,
-    extent_sum: f64,
+    measured_sum: f64,
     measured: usize,
 }
 
 impl ExtentChunk {
-    fn unmeasured(count: usize, estimate: f32) -> Self {
+    fn unmeasured(count: usize) -> Self {
         Self {
             values: vec![None; count],
-            extent_sum: f64::from(estimate) * count as f64,
+            measured_sum: 0.,
             measured: 0,
         }
     }
 
-    fn rebuild(&mut self, estimate: f32) {
-        self.extent_sum = self
+    fn rebuild(&mut self) {
+        self.measured_sum = self
             .values
             .iter()
-            .map(|value| f64::from(value.unwrap_or(estimate)))
+            .flatten()
+            .map(|&value| f64::from(value))
             .sum();
         self.measured = self.values.iter().filter(|value| value.is_some()).count();
     }
@@ -67,12 +71,9 @@ struct Fenwick(Vec<f64>);
 
 impl Fenwick {
     fn from_values(values: impl IntoIterator<Item = f64>) -> Self {
-        let values = values.into_iter().collect::<Vec<_>>();
-        let mut tree = Self(vec![0.; values.len()]);
-        for (index, value) in values.into_iter().enumerate() {
-            let cursor = index + 1;
-            tree.0[cursor - 1] += value;
-            let parent = cursor + (cursor & cursor.wrapping_neg());
+        let mut tree = Self(values.into_iter().collect());
+        for cursor in 1..=tree.0.len() {
+            let parent = cursor + cursor.isolate_lowest_one();
             if parent <= tree.0.len() {
                 tree.0[parent - 1] += tree.0[cursor - 1];
             }
@@ -94,21 +95,49 @@ impl Fenwick {
         index += 1;
         while index <= self.0.len() {
             self.0[index - 1] += delta;
-            index += index & index.wrapping_neg();
+            index += index.isolate_lowest_one();
         }
     }
 
     /// First zero-based slot whose inclusive prefix is strictly greater than
-    /// `target`; `len` is returned when every prefix is at most the target.
-    fn upper_bound(&self, target: f64) -> usize {
+    /// `target` (`len` when every prefix is at most the target), and the
+    /// prefix before that slot, found in the same descent.
+    fn upper_bound_and_prefix(&self, target: f64) -> (usize, f64) {
         let mut index = 0usize;
         let mut accumulated = 0.;
-        let mut bit = self.0.len().next_power_of_two() >> 1;
+        let mut bit = self.top_bit();
         while bit != 0 {
             let next = index + bit;
-            if next <= self.0.len() && accumulated + self.0[next - 1] <= target {
-                index = next;
-                accumulated += self.0[next - 1];
+            if next <= self.0.len() {
+                let prefix = accumulated + self.0[next - 1];
+                if prefix <= target {
+                    index = next;
+                    accumulated = prefix;
+                }
+            }
+            bit >>= 1;
+        }
+        (index, accumulated)
+    }
+
+    /// The largest power of two at most `len` (zero when empty), where a
+    /// descent starts so it can reach every slot up to `len` itself.
+    fn top_bit(&self) -> usize {
+        self.0.len().checked_ilog2().map_or(0, |log| 1 << log)
+    }
+
+    fn upper_bound_with(&self, target: f64, additional: impl Fn(usize) -> f64) -> usize {
+        let mut index = 0usize;
+        let mut accumulated = 0.;
+        let mut bit = self.top_bit();
+        while bit != 0 {
+            let next = index + bit;
+            if next <= self.0.len() {
+                let prefix = accumulated + (self.0[next - 1] + additional(next - 1));
+                if prefix <= target {
+                    index = next;
+                    accumulated = prefix;
+                }
             }
             bit >>= 1;
         }
@@ -117,11 +146,24 @@ impl Fenwick {
 }
 
 #[derive(Clone)]
+struct AlternatingEstimate {
+    odd_extent: f32,
+    unmeasured_odd: Fenwick,
+}
+
+#[derive(Clone)]
 struct MeasuredExtentState {
     estimate: f32,
+    alternating_estimate: Option<AlternatingEstimate>,
+    sparse: Option<Box<SparseExtents>>,
     chunks: Vec<ExtentChunk>,
-    extent_tree: Fenwick,
+    measured_extent_tree: Fenwick,
+    unmeasured_count_tree: Fenwick,
     count_tree: Fenwick,
+    /// Every chunk but the last holds exactly [`EXTENT_CHUNK_SIZE`] rows, so
+    /// a row's chunk is its index divided by the chunk size. Set with the
+    /// count tree.
+    uniform_chunks: bool,
     revision: u64,
     structure_revision: u64,
 }
@@ -173,37 +215,204 @@ impl ExtentIndexCounters {
 
 impl MeasuredExtentState {
     fn rebuild_trees(&mut self) {
-        self.extent_tree = Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.extent_sum));
+        self.measured_extent_tree =
+            Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.measured_sum));
+        self.unmeasured_count_tree = Fenwick::from_values(
+            self.chunks
+                .iter()
+                .map(|chunk| (chunk.values.len() - chunk.measured) as f64),
+        );
         self.count_tree =
             Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.values.len() as f64));
+        self.uniform_chunks = self.chunks.split_last().is_none_or(|(_, full)| {
+            full.iter()
+                .all(|chunk| chunk.values.len() == EXTENT_CHUNK_SIZE)
+        });
+        if self.alternating_estimate.is_some() {
+            let unmeasured_odd = self.build_unmeasured_odd();
+            if let Some(estimate) = &mut self.alternating_estimate {
+                estimate.unmeasured_odd = unmeasured_odd;
+            }
+        }
+    }
+
+    fn build_unmeasured_odd(&self) -> Fenwick {
+        let mut start = 0;
+        Fenwick::from_values(self.chunks.iter().map(|chunk| {
+            let skip = if start % 2 == 0 { 1 } else { 0 };
+            let mut odd = (chunk.values.len() + start % 2) / 2;
+            if chunk.measured != 0 {
+                odd -= chunk.values.iter().skip(skip).step_by(2).flatten().count();
+            }
+            start += chunk.values.len();
+            odd as f64
+        }))
+    }
+
+    fn estimate_at(&self, index: usize) -> f32 {
+        if !index.is_multiple_of(2)
+            && let Some(pattern) = &self.alternating_estimate
+        {
+            return pattern.odd_extent;
+        }
+        self.estimate
     }
 
     fn len(&self) -> usize {
-        self.count_tree.prefix(self.chunks.len()) as usize
+        self.sparse.as_ref().map_or_else(
+            || self.count_tree.prefix(self.chunks.len()) as usize,
+            |sparse| sparse.len,
+        )
     }
 
-    fn locate(&self, index: usize) -> Option<(usize, usize)> {
-        if index >= self.len() {
-            return None;
+    fn odd_estimate(&self) -> f32 {
+        self.alternating_estimate
+            .as_ref()
+            .map_or(self.estimate, |pattern| pattern.odd_extent)
+    }
+
+    fn extent_prefix(&self, end: usize) -> f64 {
+        let measured = self.measured_extent_tree.prefix(end);
+        let unmeasured = self.unmeasured_count_tree.prefix(end);
+        measured + self.estimated_sum(unmeasured, |pattern| pattern.unmeasured_odd.prefix(end))
+    }
+
+    fn estimated_sum(
+        &self,
+        unmeasured: f64,
+        odd_count: impl FnOnce(&AlternatingEstimate) -> f64,
+    ) -> f64 {
+        let estimate = f64::from(self.estimate);
+        if let Some(pattern) = &self.alternating_estimate {
+            let odd = odd_count(pattern);
+            (unmeasured - odd) * estimate + odd * f64::from(pattern.odd_extent)
+        } else {
+            unmeasured * estimate
         }
-        let chunk = self.count_tree.upper_bound(index as f64);
-        let before = self.count_tree.prefix(chunk) as usize;
-        Some((chunk, index - before))
+    }
+
+    fn extent_upper_bound(&self, target: f64) -> usize {
+        self.measured_extent_tree.upper_bound_with(target, |block| {
+            self.estimated_sum(self.unmeasured_count_tree.0[block], |pattern| {
+                pattern.unmeasured_odd.0[block]
+            })
+        })
+    }
+
+    /// The chunk holding `index` and its slot there, or `None` past the end.
+    ///
+    /// The count tree holds whole numbers, so the prefix gathered while
+    /// descending equals [`Fenwick::prefix`] of the chunk exactly. An index
+    /// past the end descends to `chunks.len()`; the slot is still checked
+    /// against its chunk so a lookup can never index past it.
+    fn locate(&self, index: usize) -> Option<(usize, usize)> {
+        if self.uniform_chunks {
+            let (chunk, local) = (index / EXTENT_CHUNK_SIZE, index % EXTENT_CHUNK_SIZE);
+            return self
+                .chunks
+                .get(chunk)
+                .is_some_and(|values| local < values.values.len())
+                .then_some((chunk, local));
+        }
+        let (chunk, before) = self.count_tree.upper_bound_and_prefix(index as f64);
+        let local = index - before as usize;
+        self.chunks
+            .get(chunk)
+            .is_some_and(|values| local < values.values.len())
+            .then_some((chunk, local))
+    }
+
+    /// The chunk holding `index` and its slot there. `index` is in range.
+    fn locate_in_range(&self, index: usize) -> (usize, usize) {
+        if self.uniform_chunks {
+            return (index / EXTENT_CHUNK_SIZE, index % EXTENT_CHUNK_SIZE);
+        }
+        let (chunk, before) = self.count_tree.upper_bound_and_prefix(index as f64);
+        (chunk, index - before as usize)
+    }
+
+    /// Extent of the rows of `chunk` before slot `local`.
+    fn chunk_prefix(&self, chunk: usize, local: usize) -> f64 {
+        let first = if self.alternating_estimate.is_some() {
+            self.count_tree.prefix(chunk) as usize
+        } else {
+            0
+        };
+        self.chunks[chunk].values[..local]
+            .iter()
+            .enumerate()
+            .map(|(local, value)| {
+                f64::from(value.unwrap_or_else(|| self.estimate_at(first + local)))
+            })
+            .sum::<f64>()
     }
 
     fn offset_for_index(&self, index: usize) -> f64 {
-        let index = index.min(self.len());
-        if index == self.len() {
-            return self.extent_tree.prefix(self.chunks.len());
+        if let Some(sparse) = &self.sparse {
+            return sparse.offset(index, self.estimate, self.odd_estimate());
         }
-        let Some((chunk_index, local)) = self.locate(index) else {
-            return 0.;
-        };
-        self.extent_tree.prefix(chunk_index)
-            + self.chunks[chunk_index].values[..local]
-                .iter()
-                .map(|value| f64::from(value.unwrap_or(self.estimate)))
-                .sum::<f64>()
+        if index >= self.len() {
+            return self.extent_prefix(self.chunks.len());
+        }
+        let (chunk_index, local) = self.locate_in_range(index);
+        self.extent_prefix(chunk_index) + self.chunk_prefix(chunk_index, local)
+    }
+
+    /// Appends [`Self::offset_for_index`] of every index in
+    /// `range.start..=range.end` to `out`.
+    ///
+    /// One lookup finds the first row; each offset after it adds one row's
+    /// extent to a running sum instead of summing its chunk again. The sum
+    /// accumulates in the order the single lookup adds it, so every value is
+    /// bit-identical to the lookup's.
+    fn offsets_for_range(&self, range: std::ops::Range<usize>, out: &mut Vec<f64>) {
+        let len = self.len();
+        if let Some(sparse) = &self.sparse {
+            let mut offset = self.offset_for_index(range.start);
+            for index in range.start..=range.end {
+                out.push(offset);
+                if index < len {
+                    offset += f64::from(
+                        sparse
+                            .measurements
+                            .get(&index)
+                            .copied()
+                            .unwrap_or_else(|| self.estimate_at(index)),
+                    );
+                }
+            }
+            return;
+        }
+        // The chunk being walked: its index, the next slot to add, the
+        // extent before the chunk and the extent of its slots so far.
+        let mut cursor: Option<(usize, usize, f64, f64)> = None;
+        for index in range.start..=range.end {
+            if index >= len {
+                out.push(self.extent_prefix(self.chunks.len()));
+                continue;
+            }
+            let advanced = cursor.and_then(|(chunk, local, before, sum)| {
+                let values = &self.chunks[chunk].values;
+                // The last slot of a chunk is followed by another chunk's
+                // first; a fresh lookup also steps over empty chunks.
+                (local + 1 < values.len()).then(|| {
+                    let extent =
+                        f64::from(values[local].unwrap_or_else(|| self.estimate_at(index - 1)));
+                    (chunk, local + 1, before, sum + extent)
+                })
+            });
+            let (chunk, local, before, sum) = advanced.unwrap_or_else(|| {
+                let (chunk, local) = self.locate_in_range(index);
+                (
+                    chunk,
+                    local,
+                    self.extent_prefix(chunk),
+                    self.chunk_prefix(chunk, local),
+                )
+            });
+            cursor = Some((chunk, local, before, sum));
+            out.push(before + sum);
+        }
     }
 }
 
@@ -212,25 +421,23 @@ impl MeasuredExtentIndex {
     #[must_use]
     pub fn new(item_count: usize, estimated_extent: f32) -> Self {
         let metrics = Rc::new(ExtentIndexCounters::default());
-        let _ = metrics.clone();
         assert!(
             estimated_extent.is_finite() && estimated_extent > 0.,
             "estimated extent must be positive and finite"
         );
         let chunks = (0..item_count)
             .step_by(EXTENT_CHUNK_SIZE)
-            .map(|start| {
-                ExtentChunk::unmeasured(
-                    (item_count - start).min(EXTENT_CHUNK_SIZE),
-                    estimated_extent,
-                )
-            })
+            .map(|start| ExtentChunk::unmeasured((item_count - start).min(EXTENT_CHUNK_SIZE)))
             .collect::<Vec<_>>();
         let mut state = MeasuredExtentState {
             estimate: estimated_extent,
+            alternating_estimate: None,
+            sparse: None,
             chunks,
-            extent_tree: Fenwick::default(),
+            measured_extent_tree: Fenwick::default(),
+            unmeasured_count_tree: Fenwick::default(),
             count_tree: Fenwick::default(),
+            uniform_chunks: true,
             revision: 0,
             structure_revision: 0,
         };
@@ -239,6 +446,16 @@ impl MeasuredExtentIndex {
             state: Rc::new(RefCell::new(state)),
             metrics,
         }
+    }
+
+    /// Creates a provisional range without allocating storage for
+    /// unmeasured slots. Suitable for lazy builders with no known count.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn new_sparse(item_count: usize, estimated_extent: f32) -> Self {
+        let index = Self::new(0, estimated_extent);
+        index.state.borrow_mut().sparse = Some(Box::new(SparseExtents::new(item_count)));
+        index
     }
 
     /// Creates an index with per-item initial estimates. Estimates are used
@@ -278,22 +495,72 @@ impl MeasuredExtentIndex {
     pub fn estimated_extent(&self) -> f32 {
         self.state.borrow().estimate
     }
+    /// Changes the provisional size of unmeasured rows without touching
+    /// any recorded row or rebuilding the index.
+    pub fn set_unmeasured_estimate(&self, estimate: f32) -> bool {
+        if !estimate.is_finite() || estimate <= 0. {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.estimate == estimate && state.alternating_estimate.is_none() {
+            return false;
+        }
+        state.estimate = estimate;
+        state.alternating_estimate = None;
+        state.revision += 1;
+        true
+    }
+
+    /// The provisional even and odd extents, if an alternating sample is set.
+    #[must_use]
+    pub fn alternating_unmeasured_estimate(&self) -> Option<(f32, f32)> {
+        let state = self.state.borrow();
+        Some((
+            state.estimate,
+            state.alternating_estimate.as_ref()?.odd_extent,
+        ))
+    }
+
+    /// Uses separate provisional extents for items and separators. Either
+    /// may be zero. Recorded measurements always take precedence.
+    pub fn set_alternating_unmeasured_estimate(&self, even: f32, odd: f32) -> bool {
+        if !even.is_finite() || !odd.is_finite() || even < 0. || odd < 0. || even + odd == 0. {
+            return false;
+        }
+        let mut state = self.state.borrow_mut();
+        if state.estimate == even
+            && state
+                .alternating_estimate
+                .as_ref()
+                .is_some_and(|p| p.odd_extent == odd)
+        {
+            return false;
+        }
+        state.estimate = even;
+        if let Some(pattern) = &mut state.alternating_estimate {
+            pattern.odd_extent = odd;
+        } else {
+            state.alternating_estimate = Some(AlternatingEstimate {
+                odd_extent: odd,
+                unmeasured_odd: state.build_unmeasured_odd(),
+            });
+        }
+        state.revision += 1;
+        true
+    }
+
     #[must_use]
     pub fn total_extent(&self) -> f32 {
-        self.state
-            .borrow()
-            .extent_tree
-            .prefix(self.state.borrow().chunks.len())
-            .min(f64::from(f32::MAX)) as f32
+        let state = self.state.borrow();
+        state.offset_for_index(state.len()).min(f64::from(f32::MAX)) as f32
     }
     #[must_use]
     pub fn measured_count(&self) -> usize {
-        self.state
-            .borrow()
-            .chunks
-            .iter()
-            .map(|chunk| chunk.measured)
-            .sum()
+        let state = self.state.borrow();
+        if let Some(sparse) = &state.sparse {
+            return sparse.measurements.len();
+        }
+        state.chunks.iter().map(|chunk| chunk.measured).sum()
     }
     /// Indices holding recorded measurements, in order. Every chunk is
     /// visited, while slots are scanned only in chunks with measurements.
@@ -301,6 +568,12 @@ impl MeasuredExtentIndex {
     #[doc(hidden)]
     pub fn measured_indices(&self) -> Vec<usize> {
         let state = self.state.borrow();
+        if let Some(sparse) = &state.sparse {
+            self.metrics
+                .enumeration_slots
+                .set(self.metrics.enumeration_slots.get() + sparse.measurements.len() as u64);
+            return sparse.measurements.keys().copied().collect();
+        }
         let mut out = Vec::new();
         let mut base = 0;
         for chunk in &state.chunks {
@@ -347,6 +620,26 @@ impl MeasuredExtentIndex {
             .min(f64::from(f32::MAX)) as f32
     }
 
+    /// The leading offset of every row in `range`, then the trailing edge of
+    /// its last row: `range.len() + 1` values, each exactly
+    /// [`Self::offset_for_index`] of its index.
+    ///
+    /// A viewport laying out its materialized rows needs both edges of each;
+    /// this walks the rows once instead of looking every edge up on its own.
+    #[must_use]
+    pub fn offsets_for_range(&self, range: std::ops::Range<usize>) -> Vec<f32> {
+        self.metrics
+            .index_to_offset
+            .set(self.metrics.index_to_offset.get() + 1);
+        let range = range.start..range.end.max(range.start);
+        let mut offsets = Vec::with_capacity(range.len() + 1);
+        self.state.borrow().offsets_for_range(range, &mut offsets);
+        offsets
+            .into_iter()
+            .map(|offset| offset.min(f64::from(f32::MAX)) as f32)
+            .collect()
+    }
+
     /// Returns the row containing `offset`, clamped to the final row.
     #[must_use]
     pub fn index_at_offset(&self, offset: f32) -> Option<usize> {
@@ -358,15 +651,15 @@ impl MeasuredExtentIndex {
             return None;
         }
         let target = f64::from(offset.max(0.));
-        let chunk = state
-            .extent_tree
-            .upper_bound(target)
-            .min(state.chunks.len() - 1);
-        let before_extent = state.extent_tree.prefix(chunk);
+        if let Some(sparse) = &state.sparse {
+            return Some(sparse.index_at_offset(target, state.estimate, state.odd_estimate()));
+        }
+        let chunk = state.extent_upper_bound(target).min(state.chunks.len() - 1);
+        let before_extent = state.extent_prefix(chunk);
         let before_count = state.count_tree.prefix(chunk) as usize;
         let mut cursor = before_extent;
         for (local, value) in state.chunks[chunk].values.iter().enumerate() {
-            cursor += f64::from(value.unwrap_or(state.estimate));
+            cursor += f64::from(value.unwrap_or_else(|| state.estimate_at(before_count + local)));
             if cursor > target {
                 return Some(before_count + local);
             }
@@ -383,9 +676,31 @@ impl MeasuredExtentIndex {
         viewport_extent: f32,
         cache_extent: f32,
     ) -> std::ops::Range<usize> {
-        let state = self.state.borrow();
-        let count = state.len();
-        drop(state);
+        self.range_for_window(scroll_offset, viewport_extent, cache_extent, false)
+    }
+
+    /// Like [`Self::materialized_range`], but with Flutter's sliver child-range
+    /// edges (`rendering/sliver_list.dart:51-53`): a row that ends exactly at
+    /// the leading cache edge is included, and a row that starts exactly at the
+    /// trailing cache edge is excluded.
+    #[must_use]
+    pub fn flutter_child_range(
+        &self,
+        scroll_offset: f32,
+        viewport_extent: f32,
+        cache_extent: f32,
+    ) -> std::ops::Range<usize> {
+        self.range_for_window(scroll_offset, viewport_extent, cache_extent, true)
+    }
+
+    fn range_for_window(
+        &self,
+        scroll_offset: f32,
+        viewport_extent: f32,
+        cache_extent: f32,
+        flutter_edges: bool,
+    ) -> std::ops::Range<usize> {
+        let count = self.len();
         if count == 0 {
             return 0..0;
         }
@@ -395,10 +710,27 @@ impl MeasuredExtentIndex {
         let start_offset = (scroll_offset - cache_extent.max(0.)).max(0.);
         let end_offset = (scroll_offset.max(0.) + viewport_extent.max(0.) + cache_extent.max(0.))
             .max(start_offset);
-        let start = self.index_at_offset(start_offset).unwrap_or(0);
-        let end = self
-            .index_at_offset(end_offset)
-            .map_or(count, |index| index.saturating_add(1).min(count));
+        if !flutter_edges {
+            let start = self.index_at_offset(start_offset).unwrap_or(0);
+            let end = self
+                .index_at_offset(end_offset)
+                .map_or(count, |index| index.saturating_add(1).min(count));
+            return start..end.max(start);
+        }
+        let first = self.index_at_offset(start_offset).unwrap_or(0);
+        let start = if first > 0 && self.offset_for_index(first) == start_offset {
+            first - 1
+        } else {
+            first
+        };
+        let end = self.index_at_offset(end_offset).map_or(count, |index| {
+            if self.offset_for_index(index) >= end_offset {
+                index
+            } else {
+                index.saturating_add(1)
+            }
+            .min(count)
+        });
         start..end.max(start)
     }
 
@@ -409,6 +741,9 @@ impl MeasuredExtentIndex {
     #[doc(hidden)]
     pub fn measured_extent(&self, index: usize) -> Option<f32> {
         let state = self.state.borrow();
+        if let Some(sparse) = &state.sparse {
+            return sparse.measurements.get(&index).copied();
+        }
         let (chunk_index, local) = state.locate(index)?;
         state.chunks[chunk_index].values[local]
     }
@@ -419,22 +754,39 @@ impl MeasuredExtentIndex {
             return false;
         }
         let mut state = self.state.borrow_mut();
+        if let Some(sparse) = &mut state.sparse {
+            if !sparse.set(index, Some(extent)) {
+                return false;
+            }
+            state.revision += 1;
+            self.metrics
+                .extent_updates
+                .set(self.metrics.extent_updates.get() + 1);
+            return true;
+        }
         let Some((chunk_index, local)) = state.locate(index) else {
             return false;
         };
-        let estimate = state.estimate;
         let chunk = &mut state.chunks[chunk_index];
-        let previous = chunk.values[local].unwrap_or(estimate);
-        if previous == extent && chunk.values[local].is_some() {
+        let previous = chunk.values[local];
+        if previous == Some(extent) {
             return false;
         }
-        if chunk.values[local].is_none() {
+        if previous.is_none() {
             chunk.measured += 1;
         }
         chunk.values[local] = Some(extent);
-        let delta = f64::from(extent - previous);
-        chunk.extent_sum += delta;
-        state.extent_tree.add(chunk_index, delta);
+        let delta = f64::from(extent) - f64::from(previous.unwrap_or(0.));
+        chunk.measured_sum += delta;
+        state.measured_extent_tree.add(chunk_index, delta);
+        if previous.is_none() {
+            state.unmeasured_count_tree.add(chunk_index, -1.);
+            if !index.is_multiple_of(2)
+                && let Some(pattern) = &mut state.alternating_estimate
+            {
+                pattern.unmeasured_odd.add(chunk_index, -1.);
+            }
+        }
         state.revision += 1;
         drop(state);
         self.metrics
@@ -446,18 +798,30 @@ impl MeasuredExtentIndex {
     /// Makes one row use the current estimate again.
     pub fn invalidate_extent(&self, index: usize) -> bool {
         let mut state = self.state.borrow_mut();
+        if let Some(sparse) = &mut state.sparse {
+            if !sparse.set(index, None) {
+                return false;
+            }
+            state.revision += 1;
+            return true;
+        }
         let Some((chunk_index, local)) = state.locate(index) else {
             return false;
         };
-        let estimate = state.estimate;
         let chunk = &mut state.chunks[chunk_index];
         let Some(previous) = chunk.values[local].take() else {
             return false;
         };
         chunk.measured -= 1;
-        let delta = f64::from(estimate - previous);
-        chunk.extent_sum += delta;
-        state.extent_tree.add(chunk_index, delta);
+        let delta = -f64::from(previous);
+        chunk.measured_sum += delta;
+        state.measured_extent_tree.add(chunk_index, delta);
+        state.unmeasured_count_tree.add(chunk_index, 1.);
+        if !index.is_multiple_of(2)
+            && let Some(pattern) = &mut state.alternating_estimate
+        {
+            pattern.unmeasured_odd.add(chunk_index, 1.);
+        }
         state.revision += 1;
         true
     }
@@ -483,8 +847,19 @@ impl MeasuredExtentIndex {
             return;
         }
         let mut state = self.state.borrow_mut();
-        let estimate = state.estimate;
         let index = index.min(state.len());
+        if let Some(sparse) = &mut state.sparse {
+            let len = sparse
+                .len
+                .checked_add(count)
+                .expect("sparse extent count overflow");
+            sparse.remap(len, |item| {
+                Some(if item >= index { item + count } else { item })
+            });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return;
+        }
         let (chunk_index, local) = state.locate(index).unwrap_or((state.chunks.len(), 0));
         let mut remaining = count;
         if let Some(chunk) = state.chunks.get_mut(chunk_index) {
@@ -492,7 +867,7 @@ impl MeasuredExtentIndex {
             chunk
                 .values
                 .splice(local..local, std::iter::repeat_n(None, take));
-            chunk.rebuild(estimate);
+            chunk.rebuild();
             remaining -= take;
         }
         let mut insert_at = if chunk_index < state.chunks.len() {
@@ -504,7 +879,7 @@ impl MeasuredExtentIndex {
             let take = remaining.min(EXTENT_CHUNK_SIZE);
             state
                 .chunks
-                .insert(insert_at, ExtentChunk::unmeasured(take, estimate));
+                .insert(insert_at, ExtentChunk::unmeasured(take));
             insert_at += 1;
             remaining -= take;
         }
@@ -513,13 +888,13 @@ impl MeasuredExtentIndex {
         while cursor < state.chunks.len() {
             if state.chunks[cursor].values.len() > EXTENT_CHUNK_SIZE * 2 {
                 let tail = state.chunks[cursor].values.split_off(EXTENT_CHUNK_SIZE);
-                state.chunks[cursor].rebuild(estimate);
+                state.chunks[cursor].rebuild();
                 let mut next = ExtentChunk {
                     values: tail,
-                    extent_sum: 0.,
+                    measured_sum: 0.,
                     measured: 0,
                 };
-                next.rebuild(estimate);
+                next.rebuild();
                 state.chunks.insert(cursor + 1, next);
             }
             if cursor > chunk_index + 1 {
@@ -540,6 +915,21 @@ impl MeasuredExtentIndex {
         if start == end {
             return;
         }
+        if let Some(sparse) = &mut state.sparse {
+            let removed = end - start;
+            sparse.remap(sparse.len - removed, |item| {
+                if item < start {
+                    Some(item)
+                } else if item < end {
+                    None
+                } else {
+                    Some(item - removed)
+                }
+            });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return;
+        }
         let mut flattened = state
             .chunks
             .iter()
@@ -551,10 +941,10 @@ impl MeasuredExtentIndex {
             .map(|values| {
                 let mut chunk = ExtentChunk {
                     values: values.to_vec(),
-                    extent_sum: 0.,
+                    measured_sum: 0.,
                     measured: 0,
                 };
-                chunk.rebuild(state.estimate);
+                chunk.rebuild();
                 chunk
             })
             .collect();
@@ -571,6 +961,22 @@ impl MeasuredExtentIndex {
         if from >= len || from == to || to >= len {
             return false;
         }
+        if let Some(sparse) = &mut state.sparse {
+            sparse.remap(len, |item| {
+                Some(if item == from {
+                    to
+                } else if from < item && item <= to {
+                    item - 1
+                } else if to <= item && item < from {
+                    item + 1
+                } else {
+                    item
+                })
+            });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return true;
+        }
         let mut flattened = state
             .chunks
             .iter()
@@ -583,10 +989,10 @@ impl MeasuredExtentIndex {
             .map(|values| {
                 let mut chunk = ExtentChunk {
                     values: values.to_vec(),
-                    extent_sum: 0.,
+                    measured_sum: 0.,
                     measured: 0,
                 };
-                chunk.rebuild(state.estimate);
+                chunk.rebuild();
                 chunk
             })
             .collect();

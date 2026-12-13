@@ -12,8 +12,15 @@ use serde::{Deserialize, Serialize};
 /// can continue to inspect a protocol 2 target.
 pub const MIN_SUPPORTED_PROTOCOL_VERSION: u32 = 1;
 
-/// Current wire protocol version.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// Current wire protocol version. Protocol 3 adds read-only runtime, semantics,
+/// layer and work-count inspection, rectangle highlighting, and session
+/// take-over. Protocol 4 adds editor metadata on [`DebugProperty`] (`options`,
+/// `min`, `max`, `step`) and [`DebugOption::PerformanceOverlay`]; all additions
+/// decode with defaults on older peers. [`MemorySnapshot`] later gained process
+/// totals and per-owner buckets without a version change: they are optional
+/// fields an older peer omits or ignores. Protocol 5 adds on-demand widget
+/// ancestry and immediate-child inspection, without a tree subscription.
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// DevTools implementation version carried in the handshake for diagnostics.
 pub const DEVTOOLS_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -34,6 +41,10 @@ pub struct Hello {
     pub devtools_version: String,
     pub kind: PeerKind,
     pub auth_token: String,
+    /// Ask the target to end its active DevTools session in favour of this
+    /// client. Without it a second client receives [`ErrorCode::SessionBusy`].
+    #[serde(default)]
+    pub take_over: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +57,8 @@ pub enum ErrorCode {
     Unsupported,
     InvalidRequest,
     InternalError,
+    /// Another DevTools window is already inspecting this target.
+    SessionBusy,
 }
 
 // ---------------------------------------------------------------------------
@@ -93,6 +106,34 @@ opaque_id!(DevLayerId);
 opaque_id!(DevSemanticsId);
 opaque_id!(DevSignalId);
 
+impl DevWidgetId {
+    /// Encodes a live tree and its arena address in the existing two-field
+    /// token. The low halves remain the local slot and generation.
+    #[must_use]
+    pub const fn from_retained_tree(tree: u64, slot: u32, generation: u32) -> Self {
+        let high_half = !(u32::MAX as u64);
+        Self::new(
+            (tree << 32) | slot as u64,
+            (tree & high_half) | generation as u64,
+        )
+    }
+
+    /// Recovers the owning tree, local slot and generation for the target.
+    #[must_use]
+    pub const fn retained_tree_parts(self) -> (u64, u32, u32) {
+        let high_half = !(u32::MAX as u64);
+        let tree = (self.index >> 32) | (self.generation & high_half);
+        (tree, self.arena_slot(), self.generation as u32)
+    }
+
+    /// Local display label only; use the whole token when identifying a
+    /// widget. This also displays an unscoped legacy token's slot correctly.
+    #[must_use]
+    pub const fn arena_slot(self) -> u32 {
+        self.index as u32
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Structured diagnostic values (closed set; no arbitrary JSON).
 // ---------------------------------------------------------------------------
@@ -114,13 +155,77 @@ pub enum DebugValue {
     Insets([f32; 4]),
     Constraints {
         min_width: f32,
+        /// JSON `null` represents an unbounded maximum, including in messages
+        /// emitted by older targets through serde's non-finite float encoding.
+        #[serde(with = "unbounded_maximum")]
         max_width: f32,
         min_height: f32,
+        #[serde(with = "unbounded_maximum")]
         max_height: f32,
     },
     Optional(Option<Box<DebugValue>>),
     List(Vec<DebugValue>),
     Redacted,
+}
+
+mod animation_speed_payload {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Payload {
+        scale: f32,
+    }
+
+    pub(super) fn serialize<S: Serializer>(scale: &f32, serializer: S) -> Result<S::Ok, S::Error> {
+        Payload { scale: *scale }.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+        Payload::deserialize(deserializer).map(|payload| payload.scale)
+    }
+}
+
+mod profiler_mode_payload {
+    use super::DevtoolsProfilerMode;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    #[derive(Serialize, Deserialize)]
+    struct Payload {
+        mode: DevtoolsProfilerMode,
+    }
+
+    pub(super) fn serialize<S: Serializer>(
+        mode: &DevtoolsProfilerMode,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        Payload { mode: *mode }.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<DevtoolsProfilerMode, D::Error> {
+        Payload::deserialize(deserializer).map(|payload| payload.mode)
+    }
+}
+
+mod unbounded_maximum {
+    use serde::{Deserialize, Deserializer, Serializer, ser::Error};
+
+    pub fn serialize<S: Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
+        if value.is_finite() {
+            serializer.serialize_f32(*value)
+        } else if *value == f32::INFINITY {
+            serializer.serialize_none()
+        } else {
+            Err(S::Error::custom(
+                "constraint maximum must be finite or positive infinity",
+            ))
+        }
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+        Option::<f32>::deserialize(deserializer).map(|maximum| maximum.unwrap_or(f32::INFINITY))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -132,6 +237,18 @@ pub struct DebugProperty {
     pub overridden: bool,
     #[serde(default)]
     pub editable: bool,
+    /// Allowed values for an editable [`DebugValue::Enum`] property (protocol 4).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// Inclusive lower bound for an editable numeric property (protocol 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    /// Inclusive upper bound for an editable numeric property (protocol 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    /// Suggested increment for drag or arrow-key edits (protocol 4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -193,6 +310,26 @@ pub struct WidgetNode {
     /// Bumped whenever inspected configuration changes; deltas compare this
     /// instead of resending unchanged subtrees.
     pub revision: u64,
+}
+
+/// Compact identity and display data for a live widget in a hierarchy query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorNode {
+    pub id: DevWidgetId,
+    pub type_name: String,
+    pub key: Option<String>,
+    /// Short label for Text-like leaves (truncated; sensitive → redacted).
+    pub label: Option<String>,
+}
+
+/// One step on a root-to-selection path, including its direct siblings at
+/// the next depth so the client need not load their descendants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorPathNode {
+    pub node: InspectorNode,
+    pub children: Vec<InspectorNode>,
+    /// Index of the next step in `children`; absent at the selected node.
+    pub child_index: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -264,7 +401,24 @@ pub struct LayoutInspection {
     pub padding: Option<[f32; 4]>,
     pub clip: Option<[f32; 4]>,
     pub baseline: Option<f32>,
+    /// The applied flex slot, if this node participates directly in a flex
+    /// parent's layout. Ordinary nested boxes do not inherit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_flex: Option<FlexParentData>,
     pub details: LayoutDetails,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlexParentData {
+    pub factor: u32,
+    pub fit: FlexParentFit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlexParentFit {
+    Tight,
+    Loose,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -453,6 +607,63 @@ pub struct FrameRecordEvent {
     pub instances: u32,
     pub upload_bytes: u64,
     pub pipelines_created: u32,
+    /// The frame's draw calls by what they drew. Targets that predate it
+    /// send none, which reads as all zero.
+    #[serde(default)]
+    pub draw_breakdown: DrawBreakdownWire,
+    /// The pictures that started the most draws, most first. Targets that
+    /// predate it, or do not attribute draws, send none.
+    #[serde(default)]
+    pub draw_sources: Vec<DrawSourceWire>,
+}
+
+/// One retained picture's share of a frame's draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawSourceWire {
+    /// The widget that paints the picture, when one is mounted.
+    pub widget: Option<DevWidgetId>,
+    /// Draw batches the picture started: draws that joined a batch an
+    /// earlier picture started are not counted again.
+    pub draws: u32,
+}
+
+/// One frame's draw calls by what they drew, and the instances the
+/// instanced kinds drew with them: many instances per draw is batching at
+/// work, one per draw is a batch broken by what was painted in between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawBreakdownWire {
+    pub rectangles: u32,
+    pub rounded_rects: u32,
+    pub text: u32,
+    pub images: u32,
+    pub paths: u32,
+    /// Stencil masks for rounded-rectangle and path clips.
+    pub clip_masks: u32,
+    /// Layers composited from textures of their own: opacity and effect
+    /// groups, retained layer images, shadows and blend modes.
+    pub layers: u32,
+    /// Blur and filter passes, backdrop captures and presentation.
+    pub effects: u32,
+    pub rectangle_instances: u32,
+    pub rounded_rect_instances: u32,
+    pub glyph_instances: u32,
+    pub image_instances: u32,
+}
+
+impl DrawBreakdownWire {
+    /// Every draw counted.
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.rectangles
+            + self.rounded_rects
+            + self.text
+            + self.images
+            + self.paths
+            + self.clip_masks
+            + self.layers
+            + self.effects
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -512,10 +723,69 @@ pub struct ResourceCounts {
     pub rss_mb: usize,
 }
 
+/// Process-level memory totals in a [`MemorySnapshot`]. Zero or `None` means
+/// the target could not measure that value on its platform.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProcessMemory {
+    /// Memory committed to this process alone (Windows private bytes, Linux
+    /// anonymous resident plus swap). On integrated GPUs this includes
+    /// textures, which live in system RAM.
+    pub private_bytes: u64,
+    /// Physical memory currently mapped (working set / RSS).
+    pub resident_bytes: u64,
+    pub peak_resident_bytes: u64,
+    /// Live Rust heap bytes, when the application installed
+    /// `incular::core::memory::CountingAllocator` as its global allocator.
+    pub heap_live_bytes: Option<u64>,
+    pub heap_peak_bytes: Option<u64>,
+    pub heap_live_allocations: Option<u64>,
+    /// Bytes in live GPU allocations, when the backend reports its
+    /// allocator (Direct3D 12 and Vulkan).
+    pub gpu_allocated_bytes: Option<u64>,
+    /// Bytes in the GPU memory blocks holding those allocations, including
+    /// unused and fragmented space.
+    pub gpu_reserved_bytes: Option<u64>,
+    pub gpu_blocks: u64,
+}
+
+/// One named consumer of memory in a [`MemorySnapshot`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryBucket {
+    /// Which accounting the bucket belongs to; buckets of one group add up
+    /// to that group's total and never overlap each other. Buckets of
+    /// different groups can describe the same bytes from another angle.
+    pub group: String,
+    pub name: String,
+    pub bytes: u64,
+    /// Resources (textures, buffers, cache entries) behind `bytes`.
+    pub count: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MemorySnapshot {
     pub label: String,
     pub counts: ResourceCounts,
+    /// Process, heap and GPU allocator totals. Default from older targets.
+    #[serde(default)]
+    pub process: ProcessMemory,
+    /// What holds the memory, by group and owner, largest first within a
+    /// group. Empty from older targets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buckets: Vec<MemoryBucket>,
+}
+
+/// [`MemoryBucket::group`] values a target reports.
+pub mod memory_groups {
+    /// Live GPU allocations by resource label, from the backend allocator.
+    pub const GPU_ALLOCATIONS: &str = "GPU allocations";
+    /// What each renderer cache retains (nominal texel and buffer bytes).
+    pub const RENDERER: &str = "Renderer caches";
+    /// The largest retained layer textures, one bucket per layer.
+    pub const LAYERS: &str = "Largest layer textures";
+    /// Process heap owners the framework can attribute.
+    pub const CPU: &str = "CPU";
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -560,6 +830,8 @@ pub enum DebugOption {
     HighlightSemantics,
     HighlightComposite,
     HighlightOversizedImages,
+    /// In-app frame-time graph drawn in the window's top-right (protocol 4).
+    PerformanceOverlay,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -604,6 +876,16 @@ pub enum RequestMethod {
     GetTargetInfo,
     GetWidgetTree {
         window: DevWindowId,
+    },
+    /// Root-to-selection path over the actual retained element hierarchy.
+    GetParentChain {
+        window: DevWindowId,
+        id: DevWidgetId,
+    },
+    /// Immediate inspector-visible children in retained sibling order.
+    GetChildren {
+        window: DevWindowId,
+        id: DevWidgetId,
     },
     GetNodeDetails {
         id: DevWidgetId,
@@ -650,6 +932,168 @@ pub enum RequestMethod {
     SetAnimationSpeed {
         scale: f32,
     },
+    /// Cumulative text, widget pipeline, semantics and compositor counters.
+    GetRuntimeDiagnostics {
+        window: DevWindowId,
+    },
+    /// Bounded snapshot of the platform-neutral semantics tree.
+    GetSemanticsTree {
+        window: DevWindowId,
+    },
+    /// Bounded snapshot of the retained compositor layer tree.
+    GetLayerTree {
+        window: DevWindowId,
+    },
+    /// Per-element work counters ranked by build count (`limit` <= 200).
+    GetWorkCounts {
+        window: DevWindowId,
+        limit: u32,
+    },
+    /// Draws (or with `None` clears) a selection overlay over a window-space
+    /// rectangle `[x, y, width, height]`.
+    HighlightRect {
+        window: DevWindowId,
+        rect: Option<[f32; 4]>,
+    },
+}
+
+/// Retained widget pipeline counters; cumulative since process start.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WidgetPipelineCounters {
+    pub mounts: u64,
+    pub unmounts: u64,
+    pub rebuilds: u64,
+    pub layouts: u64,
+    pub paints: u64,
+    pub composites: u64,
+    pub animation_ticks: u64,
+    pub scroll_offset_updates: u64,
+    pub reconciliation_fast_paths: u64,
+    pub layout_cache_hits: u64,
+    pub display_lists_reused: u64,
+    pub compositor_only_updates: u64,
+    pub lazy_layouts: u64,
+    pub items_built: u64,
+    pub items_reused: u64,
+    pub child_list_scans: u64,
+    pub identical_child_bailouts: u64,
+    pub elements_created: u64,
+    pub elements_removed: u64,
+    pub elements_moved: u64,
+    pub dirty_requests: u64,
+    pub dirty_queue_deduplicated: u64,
+    pub elements_total: u64,
+    pub render_objects_total: u64,
+    pub layers_total: u64,
+}
+
+/// Mirror of the text engine's cache diagnostics (cumulative).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TextCacheCounters {
+    pub layouts_requested: u64,
+    pub cache_hits: u64,
+    pub cache_misses: u64,
+    pub font_resolution_requests: u64,
+    pub font_resolution_cache_hits: u64,
+    pub font_resolution_cache_misses: u64,
+    pub coverage_queries: u64,
+    pub fallback_runs: u64,
+    pub fallback_fonts_used: u64,
+    pub missing_clusters: u64,
+    pub shaping_runs: u64,
+    pub paragraphs_considered: u64,
+    pub paragraphs_reshaped: u64,
+    pub parley_layouts_reused: u64,
+    pub documents_composed: u64,
+    pub documents_reused: u64,
+    pub width_reuses: u64,
+    pub cache_growths: u64,
+    pub cache_shrinks: u64,
+    pub paragraphs_carried: u64,
+    pub shapes_reused: u64,
+}
+
+/// Semantics tree counters (`nodes` is the live node count; others cumulative).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SemanticsCounters {
+    pub nodes: u64,
+    pub nodes_created: u64,
+    pub nodes_removed: u64,
+    pub nodes_updated: u64,
+    pub property_updates: u64,
+    pub geometry_updates: u64,
+    pub native_updates: u64,
+    pub actions_received: u64,
+    pub revisions: u64,
+}
+
+/// Compositor counters (`layers` is cumulative picture layers created).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CompositorCounters {
+    pub layers: u64,
+    pub picture_layers_repainted: u64,
+    pub transform_updates: u64,
+    pub clip_updates: u64,
+    pub layers_culled: u64,
+    pub opacity_updates: u64,
+    pub leader_publish_passes: u64,
+    pub leaders_published: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct RuntimeDiagnosticsWire {
+    pub widgets: WidgetPipelineCounters,
+    pub text: TextCacheCounters,
+    pub semantics: SemanticsCounters,
+    pub compositor: CompositorCounters,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SemanticsNodeWire {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub children: Vec<u64>,
+    pub role: String,
+    pub label: Option<String>,
+    pub value: Option<String>,
+    pub description: Option<String>,
+    pub bounds: [f32; 4],
+    /// Names of the state flags that are set.
+    pub flags: Vec<String>,
+    pub actions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LayerNodeWire {
+    pub id: u64,
+    pub parent: Option<u64>,
+    pub children: Vec<u64>,
+    pub kind: String,
+    pub summary: String,
+    pub bounds: Option<[f32; 4]>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkCountEntry {
+    pub id: DevWidgetId,
+    pub type_name: String,
+    #[serde(default)]
+    pub builds: u64,
+    #[serde(default)]
+    pub layouts: u64,
+    #[serde(default)]
+    pub paints: u64,
+    #[serde(default)]
+    pub semantics: u64,
+    #[serde(default)]
+    pub composites: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -661,19 +1105,47 @@ pub enum ResponsePayload {
         deltas: Vec<TreeDelta>,
         tree_revision: u64,
     },
+    ParentChain {
+        path: Vec<InspectorPathNode>,
+    },
+    Children {
+        nodes: Vec<InspectorNode>,
+    },
     NodeDetails(Box<NodeDetails>),
     RecordingStarted,
     RecordingStopped {
         frames: u64,
     },
-    MemorySnapshot(MemorySnapshot),
-    Signals(Vec<SignalSummary>),
-    SignalSubscribers(Vec<SignalSubscriber>),
+    MemorySnapshot(Box<MemorySnapshot>),
+    Signals {
+        signals: Vec<SignalSummary>,
+    },
+    SignalSubscribers {
+        subscribers: Vec<SignalSubscriber>,
+    },
     Edited,
     OverridesReset,
     CacheCleared(CacheReport),
-    AnimationSpeedSet(f32),
-    ProfilerModeSet(DevtoolsProfilerMode),
+    /// Encoded as `{"scale": f32}`: an internally tagged enum cannot carry
+    /// a bare number, so the plain newtype form never serialized.
+    AnimationSpeedSet(#[serde(with = "animation_speed_payload")] f32),
+    /// Encoded as `{"mode": …}` for the same reason as `AnimationSpeedSet`.
+    ProfilerModeSet(#[serde(with = "profiler_mode_payload")] DevtoolsProfilerMode),
+    RuntimeDiagnostics(Box<RuntimeDiagnosticsWire>),
+    SemanticsTree {
+        window: DevWindowId,
+        nodes: Vec<SemanticsNodeWire>,
+        truncated: bool,
+    },
+    LayerTree {
+        window: DevWindowId,
+        layers: Vec<LayerNodeWire>,
+        truncated: bool,
+    },
+    WorkCounts {
+        window: DevWindowId,
+        entries: Vec<WorkCountEntry>,
+    },
     Error {
         code: ErrorCode,
         message: String,

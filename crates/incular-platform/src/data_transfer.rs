@@ -63,7 +63,7 @@ impl TransferFormat {
     #[must_use]
     pub fn media_type(&self) -> &str {
         match self {
-            Self::PlainText => "text/plain;charset=utf-8",
+            Self::PlainText => "text/plain",
             Self::Html => "text/html",
             Self::UriList => "text/uri-list",
             Self::Files => "application/x-incular-file-list",
@@ -173,66 +173,32 @@ impl TransferData {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TransferDataError {
+    #[error("invalid transfer media type {0:?}")]
     InvalidMediaType(String),
-    InvalidImageDimensions {
-        width: u32,
-        height: u32,
-    },
+    #[error("RGBA8 image dimensions overflow: {width}x{height}")]
+    InvalidImageDimensions { width: u32, height: u32 },
+    #[error("RGBA8 image {width}x{height} requires {expected} bytes, got {actual}")]
     InvalidImageLength {
         width: u32,
         height: u32,
         actual: usize,
         expected: usize,
     },
+    #[error("duplicate transfer representation {0:?}")]
     DuplicateFormat(TransferFormat),
+    #[error("transfer representation {format:?} cannot materialize {data} data")]
     TypeMismatch {
         format: TransferFormat,
         data: &'static str,
     },
+    #[error("transfer provider failed: {0}")]
     ProviderFailed(String),
 }
 
-impl fmt::Display for TransferDataError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::InvalidMediaType(value) => {
-                write!(formatter, "invalid transfer media type {value:?}")
-            }
-            Self::InvalidImageDimensions { width, height } => {
-                write!(
-                    formatter,
-                    "RGBA8 image dimensions overflow: {width}x{height}"
-                )
-            }
-            Self::InvalidImageLength {
-                width,
-                height,
-                actual,
-                expected,
-            } => write!(
-                formatter,
-                "RGBA8 image {width}x{height} requires {expected} bytes, got {actual}"
-            ),
-            Self::DuplicateFormat(format) => {
-                write!(formatter, "duplicate transfer representation {format:?}")
-            }
-            Self::TypeMismatch { format, data } => write!(
-                formatter,
-                "transfer representation {format:?} cannot materialize {data} data"
-            ),
-            Self::ProviderFailed(message) => {
-                write!(formatter, "transfer provider failed: {message}")
-            }
-        }
-    }
-}
-
-impl std::error::Error for TransferDataError {}
-
 struct LazyTransferData {
-    provider: Arc<dyn Fn() -> Result<TransferData, TransferDataError> + Send + Sync>,
+    provider: Box<dyn Fn() -> Result<TransferData, TransferDataError> + Send + Sync>,
     value: OnceLock<Result<TransferData, TransferDataError>>,
 }
 
@@ -338,7 +304,7 @@ impl TransferRepresentation {
         Self {
             format,
             payload: TransferPayload::Lazy(Arc::new(LazyTransferData {
-                provider: Arc::new(provider),
+                provider: Box::new(provider),
                 value: OnceLock::new(),
             })),
         }
@@ -398,7 +364,7 @@ impl TransferItem {
         let representations = representations.into_iter().collect::<Vec<_>>();
         let mut formats = HashSet::with_capacity(representations.len());
         for representation in &representations {
-            if !formats.insert(representation.format.clone()) {
+            if !formats.insert(&representation.format) {
                 return Err(TransferDataError::DuplicateFormat(
                     representation.format.clone(),
                 ));
@@ -636,45 +602,31 @@ impl ClipboardWriteReport {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ClipboardError {
+    #[error("clipboard content is unavailable")]
     Unavailable,
+    #[error("clipboard format {0:?} is unsupported")]
     UnsupportedFormat(TransferFormat),
+    #[error("clipboard cannot represent this combination atomically")]
     UnsupportedCombination,
-    Transfer(TransferDataError),
+    #[error("{0}")]
+    Transfer(#[from] TransferDataError),
+    #[error("clipboard backend failed: {0}")]
     Backend(String),
+    /// A structured clipboard method error returned by a compatible host.
+    #[error("clipboard host error {code}: {message:?}")]
+    Platform {
+        code: String,
+        message: Option<String>,
+        details: Box<serde_json::Value>,
+        stacktrace: Option<String>,
+    },
 }
 
-impl fmt::Display for ClipboardError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Unavailable => formatter.write_str("clipboard content is unavailable"),
-            Self::UnsupportedFormat(format) => {
-                write!(formatter, "clipboard format {format:?} is unsupported")
-            }
-            Self::UnsupportedCombination => {
-                formatter.write_str("clipboard cannot represent this combination atomically")
-            }
-            Self::Transfer(error) => error.fmt(formatter),
-            Self::Backend(message) => write!(formatter, "clipboard backend failed: {message}"),
-        }
-    }
-}
-
-impl std::error::Error for ClipboardError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Transfer(error) => Some(error),
-            _ => None,
-        }
-    }
-}
-
-impl From<TransferDataError> for ClipboardError {
-    fn from(value: TransferDataError) -> Self {
-        Self::Transfer(value)
-    }
-}
+/// Completion of an explicitly requested plain-text clipboard read.
+pub type ClipboardTextReadCompletion =
+    Box<dyn FnOnce(Result<Option<String>, ClipboardError>) + Send>;
 
 /// Clipboard boundary shared by memory, desktop, and custom hosts.
 pub trait Clipboard {
@@ -683,6 +635,40 @@ pub trait Clipboard {
     fn read(&mut self, request: TransferReadRequest) -> Result<DataTransfer, ClipboardError>;
 
     fn write(&mut self, transfer: DataTransfer) -> Result<ClipboardWriteReport, ClipboardError>;
+
+    /// Writes a plain-text selection with exact UTF-16 boundaries. Hosts
+    /// able to transport lone surrogates may override this; UTF-8 hosts
+    /// replace only the unpaired units, never expanding the selection.
+    fn write_text_utf16(&mut self, text: &[u16]) -> Result<ClipboardWriteReport, ClipboardError> {
+        self.write(DataTransfer::plain_text(String::from_utf16_lossy(text)))
+    }
+
+    /// Starts a fresh plain-text read for a user-initiated Paste action on
+    /// hosts whose system clipboard is asynchronous. Return false to let
+    /// the caller use the synchronous read instead. A host taking this
+    /// request completes it exactly once, including denial and no data.
+    fn start_text_read(&mut self, _complete: ClipboardTextReadCompletion) -> bool {
+        false
+    }
+
+    /// Whether a current system-clipboard presence check needs to complete
+    /// asynchronously instead of using the synchronous transfer buffer.
+    fn uses_async_text_presence(&self) -> bool {
+        false
+    }
+
+    /// Completes with whether the host has nonempty plain text. Unsupported
+    /// or denied presence checks may return false without exposing contents.
+    fn query_text_presence(&mut self, complete: Box<dyn FnOnce(bool) + Send>) {
+        complete(self.has_text());
+    }
+
+    /// Whether an accessible editor may advertise Paste without an explicit
+    /// clipboard read. Asynchronous hosts must not prompt during a semantics
+    /// pass; they can opt in when the platform offers Paste optimistically.
+    fn can_offer_semantic_paste(&mut self) -> bool {
+        !self.uses_async_text_presence() && self.has_text()
+    }
 
     /// Plain-text convenience layered over [`Self::read`].
     fn get_text(&mut self) -> Option<String> {
@@ -698,6 +684,14 @@ pub trait Clipboard {
     /// Plain-text convenience layered over [`Self::write`].
     fn set_text(&mut self, text: String) {
         let _ = self.write(DataTransfer::plain_text(text));
+    }
+
+    /// Whether the clipboard holds non-empty text (Flutter's
+    /// `Clipboard.hasStrings`), used to offer Paste. Platforms that report
+    /// reads to the user, such as Android 12 and later, override it to
+    /// check without reading.
+    fn has_text(&mut self) -> bool {
+        self.get_text().is_some_and(|text| !text.is_empty())
     }
 }
 

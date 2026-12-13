@@ -2,11 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub use incular_widgets::{
-    CompositedTransformFollower, CompositedTransformTarget, FocusNode, FocusableActionDetector,
-    HitTestBehavior, IgnorePointer, Listener, MouseRegion, OverlayPortal, RawGestureDetector,
-    RawPointerEvent, RawTooltip, RawTooltipController, RawTooltipDurations, RawTooltipVisibility,
-    Semantics, SizedBox, TapRegion, Text, TooltipComponentBuilder, TooltipTriggerMode, Widget,
+use incular_widgets::{
+    RawTooltip, RawTooltipController, RawTooltipDurations, RawTooltipVisibility, SizedBox, Text,
+    TooltipComponentBuilder, TooltipTriggerMode,
 };
 
 fn instant() -> Instant {
@@ -105,25 +103,34 @@ fn trigger_callback_runs_for_programmatic_and_touch_triggers_but_not_hover() {
 fn descriptor_retains_semantics_and_composited_overlay_hooks() {
     let controller = RawTooltipController::new();
     controller.show();
-    let tooltip = RawTooltip::new("Helpful label", Text::new("Trigger"))
-        .controller(controller.clone())
-        .trigger_mode(TooltipTriggerMode::Manual)
-        .vertical_offset(8.0);
+    let tooltip = RawTooltip::new(
+        "Helpful label",
+        Text::new("Trigger").text_direction(incular_widgets::TextDirection::Ltr),
+    )
+    .controller(controller.clone())
+    .trigger_mode(TooltipTriggerMode::Manual)
+    .vertical_offset(8.0);
 
     let mut tree = incular_widgets::internal::WidgetTree::new();
-    tree.mount(tooltip.into()).expect("tooltip should mount");
+    tree.mount(
+        incular_widgets::Directionality::new(incular_widgets::TextDirection::Ltr, tooltip).into(),
+    )
+    .expect("tooltip should mount");
     tree.layout(incular_layout::Constraints::tight(
         incular_widgets::Size::new(120.0, 80.0),
     ))
     .expect("layout");
     tree.update_semantics();
 
-    let descriptions = tree
+    // Flutter 3.41.7 `RawTooltip` wraps its child in
+    // `Semantics(tooltip: semanticsTooltip)` (widgets/raw_tooltip.dart:850-853):
+    // the message is the node's `tooltip` property, not its hint.
+    let tooltips = tree
         .semantics()
         .iter()
-        .filter_map(|(_, node)| node.description.as_deref())
+        .filter_map(|(_, node)| node.state.tooltip.as_deref())
         .collect::<Vec<_>>();
-    assert!(descriptions.contains(&"Helpful label"));
+    assert!(tooltips.contains(&"Helpful label"), "{tooltips:?}");
     assert!(
         tree.element_count() > 1,
         "target and overlay should be retained"
@@ -139,7 +146,26 @@ fn rich_and_custom_builder_content_are_supported() {
         Some("Rich help".to_owned())
     );
 
-    let builder = TooltipComponentBuilder::new(|| Text::new("Custom help").into());
+    let builder = TooltipComponentBuilder::new(|| {
+        Text::new("Custom help")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    });
     let custom = RawTooltip::with_builder(SizedBox::shrink(), builder);
     assert!(custom.tooltip_builder().is_some());
+}
+
+#[test]
+fn an_expired_hover_reveal_registers_for_dismiss_all() {
+    let controller = RawTooltipController::with_durations(RawTooltipDurations {
+        wait_duration: Duration::from_millis(100),
+        ..RawTooltipDurations::default()
+    });
+    let start = Instant::now();
+    assert!(!controller.mouse_enter_at(1, start));
+    assert!(controller.tick(start + Duration::from_millis(100)));
+    assert!(RawTooltipController::dismiss_all_at(
+        start + Duration::from_millis(101)
+    ));
+    assert!(!controller.is_visible());
 }

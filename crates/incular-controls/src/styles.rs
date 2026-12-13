@@ -7,75 +7,44 @@ use std::sync::Arc;
 use std::time::Duration;
 use std::{fmt, rc::Rc};
 
-/// Interactive state flags shared by every control.
-///
-/// A compact bitset keeps state transitions cheap and makes it possible for
-/// a component to expose new states without growing a large collection of
-/// boolean fields.  The flags are deliberately renderer independent: control
-/// implementations resolve them into paint, semantics, and hit-test policy.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ControlState(u16);
+bitflags::bitflags! {
+    /// Interactive state flags shared by every control.
+    ///
+    /// A compact bitset keeps state transitions cheap and makes it possible for
+    /// a component to expose new states without growing a large collection of
+    /// boolean fields.  The flags are deliberately renderer independent: control
+    /// implementations resolve them into paint, semantics, and hit-test policy.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct ControlState: u16 {
+        const DISABLED = 1 << 0;
+        const HOVERED = 1 << 1;
+        const PRESSED = 1 << 2;
+        const FOCUSED = 1 << 3;
+        const CHECKED = 1 << 4;
+        const SELECTED = 1 << 5;
+        const EXPANDED = 1 << 6;
+        const INVALID = 1 << 7;
+        const READ_ONLY = 1 << 8;
+        const DRAGGING = 1 << 9;
+        const OPEN = 1 << 10;
+        const FOCUS_VISIBLE = 1 << 11;
+    }
+}
 
 impl ControlState {
-    pub const DISABLED: Self = Self(1 << 0);
-    pub const HOVERED: Self = Self(1 << 1);
-    pub const PRESSED: Self = Self(1 << 2);
-    pub const FOCUSED: Self = Self(1 << 3);
-    pub const CHECKED: Self = Self(1 << 4);
-    pub const SELECTED: Self = Self(1 << 5);
-    pub const EXPANDED: Self = Self(1 << 6);
-    pub const INVALID: Self = Self(1 << 7);
-    pub const READ_ONLY: Self = Self(1 << 8);
-    pub const DRAGGING: Self = Self(1 << 9);
-    pub const OPEN: Self = Self(1 << 10);
-    pub const FOCUS_VISIBLE: Self = Self(1 << 11);
-
     #[must_use]
     pub const fn new() -> Self {
         Self::empty()
     }
 
     #[must_use]
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-
-    #[must_use]
-    pub const fn bits(self) -> u16 {
-        self.0
-    }
-
-    #[must_use]
-    pub const fn from_bits_retain(bits: u16) -> Self {
-        Self(bits)
-    }
-
-    #[must_use]
-    pub const fn intersects(self, flags: Self) -> bool {
-        self.0 & flags.0 != 0
-    }
-
-    #[must_use]
-    pub const fn contains(self, flags: Self) -> bool {
-        self.0 & flags.0 == flags.0
-    }
-
-    #[must_use]
     pub const fn with(self, flags: Self) -> Self {
-        Self(self.0 | flags.0)
+        self.union(flags)
     }
 
     #[must_use]
     pub const fn without(self, flags: Self) -> Self {
-        Self(self.0 & !flags.0)
-    }
-
-    pub const fn insert(&mut self, flags: Self) {
-        self.0 |= flags.0;
-    }
-
-    pub const fn remove(&mut self, flags: Self) {
-        self.0 &= !flags.0;
+        self.difference(flags)
     }
 
     #[must_use]
@@ -137,35 +106,16 @@ impl ControlState {
     }
 }
 
-impl std::ops::BitOr for ControlState {
-    type Output = Self;
-    fn bitor(self, rhs: Self) -> Self::Output {
-        Self(self.0 | rhs.0)
-    }
-}
-
-impl std::ops::BitOrAssign for ControlState {
-    fn bitor_assign(&mut self, rhs: Self) {
-        self.0 |= rhs.0;
-    }
-}
-
-impl std::ops::BitAnd for ControlState {
-    type Output = Self;
-    fn bitand(self, rhs: Self) -> Self::Output {
-        Self(self.0 & rhs.0)
-    }
-}
-
 /// A value that can be resolved from a control's interaction state.
 ///
 /// `Value` is allocation-free for the common static case. `States` handles
 /// the usual state matrix without a callback, while `Resolver` is available
-/// for application-specific state combinations.
+/// for application-specific state combinations. The table is shared so the
+/// common `Value` case keeps every style field small and clones stay cheap.
 #[derive(Clone)]
 pub enum StateValue<T> {
     Value(T),
-    States(StateTable<T>),
+    States(Arc<StateTable<T>>),
     Resolver(Arc<dyn Fn(ControlState) -> T + Send + Sync + 'static>),
 }
 
@@ -203,7 +153,7 @@ impl<T: Clone> StateValue<T> {
 
     #[must_use]
     pub fn states(table: StateTable<T>) -> Self {
-        Self::States(table)
+        Self::States(Arc::new(table))
     }
 }
 
@@ -511,31 +461,6 @@ pub enum SplashFactory {
     NoSplash,
 }
 
-/// Resolves the string cursor vocabulary shared by controls and Material
-/// presentation styles into the retained pointer cursor enum. Invalid values
-/// are rejected explicitly rather than being silently treated as `Defer`.
-#[doc(hidden)]
-#[must_use]
-pub fn mouse_cursor_from_name(value: &str) -> MouseCursor {
-    match value.trim().to_ascii_lowercase().replace('_', "-").as_str() {
-        "defer" => MouseCursor::Defer,
-        "basic" | "default" => MouseCursor::Basic,
-        "click" | "pointer" => MouseCursor::Click,
-        "text" => MouseCursor::Text,
-        "crosshair" => MouseCursor::Crosshair,
-        "grab" => MouseCursor::Grab,
-        "grabbing" => MouseCursor::Grabbing,
-        "not-allowed" | "forbidden" => MouseCursor::NotAllowed,
-        "resize-horizontal" | "ew-resize" => MouseCursor::ResizeHorizontal,
-        "resize-vertical" | "ns-resize" => MouseCursor::ResizeVertical,
-        "resize-up-left-down-right" | "nwse-resize" => MouseCursor::ResizeUpLeftDownRight,
-        "resize-up-right-down-left" | "nesw-resize" => MouseCursor::ResizeUpRightDownLeft,
-        other => panic!(
-            "unsupported mouse cursor '{other}'; use defer/basic/click/text/crosshair/grab/grabbing/not-allowed or a supported resize cursor"
-        ),
-    }
-}
-
 /// A builder used by Material buttons to insert a layer around their content.
 /// It is intentionally renderer-neutral and is applied after state resolution.
 #[derive(Clone)]
@@ -602,7 +527,7 @@ pub struct ButtonStyle {
     pub icon_color: Option<StateValue<Color>>,
     pub icon_size: Option<StateValue<f32>>,
     pub icon_alignment: Option<IconAlignment>,
-    pub mouse_cursor: Option<String>,
+    pub mouse_cursor: Option<MouseCursor>,
     pub visual_density: Option<ControlDensity>,
     pub tap_target_size: Option<TapTargetSize>,
     pub animation_duration: Option<Duration>,
@@ -750,8 +675,8 @@ impl ButtonStyle {
     }
 
     #[must_use]
-    pub fn mouse_cursor(mut self, cursor: impl Into<String>) -> Self {
-        self.mouse_cursor = Some(cursor.into());
+    pub fn mouse_cursor(mut self, cursor: MouseCursor) -> Self {
+        self.mouse_cursor = Some(cursor);
         self
     }
 

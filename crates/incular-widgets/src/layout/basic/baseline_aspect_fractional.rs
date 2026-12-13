@@ -1,10 +1,10 @@
 //! Baseline, aspect-ratio, fractional-sizing, and fitted-box primitives.
 
-use incular_config::Alignment;
+use incular_config::{Alignment, Clip};
 use typed_builder::TypedBuilder;
 
 use crate::tree::BoxFit;
-use crate::{Widget, WidgetKind};
+use crate::{AlignmentGeometry, Widget, WidgetKind, macros::widget_from_kind};
 
 /// Sizes child as a fraction of incoming parent constraints.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
@@ -13,25 +13,55 @@ pub struct FractionallySizedBox {
         default,
         setter(transform = |factor: f32| Some(factor.max(0.0)))
     )]
-    width_factor: Option<f32>,
+    pub(crate) width_factor: Option<f32>,
     #[builder(
         default,
         setter(transform = |factor: f32| Some(factor.max(0.0)))
     )]
-    height_factor: Option<f32>,
-    #[builder(setter(into))]
-    child: Widget,
+    pub(crate) height_factor: Option<f32>,
+    #[builder(default = AlignmentGeometry::Physical(Alignment::CENTER), setter(into))]
+    pub(crate) alignment: AlignmentGeometry,
+    #[builder(default, setter(strip_option, into))]
+    pub(crate) child: Option<Widget>,
+}
+
+impl Default for FractionallySizedBox {
+    fn default() -> Self {
+        Self::empty()
+    }
 }
 
 impl FractionallySizedBox {
     /// Creates a FractionallySizedBox.
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
+        Self::empty().child(child)
+    }
+
+    /// Creates a childless box that still reserves its fraction of each bounded axis.
+    #[must_use]
+    pub const fn empty() -> Self {
         Self {
             width_factor: None,
             height_factor: None,
-            child: child.into(),
+            alignment: AlignmentGeometry::Physical(Alignment::CENTER),
+            child: None,
         }
+    }
+
+    /// Sets the child sized by the incoming constraints and configured factors.
+    #[must_use]
+    pub fn child(mut self, child: impl Into<Widget>) -> Self {
+        self.child = Some(child.into());
+        self
+    }
+
+    /// Where the child sits when it is smaller or larger than the box.
+    /// Defaults to center, as in Flutter.
+    #[must_use]
+    pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
+        self.alignment = alignment.into();
+        self
     }
 
     #[must_use]
@@ -47,21 +77,15 @@ impl FractionallySizedBox {
     }
 }
 
-impl From<FractionallySizedBox> for Widget {
-    fn from(value: FractionallySizedBox) -> Self {
-        Widget::from_kind(WidgetKind::Fractional {
-            width_factor: value.width_factor,
-            height_factor: value.height_factor,
-            child: value.child,
-        })
-    }
-}
+widget_from_kind!(FractionallySizedBox => Fractional { width_factor, height_factor, alignment, child });
 
-/// Positions child baseline at an explicit vertical offset.
+/// Positions the child baseline at an explicit, signed vertical offset.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct Baseline {
-    #[builder(setter(transform = |baseline: f32| baseline.max(0.0)))]
+    #[builder(setter(transform = |baseline: f32| incular_core::finite_or_zero(baseline)))]
     baseline: f32,
+    #[builder(default)]
+    baseline_type: incular_text::TextBaseline,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -71,20 +95,21 @@ impl Baseline {
     #[must_use]
     pub fn new(baseline: f32, child: impl Into<Widget>) -> Self {
         Self {
-            baseline: baseline.max(0.0),
+            baseline: incular_core::finite_or_zero(baseline),
+            baseline_type: incular_text::TextBaseline::Alphabetic,
             child: child.into(),
         }
     }
-}
 
-impl From<Baseline> for Widget {
-    fn from(value: Baseline) -> Self {
-        Widget::from_kind(WidgetKind::Baseline {
-            baseline: value.baseline,
-            child: value.child,
-        })
+    /// Selects the child's baseline used to compute its vertical placement.
+    #[must_use]
+    pub fn baseline_type(mut self, baseline_type: incular_text::TextBaseline) -> Self {
+        self.baseline_type = baseline_type;
+        self
     }
 }
+
+widget_from_kind!(Baseline => Baseline { baseline, baseline_type, child });
 
 /// Sizes its child to match a specified aspect ratio.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
@@ -104,6 +129,19 @@ impl AspectRatio {
             child: child.into(),
         }
     }
+
+    /// The configured ratio of width to height.
+    #[must_use]
+    pub const fn ratio(&self) -> f32 {
+        self.aspect_ratio
+    }
+
+    /// Changes the configured aspect ratio while retaining the child.
+    #[must_use]
+    pub fn with_ratio(mut self, ratio: f32) -> Self {
+        self.aspect_ratio = ratio.max(f32::EPSILON);
+        self
+    }
 }
 
 impl From<AspectRatio> for Widget {
@@ -120,10 +158,12 @@ impl From<AspectRatio> for Widget {
 pub struct FittedBox {
     #[builder(default = BoxFit::Contain)]
     fit: BoxFit,
-    #[builder(default = Alignment::CENTER)]
-    alignment: Alignment,
-    #[builder(setter(into))]
-    child: Widget,
+    #[builder(default = AlignmentGeometry::Physical(Alignment::CENTER), setter(into))]
+    alignment: AlignmentGeometry,
+    #[builder(default = Clip::None)]
+    clip_behavior: Clip,
+    #[builder(default, setter(strip_option, into))]
+    child: Option<Widget>,
 }
 
 impl FittedBox {
@@ -132,8 +172,9 @@ impl FittedBox {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             fit: BoxFit::Contain,
-            alignment: Alignment::CENTER,
-            child: child.into(),
+            alignment: Alignment::CENTER.into(),
+            clip_behavior: Clip::None,
+            child: Some(child.into()),
         }
     }
 
@@ -144,14 +185,23 @@ impl FittedBox {
     }
 
     #[must_use]
-    pub fn alignment(mut self, alignment: Alignment) -> Self {
-        self.alignment = alignment;
+    pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self {
+        self.alignment = alignment.into();
+        self
+    }
+}
+
+impl FittedBox {
+    /// Clips visual overflow using this mode. Content that fits is not clipped.
+    #[must_use]
+    pub fn clip_behavior(mut self, behavior: Clip) -> Self {
+        self.clip_behavior = behavior;
         self
     }
 }
 
 impl From<FittedBox> for Widget {
     fn from(value: FittedBox) -> Self {
-        Widget::fitted_box(value.fit, value.alignment, value.child)
+        Widget::fitted_box(value.fit, value.alignment, value.clip_behavior, value.child)
     }
 }

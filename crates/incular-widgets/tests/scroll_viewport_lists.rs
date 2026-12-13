@@ -14,7 +14,7 @@ use incular_config::{Axis, Constraints, EdgeInsets};
 use incular_core::{Color, Offset, Size};
 use incular_scroll::{ScrollController, ScrollPhysics};
 use incular_semantics::SemanticRole;
-use incular_widgets::internal::TreeError;
+use incular_widgets::internal::{Key, TreeError};
 use incular_widgets::{
     Column, DraggableScrollableSheet, ListView, ListWheelScrollView, ListWheelViewport,
     RawScrollbar, Scrollable, Semantics, SingleChildScrollView, TwoDimensionalChildDelegate,
@@ -48,27 +48,6 @@ fn subtree_geometry(
         }
     }
     geometry
-}
-
-/// Extracts the reported y origin of each labeled group node, in dump
-/// order. (The viewport contributes its own unlabeled node, which is
-/// covered by the line-count stability check instead.)
-fn semantic_ys(dump: &str) -> Vec<f32> {
-    dump.lines()
-        .filter(|line| line.contains("Group#"))
-        .map(|line| {
-            let bounds = line
-                .split("bounds=(")
-                .nth(1)
-                .expect("semantic line carries bounds");
-            bounds
-                .split(',')
-                .nth(1)
-                .expect("bounds carry y")
-                .parse()
-                .expect("numeric y")
-        })
-        .collect()
 }
 
 fn mount_tight(
@@ -146,37 +125,58 @@ fn list_view_builder_defaults_match_new() {
 
 #[test]
 fn scrollable_builds_viewport_from_builder() {
-    // The builder receives the resolved controller: jumping it scrolls the
-    // built viewport, whether the controller is supplied or defaulted.
-    let controller = ScrollController::new();
-    let mut tree = WidgetTree::new();
-    let root = mount_tight(
-        &mut tree,
-        Scrollable::new(|controller: &ScrollController| {
-            Viewport::new(slivers(5)).controller(controller.clone())
-        })
-        .controller(controller.clone())
-        .into(),
-        100.,
-        100.,
-    );
-    let origin_of = |tree: &WidgetTree, kid: incular_widgets::internal::ElementId| {
-        tree.render_origin(tree.render_id(kid).expect("render"))
-    };
-    let kids = tree.children(root).expect("items").to_vec();
-    assert_eq!(origin_of(&tree, kids[0]), Offset::new(0., 0.));
-    // Variable-extent estimates make the initial range approximate, but it
-    // always covers at least the first measured item.
-    assert!(controller.max_offset() >= 40.);
-    assert!(controller.jump_to(40.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
-    // The scrolled-out item releases while the retained second item moves
-    // by exactly the offset: the builder, controller, and viewport agree.
-    assert_eq!(controller.offset(), 40.);
-    assert!(!tree.element_exists(kids[0]));
-    assert!(tree.element_exists(kids[1]));
-    assert_eq!(origin_of(&tree, kids[1]), Offset::new(0., 0.));
+    for supplied in [true, false] {
+        let built = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let first = Key::Value(800_000);
+        let second = Key::Value(800_001);
+        let mut view = Scrollable::new({
+            let built = built.clone();
+            move |controller: &ScrollController| {
+                *built.borrow_mut() = Some(controller.clone());
+                Viewport::new(vec![Box::new(SliverList::builder(20, |index| {
+                    Widget::box_(Size::new(80., 40.), Color::WHITE)
+                        .with_key(Key::Value(800_000 + index as u64))
+                })) as Box<dyn Sliver>])
+                .controller(controller.clone())
+            }
+        });
+        let passed = ScrollController::new();
+        if supplied {
+            view = view.controller(passed.clone());
+        }
+        let mut tree = WidgetTree::new();
+        mount_tight(&mut tree, view.into(), 100., 100.);
+        let controller = built
+            .borrow()
+            .clone()
+            .expect("builder receives the position");
+        if supplied {
+            assert_eq!(controller, passed);
+        }
+        let origin_of = |tree: &WidgetTree, child| tree.element_bounds(child).unwrap().origin;
+        let first_tile = tree.element_with_key(&first).expect("first real row");
+        let second_tile = tree.element_with_key(&second).expect("second real row");
+        assert_eq!(origin_of(&tree, first_tile), Offset::ZERO);
+        assert_eq!(origin_of(&tree, second_tile), Offset::new(0., 40.));
+        assert!(controller.max_offset() >= 40.);
+        assert!(controller.jump_to(40.));
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(controller.offset(), 40.);
+        assert_eq!(tree.element_with_key(&first), Some(first_tile));
+        assert_eq!(tree.element_with_key(&second), Some(second_tile));
+        assert_eq!(origin_of(&tree, first_tile), Offset::new(0., -40.));
+        assert_eq!(origin_of(&tree, second_tile), Offset::ZERO);
+
+        // At 400 the leading edge of the default 250px cache is 150,
+        // beyond both the first and second rows.
+        assert!(controller.jump_to(400.));
+        tree.layout(Constraints::tight(Size::new(100., 100.)))
+            .unwrap();
+        assert_eq!(controller.offset(), 400.);
+        assert!(!tree.element_exists(first_tile));
+        assert!(!tree.element_exists(second_tile));
+    }
 }
 
 #[test]
@@ -299,16 +299,21 @@ fn list_view_reverse_change_moves_first_child_to_trailing_edge() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    // Logical offset zero maps to the physical end for reverse views.
+    // Flutter 3.41.7 rendering/viewport.dart computeAbsolutePaintOffset,
+    // AxisDirection.up: y = size.height - layoutOffset - paintExtent. The first
+    // child (layoutOffset 0) sits at the bottom edge: 100 - 0 - 40 = 60, and the
+    // reverse change keeps its element (no child keys, updated in place).
     assert_eq!(
         tree.element_bounds(kids[0]).expect("bounds").origin,
-        Offset::new(0., -100.)
+        Offset::new(0., 60.)
     );
+    // At offset 100 the last child (layoutOffset 160) is the one at the top
+    // edge: y = 100 - (160 - 100) - 40 = 0.
     assert!(controller.jump_to(100.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert_eq!(
-        tree.element_bounds(kids[0]).expect("bounds").origin,
+        tree.element_bounds(kids[4]).expect("bounds").origin,
         Offset::new(0., 0.)
     );
 }
@@ -374,8 +379,8 @@ fn list_view_controller_replacement_isolates_old_controller() {
         .map(|kid| tree.element_bounds(*kid).expect("bounds").origin)
         .collect();
 
-    // Swap attachment: the new controller starts at zero and drives the
-    // viewport; the old one keeps its own offset record in isolation.
+    // The retained ListView keeps its position when swapping controllers.
+    // Only the new handle can drive it after the handoff.
     tree.update(
         root,
         ListView::new(rows(3)).controller(second.clone()).into(),
@@ -383,23 +388,31 @@ fn list_view_controller_replacement_isolates_old_controller() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(second.offset(), 0.);
-    assert!(second.jump_to(20.));
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
-        .expect("layout");
+    assert_eq!(second.offset(), 20.);
+    assert_eq!(first.metric_owner(), None);
+    assert!(second.metric_owner().is_some());
+    let origins = |tree: &WidgetTree| -> Vec<Offset> {
+        kids.iter()
+            .map(|kid| tree.element_bounds(*kid).expect("bounds").origin)
+            .collect()
+    };
+    assert_eq!(origins(&tree), driven);
     assert!(first.jump_to(0.));
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     assert_eq!(first.offset(), 0.);
     assert_eq!(second.offset(), 20.);
-    // The viewport still shows the attached controller's position.
-    let shown: Vec<Offset> = tree
-        .children(root)
-        .expect("items")
-        .iter()
-        .map(|kid| tree.element_bounds(*kid).expect("bounds").origin)
-        .collect();
-    assert_eq!(shown, driven);
+    assert_eq!(origins(&tree), driven);
+    assert!(second.jump_to(0.));
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .expect("layout");
+    assert_eq!(
+        origins(&tree),
+        driven
+            .iter()
+            .map(|point| *point + Offset::new(0., 20.))
+            .collect::<Vec<_>>(),
+    );
     assert_eq!(tree.children(root).expect("items").to_vec(), kids);
 }
 
@@ -468,7 +481,10 @@ fn list_view_cache_extent_widens_materialized_window() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
-    assert_eq!(tree.children(root).expect("items").len(), 16);
+    // Rows 0..=14 fill the 600 px cache window exactly; row 15 starts at its edge and is not
+    // built (Flutter 3.41.7 rendering/sliver_list.dart: children are added while
+    // endScrollOffset < targetEndScrollOffset).
+    assert_eq!(tree.children(root).expect("items").len(), 15);
     let unmounted = tree.diagnostics().items_unmounted;
     tree.update(
         root,
@@ -509,8 +525,11 @@ fn custom_scroll_view_cache_extent_changes_materialized_window() {
     tree.layout(Constraints::tight(Size::new(100., 100.)))
         .expect("layout");
     let diagnostics = tree.sliver_viewport_diagnostics().expect("diagnostics");
-    assert_eq!(diagnostics.materialized_item_count, 16);
-    assert!(diagnostics.materialized_range.contains(&15));
+    // Row 15 starts exactly at the 600 px cache edge and is excluded, as Flutter 3.41.7
+    // rendering/sliver_list.dart stops once endScrollOffset reaches targetEndScrollOffset.
+    assert_eq!(diagnostics.materialized_item_count, 15);
+    assert!(diagnostics.materialized_range.contains(&14));
+    assert!(!diagnostics.materialized_range.contains(&15));
     // Shrinking the window releases the extra children.
     let unmounted = tree.diagnostics().items_unmounted;
     tree.update(
@@ -563,8 +582,11 @@ fn custom_scroll_view_horizontal_lays_columns_and_physics_gates_input() {
 
 #[test]
 fn custom_scroll_view_reverse_anchors_trailing_edge() {
-    // Reverse anchoring is observable only with overflowing content: five
-    // 40px rows in a 100px viewport start the first child at -100.
+    // Flutter 3.41.7 rendering/viewport.dart computeAbsolutePaintOffset,
+    // AxisDirection.up: y = size.height - layoutOffset - paintExtent. Five 40px
+    // rows in a 100px viewport at offset 0 put the first child at the leading
+    // (bottom) edge, y = 100 - 0 - 40 = 60, and the last (layoutOffset 160) at
+    // 100 - 160 - 40 = -100.
     let mut tree = WidgetTree::new();
     let root = mount_tight(
         &mut tree,
@@ -576,11 +598,11 @@ fn custom_scroll_view_reverse_anchors_trailing_edge() {
     assert_eq!(kids.len(), 5);
     assert_eq!(
         tree.element_bounds(kids[0]).expect("bounds").origin,
-        Offset::new(0., -100.)
+        Offset::new(0., 60.)
     );
     assert_eq!(
         tree.element_bounds(kids[4]).expect("bounds").origin,
-        Offset::new(0., 60.)
+        Offset::new(0., -100.)
     );
 }
 
@@ -653,23 +675,90 @@ fn list_view_separated_interleaves_items_and_separators() {
 
 #[test]
 fn list_view_prototype_item_measures_children() {
-    // Items intrinsically 20px tall measure at the 40px prototype instead.
+    use incular_rendering::PaintCommand;
+
+    let prototype_ink = Color::rgba(243, 40, 160, 255);
     let mut tree = WidgetTree::new();
-    let root = mount_tight(
+    mount_tight(
         &mut tree,
-        ListView::builder(3, |_| Widget::box_(Size::new(80., 20.), Color::WHITE))
-            .prototype_item(Widget::box_(Size::new(80., 40.), Color::WHITE))
-            .into(),
+        ListView::builder(3, |index| {
+            Widget::box_(Size::new(80., 20. + index as f32 * 10.), Color::WHITE)
+                .with_key((700 + index) as u64)
+        })
+        .prototype_item(Widget::box_(Size::new(80., 30.), prototype_ink).with_key(800_u64))
+        .into(),
         200.,
         300.,
     );
-    let kids = tree.children(root).expect("items").to_vec();
-    assert_eq!(kids.len(), 3);
-    for (index, kid) in kids.iter().enumerate() {
-        let rect = tree.element_bounds(*kid).expect("bounds");
-        assert_eq!(rect.origin, Offset::new(0., index as f32 * 40.));
-        assert_eq!(rect.size, Size::new(200., 40.));
+    for index in 0..3 {
+        let kid = tree
+            .element_with_key(&Key::Value(700 + index))
+            .expect("list row");
+        let rect = tree.element_bounds(kid).expect("bounds");
+        assert_eq!(rect.origin, Offset::new(0., index as f32 * 30.));
+        assert_eq!(rect.size, Size::new(200., 30.));
+        let hit = tree
+            .hit_test(Offset::new(40., rect.origin.y + 15.))
+            .unwrap();
+        assert_eq!(tree.element_for_render(hit), Some(kid));
     }
+    assert!(
+        tree.element_with_key(&Key::Value(800)).is_some(),
+        "prototype is measured"
+    );
+    let display = tree.paint();
+    assert!(
+        !display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == prototype_ink))
+    );
+}
+
+#[test]
+fn list_view_prototype_item_only_builds_the_new_cache_window_on_a_large_jump() {
+    use incular_core::Rect;
+    use std::{cell::RefCell, rc::Rc};
+
+    let built = Rc::new(RefCell::new(Vec::new()));
+    let record = built.clone();
+    let controller = ScrollController::new();
+    let mut tree = WidgetTree::new();
+    mount_tight(
+        &mut tree,
+        ListView::builder(30, move |index| {
+            record.borrow_mut().push(index);
+            Widget::box_(Size::new(100., 20.), Color::WHITE).with_key(index as u64)
+        })
+        .prototype_item(Widget::box_(Size::new(800., 300.), Color::BLACK))
+        .controller(controller.clone())
+        .into(),
+        800.,
+        600.,
+    );
+    tree.update_compositor(Instant::now()).unwrap();
+    assert_eq!(*built.borrow(), [0, 1, 2]);
+    assert_eq!(controller.max_offset(), 8400.);
+
+    let viewport = Rect::from_origin_size(Offset::ZERO, Size::new(800., 600.));
+    let visible = |tree: &WidgetTree| {
+        (0..30)
+            .filter(|&index| {
+                tree.element_with_key(&Key::Value(index))
+                    .and_then(|row| tree.element_bounds(row))
+                    .is_some_and(|rect| rect.intersects(viewport))
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(visible(&tree), [0, 1]);
+    built.borrow_mut().clear();
+    assert!(controller.jump_to(8400.));
+    tree.layout(Constraints::tight(viewport.size)).unwrap();
+    tree.update_compositor(Instant::now()).unwrap();
+    assert_eq!(controller.offset(), 8400.);
+    assert_eq!(*built.borrow(), [27, 28, 29]);
+    assert_eq!(visible(&tree), [28, 29]);
 }
 
 #[test]
@@ -718,6 +807,9 @@ fn list_view_item_extent_builder_makes_metrics_exact() {
 
 #[test]
 fn scroll_paint_hit_semantics_agree_without_repaint() {
+    use incular_core::Rect;
+    use incular_semantics::SemanticScrollAxis;
+
     static LABELS: [&str; 3] = ["alpha", "beta", "gamma"];
     let labels = &LABELS;
     let controller = ScrollController::new();
@@ -743,14 +835,37 @@ fn scroll_paint_hit_semantics_agree_without_repaint() {
         .filter(|origin| origin.x < 80.)
         .collect();
     tree.update_semantics();
-    let dump_before = tree.semantics_debug_dump();
-    for label in labels {
-        assert!(
-            dump_before.contains(label),
-            "missing {label}:\n{dump_before}"
+    let snapshot = |tree: &WidgetTree, offset, expected: [(f32, f32); 3]| {
+        let semantics = tree.semantics();
+        let metrics = semantics
+            .iter()
+            .find_map(|(_, node)| node.state.scroll_metrics)
+            .expect("structured viewport metrics");
+        assert_eq!(metrics.axis, SemanticScrollAxis::Vertical);
+        assert_eq!(
+            (metrics.offset, metrics.minimum, metrics.maximum),
+            (offset, 0., 20.)
         );
-    }
-    let lines_before = dump_before.lines().count();
+        assert_eq!(metrics.child_count, Some(3));
+        assert_eq!(metrics.first_visible_index, Some(0));
+        LABELS
+            .into_iter()
+            .zip(expected)
+            .map(|(label, (top, height))| {
+                let node = semantics
+                    .iter()
+                    .map(|(_, node)| node)
+                    .find(|node| node.label.as_deref() == Some(label))
+                    .unwrap_or_else(|| panic!("missing {label}: {}", tree.semantics_debug_dump()));
+                assert_eq!(
+                    node.bounds,
+                    Rect::from_origin_size(Offset::new(0., top), Size::new(100., height))
+                );
+                node.id
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = snapshot(&tree, 0., [(0., 40.), (40., 40.), (80., 20.)]);
     let elements: Vec<incular_widgets::internal::ElementId> =
         tree.children(root).expect("items").to_vec();
     assert_eq!(elements.len(), 3);
@@ -785,24 +900,10 @@ fn scroll_paint_hit_semantics_agree_without_repaint() {
     assert_eq!(hit(&tree, Offset::new(40., 10.)), Some(elements[0]));
     assert_eq!(hit(&tree, Offset::new(40., 50.)), Some(elements[1]));
     tree.update_semantics();
-    let dump_after = tree.semantics_debug_dump();
-    assert_eq!(dump_after.lines().count(), lines_before);
-    // The viewport node itself reports the scrolled position.
-    assert!(
-        dump_before.contains("value=Some(\"0/20\")"),
-        ":\n{dump_before}"
-    );
-    assert!(
-        dump_after.contains("value=Some(\"20/20\")"),
-        ":\n{dump_after}"
-    );
-    // Every node survives with its label, and each reported y shifts by
-    // exactly the scrolled offset.
-    assert_eq!(semantic_ys(&dump_before), vec![0., 40., 80.]);
-    assert_eq!(semantic_ys(&dump_after), vec![-20., 20., 60.]);
-    for label in labels {
-        assert!(dump_after.contains(label), "missing {label}:\n{dump_after}");
-    }
+    // Geometry is clipped for the platform tree while the underlying paint
+    // and hit transforms still use the un-clipped element origin.
+    let after = snapshot(&tree, 20., [(0., 20.), (20., 40.), (60., 40.)]);
+    assert_eq!(after, before, "scroll keeps each semantic node's identity");
     // Retained pictures replay instead of rebuilding items.
     let diagnostics_after = tree.diagnostics();
     assert!(diagnostics_after.display_lists_reused > diagnostics_before.display_lists_reused);
@@ -1364,11 +1465,10 @@ fn no_public_route_bypasses_attachment_authority() {
 
 #[test]
 fn wheel_sample_completion_preserves_reentrant_activity() {
-    // Through the real wheel adapter: a newer activity started inside a
-    // sample's notification survives the old sample's completion — the
-    // sample's token went stale at takeover, so its finish stays silent
-    // instead of ending the newer bracket.
-    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
+    // The direction precedes a wheel bracket. A successor created by that
+    // listener owns its own Start and End, while the stale sample writes
+    // neither pixels nor an idle event into the successor.
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -1395,10 +1495,11 @@ fn wheel_sample_completion_preserves_reentrant_activity() {
             false
         }
     });
-    assert!(tree.scroll_at(Offset::new(50., 50.), Offset::new(0., 20.)));
+    assert!(!tree.scroll_at(Offset::new(50., 50.), Offset::new(0., 20.)));
+    assert_eq!(controller.offset(), 0.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, UserScroll, Update],
+        &[UserScroll, Start],
         "sample completion stays silent after takeover"
     );
     let taken = taken_handle
@@ -1407,10 +1508,7 @@ fn wheel_sample_completion_preserves_reentrant_activity() {
         .expect("listener retained its takeover");
     assert!(!controller.begin_activity(), "newer bracket still open");
     assert!(taken.finish());
-    assert_eq!(
-        events.borrow().as_slice(),
-        &[Start, UserScroll, Update, End]
-    );
+    assert_eq!(events.borrow().as_slice(), &[UserScroll, Start, End]);
 }
 
 fn touch(
@@ -1453,8 +1551,12 @@ fn fling_touch(
 
 #[test]
 fn touch_down_without_accepted_drag_brackets_nothing() {
-    // Down followed by release with no slop never accepts: no bracket,
-    // no notifications, no offset change.
+    // A plain scrollable is the only member of its arena, so it wins at the
+    // press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena resolves a
+    // sole member by default; gestures/monodrag.dart acceptGesture calls
+    // _checkDrag, which starts the drag). A tap therefore brackets Start and
+    // End (widgets/scroll_position_with_single_context.dart drag, then
+    // goBallistic(0) at release) without moving the offset.
     use incular_core::PointerPhase::{Down, Up};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1475,18 +1577,25 @@ fn touch_down_without_accepted_drag_brackets_nothing() {
     });
     touch(&mut tree, 1, Offset::new(50., 50.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 50.), Up, 10);
-    assert!(events.borrow().is_empty());
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            incular_scroll::ScrollNotificationType::Start,
+            incular_scroll::ScrollNotificationType::End
+        ]
+    );
     assert_eq!(controller.offset(), 100.);
 }
 
 #[test]
 fn accepted_touch_drag_brackets_moves() {
-    // An accepted touch drag opens one bracket at acceptance: the
-    // accepting move already drives inside it, later moves publish
-    // plain Updates, and release closes exactly once. A second drag
+    // A sole scrollable accepts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag), so the
+    // bracket opens at the press, then direction precedes the first Update. A second drag
     // afterwards brackets fresh — no orphaned entries.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
+    use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -1504,30 +1613,95 @@ fn accepted_touch_drag_brackets_moves() {
             false
         }
     });
-    touch(&mut tree, 1, Offset::new(50., 30.), Down, 0);
-    touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
-    touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 96.), Move, 30);
-    touch(&mut tree, 1, Offset::new(50., 96.), Up, 40);
+    // Caller-owned clock, shared by the drags and the pumped frames.
+    let base = Instant::now();
+    fling_touch(&mut tree, base, 1, Offset::new(50., 30.), Down, 0);
+    fling_touch(&mut tree, base, 1, Offset::new(50., 52.), Move, 10);
+    fling_touch(&mut tree, base, 1, Offset::new(50., 74.), Move, 20);
+    fling_touch(&mut tree, base, 1, Offset::new(50., 96.), Move, 30);
+    fling_touch(&mut tree, base, 1, Offset::new(50., 96.), Up, 40);
+    // The drag started at the press, so the moves to y=52, y=74 and y=96 each scroll by 22
+    // (Flutter 3.41.7 widgets/scroll_activity.dart ScrollDragController.update).
+    // 100 - 3 * 22 = 34.
     assert_eq!(controller.offset(), 34.);
+    // The release is fast (22px per 10ms, about 2,200 px/s), so the live bracket transfers
+    // into a ballistic fling (Flutter 3.41.7 widgets/scroll_activity.dart DragScrollActivity.end
+    // -> goBallistic): no End at pointer up.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        &[Start, UserScroll, Update, Update, Update]
     );
-    touch(&mut tree, 2, Offset::new(50., 30.), Down, 50);
-    touch(&mut tree, 2, Offset::new(50., 52.), Move, 60);
-    touch(&mut tree, 2, Offset::new(50., 52.), Up, 70);
-    assert_eq!(
-        events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End, Start, Update, End]
+    // Pump frames until the fling settles; the one End closes the bracket.
+    let mut frame = 1;
+    while tree.pump_scroll_flings(base + Duration::from_millis(40 + 16 * frame), false) {
+        frame += 1;
+        assert!(frame < 600, "fling settles");
+        assert!(
+            (0. ..=controller.max_offset()).contains(&controller.offset()),
+            "fling stays within bounds, got {}",
+            controller.offset()
+        );
+    }
+    let settled_ms = 40 + 16 * frame;
+    assert!(controller.offset() < 34., "fling moves toward the start");
+    assert!((0. ..=controller.max_offset()).contains(&controller.offset()));
+    {
+        // The fling's frames add Updates inside the same bracket; the bracket
+        // still opens once and closes exactly once, at settle.
+        let kinds = events.borrow();
+        assert_eq!(&kinds[..5], &[Start, UserScroll, Update, Update, Update]);
+        // Flutter's `setPixels` reports a clamped excess as Overscroll after the Update.
+        assert!(kinds[5..kinds.len() - 2].iter().all(|kind| matches!(
+            kind,
+            Update | incular_scroll::ScrollNotificationType::Overscroll
+        )));
+        assert_eq!(
+            &kinds[kinds.len() - 2..],
+            &[End, UserScroll],
+            "one close then idle"
+        );
+        assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
+    }
+    assert!(!tree.pump_scroll_flings(base + Duration::from_millis(settled_ms + 1_000), false));
+
+    // A second, slow drag (22px over one second, below kMinFlingVelocity 50 px/s) brackets
+    // fresh and emits End at the moment of release, with no fling. It starts at the press and
+    // its one move updates between direction and idle.
+    let second = settled_ms + 1_000;
+    fling_touch(&mut tree, base, 2, Offset::new(50., 52.), Down, second);
+    fling_touch(
+        &mut tree,
+        base,
+        2,
+        Offset::new(50., 30.),
+        Move,
+        second + 1_000,
     );
+    fling_touch(
+        &mut tree,
+        base,
+        2,
+        Offset::new(50., 30.),
+        Up,
+        second + 1_010,
+    );
+    {
+        let kinds = events.borrow();
+        assert_eq!(
+            &kinds[kinds.len() - 5..],
+            &[Start, UserScroll, Update, End, UserScroll]
+        );
+        assert_eq!(kinds.iter().filter(|kind| **kind == Start).count(), 2);
+        assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 2);
+    }
+    assert!(!tree.pump_scroll_flings(base + Duration::from_millis(second + 5_000), false));
 }
 
 #[test]
 fn touch_drag_cancel_closes_bracket() {
     // Cancellation ends the open bracket exactly like release.
     use incular_core::PointerPhase::{Cancel, Down, Move};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -1541,20 +1715,42 @@ fn touch_drag_cancel_closes_bracket() {
     let _subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            events.borrow_mut().push(notification);
             false
         }
     });
     touch(&mut tree, 1, Offset::new(50., 30.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 52.), Cancel, 20);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    // A sole scrollable starts its drag at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag), so the move to
+    // y=52 updates and the cancel closes the bracket.
+    assert_eq!(
+        events.borrow().iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Start, UserScroll, Update, End, UserScroll]
+    );
+    assert_eq!(controller.offset(), 78.);
+    let events = events.borrow();
+    assert_eq!(events[1].delta, -22.);
+    assert_eq!(events[4].delta, 0.);
+    let Some(incular_widgets::ScrollDragDetails::End {
+        global_position,
+        local_position,
+        velocity,
+        ..
+    }) = events[3].drag_details
+    else {
+        panic!("accepted cancel is a physical drag end: {:?}", events[3]);
+    };
+    assert_eq!(global_position, Offset::new(50., 52.));
+    assert_eq!(local_position, global_position);
+    assert_eq!(velocity, Offset::ZERO);
 }
 
 #[test]
-fn touch_drag_replacement_cancels_captured_tenure() {
-    use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+fn touch_drag_replacement_keeps_the_original_contact_on_the_mounted_position() {
+    use incular_core::PointerPhase::{Cancel, Down, Move};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1573,6 +1769,7 @@ fn touch_drag_replacement_cancels_captured_tenure() {
             false
         }
     });
+    let (replacement_events, _replacement_subscription) = listen(&replacement);
     touch(&mut tree, 1, Offset::new(50., 30.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     tree.update(
@@ -1583,20 +1780,44 @@ fn touch_drag_replacement_cancels_captured_tenure() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     let old_offset = controller.offset();
+    assert_eq!(old_offset, 78.);
+    assert_eq!(replacement.offset(), old_offset);
+    assert!(replacement.is_scrolling());
+    assert!(replacement_events.borrow().is_empty());
     let new_lease = controller
         .try_attach(incular_scroll::MetricOwner::of_tree(999))
         .unwrap();
     let new_activity = controller.start_owned_activity(incular_scroll::ActivityOrigin::Wheel);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 74.), Up, 30);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End, Start]);
+    assert_eq!(replacement.offset(), 56.);
+    touch(&mut tree, 1, Offset::new(50., 74.), Cancel, 120);
+
+    // Flutter keeps the same mounted drag position: the old observer stops
+    // at its last update (plus the unrelated Start we explicitly opened),
+    // and the replacement receives no new Start for the original finger.
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            Start,
+            UserScroll,
+            incular_scroll::ScrollNotificationType::Update,
+            Start
+        ]
+    );
+    assert_eq!(
+        replacement_events.borrow().as_slice(),
+        &[
+            incular_scroll::ScrollNotificationType::Update,
+            End,
+            UserScroll
+        ]
+    );
     assert_eq!(controller.offset(), old_offset);
     assert!(new_activity.is_current());
     new_activity.finish();
     drop(new_lease);
-    assert_eq!(replacement.offset(), 0.);
-    assert!(replacement.begin_activity());
-    assert!(replacement.end_activity());
+    assert_eq!(replacement.offset(), 56.);
+    assert!(!replacement.is_scrolling());
 }
 
 #[test]
@@ -1604,7 +1825,7 @@ fn touch_drag_unmount_ends_bracket() {
     // Unmounting mid-drag ends the open bracket; the dead stream's
     // release afterwards is silent and panic-free.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -1628,12 +1849,30 @@ fn touch_drag_unmount_ends_bracket() {
         .expect("unmount");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, End]);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag), the move to
+    // y=52 updates, and unmount ends the bracket.
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            Start,
+            UserScroll,
+            incular_scroll::ScrollNotificationType::Update,
+            End,
+            UserScroll
+        ]
+    );
     assert_eq!(controller.metric_owner(), None);
     touch(&mut tree, 1, Offset::new(50., 74.), Up, 20);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, End],
+        &[
+            Start,
+            UserScroll,
+            incular_scroll::ScrollNotificationType::Update,
+            End,
+            UserScroll
+        ],
         "dead-stream release stays silent"
     );
 }
@@ -1675,7 +1914,7 @@ fn touch_drag_takeover_survives_release() {
     // keep driving, release stays silent, and the newer bracket stays
     // open.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -1703,12 +1942,16 @@ fn touch_drag_takeover_survives_release() {
         }
     });
     touch(&mut tree, 1, Offset::new(50., 30.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the move to y=52 is the first update; the takeover on it is followed by two more
+    // driving moves.
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 74.), Up, 30);
+    touch(&mut tree, 1, Offset::new(50., 96.), Move, 25);
+    touch(&mut tree, 1, Offset::new(50., 96.), Up, 30);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update],
+        &[Start, UserScroll, Update, Update, Update],
         "stale release adds no End"
     );
     let taken = taken_handle
@@ -1717,7 +1960,10 @@ fn touch_drag_takeover_survives_release() {
         .expect("listener retained its takeover");
     assert!(!controller.begin_activity(), "newer bracket still open");
     assert!(taken.finish());
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, Update, Update, End, UserScroll]
+    );
 }
 
 #[test]
@@ -1727,7 +1973,7 @@ fn touch_fling_moves_then_settles() {
     // fling direction until decay settles, closing with exactly one End.
     // All clocks are explicit, so every offset below is deterministic.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1749,18 +1995,27 @@ fn touch_fling_moves_then_settles() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the moves to y=50 and y=30 each scroll by 20 (offset 40); the up at y=10 without a
+    // move adds nothing.
     assert_eq!(controller.offset(), 40.);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
     // Transferred, not finished: still open, nothing emitted at release.
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update]);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, Update]
+    );
     assert!(!controller.begin_activity());
     // First pumped frame moves deterministically: 2,000 px/s decaying
-    // over 16 ms advances ~31 px from 40.
+    // over 16 ms advances from 40. Flutter 3.41.7 widgets/scroll_physics.dart
+    // ClampingScrollPhysics.createBallisticSimulation returns ClampingScrollSimulation
+    // (widgets/scroll_simulation.dart, friction 0.015): at 2,000 px/s its first 16 ms travel
+    // 31.55 px, so 40 + 31.55 = 71.55.
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
     let after_first = controller.offset();
     assert!(
-        (after_first - 71.).abs() < 0.5,
+        (after_first - 71.55).abs() < 0.5,
         "deterministic first step, got {after_first}"
     );
     // Keep pumping: strictly increasing until the clamp, then idle with
@@ -1776,8 +2031,12 @@ fn touch_fling_moves_then_settles() {
     }
     assert_eq!(controller.offset(), 200.);
     let kinds = events.borrow();
-    assert_eq!(&kinds[..3], &[Start, Update, Update]);
-    assert_eq!(kinds[kinds.len() - 1], End, "one close at settle");
+    assert_eq!(&kinds[..5], &[Start, UserScroll, Update, Update, Update]);
+    assert_eq!(
+        &kinds[kinds.len() - 2..],
+        &[End, UserScroll],
+        "one close then idle"
+    );
     assert_eq!(kinds.iter().filter(|kind| **kind == Start).count(), 1);
     assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
     drop(kinds);
@@ -1789,7 +2048,7 @@ fn slow_release_settles_without_fling() {
     // Below the fling threshold the release finishes normally: End at
     // release, no driver retained, later pumps idle and motionless.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::Instant;
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1813,7 +2072,12 @@ fn slow_release_settles_without_fling() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 1_010);
     // 20 px over 1,000 ms: far below threshold.
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Up, 2_010);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag);
+    // the moves to y=50 and y=30 each update by 20 (offset 40).
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, Update, End, UserScroll]
+    );
     assert!(!tree.pump_scroll_flings(base + std::time::Duration::from_millis(2_010), false));
     assert_eq!(controller.offset(), 40.);
 }
@@ -1824,7 +2088,7 @@ fn fling_interrupted_by_new_drag_continues() {
     // new bracket: the stale driver drops silently at the next pump, and
     // release closes only the new tenure.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1847,21 +2111,39 @@ fn fling_interrupted_by_new_drag_continues() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock, so the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
     let flung = controller.offset();
+    // The release starts at offset 40 (both moves scroll: the sole scrollable starts at the
+    // press, Flutter 3.41.7 gestures/arena.dart _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the first fling step moves past 40.
     assert!(flung > 40.);
     // A fresh pointer grabs mid-fling and keeps driving upward.
     fling_touch(&mut tree, base, 8, Offset::new(50., 70.), Down, 50);
+    // Flutter 3.41.7 widgets/scrollable.dart _handleDragDown -> position.hold stops the fling
+    // at pointer down: the old bracket closes with End at 50 ms, and no frames remain at 70 ms.
+    // The new pointer is again a sole member and starts a fresh drag at the press; the move to
+    // y=50 updates.
     fling_touch(&mut tree, base, 8, Offset::new(50., 50.), Move, 60);
+    assert!(!tree.pump_scroll_flings(base + Duration::from_millis(70), false));
+    // The first scrolling move comes after a pause: the velocity tracker drops samples
+    // more than 100ms old, so the release has no fling and closes at pointer up.
+    fling_touch(&mut tree, base, 8, Offset::new(50., 30.), Move, 200);
     assert!(
         controller.offset() > flung,
         "motion continues under takeover"
     );
-    assert!(!tree.pump_scroll_flings(base + Duration::from_millis(70), false));
-    fling_touch(&mut tree, base, 8, Offset::new(50., 50.), Up, 80);
+    fling_touch(&mut tree, base, 8, Offset::new(50., 30.), Up, 210);
+    // Two brackets: the held fling (Start, two drag Updates, one fling Update, End at the hold)
+    // and the new drag (Start at the press, Updates at 60 and 200 ms, End at release).
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, Update, End]
+        &[
+            Start, UserScroll, Update, Update, Update, End, UserScroll, Start, UserScroll, Update,
+            Update, End, UserScroll
+        ]
     );
     assert_eq!(
         events
@@ -1869,11 +2151,11 @@ fn fling_interrupted_by_new_drag_continues() {
             .iter()
             .filter(|kind| **kind == Start)
             .count(),
-        1
+        2
     );
     assert_eq!(
         events.borrow().iter().filter(|kind| **kind == End).count(),
-        1
+        2
     );
 }
 
@@ -1922,7 +2204,7 @@ fn outward_fling_at_hard_boundary_stops_promptly() {
     // of scheduling useless frames until the velocity decays. One
     // Start, one End, zero travel.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1934,10 +2216,22 @@ fn outward_fling_at_hard_boundary_stops_promptly() {
     );
     assert!(controller.jump_to(200.));
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let directions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
+        let directions = directions.clone();
         move |notification| {
             events.borrow_mut().push(notification.kind);
+            if notification.kind == UserScroll {
+                let sign = if notification.delta == 0. {
+                    0
+                } else if notification.delta > 0. {
+                    1
+                } else {
+                    -1
+                };
+                directions.borrow_mut().push(sign);
+            }
             false
         }
     });
@@ -1953,7 +2247,20 @@ fn outward_fling_at_hard_boundary_stops_promptly() {
         "no movement possible, no further frames"
     );
     assert_eq!(controller.offset(), 200.);
-    assert_eq!(events.borrow().as_slice(), &[Start, End]);
+    // As the sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // the clamped outward move reports Overscroll (widgets/scroll_position.dart setPixels).
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            Start,
+            UserScroll,
+            incular_scroll::ScrollNotificationType::Overscroll,
+            End,
+            UserScroll
+        ]
+    );
+    assert_eq!(directions.borrow().as_slice(), &[1, 0]);
 }
 
 #[test]
@@ -1963,7 +2270,7 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     // position and its Update are preserved, exactly one End fires,
     // and no extra frame is demanded.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Overscroll, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -1975,10 +2282,22 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     );
     assert!(controller.jump_to(150.));
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let directions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
+        let directions = directions.clone();
         move |notification| {
             events.borrow_mut().push(notification.kind);
+            if notification.kind == UserScroll {
+                let sign = if notification.delta == 0. {
+                    0
+                } else if notification.delta > 0. {
+                    1
+                } else {
+                    -1
+                };
+                directions.borrow_mut().push(sign);
+            }
             false
         }
     });
@@ -1986,10 +2305,15 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
+    // As the sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // both moves scroll: 150 + 20 + 20 = 190.
     assert_eq!(controller.offset(), 190.);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
-    // The first 16 ms step travels ~31 px: 190 + 31 clamps onto 200
-    // with movement, so this same pump must both arrive and finish.
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock, so the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
+    // The first 16 ms step travels ~31.55 px (ClampingScrollSimulation): 190 + 31.55 clamps onto 200 with movement, so this same pump must both arrive and finish.
     assert!(
         !tree.pump_scroll_flings(base + Duration::from_millis(46), false),
         "arrival step demands no further frame"
@@ -1997,17 +2321,23 @@ fn fling_arriving_at_upper_boundary_finishes_on_that_step() {
     assert_eq!(controller.offset(), 200.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End],
-        "final movement and its Update are preserved"
+        &[
+            Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll
+        ],
+        "final movement and its Update are preserved; the clamped excess reports Overscroll"
     );
+    assert_eq!(directions.borrow().as_slice(), &[1, 0]);
 }
 
 #[test]
 fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     // Mirror image toward zero: the arrival step moves 10 -> 0,
     // keeps its Update, closes with one End, demands nothing more.
+    // As the sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // both moves scroll: 50 - 20 - 20 = 10.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Overscroll, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2019,10 +2349,22 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     );
     assert!(controller.jump_to(50.));
     let events = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let directions = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let _subscription = controller.add_listener({
         let events = events.clone();
+        let directions = directions.clone();
         move |notification| {
             events.borrow_mut().push(notification.kind);
+            if notification.kind == UserScroll {
+                let sign = if notification.delta == 0. {
+                    0
+                } else if notification.delta > 0. {
+                    1
+                } else {
+                    -1
+                };
+                directions.borrow_mut().push(sign);
+            }
             false
         }
     });
@@ -2032,6 +2374,11 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Move, 20);
     assert_eq!(controller.offset(), 10.);
     fling_touch(&mut tree, base, 7, Offset::new(50., 90.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick (`_startTime ??= timeStamp`): the first
+    // frame after release only arms the clock (elapsed 0), so the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
+    // ClampingScrollSimulation from 10 at -2,000 px/s: the first step travels -31.55 and
+    // clamps onto 0 with movement.
     assert!(
         !tree.pump_scroll_flings(base + Duration::from_millis(46), false),
         "arrival step demands no further frame"
@@ -2039,9 +2386,12 @@ fn fling_arriving_at_lower_boundary_finishes_on_that_step() {
     assert_eq!(controller.offset(), 0.);
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End],
-        "final movement and its Update are preserved"
+        &[
+            Start, UserScroll, Update, Update, Update, Overscroll, End, UserScroll
+        ],
+        "final movement and its Update are preserved; the clamped excess reports Overscroll"
     );
+    assert_eq!(directions.borrow().as_slice(), &[-1, 0]);
 }
 
 #[test]
@@ -2050,7 +2400,7 @@ fn fling_interrupted_by_jump_between_ticks() {
     // next pump sees the offset/revision mismatch, closes the tenure
     // it still owns with End, and never writes over the jump.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2083,7 +2433,7 @@ fn fling_interrupted_by_jump_between_ticks() {
     let kinds = events.borrow();
     assert_eq!(kinds.iter().filter(|kind| **kind == Start).count(), 1);
     assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
-    assert_eq!(kinds[kinds.len() - 1], End);
+    assert!(kinds.ends_with(&[End, UserScroll]));
 }
 
 #[test]
@@ -2115,6 +2465,9 @@ fn fling_interrupted_by_bounds_change_between_ticks() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock; the 16 ms step (ClampingScrollSimulation x(16 ms) = 51.55 from 20) is the next.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
     let flung = controller.offset();
     assert!(flung > 40.);
@@ -2137,13 +2490,11 @@ fn fling_interrupted_by_bounds_change_between_ticks() {
 }
 
 #[test]
-fn fling_interrupted_by_controller_replacement() {
-    // Swapping the viewport's controller mid-fling ends the old
-    // tenure through the replacement path; the orphaned driver finds
-    // a stale token at the next pump and drops silently — no second
-    // End, nothing written anywhere.
+fn released_fling_continues_on_the_mounted_position_after_controller_replacement() {
+    // Flutter's compatible controller swap changes the observing handle,
+    // not its mounted ballistic position or notification bracket.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, Start};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let replacement = ScrollController::new();
@@ -2162,12 +2513,14 @@ fn fling_interrupted_by_controller_replacement() {
             false
         }
     });
+    let (replacement_events, _replacement_subscription) = listen(&replacement);
     let base = Instant::now();
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
+    let swapped_at = controller.offset();
     tree.update(
         root,
         Column::new(vec![sized_viewport(replacement.clone(), 200., 100., 300.)]).into(),
@@ -2175,15 +2528,36 @@ fn fling_interrupted_by_controller_replacement() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert!(
-        !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
-        "orphaned driver retains nothing"
+    assert_eq!(replacement.offset(), swapped_at);
+    assert!(replacement.is_scrolling());
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(62), false));
+    assert!(replacement.offset() > swapped_at);
+    assert_eq!(controller.offset(), swapped_at);
+    for millis in [250, 500, 1000, 5000] {
+        tree.pump_scroll_flings(base + Duration::from_millis(millis), false);
+    }
+    assert!(!replacement.is_scrolling());
+    assert_eq!(
+        events.borrow().iter().filter(|kind| **kind == End).count(),
+        0
     );
-    let kinds = events.borrow();
-    assert_eq!(kinds.iter().filter(|kind| **kind == End).count(), 1);
-    assert_eq!(replacement.offset(), 0.);
-    assert!(replacement.begin_activity());
-    assert!(replacement.end_activity());
+    let replacement_events = replacement_events.borrow();
+    assert_eq!(
+        replacement_events
+            .iter()
+            .filter(|kind| **kind == Start)
+            .count(),
+        0
+    );
+    assert_eq!(
+        replacement_events
+            .iter()
+            .filter(|kind| **kind == End)
+            .count(),
+        1
+    );
+    assert_eq!(controller.offset(), swapped_at);
+    assert_eq!(replacement.offset(), 200.);
 }
 
 #[test]
@@ -2194,7 +2568,7 @@ fn fling_takeover_between_ticks_drops_silently() {
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::{
         ActivityOrigin,
-        ScrollNotificationType::{End, Start, Update},
+        ScrollNotificationType::{End, Start, Update, UserScroll},
     };
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
@@ -2218,22 +2592,29 @@ fn fling_takeover_between_ticks_drops_silently() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock, so the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
     let taken = controller.start_owned_activity(ActivityOrigin::Drag);
     assert!(
         !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
         "stale driver retains nothing"
     );
+    // As the sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // the bracket holds Start, the moves to y=50 and y=30 (two Updates), and the fling tick at
+    // 46 ms.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update],
+        &[Start, UserScroll, Update, Update, Update],
         "no End from the stale driver"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
     assert!(taken.finish());
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        &[Start, UserScroll, Update, Update, Update, End, UserScroll]
     );
 }
 
@@ -2364,10 +2745,12 @@ fn reversed_vertical_touch_drag_moves_offset_with_finger() {
     // Independent derivation (not wheel-sign handling): the viewport
     // paints content at translation T = offset - max (physical origin
     // at the trailing edge), so content follows the finger exactly
-    // when the logical offset moves WITH the finger: +66 px down means
-    // 100 -> 166.
+    // when the logical offset moves WITH the finger. As
+    // the sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // the moves to 52, 74 and 96 (+22 each) move it: 100 -> 166.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -2387,7 +2770,7 @@ fn reversed_vertical_touch_drag_moves_offset_with_finger() {
     let _subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            events.borrow_mut().push(notification);
             false
         }
     });
@@ -2395,20 +2778,33 @@ fn reversed_vertical_touch_drag_moves_offset_with_finger() {
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
     touch(&mut tree, 1, Offset::new(50., 96.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 96.), Move, 1_000);
     touch(&mut tree, 1, Offset::new(50., 96.), Up, 2_000);
-    assert_eq!(controller.offset(), 166.);
+    let events = events.borrow();
     assert_eq!(
-        events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        events.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Start, UserScroll, Update, Update, Update, End, UserScroll]
+    );
+    assert_eq!(events[1].delta, 22.);
+    assert_eq!(events.last().unwrap().delta, 0.);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|n| n.kind == Update)
+            .map(|n| n.metrics.pixels)
+            .collect::<Vec<_>>(),
+        [122.0, 144.0, 166.0],
     );
 }
 
 #[test]
 fn reversed_horizontal_touch_drag_moves_offset_with_finger() {
-    // Same derivation on the horizontal axis: finger left 44 px moves
-    // the logical offset with it, 100 -> 56.
+    // Same derivation on the horizontal axis. As
+    // the sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // the moves to x=48 and x=26 (finger left 22 each) move the offset with it: 100 -> 56.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     mount_tight(
@@ -2428,16 +2824,30 @@ fn reversed_horizontal_touch_drag_moves_offset_with_finger() {
     let _subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            events.borrow_mut().push(notification);
             false
         }
     });
     touch(&mut tree, 1, Offset::new(70., 20.), Down, 0);
     touch(&mut tree, 1, Offset::new(48., 20.), Move, 10);
     touch(&mut tree, 1, Offset::new(26., 20.), Move, 20);
+    touch(&mut tree, 1, Offset::new(26., 20.), Move, 1_000);
     touch(&mut tree, 1, Offset::new(26., 20.), Up, 2_000);
-    assert_eq!(controller.offset(), 56.);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    let events = events.borrow();
+    assert_eq!(
+        events.iter().map(|n| n.kind).collect::<Vec<_>>(),
+        [Start, UserScroll, Update, Update, End, UserScroll]
+    );
+    assert_eq!(events[1].delta, -22.);
+    assert_eq!(events.last().unwrap().delta, 0.);
+    assert_eq!(
+        events
+            .iter()
+            .filter(|n| n.kind == Update)
+            .map(|n| n.metrics.pixels)
+            .collect::<Vec<_>>(),
+        [78.0, 56.0],
+    );
 }
 
 #[test]
@@ -2447,7 +2857,7 @@ fn tap_child_taps_and_still_scrolls() {
     // with no bracket, while a drag past slop scrolls without tapping.
     // Both share one arena stream; acceptance decides, not presence.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let taps = std::rc::Rc::new(std::cell::Cell::new(0usize));
     let content: Widget = GestureDetector::new(Widget::box_(Size::new(200., 300.), Color::WHITE))
@@ -2486,14 +2896,19 @@ fn tap_child_taps_and_still_scrolls() {
     assert_eq!(taps.get(), 1);
     assert!(events.borrow().is_empty());
     assert_eq!(controller.offset(), 100.);
-    // Drag past slop on the same child: scrolls, never taps.
+    // Drag past slop on the same child: scrolls, never taps. Flutter 3.41.7
+    // gestures/monodrag.dart _checkDrag: the move to y=52 accepts (22 > touch hitSlop 18) with
+    // Start and no update; only the move to y=74 updates (finger down 22, offset 100 - 22 = 78).
     touch(&mut tree, 2, Offset::new(50., 30.), Down, 20);
     touch(&mut tree, 2, Offset::new(50., 52.), Move, 30);
     touch(&mut tree, 2, Offset::new(50., 74.), Move, 40);
     touch(&mut tree, 2, Offset::new(50., 74.), Up, 2_000);
     assert_eq!(taps.get(), 1, "drag is not a tap");
-    assert_eq!(controller.offset(), 56.);
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    assert_eq!(controller.offset(), 78.);
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
 }
 
 #[test]
@@ -2504,13 +2919,15 @@ fn competing_drag_child_arbitrates_by_axis() {
     // child stays silent. Cross-axis movement never accepts through
     // the scroll member, so the arena decides per axis.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let controller = ScrollController::new();
     let child_deltas = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let content: Widget = GestureDetector::new(Widget::box_(Size::new(200., 300.), Color::WHITE))
         .on_horizontal_drag_update({
             let child_deltas = child_deltas.clone();
-            move |delta: Offset| child_deltas.borrow_mut().push(delta)
+            move |details: incular_widgets::DragUpdateDetails| {
+                child_deltas.borrow_mut().push(details.delta)
+            }
         })
         .into();
     let mut tree = WidgetTree::new();
@@ -2544,15 +2961,23 @@ fn competing_drag_child_arbitrates_by_axis() {
     touch(&mut tree, 1, Offset::new(94., 30.), Up, 30);
     assert_eq!(controller.offset(), 100.);
     assert!(events.borrow().is_empty());
-    assert_eq!(child_deltas.borrow().len(), 2);
-    // Vertical: the viewport wins, the child never fires.
+    // Flutter 3.41.7 gestures/monodrag.dart: the child's accepting move (x=72) starts the drag
+    // with no update, so only the move to x=94 reaches the child: one delta of 22.
+    assert_eq!(child_deltas.borrow().len(), 1);
+    // Vertical: the viewport wins, the child never fires. The scrolling move comes after a
+    // pause so the release has no fling (the velocity tracker drops samples over 40ms apart,
+    // so the lone newest sample yields no velocity) and closes at pointer up.
     touch(&mut tree, 2, Offset::new(50., 30.), Down, 40);
     touch(&mut tree, 2, Offset::new(50., 52.), Move, 50);
-    touch(&mut tree, 2, Offset::new(50., 74.), Move, 60);
+    touch(&mut tree, 2, Offset::new(50., 74.), Move, 2_000);
     touch(&mut tree, 2, Offset::new(50., 74.), Up, 2_000);
-    assert_eq!(controller.offset(), 56.);
-    assert_eq!(child_deltas.borrow().len(), 2, "child stays silent");
-    assert_eq!(events.borrow().as_slice(), &[Start, Update, Update, End]);
+    // The accepting move starts the drag with no update; the move to y=74 scrolls by 22.
+    assert_eq!(controller.offset(), 78.);
+    assert_eq!(child_deltas.borrow().len(), 1, "child stays silent");
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
 }
 
 #[test]
@@ -2566,7 +2991,7 @@ fn same_axis_competing_drag_goes_to_the_child() {
     let content: Widget = GestureDetector::new(Widget::box_(Size::new(200., 300.), Color::WHITE))
         .on_vertical_drag_update({
             let child_deltas = child_deltas.clone();
-            move |_: Offset| child_deltas.set(child_deltas.get() + 1)
+            move |_: incular_widgets::DragUpdateDetails| child_deltas.set(child_deltas.get() + 1)
         })
         .into();
     let mut tree = WidgetTree::new();
@@ -2597,15 +3022,21 @@ fn same_axis_competing_drag_goes_to_the_child() {
     touch(&mut tree, 1, Offset::new(50., 52.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 74.), Move, 20);
     touch(&mut tree, 1, Offset::new(50., 74.), Up, 30);
-    assert_eq!(child_deltas.get(), 2, "child drives both moves");
+    // Flutter 3.41.7 gestures/monodrag.dart _checkDrag: the child accepts on the move to y=52
+    // (22 > touch hitSlop 18) with start and no update, so only the move to y=74 is an update.
+    assert_eq!(
+        child_deltas.get(),
+        1,
+        "child drives the move after its acceptance"
+    );
     assert_eq!(controller.offset(), 100., "scroll loses the tie");
     assert!(events.borrow().is_empty());
 }
 
 #[test]
 fn cross_axis_movement_brackets_nothing() {
-    // Horizontal motion over a plain vertical viewport never accepts:
-    // no bracket, no notifications, no offset change.
+    // Horizontal motion over a plain vertical viewport never scrolls:
+    // the bracket opens at the press and closes at release, with no update.
     use incular_core::PointerPhase::{Down, Move, Up};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2629,7 +3060,17 @@ fn cross_axis_movement_brackets_nothing() {
     touch(&mut tree, 1, Offset::new(94., 30.), Move, 20);
     touch(&mut tree, 1, Offset::new(94., 30.), Up, 30);
     assert_eq!(controller.offset(), 100.);
-    assert!(events.borrow().is_empty());
+    // The sole vertical recognizer still wins at the press (Flutter 3.41.7
+    // gestures/arena.dart _tryToResolveArena; gestures/monodrag.dart acceptGesture ->
+    // _checkDrag), so the bracket opens and closes; horizontal moves have a zero primary
+    // delta and never update (widgets/scroll_activity.dart ScrollDragController.update).
+    assert_eq!(
+        events.borrow().as_slice(),
+        &[
+            incular_scroll::ScrollNotificationType::Start,
+            incular_scroll::ScrollNotificationType::End
+        ]
+    );
 }
 
 /// Outer vertical scrollable (200x100 viewport, 190 px of content)
@@ -2667,7 +3108,11 @@ fn listen(
     let subscription = controller.add_listener({
         let events = events.clone();
         move |notification| {
-            events.borrow_mut().push(notification.kind);
+            // These tests check the drag brackets; boundary Overscroll
+            // notifications are asserted separately.
+            if notification.kind != incular_scroll::ScrollNotificationType::Overscroll {
+                events.borrow_mut().push(notification.kind);
+            }
             false
         }
     });
@@ -2679,8 +3124,11 @@ fn nested_drag_inner_consumes_all() {
     // Small drag, room everywhere: the inner viewport consumes the
     // whole increment, the remainder is zero, and the outer viewport
     // never opens an activity — no Start, no events, offset untouched.
+    // Flutter 3.41.7 gestures/monodrag.dart: the accepting move (y=48) starts the drag with no
+    // update, so the move to y=26 is the first update; the release comes after a pause so no
+    // fling is sampled.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2694,21 +3142,26 @@ fn nested_drag_inner_consumes_all() {
     let (outer_events, _outer_guard) = listen(&outer);
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    touch(&mut tree, 1, Offset::new(50., 48.), Up, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 22.);
     assert_eq!(outer.offset(), 0.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
     assert!(outer_events.borrow().is_empty());
 }
 
 #[test]
 fn nested_drag_partial_then_boundary_spills_outward() {
-    // Inner has 10 px of room: the first move consumes 10 inside and
-    // spills 12 outside; the second move spills all 22. Input (-44)
-    // equals consumed (-10, -34) plus remainder (0): every pixel is
-    // accounted, each viewport under its own explicit activity.
+    // Inner has 10 px of room. Flutter 3.41.7 gestures/monodrag.dart _checkDrag: the move to
+    // y=48 accepts both nested drags (22 > touch hitSlop 18) with Start and no update, so the
+    // extra trailing move to y=4 restores two updates. The first update (y=26) consumes 10 inside
+    // and spills 12 outside; the second (y=4) spills all 22. Input (-44) equals consumed (-10,
+    // -34) plus remainder (0): every pixel is accounted, each viewport under its own activity.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2724,7 +3177,8 @@ fn nested_drag_partial_then_boundary_spills_outward() {
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 34.);
     assert_eq!(
@@ -2732,20 +3186,353 @@ fn nested_drag_partial_then_boundary_spills_outward() {
         44.,
         "input displacement is fully consumed"
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
     );
 }
 
+fn square_nested_viewports(
+    outer: ScrollController,
+    inner: ScrollController,
+    axis: Axis,
+    reverse: bool,
+    physics: ScrollPhysics,
+) -> Widget {
+    use incular_widgets::Stack;
+    let inner_view: Widget =
+        SingleChildScrollView::new(Widget::box_(Size::new(150., 300.), Color::WHITE))
+            .controller(inner)
+            .into();
+    let fixed: Widget = SizedBox::from_dimensions(Some(150.), Some(150.), Some(inner_view)).into();
+    SingleChildScrollView::new(Stack::new([
+        Widget::box_(Size::new(350., 350.), Color::WHITE),
+        fixed,
+    ]))
+    .scroll_direction(axis)
+    .reverse(reverse)
+    .physics(physics)
+    .controller(outer)
+    .into()
+}
+
+#[test]
+fn nested_drag_drops_an_outer_route_that_changes_axis() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_scroll::ScrollNotificationType::{End, Metrics, Start, Update};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let view = |axis| {
+        square_nested_viewports(
+            outer.clone(),
+            inner.clone(),
+            axis,
+            false,
+            ScrollPhysics::clamping(),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(Axis::Vertical), 200., 200.);
+    assert!(inner.jump_to(140.));
+    let (outer_events, _guard) = listen(&outer);
+    touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+    touch(&mut tree, 1, Offset::new(90., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(90., 26.), Move, 20);
+    assert_eq!(inner.offset(), 150.);
+    assert_eq!(
+        outer.offset(),
+        12.,
+        "the original same-axis route accepts the remainder"
+    );
+    assert_eq!(outer_events.borrow().as_slice(), &[Start, Update]);
+    let inner_activity = inner.current_activity_id().expect("inner drag started");
+
+    tree.update(root, view(Axis::Horizontal))
+        .expect("reorient outer");
+    tree.layout(Constraints::tight(Size::new(200., 200.)))
+        .expect("layout");
+    assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    assert_eq!(
+        outer.viewport_axis_context(),
+        Some((Axis::Horizontal, false))
+    );
+    let horizontal_offset = outer.offset();
+    assert_eq!(inner.max_offset(), 150., "same cross-axis constraints");
+    assert!(outer.max_offset() > horizontal_offset + 25.);
+
+    assert_eq!(
+        outer_events
+            .borrow()
+            .iter()
+            .copied()
+            .filter(|kind| *kind != Metrics)
+            .collect::<Vec<_>>(),
+        [Start, Update, End],
+        "retiring the ancestor's route balances its activity immediately"
+    );
+    assert!(outer.current_activity_id().is_none());
+    touch(&mut tree, 1, Offset::new(90., 4.), Move, 30);
+    assert_eq!(
+        outer.offset(),
+        horizontal_offset,
+        "vertical remainder cannot scroll a horizontal ancestor"
+    );
+    touch(&mut tree, 1, Offset::new(90., 29.), Move, 40);
+    assert_eq!(
+        inner.offset(),
+        125.,
+        "the still-captured inner drag can move back"
+    );
+    assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    touch(&mut tree, 1, Offset::new(90., 29.), Up, 2_000);
+    assert!(inner.current_activity_id().is_none());
+    assert!(outer.current_activity_id().is_none());
+
+    touch(&mut tree, 2, Offset::new(90., 70.), Down, 3_000);
+    touch(&mut tree, 2, Offset::new(65., 70.), Move, 3_010);
+    touch(&mut tree, 2, Offset::new(40., 70.), Move, 3_020);
+    touch(&mut tree, 2, Offset::new(40., 70.), Up, 5_000);
+    assert_eq!(
+        outer.offset(),
+        horizontal_offset + 25.,
+        "a fresh horizontal drag still works"
+    );
+}
+
+#[test]
+fn pending_nested_cross_drag_cannot_drive_a_reoriented_ancestor() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    for restore_old_axis in [false, true] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let view = |axis| {
+            square_nested_viewports(
+                outer.clone(),
+                inner.clone(),
+                axis,
+                false,
+                ScrollPhysics::clamping(),
+            )
+        };
+        let mut tree = WidgetTree::new();
+        let root = mount_tight(&mut tree, view(Axis::Horizontal), 200., 200.);
+
+        touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+        tree.update(root, view(Axis::Vertical))
+            .expect("reorient outer");
+        let constraints = Constraints::tight(Size::new(200., 200.));
+        tree.layout(constraints).expect("layout");
+        if restore_old_axis {
+            tree.update(root, view(Axis::Horizontal))
+                .expect("restore axis");
+            tree.layout(constraints).expect("layout");
+        }
+        assert!(outer.max_offset() > 50.);
+        let offset = outer.offset();
+
+        touch(&mut tree, 1, Offset::new(65., 70.), Move, 10);
+        touch(&mut tree, 1, Offset::new(40., 70.), Move, 20);
+        assert_eq!(
+            outer.offset(),
+            offset,
+            "the press-time horizontal route was retired"
+        );
+        assert_eq!(inner.offset(), 0.);
+        touch(&mut tree, 1, Offset::new(40., 70.), Up, 2_000);
+        assert!(outer.current_activity_id().is_none());
+
+        if restore_old_axis {
+            touch(&mut tree, 2, Offset::new(90., 70.), Down, 3_000);
+            touch(&mut tree, 2, Offset::new(65., 70.), Move, 3_010);
+            touch(&mut tree, 2, Offset::new(40., 70.), Move, 3_020);
+            touch(&mut tree, 2, Offset::new(40., 70.), Up, 5_000);
+            assert_eq!(
+                outer.offset(),
+                offset + 25.,
+                "the current route accepts a fresh contact"
+            );
+        }
+    }
+}
+
+#[test]
+fn live_nested_remainder_uses_the_ancestors_current_direction() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let outer = ScrollController::new();
+    let inner = ScrollController::new();
+    let view = |reverse| {
+        square_nested_viewports(
+            outer.clone(),
+            inner.clone(),
+            Axis::Vertical,
+            reverse,
+            ScrollPhysics::clamping(),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(false), 200., 200.);
+    assert!(inner.jump_to(140.));
+    touch(&mut tree, 1, Offset::new(90., 70.), Down, 0);
+    touch(&mut tree, 1, Offset::new(90., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(90., 26.), Move, 20);
+    assert_eq!(inner.offset(), 150.);
+    assert_eq!(outer.offset(), 12.);
+    let outer_activity = outer
+        .current_activity_id()
+        .expect("parent owns the remainder");
+    let inner_activity = inner.current_activity_id().expect("child owns the gesture");
+    let constraints = Constraints::tight(Size::new(200., 200.));
+
+    for (reverse, y, expected) in [(true, 18., 4.), (false, 10., 12.)] {
+        tree.update(root, view(reverse)).expect("change direction");
+        tree.layout(constraints).expect("layout");
+        assert_eq!(
+            outer.viewport_axis_context(),
+            Some((Axis::Vertical, reverse))
+        );
+        touch(
+            &mut tree,
+            1,
+            Offset::new(90., y),
+            Move,
+            if reverse { 30 } else { 40 },
+        );
+        assert_eq!(
+            outer.offset(),
+            expected,
+            "remaining motion follows the live parent direction"
+        );
+        assert_eq!(inner.offset(), 150.);
+        assert_eq!(outer.current_activity_id(), Some(outer_activity));
+        assert_eq!(inner.current_activity_id(), Some(inner_activity));
+    }
+    touch(&mut tree, 1, Offset::new(90., 10.), Up, 2_000);
+    assert!(inner.current_activity_id().is_none());
+    assert!(outer.current_activity_id().is_none());
+}
+
+#[test]
+fn nested_drag_drops_a_live_ancestor_when_user_scrolling_is_disabled() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    for move_while_disabled in [true, false] {
+        let outer = ScrollController::new();
+        let inner = ScrollController::new();
+        let view = |physics| {
+            square_nested_viewports(outer.clone(), inner.clone(), Axis::Vertical, false, physics)
+        };
+        let enabled = ScrollPhysics::clamping();
+        let disabled = enabled.never_scrollable();
+        let constraints = Constraints::tight(Size::new(200., 200.));
+        let mut tree = WidgetTree::new();
+        let root = mount_tight(&mut tree, view(enabled), 200., 200.);
+        assert!(inner.jump_to(140.));
+        touch(&mut tree, 1, Offset::new(90., 90.), Down, 0);
+        touch(&mut tree, 1, Offset::new(90., 68.), Move, 10);
+        touch(&mut tree, 1, Offset::new(90., 46.), Move, 20);
+        assert_eq!(inner.offset(), 150.);
+        assert_eq!(outer.offset(), 12.);
+        let inner_activity = inner.current_activity_id().expect("inner activity");
+        assert!(outer.current_activity_id().is_some());
+
+        tree.update(root, view(disabled))
+            .expect("disable user scrolling");
+        tree.layout(constraints).expect("layout");
+        assert!(!outer.accepts_viewport_drag());
+        assert!(
+            outer.current_activity_id().is_none(),
+            "disabling ends the ancestor activity immediately"
+        );
+        if move_while_disabled {
+            touch(&mut tree, 1, Offset::new(90., 24.), Move, 30);
+            assert_eq!(
+                outer.offset(),
+                12.,
+                "disabled parent must not take a remainder"
+            );
+        }
+        assert_eq!(inner.current_activity_id(), Some(inner_activity));
+
+        tree.update(root, view(enabled))
+            .expect("restore user scrolling");
+        tree.layout(constraints).expect("layout");
+        touch(&mut tree, 1, Offset::new(90., 2.), Move, 40);
+        assert_eq!(
+            outer.offset(),
+            12.,
+            "restoring policy must not revive the old route"
+        );
+        touch(&mut tree, 1, Offset::new(90., 2.), Up, 2_000);
+
+        touch(&mut tree, 2, Offset::new(90., 90.), Down, 3_000);
+        touch(&mut tree, 2, Offset::new(90., 68.), Move, 3_010);
+        touch(&mut tree, 2, Offset::new(90., 46.), Move, 3_020);
+        touch(&mut tree, 2, Offset::new(90., 46.), Up, 5_000);
+        assert_eq!(
+            outer.offset(),
+            34.,
+            "a fresh contact can share the remainder"
+        );
+    }
+}
+
+#[test]
+fn disabling_user_scroll_finishes_a_direct_drag_before_another_event() {
+    use incular_core::PointerPhase::{Down, Move, Up};
+
+    let controller = ScrollController::new();
+    let view = |physics| {
+        SingleChildScrollView::new(Widget::box_(Size::new(100., 500.), Color::WHITE))
+            .physics(physics)
+            .controller(controller.clone())
+            .into()
+    };
+    let enabled = ScrollPhysics::clamping();
+    let disabled = enabled.never_scrollable();
+    let mut tree = WidgetTree::new();
+    let root = mount_tight(&mut tree, view(enabled), 100., 200.);
+    let constraints = Constraints::tight(Size::new(100., 200.));
+    assert!(controller.jump_to(40.));
+
+    touch(&mut tree, 1, Offset::new(50., 130.), Down, 0);
+    touch(&mut tree, 1, Offset::new(50., 108.), Move, 10);
+    touch(&mut tree, 1, Offset::new(50., 86.), Move, 20);
+    assert_eq!(controller.offset(), 84.);
+    assert!(controller.current_activity_id().is_some());
+    tree.update(root, view(disabled)).expect("disable");
+    tree.layout(constraints).expect("disabled layout");
+    assert!(controller.current_activity_id().is_none());
+
+    tree.update(root, view(enabled)).expect("enable");
+    tree.layout(constraints).expect("enabled layout");
+    touch(&mut tree, 1, Offset::new(50., 64.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 64.), Up, 2_000);
+    assert_eq!(controller.offset(), 84.);
+    assert!(controller.current_activity_id().is_none());
+
+    touch(&mut tree, 2, Offset::new(50., 130.), Down, 3_000);
+    touch(&mut tree, 2, Offset::new(50., 108.), Move, 3_010);
+    touch(&mut tree, 2, Offset::new(50., 86.), Move, 3_020);
+    touch(&mut tree, 2, Offset::new(50., 86.), Up, 5_000);
+    assert_eq!(controller.offset(), 128.);
+}
+
 #[test]
 fn nested_drag_inner_at_boundary_spills_all_outward() {
-    // Inner pinned at its bound: both moves spill whole, the outer
-    // travels 0 -> 44 under its own bracket while the inner bracket
-    // opens and closes with no Updates of its own.
+    // Inner pinned at its bound: the spill travels whole to the outer,
+    // which moves 0 -> 22 under its own bracket while the inner bracket
+    // opens and closes with no Updates of its own. The accepting move
+    // (y=48) starts both drags with no update (Flutter 3.41.7
+    // gestures/monodrag.dart), so the single update is the move to y=26.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2760,15 +3547,15 @@ fn nested_drag_inner_at_boundary_spills_all_outward() {
     let (outer_events, _outer_guard) = listen(&outer);
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
-    assert_eq!(outer.offset(), 44.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(outer.offset(), 22.);
     assert_eq!(
-        outer_events.borrow().as_slice(),
-        &[Start, Update, Update, End]
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
     );
+    assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
 #[test]
@@ -2779,7 +3566,7 @@ fn nested_drag_both_pinned_moves_nothing_but_brackets_both() {
     // travel, zero Updates. Acceptance brackets; consumption is a
     // separate fact.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -2799,17 +3586,22 @@ fn nested_drag_both_pinned_moves_nothing_but_brackets_both() {
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 90.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, End]);
 }
 
 #[test]
 fn nested_drag_reversed_pair_converts_signs_once() {
-    // Both viewports reversed: the finger moves down 44, each logical
-    // unit equals one physical unit, and the spill crosses with no
-    // double negation — inner 130 -> 150, outer 0 -> 24.
+    // Both viewports reversed: each logical unit equals one physical unit, and the spill crosses
+    // with no double negation — inner 130 -> 150, outer 0 -> 24. Flutter 3.41.7
+    // gestures/monodrag.dart _checkDrag: the move to y=92 accepts both nested drags (22 > touch
+    // hitSlop 18) with Start and no update, so the updates are the moves to y=114 and y=136
+    // (finger down 22 each).
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let inner_scroll: Widget =
@@ -2845,7 +3637,8 @@ fn nested_drag_reversed_pair_converts_signs_once() {
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 92.), Move, 10);
     touch(&mut tree, 1, Offset::new(50., 114.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 114.), Up, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 136.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 136.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 24.);
     assert_eq!(
@@ -2853,7 +3646,10 @@ fn nested_drag_reversed_pair_converts_signs_once() {
         44.,
         "reversed units convert exactly once per viewport"
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, Update, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, Update, End, UserScroll]
+    );
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -2864,10 +3660,10 @@ fn nested_drag_reversed_pair_converts_signs_once() {
 fn nested_drag_mixed_reversal_spills_with_opposite_sign() {
     // Inner reversed and pinned, outer normal: finger down spills a
     // positive physical remainder that the outer viewport reads as a
-    // negative logical delta — outer 50 -> 6 while content follows
+    // negative logical delta — outer 50 -> 28 while content follows
     // the finger downward on screen.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let inner_scroll: Widget =
@@ -2900,17 +3696,19 @@ fn nested_drag_mixed_reversal_spills_with_opposite_sign() {
     assert!(outer.jump_to(50.));
     let (inner_events, _inner_guard) = listen(&inner);
     let (outer_events, _outer_guard) = listen(&outer);
+    // The accepting move (y=92) starts both drags with no update; the single update is the move
+    // to y=114 (Flutter 3.41.7 gestures/monodrag.dart), and the release follows a pause.
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 92.), Move, 10);
-    touch(&mut tree, 1, Offset::new(50., 114.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 114.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 114.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
-    assert_eq!(outer.offset(), 6.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(outer.offset(), 28.);
     assert_eq!(
-        outer_events.borrow().as_slice(),
-        &[Start, Update, Update, End]
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
     );
+    assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
 #[test]
@@ -2932,7 +3730,8 @@ fn nested_drag_incompatible_axis_outer_untouched() {
     let outer_content = Row::new(vec![
         Widget::box_(Size::new(40., 100.), Color::WHITE),
         inner_sized,
-    ]);
+    ])
+    .text_direction(incular_widgets::TextDirection::Ltr);
     let outer_scroll: Widget = SingleChildScrollView::new(outer_content)
         .controller(outer.clone())
         .scroll_direction(Axis::Horizontal)
@@ -2966,7 +3765,7 @@ fn nested_drag_cancel_closes_every_bracket() {
     // propagated outer bracket first, then the gesture's own — spilled
     // offsets stay, nothing flings, later pumps idle.
     use incular_core::PointerPhase::{Cancel, Down, Move};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::Duration;
     let outer = ScrollController::new();
     let inner = ScrollController::new();
@@ -2981,17 +3780,19 @@ fn nested_drag_cancel_closes_every_bracket() {
     let (inner_events, _inner_guard) = listen(&inner);
     let (outer_events, _outer_guard) = listen(&outer);
     let base = Instant::now();
+    // The accepting move (y=48) starts both drags with no update; the move to y=26 spills 22
+    // outward (Flutter 3.41.7 gestures/monodrag.dart), then cancel closes the brackets.
     fling_touch(&mut tree, base, 1, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 1, Offset::new(50., 48.), Move, 10);
     fling_touch(&mut tree, base, 1, Offset::new(50., 26.), Move, 20);
     fling_touch(&mut tree, base, 1, Offset::new(50., 26.), Cancel, 30);
     assert_eq!(inner.offset(), 150.);
-    assert_eq!(outer.offset(), 44.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(outer.offset(), 22.);
     assert_eq!(
-        outer_events.borrow().as_slice(),
-        &[Start, Update, Update, End]
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
     );
+    assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(46), false));
 }
 
@@ -3002,7 +3803,7 @@ fn nested_drag_unmount_inner_midstream_completes_coherently() {
     // offsets intact, and later moves and release stay silent without
     // panicking.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3016,7 +3817,11 @@ fn nested_drag_unmount_inner_midstream_completes_coherently() {
     let (inner_events, _inner_guard) = listen(&inner);
     let (outer_events, _outer_guard) = listen(&outer);
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // Flutter 3.41.7 gestures/monodrag.dart _checkDrag: the move to y=48 accepts both nested
+    // drags (22 > touch hitSlop 18) with Start and no update. The move to y=26 is the first
+    // update, and the pinned inner viewport spills all 22 to the outer viewport.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
     assert_eq!(outer.offset(), 22.);
     // Unmount the inner viewport; the outer viewport and its spilled
     // offset survive, the stream does not.
@@ -3036,11 +3841,14 @@ fn nested_drag_unmount_inner_midstream_completes_coherently() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 30);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 22., "spilled offset survives");
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(outer_events.borrow().as_slice(), &[Start, Update, End]);
 }
 
@@ -3053,7 +3861,7 @@ fn nested_drag_outer_replacement_stops_routing() {
     // of resurrecting activity there. The remainder stops, the inner
     // viewport keeps driving.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start};
+    use incular_scroll::ScrollNotificationType::{End, Start, UserScroll};
     let outer = ScrollController::new();
     let fresh_outer = ScrollController::new();
     let inner = ScrollController::new();
@@ -3067,8 +3875,11 @@ fn nested_drag_outer_replacement_stops_routing() {
     assert!(inner.jump_to(150.), "inner pinned at its bound");
     let (inner_events, _inner_guard) = listen(&inner);
     let (outer_events, _outer_guard) = listen(&outer);
+    // Flutter 3.41.7 gestures/monodrag.dart: the accepting move (y=48) starts the drags with no
+    // update, so the first spill is the move to y=26, made before the swap.
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
     assert_eq!(outer.offset(), 22.);
     tree.update(
         root,
@@ -3077,8 +3888,8 @@ fn nested_drag_outer_replacement_stops_routing() {
     .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(outer.offset(), 22., "detached handle never moves again");
     assert_eq!(inner.offset(), 150.);
     assert_eq!(
@@ -3089,7 +3900,10 @@ fn nested_drag_outer_replacement_stops_routing() {
             .count(),
         1
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
 }
 
 #[test]
@@ -3107,7 +3921,7 @@ fn nested_drag_shared_controller_rejected_and_inert() {
     // structurally. Recovering with distinct controllers then drives
     // normally, proving the rejected pass stuck nothing.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3181,12 +3995,18 @@ fn nested_drag_shared_controller_rejected_and_inert() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 3_000);
+    // Flutter 3.41.7 gestures/monodrag.dart _checkDrag: the move to y=48 accepts (22 > touch
+    // hitSlop 18) with Start and no update, so the updates are the moves to y=26 and y=4.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 3_010);
     touch(&mut tree, 1, Offset::new(50., 26.), Move, 3_020);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 5_000);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 3_030);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 5_000);
     assert_eq!(inner.offset(), 150.);
     assert_eq!(outer.offset(), 44.);
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
     assert_eq!(
         outer_events.borrow().as_slice(),
         &[Start, Update, Update, End]
@@ -3200,7 +4020,7 @@ fn nested_drag_outer_start_listener_jump_keeps_one_tenure() {
     // spill keeps driving under it. One Start, one End, and the final
     // offset composes the jump with the remaining spill exactly.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     let outer = ScrollController::new();
     let inner = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3223,22 +4043,25 @@ fn nested_drag_outer_start_listener_jump_keeps_one_tenure() {
     });
     let (inner_events, _inner_guard) = listen(&inner);
     let (outer_events, _outer_guard) = listen(&outer);
+    // The accepting move (y=48) starts both drags with no update; the release follows a pause.
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
-    // First spill opens the outer tenure: the listener jumps 90 -> 0,
-    // then the same sample drives 0 -> 22 and the second spill drives
-    // 22 -> 44 under the undisturbed tenure. The jump's Update sorts
-    // before Start in this log because listeners run in subscription
-    // order: the reentrant jump completes before the recorder observes
-    // the Start that caused it.
-    assert_eq!(outer.offset(), 44.);
+    // The first spill opens the outer tenure: the listener jumps 90 -> 0,
+    // then the same sample drives 0 -> 22 under the undisturbed tenure.
+    // The jump's Update sorts before Start in this log because listeners
+    // run in subscription order: the reentrant jump completes before the
+    // recorder observes the Start that caused it.
+    assert_eq!(outer.offset(), 22.);
     assert_eq!(
         outer_events.borrow().as_slice(),
-        &[Update, Start, Update, Update, End]
+        &[Update, Start, Update, End]
     );
-    assert_eq!(inner_events.borrow().as_slice(), &[Start, End]);
+    assert_eq!(
+        inner_events.borrow().as_slice(),
+        &[Start, UserScroll, End, UserScroll]
+    );
 }
 
 #[test]
@@ -3270,15 +4093,16 @@ fn nested_drag_outer_start_takeover_survives_stream_release() {
         }
     });
     let (events, _guard) = listen(&outer);
+    // The accepting move (y=48) starts both drags with no update; the release follows a pause.
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
-    assert_eq!(outer.offset(), 44.);
-    assert_eq!(*events.borrow(), vec![Start, Update, Update]);
+    assert_eq!(outer.offset(), 22.);
+    assert_eq!(*events.borrow(), vec![Start, Update]);
     assert!(token.borrow().as_ref().unwrap().is_current());
     token.borrow_mut().take().unwrap().finish();
-    assert_eq!(*events.borrow(), vec![Start, Update, Update, End]);
+    assert_eq!(*events.borrow(), vec![Start, Update, End]);
 }
 
 /// Independent extent arithmetic for mutation tests: plain sums and
@@ -3313,7 +4137,7 @@ fn list_insert_during_drag_keeps_offset_and_continues() {
     // range), widens the range per the model, and the same stream
     // keeps driving afterward — one bracket throughout.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3329,6 +4153,9 @@ fn list_insert_during_drag_keeps_offset_and_continues() {
     assert_eq!(controller.max_offset(), model.max());
     assert!(controller.jump_to(56.));
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the move to y=48 scrolls by 22: 56 -> 78.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
     assert_eq!(controller.offset(), 78.);
     let grown = ExtentModel {
@@ -3342,11 +4169,12 @@ fn list_insert_during_drag_keeps_offset_and_continues() {
     assert_eq!(controller.max_offset(), grown.max());
     assert_eq!(controller.offset(), grown.clamp(78.));
     let (events, _guard) = listen(&controller);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
+    // The next update (+22) lands after the insert; the release follows a pause.
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(controller.offset(), 100.);
     assert_eq!(controller.max_offset(), grown.max());
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3358,7 +4186,7 @@ fn list_remove_visible_head_during_drag_clamps_coherently() {
     // with the clamped position, and the release still closes the
     // one bracket.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3369,8 +4197,12 @@ fn list_remove_visible_head_during_drag_clamps_coherently() {
     );
     assert!(controller.jump_to(100.));
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the moves to y=48 and y=26 each scroll by 22: 100 -> 144.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    assert_eq!(controller.offset(), 122.);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
+    assert_eq!(controller.offset(), 144.);
     // Drop the first three rows (120 px): content 320 -> 200.
     let shrunk = ExtentModel {
         extents: vec![40.; 5],
@@ -3381,13 +4213,14 @@ fn list_remove_visible_head_during_drag_clamps_coherently() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     assert_eq!(controller.max_offset(), shrunk.max());
-    assert_eq!(controller.offset(), shrunk.clamp(122.));
+    assert_eq!(controller.offset(), shrunk.clamp(144.));
     let (events, _guard) = listen(&controller);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
-    // +22 against a 100 max clamps: no further movement, clean close.
+    // A further +22 against the 100 max clamps: no movement, clean close. The move follows a
+    // pause so no fling is sampled.
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 2_000);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
     assert_eq!(controller.offset(), 100.);
-    assert_eq!(events.borrow().as_slice(), &[End]);
+    assert_eq!(events.borrow().as_slice(), &[End, UserScroll]);
     // Paint and hit agree with the clamped offset: the first row sits
     // exactly one viewport above the visible origin, and the middle
     // of the viewport hits content.
@@ -3408,7 +4241,7 @@ fn sliver_reorder_during_drag_reuses_identities() {
     // reuse, no rebuild), the same total keeps the offset, and the
     // stream drives on afterward.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     use incular_widgets::internal::ElementId;
     fn keyed_slivers(order: Vec<usize>) -> Vec<Box<dyn Sliver>> {
         vec![Box::new(SliverList::builder(order.len(), move |position| {
@@ -3433,8 +4266,12 @@ fn sliver_reorder_during_drag_reuses_identities() {
         .copied()
         .collect();
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the moves to y=48 and y=26 each scroll by 22: 40 -> 84.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    assert_eq!(controller.offset(), 62.);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 15);
+    assert_eq!(controller.offset(), 84.);
     tree.update(
         root,
         CustomScrollView::new(keyed_slivers(vec![4, 3, 2, 1, 0]))
@@ -3451,13 +4288,13 @@ fn sliver_reorder_during_drag_reuses_identities() {
         .copied()
         .collect();
     assert_eq!(before, after, "reorder reuses identities");
-    assert_eq!(controller.offset(), 62.);
+    assert_eq!(controller.offset(), 84.);
     assert_eq!(controller.max_offset(), 100.);
     let (events, _guard) = listen(&controller);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
-    assert_eq!(controller.offset(), 84.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
+    assert_eq!(controller.offset(), 100.);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3468,7 +4305,7 @@ fn viewport_resize_during_drag_re_ranges_coherently() {
     // offset with every retained child alive, and driving continues
     // into the new range.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3480,31 +4317,41 @@ fn viewport_resize_during_drag_re_ranges_coherently() {
     let kids = tree.children(root).expect("items").to_vec();
     assert!(controller.jump_to(60.));
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the moves to y=48 and y=26 each scroll by 22: 60 -> 82 -> 100 (max).
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    assert_eq!(controller.offset(), 82.);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 15);
+    assert_eq!(controller.offset(), 100.);
     tree.layout(Constraints::tight(Size::new(200., 60.)))
         .expect("layout");
-    assert_eq!(controller.offset(), 82.);
+    // Flutter 3.41.7 widgets/scroll_physics.dart:577-645
+    // (RangeMaintainingScrollPhysics.adjustPositionForNewDimensions): an
+    // in-range position keeps its pixels and is only clamped to the new
+    // extents, so the shrink does not follow the trailing edge to 140.
+    assert_eq!(controller.offset(), 100.);
     assert_eq!(controller.max_offset(), 140.);
     for kid in &kids {
         assert!(tree.element_exists(*kid), "resize retains children");
     }
     let (events, _guard) = listen(&controller);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
-    assert_eq!(controller.offset(), 104.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
+    assert_eq!(controller.offset(), 122.);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
 
 #[test]
-fn range_maintaining_growth_at_edge_tracks_max_during_drag() {
-    // With range-maintaining physics, content appended below a pinned
-    // trailing edge carries the offset to the new max mid-drag; the
-    // bracket never closes and the release ends it exactly once.
+fn range_maintaining_growth_at_edge_keeps_pixels_during_drag() {
+    // Flutter 3.41.7 widgets/scroll_physics.dart:577-645
+    // (RangeMaintainingScrollPhysics.adjustPositionForNewDimensions): content
+    // appended below a pinned trailing edge keeps the position's pixels (it
+    // does not follow the new max) mid-drag; the bracket never closes and
+    // the release ends it exactly once.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::End;
+    use incular_scroll::ScrollNotificationType::{End, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3532,15 +4379,15 @@ fn range_maintaining_growth_at_edge_tracks_max_during_drag() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     assert_eq!(controller.max_offset(), 180.);
-    assert_eq!(controller.offset(), 180., "trailing edge anchors");
+    assert_eq!(controller.offset(), 100., "in-range pixels are kept");
     assert!(
         !controller.begin_activity(),
-        "bracket still open after anchoring"
+        "bracket still open after the growth"
     );
     let (events, _guard) = listen(&controller);
     touch(&mut tree, 1, Offset::new(50., 92.), Up, 2_000);
-    assert_eq!(events.borrow().as_slice(), &[End]);
-    assert_eq!(controller.offset(), 180.);
+    assert_eq!(events.borrow().as_slice(), &[End, UserScroll]);
+    assert_eq!(controller.offset(), 100.);
 }
 
 #[test]
@@ -3550,7 +4397,7 @@ fn variable_extent_change_during_drag_updates_metrics() {
     // while the offset and the open bracket survive. The seed tracks
     // the same shared heights so unmeasured content stays consistent.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let heights = std::rc::Rc::new(std::cell::RefCell::new(vec![30., 50., 30., 50., 30., 50.]));
     let build_list = |heights: std::rc::Rc<std::cell::RefCell<Vec<f32>>>| {
         let widget_heights = heights.clone();
@@ -3580,8 +4427,12 @@ fn variable_extent_change_during_drag_updates_metrics() {
     assert_eq!(controller.max_offset(), model.max());
     assert!(controller.jump_to(60.));
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the moves to y=48 and y=26 each scroll by 22: 60 -> 104.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
-    assert_eq!(controller.offset(), 82.);
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 15);
+    assert_eq!(controller.offset(), 104.);
     heights.borrow_mut()[0] = 70.;
     let grown = ExtentModel {
         extents: vec![70., 50., 30., 50., 30., 50.],
@@ -3597,12 +4448,12 @@ fn variable_extent_change_during_drag_updates_metrics() {
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
     assert_eq!(controller.max_offset(), grown.max());
-    assert_eq!(controller.offset(), grown.clamp(82.));
+    assert_eq!(controller.offset(), grown.clamp(104.));
     let (events, _guard) = listen(&controller);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
-    touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
-    assert_eq!(controller.offset(), 104.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    touch(&mut tree, 1, Offset::new(50., 4.), Move, 20);
+    touch(&mut tree, 1, Offset::new(50., 4.), Up, 2_000);
+    assert_eq!(controller.offset(), 126.);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
@@ -3613,7 +4464,7 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
     // mid-drag keeps the offset, keeps materialization lazy (no full
     // build as a workaround), and the stream closes exactly once.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Update};
+    use incular_scroll::ScrollNotificationType::{End, Update, UserScroll};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
     let root = mount_tight(
@@ -3629,6 +4480,9 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
         "lazy before mutation: {materialized_before}"
     );
     touch(&mut tree, 1, Offset::new(50., 70.), Down, 0);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the move to y=48 scrolls by 22: 2000 -> 2022.
     touch(&mut tree, 1, Offset::new(50., 48.), Move, 10);
     assert_eq!(controller.offset(), 2022.);
     tree.update(
@@ -3650,19 +4504,19 @@ fn lazy_head_removal_during_drag_stays_lazy_and_coherent() {
         "lazy after mutation: {materialized_after}"
     );
     let (events, _guard) = listen(&controller);
-    touch(&mut tree, 1, Offset::new(50., 26.), Move, 20);
+    // The next update (+22) follows the layout; the release comes after a pause.
+    touch(&mut tree, 1, Offset::new(50., 26.), Move, 2_000);
     touch(&mut tree, 1, Offset::new(50., 26.), Up, 2_000);
     assert_eq!(controller.offset(), 2044.);
-    assert_eq!(events.borrow().as_slice(), &[Update, End]);
+    assert_eq!(events.borrow().as_slice(), &[Update, End, UserScroll]);
     assert!(controller.begin_activity());
     assert!(controller.end_activity());
 }
 
 #[test]
 fn list_shrink_during_fling_ends_tenure_coherently() {
-    // A fling in flight over slivers meets a shrink: layout clamps the
-    // offset, the next pump sees the mismatch and closes the tenure
-    // without overwriting, and paint/hit stay coherent at the clamp.
+    // A retained sliver viewport leaves live ballistic pixels alone on
+    // the shrink frame and retargets the motion to the new trailing edge.
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::ScrollNotificationType::End;
     use std::time::{Duration, Instant};
@@ -3687,19 +4541,37 @@ fn list_shrink_during_fling_ends_tenure_coherently() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock, so the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag), so both moves
+    // scroll (40) before the fling carries it further.
     let flung = controller.offset();
     assert!(flung > 40.);
-    tree.update(root, forty_px_rows(4).controller(controller.clone()).into())
+    // Three rows (120 px) give a 20 px range, below the flung offset.
+    tree.update(root, forty_px_rows(3).controller(controller.clone()).into())
         .expect("update");
     tree.layout(Constraints::tight(Size::new(200., 100.)))
         .expect("layout");
-    assert_eq!(controller.offset(), 60., "layout clamps to the new range");
-    assert!(
-        !tree.pump_scroll_flings(base + Duration::from_millis(62), false),
-        "interrupted tenure retains nothing"
+    assert_eq!(controller.max_offset(), 20.);
+    assert_eq!(
+        controller.offset(),
+        flung,
+        "the sliver keeps the live sample during layout"
     );
-    assert_eq!(controller.offset(), 60.);
+    assert!(controller.is_scrolling());
+    tree.update_compositor(base + Duration::from_millis(46))
+        .unwrap();
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(62), false));
+    let first_spring_sample = controller.offset();
+    assert!(first_spring_sample < flung && first_spring_sample > 20.);
+    for millis in [78, 178, 278, 1278] {
+        tree.pump_scroll_flings(base + Duration::from_millis(millis), false);
+    }
+    assert_eq!(controller.offset(), 20.);
+    assert!(!controller.is_scrolling());
     assert_eq!(ends.get(), 1);
     let kids = tree.children(root).expect("items").to_vec();
     assert!(!kids.is_empty());
@@ -3749,10 +4621,10 @@ fn programmatic_jump_during_fling_ends_it() {
 fn fling_update_listener_jump_away_never_resumes() {
     // Interference *during* the fling step's own `Update` callbacks —
     // not a between-frames mismatch — must not become the driver's new
-    // baseline: the driver committed ~71, the listener jumped to 150,
+    // baseline: the driver committed past 20, the listener jumped to 150,
     // and the tenure closes without writing over 150 or resuming.
     use incular_core::PointerPhase::{Down, Move, Up};
-    use incular_scroll::ScrollNotificationType::{End, Start, Update};
+    use incular_scroll::ScrollNotificationType::{End, Start, Update, UserScroll};
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
     let mut tree = WidgetTree::new();
@@ -3783,15 +4655,24 @@ fn fling_update_listener_jump_away_never_resumes() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 70.), Down, 0);
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so both moves scroll: 0 + 20 + 20 = 40.
     assert_eq!(controller.offset(), 40.);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock (no Update, so the listener stays armed); the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     armed.set(true);
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(46), false));
     assert!(jumped.get(), "listener jump ran inside the step");
     assert_eq!(controller.offset(), 150.);
+    // Start, the two moves' Updates, the fling step's Update, the listener's jump Update, End.
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, Update, End],
+        &[
+            Start, UserScroll, Update, Update, Update, Update, End, UserScroll
+        ],
         "driver step, listener jump, then close — no resume"
     );
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(62), false));
@@ -3840,6 +4721,9 @@ fn fling_update_listener_same_value_jump_continues() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock (no Update, so the listener stays armed); the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     armed.set(true);
     assert!(tree.pump_scroll_flings(base + Duration::from_millis(46), false));
     assert!(!noop.get(), "same-value jump is a no-op command");
@@ -3872,7 +4756,7 @@ fn fling_update_listener_takeover_leaves_new_activity_intact() {
     use incular_core::PointerPhase::{Down, Move, Up};
     use incular_scroll::{
         ActivityOrigin,
-        ScrollNotificationType::{End, Start, Update},
+        ScrollNotificationType::{End, Start, Update, UserScroll},
     };
     use std::time::{Duration, Instant};
     let controller = ScrollController::new();
@@ -3905,14 +4789,21 @@ fn fling_update_listener_takeover_leaves_new_activity_intact() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // Flutter 3.41.7 scheduler/ticker.dart Ticker._tick: the first frame after release only arms
+    // the clock (no Update, so the listener stays armed); the 16 ms step is the next pump.
+    assert!(tree.pump_scroll_flings(base + Duration::from_millis(30), false));
     armed.set(true);
     assert!(
         !tree.pump_scroll_flings(base + Duration::from_millis(46), false),
         "stale driver retains nothing"
     );
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so the bracket holds Start, the moves to y=50 and y=30 (Updates), and the fling step
+    // (Update).
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update],
+        &[Start, UserScroll, Update, Update, Update],
         "no End from the stale driver"
     );
     assert!(!controller.begin_activity(), "newer bracket still open");
@@ -3921,7 +4812,7 @@ fn fling_update_listener_takeover_leaves_new_activity_intact() {
     assert!(owned.finish());
     assert_eq!(
         events.borrow().as_slice(),
-        &[Start, Update, Update, Update, End]
+        &[Start, UserScroll, Update, Update, Update, End, UserScroll]
     );
 }
 
@@ -3991,6 +4882,9 @@ fn reduced_motion_settles_without_motion() {
     fling_touch(&mut tree, base, 7, Offset::new(50., 50.), Move, 10);
     fling_touch(&mut tree, base, 7, Offset::new(50., 30.), Move, 20);
     fling_touch(&mut tree, base, 7, Offset::new(50., 10.), Up, 30);
+    // The sole scrollable starts at the press (Flutter 3.41.7 gestures/arena.dart
+    // _tryToResolveArena; gestures/monodrag.dart acceptGesture -> _checkDrag),
+    // so both moves update by 20 (offset 40).
     assert_eq!(controller.offset(), 40.);
     assert!(!tree.pump_scroll_flings(base + Duration::from_millis(46), true));
     assert_eq!(ends.get(), 1);
@@ -4052,7 +4946,9 @@ fn sliver_unmount_ends_open_activity() {
     let slivers: Widget = CustomScrollView::new(slivers(3))
         .controller(controller.clone())
         .into();
-    let root = mount_tight(&mut tree, Column::new(vec![slivers]).into(), 200., 200.);
+    // Column leaves non-flex children unbounded along its main axis.
+    let bounded = Widget::from(SizedBox::new().height(200.).child(slivers));
+    let root = mount_tight(&mut tree, Column::new(vec![bounded]).into(), 200., 200.);
     assert!(controller.begin_activity());
     tree.update(root, Column::new(Vec::<Widget>::new()).into())
         .expect("unmount");
@@ -4145,11 +5041,16 @@ fn cross_tree_duplicate_attachment_is_rejected() {
         .collect();
     assert_eq!(
         framed.as_slice(),
+        // The jump to 150 brackets itself first (Flutter 3.41.7
+        // widgets/scroll_position_with_single_context.dart jumpTo: didStartScroll, then
+        // didEndScroll), then the one balanced activity around the rejection.
         &[
             incular_scroll::ScrollNotificationType::Start,
             incular_scroll::ScrollNotificationType::End,
+            incular_scroll::ScrollNotificationType::Start,
+            incular_scroll::ScrollNotificationType::End,
         ],
-        "exactly one balanced activity around the rejection"
+        "the jump's bracket, then exactly one balanced activity around the rejection"
     );
     // The rejected tree recovers with its own controller.
     let other = ScrollController::new();
@@ -4799,4 +5700,70 @@ fn dropped_tree_releases_attachments() {
     assert_eq!(controller.content_extent(), 500.);
     assert_eq!(controller.viewport_extent(), 150.);
     assert_eq!(controller.max_offset(), 350.);
+}
+
+#[test]
+fn nested_scroll_view_drag_collapses_the_header_then_scrolls_the_body() {
+    // Flutter 3.41.7 widgets/nested_scroll_view.dart applyUserOffset
+    // (1057-1116); scenario scroll__nested_scroll_view__drag_offsets. The
+    // body fills the remaining viewport (`_buildSlivers`, SliverFillRemaining).
+    use incular_core::PointerPhase::{Down, Move, Up};
+    use incular_widgets::{NestedScrollView, Sliver, SliverToBoxAdapter};
+    let outer = ScrollController::new();
+    let inner = ScrollController::new().with_nested_scope_participation(true);
+    let header: Vec<Box<dyn Sliver>> = vec![Box::new(SliverToBoxAdapter::new(Widget::box_(
+        Size::new(200., 50.),
+        Color::WHITE,
+    )))];
+    let mut tree = WidgetTree::new();
+    mount_tight(
+        &mut tree,
+        NestedScrollView::new(header, forty_px_rows(20).controller(inner.clone()))
+            .controller(outer.clone())
+            .into(),
+        200.,
+        100.,
+    );
+    assert_eq!(outer.max_offset(), 50., "header 50 + body 100 in 100");
+    touch(&mut tree, 1, Offset::new(50., 90.), Down, 0);
+    // The pair competes as one scrollable, so the first move already drives.
+    touch(&mut tree, 1, Offset::new(50., 60.), Move, 16);
+    assert_eq!((outer.offset(), inner.offset()), (30., 0.));
+    touch(&mut tree, 1, Offset::new(50., 20.), Move, 32);
+    assert_eq!((outer.offset(), inner.offset()), (50., 20.));
+    tree.layout(Constraints::tight(Size::new(200., 100.)))
+        .expect("layout");
+    touch(&mut tree, 1, Offset::new(50., 50.), Move, 48);
+    assert_eq!((outer.offset(), inner.offset()), (40., 0.));
+    touch(&mut tree, 1, Offset::new(50., 50.), Up, 2_000);
+}
+
+#[test]
+fn draggable_sheet_grows_under_a_drag_from_its_list() {
+    // Flutter 3.41.7 widgets/draggable_scrollable_sheet.dart
+    // `_DraggableScrollableSheetScrollPosition.applyUserOffset`; scenario
+    // scroll__draggable_sheet__drag_extent.
+    use incular_core::PointerPhase::{Down, Move, Up};
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None::<ScrollController>));
+    let seen = slot.clone();
+    let sheet = DraggableScrollableSheet::new(move |inner: &ScrollController| -> Widget {
+        *seen.borrow_mut() = Some(inner.clone());
+        forty_px_rows(20).controller(inner.clone()).into()
+    })
+    .extents(0.25, 1.0, 0.5);
+    let controller = sheet.controller();
+    let mut tree = WidgetTree::new();
+    mount_tight(&mut tree, sheet.into(), 200., 400.);
+    let inner = slot.borrow().clone().expect("built");
+    touch(&mut tree, 1, Offset::new(50., 350.), Down, 0);
+    touch(&mut tree, 1, Offset::new(50., 310.), Move, 16);
+    assert_eq!(controller.size(), Some(0.6), "40 px of 400 grow the sheet");
+    assert_eq!(
+        inner.offset(),
+        0.,
+        "the list does not move while the sheet grows"
+    );
+    tree.layout(Constraints::tight(Size::new(200., 400.)))
+        .expect("layout");
+    touch(&mut tree, 1, Offset::new(50., 310.), Up, 2_000);
 }

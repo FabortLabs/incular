@@ -2,11 +2,23 @@ use super::*;
 
 #[test]
 fn installed_performance_overlay_receives_presented_renderer_metrics() {
-    let mut app =
-        Application::new(|_| incular_widgets::internal::performance_overlay_placeholder())
-            .expect("performance application");
+    let mut app = Application::new(|_| {
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            incular_widgets::internal::performance_overlay_placeholder(),
+        )
+        .into()
+    })
+    .expect("performance application");
     app.set_profiler_mode(ProfilerMode::Diagnostic);
     let window = app.primary_window();
+    // The inherited scope builds the keyed placeholder during layout.
+    app.run_window_frame_at(
+        window,
+        Constraints::tight(Size::new(320.0, 180.0)),
+        Instant::now(),
+    )
+    .expect("materialize overlay placeholder");
     app.install_performance_overlay(window)
         .expect("install performance overlay");
     app.run_window_frame_at(
@@ -78,10 +90,10 @@ fn editable_signal_uses_typed_ui_thread_set_and_keeps_old_new_summary() {
 #[cfg(feature = "devtools")]
 #[test]
 fn named_signal_write_reaches_dependent_rebuild_cause() {
-    let mut runtime = Runtime::new(Widget::from(incular_widgets::Row::new(vec![Widget::box_(
-        Size::new(1., 1.),
-        Color::WHITE,
-    )])))
+    let mut runtime = Runtime::new(Widget::from(
+        incular_widgets::Row::new(vec![Widget::box_(Size::new(1., 1.), Color::WHITE)])
+            .text_direction(incular_widgets::TextDirection::Ltr),
+    ))
     .unwrap();
     let root = runtime.tree().root().unwrap();
     let dependent = runtime.tree().children(root).unwrap()[0];
@@ -122,10 +134,10 @@ fn named_signal_write_reaches_dependent_rebuild_cause() {
 #[cfg(feature = "devtools")]
 #[test]
 fn tracked_task_completion_is_coalesced_with_its_signal_cause() {
-    let mut runtime = Runtime::new(Widget::from(incular_widgets::Row::new(vec![Widget::box_(
-        Size::new(1., 1.),
-        Color::WHITE,
-    )])))
+    let mut runtime = Runtime::new(Widget::from(
+        incular_widgets::Row::new(vec![Widget::box_(Size::new(1., 1.), Color::WHITE)])
+            .text_direction(incular_widgets::TextDirection::Ltr),
+    ))
     .unwrap();
     let root = runtime.tree().root().unwrap();
     let dependent = runtime.tree().children(root).unwrap()[0];
@@ -238,17 +250,23 @@ fn devtools_property_edit_routes_to_the_live_window_and_requests_a_frame() {
     let snapshot = application
         .devtools_widget_tree(protocol_window)
         .expect("widget tree");
-    let incular_devtools_protocol::TreeDelta::Snapshot { root, .. } = &snapshot[0] else {
+    let incular_devtools_protocol::TreeDelta::Snapshot { root, nodes, .. } = &snapshot[0] else {
         panic!("full tree snapshot");
     };
+    // The application root sits under the view's tight-size wrapper.
+    let opacity = std::iter::once(&**root)
+        .chain(nodes)
+        .find(|node| node.type_name == "Opacity")
+        .expect("opacity node")
+        .id;
     assert!(application.devtools_edit_property(
-        root.id,
+        opacity,
         "opacity",
         &incular_devtools_protocol::DebugValue::Float(0.3)
     ));
     assert!(application.frame_requested(window));
     let details = application
-        .devtools_node_details(root.id)
+        .devtools_node_details(opacity)
         .expect("edited details");
     assert!(details.properties.iter().any(|property| {
         property.name == "opacity"

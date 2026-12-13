@@ -1,20 +1,45 @@
 //! Composable and implicit animation values.
 
-use crate::{AnimationController, Curve, Tween, TweenSequence, TweenValue};
-use std::{
-    marker::PhantomData,
-    time::{Duration, Instant},
-};
+use crate::{AnimationController, Curve, FlippedTweenSequence, Tween, TweenSequence, TweenValue};
+use incular_core::time::Instant;
+use std::{marker::PhantomData, time::Duration};
 
 /// A value that can be sampled from normalized animation progress.
 pub trait Animatable<T> {
+    /// The concrete transform type shown by a driven animation diagnostic.
+    #[doc(hidden)]
+    fn diagnostic_name(&self) -> &'static str {
+        std::any::type_name::<Self>()
+    }
+
     #[must_use]
     fn value_at(&self, progress: f32) -> T;
+}
+
+/// Flutter `Animatable.fromCallback`: a Rust callback can be driven directly.
+impl<T, F: Fn(f32) -> T> Animatable<T> for F {
+    fn value_at(&self, progress: f32) -> T {
+        self(progress)
+    }
 }
 
 impl<T: Tween> Animatable<T> for TweenValue<T> {
     fn value_at(&self, progress: f32) -> T {
         self.evaluate(progress)
+    }
+}
+
+/// A weighted `f32` sequence is an animatable, so it chains and drives like
+/// any other. An empty sequence has no value and reads as 0.
+impl Animatable<f32> for TweenSequence<f32> {
+    fn value_at(&self, progress: f32) -> f32 {
+        self.evaluate(progress).unwrap_or(0.0)
+    }
+}
+
+impl Animatable<f32> for FlippedTweenSequence {
+    fn value_at(&self, progress: f32) -> f32 {
+        self.evaluate(progress).unwrap_or(0.0)
     }
 }
 
@@ -87,8 +112,8 @@ impl<T: Tween> Animation<T> {
     }
 
     #[must_use]
-    pub const fn tween(&self) -> TweenValue<T> {
-        self.tween
+    pub fn tween(&self) -> TweenValue<T> {
+        self.tween.clone()
     }
 
     pub fn set_tween(&mut self, tween: TweenValue<T>) {
@@ -222,20 +247,20 @@ impl<T: Tween> ImplicitAnimation<T> {
     }
 
     #[must_use]
-    pub const fn curve(&self) -> Curve {
-        self.curve
+    pub fn curve(&self) -> Curve {
+        self.curve.clone()
     }
 
     pub fn set_target(&mut self, now: Instant, target: T) {
         self.begin = self.value();
         self.end = target;
-        self.controller.set_curve(self.curve);
+        self.controller.set_curve(self.curve.clone());
         self.controller.set_value(0.0);
         self.controller.forward(now);
     }
 
     pub fn set_curve(&mut self, curve: Curve) {
-        self.curve = curve;
+        self.curve = curve.clone();
         self.controller.set_curve(curve);
     }
 
@@ -261,3 +286,76 @@ impl<T: Tween> ImplicitAnimation<T> {
 /// Compatibility aliases for callers that prefer a value-oriented name.
 pub type AnimatedValue<T> = Animation<T>;
 pub type ImplicitAnimatedValue<T> = ImplicitAnimation<T>;
+
+/// Flutter's `Tween<T>` for any [`Lerp`](incular_core::Lerp) value, such as
+/// insets, alignments, decorations or text styles. `Tween`/[`TweenValue`]
+/// remain the copyable scalar path; this one clones its endpoints.
+///
+/// The named Flutter tweens (`EdgeInsetsTween`, `DecorationTween`, ...) are
+/// aliases of this type in the crates that own their value types.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LerpTween<T: incular_core::Lerp + Clone> {
+    pub begin: T,
+    pub end: T,
+    pub curve: Curve,
+}
+
+impl<T: incular_core::Lerp + Clone> LerpTween<T> {
+    #[must_use]
+    pub const fn new(begin: T, end: T) -> Self {
+        Self {
+            begin,
+            end,
+            curve: Curve::Linear,
+        }
+    }
+
+    #[must_use]
+    pub fn curve(mut self, curve: Curve) -> Self {
+        self.curve = curve;
+        self
+    }
+
+    /// Interpolates the endpoints without applying the curve.
+    #[must_use]
+    pub fn lerp(&self, t: f32) -> T {
+        self.begin.lerp(&self.end, t)
+    }
+
+    /// Flutter's `Tween.transform`: `begin` at 0 and `end` at 1 exactly,
+    /// the endpoints' `lerp` in between. The curve is not applied.
+    #[must_use]
+    pub fn transform(&self, t: f32) -> T {
+        if t == 0.0 {
+            self.begin.clone()
+        } else if t == 1.0 {
+            self.end.clone()
+        } else {
+            self.lerp(t)
+        }
+    }
+
+    /// The value at `progress` through the tween's curve.
+    #[must_use]
+    pub fn evaluate(&self, progress: f32) -> T {
+        self.transform(self.curve.apply(progress))
+    }
+}
+
+impl<T: incular_core::Lerp + Clone> Animatable<T> for LerpTween<T> {
+    fn value_at(&self, progress: f32) -> T {
+        self.evaluate(progress)
+    }
+}
+
+/// Flutter's `ColorTween`.
+pub type ColorTween = TweenValue<incular_core::Color>;
+/// Flutter's `SizeTween`.
+pub type SizeTween = TweenValue<incular_core::Size>;
+/// Flutter's `IntTween`.
+pub type IntTween = TweenValue<i32>;
+/// Flutter's `RectTween`.
+pub type RectTween = LerpTween<incular_core::Rect>;
+/// Flutter's matrix tween. Endpoints can be double-precision `Matrix4`
+/// values or Incular's existing lightweight affine `Transform`.
+pub type Matrix4Tween<T = incular_core::Transform> = LerpTween<T>;

@@ -4,7 +4,7 @@ use incular_material::Card;
 use incular_rendering::PaintCommand;
 use incular_semantics::Role;
 use incular_widgets::{
-    Border, Widget,
+    Border, Directionality, TextDirection, Widget,
     internal::{ActionSurface, WidgetTree},
 };
 
@@ -32,7 +32,8 @@ fn card(foreground: bool, group: bool) -> Widget {
 
 fn mounted(widget: Widget) -> WidgetTree {
     let mut tree = WidgetTree::new();
-    tree.mount(widget).expect("mount");
+    tree.mount(Directionality::new(TextDirection::Ltr, widget).into())
+        .expect("mount");
     tree.layout(Constraints::loose(Size::new(300., 200.)))
         .expect("layout");
     tree.update_semantics();
@@ -46,6 +47,7 @@ fn border_order_changes_without_changing_surface_geometry() {
         let mut tree = mounted(card(foreground, false));
         let commands = tree.paint();
         let (border_index, bounds) = commands
+            .expanded()
             .commands()
             .iter()
             .enumerate()
@@ -57,12 +59,12 @@ fn border_order_changes_without_changing_surface_geometry() {
                 _ => None,
             })
             .expect("border paint");
-        let child_index = commands.commands().iter().position(|command| {
+        let child_index = commands.expanded().commands().iter().position(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == CHILD)
                 || matches!(command, PaintCommand::RRect { brush, .. } if *brush == CHILD.into())
         }).expect("child paint");
         assert_eq!(border_index > child_index, foreground);
-        let surface_index = commands.commands().iter().position(|command| {
+        let surface_index = commands.expanded().commands().iter().position(|command| {
             matches!(command, PaintCommand::RRect { brush, .. } if *brush == SURFACE.into())
         }).expect("surface paint");
         assert!(
@@ -88,13 +90,16 @@ fn foreground_border_preserves_pointer_and_semantic_activation() {
             .size(Size::new(80., 40.))
             .on_click(move || observed.set(observed.get() + 1));
         let mut runtime = Runtime::new(
-            Card::new(child)
-                .elevation(0.)
-                .padding(EdgeInsets::all(8.))
-                .border(Border::new(2., OUTLINE))
-                .border_on_foreground(true)
-                .semantic_container(grouped)
-                .into(),
+            Directionality::new(
+                TextDirection::Ltr,
+                Card::new(child)
+                    .elevation(0.)
+                    .padding(EdgeInsets::all(8.))
+                    .border(Border::new(2., OUTLINE))
+                    .border_on_foreground(true)
+                    .semantic_container(grouped),
+            )
+            .into(),
         )
         .expect("mount");
         runtime
@@ -157,7 +162,11 @@ fn changing_border_order_preserves_the_retained_child() {
         .iter()
         .find_map(|(id, node)| (node.role == Role::Button).then_some(id))
         .expect("button");
-    let root = tree.root().expect("root");
+    let scope = tree.root().expect("root");
+    let root = tree
+        .children(scope)
+        .and_then(|children| children.first().copied())
+        .expect("directionality child");
     tree.update(root, card(true, true)).expect("update");
     tree.layout(Constraints::loose(Size::new(300., 200.)))
         .expect("layout");

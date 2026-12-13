@@ -1,6 +1,17 @@
 //! Platform-neutral input values.
 
 use crate::{Offset, Size};
+mod flutter_keyboard;
+pub use flutter_keyboard::{LogicalKeyboardKey, PhysicalKeyboardKey};
+
+/// Whether a logical key label is exactly one C0 or C1 control character,
+/// matching Flutter's `LogicalKeyboardKey.isControlCharacter`.
+/// Empty labels, key names, and multi-character labels do not qualify.
+#[must_use]
+pub fn is_control_key_label(label: &str) -> bool {
+    let mut chars = label.chars();
+    matches!(chars.next(), Some('\0'..='\x1f' | '\x7f'..='\u{9f}')) && chars.next().is_none()
+}
 
 /// Pressure normalized to the closed interval `[0, 1]`.
 ///
@@ -75,18 +86,84 @@ pub struct StylusMetadata {
     pub barrel_button: bool,
 }
 
+/// Flutter-style contact measurements supplied by the pointer source.
+/// Distances and radii are in logical pixels, orientation and tilt in radians.
+/// Pressure bounds describe the source rather than the normalized force used
+/// for gesture thresholds; enter and exit events retain those bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerContactMetadata {
+    /// Raw pressure in device units, independent of normalized gesture force.
+    pub raw_pressure: Option<f32>,
+    pub pressure_min: f32,
+    pub pressure_max: f32,
+    pub distance: f32,
+    pub distance_max: f32,
+    pub size: f32,
+    pub radius_major: f32,
+    pub radius_minor: f32,
+    pub radius_min: f32,
+    pub radius_max: f32,
+    pub orientation: f32,
+    pub tilt: f32,
+    pub obscured: bool,
+}
+
+impl PointerContactMetadata {
+    /// Pointer defaults when no backend measurement is supplied.
+    pub const DEFAULT: Self = Self {
+        raw_pressure: None,
+        pressure_min: 1.0,
+        pressure_max: 1.0,
+        distance: 0.0,
+        distance_max: 0.0,
+        size: 0.0,
+        radius_major: 0.0,
+        radius_minor: 0.0,
+        radius_min: 0.0,
+        radius_max: 0.0,
+        orientation: 0.0,
+        tilt: 0.0,
+        obscured: false,
+    };
+}
+
+impl Default for PointerContactMetadata {
+    fn default() -> Self {
+        Self::DEFAULT
+    }
+}
+
 /// Optional high-fidelity data attached to one pointer sample.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PointerSampleMetadata {
     pub pressure: Option<NormalizedPressure>,
     pub stylus: Option<StylusMetadata>,
+    pub contact: PointerContactMetadata,
 }
 
 impl PointerSampleMetadata {
     pub const EMPTY: Self = Self {
         pressure: None,
         stylus: None,
+        contact: PointerContactMetadata::DEFAULT,
     };
+
+    /// Builds the original normalized-pressure and stylus sample.
+    #[must_use]
+    pub const fn new(pressure: Option<NormalizedPressure>, stylus: Option<StylusMetadata>) -> Self {
+        Self {
+            pressure,
+            stylus,
+            ..Self::EMPTY
+        }
+    }
+
+    /// Replaces the source contact metadata without modifying normalized force.
+    #[must_use]
+    pub const fn with_contact(mut self, contact: PointerContactMetadata) -> Self {
+        self.contact = contact;
+        self
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -104,6 +181,34 @@ pub enum TrackpadGestureKind {
     Pan,
     SmartMagnify,
     Pressure,
+}
+
+/// Phase of the absolute pointer pan/zoom protocol.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PointerPanZoomPhase {
+    Start,
+    Update {
+        /// Translation relative to the gesture's start, in global coordinates.
+        pan: Offset,
+        /// Multiplicative scale relative to the gesture's start (initially 1).
+        scale: f32,
+        /// Rotation in radians relative to the gesture's start.
+        rotation: f32,
+    },
+    End,
+}
+
+/// A trackpad gesture stream. Unlike a platform delta, each update describes
+/// the full motion since Start; do not sum successive updates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointerPanZoomEvent {
+    pub device: u64,
+    pub pointer: u64,
+    pub position: Offset,
+    pub phase: PointerPanZoomPhase,
+    /// Timestamp from the same monotonic clock as the runtime.
+    pub time: crate::time::Instant,
+    pub synthesized: bool,
 }
 
 /// Aggregate native trackpad gesture. These events deliberately do not contain
@@ -204,6 +309,68 @@ pub enum PointerDeviceKind {
     Unknown,
 }
 
+/// Flutter's `DeviceGestureSettings` (`gestures/gesture_settings.dart`):
+/// platform gesture tolerances in logical pixels. A `None` slop keeps the
+/// framework default (`kTouchSlop`, `kPanSlop`), which is what Flutter's
+/// desktop and web embedders report.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DeviceGestureSettings {
+    /// Flutter `touchSlop`: how far a touch may move before it counts as a
+    /// drag.
+    pub touch_slop: Option<f32>,
+}
+
+impl std::hash::Hash for DeviceGestureSettings {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // PartialEq treats positive and negative zero as equal.
+        let bits = self
+            .touch_slop
+            .map(|value| if value == 0. { 0 } else { value.to_bits() });
+        std::hash::Hash::hash(&bits, state);
+    }
+}
+
+impl DeviceGestureSettings {
+    /// Settings with the given touch slop.
+    #[must_use]
+    pub const fn new(touch_slop: Option<f32>) -> Self {
+        Self { touch_slop }
+    }
+
+    /// Flutter `DeviceGestureSettings.fromView`: converts the view's
+    /// physical touch slop to logical pixels. A missing, non-finite or
+    /// negative slop, or an invalid ratio, leaves the default.
+    #[must_use]
+    pub fn from_physical(physical_touch_slop: Option<f32>, device_pixel_ratio: f64) -> Self {
+        let touch_slop = physical_touch_slop.and_then(|slop| {
+            let ratio = device_pixel_ratio as f32;
+            (slop.is_finite() && slop >= 0.0 && ratio.is_finite() && ratio > 0.0)
+                .then_some(slop / ratio)
+        });
+        Self { touch_slop }
+    }
+
+    /// Flutter `panSlop`: twice the touch slop, when one is set.
+    #[must_use]
+    pub fn pan_slop(self) -> Option<f32> {
+        self.touch_slop.map(|slop| slop * 2.0)
+    }
+}
+
+/// Flutter `DragStartBehavior`: where a drag or scale gesture measures its
+/// starting point from.
+///
+/// Widgets default to [`Self::Start`]; Flutter's bare `ScaleGestureRecognizer`
+/// defaults to [`Self::Down`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum DragStartBehavior {
+    /// Measure from where the gesture was accepted (after any slop).
+    #[default]
+    Start,
+    /// Measure from where the pointer first went down.
+    Down,
+}
+
 /// Edge/corner selected for a compositor-owned native window resize gesture.
 ///
 /// This lives in `incular-core` because retained widgets can describe resize
@@ -260,6 +427,13 @@ pub enum ImeEvent {
         selection: Option<(usize, usize)>,
     },
     Commit(String),
+    /// A selection-only update from a browser read-only client. Positions
+    /// are ordered base/extent UTF-16 offsets, not Rust byte indices.
+    ReadOnlySelection {
+        client: u64,
+        base: usize,
+        extent: usize,
+    },
     End,
 }
 
@@ -301,7 +475,16 @@ pub enum InputEvent {
     /// Native aggregate trackpad gesture. No fake pointer contacts are created
     /// from this event.
     TrackpadGesture(TrackpadGesture),
+    /// Correlated trackpad pan/zoom reported with a real position and
+    /// absolute motion by an adapter that supports this protocol.
+    PointerPanZoom(PointerPanZoomEvent),
+    /// Wheel input whose location comes from the latest pointer sample.
     Scroll {
+        delta: Offset,
+    },
+    /// Wheel input with a location reported by the platform, in logical pixels.
+    ScrollAt {
+        position: Offset,
         delta: Offset,
     },
     Key(KeyboardEvent),

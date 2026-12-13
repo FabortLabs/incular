@@ -1,54 +1,52 @@
-//! iOS platform integration for Incular.
+//! iOS embedder for Incular.
 //!
-//! UIKit lifecycle, touch and gesture input, safe areas, system UI,
-//! accessibility, and native resource access will be introduced here.
+//! `run_application` registers Incular's UIKit classes and starts
+//! `UIApplicationMain` from the app's own `main`. The generated `Info.plist`
+//! names `IncularSceneDelegate` as the scene delegate; each scene gets a
+//! window whose root view is a `CAMetalLayer`-backed `IncularView`. Touches,
+//! safe-area insets, scene lifecycle and a `CADisplayLink` frame pump drive a
+//! `incular_mobile::MobileEngine` on the main thread.
 
-use incular_accessibility::{
-    MobileAccessibilityProjection, MobileAccessibilityUpdate, SemanticAction,
-    SemanticActionRequest, SemanticsTree,
-};
+mod accessibility;
+#[cfg(target_os = "ios")]
+mod shell;
 
-/// iOS-facing accessibility adapter. UIKit/SwiftUI bridges consume the same
-/// stable-node update contract as Android, while actions are validated against
-/// the retained semantic snapshot before reaching the runtime.
-#[derive(Default)]
-pub struct IosAccessibilityAdapter {
-    projection: MobileAccessibilityProjection,
-}
+pub use accessibility::IosAccessibilityAdapter;
 
-impl IosAccessibilityAdapter {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
+use std::fmt;
+
+/// Runs the UIKit application on the calling main thread. On iOS this never
+/// returns: UIKit owns the process until it exits.
+///
+/// # Errors
+///
+/// Returns [`RunError::UnsupportedTarget`] when called on another target.
+pub fn run_application(application: incular_runtime::Application) -> Result<(), RunError> {
+    #[cfg(target_os = "ios")]
+    {
+        shell::run(application)
     }
-
-    pub fn activate(&mut self) {
-        self.projection.activate();
-    }
-
-    pub fn deactivate(&mut self) {
-        self.projection.deactivate();
-    }
-
-    pub fn sync(&mut self, tree: &SemanticsTree) -> Option<MobileAccessibilityUpdate> {
-        self.projection.sync(tree)
-    }
-
-    pub fn action(
-        &mut self,
-        native_id: u64,
-        action: SemanticAction,
-    ) -> Option<SemanticActionRequest> {
-        self.projection.translate_action(native_id, action)
-    }
-
-    #[must_use]
-    pub fn diagnostics(&self) -> incular_accessibility::AccessibilityDiagnostics {
-        self.projection.diagnostics()
-    }
-
-    #[must_use]
-    pub fn native_node_id(&self, node: incular_accessibility::SemanticNodeId) -> Option<u64> {
-        self.projection.native_node_id(node)
+    #[cfg(not(target_os = "ios"))]
+    {
+        drop(application);
+        Err(RunError::UnsupportedTarget)
     }
 }
+
+/// Errors starting an application on iOS.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum RunError {
+    /// The iOS embedder only runs on iOS targets.
+    UnsupportedTarget,
+}
+
+impl fmt::Display for RunError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedTarget => formatter.write_str("the iOS embedder only runs on iOS"),
+        }
+    }
+}
+
+impl std::error::Error for RunError {}

@@ -52,28 +52,20 @@ pub enum InvariantCategory {
 }
 
 #[doc(hidden)]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error(
+    "{:?}: {}{}{}",
+    .category,
+    .description,
+    .element.map_or_else(String::new, |element| format!(" element={element:?}")),
+    .render.map_or_else(String::new, |render| format!(" render={render:?}"))
+)]
 pub struct InvariantViolation {
     pub category: InvariantCategory,
     pub description: String,
     pub element: Option<ElementId>,
     pub render: Option<RenderObjectId>,
 }
-
-impl std::fmt::Display for InvariantViolation {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(formatter, "{:?}: {}", self.category, self.description)?;
-        if let Some(element) = self.element {
-            write!(formatter, " element={element:?}")?;
-        }
-        if let Some(render) = self.render {
-            write!(formatter, " render={render:?}")?;
-        }
-        Ok(())
-    }
-}
-
-impl std::error::Error for InvariantViolation {}
 
 impl WidgetTree {
     #[inline]
@@ -414,9 +406,17 @@ impl WidgetTree {
             })
         });
         let render_context = render.and_then(|id| {
-            self.renders
-                .get(id.0)
-                .map(|node| format!("kind={:?} parent={:?}", node.object.kind, node.parent))
+            self.renders.get(id.0).map(|node| {
+                let owner = self.element_for_render(id);
+                let widget = owner
+                    .and_then(|id| self.elements.get(id.0))
+                    .map(|e| e.widget.type_());
+                format!(
+                    "owner={owner:?} widget={widget:?} parent={:?} children={}",
+                    node.parent,
+                    node.children.len()
+                )
+            })
         });
         panic!(
             "Incular retained-tree invariant violation [{category:?}]: {description}; phase={}; element={element:?} {}; render={render:?} {}; path=[{}]",
@@ -634,7 +634,59 @@ impl WidgetTree {
                     Some(id),
                 ));
             }
-            for layer in render.object.layers.owned_ids().into_iter().flatten() {
+            // Paint enters only subtrees marked as needing it, so a pending
+            // paint the ancestors do not record would never be painted.
+            let parent_unmarked = render
+                .parent
+                .and_then(|parent_id| {
+                    self.renders
+                        .get(parent_id.0)
+                        .map(|parent| (parent_id, parent))
+                })
+                .is_some_and(|(parent_id, parent)| {
+                    !parent.subtree_needs_paint
+                        && !self.parks_hidden_child_paint(parent_id, parent.object.kind())
+                        && !parent.sliver_scope_hides_paint()
+                        && {
+                            let visited = super::painting::visible_paint_children(parent);
+                            // A hidden IndexedStack child can keep a dirty picture
+                            // without its parent staying dirty; it isn't traversed
+                            // until selected. Avoid a scan for ordinary parents.
+                            visited.len() == parent.children.len() || visited.contains(&id)
+                        }
+                });
+            // Parked and cache-only sliver children deliberately keep
+            // their pending paint outside the parent's paint traversal.
+            // Nonpainting proxy branches likewise park pending paint
+            // until reveal, without passing it to their visible ancestors.
+            if !self.parks_hidden_child_paint(id, render.object.kind())
+                && !render.sliver_scope_hides_paint()
+                && ((render.dirty.contains(DirtyFlags::PAINT) && !render.subtree_needs_paint)
+                    || (render.participates_in_paint()
+                        && render.subtree_needs_paint
+                        && parent_unmarked))
+            {
+                return Err(Self::invariant_error(
+                    InvariantCategory::Compositor,
+                    "pending paint is not recorded on every ancestor",
+                    render_owners.get(&id).copied(),
+                    Some(id),
+                ));
+            }
+            let layers = &render.object.layers;
+            let mut dead_filter_layer = None;
+            layers.visit_image_filter_layer_ids(|layer| {
+                if !self.compositor.contains(layer) {
+                    dead_filter_layer = Some(layer);
+                }
+            });
+            for layer in layers
+                .owned_ids()
+                .into_iter()
+                .flatten()
+                .chain(layers.paragraph_handle_layer_ids())
+                .chain(dead_filter_layer)
+            {
                 if !self.compositor.contains(layer) {
                     return Err(Self::invariant_error(
                         InvariantCategory::Compositor,
@@ -715,7 +767,7 @@ impl WidgetTree {
         }
 
         let live = |id: &ElementId| self.elements.contains(id.0);
-        if let Some((&_, &element)) = self.pointer_captures.iter().find(|(_, id)| !live(id)) {
+        if let Some((&_, &element)) = self.input.pointer_captures.iter().find(|(_, id)| !live(id)) {
             return Err(Self::invariant_error(
                 InvariantCategory::Interaction,
                 "pointer capture references a dead element",
@@ -723,7 +775,7 @@ impl WidgetTree {
                 None,
             ));
         }
-        for active in self.active_gestures.values() {
+        for active in self.input.active_gestures.values() {
             if !live(&active.element) || active.members.iter().any(|member| !live(&member.element))
             {
                 return Err(Self::invariant_error(
@@ -734,7 +786,7 @@ impl WidgetTree {
                 ));
             }
         }
-        for active in self.raw_gesture_streams.values() {
+        for active in self.input.raw_gesture_streams.values() {
             if !live(&active.element) || active.members.iter().any(|member| !live(&member.element))
             {
                 return Err(Self::invariant_error(
@@ -745,24 +797,64 @@ impl WidgetTree {
                 ));
             }
         }
-        for route in self
+        if let Some(element) = self
+            .input
             .raw_pointer_routes
             .values()
-            .chain(self.mouse_hover.values())
+            .flat_map(|route| {
+                route
+                    .listeners
+                    .iter()
+                    .map(|entry| entry.element)
+                    .chain(route.tap_path.iter().copied())
+            })
+            .chain(
+                self.input
+                    .mouse_hover
+                    .values()
+                    .flatten()
+                    // Literal spans own their exit callback and may finish
+                    // after their paragraph no longer exists.
+                    .filter(|entry| entry.span.is_none())
+                    .map(|entry| entry.element),
+            )
+            .find(|id| !live(id))
         {
-            if let Some(element) = route.iter().find(|id| !live(id)) {
+            return Err(Self::invariant_error(
+                InvariantCategory::Interaction,
+                "pointer route references a dead element",
+                Some(element),
+                None,
+            ));
+        }
+        for drag in self.input.active_drags.values() {
+            if drag.source_element.is_none() && drag.feedback_host.is_none() {
                 return Err(Self::invariant_error(
                     InvariantCategory::Interaction,
-                    "pointer route references a dead element",
-                    Some(*element),
+                    "active drag has neither a source nor an overlay host",
+                    None,
+                    None,
+                ));
+            }
+            if let Some(element) = drag
+                .source_element
+                .into_iter()
+                .chain(drag.feedback_host)
+                .find(|element| !live(element))
+            {
+                return Err(Self::invariant_error(
+                    InvariantCategory::Interaction,
+                    "active drag source or overlay host references a dead element",
+                    Some(element),
                     None,
                 ));
             }
         }
         if let Some((element, _)) = self
+            .input
             .active_drags
             .values()
-            .filter_map(|drag| drag.target.as_ref())
+            .flat_map(|drag| drag.target.iter().chain(&drag.entered))
             .find(|(element, _)| !live(element))
         {
             return Err(Self::invariant_error(
@@ -772,7 +864,7 @@ impl WidgetTree {
                 None,
             ));
         }
-        if let Some(active) = self.active_external_drop.as_ref()
+        if let Some(active) = self.input.active_external_drop.as_ref()
             && !live(&active.element)
         {
             return Err(Self::invariant_error(
@@ -782,7 +874,7 @@ impl WidgetTree {
                 None,
             ));
         }
-        if let Some(element) = self.scale_gestures.keys().find(|id| !live(id)) {
+        if let Some(element) = self.input.scale_gestures.keys().find(|id| !live(id)) {
             return Err(Self::invariant_error(
                 InvariantCategory::Interaction,
                 "scale gesture registry references a dead element",
@@ -790,7 +882,7 @@ impl WidgetTree {
                 None,
             ));
         }
-        if let Some(drag) = &self.scrollbar_drag
+        if let Some(drag) = &self.input.scrollbar_drag
             && !self.renders.contains(drag.render.0)
         {
             return Err(Self::invariant_error(
@@ -799,6 +891,24 @@ impl WidgetTree {
                 None,
                 Some(drag.render),
             ));
+        }
+        for render in [
+            self.input
+                .explicit_scrollbar_press
+                .map(|press| press.render()),
+            self.input.explicit_scrollbar_hover,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if !self.renders.contains(render.0) {
+                return Err(Self::invariant_error(
+                    InvariantCategory::Interaction,
+                    "explicit scrollbar input references a dead render object",
+                    None,
+                    Some(render),
+                ));
+            }
         }
         for selection in self.static_selections.values() {
             for element in [

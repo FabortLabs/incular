@@ -10,6 +10,19 @@ their stable Cargo target names:
 cargo run -p incular --example counter
 ```
 
+`hot_reload` is the one exception. It is its own package, because live patching
+only works for a served package that nothing else depends on. Run it under the
+Dioxus CLI and edit `hot_reload/main.rs` while the window is open:
+
+```text
+dx serve --hot-patch --windows -p incular-hot-reload-example
+```
+
+Each example owns its visual styling in its own source. The galleries use
+different warm light, ocean, green, plum, and charcoal palettes so they have
+individual identities. Color, gradient, and opacity demonstrations retain
+their illustrative swatches. These choices do not change framework defaults.
+
 The API-focused examples demonstrate both construction styles:
 
 - `core_defaults` uses `Container::new()` with fluent setters alongside
@@ -83,6 +96,13 @@ Additional visual feature demos:
   stack, and a stable auxiliary inspector window. It prints the development
   snapshot path; close and relaunch to verify reconstruction, or use Reset to
   start a clean next session.
+
+- `cargo run -p incular --example devtools_playground --features devtools` — one
+  app that exercises every part of Incular DevTools: continuous animation for
+  FPS and animation speed, jank / rebuild-storm / repaint-only toggles, editable
+  widgets keyed `edit-*`, named editable signals, layout, scroll, text and
+  semantics pages. Start it with `INCULAR_DEVTOOLS=1` or `--devtools`;
+  `INCULAR_PLAYGROUND_SECTION=jank` opens a page directly.
 
 ## Example QA
 

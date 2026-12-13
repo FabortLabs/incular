@@ -1,15 +1,16 @@
 //! Stack, Positioned, and IndexedStack layout contracts.
 //!
 //! Conflict policy (owned by `incular-layout`, pinned here): left
-//! wins over right and top wins over bottom; a single edge bounds
-//! measurement loosely while opposing edges derive the algorithm
-//! size; the child keeps its measured size, so drawing may differ
-//! from the algorithm size; non-finite edges are dropped as unset
-//! and negative edges are meaningful offsets, not invalid dimensions.
+//! wins over right and top wins over bottom; a single edge positions
+//! the child while opposing edges tighten its extent. Unspecified axes
+//! stay unbounded. Non-finite edges are dropped as unset,
+//! negative edges remain offsets, and negative dimensions tighten to zero.
 //! Clip behavior is covered by the clip ledger and not re-tested here.
 
 use incular_config::{Alignment, Constraints, StackFit};
 use incular_core::{Color, Offset, Size};
+#[cfg(debug_assertions)]
+use incular_widgets::internal::TreeError;
 use incular_widgets::{
     Focus, FocusNode, IndexedStack, Positioned, Stack, Text, UnconstrainedBox, Widget,
     internal::{ActionId, ElementId, WidgetTree, action},
@@ -154,8 +155,7 @@ fn positioned_negative_edges_are_meaningful_offsets() {
     let second = tree.children(kids[1]).expect("child")[0];
     assert_eq!(bounds_of(&tree, second).0, -5.);
 
-    // A negative width is invalid and dropped, so the child measures its
-    // intrinsic size instead.
+    // Unlike a negative offset, a negative explicit width tightens to zero.
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
@@ -168,7 +168,7 @@ fn positioned_negative_edges_are_meaningful_offsets() {
     layout_tight(&mut tree, 200., 200.);
     let child = stack_kids(&tree, root)[0];
     let inner = tree.children(child).expect("child")[0];
-    assert_eq!(bounds_of(&tree, inner).2, 25.);
+    assert_eq!(bounds_of(&tree, inner).2, 0.);
 }
 
 #[test]
@@ -329,8 +329,8 @@ fn indexed_stack_switches_active_child() {
     let mut tree = WidgetTree::new();
     tree.mount(
         IndexedStack::new([
-            Widget::from(Text::new("first")),
-            Widget::from(Text::new("second")),
+            Widget::from(Text::new("first").text_direction(incular_widgets::TextDirection::Ltr)),
+            Widget::from(Text::new("second").text_direction(incular_widgets::TextDirection::Ltr)),
         ])
         .index(1)
         .into(),
@@ -433,7 +433,13 @@ fn indexed_stack_clip_layers_follow_clip_behavior() {
     };
 
     let build = |clip| {
-        IndexedStack::new([white_box(40., 40.), white_box(80., 80.)])
+        let overflow: Widget = Positioned::new(white_box(80., 80.))
+            .left(50.)
+            .top(0.)
+            .width(80.)
+            .height(80.)
+            .into();
+        IndexedStack::new([white_box(40., 40.), overflow])
             .index(1)
             .clip_behavior(clip)
     };
@@ -454,8 +460,24 @@ fn indexed_stack_clip_layers_follow_clip_behavior() {
         clip_rects(&tree.paint()).is_empty(),
         "Clip::None paints none"
     );
-    assert_eq!(tree.diagnostics().layouts, layouts + 1);
+    assert_eq!(
+        tree.diagnostics().layouts,
+        layouts,
+        "clip-only updates must not revisit layout"
+    );
     assert_eq!(bounds_of(&tree, stack_kids(&tree, root)[1]).2, 80.);
+
+    tree.update(root, build(Clip::HardEdge).into())
+        .expect("reattach the clip stage");
+    layout_tight(&mut tree, 100., 100.);
+    assert_eq!(clip_rects(&tree.paint()), clipped);
+
+    let fitting = IndexedStack::new([white_box(40., 40.), white_box(80., 80.)])
+        .index(1)
+        .clip_behavior(Clip::HardEdge);
+    tree.update(root, fitting.into()).expect("all children fit");
+    layout_tight(&mut tree, 100., 100.);
+    assert!(clip_rects(&tree.paint()).is_empty());
 }
 
 #[test]
@@ -491,27 +513,21 @@ fn indexed_stack_active_child_overflow_hits_within_parent() {
 }
 
 #[test]
-fn indexed_stack_out_of_range_hides_gracefully() {
+fn indexed_stack_no_selection_hides_gracefully() {
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
             IndexedStack::new([white_box(60., 40.), white_box(30., 20.)])
-                .index(9)
+                .index(None)
                 .into(),
         )
         .expect("mount");
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
     // Layout still measures every child; paint, traversal, and
-    // semantics see none. Hit testing treats the stack like an empty
-    // container: the stack element itself resolves, with no action.
+    // semantics see none. A null selection has no hit target.
     assert_eq!(bounds_of(&tree, root).2, 60.);
-    let hit = tree.hit_test(Offset::new(10., 10.)).expect("stack hit");
-    assert_eq!(tree.element_for_render(hit), Some(root));
-    assert_eq!(
-        tree.action_for_element(tree.element_for_render(hit).expect("element")),
-        None
-    );
+    assert_eq!(tree.hit_test(Offset::new(10., 10.)), None);
     assert!(tree.focusable_elements().is_empty());
     tree.update_semantics();
     assert!(tree.semantics_debug_dump().is_empty());
@@ -652,12 +668,12 @@ fn indexed_stack_active_child_removal_and_keyed_reorder() {
     assert_eq!(reordered, vec![before[1], before[0]]);
     assert_eq!(hit_action(&tree), Some(ActionId(2)));
 
-    // Removing the active child: delivery follows the index to the
-    // survivor and the removed identity is gone.
+    // Removing the active child with no replacement selection still keeps
+    // the surviving keyed child mounted.
     tree.update(
         root,
         IndexedStack::new([action(Size::new(60., 40.), Color::WHITE, ActionId(1)).with_key(1u64)])
-            .index(1)
+            .index(None)
             .into(),
     )
     .expect("remove active child");
@@ -665,13 +681,12 @@ fn indexed_stack_active_child_removal_and_keyed_reorder() {
         .expect("layout");
     let survivors = stack_kids(&tree, root);
     assert_eq!(survivors, vec![before[0]]);
-    // Index 1 names nothing now: the stack itself resolves the hit.
-    let hit = tree.hit_test(Offset::new(10., 10.)).expect("stack hit");
-    assert_eq!(tree.element_for_render(hit), Some(root));
+    // Nothing is selected, so nothing is hit.
+    assert_eq!(tree.hit_test(Offset::new(10., 10.)), None);
 }
 
 #[test]
-fn indexed_stack_out_of_range_then_valid_restores_delivery() {
+fn indexed_stack_no_selection_then_valid_restores_delivery() {
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
@@ -692,17 +707,17 @@ fn indexed_stack_out_of_range_then_valid_restores_delivery() {
     };
     assert_eq!(hit_action(&tree), Some(ActionId(1)));
 
-    // Out of range hides every child but measures them and keeps identity.
+    // No selection hides every child but measures them and keeps identity.
     tree.update(
         root,
         IndexedStack::new([
             action(Size::new(60., 40.), Color::WHITE, ActionId(1)),
             action(Size::new(30., 20.), Color::WHITE, ActionId(2)),
         ])
-        .index(9)
+        .index(None)
         .into(),
     )
-    .expect("index out of range");
+    .expect("clear selected index");
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
     assert_eq!(stack_kids(&tree, root), kids);
@@ -710,7 +725,7 @@ fn indexed_stack_out_of_range_then_valid_restores_delivery() {
     tree.update_semantics();
     assert!(tree.semantics_debug_dump().is_empty());
 
-    // Back in range: the same retained child delivers again.
+    // Select the same retained child again.
     tree.update(
         root,
         IndexedStack::new([
@@ -720,7 +735,7 @@ fn indexed_stack_out_of_range_then_valid_restores_delivery() {
         .index(1)
         .into(),
     )
-    .expect("index back in range");
+    .expect("select retained child");
     tree.layout(Constraints::loose(Size::new(200., 200.)))
         .expect("layout");
     assert_eq!(stack_kids(&tree, root), kids);
@@ -741,7 +756,11 @@ fn indexed_stack_inactive_child_size_change_applies_on_selection() {
         .mount(
             IndexedStack::new([
                 white_box(60., 40.),
-                Widget::from(EditableText::new(controller.clone()).multiline(true)),
+                Widget::from(
+                    EditableText::new(controller.clone())
+                        .text_direction(incular_widgets::TextDirection::Ltr)
+                        .multiline(true),
+                ),
             ])
             .index(1)
             .into(),
@@ -756,7 +775,11 @@ fn indexed_stack_inactive_child_size_change_applies_on_selection() {
         root,
         IndexedStack::new([
             white_box(60., 40.),
-            Widget::from(EditableText::new(controller.clone()).multiline(true)),
+            Widget::from(
+                EditableText::new(controller.clone())
+                    .text_direction(incular_widgets::TextDirection::Ltr)
+                    .multiline(true),
+            ),
         ])
         .index(0)
         .into(),
@@ -774,7 +797,11 @@ fn indexed_stack_inactive_child_size_change_applies_on_selection() {
         root,
         IndexedStack::new([
             white_box(60., 40.),
-            Widget::from(EditableText::new(controller.clone()).multiline(true)),
+            Widget::from(
+                EditableText::new(controller.clone())
+                    .text_direction(incular_widgets::TextDirection::Ltr)
+                    .multiline(true),
+            ),
         ])
         .index(1)
         .into(),
@@ -948,4 +975,43 @@ fn stack_identical_reapplication_bails_out() {
     assert_eq!(after.layouts, before.layouts);
     assert_eq!(after.paints, before.paints);
     assert_eq!(after.composites, before.composites);
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn invalid_index_update_keeps_the_current_retained_selection() {
+    let mut tree = WidgetTree::new();
+    let descriptor = |index| {
+        IndexedStack::new([
+            action(Size::new(60., 40.), Color::WHITE, ActionId(1)).with_key(1u64),
+            action(Size::new(30., 20.), Color::WHITE, ActionId(2)).with_key(2u64),
+        ])
+        .index(index)
+    };
+    let root = tree.mount(descriptor(0).into()).unwrap();
+    let constraints = Constraints::loose(Size::new(200., 200.));
+    tree.layout(constraints).unwrap();
+    let original = stack_kids(&tree, root);
+
+    assert!(matches!(
+        tree.update(root, descriptor(2).into()),
+        Err(TreeError::InvalidWidgetConfiguration {
+            widget: "IndexedStack",
+            ..
+        })
+    ));
+    tree.layout(constraints).unwrap();
+    assert_eq!(stack_kids(&tree, root), original);
+    let hit = tree.hit_test(Offset::new(10., 10.)).unwrap();
+    assert_eq!(
+        tree.action_for_element(tree.element_for_render(hit).unwrap()),
+        Some(ActionId(1)),
+    );
+    assert!(matches!(
+        WidgetTree::new().mount(IndexedStack::default().index(1).into()),
+        Err(TreeError::InvalidWidgetConfiguration {
+            widget: "IndexedStack",
+            ..
+        })
+    ));
 }

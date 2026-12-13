@@ -9,15 +9,19 @@
 //! unsupported capability without pretending that menus were installed.
 
 use super::{SizedBox, Widget};
+use incular_core::{
+    DiagnosticsNode, DiagnosticsProperty, ErrorDescription, FlutterError, FlutterErrorDetails,
+    IdGenerator,
+};
+use incular_gestures::{CommandId, ErasedIntent, Intent};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     fmt,
     rc::{Rc, Weak},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-static NEXT_MENU_OWNER: AtomicU64 = AtomicU64::new(1);
+static NEXT_MENU_OWNER: IdGenerator = IdGenerator::new();
 
 /// Stable identity for a platform menu command.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -60,11 +64,7 @@ pub struct MenuOwnerId(u64);
 impl MenuOwnerId {
     #[must_use]
     pub fn new() -> Self {
-        Self(
-            NEXT_MENU_OWNER
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                .expect("platform menu owner identity space exhausted"),
-        )
+        Self(NEXT_MENU_OWNER.next())
     }
 
     #[must_use]
@@ -79,34 +79,14 @@ impl Default for MenuOwnerId {
     }
 }
 
-/// Portable modifier flags for a platform menu shortcut.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct ShortcutModifiers(u8);
-
-impl ShortcutModifiers {
-    pub const ALT: Self = Self(1 << 0);
-    pub const CONTROL: Self = Self(1 << 1);
-    pub const META: Self = Self(1 << 2);
-    pub const SHIFT: Self = Self(1 << 3);
-
-    #[must_use]
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-
-    #[must_use]
-    pub const fn bits(self) -> u8 {
-        self.0
-    }
-
-    #[must_use]
-    pub const fn contains(self, other: Self) -> bool {
-        self.0 & other.0 == other.0
-    }
-
-    #[must_use]
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
+bitflags::bitflags! {
+    /// Portable modifier flags for a platform menu shortcut.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct ShortcutModifiers: u8 {
+        const ALT = 1 << 0;
+        const CONTROL = 1 << 1;
+        const META = 1 << 2;
+        const SHIFT = 1 << 3;
     }
 }
 
@@ -133,6 +113,16 @@ impl PlatformMenuShortcut {
     }
 }
 
+#[derive(Clone)]
+enum MenuSelection {
+    Callback(Rc<dyn Fn()>),
+    Intent(ErasedIntent),
+}
+
+/// Resolves a type-erased menu command in the live retained focus context.
+#[derive(Clone)]
+pub(crate) struct PlatformMenuIntentSink(pub(crate) Rc<dyn Fn(ErasedIntent)>);
+
 /// A selectable platform menu item.
 pub struct PlatformMenuItem {
     id: Option<MenuItemId>,
@@ -140,7 +130,7 @@ pub struct PlatformMenuItem {
     tooltip: Option<String>,
     shortcut: Option<PlatformMenuShortcut>,
     enabled: bool,
-    on_selected: Option<Rc<dyn Fn()>>,
+    selection: Option<MenuSelection>,
 }
 
 impl Clone for PlatformMenuItem {
@@ -151,7 +141,7 @@ impl Clone for PlatformMenuItem {
             tooltip: self.tooltip.clone(),
             shortcut: self.shortcut.clone(),
             enabled: self.enabled,
-            on_selected: self.on_selected.clone(),
+            selection: self.selection.clone(),
         }
     }
 }
@@ -165,14 +155,22 @@ impl fmt::Debug for PlatformMenuItem {
             .field("tooltip", &self.tooltip)
             .field("shortcut", &self.shortcut)
             .field("enabled", &self.enabled)
-            .field("has_callback", &self.on_selected.is_some())
+            .field(
+                "has_callback",
+                &matches!(self.selection, Some(MenuSelection::Callback(_))),
+            )
+            .field(
+                "has_intent",
+                &matches!(self.selection, Some(MenuSelection::Intent(_))),
+            )
             .finish()
     }
 }
 
 impl PlatformMenuItem {
-    /// Creates an enabled item with no callback.  A callback can be attached
-    /// with [`Self::on_selected`]; no callback is intentionally disabled.
+    /// Creates an item with no selection handler. It is disabled until it
+    /// has either an [`on_selected`](Self::on_selected) callback or an
+    /// [`on_selected_intent`](Self::on_selected_intent) command.
     #[must_use]
     pub fn new(label: impl Into<String>) -> Self {
         Self {
@@ -181,8 +179,46 @@ impl PlatformMenuItem {
             tooltip: None,
             shortcut: None,
             enabled: true,
-            on_selected: None,
+            selection: None,
         }
+    }
+
+    /// Describes the command that the developer configured, including
+    /// whether the backend can dispatch it.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        let mut properties = vec![menu_string("label", &self.label)];
+        if let Some(tooltip) = &self.tooltip {
+            properties.push(menu_string("tooltip", tooltip));
+        }
+        if let Some(shortcut) = &self.shortcut {
+            let mut keys = Vec::new();
+            for (flag, name) in [
+                (ShortcutModifiers::CONTROL, "Control"),
+                (ShortcutModifiers::ALT, "Alt"),
+                (ShortcutModifiers::META, "Meta"),
+                (ShortcutModifiers::SHIFT, "Shift"),
+            ] {
+                if shortcut.modifiers.contains(flag) {
+                    keys.push(name);
+                }
+            }
+            keys.push(&shortcut.key);
+            properties.push(DiagnosticsNode::property(&DiagnosticsProperty::new(
+                "shortcut",
+                Some(keys.join(" + ")),
+            )));
+        }
+        properties.push(disabled_menu_flag(self.can_dispatch()));
+        DiagnosticsNode::new(
+            format!("PlatformMenuItem({})", self.label),
+            "PlatformMenuItem",
+        )
+        .with_properties(properties)
+    }
+
+    fn can_dispatch(&self) -> bool {
+        self.enabled && self.selection.is_some()
     }
 
     #[must_use]
@@ -203,9 +239,19 @@ impl PlatformMenuItem {
         self
     }
 
+    /// Runs a callback when selected, replacing any previously set intent.
     #[must_use]
     pub fn on_selected(mut self, callback: impl Fn() + 'static) -> Self {
-        self.on_selected = Some(Rc::new(callback));
+        self.selection = Some(MenuSelection::Callback(Rc::new(callback)));
+        self
+    }
+
+    /// Invokes an action using the primary focus at selection time, rather
+    /// than an action captured when the menu was installed. This replaces
+    /// any callback previously supplied by [Self::on_selected].
+    #[must_use]
+    pub fn on_selected_intent<C: CommandId>(mut self, intent: Intent<C>) -> Self {
+        self.selection = Some(MenuSelection::Intent(ErasedIntent::from_intent(&intent)));
         self
     }
 
@@ -231,7 +277,7 @@ impl PlatformMenuItem {
     }
 }
 
-/// A group of leaf menu items.
+/// A group of leaf menu items separated from adjacent items by dividers.
 #[derive(Clone, Debug)]
 pub struct PlatformMenuItemGroup {
     items: Vec<PlatformMenuItem>,
@@ -342,6 +388,39 @@ impl PlatformMenu {
         )
     }
 
+    /// Describes this submenu and its configured children before native
+    /// separators and IDs are generated.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        let children = self
+            .entries
+            .iter()
+            .map(|entry| match entry {
+                PlatformMenuEntry::Menu(menu) => menu.diagnostics(),
+                PlatformMenuEntry::Item(item) => item.diagnostics(),
+                PlatformMenuEntry::Group(group) => {
+                    DiagnosticsNode::new("PlatformMenuItemGroup", "PlatformMenuItemGroup")
+                        .with_children(
+                            group
+                                .items
+                                .iter()
+                                .map(PlatformMenuItem::diagnostics)
+                                .collect(),
+                        )
+                }
+                PlatformMenuEntry::Divider => {
+                    DiagnosticsNode::new("PlatformMenuDivider", "PlatformMenuDivider")
+                }
+            })
+            .collect();
+        DiagnosticsNode::new("PlatformMenu", "PlatformMenu")
+            .with_properties(vec![
+                menu_string("label", &self.label),
+                disabled_menu_flag(!self.entries.is_empty()),
+            ])
+            .with_children(children)
+    }
+
     #[must_use]
     pub fn id(mut self, id: impl Into<MenuItemId>) -> Self {
         self.id = Some(id.into());
@@ -377,6 +456,19 @@ impl PlatformMenu {
     }
 }
 
+fn menu_string(name: &str, value: &str) -> DiagnosticsNode {
+    DiagnosticsNode::property(&DiagnosticsProperty::string(name, Some(value.to_owned())))
+}
+
+fn disabled_menu_flag(enabled: bool) -> DiagnosticsNode {
+    DiagnosticsNode::property(&DiagnosticsProperty::flag(
+        "enabled",
+        Some(enabled),
+        None,
+        Some("DISABLED"),
+    ))
+}
+
 /// A callback-free menu snapshot sent across the platform boundary.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlatformMenuSnapshot {
@@ -408,6 +500,16 @@ pub enum PlatformMenuUpdate {
     /// native mutation (for example native command-space exhaustion or an OS
     /// menu construction failure). Existing installed state remains current.
     RejectedByPlatform,
+}
+
+fn report_menu_mutation_failure(update: PlatformMenuUpdate, operation: &str) {
+    if update == PlatformMenuUpdate::RejectedByPlatform && !std::thread::panicking() {
+        FlutterError::report_error(
+            &FlutterErrorDetails::new(format!("Platform menu backend rejected {operation}."))
+                .library("widget library")
+                .context(ErrorDescription::new("while setting the platform menu")),
+        );
+    }
 }
 
 /// One event produced by a native application-menu backend.
@@ -538,12 +640,10 @@ impl DeferredPlatformMenuDelegate {
         &self,
         call: impl FnOnce(&dyn PlatformMenuDelegate) -> PlatformMenuUpdate,
     ) -> PlatformMenuUpdate {
-        self.target
-            .borrow()
-            .as_ref()
-            .map_or(PlatformMenuUpdate::NoOpUnsupported, |delegate| {
-                call(delegate.as_ref())
-            })
+        let delegate = self.target.borrow().clone();
+        delegate.map_or(PlatformMenuUpdate::NoOpUnsupported, |delegate| {
+            call(delegate.as_ref())
+        })
     }
 }
 
@@ -573,46 +673,35 @@ impl PlatformMenuDelegate for DeferredPlatformMenuDelegate {
     }
 
     fn handle_shortcut(&self, key: &str, modifiers: ShortcutModifiers) -> bool {
-        self.target
-            .borrow()
-            .as_ref()
-            .is_some_and(|delegate| delegate.handle_shortcut(key, modifiers))
+        let delegate = self.target.borrow().clone();
+        delegate.is_some_and(|delegate| delegate.handle_shortcut(key, modifiers))
     }
 }
 
 /// Failure while flattening a menu tree into stable command IDs.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum PlatformMenuBuildError {
+    #[error("duplicate platform menu id {}", .0.as_str())]
     DuplicateId(MenuItemId),
 }
 
-impl fmt::Display for PlatformMenuBuildError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DuplicateId(id) => {
-                write!(formatter, "duplicate platform menu id {}", id.as_str())
-            }
-        }
-    }
-}
-
-impl std::error::Error for PlatformMenuBuildError {}
-
 #[derive(Clone, Default)]
 pub(crate) struct MenuCallbackSet {
-    selected: BTreeMap<MenuItemId, Rc<dyn Fn()>>,
+    selected: BTreeMap<MenuItemId, MenuSelection>,
+    include_focus_intents: bool,
     opened: BTreeMap<MenuItemId, Rc<dyn Fn()>>,
     closed: BTreeMap<MenuItemId, Rc<dyn Fn()>>,
 }
 
 impl MenuCallbackSet {
     pub(crate) fn dispatch(&self, event: &PlatformMenuEvent) -> MenuDispatchResult {
-        let callback = match event {
-            PlatformMenuEvent::Selected(id) => self.selected.get(id).cloned(),
-            PlatformMenuEvent::Opened(id) => self.opened.get(id).cloned(),
-            PlatformMenuEvent::Closed(id) => self.closed.get(id).cloned(),
-        };
-        dispatch_owned_callback(callback)
+        match event {
+            PlatformMenuEvent::Selected(id) => {
+                dispatch_selection(self.selected.get(id).cloned(), None)
+            }
+            PlatformMenuEvent::Opened(id) => dispatch_owned_callback(self.opened.get(id).cloned()),
+            PlatformMenuEvent::Closed(id) => dispatch_owned_callback(self.closed.get(id).cloned()),
+        }
     }
 }
 
@@ -626,6 +715,7 @@ struct PlatformMenuBarInner {
     owner: MenuOwnerId,
     delegate: Rc<dyn PlatformMenuDelegate>,
     state: RefCell<PlatformMenuBarState>,
+    intent_sink: RefCell<Option<PlatformMenuIntentSink>>,
 }
 
 impl Drop for PlatformMenuBarInner {
@@ -633,9 +723,10 @@ impl Drop for PlatformMenuBarInner {
         if self.state.get_mut().installed.is_none() {
             return;
         }
-        let _ = self.delegate.clear_menus(self.owner);
+        let update = self.delegate.clear_menus(self.owner);
         let _ = self.delegate.set_event_handler(self.owner, None);
         let _ = self.delegate.release(self.owner);
+        report_menu_mutation_failure(update, "clearing menus");
     }
 }
 
@@ -650,7 +741,7 @@ impl fmt::Debug for PlatformMenuBarController {
         formatter
             .debug_struct("PlatformMenuBarController")
             .field("owner", &self.owner())
-            .field("installed", &self.snapshot().is_some())
+            .field("installed", &self.inner.state.borrow().installed.is_some())
             .finish()
     }
 }
@@ -667,6 +758,7 @@ impl PlatformMenuBarController {
                     callbacks: MenuCallbackSet::default(),
                     last_update: None,
                 }),
+                intent_sink: RefCell::default(),
             }),
         }
     }
@@ -692,7 +784,7 @@ impl PlatformMenuBarController {
         &self,
         menus: &[PlatformMenu],
     ) -> Result<PlatformMenuUpdate, PlatformMenuBuildError> {
-        let (snapshot, callbacks) = build_snapshot(menus)?;
+        let (snapshot, callbacks) = build_snapshot(menus, true)?;
         let had_installed = self.inner.state.borrow().installed.is_some();
         if self.inner.state.borrow().installed.as_ref() == Some(&snapshot) {
             // Callback-only changes are intentionally committed even when the
@@ -704,11 +796,12 @@ impl PlatformMenuBarController {
             return Ok(PlatformMenuUpdate::Unchanged);
         }
         let acquire = self.inner.delegate.acquire(self.inner.owner);
-        if matches!(acquire, PlatformMenuUpdate::NoOpUnsupported) {
-            self.inner.state.borrow_mut().last_update = Some(acquire);
-            return Ok(acquire);
-        }
-        if matches!(acquire, PlatformMenuUpdate::RejectedOwnedByOther) {
+        if matches!(
+            acquire,
+            PlatformMenuUpdate::NoOpUnsupported
+                | PlatformMenuUpdate::RejectedOwnedByOther
+                | PlatformMenuUpdate::RejectedByPlatform
+        ) {
             self.inner.state.borrow_mut().last_update = Some(acquire);
             return Ok(acquire);
         }
@@ -752,6 +845,7 @@ impl PlatformMenuBarController {
             let _ = self.inner.delegate.release(self.inner.owner);
         }
         self.inner.state.borrow_mut().last_update = Some(update);
+        report_menu_mutation_failure(update, "installing menus");
         Ok(update)
     }
 
@@ -763,25 +857,20 @@ impl PlatformMenuBarController {
             .delegate
             .set_event_handler(self.inner.owner, None);
         let _ = self.inner.delegate.release(self.inner.owner);
-        let mut state = self.inner.state.borrow_mut();
-        state.installed = None;
-        state.callbacks = MenuCallbackSet::default();
-        state.last_update = Some(update);
+        {
+            let mut state = self.inner.state.borrow_mut();
+            state.installed = None;
+            state.callbacks = MenuCallbackSet::default();
+            state.last_update = Some(update);
+        }
+        report_menu_mutation_failure(update, "clearing menus");
         update
     }
 
-    /// Dispatches a native command to its retained Dart-like callback.
+    /// Dispatches a native command to the retained callback or focus intent.
     #[must_use]
     pub fn dispatch(&self, id: &MenuItemId) -> MenuDispatchResult {
-        let callback = self
-            .inner
-            .state
-            .borrow()
-            .callbacks
-            .selected
-            .get(id)
-            .cloned();
-        dispatch_owned_callback(callback)
+        dispatch_menu_selection(&self.inner, id)
     }
 
     /// Runs the retained submenu-open callback.
@@ -804,16 +893,40 @@ fn menu_event_handler(inner: Weak<PlatformMenuBarInner>) -> PlatformMenuEventHan
         let Some(inner) = inner.upgrade() else {
             return;
         };
-        let callback = {
-            let state = inner.state.borrow();
-            match event {
-                PlatformMenuEvent::Selected(id) => state.callbacks.selected.get(&id).cloned(),
-                PlatformMenuEvent::Opened(id) => state.callbacks.opened.get(&id).cloned(),
-                PlatformMenuEvent::Closed(id) => state.callbacks.closed.get(&id).cloned(),
+        let callback = match event {
+            PlatformMenuEvent::Selected(id) => {
+                let _ = dispatch_menu_selection(&inner, &id);
+                return;
+            }
+            PlatformMenuEvent::Opened(id) => {
+                inner.state.borrow().callbacks.opened.get(&id).cloned()
+            }
+            PlatformMenuEvent::Closed(id) => {
+                inner.state.borrow().callbacks.closed.get(&id).cloned()
             }
         };
         let _ = dispatch_owned_callback(callback);
     })
+}
+
+fn dispatch_menu_selection(inner: &PlatformMenuBarInner, id: &MenuItemId) -> MenuDispatchResult {
+    let selected = inner.state.borrow().callbacks.selected.get(id).cloned();
+    let sink = inner.intent_sink.borrow().clone();
+    dispatch_selection(selected, sink)
+}
+
+fn dispatch_selection(
+    selected: Option<MenuSelection>,
+    sink: Option<PlatformMenuIntentSink>,
+) -> MenuDispatchResult {
+    match selected {
+        Some(MenuSelection::Callback(callback)) => dispatch_owned_callback(Some(callback)),
+        Some(MenuSelection::Intent(intent)) => sink.map_or(MenuDispatchResult::Unknown, |sink| {
+            (sink.0)(intent);
+            MenuDispatchResult::Handled
+        }),
+        None => MenuDispatchResult::Unknown,
+    }
 }
 
 fn dispatch_owned_callback(callback: Option<Rc<dyn Fn()>>) -> MenuDispatchResult {
@@ -899,6 +1012,13 @@ impl PlatformMenuBar {
         }
     }
 
+    /// Describes the configured native menu tree, not the bar's visual child.
+    #[must_use]
+    pub fn diagnostics(&self) -> DiagnosticsNode {
+        DiagnosticsNode::new("PlatformMenuBar", "PlatformMenuBar")
+            .with_children(self.menus.iter().map(PlatformMenu::diagnostics).collect())
+    }
+
     #[must_use]
     pub fn controller(&self) -> PlatformMenuBarController {
         self.controller.clone()
@@ -944,6 +1064,7 @@ struct PlatformMenuMountLease {
 
 impl Drop for PlatformMenuMountLease {
     fn drop(&mut self) {
+        self.controller.inner.intent_sink.borrow_mut().take();
         let _ = self.controller.detach();
     }
 }
@@ -960,12 +1081,16 @@ pub struct PlatformMenuBinding {
 }
 
 struct PlatformMenuBindingState {
-    menus: Vec<PlatformMenu>,
+    menus: Rc<[PlatformMenu]>,
     auto_connect_native_delegate: bool,
     explicit_delegate: Option<Rc<dyn PlatformMenuDelegate>>,
 }
 
 impl PlatformMenuBinding {
+    pub(crate) fn set_intent_sink(&self, sink: Option<PlatformMenuIntentSink>) {
+        self.controller.inner.intent_sink.replace(sink);
+    }
+
     fn new(
         controller: PlatformMenuBarController,
         delegate: Rc<DeferredPlatformMenuDelegate>,
@@ -982,7 +1107,7 @@ impl PlatformMenuBinding {
             controller,
             delegate,
             state: Rc::new(RefCell::new(PlatformMenuBindingState {
-                menus,
+                menus: menus.into(),
                 auto_connect_native_delegate,
                 explicit_delegate,
             })),
@@ -1038,9 +1163,8 @@ impl PlatformMenuBinding {
 
     pub(crate) fn install_if_bound(&self) {
         if self.delegate.is_bound() {
-            let _ = self
-                .controller
-                .install(self.state.borrow().menus.as_slice());
+            let menus = Rc::clone(&self.state.borrow().menus);
+            let _ = self.controller.install(&menus);
         }
     }
 
@@ -1071,8 +1195,8 @@ impl PlatformMenuBinding {
             let _ = self.controller.detach();
         }
         let _ = self.delegate.bind(delegate);
-        self.controller
-            .install(self.state.borrow().menus.as_slice())
+        let menus = Rc::clone(&self.state.borrow().menus);
+        self.controller.install(&menus)
     }
 }
 
@@ -1089,29 +1213,48 @@ impl From<PlatformMenuBar> for Widget {
 
 pub(crate) fn build_snapshot(
     menus: &[PlatformMenu],
+    include_focus_intents: bool,
 ) -> Result<(PlatformMenuSnapshot, MenuCallbackSet), PlatformMenuBuildError> {
     let mut ids = BTreeSet::new();
-    let mut callbacks = MenuCallbackSet::default();
-    let nodes = menus
-        .iter()
-        .enumerate()
-        .map(|(index, menu)| {
-            build_menu_node(menu, &format!("menu.{index}"), &mut ids, &mut callbacks)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut callbacks = MenuCallbackSet {
+        include_focus_intents,
+        ..MenuCallbackSet::default()
+    };
+    let mut path = String::new();
+    let mut nodes = Vec::with_capacity(menus.len());
+    for (index, menu) in menus.iter().enumerate() {
+        nodes.push(with_path(
+            &mut path,
+            format_args!("menu.{index}"),
+            |path| build_menu_node(menu, path, &mut ids, &mut callbacks),
+        )?);
+    }
     Ok((PlatformMenuSnapshot { menus: nodes }, callbacks))
+}
+
+/// Appends one segment to the reusable path buffer for the duration of `f`.
+fn with_path<T>(
+    path: &mut String,
+    segment: fmt::Arguments<'_>,
+    f: impl FnOnce(&mut String) -> T,
+) -> T {
+    let len = path.len();
+    fmt::Write::write_fmt(path, segment).expect("writing to a String cannot fail");
+    let value = f(&mut *path);
+    path.truncate(len);
+    value
 }
 
 fn build_menu_node(
     menu: &PlatformMenu,
-    path: &str,
+    path: &mut String,
     ids: &mut BTreeSet<MenuItemId>,
     callbacks: &mut MenuCallbackSet,
 ) -> Result<PlatformMenuSnapshotNode, PlatformMenuBuildError> {
     let id = menu
         .id
         .clone()
-        .unwrap_or_else(|| MenuItemId::generated(path));
+        .unwrap_or_else(|| MenuItemId::generated(path.as_str()));
     insert_id(ids, id.clone())?;
     if let Some(callback) = menu.on_open.clone() {
         callbacks.opened.insert(id.clone(), callback);
@@ -1119,58 +1262,81 @@ fn build_menu_node(
     if let Some(callback) = menu.on_close.clone() {
         callbacks.closed.insert(id.clone(), callback);
     }
-    let children = menu
-        .entries
-        .iter()
-        .enumerate()
-        .flat_map(|(index, entry)| match entry {
-            PlatformMenuEntry::Menu(menu) => vec![build_menu_node(
-                menu,
-                &format!("{path}.menu.{index}"),
-                ids,
-                callbacks,
-            )],
-            PlatformMenuEntry::Item(item) => vec![build_item_node(
-                item,
-                &format!("{path}.item.{index}"),
-                ids,
-                callbacks,
-            )],
-            PlatformMenuEntry::Group(group) => group
-                .items
-                .iter()
-                .enumerate()
-                .map(|(group_index, item)| {
-                    build_item_node(
-                        item,
-                        &format!("{path}.group.{index}.item.{group_index}"),
-                        ids,
-                        callbacks,
-                    )
-                })
-                .collect::<Vec<_>>(),
-            PlatformMenuEntry::Divider => vec![Ok(PlatformMenuSnapshotNode {
-                id: MenuItemId::generated(&format!("{path}.divider.{index}")),
-                label: String::new(),
-                tooltip: None,
-                shortcut: None,
-                enabled: false,
-                selectable: false,
-                separator: true,
-                children: Vec::new(),
-            })],
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut children = Vec::with_capacity(menu.entries.len());
+    // Keep the first pending divider across group boundaries, but materialize
+    // it only when another actual item follows. This drops leading, adjacent,
+    // and trailing dividers without allocating nodes for them.
+    let mut pending_divider = None;
+    for (index, entry) in menu.entries.iter().enumerate() {
+        match entry {
+            PlatformMenuEntry::Menu(child) => {
+                append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
+                children.push(with_path(path, format_args!(".menu.{index}"), |path| {
+                    build_menu_node(child, path, ids, callbacks)
+                })?);
+            }
+            PlatformMenuEntry::Item(item) => {
+                append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
+                children.push(with_path(path, format_args!(".item.{index}"), |path| {
+                    build_item_node(item, path.as_str(), ids, callbacks)
+                })?);
+            }
+            PlatformMenuEntry::Group(group) if !group.items.is_empty() => {
+                if !children.is_empty() {
+                    pending_divider.get_or_insert((index, "group-start"));
+                }
+                append_menu_divider(&mut pending_divider, path, ids, &mut children)?;
+                for (group_index, item) in group.items.iter().enumerate() {
+                    children.push(with_path(
+                        path,
+                        format_args!(".group.{index}.item.{group_index}"),
+                        |path| build_item_node(item, path.as_str(), ids, callbacks),
+                    )?);
+                }
+                pending_divider = Some((index, "group-end"));
+            }
+            PlatformMenuEntry::Divider if !children.is_empty() => {
+                pending_divider.get_or_insert((index, "divider"));
+            }
+            PlatformMenuEntry::Group(_) | PlatformMenuEntry::Divider => {}
+        }
+    }
     Ok(PlatformMenuSnapshotNode {
         id,
         label: menu.label.clone(),
         tooltip: menu.tooltip.clone(),
         shortcut: None,
-        enabled: true,
+        enabled: !menu.entries.is_empty(),
         selectable: false,
         separator: false,
         children,
     })
+}
+
+fn append_menu_divider(
+    pending: &mut Option<(usize, &'static str)>,
+    path: &mut String,
+    ids: &mut BTreeSet<MenuItemId>,
+    children: &mut Vec<PlatformMenuSnapshotNode>,
+) -> Result<(), PlatformMenuBuildError> {
+    let Some((index, source)) = pending.take() else {
+        return Ok(());
+    };
+    let id = with_path(path, format_args!(".{source}.{index}"), |path| {
+        MenuItemId::generated(path.as_str())
+    });
+    insert_id(ids, id.clone())?;
+    children.push(PlatformMenuSnapshotNode {
+        id,
+        label: String::new(),
+        tooltip: None,
+        shortcut: None,
+        enabled: false,
+        selectable: false,
+        separator: true,
+        children: Vec::new(),
+    });
+    Ok(())
 }
 
 fn build_item_node(
@@ -1184,17 +1350,19 @@ fn build_item_node(
         .clone()
         .unwrap_or_else(|| MenuItemId::generated(path));
     insert_id(ids, id.clone())?;
-    if item.enabled
-        && let Some(callback) = item.on_selected.clone()
-    {
-        callbacks.selected.insert(id.clone(), callback);
+    let selection = item.selection.as_ref().filter(|selection| {
+        item.enabled
+            && (callbacks.include_focus_intents || matches!(selection, MenuSelection::Callback(_)))
+    });
+    if let Some(selection) = selection {
+        callbacks.selected.insert(id.clone(), selection.clone());
     }
     Ok(PlatformMenuSnapshotNode {
         id,
         label: item.label.clone(),
         tooltip: item.tooltip.clone(),
         shortcut: item.shortcut.clone(),
-        enabled: item.enabled && item.on_selected.is_some(),
+        enabled: selection.is_some(),
         selectable: true,
         separator: false,
         children: Vec::new(),

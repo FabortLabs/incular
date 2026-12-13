@@ -21,6 +21,7 @@ pub mod field;
 pub mod fieldset;
 pub mod form;
 pub mod icons;
+mod ink;
 pub mod menu;
 pub mod menubar;
 pub mod meter;
@@ -43,6 +44,7 @@ pub mod slider;
 pub mod styles;
 pub mod switch;
 pub mod tabs;
+pub mod text_context_menu;
 pub mod text_input;
 pub mod theme;
 pub mod toast;
@@ -50,6 +52,7 @@ pub mod toggle;
 pub mod toggle_group;
 pub mod toolbar;
 pub mod tooltip;
+pub mod widget_previews;
 
 pub use app::ControlThemeScope;
 pub use avatar::Root as Avatar;
@@ -67,7 +70,7 @@ pub use styles::{
     IconAlignment, SelectionStyle, SplashFactory, StateColor, StateTable, StateValue,
     TapTargetSize, TextFieldStyle,
 };
-pub use text_input::{Input, TextArea, TextField};
+pub use text_input::{DocumentEditor, Input, TextArea, TextField};
 pub use theme::{
     AlertDialogTheme, AutocompleteTheme, AvatarTheme, ButtonTheme, CheckboxGroupTheme,
     CheckboxTheme, ContextMenuTheme, ControlColors, ControlDensity, ControlMetrics, ControlMotion,
@@ -78,3 +81,5 @@ pub use theme::{
     current_control_theme,
 };
 pub use toast::Root as Toast;
+
+const EDITOR_SELECTION_COLOR: incular_core::Color = incular_core::Color::rgba(72, 120, 220, 150);

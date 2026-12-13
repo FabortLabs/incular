@@ -40,6 +40,16 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         self
     }
 
+    fn window_system_alert(
+        &self,
+        _window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn Fn()>> {
+        Some(Box::new(|| {
+            // SAFETY: the desktop host calls this on AppKit's main thread.
+            unsafe { objc2_app_kit::NSBeep() };
+        }))
+    }
+
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
         self.environment.preferences()
     }
@@ -50,7 +60,7 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
 
     fn start_system_environment_watch(
         &self,
-        _tokio: incular_runtime::TokioHandle,
+        _tokio: &dyn Fn() -> incular_runtime::TokioHandle,
         wake: std::sync::Arc<dyn Fn() + Send + Sync>,
     ) {
         self.environment.start_watch(wake);

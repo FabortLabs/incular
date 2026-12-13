@@ -6,8 +6,8 @@ use incular_runtime::{
 };
 use incular_widgets::internal::{ActionSurface, TextEditingController};
 use incular_widgets::{
-    EditableText, FocusNode, GestureDetector, KeyboardListener, OverlayPortal, Positioned, Text,
-    TransientRole, Widget,
+    EditableText, FocusNode, GestureDetector, KeyboardListener, OverlayPortal, Text, TransientRole,
+    Widget,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -35,13 +35,16 @@ fn semantic_click_uses_the_normal_pointer_dispatch_pipeline() {
     let mut application = Application::new({
         let hits = hits.clone();
         move |_| {
-            ActionSurface::new("Press me")
-                .size(Size::new(120., 40.))
-                .on_press({
-                    let hits = hits.clone();
-                    move || hits.set(hits.get() + 1)
-                })
-                .into()
+            incular_widgets::Directionality::new(
+                incular_widgets::TextDirection::Ltr,
+                ActionSurface::new("Press me")
+                    .size(Size::new(120., 40.))
+                    .on_press({
+                        let hits = hits.clone();
+                        move || hits.set(hits.get() + 1)
+                    }),
+            )
+            .into()
         }
     })
     .expect("application should build");
@@ -71,12 +74,9 @@ fn reactive_transient_closes_after_simulated_anchor_activation() {
                     let _ = toggle.set(!toggle.get());
                 })
                 .into();
-        let popup: Widget = Positioned::new(Widget::box_(Size::new(80.0, 120.0), Color::WHITE))
-            .left(10.0)
-            .top(80.0)
-            .width(80.0)
-            .height(120.0)
-            .into();
+        // A role-placed popup is positioned by the transient placement
+        // pass; its own Positioned would compete for the stack parent data.
+        let popup = Widget::box_(Size::new(80.0, 120.0), Color::WHITE);
         OverlayPortal::new(anchor)
             .overlay_child(popup)
             .role(TransientRole::Menu)
@@ -119,12 +119,14 @@ fn keyboard_commands_preserve_modifier_state_and_use_runtime_keyboard_dispatch()
         move |_| {
             let observed_down = events.clone();
             let observed_up = events.clone();
-            KeyboardListener::new(Text::new("keyboard target"))
-                .focus_node(FocusNode::new())
-                .autofocus(true)
-                .on_key_down(move |event| observed_down.borrow_mut().push(event))
-                .on_key_up(move |event| observed_up.borrow_mut().push(event))
-                .into()
+            KeyboardListener::new(
+                Text::new("keyboard target").text_direction(incular_widgets::TextDirection::Ltr),
+            )
+            .focus_node(FocusNode::new())
+            .autofocus(true)
+            .on_key_down(move |event| observed_down.borrow_mut().push(event))
+            .on_key_up(move |event| observed_up.borrow_mut().push(event))
+            .into()
         }
     })
     .expect("application should build");
@@ -165,6 +167,7 @@ fn committed_text_reaches_a_focused_editor() {
         let controller = controller.clone();
         move |_| {
             EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .size(Size::new(160., 40.))
                 .into()
         }
@@ -182,8 +185,12 @@ fn committed_text_reaches_a_focused_editor() {
 
 #[test]
 fn frame_wait_and_capture_complete_only_when_the_adapter_reports_presentation() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     let simulation = application.simulation();
     let frame_worker = std::thread::spawn(move || simulation.wait_for_frame());
@@ -212,6 +219,11 @@ fn frame_wait_and_capture_complete_only_when_the_adapter_reports_presentation() 
         }
         std::thread::park_timeout(Duration::from_millis(1));
     }
+    assert!(application.simulation_capture_pending(window));
+    assert!(!capture_worker.is_finished());
+    // A frame already in flight when the capture enlisted carries none and
+    // must leave the capture pending.
+    application.complete_simulation_frame(window, true, None);
     assert!(application.simulation_capture_pending(window));
     assert!(!capture_worker.is_finished());
     application.complete_simulation_frame(window, true, Some(Ok(screenshot.clone())));
@@ -285,8 +297,12 @@ fn query_in_background(
 /// below measures only what the query path itself requests.
 #[test]
 fn gpu_resource_query_completes_without_requesting_a_frame() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     application
         .run_window_frame_at(
@@ -319,8 +335,12 @@ fn gpu_resource_query_completes_without_requesting_a_frame() {
 /// `WindowClosed`: no maintenance pass is needed to release it.
 #[test]
 fn gpu_resource_query_pending_when_window_closes() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     let worker = query_in_background(application.simulation());
     let mut closed = false;
@@ -339,8 +359,12 @@ fn gpu_resource_query_pending_when_window_closes() {
 /// running at all.
 #[test]
 fn gpu_resource_query_pending_across_shutdown() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     let worker = query_in_background(application.simulation());
     // Land the request first so the waiter genuinely exists pre-shutdown.
@@ -361,8 +385,12 @@ fn gpu_resource_query_pending_across_shutdown() {
 /// generational ids keep the two apart.
 #[test]
 fn late_gpu_resource_completion_after_closure_reports_nothing() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     let worker = query_in_background(application.simulation());
     let mut observed_close = false;
@@ -381,7 +409,12 @@ fn late_gpu_resource_completion_after_closure_reports_nothing() {
     // A replacement window (possibly the same slot, never the same id)
     // queries and completes cleanly.
     let replacement: WindowId = application
-        .open_window(Default::default(), Text::new("replacement").into())
+        .open_window(
+            Default::default(),
+            Text::new("replacement")
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .into(),
+        )
         .expect("replacement window")
         .id();
     assert_ne!(replacement, window);
@@ -401,8 +434,12 @@ fn late_gpu_resource_completion_after_closure_reports_nothing() {
 /// duplicate it.
 #[test]
 fn live_window_keeps_query_pending_across_takes() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     application
         .run_window_frame_at(
@@ -436,8 +473,12 @@ fn live_window_keeps_query_pending_across_takes() {
 /// report `WindowClosed`, and nothing lingers for shutdown to repeat.
 #[test]
 fn window_close_settles_all_waiter_kinds_exactly_once() {
-    let mut application =
-        Application::new(|_| Text::new("frame").into()).expect("application should build");
+    let mut application = Application::new(|_| {
+        Text::new("frame")
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .into()
+    })
+    .expect("application should build");
     let window = application.primary_window();
     let frame_worker = {
         let simulation = application.simulation();
@@ -473,4 +514,192 @@ fn window_close_settles_all_waiter_kinds_exactly_once() {
         gpu_worker.join().expect("gpu worker did not panic"),
         Err(SimulationError::WindowClosed(window))
     );
+}
+
+#[test]
+fn click_finds_a_card_by_the_text_inside_it() {
+    // A poster card: a gesture detector around an image and a title, with no
+    // semantics of its own. Plain text has no enabled state, so its label is
+    // a valid click target and the tap lands on the card around it.
+    let taps = Rc::new(Cell::new(0));
+    let mut application = Application::new({
+        let taps = taps.clone();
+        move |_| {
+            let taps = taps.clone();
+            incular_widgets::Directionality::new(
+                incular_widgets::TextDirection::Ltr,
+                GestureDetector::new(incular_widgets::Column::new([
+                    Widget::box_(Size::new(120., 160.), Color::BLACK),
+                    Text::new("Arrival").into(),
+                ]))
+                .on_tap(move || taps.set(taps.get() + 1)),
+            )
+            .into()
+        }
+    })
+    .expect("application should build");
+    let simulation = application.simulation();
+    let result = drive(&mut application, simulation, |simulation| {
+        simulation.click("Arrival")
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(taps.get(), 1);
+}
+
+#[test]
+fn type_into_focuses_a_field_by_its_placeholder() {
+    let first = TextEditingController::new();
+    let second = TextEditingController::new();
+    let mut application = Application::new({
+        let (first, second) = (first.clone(), second.clone());
+        move |_| {
+            incular_widgets::Directionality::new(
+                incular_widgets::TextDirection::Ltr,
+                incular_widgets::Column::new([
+                    Widget::from(
+                        EditableText::new(first.clone())
+                            .placeholder("Search")
+                            .size(Size::new(160., 40.)),
+                    ),
+                    Widget::from(
+                        EditableText::new(second.clone())
+                            .placeholder("Addon URL")
+                            .size(Size::new(160., 40.)),
+                    ),
+                ]),
+            )
+            .into()
+        }
+    })
+    .expect("application should build");
+    let simulation = application.simulation();
+    let result = drive(&mut application, simulation, |simulation| {
+        simulation.type_into("Addon URL", "https://example.test")?;
+        simulation.type_into("Search", "dune")
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(first.text(), "dune");
+    assert_eq!(second.text(), "https://example.test");
+}
+
+#[test]
+fn focus_by_label_reports_missing_targets() {
+    let mut application = Application::new(|_| {
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            Text::new("Nothing to focus"),
+        )
+        .into()
+    })
+    .expect("application should build");
+    let simulation = application.simulation();
+    let result = drive(&mut application, simulation, |simulation| {
+        simulation.focus("Missing")
+    });
+    assert_eq!(
+        result,
+        Err(SimulationError::ElementNotFound("Missing".into()))
+    );
+}
+
+#[test]
+fn clicks_name_their_coordinate_space_explicitly() {
+    // A 40x40 target in the top-left corner of a 200x100 window at 2x: the
+    // physical point (60, 60) is the logical point (30, 30), inside it, while
+    // the logical point (60, 60) misses.
+    let taps = Rc::new(Cell::new(0));
+    let mut application = Application::new_with_options(
+        incular_platform::WindowOptions {
+            initial_logical_size: Size::new(200., 100.),
+            ..incular_platform::WindowOptions::new("coordinate spaces")
+        },
+        {
+            let taps = taps.clone();
+            move |_| {
+                let taps = taps.clone();
+                incular_widgets::Stack::new([
+                    Widget::box_(Size::new(200., 100.), Color::BLACK),
+                    GestureDetector::new(Widget::box_(Size::new(40., 40.), Color::WHITE))
+                        .on_tap(move || taps.set(taps.get() + 1))
+                        .into(),
+                ])
+                .into()
+            }
+        },
+    )
+    .expect("application should build");
+    let window = application.primary_window();
+    application.handle_window_event(incular_platform::WindowEvent::platform(
+        window,
+        incular_platform::PlatformEvent::Metrics(incular_platform::WindowMetrics::new(
+            incular_platform::PhysicalSize::new(400, 200),
+            2.0,
+        )),
+    ));
+
+    let simulation = application.simulation();
+    let scale = drive(&mut application, simulation.clone(), |simulation| {
+        simulation.scale_factor()
+    });
+    assert_eq!(scale, Ok(2.0));
+
+    let result = drive(&mut application, simulation.clone(), |simulation| {
+        simulation.click_logical(Offset::new(60., 60.))
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(taps.get(), 0, "logical (60, 60) is outside the target");
+
+    let result = drive(&mut application, simulation.clone(), |simulation| {
+        simulation.click_physical(Offset::new(60., 60.))
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(taps.get(), 1, "physical (60, 60) is logical (30, 30)");
+
+    let result = drive(&mut application, simulation, |simulation| {
+        simulation
+            .mouse()
+            .click_in(Offset::new(70., 70.), incular_runtime::PointSpace::Physical)
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(taps.get(), 2);
+}
+
+#[test]
+fn an_application_panic_is_reported_by_the_waiting_and_later_calls() {
+    let mut application = Application::new(|_| {
+        incular_widgets::Directionality::new(
+            incular_widgets::TextDirection::Ltr,
+            ActionSurface::new("Crash")
+                .size(Size::new(120., 40.))
+                .on_press(|| panic!("layout exploded")),
+        )
+        .into()
+    })
+    .expect("application should build");
+    let simulation = application.simulation();
+    let later = simulation.clone();
+    let worker = std::thread::spawn(move || simulation.click("Crash"));
+    // The UI thread services the click and panics in the handler; a native
+    // event loop would unwind here.
+    let serviced = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        for _ in 0..2_000 {
+            application.process_simulation_requests();
+            if worker.is_finished() {
+                break;
+            }
+            std::thread::park_timeout(Duration::from_millis(1));
+        }
+    }));
+    assert!(serviced.is_err(), "the handler panicked on the UI thread");
+    let result = worker.join().expect("simulation worker");
+    match result {
+        Err(SimulationError::AppPanicked(message)) => {
+            assert!(message.contains("layout exploded"), "{message}");
+        }
+        other => panic!("expected AppPanicked, got {other:?}"),
+    }
+    assert!(matches!(
+        later.click_at(Offset::new(1., 1.)),
+        Err(SimulationError::AppPanicked(_))
+    ));
 }

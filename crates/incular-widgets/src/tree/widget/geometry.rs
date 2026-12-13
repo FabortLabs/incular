@@ -2,16 +2,21 @@
 
 use super::super::*;
 
-/// Converts the controller's logical offset into the physical content offset
-/// used by a viewport transform.  A reversed viewport keeps the controller's
-/// public range in the same `0..max` coordinate system, while its leading edge
-/// is the content's physical trailing edge. Leading overscroll stays negative
-/// in both directions so viewports can represent it as leading overlap; the
-/// sliver sequence clamps the per-sliver scroll offset itself.
+/// Converts the controller's scroll offset into the physical translation of
+/// scrolled content.
+///
+/// Flutter's viewport keeps scroll offset zero at the *leading* edge of the
+/// axis direction and mirrors the content for reversed directions
+/// (`RenderViewport.computeAbsolutePaintOffset`): a child at scroll position
+/// `p` with extent `e` is painted at `viewport - (p - offset) - e`. Retained
+/// content is positioned mirrored inside the scrollable (`content - p - e`),
+/// so scrolled content translates by `-(content - viewport - offset)`, which
+/// is negative past the end when the content is shorter than the viewport and
+/// leaves it aligned to the leading (reversed) edge.
 #[inline]
 pub(in crate::tree) fn physical_scroll_offset(controller: &ScrollController, reverse: bool) -> f32 {
     if reverse {
-        controller.max_offset() - controller.offset()
+        controller.content_extent() - controller.viewport_extent() - controller.offset()
     } else {
         controller.offset()
     }
@@ -25,6 +30,47 @@ pub(in crate::tree) fn scroll_translation(
 ) -> Offset {
     let offset = physical_scroll_offset(controller, reverse);
     axis.offset(-offset, 0.)
+}
+
+const FIRST_NONCONSECUTIVE_INTEGER: f32 = (1_u32 << f32::MANTISSA_DIGITS) as f32;
+
+/// Biases the retained cache so visible coordinates stay representable even
+/// if its trailing edge is the first one past the exact integer range.
+#[inline]
+pub(in crate::tree) fn sliver_precision_origin(position: f32, farthest_extent: f32) -> f32 {
+    if position.abs() + farthest_extent >= FIRST_NONCONSECUTIVE_INTEGER {
+        position
+    } else {
+        0.
+    }
+}
+
+/// A reversed sliver only needs a common coordinate origin for its
+/// retained children and scroll transform. Keep the normal origin until
+/// one logical pixel is no longer representable at the content extent;
+/// large lazy seek estimates then use zero rather than cancelling two
+/// enormous f32 translations to obtain a small viewport coordinate.
+#[inline]
+pub(in crate::tree) fn sliver_mirror_origin(content: f32) -> f32 {
+    if content >= FIRST_NONCONSECUTIVE_INTEGER {
+        0.
+    } else {
+        content
+    }
+}
+
+#[inline]
+pub(in crate::tree) fn sliver_scroll_translation(
+    config: &crate::scrolling::SliverViewportConfig,
+) -> Offset {
+    let controller = &config.controller;
+    let offset = controller.offset() - config.retained_scroll_origin.get();
+    let main = if config.reverse {
+        -(sliver_mirror_origin(controller.content_extent()) - controller.viewport_extent() - offset)
+    } else {
+        -offset
+    };
+    config.axis.offset(main, 0.)
 }
 
 #[inline]
@@ -94,12 +140,16 @@ pub(in crate::tree) fn sliver_viewport_size(
 pub(in crate::tree) fn sliver_anchor(
     layout: &SliverViewportLayout,
     physical_offset: f32,
-) -> Option<(SliverChildId, f32)> {
+) -> Option<(SliverChildId, f64)> {
+    let physical_offset = f64::from(physical_offset);
     layout
         .children
         .iter()
+        // Reverse-growing children move away from the center as estimates
+        // refine, as in Flutter, so only forward children anchor.
+        .filter(|child| !layout.grows_in_reverse(child) && !child.placement.is_hidden())
         .find(|child| {
-            child.offset + child.extent > physical_offset
+            child.offset + f64::from(child.extent) > physical_offset
                 || (child.extent <= 0. && child.offset >= physical_offset)
         })
         .map(|child| (child.id, child.offset))
@@ -153,10 +203,27 @@ pub(in crate::tree) fn fractional_constraints(
     let height = height_factor
         .filter(|_| parent.max_height().is_finite())
         .map(|factor| parent.max_height() * factor);
+    // Flutter's `_getInnerConstraints`: an axis without a factor keeps the
+    // parent's minimum as well as its maximum, so a tight parent stays tight.
     Constraints::new(
-        width.unwrap_or(0.),
+        width.unwrap_or(parent.min_width()),
         width.unwrap_or(parent.max_width()),
-        height.unwrap_or(0.),
+        height.unwrap_or(parent.min_height()),
         height.unwrap_or(parent.max_height()),
+    )
+}
+
+/// Offset of a child aligned inside a box, as Flutter's `alignChild`:
+/// `alignment.alongOffset(parent - child)`. The result is negative when the
+/// child overflows the box, which centers the overflow for center alignment.
+#[inline]
+pub(in crate::tree) fn aligned_child_offset(
+    alignment: Alignment,
+    parent: Size,
+    child: Size,
+) -> Offset {
+    Offset::new(
+        (parent.width - child.width) * (alignment.x + 1.) / 2.,
+        (parent.height - child.height) * (alignment.y + 1.) / 2.,
     )
 }

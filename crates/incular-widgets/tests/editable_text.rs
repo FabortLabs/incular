@@ -23,7 +23,9 @@ fn mount_field(
 ) -> (WidgetTree, ElementId) {
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(Widget::from(build(EditableText::new(controller))))
+        .mount(Widget::from(build(
+            EditableText::new(controller).text_direction(incular_widgets::TextDirection::Ltr),
+        )))
         .expect("mount field");
     (tree, root)
 }
@@ -53,7 +55,11 @@ fn multiline_tracks_max_lines_with_last_setter_winning() {
 
     tree.update(
         root,
-        Widget::from(EditableText::new(controller.clone()).max_lines(Some(1))),
+        Widget::from(
+            EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .max_lines(Some(1)),
+        ),
     )
     .expect("update");
     layout_loose(&mut tree);
@@ -61,7 +67,11 @@ fn multiline_tracks_max_lines_with_last_setter_winning() {
 
     tree.update(
         root,
-        Widget::from(EditableText::new(controller).multiline(true)),
+        Widget::from(
+            EditableText::new(controller)
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .multiline(true),
+        ),
     )
     .expect("update");
     layout_loose(&mut tree);
@@ -135,6 +145,7 @@ fn desired_size_expands_and_unbounded_width() {
         root,
         Widget::from(
             EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .size(Size::new(120., 40.))
                 .expands(true),
         ),
@@ -157,7 +168,8 @@ fn desired_size_expands_and_unbounded_width() {
 }
 
 fn placeholder_gray_runs(list: &DisplayList) -> usize {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter(|command| {
             matches!(
@@ -193,7 +205,7 @@ fn empty_field_paints_placeholder_then_text() {
         "committed text replaces the placeholder"
     );
     assert!(
-        list.commands().iter().any(|command| matches!(
+        list.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::GlyphRun { color, .. }
                 if *color == TextStyle::default().color
@@ -219,6 +231,7 @@ fn cursor_paints_geometry_and_color_when_focused() {
     controller.reset_caret(Instant::now());
     let caret_rects: Vec<Rect> = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -237,7 +250,13 @@ fn cursor_paints_geometry_and_color_when_focused() {
     ] {
         tree.update(
             root,
-            Widget::from(build(EditableText::new(controller.clone())).size(Size::new(180., 32.))),
+            Widget::from(
+                build(
+                    EditableText::new(controller.clone())
+                        .text_direction(incular_widgets::TextDirection::Ltr),
+                )
+                .size(Size::new(180., 32.)),
+            ),
         )
         .expect("update");
         tree.layout(Constraints::tight(Size::new(180., 32.)))
@@ -246,10 +265,15 @@ fn cursor_paints_geometry_and_color_when_focused() {
             .expect("focus field");
         controller.reset_caret(Instant::now());
         assert!(
-            !tree.paint().commands().iter().any(|command| matches!(
-                command,
-                PaintCommand::Rect { color, .. } if *color == caret
-            )),
+            !tree
+                .paint()
+                .expanded()
+                .commands()
+                .iter()
+                .any(|command| matches!(
+                    command,
+                    PaintCommand::Rect { color, .. } if *color == caret
+                )),
             "caret must disappear"
         );
     }
@@ -257,10 +281,15 @@ fn cursor_paints_geometry_and_color_when_focused() {
     tree.set_focused(root, false, Instant::now())
         .expect("unfocus field");
     assert!(
-        !tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == caret
-        )),
+        !tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == caret
+            )),
         "unfocused field paints no caret"
     );
 }
@@ -283,13 +312,14 @@ fn cursor_height_and_radius_shape() {
     controller.reset_caret(Instant::now());
     let list = tree.paint();
     assert!(
-        list.commands().iter().any(|command| matches!(
+        list.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::RRect { brush, .. } if *brush == Brush::Solid(caret)
         )),
         "rounded caret paints as a rounded rect"
     );
     let heights: Vec<f32> = list
+        .expanded()
         .commands()
         .iter()
         .filter_map(|command| match command {
@@ -301,7 +331,7 @@ fn cursor_height_and_radius_shape() {
 }
 
 #[test]
-fn selection_highlight_follows_focus_and_color() {
+fn raw_selection_highlight_follows_the_range_and_color_not_focus() {
     let controller = TextEditingController::with_text("hello");
     controller.set_selection(TextSelection { base: 0, extent: 2 });
     let highlight = Color::rgba(0, 255, 0, 255);
@@ -313,21 +343,44 @@ fn selection_highlight_follows_focus_and_color() {
     tree.set_focused(root, true, Instant::now())
         .expect("focus field");
     assert!(
-        tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == highlight
-        )),
+        tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == highlight
+            )),
         "focused selection paints the highlight"
     );
 
     tree.set_focused(root, false, Instant::now())
         .expect("unfocus field");
     assert!(
-        !tree.paint().commands().iter().any(|command| matches!(
-            command,
-            PaintCommand::Rect { color, .. } if *color == highlight
-        )),
-        "unfocused selection paints no highlight"
+        tree.paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == highlight
+            )),
+        "a valid controller range still paints after blur"
+    );
+    controller.set_selection(TextSelection::collapsed(2));
+    tree.layout(Constraints::tight(Size::new(180., 32.)))
+        .unwrap();
+    assert!(
+        !tree
+            .paint()
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                PaintCommand::Rect { color, .. } if *color == highlight
+            )),
+        "a collapsed range has no highlight"
     );
 }
 
@@ -336,7 +389,7 @@ fn center_alignment_shifts_glyphs() {
     // Glyph-run origins stay zero; alignment lives in per-glyph offsets.
     fn first_glyph_x(list: &DisplayList) -> f32 {
         let mut shift = Offset::ZERO;
-        for command in list.commands() {
+        for command in list.expanded().commands() {
             match command {
                 PaintCommand::PushTransform { transform } => {
                     shift = shift + transform.translation_offset();
@@ -376,8 +429,8 @@ fn obscure_masks_paint_keeps_semantics() {
     });
     tree.layout(Constraints::tight(Size::new(180., 32.)))
         .expect("layout");
-    // One mask glyph per source byte: two bytes in, two glyphs out.
-    assert_eq!(glyph_count(&tree.paint()), 2);
+    // Flutter uses one bullet per UTF-16 code unit, not UTF-8 byte.
+    assert_eq!(glyph_count(&tree.paint()), 1);
 
     let (mut plain, _) = mount_field(controller.clone(), |field| field.size(Size::new(180., 32.)));
     plain
@@ -387,7 +440,7 @@ fn obscure_masks_paint_keeps_semantics() {
 
     let sid = semantic_id(&mut tree, root);
     let node = tree.semantics().node(sid).expect("node");
-    assert_eq!(node.value.as_deref(), Some("é"));
+    assert_eq!(node.value.as_deref(), Some("•"));
     assert!(node.state.obscured);
 }
 
@@ -402,7 +455,11 @@ fn identical_reapplication_schedules_nothing() {
     let before = tree.diagnostics();
     tree.update(
         root,
-        Widget::from(EditableText::new(controller.clone()).size(Size::new(180., 32.))),
+        Widget::from(
+            EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .size(Size::new(180., 32.)),
+        ),
     )
     .expect("update");
     tree.layout(Constraints::tight(Size::new(180., 32.)))
@@ -443,6 +500,7 @@ fn content_and_style_changes_repaint_with_layout() {
         root,
         Widget::from(
             EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .style(style)
                 .size(Size::new(180., 32.)),
         ),
@@ -494,6 +552,48 @@ fn input_hints_reach_the_native_snapshot() {
 }
 
 #[test]
+fn input_geometry_is_the_snapshot_without_its_text() {
+    let controller = TextEditingController::with_text("hello world");
+    controller.set_selection(TextSelection { base: 2, extent: 7 });
+    let (mut tree, root) =
+        mount_field(controller.clone(), |field| field.size(Size::new(180., 32.)));
+    layout_loose(&mut tree);
+    let snapshot = tree
+        .text_field_input_snapshot(root)
+        .expect("input snapshot");
+    let geometry = tree
+        .text_field_input_geometry(root)
+        .expect("input geometry");
+    assert_eq!(&*snapshot.text, "hello world");
+    assert_eq!(&*geometry.text, "");
+    assert_eq!(
+        geometry,
+        incular_widgets::internal::TextFieldInputSnapshot {
+            text: std::sync::Arc::default(),
+            ..snapshot.clone()
+        }
+    );
+
+    // A host compares its last snapshot against the field without copying.
+    assert!(tree.text_field_value_matches(
+        root,
+        &snapshot.text,
+        snapshot.selection,
+        snapshot.composing
+    ));
+    assert!(!tree.text_field_value_matches(root, "hello", snapshot.selection, snapshot.composing));
+    controller.set_selection(TextSelection::collapsed(3));
+    assert!(!tree.text_field_value_matches(
+        root,
+        &snapshot.text,
+        snapshot.selection,
+        snapshot.composing
+    ));
+    controller.set_text("hello world");
+    assert!(tree.text_field_value_matches(root, "hello world", TextSelection::collapsed(11), None));
+}
+
+#[test]
 fn semantic_text_selection_and_actions() {
     let controller = TextEditingController::with_text("hello");
     controller.set_selection(TextSelection { base: 1, extent: 3 });
@@ -511,25 +611,46 @@ fn semantic_text_selection_and_actions() {
             .map(|selection| (selection.base, selection.extent)),
         Some((1, 3))
     );
+    assert!(node.actions.contains(&SemanticActionKind::Focus));
+    // Flutter keeps selection metadata for a valid range, but both
+    // mutation actions require input focus (rendering/editable.dart).
     for action in [
-        SemanticActionKind::Focus,
         SemanticActionKind::SetSelection,
         SemanticActionKind::SetText,
     ] {
-        assert!(node.actions.contains(&action), "missing {action:?}");
+        assert!(
+            !node.actions.contains(&action),
+            "unfocused field has {action:?}"
+        );
     }
     assert!(node.state.editable);
+
+    tree.set_focused(root, true, Instant::now())
+        .expect("focus field");
+    tree.update_semantics();
+    let sid = semantic_id(&mut tree, root);
+    let node = tree.semantics().node(sid).expect("node");
+    for action in [
+        SemanticActionKind::SetSelection,
+        SemanticActionKind::SetText,
+    ] {
+        assert!(
+            node.actions.contains(&action),
+            "focused editable field lacks {action:?}"
+        );
+    }
 
     let snapshot = tree
         .text_field_input_snapshot(root)
         .expect("input snapshot");
-    assert_eq!(snapshot.text, "hello");
+    assert_eq!(&*snapshot.text, "hello");
     assert!(snapshot.enabled && !snapshot.read_only && !snapshot.obscure_text);
 
     tree.update(
         root,
         Widget::from(
             EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .enabled(false)
                 .size(Size::new(180., 32.)),
         ),
@@ -540,12 +661,14 @@ fn semantic_text_selection_and_actions() {
     let sid = semantic_id(&mut tree, root);
     let node = tree.semantics().node(sid).expect("node");
     assert!(!node.actions.contains(&SemanticActionKind::SetText));
+    assert!(!node.actions.contains(&SemanticActionKind::SetSelection));
     assert!(!node.state.editable);
 
     tree.update(
         root,
         Widget::from(
             EditableText::new(controller)
+                .text_direction(incular_widgets::TextDirection::Ltr)
                 .enabled(true)
                 .read_only(true)
                 .size(Size::new(180., 32.)),
@@ -556,9 +679,167 @@ fn semantic_text_selection_and_actions() {
         .expect("layout");
     assert!(!tree.text_field_is_editable(root));
     assert!(tree.text_field_is_read_only(root));
+    tree.set_focused(root, true, Instant::now())
+        .expect("focus the read-only field");
     let sid = semantic_id(&mut tree, root);
     let node = tree.semantics().node(sid).expect("node");
     assert!(!node.actions.contains(&SemanticActionKind::SetText));
+    assert!(node.actions.contains(&SemanticActionKind::SetSelection));
     assert!(node.state.read_only);
     assert!(!node.state.editable);
+    tree.set_focused(root, false, Instant::now()).expect("blur");
+    let sid = semantic_id(&mut tree, root);
+    let node = tree.semantics().node(sid).expect("node");
+    assert!(!node.actions.contains(&SemanticActionKind::SetSelection));
+}
+
+/// Flutter's `EditableText` has no inset: `maxLines: 3` over five lines is
+/// three lines tall and `minLines: 2` two lines (scenarios
+/// `text__editable_max_lines_sizing`, `text__editable_min_lines_sizing`). A
+/// wrapper's content padding adds to that.
+#[test]
+fn the_bare_editor_is_its_lines_tall_and_content_padding_adds() {
+    let line = {
+        let (mut tree, id) = mount_field(TextEditingController::with_text("a"), |field| field);
+        layout_loose(&mut tree);
+        field_size(&tree, id).height
+    };
+    assert!(line > 0. && line.fract() == 0., "{line}");
+    let (mut tree, id) = mount_field(TextEditingController::with_text("a\nb\nc\nd\ne"), |field| {
+        field.max_lines(Some(3))
+    });
+    layout_loose(&mut tree);
+    assert_eq!(field_size(&tree, id).height, 3. * line);
+    let (mut tree, id) = mount_field(TextEditingController::with_text("a"), |field| {
+        field.min_lines(Some(2)).max_lines(Some(4))
+    });
+    layout_loose(&mut tree);
+    assert_eq!(field_size(&tree, id).height, 2. * line);
+    let (mut tree, id) = mount_field(TextEditingController::with_text("a\nb\nc\nd\ne"), |field| {
+        field
+            .max_lines(Some(3))
+            .content_padding(incular_config::EdgeInsets::all(8.))
+    });
+    layout_loose(&mut tree);
+    assert_eq!(field_size(&tree, id).height, 3. * line + 16.);
+}
+
+#[test]
+fn an_obscured_editor_accepts_one_line_but_rejects_multiline_before_mount_or_update() {
+    let controller = TextEditingController::with_text("secret");
+    let make = |lines: Option<usize>, obscured| {
+        Widget::from(
+            EditableText::new(controller.clone())
+                .text_direction(incular_widgets::TextDirection::Ltr)
+                .max_lines(lines)
+                .obscure_text(obscured),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let field = tree.mount(make(Some(1), true)).unwrap();
+    for lines in [Some(2), None] {
+        let bad = make(lines, true);
+        let mut fresh = WidgetTree::new();
+        for error in [
+            fresh.mount(bad.clone()).unwrap_err(),
+            tree.update(field, bad).unwrap_err(),
+        ] {
+            let TreeError::InvalidWidgetConfiguration { widget, reason } = error else {
+                panic!("unexpected error {error:?}");
+            };
+            assert_eq!(widget, "EditableText");
+            assert!(reason.contains("single line"));
+        }
+        assert!(fresh.root().is_none());
+        assert_eq!(tree.root(), Some(field));
+        assert_eq!(tree.text_controller(field), Some(controller.clone()));
+    }
+    tree.update(field, make(Some(2), false)).unwrap();
+    assert!(tree.is_multiline_text_field(field));
+}
+
+#[test]
+fn a_raw_editor_at_zero_area_keeps_selection_updates_safe() {
+    let controller = TextEditingController::with_text("X");
+    let (mut tree, field) = mount_field(controller.clone(), |field| field);
+    let zero = Constraints::tight(Size::ZERO);
+    tree.layout(zero).unwrap();
+    assert_eq!(field_size(&tree, field), Size::ZERO);
+    let _ = tree.paint();
+    controller.set_selection(TextSelection::collapsed(0));
+    tree.layout(zero).unwrap();
+    let _ = tree.paint();
+    assert_eq!(field_size(&tree, field), Size::ZERO);
+    assert_eq!(
+        controller.selection_if_set(),
+        Some(TextSelection::collapsed(0))
+    );
+}
+
+#[test]
+fn the_local_caret_remains_finite_under_a_singular_affine_transform() {
+    use incular_text::TextAffinity;
+    use incular_widgets::{GlobalKey, Transform};
+
+    let controller = TextEditingController::new();
+    let key = GlobalKey::new();
+    let field = Widget::from(
+        EditableText::new(controller).text_direction(incular_widgets::TextDirection::Ltr),
+    )
+    .with_key(key);
+    let root = Transform::scale(0., field);
+    let mut tree = WidgetTree::new();
+    tree.mount(root.into()).unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+    let id = tree.element_with_key(&key.into()).unwrap();
+    let caret = tree
+        .editable_local_caret_rect(id, 0, TextAffinity::Downstream)
+        .unwrap();
+    assert!(caret.origin.x.is_finite() && caret.origin.y.is_finite());
+    assert!(caret.size.width.is_finite() && caret.size.height.is_finite());
+}
+
+#[test]
+fn a_zero_homogeneous_transform_preserves_finite_local_caret_geometry_before_paint() {
+    use incular_core::Matrix4;
+    use incular_text::TextAffinity;
+    use incular_widgets::{GlobalKey, Transform};
+
+    let key = GlobalKey::new();
+    let field = Widget::from(
+        EditableText::new(TextEditingController::new())
+            .text_direction(incular_widgets::TextDirection::Ltr),
+    )
+    .with_key(key);
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            Transform::from_matrix4(Matrix4::ZERO, field)
+                .unwrap()
+                .into(),
+        )
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(800., 600.)))
+        .unwrap();
+
+    let id = tree.element_with_key(&key.into()).unwrap();
+    let caret = tree
+        .editable_local_caret_rect(id, 0, TextAffinity::Downstream)
+        .unwrap();
+    assert!(caret.origin.x.is_finite() && caret.origin.y.is_finite());
+    assert!(caret.size.width.is_finite() && caret.size.height.is_finite());
+    let parent = tree.render_id(root).unwrap();
+    let child = tree.render_id(id).unwrap();
+    let mut transform = Matrix4::IDENTITY;
+    assert!(tree.apply_child_paint_transform(parent, child, &mut transform));
+    assert_eq!(
+        transform,
+        Matrix4::ZERO,
+        "the zero plane must not become an affine coordinate map"
+    );
+    assert_ne!(
+        tree.hit_test(incular_core::Offset::new(10., 10.)),
+        Some(child)
+    );
 }

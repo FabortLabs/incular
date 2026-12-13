@@ -9,9 +9,10 @@ mod geometry;
 mod structure;
 
 pub(in crate::tree) use geometry::{
-    enforced_constraints, fractional_constraints, physical_scroll_offset, scroll_constraints,
-    scroll_delta_for_axis, scroll_size, scroll_translation, scroll_viewport_extent, sliver_anchor,
-    sliver_viewport_size, unconstrained_constraints,
+    aligned_child_offset, enforced_constraints, fractional_constraints, physical_scroll_offset,
+    scroll_constraints, scroll_delta_for_axis, scroll_size, scroll_translation,
+    scroll_viewport_extent, sliver_anchor, sliver_mirror_origin, sliver_precision_origin,
+    sliver_scroll_translation, sliver_viewport_size, unconstrained_constraints,
 };
 pub(crate) use structure::{LoweringFamily, WidgetChildren, WidgetType};
 
@@ -25,42 +26,39 @@ pub(crate) use structure::{LoweringFamily, WidgetChildren, WidgetType};
 pub(crate) struct WidgetNode {
     pub(crate) key: Option<Key>,
     pub(crate) kind: WidgetKind,
-    pub(crate) semantics: Option<Box<SemanticProperties>>,
+    /// Shared, not owned: giving a shared widget its own node (to bind its
+    /// callbacks, on every rebuild) then copies a pointer instead of every
+    /// label and action it carries.
+    pub(crate) semantics: Option<Rc<SemanticProperties>>,
 }
 
-/// Borrows populated metadata, or owns the allocation-free default for a
-/// descriptor that has never set semantic or focus properties.
-// Boxing the 416-byte default would allocate on every metadata read, undoing
-// the common-case saving from keeping default descriptors unallocated.
-#[allow(clippy::large_enum_variant)]
-pub(crate) enum SemanticPropertiesRef<'a> {
-    Populated(&'a SemanticProperties),
-    Default(SemanticProperties),
-}
-
-impl std::ops::Deref for SemanticPropertiesRef<'_> {
-    type Target = SemanticProperties;
-
-    fn deref(&self) -> &Self::Target {
-        match self {
-            Self::Populated(value) => value,
-            Self::Default(value) => value,
-        }
-    }
-}
-
-impl PartialEq for SemanticPropertiesRef<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        **self == **other
-    }
+/// Validation belongs to the immutable allocation, so clones share its result
+/// without retaining a second tree or a table of dead descriptor addresses.
+/// Only global-key-free static subtrees are cached: global keys must still be
+/// checked against the other branches of each incoming description.
+#[derive(Clone)]
+struct WidgetAllocation {
+    node: WidgetNode,
+    validation: Cell<u8>,
+    // Public diagnostic identity for a composition lowered to another kind.
+    is_container: bool,
+    // A focus-bound raw registration survives a temporarily absent callback.
+    is_raw_keyboard_listener: bool,
+    #[cfg(feature = "devtools")]
+    inspector_source: Option<&'static std::panic::Location<'static>>,
+    #[cfg(feature = "devtools")]
+    inspector_source_is_framework: bool,
 }
 
 /// A cheap immutable declarative widget handle.
 ///
 /// Cloning a `Widget` clones one reference-counted descriptor pointer; retained
 /// identity continues to belong exclusively to [`Element`].
+/// Equality first recognizes the same descriptor allocation, then compares
+/// distinct descriptors structurally. Clones therefore compare equal even if
+/// a configuration value is non-reflexive (for example, a floating-point NaN).
 pub struct Widget {
-    node: Option<Rc<WidgetNode>>,
+    node: Option<Rc<WidgetAllocation>>,
 }
 
 impl Clone for Widget {
@@ -73,7 +71,7 @@ impl Clone for Widget {
 
 struct WidgetDropQueue {
     active: bool,
-    pending: Vec<Rc<WidgetNode>>,
+    pending: Vec<Rc<WidgetAllocation>>,
 }
 
 thread_local! {
@@ -113,15 +111,10 @@ impl Drop for Widget {
                 let Some(node) = next else {
                     break;
                 };
-                match Rc::try_unwrap(node) {
-                    // Dropping the unique node invokes Drop for its child Widget
-                    // handles. Because this queue is active, those drops enqueue
-                    // their nodes instead of recursively destroying them.
-                    Ok(node) => drop(node),
-                    // Another descriptor/clone still owns this node. Releasing
-                    // this edge cannot destroy its descendants yet.
-                    Err(node) => drop(node),
-                }
+                // Dropping the Rc releases the allocation when it is unique, and
+                // the child Widget drops then enqueue into this active queue
+                // instead of recursing.
+                drop(node);
             }
         });
     }
@@ -137,8 +130,11 @@ impl std::fmt::Debug for Widget {
 }
 impl PartialEq for Widget {
     fn eq(&self, other: &Self) -> bool {
-        self.key() == other.key()
-            && self.kind() == other.kind()
-            && self.semantic_properties() == other.semantic_properties()
+        self.ptr_eq(other)
+            || (self.is_container_descriptor() == other.is_container_descriptor()
+                && self.is_raw_keyboard_listener() == other.is_raw_keyboard_listener()
+                && self.key() == other.key()
+                && self.kind() == other.kind()
+                && self.semantic_properties() == other.semantic_properties())
     }
 }

@@ -1,55 +1,47 @@
-//! Android platform integration for Incular.
+//! Android embedder for Incular.
 //!
-//! Android activity lifecycle, input, surfaces, system UI, back handling, and
-//! platform resource access will be introduced here.
+//! The Kotlin `dev.incular.IncularActivity` (sources under `android/`) owns
+//! the process, the activity and a `SurfaceView`. It loads the app's shared
+//! library and forwards surface, touch, inset and lifecycle callbacks through
+//! JNI to a [`incular_mobile::MobileEngine`] running on the main thread. Frames
+//! are paced by the NDK Choreographer; async runtime work wakes the main
+//! looper through a socket pair.
+//!
+//! The app's library must export `incular_android_main`, which runs the app's
+//! `main` (see the `incular::mobile_entry!` macro). Its `incular::run(app)`
+//! call reaches [`run_application`], which hands the application to the
+//! embedder instead of starting an event loop.
 
-use incular_accessibility::{
-    MobileAccessibilityProjection, MobileAccessibilityUpdate, SemanticAction,
-    SemanticActionRequest, SemanticsTree,
-};
+mod accessibility;
+pub mod back_bridge;
+#[cfg(target_os = "android")]
+mod shell;
 
-/// Android-facing accessibility adapter. The host's JNI/View layer consumes
-/// the stable-node update and emits actions back through [`Self::action`].
-/// Keeping this adapter data-only makes it usable by both a View host and a
-/// Compose-style bridge without leaking either API into the core runtime.
-#[derive(Default)]
-pub struct AndroidAccessibilityAdapter {
-    projection: MobileAccessibilityProjection,
+pub use accessibility::AndroidAccessibilityAdapter;
+
+use std::fmt;
+
+/// Hands `application` to the Android embedder. Called by `incular::run`
+/// from inside the app's `main`, which the embedder runs when the activity
+/// starts; the activity then drives the application.
+///
+/// # Errors
+///
+/// Never fails today; the type matches the other platform entries.
+pub fn run_application(application: incular_runtime::Application) -> Result<(), RunError> {
+    incular_mobile::install_application(application);
+    Ok(())
 }
 
-impl AndroidAccessibilityAdapter {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
+/// Errors starting an application on Android. No failure is possible yet: the
+/// activity reports renderer and surface failures through logcat.
+#[derive(Debug)]
+pub enum RunError {}
 
-    pub fn activate(&mut self) {
-        self.projection.activate();
-    }
-
-    pub fn deactivate(&mut self) {
-        self.projection.deactivate();
-    }
-
-    pub fn sync(&mut self, tree: &SemanticsTree) -> Option<MobileAccessibilityUpdate> {
-        self.projection.sync(tree)
-    }
-
-    pub fn action(
-        &mut self,
-        native_id: u64,
-        action: SemanticAction,
-    ) -> Option<SemanticActionRequest> {
-        self.projection.translate_action(native_id, action)
-    }
-
-    #[must_use]
-    pub fn diagnostics(&self) -> incular_accessibility::AccessibilityDiagnostics {
-        self.projection.diagnostics()
-    }
-
-    #[must_use]
-    pub fn native_node_id(&self, node: incular_accessibility::SemanticNodeId) -> Option<u64> {
-        self.projection.native_node_id(node)
+impl fmt::Display for RunError {
+    fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {}
     }
 }
+
+impl std::error::Error for RunError {}

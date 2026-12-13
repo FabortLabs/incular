@@ -6,35 +6,92 @@
 //! are private to one live native window and never enter widget/facade APIs.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, Invalid, Node, NodeId, Rect as AccessKitRect,
-    Role as AccessKitRole, TextPosition, TextSelection as AccessKitSelection, Toggled, Tree,
-    TreeId, TreeUpdate,
+    Action, ActionData, ActionRequest, CustomAction as AccessKitCustomAction, Invalid, Live, Node,
+    NodeId, Rect as AccessKitRect, Role as AccessKitRole, TextPosition,
+    TextSelection as AccessKitSelection, Toggled, Tree, TreeId, TreeUpdate,
 };
-use incular_core::Rect;
-use std::collections::HashMap;
+use incular_core::{Offset, Rect, Size};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet, hash_map::Entry},
+};
 
 pub use incular_semantics::*;
 
 const HOST_NODE_ID: NodeId = NodeId(0);
 
+thread_local! {
+    // The window keeps its retained nodes while a zero-area surface cannot
+    // expose them. Share the empty projection input on this UI thread.
+    static ZERO_SURFACE_SEMANTICS: SemanticsTree = SemanticsTree::new();
+}
+
 /// An owned semantic tree snapshot suitable for a platform bridge.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SemanticsSnapshot {
+    /// The designated root, the first of `roots`.
     pub root: Option<SemanticNodeId>,
+    /// Every parentless node in logical order.
+    pub roots: Vec<SemanticNodeId>,
     pub nodes: Vec<SemanticNode>,
+}
+
+impl SemanticsSnapshot {
+    /// A checked conversion for custom owners that construct their own
+    /// semantic geometry. The normal retained bridge stays incremental.
+    ///
+    /// # Errors
+    /// Returns independently invisible nodes rather than emitting an
+    /// invalid update.
+    pub fn from_visible_tree(tree: &SemanticsTree) -> Result<Self, InvisibleSemanticsNodes> {
+        tree.validate_visibility()?;
+        let roots: Vec<_> = tree
+            .roots()
+            .iter()
+            .copied()
+            .filter(|id| tree.node(*id).is_some())
+            .collect();
+        let mut pending = roots.clone();
+        let mut attached = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if attached.insert(id)
+                && let Some(node) = tree.node(id)
+            {
+                pending.extend(&node.children);
+            }
+        }
+        let nodes = tree
+            .iter()
+            .filter(|(id, _)| attached.contains(id))
+            .map(|(_, node)| {
+                let mut node = platform_semantic_node(node).into_owned();
+                node.children.retain(|&id| tree.node(id).is_some());
+                node
+            })
+            .collect();
+        Ok(Self {
+            root: roots.first().copied(),
+            roots,
+            nodes,
+        })
+    }
 }
 
 impl From<&SemanticsTree> for SemanticsSnapshot {
     fn from(tree: &SemanticsTree) -> Self {
         Self {
             root: tree.root(),
-            nodes: tree.iter().map(|(_, node)| node.clone()).collect(),
+            roots: tree.roots().to_vec(),
+            nodes: tree
+                .iter()
+                .map(|(_, node)| platform_semantic_node(node).into_owned())
+                .collect(),
         }
     }
 }
 
 /// An action emitted by a native accessibility bridge for a semantic node.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SemanticActionRequest {
     pub node: SemanticNodeId,
     pub action: SemanticAction,
@@ -43,6 +100,19 @@ pub struct SemanticActionRequest {
 /// Small platform-neutral testing seam retained from the previous adapter API.
 pub trait SemanticsAdapter {
     fn publish(&mut self, snapshot: SemanticsSnapshot);
+
+    /// Validates an independently constructed tree before emitting an update.
+    ///
+    /// # Errors
+    /// Returns invisible nodes without calling the adapter's publish method.
+    fn publish_visible_tree(
+        &mut self,
+        tree: &SemanticsTree,
+    ) -> Result<(), InvisibleSemanticsNodes> {
+        self.publish(SemanticsSnapshot::from_visible_tree(tree)?);
+        Ok(())
+    }
+
     fn poll_action(&mut self) -> Option<SemanticActionRequest>;
 }
 
@@ -55,6 +125,9 @@ pub enum MobileAccessibilityEventKind {
     FocusChanged,
     ValueChanged,
     StateChanged,
+    /// A retained scroll node changed its logical offset. Its node update
+    /// contains the axis, range, and any collection position.
+    Scrolled,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +148,11 @@ pub struct MobileAccessibilityNode {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MobileAccessibilityUpdate {
     pub revision: u64,
+    /// The designated root, the first of `roots`.
     pub root: Option<u64>,
+    /// Native IDs of every parentless node in logical order. A bridge must
+    /// expose all of them: the graph is a forest under layout-only widgets.
+    pub roots: Vec<u64>,
     pub nodes: Vec<MobileAccessibilityNode>,
     pub removed: Vec<u64>,
     pub events: Vec<MobileAccessibilityEvent>,
@@ -88,11 +165,16 @@ pub struct MobileAccessibilityProjection {
     semantic_to_native: HashMap<SemanticNodeId, u64>,
     native_to_semantic: HashMap<u64, SemanticNodeId>,
     previous: HashMap<SemanticNodeId, SemanticNode>,
-    previous_root: Option<SemanticNodeId>,
+    previous_roots: Vec<SemanticNodeId>,
     synced_revision: Option<u64>,
+    /// The tree's removal count at the last sync.
+    synced_removals: u64,
     next_native_id: u64,
     active: bool,
     force_full_update: bool,
+    /// Nodes whose value an increase or decrease action changed ahead of the
+    /// next sync, in action order.
+    optimistic_values: Vec<u64>,
     diagnostics: AccessibilityDiagnostics,
 }
 
@@ -109,11 +191,13 @@ impl MobileAccessibilityProjection {
             semantic_to_native: HashMap::new(),
             native_to_semantic: HashMap::new(),
             previous: HashMap::new(),
-            previous_root: None,
+            previous_roots: Vec::new(),
             synced_revision: None,
+            synced_removals: 0,
             next_native_id: 1,
             active: true,
             force_full_update: true,
+            optimistic_values: Vec::new(),
             diagnostics: AccessibilityDiagnostics::default(),
         }
     }
@@ -143,6 +227,18 @@ impl MobileAccessibilityProjection {
         self.native_to_semantic.get(&native_id).copied()
     }
 
+    fn native_roots(&self, roots: &[SemanticNodeId]) -> Vec<u64> {
+        roots
+            .iter()
+            .filter_map(|id| self.semantic_to_native.get(id).copied())
+            .collect()
+    }
+
+    /// Withdraws the projected nodes while no surface pixels are available.
+    pub fn sync_zero_surface(&mut self) -> Option<MobileAccessibilityUpdate> {
+        ZERO_SURFACE_SEMANTICS.with(|tree| self.sync(tree))
+    }
+
     /// Produces a full update on activation and only changed nodes afterwards.
     pub fn sync(&mut self, tree: &SemanticsTree) -> Option<MobileAccessibilityUpdate> {
         if !self.active {
@@ -152,45 +248,49 @@ impl MobileAccessibilityProjection {
         if !self.force_full_update && self.synced_revision == Some(revision) {
             return None;
         }
-        let current: HashMap<_, _> = tree.iter().map(|(id, node)| (id, node.clone())).collect();
-        for id in current.keys().copied() {
+        let full = self.force_full_update;
+        // Only nodes the retained tree inserted or changed since the last
+        // sync can differ from what was published, unless the revision went
+        // backwards because this is a different tree.
+        let regressed = self.synced_revision.is_some_and(|synced| revision < synced);
+        let since = if full || regressed {
+            0
+        } else {
+            self.synced_revision.unwrap_or(0)
+        };
+        let mut changed = Vec::new();
+        for (id, node) in tree.changed_since(since) {
             if !self.ensure_native_id(id) {
                 self.active = false;
                 self.force_full_update = true;
                 return None;
             }
+            let semantic = platform_semantic_node(node);
+            if full || self.previous.get(&id) != Some(semantic.as_ref()) {
+                changed.push((id, semantic));
+            }
         }
-        let full = self.force_full_update;
-        let mut changed = if full {
-            current.keys().copied().collect::<Vec<_>>()
+        changed.sort_by_key(|(id, _)| self.semantic_to_native[id]);
+        let removed = if !regressed && self.synced_removals == tree.diagnostics().nodes_removed {
+            Vec::new()
         } else {
-            current
-                .iter()
-                .filter_map(|(id, node)| (self.previous.get(id) != Some(node)).then_some(*id))
+            self.previous
+                .keys()
+                .filter(|id| tree.node(**id).is_none())
+                .copied()
                 .collect::<Vec<_>>()
         };
-        changed.sort_by_key(|id| self.semantic_to_native[id]);
-        let removed = self
-            .previous
-            .keys()
-            .filter(|id| !current.contains_key(id))
-            .copied()
-            .collect::<Vec<_>>();
-        let root = tree
-            .root()
-            .and_then(|id| self.semantic_to_native.get(&id).copied());
-        if !full && changed.is_empty() && removed.is_empty() && self.previous_root == tree.root() {
+        let roots_changed = self.previous_roots != tree.roots();
+        if !full && changed.is_empty() && removed.is_empty() && !roots_changed {
             self.synced_revision = Some(revision);
+            self.synced_removals = tree.diagnostics().nodes_removed;
             return None;
         }
 
         let mut nodes = Vec::with_capacity(changed.len());
         let mut events = Vec::new();
-        for id in changed {
-            let Some(semantic) = current.get(&id) else {
-                continue;
-            };
-            let native_id = self.semantic_to_native[&id];
+        for (id, semantic) in &changed {
+            let native_id = self.semantic_to_native[id];
             let children = semantic
                 .children
                 .iter()
@@ -201,16 +301,25 @@ impl MobileAccessibilityProjection {
                 semantic: mobile_semantic_node(semantic),
                 children,
             });
-            if full || !self.previous.contains_key(&id) {
+            if full || !self.previous.contains_key(id) {
                 events.push(MobileAccessibilityEvent {
                     native_id,
                     kind: MobileAccessibilityEventKind::ContentChanged,
                 });
-            } else if let Some(old) = self.previous.get(&id) {
+            } else if let Some(old) = self.previous.get(id) {
                 if old.state.focused != semantic.state.focused {
                     events.push(MobileAccessibilityEvent {
                         native_id,
                         kind: MobileAccessibilityEventKind::FocusChanged,
+                    });
+                }
+                if let (Some(before), Some(after)) =
+                    (old.state.scroll_metrics, semantic.state.scroll_metrics)
+                    && before.offset != after.offset
+                {
+                    events.push(MobileAccessibilityEvent {
+                        native_id,
+                        kind: MobileAccessibilityEventKind::Scrolled,
                     });
                 }
                 if old.value != semantic.value {
@@ -250,17 +359,29 @@ impl MobileAccessibilityProjection {
             .collect::<Vec<_>>();
         removed_native.sort_unstable();
         for id in removed {
+            self.previous.remove(&id);
             if let Some(native_id) = self.semantic_to_native.remove(&id) {
                 self.native_to_semantic.remove(&native_id);
             }
         }
-        self.previous = current;
-        self.previous_root = tree.root();
+        if full {
+            self.previous.clear();
+        }
+        for (id, semantic) in changed {
+            self.previous.insert(id, semantic.into_owned());
+        }
+        if roots_changed {
+            self.previous_roots.clear();
+            self.previous_roots.extend_from_slice(tree.roots());
+        }
         self.synced_revision = Some(revision);
+        self.synced_removals = tree.diagnostics().nodes_removed;
         self.force_full_update = false;
+        let roots = self.native_roots(tree.roots());
         Some(MobileAccessibilityUpdate {
             revision,
-            root,
+            root: roots.first().copied(),
+            roots,
             nodes,
             removed: removed_native,
             events,
@@ -290,13 +411,90 @@ impl MobileAccessibilityProjection {
                 self.diagnostics.stale_actions_rejected.wrapping_add(1);
             return None;
         };
-        if !semantic.actions.contains(&action.kind()) {
+        if !supports(semantic, action.kind())
+            || matches!(
+                &action,
+                SemanticAction::Custom(id)
+                    if !semantic.state.custom_actions.contains(id)
+                        || !CustomSemanticsAction::get_action(*id)
+                            .is_some_and(|action| action.label().is_some())
+            )
+        {
             self.diagnostics.unsupported_actions =
                 self.diagnostics.unsupported_actions.wrapping_add(1);
             return None;
         }
+        // Flutter's Android and iOS bridges show the adjusted value at once
+        // (`semanticsNode.value = semanticsNode.increasedValue`), before the
+        // framework's next update confirms or replaces it.
+        let adjusted = match action {
+            SemanticAction::Increment => semantic.state.increased_value.clone(),
+            SemanticAction::Decrement => semantic.state.decreased_value.clone(),
+            _ => None,
+        };
+        if let Some(value) = adjusted
+            && let Some(semantic) = self.previous.get_mut(&node)
+        {
+            semantic.value = Some(value);
+            if !self.optimistic_values.contains(&native_id) {
+                self.optimistic_values.push(native_id);
+            }
+        }
         self.diagnostics.actions_dispatched = self.diagnostics.actions_dispatched.wrapping_add(1);
         Some(SemanticActionRequest { node, action })
+    }
+
+    /// The nodes whose value an increase or decrease action changed since
+    /// the last call, each with a [`MobileAccessibilityEventKind::ValueChanged`]
+    /// event, or `None` when there are none. Flutter's mobile bridges set a
+    /// node's value to its `increasedValue` or `decreasedValue` as soon as
+    /// the screen reader adjusts it (Android also announces the node as
+    /// selected), so the reader speaks the new value without waiting for a
+    /// frame. A native bridge applies this update right after
+    /// [`Self::translate_action`]; the next [`Self::sync`] confirms the value
+    /// or replaces it with a further `ValueChanged`. The update keeps the
+    /// revision of the last sync.
+    pub fn take_optimistic_update(&mut self) -> Option<MobileAccessibilityUpdate> {
+        if self.optimistic_values.is_empty() || !self.active {
+            self.optimistic_values.clear();
+            return None;
+        }
+        let mut nodes = Vec::new();
+        let mut events = Vec::new();
+        for native_id in std::mem::take(&mut self.optimistic_values) {
+            let Some(semantic) = self
+                .native_to_semantic
+                .get(&native_id)
+                .and_then(|id| self.previous.get(id))
+            else {
+                continue;
+            };
+            nodes.push(MobileAccessibilityNode {
+                native_id,
+                semantic: mobile_semantic_node(semantic),
+                children: semantic
+                    .children
+                    .iter()
+                    .filter_map(|child| self.semantic_to_native.get(child).copied())
+                    .collect(),
+            });
+            events.push(MobileAccessibilityEvent {
+                native_id,
+                kind: MobileAccessibilityEventKind::ValueChanged,
+            });
+        }
+        if nodes.is_empty() {
+            return None;
+        }
+        let roots = self.native_roots(&self.previous_roots);
+        Some(MobileAccessibilityUpdate {
+            revision: self.synced_revision.unwrap_or(0),
+            root: roots.first().copied(),
+            roots,
+            nodes,
+            removed: Vec::new(),
+            events,
+        })
     }
 
     fn ensure_native_id(&mut self, node: SemanticNodeId) -> bool {
@@ -312,6 +510,29 @@ impl MobileAccessibilityProjection {
         self.native_to_semantic.insert(native_id, node);
         true
     }
+}
+
+fn whole_label_language(node: &SemanticNode) -> Option<&str> {
+    let [StringAttribute::Locale { range, locale }] =
+        node.state.text_attributes.as_ref()?.label.as_slice()
+    else {
+        return None;
+    };
+    let label = node.label.as_deref()?;
+    (range.start == 0 && !label.is_empty() && range.end == label.encode_utf16().count())
+        .then_some(locale.as_str())
+}
+
+/// Flutter tags inform framework tree assembly but are not transmitted to
+/// accessibility adapters. Compare the projected form as well as exporting
+/// it, so a tag-only tree revision produces no native update.
+fn platform_semantic_node(node: &SemanticNode) -> Cow<'_, SemanticNode> {
+    if node.tags().is_empty() {
+        return Cow::Borrowed(node);
+    }
+    let mut node = node.clone();
+    node.state.tags = Box::default();
+    Cow::Owned(node)
 }
 
 /// Keeps clear-text password values inside the retained runtime while making
@@ -381,11 +602,13 @@ struct ProjectedNode {
     scale_factor: f64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The native window node: it parents every semantic root.
+#[derive(Clone, Debug, PartialEq)]
 struct HostProjection {
-    root: Option<SemanticNodeId>,
+    roots: Vec<SemanticNodeId>,
     bounds: Option<Rect>,
     scale_factor: f64,
+    zero_surface: bool,
 }
 
 /// Stateful, generation-safe projection from one Incular tree to one native
@@ -395,7 +618,12 @@ pub struct AccessKitProjection {
     native_to_semantic: HashMap<NodeId, SemanticNodeId>,
     previous: HashMap<SemanticNodeId, ProjectedNode>,
     host: Option<HostProjection>,
+    /// Native focus published by the last update.
+    focus: NodeId,
     synced_revision: Option<u64>,
+    /// The tree's removal count at the last sync; unchanged means no
+    /// published node can have disappeared.
+    synced_removals: u64,
     next_native_id: u64,
     force_full_update: bool,
     diagnostics: AccessibilityDiagnostics,
@@ -415,7 +643,9 @@ impl AccessKitProjection {
             native_to_semantic: HashMap::new(),
             previous: HashMap::new(),
             host: None,
+            focus: HOST_NODE_ID,
             synced_revision: None,
+            synced_removals: 0,
             next_native_id: 1,
             force_full_update: true,
             diagnostics: AccessibilityDiagnostics::default(),
@@ -472,13 +702,39 @@ impl AccessKitProjection {
         tree: &SemanticsTree,
         scale_factor: f64,
     ) -> Option<NativeAccessibilityUpdate> {
+        self.sync_surface(tree, scale_factor, false)
+    }
+
+    /// Keeps the host root but withdraws descendants without requesting layout.
+    pub fn sync_zero_surface(&mut self, scale_factor: f64) -> Option<NativeAccessibilityUpdate> {
+        ZERO_SURFACE_SEMANTICS.with(|tree| self.sync_surface(tree, scale_factor, true))
+    }
+
+    fn sync_surface(
+        &mut self,
+        tree: &SemanticsTree,
+        scale_factor: f64,
+        zero_surface: bool,
+    ) -> Option<NativeAccessibilityUpdate> {
         let scale_factor = if scale_factor.is_finite() && scale_factor > 0.0 {
             scale_factor
         } else {
             1.0
         };
         let revision = tree.revision();
-        if !self.force_full_update && self.synced_revision == Some(revision) {
+        let rescaled = self
+            .host
+            .as_ref()
+            .is_some_and(|host| host.scale_factor != scale_factor);
+        let visibility_changed = self
+            .host
+            .as_ref()
+            .is_some_and(|host| host.zero_surface != zero_surface);
+        if !self.force_full_update
+            && !rescaled
+            && !visibility_changed
+            && self.synced_revision == Some(revision)
+        {
             self.diagnostics.semantic_updates_skipped_unchanged = self
                 .diagnostics
                 .semantic_updates_skipped_unchanged
@@ -486,50 +742,60 @@ impl AccessKitProjection {
             return None;
         }
 
-        let current: HashMap<_, _> = tree
-            .iter()
-            .map(|(id, semantic)| {
-                (
-                    id,
-                    ProjectedNode {
-                        semantic: semantic.clone(),
-                        scale_factor,
-                    },
-                )
-            })
-            .collect();
-        for id in current.keys().copied() {
+        let full = self.force_full_update || self.synced_revision.is_none();
+        // A scale change re-projects every node's bounds, and a revision
+        // that went backwards belongs to a different tree; otherwise only
+        // nodes the retained tree inserted or changed since the last sync
+        // can differ from what was published.
+        let regressed = self.synced_revision.is_some_and(|synced| revision < synced);
+        let since = if full || rescaled || regressed {
+            0
+        } else {
+            self.synced_revision.unwrap_or(0)
+        };
+        let mut changed = Vec::new();
+        for (id, semantic) in tree.changed_since(since) {
             if !self.ensure_native_id(id) {
                 self.force_full_update = true;
                 return None;
             }
+            if full
+                || self.previous.get(&id).is_none_or(|old| {
+                    old.scale_factor != scale_factor
+                        || &old.semantic != platform_semantic_node(semantic).as_ref()
+                })
+            {
+                changed.push(id);
+            }
         }
-        let next_host = HostProjection {
-            root: tree.root(),
-            bounds: tree
-                .root()
-                .and_then(|root| tree.node(root))
-                .map(|node| node.bounds),
-            scale_factor,
-        };
-        let full = self.force_full_update || self.synced_revision.is_none();
-        let removed: Vec<_> = self
-            .previous
-            .keys()
-            .copied()
-            .filter(|id| !current.contains_key(id))
-            .collect();
-        let mut changed: Vec<_> = if full {
-            current.keys().copied().collect()
+        let host_bounds = if zero_surface {
+            Some(Rect::from_origin_size(Offset::ZERO, Size::ZERO))
         } else {
-            current
-                .iter()
-                .filter_map(|(id, node)| (self.previous.get(id) != Some(node)).then_some(*id))
-                .collect()
+            roots_bounds(tree)
         };
-        let host_changed = full || self.host != Some(next_host);
+        let removed: Vec<_> =
+            if !regressed && self.synced_removals == tree.diagnostics().nodes_removed {
+                Vec::new()
+            } else {
+                self.previous
+                    .keys()
+                    .copied()
+                    .filter(|id| tree.node(*id).is_none())
+                    .collect()
+            };
+        // The semantic graph is a forest under layout-only widgets: every
+        // root must hang off the window node, or AccessKit rejects the
+        // update for publishing nodes unreachable from the tree root.
+        let host_changed = full
+            || visibility_changed
+            || self.host.as_ref().is_none_or(|host| {
+                host.roots != tree.roots()
+                    || host.bounds != host_bounds
+                    || host.scale_factor != scale_factor
+            });
         if !full && changed.is_empty() && removed.is_empty() && !host_changed {
             self.synced_revision = Some(revision);
+            self.synced_removals = tree.diagnostics().nodes_removed;
             self.diagnostics.semantic_updates_skipped_unchanged = self
                 .diagnostics
                 .semantic_updates_skipped_unchanged
@@ -537,22 +803,29 @@ impl AccessKitProjection {
             return None;
         }
 
-        let old_focus = self.previous_focus();
+        let old_focus = self.focus;
         let mut nodes = Vec::with_capacity(changed.len() + usize::from(host_changed));
         if host_changed {
-            nodes.push((HOST_NODE_ID, self.host_node(next_host)));
+            let host = HostProjection {
+                roots: tree.roots().to_vec(),
+                bounds: host_bounds,
+                scale_factor,
+                zero_surface,
+            };
+            nodes.push((HOST_NODE_ID, self.host_node(&host)));
+            self.host = Some(host);
         }
-        changed.sort_by_key(|id| self.semantic_to_native[id].0);
-        for id in changed {
-            let projected = current.get(&id).expect("changed node is current");
+        // Native ids are unique per node, so an unstable sort is deterministic here.
+        changed.sort_unstable_by_key(|id| self.semantic_to_native[id].0);
+        for &id in &changed {
+            let semantic = tree.node(id).expect("changed node is current");
             nodes.push((
                 self.semantic_to_native[&id],
-                self.accesskit_node(&projected.semantic, projected.scale_factor),
+                self.accesskit_node(semantic, scale_factor),
             ));
         }
-        let focus = current
-            .iter()
-            .find_map(|(id, node)| node.semantic.state.focused.then_some(*id))
+        let focus = tree
+            .focused_node()
             .and_then(|id| self.semantic_to_native.get(&id).copied())
             .unwrap_or(HOST_NODE_ID);
 
@@ -561,12 +834,14 @@ impl AccessKitProjection {
             .focus_updates
             .wrapping_add(u64::from(focus != old_focus));
         self.diagnostics.bounds_updates = self.diagnostics.bounds_updates.wrapping_add(
-            current
+            changed
                 .iter()
-                .filter(|(id, node)| {
+                .filter(|id| {
                     self.previous.get(id).is_some_and(|old| {
-                        old.semantic.bounds != node.semantic.bounds
-                            || old.scale_factor != node.scale_factor
+                        tree.node(**id).is_some_and(|semantic| {
+                            old.semantic.bounds != semantic.bounds
+                                || old.scale_factor != scale_factor
+                        })
                     })
                 })
                 .count() as u64,
@@ -576,7 +851,7 @@ impl AccessKitProjection {
             self.diagnostics.nodes_published = self
                 .diagnostics
                 .nodes_published
-                .wrapping_add(current.len() as u64 + 1);
+                .wrapping_add(tree.len() as u64 + 1);
         } else {
             self.diagnostics.incremental_tree_updates =
                 self.diagnostics.incremental_tree_updates.wrapping_add(1);
@@ -590,13 +865,28 @@ impl AccessKitProjection {
                 .wrapping_add(removed.len() as u64);
         }
         for id in removed {
+            self.previous.remove(&id);
             if let Some(native) = self.semantic_to_native.remove(&id) {
                 self.native_to_semantic.remove(&native);
             }
         }
-        self.previous = current;
-        self.host = Some(next_host);
+        if full {
+            self.previous.clear();
+        }
+        for id in changed {
+            let semantic = platform_semantic_node(tree.node(id).expect("changed node is current"))
+                .into_owned();
+            self.previous.insert(
+                id,
+                ProjectedNode {
+                    semantic,
+                    scale_factor,
+                },
+            );
+        }
+        self.focus = focus;
         self.synced_revision = Some(revision);
+        self.synced_removals = tree.diagnostics().nodes_removed;
         self.force_full_update = false;
 
         Some(NativeAccessibilityUpdate {
@@ -642,16 +932,85 @@ impl AccessKitProjection {
             Action::Click if supports(&projected.semantic, SemanticActionKind::Activate) => {
                 Some(SemanticAction::Activate)
             }
+            Action::CustomAction if supports(&projected.semantic, SemanticActionKind::Custom) => {
+                match request.data.as_ref() {
+                    Some(ActionData::CustomAction(raw)) => u32::try_from(*raw)
+                        .ok()
+                        .map(CustomSemanticsActionId)
+                        .filter(|id| {
+                            projected.semantic.state.custom_actions.contains(id)
+                                && CustomSemanticsAction::get_action(*id)
+                                    .is_some_and(|action| action.label().is_some())
+                        })
+                        .map(SemanticAction::Custom),
+                    _ => None,
+                }
+            }
             Action::Focus if supports(&projected.semantic, SemanticActionKind::Focus) => {
                 Some(SemanticAction::Focus)
             }
-            Action::ScrollDown | Action::ScrollRight
+            Action::ScrollLeft | Action::ScrollRight | Action::ScrollUp | Action::ScrollDown
+                if projected.semantic.state.scroll_metrics.is_some() =>
+            {
+                let action = match request.action {
+                    Action::ScrollUp => SemanticAction::ScrollDown,
+                    Action::ScrollDown => SemanticAction::ScrollUp,
+                    Action::ScrollLeft => SemanticAction::ScrollRight,
+                    Action::ScrollRight => SemanticAction::ScrollLeft,
+                    _ => unreachable!("matched native scroll directions"),
+                };
+                supports(&projected.semantic, action.kind()).then_some(action)
+            }
+            Action::ScrollLeft if supports(&projected.semantic, SemanticActionKind::ScrollLeft) => {
+                Some(SemanticAction::ScrollLeft)
+            }
+            Action::ScrollRight
+                if supports(&projected.semantic, SemanticActionKind::ScrollRight) =>
+            {
+                Some(SemanticAction::ScrollRight)
+            }
+            Action::ScrollUp if supports(&projected.semantic, SemanticActionKind::ScrollUp) => {
+                Some(SemanticAction::ScrollUp)
+            }
+            Action::SetScrollOffset
+                if supports(&projected.semantic, SemanticActionKind::ScrollToOffset) =>
+            {
+                match request.data.as_ref() {
+                    Some(ActionData::SetScrollOffset(point))
+                        if point.x.is_finite() && point.y.is_finite() =>
+                    {
+                        Some(SemanticAction::ScrollToOffset {
+                            x: point.x,
+                            y: point.y,
+                        })
+                    }
+                    _ => None,
+                }
+            }
+            Action::ScrollDown if supports(&projected.semantic, SemanticActionKind::ScrollDown) => {
+                Some(SemanticAction::ScrollDown)
+            }
+            Action::ScrollDown
                 if supports(&projected.semantic, SemanticActionKind::ScrollForward) =>
             {
                 Some(SemanticAction::ScrollForward)
             }
-            Action::ScrollUp | Action::ScrollLeft
+            Action::ScrollUp
                 if supports(&projected.semantic, SemanticActionKind::ScrollBackward) =>
+            {
+                Some(SemanticAction::ScrollBackward)
+            }
+            // Retain the logical fallback for real scroll containers, but
+            // never turn a withdrawn custom arrow into a different callback.
+            Action::ScrollRight
+                if matches!(projected.semantic.role, Role::ScrollView | Role::List)
+                    && supports(&projected.semantic, SemanticActionKind::ScrollForward) =>
+            {
+                Some(SemanticAction::ScrollForward)
+            }
+            Action::ScrollLeft
+                if matches!(projected.semantic.role, Role::ScrollView | Role::List)
+                    && supports(&projected.semantic, SemanticActionKind::ScrollBackward) =>
             {
                 Some(SemanticAction::ScrollBackward)
             }
@@ -688,6 +1047,17 @@ impl AccessKitProjection {
             Action::Decrement if supports(&projected.semantic, SemanticActionKind::Decrement) => {
                 Some(SemanticAction::Decrement)
             }
+            Action::Expand if supports(&projected.semantic, SemanticActionKind::Expand) => {
+                Some(SemanticAction::Expand)
+            }
+            Action::Collapse if supports(&projected.semantic, SemanticActionKind::Collapse) => {
+                Some(SemanticAction::Collapse)
+            }
+            Action::ScrollIntoView
+                if supports(&projected.semantic, SemanticActionKind::ShowOnScreen) =>
+            {
+                Some(SemanticAction::ShowOnScreen)
+            }
             _ => None,
         };
         let Some(action) = action else {
@@ -700,26 +1070,26 @@ impl AccessKitProjection {
     }
 
     fn ensure_native_id(&mut self, node: SemanticNodeId) -> bool {
-        if self.semantic_to_native.contains_key(&node) {
+        let Entry::Vacant(entry) = self.semantic_to_native.entry(node) else {
             return true;
-        }
+        };
         let native = NodeId(self.next_native_id);
         let Some(next_native_id) = self.next_native_id.checked_add(1) else {
             return false;
         };
         self.next_native_id = next_native_id;
-        self.semantic_to_native.insert(node, native);
+        entry.insert(native);
         self.native_to_semantic.insert(native, node);
         true
     }
 
-    fn host_node(&self, host: HostProjection) -> Node {
+    fn host_node(&self, host: &HostProjection) -> Node {
         let mut node = Node::new(AccessKitRole::Window);
         node.set_label("Incular");
         node.set_children(
-            host.root
-                .and_then(|id| self.semantic_to_native.get(&id).copied())
-                .into_iter()
+            host.roots
+                .iter()
+                .filter_map(|id| self.semantic_to_native.get(id).copied())
                 .collect::<Vec<_>>(),
         );
         if let Some(bounds) = host.bounds {
@@ -730,7 +1100,11 @@ impl AccessKitProjection {
 
     fn accesskit_node(&self, semantic: &SemanticNode, scale_factor: f64) -> Node {
         let native_id = self.semantic_to_native[&semantic.id];
-        let mut node = Node::new(map_role(semantic.role, semantic.state.obscured));
+        let mut node = Node::new(map_role(
+            semantic.role,
+            semantic.state.obscured,
+            semantic.state.input_type,
+        ));
         node.set_bounds(to_accesskit_rect(semantic.bounds, scale_factor));
         if semantic.role == Role::Text && !semantic.state.obscured {
             if let Some(text) = semantic.value.as_ref().or(semantic.label.as_ref()) {
@@ -754,8 +1128,8 @@ impl AccessKitProjection {
         if is_interactive_role(semantic.role) && !semantic.state.enabled {
             node.set_disabled();
         }
-        if semantic.state.selected {
-            node.set_selected(true);
+        if let Some(selected) = semantic.state.declared_selected() {
+            node.set_selected(selected);
         }
         if let Some(checked) = semantic.state.checked {
             node.set_toggled(match checked {
@@ -764,13 +1138,58 @@ impl AccessKitProjection {
                 incular_semantics::CheckedState::Indeterminate => Toggled::Mixed,
             });
         }
+        if semantic.state.checked.is_none()
+            && let Some(toggled) = semantic.state.toggled
+        {
+            node.set_toggled(if toggled {
+                Toggled::True
+            } else {
+                Toggled::False
+            });
+        }
         if let Some(expanded) = semantic.state.expanded {
             node.set_expanded(expanded);
+        }
+        if semantic.state.required {
+            node.set_required();
+        }
+        if semantic.state.hidden {
+            node.set_hidden();
+        }
+        if semantic.state.live_region {
+            node.set_live(Live::Polite);
+        }
+        // AccessKit exposes one language per node, not attributed ranges.
+        // A text leaf with one locale covering its whole spoken label is
+        // representable without applying the locale to a different field.
+        let label_language = (semantic.role == Role::Text
+            && semantic.value.is_none()
+            && semantic.description.is_none()
+            && !semantic.state.obscured)
+            .then(|| whole_label_language(semantic))
+            .flatten();
+        if let Some(locale) = label_language.or(semantic.state.locale.as_deref()) {
+            node.set_language(locale);
+        }
+        if let Some(direction) = semantic.state.text_direction {
+            node.set_text_direction(match direction {
+                TextDirection::Ltr => accesskit::TextDirection::LeftToRight,
+                TextDirection::Rtl => accesskit::TextDirection::RightToLeft,
+            });
+        }
+        if let Some(tooltip) = &semantic.state.tooltip {
+            node.set_tooltip(tooltip.as_str());
+        }
+        if let Some(url) = &semantic.state.link_url {
+            node.set_url(url.as_str());
+        }
+        if let Some(identifier) = &semantic.state.identifier {
+            node.set_author_id(identifier.as_str());
         }
         if semantic.state.busy {
             node.set_busy();
         }
-        if semantic.state.invalid {
+        if semantic.state.is_invalid() {
             node.set_invalid(Invalid::True);
         }
         if semantic.state.required {
@@ -809,10 +1228,27 @@ impl AccessKitProjection {
             node.set_position_in_set(index.saturating_add(1));
         }
         if matches!(semantic.role, Role::ScrollView | Role::List) {
-            let (offset, maximum) = scroll_value(semantic.value.as_deref());
-            node.set_scroll_y(offset);
-            node.set_scroll_y_min(0.0);
-            node.set_scroll_y_max(maximum);
+            use incular_semantics::SemanticScrollAxis;
+            match semantic.state.scroll_metrics {
+                Some(metrics) => match metrics.axis {
+                    SemanticScrollAxis::Horizontal => {
+                        node.set_scroll_x(metrics.offset);
+                        node.set_scroll_x_min(metrics.minimum);
+                        node.set_scroll_x_max(metrics.maximum);
+                    }
+                    SemanticScrollAxis::Vertical => {
+                        node.set_scroll_y(metrics.offset);
+                        node.set_scroll_y_min(metrics.minimum);
+                        node.set_scroll_y_max(metrics.maximum);
+                    }
+                },
+                None => {
+                    let (offset, maximum) = scroll_value(semantic.value.as_deref());
+                    node.set_scroll_y(offset);
+                    node.set_scroll_y_min(0.0);
+                    node.set_scroll_y_max(maximum);
+                }
+            }
         }
         if semantic.state.editable
             && !semantic.state.obscured
@@ -838,8 +1274,44 @@ impl AccessKitProjection {
             }
         }
         for action in &semantic.actions {
-            if let Some(action) = map_action(*action) {
+            let native = if semantic.state.scroll_metrics.is_some() {
+                // AccessKit names the viewport's motion, while Flutter
+                // names the contents' swipe. Do not also expose axis-agnostic
+                // aliases, which would incorrectly add vertical arrows.
+                match action {
+                    SemanticActionKind::ScrollForward | SemanticActionKind::ScrollBackward => None,
+                    SemanticActionKind::ScrollUp => Some(Action::ScrollDown),
+                    SemanticActionKind::ScrollDown => Some(Action::ScrollUp),
+                    SemanticActionKind::ScrollLeft => Some(Action::ScrollRight),
+                    SemanticActionKind::ScrollRight => Some(Action::ScrollLeft),
+                    _ => map_action(*action),
+                }
+            } else {
+                map_action(*action)
+            };
+            if let Some(action) = native {
                 node.add_action(action);
+            }
+        }
+        if semantic.state.implicit_show_on_screen {
+            node.add_action(Action::ScrollIntoView);
+        }
+        if supports(semantic, SemanticActionKind::Custom) {
+            for id in &semantic.state.custom_actions {
+                let Some(action) = CustomSemanticsAction::get_action(*id) else {
+                    continue;
+                };
+                // AccessKit cannot relabel a standard action. Only genuine
+                // named actions are advertised as additional native choices.
+                if let (Ok(id), Some(label)) = (i32::try_from(id.0), action.label()) {
+                    node.push_custom_action(AccessKitCustomAction {
+                        id,
+                        description: label.into(),
+                    });
+                }
+            }
+            if !node.custom_actions().is_empty() {
+                node.add_action(Action::CustomAction);
             }
         }
         node.set_children(
@@ -851,21 +1323,13 @@ impl AccessKitProjection {
         );
         node
     }
-
-    fn previous_focus(&self) -> NodeId {
-        self.previous
-            .iter()
-            .find_map(|(id, node)| node.semantic.state.focused.then_some(*id))
-            .and_then(|id| self.semantic_to_native.get(&id).copied())
-            .unwrap_or(HOST_NODE_ID)
-    }
 }
 
 fn supports(node: &SemanticNode, action: SemanticActionKind) -> bool {
-    node.actions.contains(&action)
+    node.supports_action(action)
 }
 
-fn map_role(role: Role, obscured: bool) -> AccessKitRole {
+fn map_role(role: Role, obscured: bool, input_type: SemanticsInputType) -> AccessKitRole {
     match role {
         Role::Button => AccessKitRole::Button,
         Role::Text => AccessKitRole::Label,
@@ -873,20 +1337,41 @@ fn map_role(role: Role, obscured: bool) -> AccessKitRole {
             if obscured {
                 AccessKitRole::PasswordInput
             } else {
-                AccessKitRole::TextInput
+                match input_type {
+                    SemanticsInputType::Phone => AccessKitRole::PhoneNumberInput,
+                    SemanticsInputType::Email => AccessKitRole::EmailInput,
+                    SemanticsInputType::Url => AccessKitRole::UrlInput,
+                    SemanticsInputType::Search => AccessKitRole::SearchInput,
+                    SemanticsInputType::None | SemanticsInputType::Text => AccessKitRole::TextInput,
+                }
             }
         }
         Role::TextArea => AccessKitRole::MultilineTextInput,
         Role::List => AccessKitRole::List,
         Role::ListItem => AccessKitRole::ListItem,
+        Role::Table => AccessKitRole::Table,
+        Role::Row => AccessKitRole::Row,
+        Role::Cell => AccessKitRole::Cell,
+        Role::ColumnHeader => AccessKitRole::ColumnHeader,
         Role::ScrollView => AccessKitRole::ScrollView,
         Role::GenericContainer => AccessKitRole::GenericContainer,
         Role::Checkbox => AccessKitRole::CheckBox,
         Role::Radio => AccessKitRole::RadioButton,
+        Role::RadioGroup => AccessKitRole::RadioGroup,
         Role::Switch => AccessKitRole::Switch,
         Role::Slider => AccessKitRole::Slider,
         Role::Menu => AccessKitRole::Menu,
+        Role::MenuBar => AccessKitRole::MenuBar,
         Role::Dialog => AccessKitRole::Dialog,
+        Role::AlertDialog => AccessKitRole::AlertDialog,
+        Role::Alert => AccessKitRole::Alert,
+        Role::Status => AccessKitRole::Status,
+        Role::Form => AccessKitRole::Form,
+        Role::Complementary => AccessKitRole::Complementary,
+        Role::ContentInfo => AccessKitRole::ContentInfo,
+        Role::Main => AccessKitRole::Main,
+        Role::Navigation => AccessKitRole::Navigation,
+        Role::Region => AccessKitRole::Region,
         Role::Image => AccessKitRole::Image,
         Role::Heading => AccessKitRole::Heading,
         Role::Link => AccessKitRole::Link,
@@ -895,6 +1380,8 @@ fn map_role(role: Role, obscured: bool) -> AccessKitRole {
         Role::TabList => AccessKitRole::TabList,
         Role::TabPanel => AccessKitRole::TabPanel,
         Role::MenuItem => AccessKitRole::MenuItem,
+        Role::MenuItemCheckbox => AccessKitRole::MenuItemCheckBox,
+        Role::MenuItemRadio => AccessKitRole::MenuItemRadio,
         Role::ProgressBar => AccessKitRole::ProgressIndicator,
         Role::Meter => AccessKitRole::Meter,
         Role::SearchField => AccessKitRole::SearchInput,
@@ -914,6 +1401,8 @@ fn is_interactive_role(role: Role) -> bool {
             | Role::Link
             | Role::Tab
             | Role::MenuItem
+            | Role::MenuItemCheckbox
+            | Role::MenuItemRadio
             | Role::SearchField
     )
 }
@@ -928,7 +1417,48 @@ fn map_action(action: SemanticActionKind) -> Option<Action> {
         SemanticActionKind::Decrement => Some(Action::Decrement),
         SemanticActionKind::ScrollForward => Some(Action::ScrollDown),
         SemanticActionKind::ScrollBackward => Some(Action::ScrollUp),
+        SemanticActionKind::ScrollLeft => Some(Action::ScrollLeft),
+        SemanticActionKind::ScrollRight => Some(Action::ScrollRight),
+        SemanticActionKind::ScrollUp => Some(Action::ScrollUp),
+        SemanticActionKind::ScrollDown => Some(Action::ScrollDown),
+        SemanticActionKind::ScrollToOffset => Some(Action::SetScrollOffset),
+        SemanticActionKind::ShowOnScreen => Some(Action::ScrollIntoView),
+        SemanticActionKind::Expand => Some(Action::Expand),
+        SemanticActionKind::Collapse => Some(Action::Collapse),
+        // AccessKit has no clipboard, long-press, or distinct dismiss action.
+        // A modal's separate Activate still projects to Click. Parameterized
+        // custom actions are advertised only with native descriptions.
+        SemanticActionKind::LongPress
+        | SemanticActionKind::Dismiss
+        | SemanticActionKind::Copy
+        | SemanticActionKind::Cut
+        | SemanticActionKind::Paste
+        | SemanticActionKind::MoveCursorForwardByCharacter
+        | SemanticActionKind::MoveCursorBackwardByCharacter
+        | SemanticActionKind::MoveCursorForwardByWord
+        | SemanticActionKind::MoveCursorBackwardByWord
+        | SemanticActionKind::DidGainAccessibilityFocus
+        | SemanticActionKind::DidLoseAccessibilityFocus
+        | SemanticActionKind::Custom => None,
     }
+}
+
+/// Logical bounds enclosing every semantic root, for the window node.
+fn roots_bounds(tree: &SemanticsTree) -> Option<Rect> {
+    tree.roots()
+        .iter()
+        .filter_map(|id| tree.node(*id))
+        .map(|node| node.bounds)
+        .reduce(|a, b| {
+            let left = a.origin.x.min(b.origin.x);
+            let top = a.origin.y.min(b.origin.y);
+            let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
+            let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
+            Rect::from_origin_size(
+                Offset::new(left, top),
+                Size::new(right - left, bottom - top),
+            )
+        })
 }
 
 fn to_accesskit_rect(rect: Rect, scale_factor: f64) -> AccessKitRect {

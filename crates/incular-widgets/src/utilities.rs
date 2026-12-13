@@ -1,47 +1,34 @@
 //! Diagnostics, debugging, keep-alive, and framework utility widgets.
 
-use crate::{BoxShadow, Center, ColoredBox, Column, Text, Widget};
+use crate::{BoxShadow, Widget};
+use incular_config::EdgeInsets;
 use incular_config::TextDirection;
-use incular_core::{Color, Offset, Rect, Size};
+use incular_core::finite_non_negative;
+use incular_core::{
+    Color, ErrorDescription, FlutterError, FlutterErrorDetails, Offset, Rect, Size,
+};
 use incular_text::{FontWeight, TextStyle};
-use std::f32::consts::FRAC_PI_4;
+use std::{
+    cell::RefCell,
+    f32::consts::FRAC_PI_4,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 use typed_builder::TypedBuilder;
 
-/// An expandable/collapsible container widget.
-#[derive(Clone, Debug, PartialEq, TypedBuilder)]
-pub struct Expansible {
-    #[builder(default = false)]
-    expanded: bool,
-    #[builder(setter(into))]
-    header: Widget,
-    #[builder(setter(into))]
-    body: Widget,
+type ErrorWidgetFactory = Rc<dyn Fn(&FlutterErrorDetails) -> Widget>;
+
+thread_local! {
+    static ERROR_WIDGET_FACTORY: RefCell<Option<ErrorWidgetFactory>> = const { RefCell::new(None) };
 }
 
-impl Expansible {
-    #[must_use]
-    pub fn new(header: impl Into<Widget>, body: impl Into<Widget>) -> Self {
-        Self {
-            expanded: false,
-            header: header.into(),
-            body: body.into(),
-        }
-    }
+struct RestoreErrorWidgetFactory(Option<ErrorWidgetFactory>);
 
-    #[must_use]
-    pub fn expanded(mut self, expanded: bool) -> Self {
-        self.expanded = expanded;
-        self
-    }
-}
-
-impl From<Expansible> for Widget {
-    fn from(value: Expansible) -> Self {
-        if value.expanded {
-            Column::new([value.header, value.body]).into()
-        } else {
-            value.header
-        }
+impl Drop for RestoreErrorWidgetFactory {
+    fn drop(&mut self) {
+        ERROR_WIDGET_FACTORY.with(|factory| {
+            let _ = factory.replace(self.0.take());
+        });
     }
 }
 
@@ -50,6 +37,12 @@ impl From<Expansible> for Widget {
 pub struct ErrorWidget {
     #[builder(default = String::new(), setter(into))]
     message: String,
+    #[builder(default = EdgeInsets::only(64., 96., 64., 12.))]
+    padding: EdgeInsets,
+    #[builder(default = 200.)]
+    minimum_width: f32,
+    #[builder(default = error_background_color())]
+    background_color: Color,
 }
 
 impl Default for ErrorWidget {
@@ -68,17 +61,223 @@ impl ErrorWidget {
     pub fn with_message(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            ..Self::default()
         }
     }
+
+    /// Overrides the error fallback for an operation on this UI thread.
+    /// Nesting and unwinding restore the previous factory automatically;
+    /// framework error reporting is independent of the chosen widget.
+    pub fn with_builder<T>(
+        builder: impl Fn(&FlutterErrorDetails) -> Widget + 'static,
+        operation: impl FnOnce() -> T,
+    ) -> T {
+        let previous = ERROR_WIDGET_FACTORY.with(|factory| factory.replace(Some(Rc::new(builder))));
+        let _restore = RestoreErrorWidgetFactory(previous);
+        operation()
+    }
+
+    pub(crate) fn from_build_error(details: &FlutterErrorDetails, message: &str) -> Widget {
+        let builder = ERROR_WIDGET_FACTORY.with(|factory| factory.borrow().clone());
+        let Some(builder) = builder else {
+            return Self::with_message(message).into();
+        };
+        match catch_unwind(AssertUnwindSafe(|| builder(details))) {
+            Ok(widget) => widget,
+            Err(payload) => {
+                // The fallback itself failed. Do not call the same custom
+                // factory again or let the secondary error abort the frame.
+                let message = widget_panic_message(payload.as_ref(), "ErrorWidget builder failed");
+                let fallback = FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(ErrorDescription::new(
+                        "while building the ErrorWidget fallback",
+                    ));
+                FlutterError::report_error(&fallback);
+                Self::with_message(message).into()
+            }
+        }
+    }
+
+    pub(crate) fn recover_build(
+        build: impl FnOnce() -> Widget,
+        describe: impl FnOnce() -> (
+            ErrorDescription,
+            Option<&'static std::panic::Location<'static>>,
+        ),
+    ) -> Widget {
+        Self::recover_build_result(build, describe, |fallback| fallback)
+    }
+
+    pub(crate) fn recover_optional_build(
+        build: impl FnOnce() -> Option<Widget>,
+        describe: impl FnOnce() -> ErrorDescription,
+    ) -> Option<Widget> {
+        Self::recover_build_result(build, || (describe(), None), Some)
+    }
+
+    fn recover_build_result<T>(
+        build: impl FnOnce() -> T,
+        describe: impl FnOnce() -> (
+            ErrorDescription,
+            Option<&'static std::panic::Location<'static>>,
+        ),
+        wrap_fallback: impl FnOnce(Widget) -> T,
+    ) -> T {
+        match catch_unwind(AssertUnwindSafe(build)) {
+            Ok(result) => result,
+            Err(payload) => {
+                let message = widget_panic_message(payload.as_ref(), "widget builder failed");
+                let (context, source) = describe();
+                let details = FlutterErrorDetails::new(message)
+                    .library("widgets library")
+                    .context(context);
+                let details = if let Some(source) = source {
+                    details.information_collector(move || {
+                        vec![
+                            ErrorDescription::new(format!(
+                                "The builder was created at {}:{}:{}.",
+                                source.file(),
+                                source.line(),
+                                source.column(),
+                            ))
+                            .into(),
+                        ]
+                    })
+                } else {
+                    details
+                };
+                FlutterError::report_error(&details);
+                wrap_fallback(Self::from_build_error(&details, message))
+            }
+        }
+    }
+
+    /// Overrides the minimum text width required to use horizontal padding.
+    #[must_use]
+    pub fn minimum_width(mut self, width: f32) -> Self {
+        self.minimum_width = finite_non_negative(width);
+        self
+    }
+
+    /// Sets the background without changing any other error box.
+    #[must_use]
+    pub fn background_color(mut self, color: Color) -> Self {
+        self.background_color = color;
+        self
+    }
+
+    /// Overrides the conditional diagnostic text inset.
+    #[must_use]
+    pub fn padding(mut self, padding: EdgeInsets) -> Self {
+        self.padding = padding.normalized();
+        self
+    }
+}
+
+fn widget_panic_message<'a>(
+    payload: &'a (dyn std::any::Any + Send),
+    fallback: &'static str,
+) -> &'a str {
+    payload
+        .downcast_ref::<&str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+        .unwrap_or(fallback)
 }
 
 impl From<ErrorWidget> for Widget {
     fn from(value: ErrorWidget) -> Self {
-        ColoredBox::new(
-            Color::rgba(180, 40, 40, 255),
-            Center::new(Text::new(format!("Error: {}", value.message))),
-        )
-        .into()
+        // A fallback must not depend on an ambient Directionality or theme:
+        // those may be missing precisely because an ancestor failed to build.
+        crate::CustomPaint::from_painter(Size::new(100_000., 100_000.), ErrorBoxPainter(value))
+            .into()
+    }
+}
+
+struct ErrorBoxPainter(ErrorWidget);
+
+impl crate::CustomPainter for ErrorBoxPainter {
+    fn paint(&self, size: Size) -> incular_rendering::DisplayList {
+        use incular_core::Transform;
+        use incular_rendering::{DisplayList, PaintCommand};
+        use incular_text::{TextAlign, TextEngine, TextLayoutOptions};
+
+        let mut output = DisplayList::new();
+        let widget = &self.0;
+        output.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::ZERO, size),
+            color: widget.background_color,
+        });
+        if widget.message.is_empty() {
+            return output;
+        }
+        let padding = widget.padding.normalized();
+        let horizontal = padding.left + padding.right;
+        let inset_width = size.width > horizontal + finite_non_negative(widget.minimum_width);
+        let (width, left) = if inset_width {
+            (size.width - horizontal, padding.left)
+        } else {
+            (size.width, 0.)
+        };
+        let style = error_text_style();
+        let paragraph = TextEngine::with_shared(|engine| {
+            engine.layout_with_options(
+                &widget.message,
+                &style,
+                TextLayoutOptions::new(Some(width), TextAlign::Left)
+                    .text_direction(TextDirection::Ltr),
+            )
+        });
+        let top = if size.height > padding.top + paragraph.metrics.size.height + padding.bottom {
+            padding.top
+        } else {
+            0.
+        };
+        output.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(left, top)),
+        });
+        for line in paragraph.lines.iter() {
+            for run in line.runs.iter() {
+                output.push(PaintCommand::GlyphRun {
+                    run: run.clone(),
+                    color: style.effective_foreground_color(),
+                });
+            }
+        }
+        output.push(PaintCommand::PopTransform);
+        output
+    }
+
+    fn should_repaint(&self, old: &Self) -> bool {
+        self.0 != old.0
+    }
+}
+
+/// Flutter's `RenderErrorBox.backgroundColor`: red in debug builds, a light
+/// gray otherwise.
+fn error_background_color() -> Color {
+    if cfg!(debug_assertions) {
+        Color::rgba(0x90, 0x00, 0x00, 0xF0)
+    } else {
+        Color::rgba(0xC0, 0xC0, 0xC0, 0xF0)
+    }
+}
+
+/// Flutter's `RenderErrorBox.textStyle`: a yellow bold monospace font in
+/// debug builds, and a dark gray sans-serif font otherwise.
+fn error_text_style() -> TextStyle {
+    if cfg!(debug_assertions) {
+        TextStyle::new()
+            .color(Color::rgba(0xFF, 0xFF, 0x66, 0xFF))
+            .font_family("monospace")
+            .font_size(14.0)
+            .font_weight(FontWeight::BOLD)
+    } else {
+        TextStyle::new()
+            .color(Color::rgba(0x30, 0x30, 0x30, 0xFF))
+            .font_family("sans-serif")
+            .font_size(18.0)
     }
 }
 
@@ -160,13 +359,25 @@ pub(crate) fn banner_geometry(
 
 /// Converts Flutter's public blur-radius convention to the sigma used by the
 /// renderer-neutral compositor.
+/// The text shadow a `Text` render blurs through its retained drop-shadow
+/// layer: the first visible one with a blur radius. Sharp shadows paint as
+/// exact offset glyph copies and need no layer.
+pub(crate) fn layered_text_shadow(
+    shadows: &[incular_text::TextShadow],
+) -> Option<incular_text::TextShadow> {
+    shadows
+        .iter()
+        .copied()
+        .find(|shadow| shadow.blur_radius > 0.0 && shadow.color.alpha > 0)
+}
+
 pub(crate) fn banner_shadow_sigma(blur_radius: f32) -> f32 {
-    let radius = if blur_radius.is_finite() {
-        blur_radius.max(0.0)
+    let radius = finite_non_negative(blur_radius);
+    if radius > 0.0 {
+        radius * 0.57735 + 0.5
     } else {
         0.0
-    };
-    radius * 0.577_350_26 + 0.5
+    }
 }
 
 /// Displays a diagonal message above the corner of another widget.
@@ -285,7 +496,7 @@ impl From<Banner> for Widget {
             location: value.location,
             layout_direction: value.layout_direction,
             color: value.color,
-            text_style: value.text_style,
+            text_style: Box::new(value.text_style),
             shadow: value.shadow,
             child: value.child,
         })
@@ -331,24 +542,161 @@ impl From<CheckedModeBanner> for Widget {
     }
 }
 
-/// Mount point for the runtime performance overlay.
+/// Standalone runtime performance overlay.
 ///
-/// The widget itself is intentionally inert until the application installs a
-/// runtime overlay with `Runtime::install_performance_overlay`. Keeping the
-/// mount point as a real keyed retained node means installation updates one
-/// element instead of rebuilding the application root.
+/// The default constructor stays inert and can also serve as the legacy
+/// mount point for explicit runtime installation. Use [Self::all_enabled] to
+/// subscribe to the owning application's diagnostics declaratively.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PerformanceOverlay;
+pub struct PerformanceOverlay {
+    mode: PerformanceOverlayMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PerformanceOverlayMode {
+    #[default]
+    Dormant,
+    Full,
+    Selected(u32),
+}
+
+/// Selects a statistic or graph in a masked performance overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum PerformanceOverlayOption {
+    DisplayRasterizerStatistics,
+    VisualizeRasterizerStatistics,
+    DisplayEngineStatistics,
+    VisualizeEngineStatistics,
+}
+
+impl PerformanceOverlayOption {
+    #[must_use]
+    pub const fn mask(self) -> u32 {
+        1 << self as u8
+    }
+}
+
+/// Preserves the shorthand for the original default overlay mount point.
+#[allow(non_upper_case_globals)]
+pub const PerformanceOverlay: PerformanceOverlay = PerformanceOverlay::new();
 
 impl PerformanceOverlay {
+    /// The preferred logical height of one selected graph row.
+    pub const GRAPH_HEIGHT: f32 = 80.;
+
     #[must_use]
-    pub fn new() -> Self {
-        Self
+    pub const fn new() -> Self {
+        Self {
+            mode: PerformanceOverlayMode::Dormant,
+        }
+    }
+
+    /// Shows the host's complete performance panel while the widget is mounted.
+    /// A standalone tree without an application host has no metrics to show.
+    #[must_use]
+    pub const fn all_enabled() -> Self {
+        Self {
+            mode: PerformanceOverlayMode::Full,
+        }
+    }
+
+    /// Opts into compositor-style graph rows. The display and visualize bits
+    /// for the same category share one 80-logical-pixel row. Unrecognized
+    /// bits are ignored. Without a runtime host the layout is still reserved,
+    /// but there are no measurements to paint.
+    #[must_use]
+    pub const fn with_options_mask(mask: u32) -> Self {
+        Self {
+            mode: PerformanceOverlayMode::Selected(mask & 0b1111),
+        }
     }
 }
 
 impl From<PerformanceOverlay> for Widget {
-    fn from(_: PerformanceOverlay) -> Self {
-        crate::tree::performance_overlay_placeholder()
+    fn from(value: PerformanceOverlay) -> Self {
+        match value.mode {
+            PerformanceOverlayMode::Dormant => crate::tree::performance_overlay_placeholder(),
+            PerformanceOverlayMode::Full => crate::tree::performance_overlay_mount(
+                crate::Directionality::new(
+                    crate::TextDirection::Ltr,
+                    HostPerformanceOverlay::widget(),
+                )
+                .into(),
+            ),
+            PerformanceOverlayMode::Selected(mask) => {
+                let rows = (mask & 0b0011 != 0) as u32 + (mask & 0b1100 != 0) as u32;
+                let size = crate::SizedBox::new()
+                    .width(f32::INFINITY)
+                    .height(rows as f32 * PerformanceOverlay::GRAPH_HEIGHT);
+                let panel = if rows == 0 {
+                    size
+                } else {
+                    size.child(crate::Directionality::new(
+                        crate::TextDirection::Ltr,
+                        HostPerformanceOverlay::widget_for_mask(mask),
+                    ))
+                };
+                crate::IgnorePointer::new(crate::RepaintBoundary::new(panel))
+                    .ignoring(true)
+                    .into()
+            }
+        }
+    }
+}
+
+/// Runtime data source for the performance overlay selected by WidgetsApp.
+/// It is an inherited host service, not a window- or application-wide
+/// rebuild subscription.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct HostPerformanceOverlay {
+    changes: incular_core::reactivity::DependencySource,
+    build: Rc<dyn Fn() -> Widget>,
+    build_masked: Option<Rc<dyn Fn(u32) -> Widget>>,
+}
+
+impl HostPerformanceOverlay {
+    #[must_use]
+    pub fn new(
+        changes: incular_core::reactivity::DependencySource,
+        build: impl Fn() -> Widget + 'static,
+    ) -> Self {
+        Self {
+            changes,
+            build: Rc::new(build),
+            build_masked: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_masked_builder(mut self, build: impl Fn(u32) -> Widget + 'static) -> Self {
+        self.build_masked = Some(Rc::new(build));
+        self
+    }
+
+    pub(crate) fn widget() -> Widget {
+        crate::Builder::new(|context| {
+            let Some(host) = context.depend_on_shared::<Self>() else {
+                return crate::SizedBox::shrink().into();
+            };
+            let _ = host.changes.track();
+            (host.build)()
+        })
+        .into()
+    }
+
+    fn widget_for_mask(mask: u32) -> Widget {
+        crate::Builder::new(move |context| {
+            let Some(host) = context.depend_on_shared::<Self>() else {
+                return crate::SizedBox::shrink().into();
+            };
+            let Some(build) = &host.build_masked else {
+                return crate::SizedBox::shrink().into();
+            };
+            let _ = host.changes.track();
+            build(mask)
+        })
+        .into()
     }
 }

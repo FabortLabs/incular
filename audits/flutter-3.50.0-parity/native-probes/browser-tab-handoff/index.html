@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<button id="before">Before Incular</button>
+<canvas id="surface" tabindex="0" style="display:block;width:320px;height:200px"></canvas>
+<button id="after">After Incular</button>
+<script type="module">
+import init, { mount, request_first, focused } from "./browser_tab_handoff.js";
+window.trustedTabs = 0;
+window.addEventListener("keydown", event => {
+  if (event.isTrusted && event.key === "Tab") window.trustedTabs++;
+}, true);
+try {
+  await init();
+  mount();
+  window.requestRouteFirst = request_first;
+  window.routeFocused = focused;
+} catch (error) {
+  window.routeError = String(error.stack ?? error);
+}
+</script>

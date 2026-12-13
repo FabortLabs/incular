@@ -87,7 +87,7 @@ fn tree_sliver_flattens_active_hierarchy_with_stable_semantics_and_indent() {
     let collapsing = render.perform_layout(constraints());
     assert_eq!(collapsing.children.len(), 3);
     assert_eq!(collapsing.geometry.scroll_extent, 100.0);
-    controller.tick(now + Duration::from_millis(200));
+    controller.tick(now + Duration::from_millis(216));
     let collapsed = render.perform_layout(constraints());
     assert_eq!(collapsed.children.len(), 1);
     assert_eq!(collapsed.geometry.scroll_extent, 40.0);
@@ -97,6 +97,7 @@ fn tree_sliver_flattens_active_hierarchy_with_stable_semantics_and_indent() {
 fn animated_list_keeps_physical_slots_until_removal_completes_and_reuses_ids() {
     let controller = AnimatedListController::with_duration(3, Duration::from_millis(100));
     let list = AnimatedList::animated(3, |_index, _item| fixed_child(100.0, 20.0))
+        .animate_item_extent(true)
         .controller(controller.clone());
     let mut render = list.create_render_sliver(&Default::default(), Axis::Vertical, false);
     let now = Instant::now();
@@ -146,7 +147,7 @@ fn animated_list_keeps_physical_slots_until_removal_completes_and_reuses_ids() {
     assert_eq!(removing.children.len(), 4);
     assert!(*removed_builder_calls.borrow() > 0);
 
-    controller.tick(now + Duration::from_millis(150));
+    controller.tick(now + Duration::from_millis(166));
     let finished = render.perform_layout(constraints());
     assert_eq!(controller.item_count(), 3);
     assert_eq!(controller.physical_item_count(), 3);
@@ -217,4 +218,34 @@ fn keep_alive_notifications_bubble_and_release_only_their_own_retention() {
     let keep_alive = KeepAlive::new(true, fixed_child(100.0, 20.0));
     assert!(keep_alive.keep_alive());
     assert!(keep_alive.request().keep_alive);
+}
+
+#[test]
+fn keep_alive_handles_detach_on_release_clear_and_last_registry_drop() {
+    let handle = KeepAliveHandle::new();
+    let notification = KeepAliveNotification::new(handle.clone());
+    let inner = KeepAliveRegistry::new();
+    let outer = KeepAliveRegistry::new();
+    assert!(!handle.has_listeners());
+
+    inner.dispatch(notification.clone());
+    outer.dispatch(notification.clone());
+    assert!(handle.has_listeners());
+    inner.clear();
+    assert!(handle.has_listeners());
+    let same_outer = outer.clone();
+    drop(outer);
+    assert!(handle.has_listeners());
+    drop(same_outer);
+    assert!(!handle.has_listeners());
+
+    inner.dispatch(notification.clone());
+    assert!(handle.has_listeners());
+    handle.release();
+    assert!(!handle.has_listeners());
+    assert!(!inner.keeping_alive());
+    let released_revision = inner.revision();
+    inner.dispatch(notification);
+    handle.release();
+    assert_eq!(inner.revision(), released_revision);
 }

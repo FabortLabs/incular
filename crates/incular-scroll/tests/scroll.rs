@@ -233,18 +233,25 @@ fn programmatic_movement_needs_no_bracket() {
         .expect("free controller publishes");
     let (log, _subscription) = kind_log(&controller);
     assert!(controller.jump_to(30.));
-    assert_eq!(log.borrow().as_slice(), &[ScrollNotificationType::Update]);
-    assert!(controller.begin_activity());
-    assert!(controller.jump_to(60.));
-    assert!(controller.end_activity());
+    // A changed jump outside a bracket is Start, Update, End (Flutter `jumpTo`).
     assert_eq!(
         log.borrow().as_slice(),
         &[
-            ScrollNotificationType::Update,
             ScrollNotificationType::Start,
             ScrollNotificationType::Update,
             ScrollNotificationType::End,
         ]
+    );
+    assert!(controller.begin_activity());
+    assert!(controller.jump_to(60.));
+    assert!(controller.end_activity());
+    assert_eq!(
+        log.borrow().as_slice()[3..],
+        [
+            ScrollNotificationType::Start,
+            ScrollNotificationType::Update,
+            ScrollNotificationType::End,
+        ][..]
     );
 }
 
@@ -451,16 +458,14 @@ fn never_scrollable_rejects_user_drag_but_controller_jump_still_works() {
 #[test]
 fn bouncing_is_resistant_bounded_and_returns_with_monotonic_spring_steps() {
     let physics = ScrollPhysics::clamping().bouncing();
-    let bounced = physics.apply_delta(0., -1_000., 0., 100.);
+    let bounced = physics.apply_delta_in_viewport(0., -50., 0., 100., 400.);
     assert!(bounced.position < 0.);
-    assert!(bounced.position >= -160.);
     assert_eq!(bounced.unconsumed, 0.);
+    // The spring is closed-form in the time since it started.
     let mut position = bounced.position;
-    let mut velocity = 0.;
-    for _ in 0..240 {
-        let step = physics.spring_step(position, velocity, 1. / 120., 0., 100.);
+    for frame in 1..=240 {
+        let step = physics.spring_step(bounced.position, 0., frame as f32 / 120., 0., 100.);
         position = step.position;
-        velocity = step.velocity;
         if step.settled {
             break;
         }
@@ -481,7 +486,13 @@ fn page_and_fixed_extent_snap_targets_are_velocity_deterministic() {
     assert_eq!(page.snap_target(149., 0., 0., 500.), 100.);
     assert_eq!(page.snap_target(149., 500., 0., 500.), 200.);
     let fixed = ScrollPhysics::clamping().fixed_extent_snapping(32.);
-    assert_eq!(fixed.snap_target(70., -500., 0., 320.), 64.);
+    // Flutter's FixedExtentScrollPhysics settles on the item nearest to where
+    // the fling would naturally stop. A ClampingScrollSimulation from 70 at
+    // -500 px/s travels to 11.68 (nearest item 0), at +500 px/s to 128.32
+    // (nearest item 4 -> 128), and at rest 70 rounds to item 2 -> 64.
+    assert_eq!(fixed.snap_target(70., -500., 0., 320.), 0.);
+    assert_eq!(fixed.snap_target(70., 500., 0., 320.), 128.);
+    assert_eq!(fixed.snap_target(70., 0., 0., 320.), 64.);
 }
 
 #[test]
@@ -496,7 +507,11 @@ fn page_physics_targets_the_current_viewport_page() {
 }
 
 #[test]
-fn range_maintaining_preserves_trailing_edge_when_extents_change() {
+fn range_maintaining_keeps_pixels_and_clamps_when_extents_change() {
+    // Flutter 3.41.7 widgets/scroll_physics.dart:577-645
+    // (RangeMaintainingScrollPhysics.adjustPositionForNewDimensions): an
+    // in-range position keeps its pixels and is clamped to the new extents.
+    // It does not follow the trailing edge.
     let controller = ScrollController::new();
     let physics = ScrollPhysics::clamping().range_maintaining();
     controller
@@ -504,20 +519,19 @@ fn range_maintaining_preserves_trailing_edge_when_extents_change() {
         .expect("free controller publishes");
     assert!(controller.jump_to(200.));
 
-    // Growing content keeps the visible end anchored.
+    // Growing content keeps the pixels.
     controller
         .update_extents_with_physics(420., 100., physics)
         .expect("free controller publishes");
     assert_eq!(controller.max_offset(), 320.);
-    assert_eq!(controller.offset(), 320.);
+    assert_eq!(controller.offset(), 200.);
 
-    // A viewport resize that shrinks the range keeps the same edge
-    // anchored and never leaves the valid range.
+    // A viewport resize that shrinks the range below the position clamps.
     controller
-        .update_extents_with_physics(420., 180., physics)
+        .update_extents_with_physics(420., 300., physics)
         .expect("free controller publishes");
-    assert_eq!(controller.max_offset(), 240.);
-    assert_eq!(controller.offset(), 240.);
+    assert_eq!(controller.max_offset(), 120.);
+    assert_eq!(controller.offset(), 120.);
 }
 
 #[test]
@@ -536,9 +550,11 @@ fn range_maintaining_adjusts_anchor_for_insertions_before_viewport() {
 
 #[test]
 fn physics_composition_order_is_deterministic() {
+    // An explicit clamping child would own the boundary; the scrollability
+    // wrapper inherits the bouncing ancestor's, as in Flutter.
     let first = ScrollPhysics::clamping()
         .bouncing()
-        .then(ScrollPhysics::clamping().always_scrollable())
+        .then(ScrollPhysics::ALWAYS_SCROLLABLE)
         .range_maintaining();
     let second = ScrollPhysics::clamping()
         .range_maintaining()

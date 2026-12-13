@@ -22,6 +22,7 @@ impl LayoutFamily {
             RenderKind::Box { .. }
             | RenderKind::Shape { .. }
             | RenderKind::CustomPaint { .. }
+            | RenderKind::Colored { .. }
             | RenderKind::Decorated { .. }
             | RenderKind::Banner { .. }
             | RenderKind::Button { .. }
@@ -29,10 +30,13 @@ impl LayoutFamily {
             | RenderKind::Constrained { .. }
             | RenderKind::Limited { .. }
             | RenderKind::Overflow { .. }
+            | RenderKind::SizedOverflow { .. }
             | RenderKind::Unconstrained { .. }
+            | RenderKind::ProxyLayout { .. }
             | RenderKind::Fractional { .. }
             | RenderKind::Baseline { .. }
             | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::Gesture
             | RenderKind::SelectionArea
@@ -47,24 +51,28 @@ impl LayoutFamily {
             RenderKind::Align { .. }
             | RenderKind::Flex { .. }
             | RenderKind::Flexible { .. }
+            | RenderKind::ListBody { .. }
+            | RenderKind::OverflowBar { .. }
             | RenderKind::Wrap { .. }
             | RenderKind::Table { .. }
             | RenderKind::Stack { .. }
+            | RenderKind::CustomLayout { .. }
+            | RenderKind::LayoutId { .. }
             | RenderKind::Positioned { .. }
             | RenderKind::IndexedStack { .. }
-            | RenderKind::SafeArea { .. }
             | RenderKind::ClipRect { .. }
             | RenderKind::ClipRRect { .. }
             | RenderKind::ClipOval { .. }
             | RenderKind::ClipPath { .. }
             | RenderKind::LayoutBuilder
             | RenderKind::Visibility { .. }
-            | RenderKind::AspectRatio { .. } => Self::Containers,
+            | RenderKind::AspectRatio { .. }
+            | RenderKind::SizeObserver { .. } => Self::Containers,
 
             RenderKind::Text { .. }
             | RenderKind::SelectableText { .. }
             | RenderKind::Image { .. }
-            | RenderKind::TextField { .. } => Self::Text,
+            | RenderKind::TextField(_) => Self::Text,
 
             RenderKind::Scroll { .. }
             | RenderKind::RawScrollbar { .. }
@@ -77,12 +85,16 @@ impl LayoutFamily {
 
             RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::FittedBox { .. }
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
+            | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::ShaderMask { .. }
@@ -99,16 +111,17 @@ mod effects;
 mod scrolling;
 mod sliver;
 mod text;
+pub(super) use text::shape_render_paragraph;
 
 impl WidgetTree {
     pub(super) fn layout_kind(
         &mut self,
         id: RenderObjectId,
-        kind: RenderKind,
+        kind: &RenderKind,
         children: &[RenderObjectId],
         constraints: Constraints,
-    ) -> Result<(Size, Vec<Offset>), TreeError> {
-        match LayoutFamily::for_kind(&kind) {
+    ) -> Result<(Size, ChildOffsets), TreeError> {
+        match LayoutFamily::for_kind(kind) {
             LayoutFamily::Core => self.layout_core_kind(id, kind, children, constraints),
             LayoutFamily::Sliver => self.layout_sliver_kind(id, kind, children, constraints),
             LayoutFamily::Containers => self.layout_container_kind(id, kind, children, constraints),

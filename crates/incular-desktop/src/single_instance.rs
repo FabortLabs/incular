@@ -1,6 +1,7 @@
 //! Optional single-instance ownership and authenticated local activation forwarding.
 
 use fs4::{FileExt, TryLockError};
+use incular_core::time::Instant;
 use incular_platform::{
     ApplicationActivation, DocumentActivation, GlobalShortcutId, LaunchActivation,
     SingleInstancePolicy, UrlActivation, application_data_local_directory,
@@ -24,7 +25,7 @@ use std::{
         mpsc,
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
 use url::Url;
 
@@ -39,42 +40,16 @@ const DEDUPLICATION_WINDOW: usize = 1024;
 type WakeCallback = Arc<dyn Fn() + Send + Sync>;
 type SharedWakeCallback = Arc<Mutex<Option<WakeCallback>>>;
 
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum SingleInstanceError {
+    #[error("single-instance local data directory is unavailable")]
     DataDirectoryUnavailable,
-    Io(std::io::Error),
+    #[error("single-instance I/O failed: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("single-instance protocol: {0}")]
     Protocol(String),
+    #[error("single-instance primary did not become reachable before the forwarding deadline")]
     ForwardingTimedOut,
-}
-
-impl fmt::Display for SingleInstanceError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::DataDirectoryUnavailable => {
-                formatter.write_str("single-instance local data directory is unavailable")
-            }
-            Self::Io(error) => write!(formatter, "single-instance I/O failed: {error}"),
-            Self::Protocol(message) => write!(formatter, "single-instance protocol: {message}"),
-            Self::ForwardingTimedOut => formatter.write_str(
-                "single-instance primary did not become reachable before the forwarding deadline",
-            ),
-        }
-    }
-}
-
-impl std::error::Error for SingleInstanceError {
-    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
-        match self {
-            Self::Io(error) => Some(error),
-            Self::DataDirectoryUnavailable | Self::Protocol(_) | Self::ForwardingTimedOut => None,
-        }
-    }
-}
-
-impl From<std::io::Error> for SingleInstanceError {
-    fn from(value: std::io::Error) -> Self {
-        Self::Io(value)
-    }
 }
 
 #[doc(hidden)]
@@ -591,12 +566,16 @@ impl WireOsString {
     }
 
     fn to_os_string(&self) -> Result<OsString, SingleInstanceError> {
+        self.clone().into_os_string()
+    }
+
+    fn into_os_string(self) -> Result<OsString, SingleInstanceError> {
         match self {
             Self::Unix(bytes) => {
                 #[cfg(unix)]
                 {
                     use std::os::unix::ffi::OsStringExt;
-                    Ok(OsString::from_vec(bytes.clone()))
+                    Ok(OsString::from_vec(bytes))
                 }
                 #[cfg(not(unix))]
                 {
@@ -610,7 +589,7 @@ impl WireOsString {
                 #[cfg(windows)]
                 {
                     use std::os::windows::ffi::OsStringExt;
-                    Ok(OsString::from_wide(units))
+                    Ok(OsString::from_wide(&units))
                 }
                 #[cfg(not(windows))]
                 {
@@ -683,14 +662,14 @@ impl WireActivation {
             } => Ok(ApplicationActivation::Launch(
                 LaunchActivation::new(
                     arguments
-                        .iter()
-                        .map(WireOsString::to_os_string)
+                        .into_iter()
+                        .map(WireOsString::into_os_string)
                         .collect::<Result<Vec<_>, _>>()?,
                 )
                 .with_documents(DocumentActivation::from_paths(
                     documents
-                        .iter()
-                        .map(WireOsString::to_os_string)
+                        .into_iter()
+                        .map(WireOsString::into_os_string)
                         .collect::<Result<Vec<_>, _>>()?
                         .into_iter()
                         .map(PathBuf::from),
@@ -700,8 +679,8 @@ impl WireActivation {
             Self::OpenFiles(paths) => Ok(ApplicationActivation::OpenFiles(
                 DocumentActivation::from_paths(
                     paths
-                        .iter()
-                        .map(WireOsString::to_os_string)
+                        .into_iter()
+                        .map(WireOsString::into_os_string)
                         .collect::<Result<Vec<_>, _>>()?
                         .into_iter()
                         .map(PathBuf::from),

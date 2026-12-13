@@ -17,8 +17,9 @@ use incular::material::{
     TooltipController,
 };
 use incular::prelude::{
-    Application, Column, Container, CrossAxisAlignment, EdgeInsets, GestureDetector, ListView,
-    Positioned, Row, Signal, Size, SizedBox, Stack, Text, Widget, WindowOptions,
+    Application, Column, Container, CrossAxisAlignment, EdgeInsets, Expanded, GestureDetector,
+    ListView, MainAxisSize, Positioned, Row, Signal, Size, SizedBox, Stack, Text, Widget,
+    WindowOptions,
 };
 use incular::widgets::internal::TextEditingController;
 
@@ -30,13 +31,9 @@ fn heading(text: impl Into<String>, theme: &ThemeData) -> Widget {
 
 fn section(title: impl Into<String>, children: impl IntoIterator<Item = Widget>) -> Widget {
     Card::new(
-        Column::new(
-            std::iter::once(Text::new(title).into())
-                .chain(children)
-                .collect::<Vec<_>>(),
-        )
-        .spacing(12.0)
-        .cross_axis_alignment(CrossAxisAlignment::Start),
+        Column::new(std::iter::once(Text::new(title).into()).chain(children))
+            .spacing(12.0)
+            .cross_axis_alignment(CrossAxisAlignment::Start),
     )
     .padding(EdgeInsets::all(20.0))
     .into()
@@ -58,7 +55,8 @@ fn main() {
     let choice = Signal::new(false);
     let filter = Signal::new(true);
     let progress = Signal::new(0.62_f32);
-    let dark_mode = Signal::new(false);
+    // `None` follows the system brightness; `Some` forces the mode.
+    let dark_mode = Signal::new(None::<bool>);
     let slider_value = Signal::new(0.45_f32);
     let range_values = Signal::new(RangeValues::new(0.2, 0.8));
     let field = TextEditingController::with_text("Material defaults");
@@ -69,18 +67,26 @@ fn main() {
             Widget::from(Text::new("Gallery dialog")),
             Widget::from(Text::new("Modal focus and Material elevation")),
         ])
+        .main_axis_size(MainAxisSize::Min)
         .spacing(10.0),
     )
     .semantic_label("Material gallery dialog");
     let tooltip = TooltipController::new();
     let tabs = TabController::new(2);
     let menu_controller = incular_material::MenuController::new();
-    let light_theme =
-        ThemeData::from_seed_shared(incular::prelude::Color::rgba(0x67, 0x50, 0xa4, 255));
-    let dark_theme = ThemeData::dark_shared();
+    let seed = incular::prelude::Color::rgba(158, 62, 34, 255);
+    let light_theme = ThemeData::from_seed_shared(seed);
+    let dark_theme = ThemeData::from_color_scheme_shared(
+        incular::material::ColorScheme::from_seed_with_brightness(
+            seed,
+            incular::prelude::Brightness::Dark,
+        ),
+    );
 
-    let app = Application::new_with_options(options, move |_cx| {
-        let is_dark = dark_mode.get();
+    let app = Application::new_with_options(options, move |cx| {
+        let explicit_dark = dark_mode.get();
+        let is_dark =
+            explicit_dark.unwrap_or(cx.brightness() == incular::prelude::Brightness::Dark);
         let theme = if is_dark {
             dark_theme.clone()
         } else {
@@ -111,7 +117,9 @@ fn main() {
                         Widget::from(
                             FilledButton::tonal(if is_dark { "Light" } else { "Dark" }).on_click({
                                 let dark_mode = dark_mode.clone();
-                                move || dark_mode.update(|value| *value = !*value)
+                                move || {
+                                    dark_mode.set(Some(!is_dark));
+                                }
                             }),
                         ),
                     ])
@@ -132,11 +140,15 @@ fn main() {
                 ),
                 Widget::from(
                     Row::new([
-                        Widget::from(CheckboxListTile::new(
+                        // A list tile fills its width, so each one takes a share of the row.
+                        Widget::from(Expanded::new(CheckboxListTile::new(
                             checked_value,
                             Text::new("Checkbox tile"),
-                        )),
-                        Widget::from(SwitchListTile::new(switch_value, Text::new("Switch tile"))),
+                        ))),
+                        Widget::from(Expanded::new(SwitchListTile::new(
+                            switch_value,
+                            Text::new("Switch tile"),
+                        ))),
                     ])
                     .spacing(12.0),
                 ),
@@ -315,18 +327,22 @@ fn main() {
                     ])
                     .hint(Text::new("Choose a value")),
                 ),
+                // Tab bars and their pages fill the available width; the
+                // pages need a fixed height inside the scrolling gallery.
                 Widget::from(
-                    Row::new([
+                    Column::new([
                         Widget::from(
                             TabBar::new([Tab::text("Overview"), Tab::text("Details")])
                                 .controller(tabs.clone()),
                         ),
                         Widget::from(
-                            TabBarView::new([Text::new("Overview"), Text::new("Details")])
-                                .controller(tabs.clone()),
+                            SizedBox::new().height(48.0).child(
+                                TabBarView::new([Text::new("Overview"), Text::new("Details")])
+                                    .controller(tabs.clone()),
+                            ),
                         ),
                     ])
-                    .spacing(12.0),
+                    .main_axis_size(MainAxisSize::Min),
                 ),
                 Widget::from(
                     Tooltip::new("Material tooltip", Text::new("Hover or focus me"))
@@ -429,10 +445,10 @@ fn main() {
         MaterialApp::new(app_content)
             .theme_shared(theme)
             .dark_theme_shared(dark_theme.clone())
-            .theme_mode(if is_dark {
-                ThemeMode::Dark
-            } else {
-                ThemeMode::Light
+            .theme_mode(match explicit_dark {
+                None => ThemeMode::System,
+                Some(true) => ThemeMode::Dark,
+                Some(false) => ThemeMode::Light,
             })
             .title("Incular Material gallery")
             .into()

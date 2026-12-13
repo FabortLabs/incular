@@ -308,6 +308,7 @@ struct PlatformMenuState {
     snapshot: RefCell<Option<PlatformMenuSnapshot>>,
     event_handler: RefCell<Option<PlatformMenuHandler>>,
     reject_updates: RefCell<bool>,
+    reject_clear: RefCell<bool>,
 }
 
 type PlatformMenuHandler = Rc<dyn Fn(PlatformMenuEvent)>;
@@ -352,6 +353,9 @@ impl PlatformMenuDelegate for PlatformMenuState {
     fn clear_menus(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
         if *self.owner.borrow() != Some(owner) {
             return PlatformMenuUpdate::RejectedOwnedByOther;
+        }
+        if *self.reject_clear.borrow() {
+            return PlatformMenuUpdate::RejectedByPlatform;
         }
         self.snapshot.borrow_mut().take();
         PlatformMenuUpdate::Applied
@@ -454,6 +458,93 @@ fn platform_menu_ownership_hands_off_after_active_owner_detaches() {
     assert_eq!(*delegate.owner.borrow(), Some(second.owner()));
 }
 
+/// platform_menu_bar_test.dart:116: compare the observable ownership outcome
+/// when two mounted bars have the same delegate, not two unmounted controllers.
+#[test]
+fn platform_menu_nested_bars_keep_the_first_owner_and_report_typed_rejection() {
+    let delegate = Rc::new(PlatformMenuState::default());
+    let inner = PlatformMenuBar::with_delegate([], SizedBox::shrink(), delegate.clone());
+    let inner_controller = inner.controller();
+    let outer = PlatformMenuBar::with_delegate([], inner, delegate.clone());
+    let outer_controller = outer.controller();
+    let mut tree = incular_widgets::internal::WidgetTree::new();
+
+    tree.mount(outer.into())
+        .expect("the native ownership conflict does not fail widget mounting");
+    tree.layout(incular_config::Constraints::tight(Size::new(100.0, 100.0)))
+        .expect("layout materializes the nested platform menu bar");
+    assert_eq!(
+        outer_controller.last_update(),
+        Some(PlatformMenuUpdate::Applied)
+    );
+    assert_eq!(
+        inner_controller.last_update(),
+        Some(PlatformMenuUpdate::RejectedOwnedByOther),
+    );
+    assert_eq!(*delegate.owner.borrow(), Some(outer_controller.owner()));
+    assert!(outer_controller.snapshot().is_some());
+    assert!(inner_controller.snapshot().is_none());
+
+    assert_eq!(
+        inner_controller.detach(),
+        PlatformMenuUpdate::RejectedOwnedByOther
+    );
+    assert_eq!(*delegate.owner.borrow(), Some(outer_controller.owner()));
+    assert!(delegate.snapshot.borrow().is_some());
+}
+
+#[test]
+fn platform_menu_failed_acquisition_does_not_install_handler_or_send_tree() {
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct RejectAcquisition {
+        handler_attempts: Cell<u32>,
+        set_attempts: Cell<u32>,
+    }
+
+    impl PlatformMenuDelegate for RejectAcquisition {
+        fn acquire(&self, _: MenuOwnerId) -> PlatformMenuUpdate {
+            PlatformMenuUpdate::RejectedByPlatform
+        }
+
+        fn set_menus(&self, _: MenuOwnerId, _: PlatformMenuSnapshot) -> PlatformMenuUpdate {
+            self.set_attempts.set(self.set_attempts.get() + 1);
+            PlatformMenuUpdate::Applied
+        }
+
+        fn clear_menus(&self, _: MenuOwnerId) -> PlatformMenuUpdate {
+            PlatformMenuUpdate::RejectedOwnedByOther
+        }
+
+        fn release(&self, _: MenuOwnerId) -> PlatformMenuUpdate {
+            PlatformMenuUpdate::RejectedOwnedByOther
+        }
+
+        fn set_event_handler(
+            &self,
+            _: MenuOwnerId,
+            _: Option<Rc<dyn Fn(PlatformMenuEvent)>>,
+        ) -> PlatformMenuUpdate {
+            self.handler_attempts.set(self.handler_attempts.get() + 1);
+            PlatformMenuUpdate::Applied
+        }
+    }
+
+    let delegate = Rc::new(RejectAcquisition::default());
+    let controller = PlatformMenuBarController::new(delegate.clone());
+    let result = controller.install(&[]);
+
+    assert_eq!(delegate.handler_attempts.get(), 0);
+    assert_eq!(delegate.set_attempts.get(), 0);
+    assert_eq!(result, Ok(PlatformMenuUpdate::RejectedByPlatform));
+    assert_eq!(
+        controller.last_update(),
+        Some(PlatformMenuUpdate::RejectedByPlatform)
+    );
+    assert!(controller.snapshot().is_none());
+}
+
 #[test]
 fn platform_menu_snapshot_distinguishes_empty_menu_from_command_item() {
     let delegate = Rc::new(PlatformMenuState::default());
@@ -473,6 +564,119 @@ fn platform_menu_snapshot_distinguishes_empty_menu_from_command_item() {
     assert!(snapshot.menus[0].children.is_empty());
     assert!(!snapshot.menus[1].selectable);
     assert!(snapshot.menus[1].children[0].selectable);
+}
+
+/// platform_menu_bar_test.dart:49, the structural portion of the native payload.
+#[test]
+fn platform_menu_groups_insert_only_interior_dividers_and_disable_empty_submenus() {
+    use incular_widgets::{PlatformMenuEntry, PlatformMenuItemGroup};
+
+    fn group(label: &'static str) -> PlatformMenuEntry {
+        PlatformMenuItemGroup::new([PlatformMenuItem::new(label).on_selected(|| {})]).into()
+    }
+
+    let delegate = Rc::new(PlatformMenuState::default());
+    let controller = PlatformMenuBarController::new(delegate.clone());
+    let menus = [
+        PlatformMenu::new(
+            "Menu 1",
+            [
+                group("Sub Menu 10"),
+                PlatformMenu::new(
+                    "Sub Menu 11",
+                    [
+                        group("Sub Sub Menu 110"),
+                        group("Sub Sub Menu 111"),
+                        PlatformMenuItem::new("Sub Sub Menu 112")
+                            .on_selected(|| {})
+                            .into(),
+                        group("Sub Sub Menu 113"),
+                    ],
+                )
+                .into(),
+                PlatformMenuItem::new("Sub Menu 12")
+                    .on_selected(|| {})
+                    .into(),
+            ],
+        ),
+        PlatformMenu::with_items("Menu 2", [PlatformMenuItem::new("Sub Menu 20")]),
+        PlatformMenu::new("Menu 3", []),
+    ];
+    assert_eq!(controller.install(&menus), Ok(PlatformMenuUpdate::Applied));
+
+    let snapshot = delegate.snapshot.borrow();
+    let roots = &snapshot.as_ref().unwrap().menus;
+    let visible_order = |nodes: &[incular_widgets::PlatformMenuSnapshotNode]| {
+        nodes
+            .iter()
+            .map(|node| {
+                if node.separator {
+                    "|"
+                } else {
+                    node.label.as_str()
+                }
+                .to_owned()
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        visible_order(&roots[0].children),
+        ["Sub Menu 10", "|", "Sub Menu 11", "Sub Menu 12"]
+    );
+    assert_eq!(
+        visible_order(&roots[0].children[2].children),
+        [
+            "Sub Sub Menu 110",
+            "|",
+            "Sub Sub Menu 111",
+            "|",
+            "Sub Sub Menu 112",
+            "|",
+            "Sub Sub Menu 113"
+        ]
+    );
+    assert!(roots[0].enabled && roots[1].enabled);
+    assert!(!roots[1].children[0].enabled);
+    assert!(!roots[2].enabled && !roots[2].selectable);
+}
+
+#[test]
+fn platform_menu_explicit_and_group_dividers_share_the_same_boundaries() {
+    use incular_widgets::{PlatformMenuEntry::Divider, PlatformMenuItemGroup};
+
+    let delegate = Rc::new(PlatformMenuState::default());
+    let controller = PlatformMenuBarController::new(delegate.clone());
+    let menus = [PlatformMenu::new(
+        "Tools",
+        [
+            Divider,
+            PlatformMenuItem::new("Before").into(),
+            Divider,
+            PlatformMenuItemGroup::new([
+                PlatformMenuItem::new("First"),
+                PlatformMenuItem::new("Last"),
+            ])
+            .into(),
+            Divider,
+            Divider,
+            PlatformMenuItem::new("After").into(),
+            Divider,
+        ],
+    )];
+    assert_eq!(controller.install(&menus), Ok(PlatformMenuUpdate::Applied));
+    let snapshot = delegate.snapshot.borrow();
+    let children = &snapshot.as_ref().unwrap().menus[0].children;
+    let labels = children
+        .iter()
+        .map(|node| {
+            if node.separator {
+                "|"
+            } else {
+                node.label.as_str()
+            }
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["Before", "|", "First", "Last", "|", "After"]);
 }
 
 #[test]
@@ -838,6 +1042,7 @@ fn view_controller_and_anchor_own_metrics_lifecycle_and_auxiliary_disposal() {
         metrics: controller.data().metrics,
         environment: controller.data().environment,
         anchor: Rect::from_origin_size(incular_core::Offset::ZERO, Size::new(40.0, 20.0)),
+        positioner: None,
         title: Some("Auxiliary".to_owned()),
     };
     assert!(matches!(
@@ -1669,4 +1874,113 @@ fn router_config_rejects_an_unpaired_provider_and_parser() {
         ),
         Err(RouterError::InvalidConfiguration(_))
     ));
+}
+
+#[test]
+fn mounted_platform_menu_install_and_disposal_failures_report_framework_context() {
+    use incular_core::FlutterError;
+    use incular_widgets::internal::WidgetTree;
+
+    let delegate = Rc::new(PlatformMenuState::default());
+    let errors = Rc::new(RefCell::new(Vec::new()));
+    FlutterError::with_error_handler(
+        {
+            let errors = errors.clone();
+            move |details| {
+                let node = details.to_diagnostics_node();
+                errors.borrow_mut().push((
+                    details.to_string_short(),
+                    node.properties()[0].to_string(),
+                    details.summary().as_str().to_owned(),
+                ));
+            }
+        },
+        || {
+            let mut tree = WidgetTree::new();
+            *delegate.reject_updates.borrow_mut() = true;
+            let bar = PlatformMenuBar::with_delegate([], SizedBox::shrink(), delegate.clone());
+            let controller = bar.controller();
+            tree.mount(bar.into()).unwrap();
+            assert_eq!(
+                controller.last_update(),
+                Some(PlatformMenuUpdate::RejectedByPlatform)
+            );
+            assert!(controller.snapshot().is_none());
+            assert!(delegate.owner.borrow().is_none());
+            assert!(delegate.event_handler.borrow().is_none());
+            assert_eq!(errors.borrow().len(), 1);
+
+            // Once the backend recovers, this mounted owner can try again.
+            *delegate.reject_updates.borrow_mut() = false;
+            assert_eq!(controller.install(&[]), Ok(PlatformMenuUpdate::Applied));
+            assert!(controller.snapshot().is_some());
+
+            *delegate.reject_clear.borrow_mut() = true;
+            drop(tree);
+            assert_eq!(
+                controller.last_update(),
+                Some(PlatformMenuUpdate::RejectedByPlatform)
+            );
+            assert!(controller.snapshot().is_none());
+            assert!(delegate.owner.borrow().is_none());
+            assert!(delegate.event_handler.borrow().is_none());
+            assert_eq!(errors.borrow().len(), 2);
+        },
+    );
+    let errors = errors.borrow();
+    for (library, context, _) in errors.iter() {
+        assert_eq!(library, "Exception caught by widget library");
+        assert!(
+            context.contains("while setting the platform menu"),
+            "{context}"
+        );
+    }
+    assert!(errors[0].2.contains("rejected installing menus"));
+    assert!(errors[1].2.contains("rejected clearing menus"));
+}
+
+#[test]
+#[cfg(debug_assertions)]
+fn platform_menu_diagnostics_describe_the_model_not_the_visual_child() {
+    use incular_core::DiagnosticLevel;
+    use incular_widgets::{PlatformMenuShortcut, Text};
+
+    let leaf = PlatformMenuItem::new("label2")
+        .tooltip("tooltip2")
+        .shortcut(PlatformMenuShortcut::new("A"));
+    let enabled = PlatformMenuItem::new("enabled").on_selected(|| {});
+    let blocked = PlatformMenuItem::new("blocked")
+        .on_selected(|| {})
+        .disabled();
+    let menu = PlatformMenu::with_items("label", [leaf, enabled, blocked]);
+    let bar = PlatformMenuBar::new([menu], Text::new("visual child"));
+    let diagnostic = bar.diagnostics();
+    assert_eq!(diagnostic.node_type(), "PlatformMenuBar");
+    let [menu] = diagnostic.children() else {
+        panic!("the bar describes its menus, not its visual child");
+    };
+    assert_eq!(
+        menu.to_string_shallow(DiagnosticLevel::Info),
+        "PlatformMenu(label: \"label\")"
+    );
+    let [leaf, enabled, blocked] = menu.children() else {
+        panic!("the submenu describes each configured item");
+    };
+    assert_eq!(leaf.node_type(), "PlatformMenuItem");
+    assert_eq!(
+        leaf.to_string_shallow(DiagnosticLevel::Info),
+        "PlatformMenuItem(label2)(label: \"label2\", tooltip: \"tooltip2\", shortcut: A, DISABLED)"
+    );
+    assert!(
+        !enabled
+            .to_string_shallow(DiagnosticLevel::Info)
+            .contains("DISABLED")
+    );
+    assert!(
+        blocked
+            .to_string_shallow(DiagnosticLevel::Info)
+            .contains("DISABLED")
+    );
+    let outline = diagnostic.to_string_deep(DiagnosticLevel::Info);
+    assert!(outline.contains("label2") && !outline.contains("visual child"));
 }

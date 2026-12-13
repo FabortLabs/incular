@@ -3,25 +3,57 @@ name = "incular-android"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+authors.workspace = true
 description = "Android platform integration for Incular"
 readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-android"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "README.md", "LICENSE"]
+include = ["src/**", "android/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
 [lib]
 path = "src/lib.rs"
 
+[features]
+# Initializes rustls-platform-verifier with the app context at startup, so
+# HTTPS clients that verify through it (reqwest's default `rustls` backend)
+# work without app code. `incular build android` adds its Kotlin component.
+platform-verifier = ["dep:jni", "dep:rustls-platform-verifier"]
+
 [dependencies]
 incular-accessibility = { workspace = true }
+incular-mobile = { workspace = true }
+incular-platform = { workspace = true }
+incular-runtime = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-wgpu = { workspace = true }
+jni = { workspace = true, optional = true }
+jni-sys = { workspace = true }
+libc = { workspace = true }
+ndk = { workspace = true }
+ndk-context = { workspace = true }
+ndk-sys = { workspace = true }
+raw-window-handle = { workspace = true }
+rustls-platform-verifier = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true }
+
+[dev-dependencies]
+incular-config = { workspace = true }
+incular-core = { workspace = true }
+incular-platform = { workspace = true }
+incular-widgets = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

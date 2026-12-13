@@ -2,7 +2,7 @@ use crate::context::BuildContext;
 use crate::profiling::SchedulerCounters;
 use crate::tasks::TaskFailure;
 use incular_core::RestorationKey;
-use incular_platform::WindowOptionsError;
+use incular_platform::{PlatformLifecycle, WindowOptionsError};
 use incular_widgets::Widget;
 use incular_widgets::internal::TreeError;
 use std::rc::Rc;
@@ -40,6 +40,23 @@ pub enum ApplicationLifecycle {
     Terminated,
 }
 
+impl ApplicationLifecycle {
+    pub(crate) fn allows_frames(self) -> bool {
+        !matches!(self, Self::Suspended | Self::Stopping | Self::Terminated)
+    }
+}
+
+impl From<PlatformLifecycle> for ApplicationLifecycle {
+    fn from(value: PlatformLifecycle) -> Self {
+        match value {
+            PlatformLifecycle::Active | PlatformLifecycle::Resumed => Self::Active,
+            PlatformLifecycle::Inactive => Self::Inactive,
+            PlatformLifecycle::Suspended => Self::Suspended,
+            PlatformLifecycle::Stopping => Self::Stopping,
+        }
+    }
+}
+
 /// A lifecycle update normalized by a platform adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LifecycleTransition {
@@ -66,11 +83,15 @@ pub enum LastWindowPolicy {
 }
 
 /// Failure while creating or addressing an Incular-owned window.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum WindowError {
+    #[error("invalid window options: {0}")]
     Options(WindowOptionsError),
+    #[error("window tree error: {0}")]
     Tree(TreeError),
+    #[error("invalid restoration window: {0}")]
     Restoration(String),
+    #[error("the Incular application has stopped")]
     ApplicationStopped,
 }
 
@@ -83,17 +104,6 @@ impl From<WindowOptionsError> for WindowError {
 impl From<TreeError> for WindowError {
     fn from(error: TreeError) -> Self {
         Self::Tree(error)
-    }
-}
-
-impl std::fmt::Display for WindowError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Options(error) => write!(formatter, "invalid window options: {error}"),
-            Self::Tree(error) => write!(formatter, "window tree error: {error}"),
-            Self::Restoration(error) => write!(formatter, "invalid restoration window: {error}"),
-            Self::ApplicationStopped => formatter.write_str("the Incular application has stopped"),
-        }
     }
 }
 
@@ -146,5 +156,3 @@ impl RestorableWindowMetadata {
         Ok(Self { id, kind })
     }
 }
-
-impl std::error::Error for WindowError {}
