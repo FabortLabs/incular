@@ -6,15 +6,15 @@ icon: Copy
 
 [`IndexedStack`](/docs/api/layout-widgets/indexed-stack) lays out every child but paints only the selected index —
 state-preserving tab bodies. Defaults: `index = 0`,
-`alignment = TOP_LEFT`, `fit = Loose`, `clip_behavior = HardEdge`.
+`alignment = TOP_START`, `fit = Loose`, `clip_behavior = HardEdge`.
 
 ## Props
 
 <TypeTable
   type={{
     index: {
-      description: 'Visible child; others stay laid out but unpainted',
-      type: 'usize',
+      description: 'Visible child, or None to hide every child without unmounting it',
+      type: 'Option<usize>',
       default: '0',
     },
     children: {
@@ -23,9 +23,14 @@ state-preserving tab bodies. Defaults: `index = 0`,
       default: '[]',
     },
     alignment: {
-      description: 'Absolute alignment of children',
+      description: 'Physical or text-direction-aware alignment of children',
       type: <a className="underline" href="/docs/api/values/alignment">Alignment</a>,
-      default: 'TOP_LEFT',
+      default: 'TOP_START',
+    },
+    text_direction: {
+      description: 'Override for this stack’s alignment, not for its descendants',
+      type: 'Option<TextDirection>',
+      default: 'Ambient',
     },
     fit: {
       description: 'How the stack sizes itself',
@@ -51,20 +56,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tab = Signal::new(0usize);
     let current = tab.clone();
     let app = Application::new(move |_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                IndexedStack::new(Vec::<Widget>::from([
-                    Text::new("Home page").into(),
-                    Text::new("Search page").into(),
-                    Text::new("Settings page").into(),
-                ]))
-                .index(current.get())
-                .alignment(Alignment::CENTER),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    IndexedStack::new(Vec::<Widget>::from([
+                        Text::new("Home page").into(),
+                        Text::new("Search page").into(),
+                        Text::new("Settings page").into(),
+                    ]))
+                    .index(current.get())
+                    .alignment(Alignment::CENTER),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -78,14 +86,17 @@ shows the same calls without a signal.
 
 ```rust
 pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self
-pub fn index(mut self, index: usize) -> Self
-pub fn alignment(mut self, alignment: Alignment) -> Self
+pub fn index(self, index: impl Into<Option<usize>>) -> Self
+pub fn try_signed_index(self, index: Option<i64>) -> Result<Self, std::num::TryFromIntError>
+pub fn alignment(mut self, alignment: impl Into<AlignmentGeometry>) -> Self
+pub fn text_direction(mut self, direction: TextDirection) -> Self
 pub fn fit(mut self, fit: StackFit) -> Self
 pub fn clip_behavior(mut self, clip: Clip) -> Self
 pub fn get_index(&self) -> usize
 ```
 
 Drive `index` from a [`Signal`](/docs/api/state/signal) for tab navigation
-without losing per-tab state.
+without losing per-tab state. When a selection comes from a signed source,
+use `try_signed_index` to reject a negative value before updating the tree.
 
 Related: [`Stack`](/docs/api/layout-widgets/stack).

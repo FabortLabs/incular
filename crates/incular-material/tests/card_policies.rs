@@ -47,6 +47,7 @@ fn border_order_changes_without_changing_surface_geometry() {
         let mut tree = mounted(card(foreground, false));
         let commands = tree.paint();
         let (border_index, bounds) = commands
+            .expanded()
             .commands()
             .iter()
             .enumerate()
@@ -58,12 +59,12 @@ fn border_order_changes_without_changing_surface_geometry() {
                 _ => None,
             })
             .expect("border paint");
-        let child_index = commands.commands().iter().position(|command| {
+        let child_index = commands.expanded().commands().iter().position(|command| {
             matches!(command, PaintCommand::Rect { color, .. } if *color == CHILD)
                 || matches!(command, PaintCommand::RRect { brush, .. } if *brush == CHILD.into())
         }).expect("child paint");
         assert_eq!(border_index > child_index, foreground);
-        let surface_index = commands.commands().iter().position(|command| {
+        let surface_index = commands.expanded().commands().iter().position(|command| {
             matches!(command, PaintCommand::RRect { brush, .. } if *brush == SURFACE.into())
         }).expect("surface paint");
         assert!(

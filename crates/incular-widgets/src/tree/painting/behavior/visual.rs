@@ -50,25 +50,62 @@ impl WidgetTree {
                 }
             }
             RenderKind::CustomPaint {
-                ref display_list, ..
+                ref display_list,
+                ref painter,
+                ..
             } => {
+                // Flutter paints the painter before the child; the child is
+                // a separate sibling node in this composition.
+                if let Some(painter) = painter {
+                    cache.extend_from(&painter.paint(size));
+                }
                 cache.extend_from(display_list);
+                cache.set_picture_cache_hints(display_list.picture_cache_hints());
+            }
+            RenderKind::Colored {
+                color,
+                is_anti_alias,
+            } => {
+                if size.width > 0. && size.height > 0. {
+                    let rect = Rect::from_origin_size(Offset::ZERO, size);
+                    cache.push(if is_anti_alias {
+                        PaintCommand::Rect { rect, color }
+                    } else {
+                        PaintCommand::HardEdgeRect { rect, color }
+                    });
+                }
             }
             RenderKind::Decorated {
                 ref background,
                 border,
                 radius,
+                background_inset,
                 ..
             } => {
-                let rrect = RRect::new(Rect::from_origin_size(Offset::ZERO, size), radius);
-                if let Some(brush) = background {
+                let rect = Rect::from_origin_size(Offset::ZERO, size);
+                let fill_width = size.width - background_inset * 2.;
+                let fill_height = size.height - background_inset * 2.;
+                if let Some(brush) = background
+                    && (background_inset == 0. || (fill_width > 0. && fill_height > 0.))
+                {
+                    let fill = if background_inset == 0. {
+                        rect
+                    } else {
+                        Rect::from_origin_size(
+                            Offset::new(background_inset, background_inset),
+                            Size::new(fill_width, fill_height),
+                        )
+                    };
                     cache.push(PaintCommand::RRect {
-                        rrect,
+                        rrect: RRect::new(fill, radius),
                         brush: brush.clone(),
                     });
                 }
                 if let Some(border) = border {
-                    cache.push(PaintCommand::Border { rrect, border });
+                    cache.push(PaintCommand::Border {
+                        rrect: RRect::new(rect, radius),
+                        border,
+                    });
                 }
             }
             RenderKind::Banner {
@@ -107,7 +144,7 @@ impl WidgetTree {
                         for run in line.runs.iter() {
                             cache.push(PaintCommand::GlyphRun {
                                 run: run.clone(),
-                                color: text_style.color,
+                                color: text_style.effective_foreground_color(),
                             });
                         }
                     }
@@ -154,6 +191,15 @@ impl WidgetTree {
                         brush: base.into(),
                     });
                 }
+            }
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(ref cell),
+            } => {
+                let list =
+                    crate::painting_effects::custom_paint::guarded_paint(cell.type_name(), || {
+                        cell.read(|render| render.paint(size)).unwrap_or_default()
+                    });
+                cache.extend_from(&list);
             }
             _ => unreachable!("visual paint received a non-visual render kind"),
         }

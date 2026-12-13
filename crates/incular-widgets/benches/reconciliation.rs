@@ -7,7 +7,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_config::Constraints;
 use incular_core::Size;
 use incular_widgets::internal::{ElementId, Key, WidgetTree};
-use incular_widgets::{Text, Widget};
+use incular_widgets::{Directionality, Text, TextDirection, Widget};
 
 fn frame_constraints() -> Constraints {
     Constraints::tight(Size::new(600., 6000.))
@@ -26,11 +26,16 @@ fn keyed_row(items: usize, generation: u64) -> Widget {
     incular_widgets::Column::new(children).into()
 }
 
-/// Mounts `root`, lays it out once, and returns the tree with its root id.
+/// Mounts `root` under the `Directionality` its text needs, lays it out
+/// once, and returns the tree with the id of `root`'s element, the one each
+/// benchmark updates.
 fn prepared(root: Widget) -> (WidgetTree, ElementId) {
     let mut tree = WidgetTree::default();
-    let id = tree.mount(root).expect("mount");
+    let ambient = tree
+        .mount(Directionality::new(TextDirection::Ltr, root).into())
+        .expect("mount");
     tree.layout(frame_constraints()).expect("layout");
+    let id = tree.children(ambient).expect("directionality child")[0];
     (tree, id)
 }
 

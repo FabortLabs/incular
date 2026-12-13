@@ -1,21 +1,53 @@
+use incular_core::time::Instant;
 use std::collections::VecDeque;
-use std::time::Instant;
 
 use incular_core::Offset;
+
+use crate::Velocity;
 
 /// Flutter's `VelocityEstimate`: the fitted velocity and the displacement
 /// across the samples that produced it. A default estimate has no motion.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct VelocityEstimate {
-    pub(crate) pixels_per_second: Offset,
-    pub(crate) offset: Offset,
+pub struct VelocityEstimate {
+    /// The fitted velocity in logical pixels per second.
+    pub pixels_per_second: Offset,
+    /// The displacement across the samples that produced the fit.
+    pub offset: Offset,
 }
 
-/// Port of Flutter's `VelocityTracker` estimate: a degree-2 least-squares fit
-/// over the recent position samples of one pointer.
+/// Which Flutter velocity tracker estimates a drag's release velocity
+/// (`DragGestureRecognizer.velocityTrackerBuilder`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum VelocityTrackerKind {
+    /// `VelocityTracker`: a degree-2 least-squares fit over the last 100 ms.
+    /// Flutter's default, and its scroll behavior's on Android, Fuchsia,
+    /// Linux and Windows.
+    #[default]
+    LeastSquares,
+    /// `IOSScrollViewFlingVelocityTracker`: a weighted average of the last
+    /// three sample-to-sample velocities, as an iOS scroll view flings.
+    IosScrollViewFling,
+    /// `MacOSScrollViewFlingVelocityTracker`: the iOS tracker with macOS
+    /// weights.
+    MacOsScrollViewFling,
+}
+
+/// Flutter's `VelocityTracker`: a degree-2 least-squares fit
+/// over the recent position samples of one pointer, or one of its scroll view
+/// fling trackers.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct VelocityTracker {
+pub struct VelocityTracker {
     samples: VecDeque<(Instant, Offset)>,
+    kind: VelocityTrackerKind,
+}
+
+/// Invalid sample history supplied to a checked velocity tracker.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum VelocityTrackerError {
+    #[error("There must be at least 1 point in the scroll-view fling tracker")]
+    MissingSamples,
+    #[error("The new position has a smaller timestamp than its predecessor")]
+    OutOfOrderTimestamp,
 }
 
 impl VelocityTracker {
@@ -24,6 +56,48 @@ impl VelocityTracker {
     const ASSUME_POINTER_MOVE_STOPPED_MILLISECONDS: f64 = 40.0;
     const MIN_SAMPLE_SIZE: usize = 3;
 
+    /// Starts a tracker for one pointer, using the selected estimator.
+    #[must_use]
+    pub fn new(kind: VelocityTrackerKind) -> Self {
+        Self {
+            samples: VecDeque::new(),
+            kind,
+        }
+    }
+
+    /// Adds a position without accepting an out-of-order sample.
+    ///
+    /// # Errors
+    /// A timestamp preceding the latest accepted sample leaves the
+    /// history unchanged. Equal timestamps are allowed.
+    pub fn try_add_position(
+        &mut self,
+        time: Instant,
+        position: Offset,
+    ) -> Result<(), VelocityTrackerError> {
+        if self
+            .samples
+            .back()
+            .is_some_and(|(previous, _)| time < *previous)
+        {
+            return Err(VelocityTrackerError::OutOfOrderTimestamp);
+        }
+        self.add_position(time, position);
+        Ok(())
+    }
+
+    /// Estimates velocity for the caller's frame time.
+    ///
+    /// # Errors
+    /// The iOS and macOS fling estimators need at least one sample. The
+    /// least-squares tracker returns zero for empty history.
+    pub fn try_velocity_at(&self, now: Instant) -> Result<Velocity, VelocityTrackerError> {
+        if self.samples.is_empty() && self.kind != VelocityTrackerKind::LeastSquares {
+            return Err(VelocityTrackerError::MissingSamples);
+        }
+        Ok(Velocity::new(self.estimate_at(now).pixels_per_second))
+    }
+
     pub(crate) fn add_position(&mut self, time: Instant, position: Offset) {
         if self.samples.len() == Self::HISTORY_SIZE {
             self.samples.pop_front();
@@ -31,9 +105,16 @@ impl VelocityTracker {
         self.samples.push_back((time, position));
     }
 
-    /// Returns the estimate at `now`. The velocity is zero when there is no
-    /// usable fit (no samples, a pointer that stopped, or too few samples).
-    pub(crate) fn estimate_at(&self, now: Instant) -> VelocityEstimate {
+    /// Forgets every sample, keeping the buffer and the kind.
+    pub(crate) fn clear(&mut self) {
+        self.samples.clear();
+    }
+
+    /// Flutter's `getVelocityEstimate` for the caller's frame time. The
+    /// velocity is zero when there is no usable fit (no samples, a pointer
+    /// that stopped, or too few samples).
+    #[must_use]
+    pub fn estimate_at(&self, now: Instant) -> VelocityEstimate {
         let Some(&(newest_time, newest_point)) = self.samples.back() else {
             return VelocityEstimate::default();
         };
@@ -43,10 +124,36 @@ impl VelocityTracker {
         {
             return VelocityEstimate::default();
         }
+        let weights = match self.kind {
+            VelocityTrackerKind::LeastSquares => None,
+            VelocityTrackerKind::IosScrollViewFling => Some([0.6, 0.35, 0.05]),
+            VelocityTrackerKind::MacOsScrollViewFling => Some([0.15, 0.65, 0.2]),
+        };
+        if let Some([earliest, previous, latest]) = weights {
+            let oldest_point = self.samples.front().map_or(newest_point, |sample| sample.1);
+            let [a, b, c] = [
+                self.previous_velocity_at(2),
+                self.previous_velocity_at(1),
+                self.previous_velocity_at(0),
+            ];
+            return VelocityEstimate {
+                pixels_per_second: Offset::new(
+                    a.x * earliest + b.x * previous + c.x * latest,
+                    a.y * earliest + b.y * previous + c.y * latest,
+                ),
+                offset: Offset::new(
+                    newest_point.x - oldest_point.x,
+                    newest_point.y - oldest_point.y,
+                ),
+            };
+        }
 
-        let mut x = Vec::new();
-        let mut y = Vec::new();
-        let mut time = Vec::new();
+        // The ring history is bounded, so fitting a drag does not need
+        // heap scratch buffers.
+        let mut x = [0.0; Self::HISTORY_SIZE];
+        let mut y = [0.0; Self::HISTORY_SIZE];
+        let mut time = [0.0; Self::HISTORY_SIZE];
+        let mut count = 0;
         let mut oldest_point = newest_point;
         let mut previous_time = newest_time;
         for &(sample_time, point) in self.samples.iter().rev() {
@@ -59,18 +166,19 @@ impl VelocityTracker {
                 break;
             }
             oldest_point = point;
-            x.push(f64::from(point.x));
-            y.push(f64::from(point.y));
-            time.push(-age);
+            x[count] = f64::from(point.x);
+            y[count] = f64::from(point.y);
+            time[count] = -age;
+            count += 1;
         }
         let offset = Offset::new(
             newest_point.x - oldest_point.x,
             newest_point.y - oldest_point.y,
         );
 
-        if time.len() >= Self::MIN_SAMPLE_SIZE
-            && let (Some(slope_x), Some(slope_y)) =
-                (solve_linear_slope(&time, &x), solve_linear_slope(&time, &y))
+        if count >= Self::MIN_SAMPLE_SIZE
+            && let Some((slope_x, slope_y)) =
+                fit_velocity_slopes(&time[..count], &x[..count], &y[..count])
         {
             // The slopes are in pixels per millisecond; report pixels per second.
             return VelocityEstimate {
@@ -88,6 +196,28 @@ impl VelocityTracker {
     }
 }
 
+impl VelocityTracker {
+    /// `IOSScrollViewFlingVelocityTracker._previousVelocityAt(-back)`: the
+    /// velocity between the samples `back` and `back + 1` before the newest,
+    /// zero where the history is too short or the samples share a time.
+    fn previous_velocity_at(&self, back: usize) -> Offset {
+        let len = self.samples.len();
+        let (Some(end), Some(start)) = (
+            len.checked_sub(1 + back).map(|index| self.samples[index]),
+            len.checked_sub(2 + back).map(|index| self.samples[index]),
+        ) else {
+            return Offset::ZERO;
+        };
+        let dt = micros_between(start.0, end.0);
+        if dt <= 0.0 {
+            return Offset::ZERO;
+        }
+        // Flutter converts microseconds to milliseconds first.
+        let scale = (1000.0 / (dt / 1000.0)) as f32;
+        Offset::new((end.1.x - start.1.x) * scale, (end.1.y - start.1.y) * scale)
+    }
+}
+
 /// Signed microseconds from `from` to `to` (`to - from`), as Dart's `inMicroseconds`.
 fn micros_between(from: Instant, to: Instant) -> f64 {
     if to >= from {
@@ -97,56 +227,24 @@ fn micros_between(from: Instant, to: Instant) -> f64 {
     }
 }
 
-/// Returns the linear coefficient of a degree-2 least-squares fit with unit
-/// weights, following Flutter's `LeastSquaresSolver.solve(2)`.
-fn solve_linear_slope(x: &[f64], y: &[f64]) -> Option<f64> {
-    const PRECISION_ERROR_TOLERANCE: f64 = 1e-10;
+/// The axes share the same timestamps and unit weights, so factor the
+/// bounded design once and solve both coordinate responses on the stack.
+fn fit_velocity_slopes(time: &[f64], x: &[f64], y: &[f64]) -> Option<(f64, f64)> {
+    use crate::least_squares::FitScratch;
 
-    let m = x.len();
-    // Design matrix rows are 1, x and x^2 (all weights are 1).
-    let a = [
-        vec![1.0; m],
-        x.to_vec(),
-        x.iter().map(|value| value * value).collect::<Vec<f64>>(),
-    ];
-
-    // Gram-Schmidt orthonormalisation of the design matrix: A = Q R.
-    let mut q = [vec![0.0; m], vec![0.0; m], vec![0.0; m]];
-    let mut r = [[0.0_f64; 3]; 3];
-    for j in 0..3 {
-        q[j].copy_from_slice(&a[j]);
-        for i in 0..j {
-            let previous = q[i].clone();
-            let projection = dot(&q[j], &previous);
-            for (value, basis) in q[j].iter_mut().zip(&previous) {
-                *value -= projection * basis;
-            }
-        }
-        let norm = dot(&q[j], &q[j]).sqrt();
-        if norm < PRECISION_ERROR_TOLERANCE {
-            return None;
-        }
-        let inverse_norm = 1.0 / norm;
-        for value in q[j].iter_mut() {
-            *value *= inverse_norm;
-        }
-        for (i, column) in a.iter().enumerate() {
-            r[j][i] = if i < j { 0.0 } else { dot(&q[j], column) };
-        }
+    let mut design = [[0.; VelocityTracker::HISTORY_SIZE]; 3];
+    let mut basis = [[0.; VelocityTracker::HISTORY_SIZE]; 3];
+    let mut triangular = [0.; 9];
+    let mut coefficients = [0.; 3];
+    let factor = FitScratch {
+        design: design.as_flattened_mut(),
+        basis: basis.as_flattened_mut(),
+        triangular: &mut triangular,
+        stride: VelocityTracker::HISTORY_SIZE,
     }
-
-    // Solve R B = Q^T Y by back substitution; with unit weights W Y = Y.
-    let mut coefficients = [0.0_f64; 3];
-    for i in (0..3).rev() {
-        coefficients[i] = dot(&q[i], y);
-        for j in ((i + 1)..3).rev() {
-            coefficients[i] -= r[i][j] * coefficients[j];
-        }
-        coefficients[i] /= r[i][i];
-    }
-    Some(coefficients[1])
-}
-
-fn dot(left: &[f64], right: &[f64]) -> f64 {
-    left.iter().zip(right).fold(0.0, |sum, (a, b)| sum + a * b)
+    .factor(time, None, 3)?;
+    factor.solve_response(x, &mut coefficients);
+    let slope_x = coefficients[1];
+    factor.solve_response(y, &mut coefficients);
+    Some((slope_x, coefficients[1]))
 }

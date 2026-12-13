@@ -4,10 +4,10 @@
 //! renderer-local coordinator hold metadata only, so everything here runs
 //! without a display server. The GPU upload path
 //! (`SharedGpuContext::gradient_resource`) requires a native window target
-//! and is recorded as unverified native behavior. Gradient lookup textures
-//! are fixed-size (256 samples × RGBA8), so the byte budget behaves as a
-//! scaled entry budget; oversized/bypass behavior is exercised through tiny
-//! custom budgets rather than real uploads.
+//! and is recorded as unverified native behavior here. These fixtures use
+//! smooth gradients (256 samples × RGBA8), with tiny custom budgets to
+//! exercise oversized/bypass behavior. The production hard-stop readback
+//! separately verifies actual packed-table resource accounting.
 
 use std::collections::HashMap;
 use std::sync::Arc;

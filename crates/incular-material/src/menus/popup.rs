@@ -16,9 +16,9 @@ use incular_semantics::Role as SemanticRole;
 use incular_text::TextStyle;
 use incular_widgets::internal::ExplicitSemantics;
 use incular_widgets::{
-    Border, BoxDecoration, Container, GestureDetector, HitTestBehavior, ListView, MouseRegion,
-    Positioned, Row, SizedBox, Text, TransientDismissPolicy, TransientDismissReason,
-    TransientPlacement, TransientRole, Widget,
+    Border, BoxDecoration, Container, GestureDetector, HitTestBehavior, MouseRegion, Positioned,
+    Row, SizedBox, Text, TransientDismissPolicy, TransientDismissReason, TransientPlacement,
+    TransientRole, Widget,
 };
 use typed_builder::TypedBuilder;
 
@@ -192,7 +192,7 @@ impl<T> PopupMenuItem<T> {
 impl<T: Clone + 'static> From<PopupMenuItem<T>> for Widget {
     fn from(value: PopupMenuItem<T>) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             value.build_with_selection_and_close(context, None, None)
         }))
     }
@@ -305,7 +305,7 @@ impl<T> CheckedPopupMenuItem<T> {
 impl<T: Clone + 'static> From<CheckedPopupMenuItem<T>> for Widget {
     fn from(value: CheckedPopupMenuItem<T>) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             value.build_with_selection_and_close(context, None, None)
         }))
     }
@@ -832,7 +832,7 @@ impl<T: Clone + 'static> From<PopupMenuButton<T>> for Widget {
     fn from(value: PopupMenuButton<T>) -> Self {
         let value = Rc::new(value);
         let revision = value.controller.revision();
-        Widget::stateful_layout_builder(revision, move |context, _| value.build(context))
+        Widget::stateful_builder(revision, move |context| value.build(context))
     }
 }
 
@@ -844,7 +844,15 @@ pub(super) fn menu_panel(
     const DEFAULT_MENU_ITEM_HEIGHT: f32 = 48.0;
     let item_count = children.len() as f32;
     let state = ControlState::empty();
-    let item_list: Widget = ListView::new(children).padding(EdgeInsets::ZERO).into();
+    // Flutter's `_MenuPanel`: a scrolling Flex sized to its widest item by
+    // `IntrinsicWidth`, so an unconstrained cross axis still lays out.
+    let item_list: Widget =
+        incular_widgets::IntrinsicWidth::new(incular_widgets::SingleChildScrollView::new(
+            incular_widgets::Column::new(children)
+                .main_axis_size(incular_config::MainAxisSize::Min)
+                .cross_axis_alignment(incular_config::CrossAxisAlignment::Stretch),
+        ))
+        .into();
     let padding = style
         .padding
         .unwrap_or_else(|| EdgeInsets::symmetric(0.0, 8.0));
@@ -886,10 +894,8 @@ pub(super) fn menu_panel(
     let panel = style
         .constrained(material)
         .semantics(ExplicitSemantics::new(SemanticRole::Menu));
-    let panel = if let Some(cursor) = style.mouse_cursor.as_deref() {
-        MouseRegion::new(panel)
-            .cursor(incular_controls::styles::mouse_cursor_from_name(cursor))
-            .into()
+    let panel = if let Some(cursor) = style.mouse_cursor {
+        MouseRegion::new(panel).cursor(cursor).into()
     } else {
         panel
     };

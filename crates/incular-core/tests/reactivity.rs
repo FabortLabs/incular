@@ -59,3 +59,174 @@ fn pure_scope_restores_mutation_permission_after_unwind() {
     assert!(panic.is_err());
     assert_mutation_allowed();
 }
+
+#[test]
+fn rebuilding_during_dispatch_cancels_all_previous_source_edges() {
+    use incular_core::{BuildContext, reactivity::DependencySource};
+    let first = DependencySource::default();
+    let second = DependencySource::default();
+    let context = BuildContext::new();
+    let _earlier = first.subscribe((), {
+        let context = context.clone();
+        let second = second.clone();
+        move || {
+            context.run(|| {
+                second.track();
+            })
+        }
+    });
+    context.run(|| {
+        first.track();
+        second.track();
+    });
+    first.notify();
+    assert!(!context.is_dirty());
+    assert_eq!(context.dependency_count(), 1);
+    second.notify();
+    assert!(context.take_dirty());
+    context.clear_dependencies();
+    assert_eq!(second.subscriber_count(), 0);
+}
+
+#[test]
+fn inherited_chain_stops_at_first_rejection_but_retains_providers_already_seen() {
+    #[derive(Clone, Copy)]
+    struct Visible(bool);
+    let outer = BuildContext::new().provide(Visible(true));
+    let inner = outer.provide(Visible(false));
+    let reader = inner.for_related_consumer(incular_core::ConsumerId::new());
+    let read = || reader.build(|context| context.all_retained_inherited::<Visible>(|v| v.0));
+
+    assert!(!read());
+    assert_eq!(reader.dependency_count(), 1);
+    outer.insert(Visible(false));
+    assert!(!reader.is_dirty(), "never observed the outer provider");
+    outer.insert(Visible(true));
+    inner.insert(Visible(true));
+    assert!(reader.take_dirty());
+    assert!(read());
+    assert_eq!(reader.dependency_count(), 2);
+    inner.insert(Visible(false));
+    assert!(reader.take_dirty());
+    assert!(!read());
+    assert_eq!(reader.dependency_count(), 2);
+    outer.insert(Visible(false));
+    assert!(reader.take_dirty(), "prior ancestor dependency survives");
+    reader.clear_dependencies();
+    assert_eq!(reader.dependency_count(), 0);
+    outer.insert(Visible(true));
+    inner.insert(Visible(true));
+    assert!(!reader.is_dirty(), "rebind or detach drops all old edges");
+}
+
+#[test]
+fn default_inherited_read_tracks_a_provider_appearing_at_the_root() {
+    struct Visible(bool);
+    let root = BuildContext::new();
+    let child = root
+        .child()
+        .for_related_consumer(incular_core::ConsumerId::new());
+    let read = || child.build(|context| context.all_retained_inherited::<Visible>(|flag| flag.0));
+
+    assert!(read(), "no provider is the neutral default");
+    assert_eq!(child.dependency_count(), 1);
+    root.insert(0_u8);
+    assert!(!child.is_dirty(), "unrelated providers remain independent");
+    root.insert(Visible(false));
+    assert!(child.take_dirty());
+    assert!(!read());
+    child.clear_dependencies();
+    root.insert(Visible(true));
+    assert!(
+        !child.is_dirty(),
+        "a detached reader does not follow the old root"
+    );
+}
+
+#[test]
+fn inherited_projection_ignores_gate_handoffs_and_clears_all_subscriptions() {
+    struct Enabled(bool);
+    let outer = BuildContext::new().provide(Enabled(true));
+    let inner = outer.provide(Enabled(false));
+    let reader = inner.for_related_consumer(incular_core::ConsumerId::new());
+    let read = || reader.build(|ctx| ctx.all_inherited_filtered::<Enabled, _>(|g| g.0));
+
+    assert!(!read());
+    assert_eq!(reader.dependency_count(), 2);
+    outer.insert(Enabled(false));
+    inner.insert(Enabled(true));
+    assert!(!reader.is_dirty(), "the combined state never changed");
+    outer.insert(Enabled(true));
+    assert!(reader.take_dirty());
+    assert!(read());
+    inner.insert(Enabled(false));
+    assert!(reader.take_dirty());
+    reader.clear_dependencies();
+    assert_eq!(reader.dependency_count(), 0);
+    inner.insert(Enabled(true));
+    assert!(!reader.is_dirty());
+}
+
+#[test]
+fn retained_inherited_source_stays_subscribed_across_build_and_detaches_on_clear() {
+    let source = DependencySource::default();
+    let context = BuildContext::new();
+    context.build(|context| {
+        context.retain_inherited_source(&source);
+        context.retain_inherited_source(&source);
+    });
+    assert_eq!(source.subscriber_count(), 1);
+    assert_eq!(context.dependency_count(), 1);
+
+    context.build(|_| {});
+    assert_eq!(source.subscriber_count(), 1);
+    source.notify();
+    assert!(context.take_dirty());
+
+    context.clear_dependencies();
+    assert_eq!(source.subscriber_count(), 0);
+    assert_eq!(context.dependency_count(), 0);
+    source.notify();
+    assert!(!context.take_dirty());
+}
+
+#[test]
+fn a_scoped_dirty_drain_leaves_other_consumers_queued() {
+    let root = BuildContext::new();
+    let matching = root.for_related_consumer(incular_core::ConsumerId::new());
+    let source = DependencySource::default();
+    root.build(|_| source.track());
+    matching.build(|_| source.track());
+    source.notify();
+
+    assert!(root.is_dirty());
+    assert!(matching.is_dirty());
+    assert_eq!(
+        root.take_dirty_consumers_where(|owner| owner == matching.consumer_id()),
+        vec![matching.consumer_id()],
+    );
+    assert!(!matching.is_dirty());
+    assert!(root.is_dirty());
+    assert_eq!(root.take_dirty_consumers(), vec![root.consumer_id()]);
+    assert!(!root.has_dirty_consumers());
+}
+
+#[test]
+fn untracked_reads_skip_the_enclosing_collector_until_the_guard_drops() {
+    use incular_core::reactivity::TrackingGuard;
+    let source = DependencySource::default();
+    let seen = Rc::new(Cell::new(0));
+    let _outer = TrackingGuard::enter({
+        let seen = seen.clone();
+        move |_| seen.set(seen.get() + 1)
+    });
+    assert!(source.track());
+    assert_eq!(seen.get(), 1);
+    {
+        let _untracked = TrackingGuard::untracked();
+        assert!(source.track(), "an untracked scope still collects reads");
+        assert_eq!(seen.get(), 1, "into nothing");
+    }
+    assert!(source.track());
+    assert_eq!(seen.get(), 2, "the outer collector is back");
+}

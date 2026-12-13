@@ -10,7 +10,7 @@ use incular_widgets::{
 
 #[test]
 fn semantic_state_and_explicit_actions_survive_widget_conversion() {
-    let semantics = Semantics::new(SizedBox::shrink())
+    let semantics = Semantics::new(SizedBox::square(12.))
         .role(SemanticRole::Checkbox)
         .label("Remember me")
         .value("on")
@@ -32,12 +32,30 @@ fn semantic_state_and_explicit_actions_survive_widget_conversion() {
     assert!(explicit.state.enabled);
     assert!(explicit.state.selected);
     assert_eq!(explicit.state.checked, Some(true.into()));
-    assert!(explicit.state.focused);
+    // An unmounted descriptor carries a declaration, not the focus state
+    // produced by a retained semantics pass.
+    assert_eq!(explicit.state.declared_focused, Some(true));
+    assert_eq!(explicit.state.declared_input_focusable(), Some(true));
     assert!(explicit.state.read_only);
     assert!(explicit.state.multiline);
     assert_eq!(
         explicit.actions,
         vec![SemanticActionKind::Focus, SemanticActionKind::Activate]
+    );
+
+    let mut tree = WidgetTree::new();
+    tree.mount(semantics.into()).unwrap();
+    tree.layout(Constraints::loose(Size::new(200., 100.)))
+        .unwrap();
+    tree.update_semantics();
+    let root = tree.semantics().root().unwrap();
+    let retained = tree.semantics().node(root).unwrap();
+    assert_eq!(retained.state.input_focus_state(), Some(true));
+    assert!(retained.state.focusable);
+    assert_eq!(retained.state.checked, Some(true.into()));
+    assert!(
+        !retained.actions.contains(&SemanticActionKind::Focus),
+        "a declaration alone does not install a keyboard focus target",
     );
 }
 
@@ -69,27 +87,37 @@ fn default_semantics_remain_independent_when_a_cloned_descriptor_is_labeled() {
 }
 
 #[test]
-fn first_semantics_pass_wires_parent_child_edges() {
-    let child: Widget = Text::new("child")
-        .text_direction(incular_widgets::TextDirection::Ltr)
-        .into();
-    let root: Widget = Widget::from(Column::new([child]))
-        .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("parent"));
+fn a_labeled_container_merges_text_until_child_nodes_are_explicit() {
+    let scene = |explicit| -> Widget {
+        let child = Text::new("child").text_direction(incular_widgets::TextDirection::Ltr);
+        Semantics::new(Column::new([child]))
+            .label("parent")
+            .container(true)
+            .explicit_child_nodes(explicit)
+            .into()
+    };
     let mut tree = WidgetTree::new();
-    tree.mount(root).expect("mount semantics tree");
-    tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
-        .expect("layout semantics tree");
+    let element = tree.mount(scene(false)).expect("mount semantics tree");
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+            .expect("layout semantics tree");
+        tree.update_semantics();
+    };
+    frame(&mut tree);
+    let id = tree.semantics().root().expect("semantic root");
+    let merged = tree.semantics().node(id).expect("merged root");
+    assert_eq!(merged.label.as_deref(), Some("parent\nchild"));
+    assert!(merged.children.is_empty());
 
-    tree.update_semantics();
-
-    let root = tree.semantics().root().expect("semantic root");
-    let root = tree.semantics().node(root).expect("semantic root node");
-    assert_eq!(root.label.as_deref(), Some("parent"));
-    assert_eq!(root.children.len(), 1);
-    let child = tree
-        .semantics()
-        .node(root.children[0])
-        .expect("semantic child node");
+    tree.update(element, scene(true)).unwrap();
+    frame(&mut tree);
+    assert_eq!(tree.semantics().root(), Some(id));
+    let parent = tree.semantics().node(id).expect("semantic parent");
+    assert_eq!(parent.label.as_deref(), Some("parent"));
+    let [child] = parent.children.as_slice() else {
+        panic!("expected one explicit semantic child");
+    };
+    let child = tree.semantics().node(*child).expect("semantic child");
     assert_eq!(child.label.as_deref(), Some("child"));
 }
 
@@ -282,4 +310,83 @@ fn semantics_debugger_keeps_collection_running_while_disabled() {
         .expect("layout");
     tree.update_semantics();
     assert_eq!(tree.semantics().len(), 1);
+}
+
+/// A layout-only parent creates no semantic node, so its semantic children
+/// are all roots. Each one must be published, not only the first.
+#[test]
+fn every_top_level_semantic_node_is_a_root() {
+    let labeled = |key: u64, label: &str| {
+        Widget::from(Text::new(label).text_direction(incular_widgets::TextDirection::Ltr))
+            .with_key(key)
+            .semantics(ExplicitSemantics::new(SemanticRole::Group).label(label.to_owned()))
+    };
+    let build = |labels: &[(u64, &str)]| {
+        Widget::from(Column::new(
+            labels
+                .iter()
+                .map(|&(key, label)| labeled(key, label))
+                .collect::<Vec<_>>(),
+        ))
+    };
+    let root_labels = |tree: &WidgetTree| -> Vec<String> {
+        let semantics = tree.semantics();
+        semantics
+            .roots()
+            .iter()
+            .map(|id| {
+                semantics
+                    .node(*id)
+                    .expect("live root")
+                    .label
+                    .clone()
+                    .unwrap()
+            })
+            .collect()
+    };
+    let parentless = |tree: &WidgetTree| {
+        let semantics = tree.semantics();
+        let mut parentless: Vec<_> = semantics
+            .iter()
+            .map(|(id, _)| id)
+            .filter(|id| !semantics.iter().any(|(_, node)| node.children.contains(id)))
+            .collect();
+        parentless.sort_by_key(|id| id.0);
+        let mut roots = semantics.roots().to_vec();
+        roots.sort_by_key(|id| id.0);
+        assert_eq!(parentless, roots, "every parentless node is a root");
+    };
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(Size::new(160.0, 80.0)))
+            .expect("layout forest");
+        tree.update_semantics();
+        parentless(tree);
+    };
+
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(build(&[(1, "a"), (2, "b"), (3, "c")]))
+        .expect("mount forest");
+    frame(&mut tree);
+    assert_eq!(root_labels(&tree), ["a", "b", "c"]);
+    let first = tree.semantics().root().expect("designated root");
+    assert_eq!(tree.semantics().roots()[0], first);
+
+    tree.update(root, build(&[(3, "c"), (1, "a")])).unwrap();
+    frame(&mut tree);
+    assert_eq!(root_labels(&tree), ["c", "a"]);
+    assert!(tree.semantics().roots().contains(&first));
+
+    // A semantic parent turns the former roots into its children.
+    tree.update(
+        root,
+        build(&[(3, "c"), (1, "a")])
+            .semantics(ExplicitSemantics::new(SemanticRole::GenericContainer).label("parent")),
+    )
+    .unwrap();
+    frame(&mut tree);
+    assert_eq!(root_labels(&tree), ["parent"]);
+
+    tree.set_semantics_enabled(false);
+    assert!(tree.semantics().roots().is_empty());
 }

@@ -11,7 +11,39 @@ use incular_config::EdgeInsets;
 use incular_core::{Color, Size};
 use incular_text::TextStyle;
 
+pub use crate::environment::ContentSensitivityDelivery;
+pub use crate::hero::{HeroFlights, RouteHeroes};
+pub use crate::navigation::ModalBarrierDismissScope;
+pub use crate::provider_image::ImagePlaybackLoader;
 pub use crate::recursion::FramePhase;
+pub use crate::tree::{
+    DirectionalFocusResolution, PointerLocalTransform, RenderObjectId, SequentialFocusResolution,
+};
+
+/// Host callback for one window's counted initial-frame holds.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct FirstFrameDeferral(Rc<dyn Fn(bool)>);
+
+impl FirstFrameDeferral {
+    /// True acquires a hold; false releases exactly one held deferral.
+    pub fn new(update: impl Fn(bool) + 'static) -> Self {
+        Self(Rc::new(update))
+    }
+
+    pub(crate) fn hold(&self) -> FirstFrameHold {
+        (self.0)(true);
+        FirstFrameHold(self.clone())
+    }
+}
+
+pub(crate) struct FirstFrameHold(FirstFrameDeferral);
+
+impl Drop for FirstFrameHold {
+    fn drop(&mut self) {
+        (self.0.0)(false);
+    }
+}
 
 /// Callback-bearing compilation of Flutter's semantic platform-menu model.
 /// Native application-shell integrations receive only the immutable snapshot;
@@ -26,7 +58,7 @@ pub struct PlatformMenuCommandModel {
 
 impl PlatformMenuCommandModel {
     pub fn compile(menus: &[crate::PlatformMenu]) -> Result<Self, crate::PlatformMenuBuildError> {
-        let (snapshot, callbacks) = crate::platform_widgets::build_snapshot(menus)?;
+        let (snapshot, callbacks) = crate::platform_widgets::build_snapshot(menus, false)?;
         Ok(Self {
             snapshot,
             callbacks,
@@ -47,6 +79,11 @@ impl PlatformMenuCommandModel {
 // The editor model is owned by `incular-text`; the internal bridge keeps the
 // path available to sibling implementation crates without creating a second
 // retained controller type in Widgets.
+pub use crate::gestures::ErasedIntent;
+pub use incular_gestures::{
+    ConvertedPointerEvent, ConvertedPointerKind, PointerData, PointerDataChange, PointerDataSignal,
+    PointerEventConverter, PointerEventResampler, PointerRouter,
+};
 pub use incular_text::{TextEditingController, TextEditingValue, TextRange, TextSelection};
 
 // The retained engine is deliberately kept behind this `doc(hidden)` bridge.
@@ -92,23 +129,26 @@ pub use crate::platform_widgets::PlatformMenuBinding;
 pub use crate::raw_input::*;
 pub use crate::scrolling::*;
 pub use crate::selection::*;
+pub use crate::text_selection_handles::TextSelectionHandleEndpoint;
 #[doc(hidden)]
 pub use crate::transient::TransientPlacementOverride;
-pub use crate::tree::icons;
 pub use crate::tree::{
     ActionId, AnimationRetargetBridge, Blend, Blur, BlurController, BoxFit, BuildContext,
-    ButtonSpec, ButtonState, ColorFilterController, ColorFiltered, DecoratedBox, Diagnostics,
-    DropShadow, DropShadowController, EditableText, Effects, Element, ElementId, ExplicitSemantics,
-    FadeTransition, GeneratedChildIdentity, Icon, Image, ImageFit, ImageRepeat,
-    InheritedScopeValue, InvariantCategory, InvariantViolation, Key, OpacityController,
-    PERFORMANCE_OVERLAY_KEY, PathView, RenderKind, RotationController, ScaleController, ScrollView,
-    ScrollbarDragDiagnostics, SlideTransition, SliverViewportDiagnostics, Text,
-    TextFieldInputSnapshot, TextFieldSpec, TextInputActionHint, TextInputTypeHint, Transform,
-    Transition, TranslationController, TreeError, Widget, WidgetTree, image_fit_rects,
+    ButtonInk, ButtonSpec, ButtonState, ColorFilterController, ColorFiltered, DecoratedBox,
+    Diagnostics, DropShadow, DropShadowController, EditableText, Effects, Element, ElementAddress,
+    ElementId, ExplicitSemantics, FadeTransition, GeneratedChildIdentity, GlobalKey, Icon, Image,
+    ImageFit, ImageRepeat, InheritedScopeValue, InvariantCategory, InvariantViolation, Key,
+    MAX_ANIMATION_TIME_SCALE, OpacityController, PERFORMANCE_OVERLAY_KEY, PathView, PointerHitTest,
+    RenderKind, RotationController, ScaleController, ScrollView, ScrollbarDragDiagnostics,
+    SlideTransition, SliverPaddingHit, SliverViewportDiagnostics, Text, TextFieldInputSnapshot,
+    TextFieldSpec, TextInputActionHint, TextInputTypeHint, Transform, Transition,
+    TranslationController, TreeError, Widget, WidgetTree, image_fit_rects,
     image_repeat_destinations, performance_overlay_placeholder, render_kind,
 };
+pub use crate::tree::{IndexedStackChildDebugStyle, IndexedStackChildDiagnostic, icons};
 #[cfg(feature = "devtools")]
 pub use crate::tree::{InvalidationCause, LayoutHistoryRecord};
+pub use crate::utilities::HostPerformanceOverlay;
 pub use incular_scroll::*;
 
 /// Installs a shared inherited value without wrapping it in another `Rc`.
@@ -155,12 +195,26 @@ pub struct ActionInteractionState {
     pub focused: bool,
 }
 
+/// A press event for an action surface's ink splashes, in the surface's
+/// local coordinates: Flutter `InkWell`'s tap down, tap and tap cancel.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ActionInkEvent {
+    /// A press started at `position`; the surface is `size`.
+    Down { position: Offset, size: Size },
+    /// The press activated the surface (Flutter `confirm`).
+    Confirm,
+    /// The press left the surface or was canceled (Flutter `cancel`).
+    Cancel,
+}
+
 /// Read-only presentation bridge for a retained action surface.
 #[doc(hidden)]
 #[derive(Clone, Default)]
 pub struct ActionInteractionController {
     state: Rc<Cell<ActionInteractionState>>,
     revision: Rc<Cell<u64>>,
+    ink: Rc<std::cell::RefCell<Vec<ActionInkEvent>>>,
 }
 
 impl ActionInteractionController {
@@ -177,6 +231,17 @@ impl ActionInteractionController {
     #[must_use]
     pub fn revision(&self) -> Rc<Cell<u64>> {
         self.revision.clone()
+    }
+
+    /// The ink events since the last call, oldest first.
+    #[must_use]
+    pub fn take_ink_events(&self) -> Vec<ActionInkEvent> {
+        std::mem::take(&mut *self.ink.borrow_mut())
+    }
+
+    pub(crate) fn push_ink(&self, event: ActionInkEvent) {
+        self.ink.borrow_mut().push(event);
+        self.revision.set(self.revision.get().wrapping_add(1));
     }
 
     pub(crate) fn update(&self, next: ActionInteractionState) {
@@ -253,6 +318,7 @@ pub struct ActionSurface {
     pub(crate) disabled_color: Option<Color>,
     pub(crate) enabled: bool,
     pub(crate) focusable_when_disabled: bool,
+    pub(crate) autofocus: bool,
     pub(crate) size: Size,
     pub(crate) label_style: TextStyle,
     pub(crate) padding: EdgeInsets,
@@ -277,6 +343,7 @@ impl ActionSurface {
             disabled_color: None,
             enabled: true,
             focusable_when_disabled: false,
+            autofocus: false,
             size: Size::ZERO,
             label_style: TextStyle::default(),
             padding: EdgeInsets::ZERO,
@@ -373,6 +440,14 @@ impl ActionSurface {
         self
     }
 
+    /// Requests focus for this surface when it first mounts, like the
+    /// `autofocus` of Flutter's `InkWell` focus node.
+    #[must_use]
+    pub fn autofocus(mut self, value: bool) -> Self {
+        self.autofocus = value;
+        self
+    }
+
     #[must_use]
     pub fn size(mut self, size: Size) -> Self {
         self.size = size;
@@ -434,3 +509,9 @@ impl From<ActionSurface> for Widget {
         Widget::action_surface(value)
     }
 }
+pub use incular_gestures::constants as gesture_constants;
+
+// Retained view routing keeps platform observers separate from mounted navigators.
+pub use crate::back_gesture::{
+    dispatch_mounted_pop_route, dispatch_non_navigator_back_gesture, run_mounted_back_callback,
+};

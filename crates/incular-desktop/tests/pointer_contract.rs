@@ -120,3 +120,15 @@ fn native_cursor_updates_are_deduplicated_and_include_diagonals() {
         Some(CursorIcon::NeswResize)
     );
 }
+
+#[test]
+fn uncontrolled_preserves_the_os_cursor_and_normal_control_resumes_on_exit() {
+    let mut cursor = NativeCursorCoordinator::default();
+    assert_eq!(cursor.update(MouseCursor::Text), Some(CursorIcon::Text));
+    assert_eq!(cursor.update(MouseCursor::Uncontrolled), None);
+    assert_eq!(cursor.update(MouseCursor::Uncontrolled), None);
+    // Native code may have chosen a different cursor while it was in
+    // control, so the same framework shape must be applied again.
+    assert_eq!(cursor.update(MouseCursor::Text), Some(CursorIcon::Text));
+    assert_eq!(cursor.update(MouseCursor::Text), None);
+}

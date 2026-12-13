@@ -9,20 +9,23 @@ use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                ListView::separated(
-                    50,
-                    |i| Text::new(format!("item {i}")),
-                    |i| Text::new(format!("— {i} —")),
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    ListView::separated(
+                        50,
+                        |i| Text::new(format!("item {i}")),
+                        |i| Text::new(format!("— {i} —")),
+                    )
+                    .scroll_direction(Axis::Vertical)
+                    .cache_extent(256.0),
                 )
-                .scroll_direction(Axis::Vertical)
-                .cache_extent(256.0),
-            )
-            .build()
-            .into()
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -58,6 +61,11 @@ fn main() {
       type: 'f32',
       default: '256.0',
     },
+    add_repaint_boundaries: {
+      description: 'Isolate repainting of each materialized item or separator',
+      type: 'bool',
+      default: 'false',
+    },
     item_extent: {
       description: 'Fixed row height; enables direct range math',
       type: 'Option<f32>',
@@ -70,5 +78,28 @@ Defaults: `scroll_direction` from `WidgetDefaults`, `reverse = false`,
 `shrink_wrap = false`. For lazy variable extents see
 [`SliverList`](/docs/api/navigation/sliver-list).
 
+Use `.add_repaint_boundaries(true)` when individual rows repaint frequently.
+Unlike Flutter, Incular's built-in lists default to sharing layers. For
+`ListView::custom`, configure repaint boundaries on the child delegate.
+If you use explicit `KeepAlive` as sliver parent data, leave automatic
+repaint boundaries off and put `RepaintBoundary` inside the kept row.
+
 Related: [`GridView`](/docs/api/navigation/grid-view),
 [`ScrollController`](/docs/api/navigation/scroll-controller).
+
+
+## Revealing a mounted child
+
+Use `Scrollable::get_offset_to_reveal` after layout to calculate a logical
+scroll offset and the child's projected rectangle inside its nearest
+viewport without moving it. Pass a child-local rectangle to reveal only
+a part of the child, or pass `None` to use its layout bounds. The query
+does not clamp to the available scroll range; `ensure_visible` applies
+the corresponding clamped scroll operation.
+
+
+Use `Scrollable::show_on_screen` with `ShowOnScreen::new()` to move only
+as far as needed across enclosing viewports. An optional target-local
+rectangle narrows the request; a duration animates the affected
+viewports. An inner viewport that disallows implicit scrolling keeps
+its position and forwards the request.

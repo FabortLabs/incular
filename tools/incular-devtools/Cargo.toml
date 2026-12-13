@@ -8,7 +8,6 @@ description = "Standalone Incular DevTools application (built with Incular)"
 publish = false
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 [lints]
 workspace = true
 
@@ -30,10 +29,18 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 directories = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
 [dev-dependencies]
 image = { workspace = true }
 
 [[example]]
 name = "devtools_visual_review"
 path = "tests/support/visual_review.rs"
+doc = false
+
+[[example]]
+name = "devtools_profile_probe"
+path = "tests/support/profile_probe.rs"
 doc = false

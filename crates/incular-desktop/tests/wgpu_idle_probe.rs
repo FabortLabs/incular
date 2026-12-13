@@ -345,12 +345,18 @@ impl ApplicationHandler for Probe {
     }
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var_os("INCULAR_GPU_PROBE_STAGE").is_none() {
         eprintln!("wgpu_idle_probe: opt-in diagnostic; set INCULAR_GPU_PROBE_STAGE");
         return;
     }
-    EventLoop::new()
+    let mut builder = EventLoop::builder();
+    // Tests run on libtest worker threads, not the process's main thread.
+    #[cfg(target_os = "windows")]
+    winit::platform::windows::EventLoopBuilderExtWindows::with_any_thread(&mut builder, true);
+    builder
+        .build()
         .unwrap()
         .run_app(&mut Probe::default())
         .unwrap();

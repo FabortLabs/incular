@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-material"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -22,12 +24,12 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
-bitflags = { workspace = true }
 typed-builder = { workspace = true }
 smart-default = { workspace = true }
 incular-config = { workspace = true }
 incular-controls = { workspace = true }
 incular-core = { workspace = true }
+incular-navigation = { workspace = true }
 incular-rendering = { workspace = true }
 incular-semantics = { workspace = true }
 incular-scroll = { workspace = true }
@@ -35,6 +37,7 @@ incular-text = { workspace = true }
 incular-widgets = { workspace = true }
 
 [dev-dependencies]
+incular-gestures = { workspace = true }
 incular-runtime = { workspace = true }
 
 [package.metadata.docs.rs]

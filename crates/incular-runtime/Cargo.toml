@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-runtime"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -23,22 +25,38 @@ path = "src/lib.rs"
 
 [dependencies]
 incular-accessibility = { workspace = true }
+incular-animation = { workspace = true }
+incular-assets = { workspace = true }
+incular-image = { workspace = true }
 incular-semantics = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-rendering = { workspace = true }
+incular-scroll = { workspace = true }
 incular-text = { workspace = true }
 incular-navigation = { workspace = true }
 incular-platform = { workspace = true }
 incular-widgets = { workspace = true }
 bitflags = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-tempfile = { workspace = true }
 tracing = { workspace = true }
 incular-devtools-protocol = { workspace = true, optional = true }
+incular-gestures = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
+
+# Browser targets have one thread and no Tokio reactor: only Tokio's
+# runtime-independent channels are used, and futures run as microtasks.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1.53", default-features = false, features = ["sync"] }
+wasm-bindgen = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
+js-sys = { workspace = true }
+web-sys = { workspace = true, features = ["Storage", "Window"] }
 
 [features]
 default = []
@@ -48,9 +66,11 @@ devtools = ["incular-widgets/devtools", "dep:incular-devtools-protocol"]
 hot-reload = ["incular-core/hot-reload"]
 
 [dev-dependencies]
+flate2 = { workspace = true }
+futures-core = { workspace = true }
 accesskit = { workspace = true }
+accesskit_consumer = { workspace = true }
 incular-controls = { workspace = true }
-incular-scroll = { workspace = true }
 incular-text = { workspace = true }
 criterion = { workspace = true }
 serde_json = { workspace = true }
@@ -69,3 +89,11 @@ harness = false
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
 targets = []
+
+[[bench]]
+name = "reactive_teardown"
+harness = false
+
+[[bench]]
+name = "frame_phases"
+harness = false

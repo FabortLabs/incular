@@ -3,33 +3,113 @@
 //! These value types are kept separate from the retained tree implementation.
 
 use super::*;
-use incular_core::finite_or_zero;
+use incular_animation::Curve;
+use incular_core::{IdGenerator, finite_or_zero};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ElementId(pub(crate) ArenaId);
+
+/// Shared layout constraint callback used by a retained overflow proxy.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct ConstraintMapper(Rc<dyn Fn(Constraints) -> Result<Constraints, ConstraintMappingError>>);
+
+#[derive(Debug)]
+pub(crate) struct ConstraintMappingError {
+    pub(super) cause: incular_config::ConstraintError,
+    pub(super) input: Constraints,
+    pub(super) declared_at: Option<&'static std::panic::Location<'static>>,
+}
+
+impl ConstraintMapper {
+    #[cfg_attr(debug_assertions, track_caller)]
+    pub(crate) fn new(
+        apply: impl Fn(Constraints) -> Result<Constraints, incular_config::ConstraintError> + 'static,
+    ) -> Self {
+        let declared_at = if cfg!(debug_assertions) {
+            Some(std::panic::Location::caller())
+        } else {
+            None
+        };
+        Self(Rc::new(move |input| {
+            apply(input).map_err(|cause| ConstraintMappingError {
+                cause,
+                input,
+                declared_at,
+            })
+        }))
+    }
+
+    pub(super) fn apply(&self, input: Constraints) -> Result<Constraints, ConstraintMappingError> {
+        (self.0)(input)
+    }
+}
+
+impl std::fmt::Debug for ConstraintMapper {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConstraintMapper").finish_non_exhaustive()
+    }
+}
+impl PartialEq for ConstraintMapper {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+/// A retained element qualified by the tree that owns its arena.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ElementAddress {
+    pub(super) tree: u64,
+    pub(super) element: ElementId,
+}
+
+impl ElementAddress {
+    pub(crate) fn element_in(self, tree: &WidgetTree) -> Option<ElementId> {
+        (self.tree == tree.tree_id()).then_some(self.element)
+    }
+}
+
+/// Why a retained element does not currently expose a render object.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+pub enum ElementRenderLookupError {
+    #[error(
+        "Cannot get render object of inactive element {element:?}; it is awaiting reattachment."
+    )]
+    AwaitingReattachment { element: ElementId },
+    #[error(
+        "Cannot get render object of inactive element {element:?}; it was unmounted. Check the mounted state before using an element retained across an asynchronous callback."
+    )]
+    Unmounted { element: ElementId },
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RenderObjectId(pub(crate) ArenaId);
+/// Diagnostic presentation of an IndexedStack child, not a mount state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IndexedStackChildDebugStyle {
+    Sparse,
+    Offstage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IndexedStackChildDiagnostic {
+    pub render: RenderObjectId,
+    pub name: String,
+    pub style: IndexedStackChildDebugStyle,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ActionId(pub u64);
 
-/// Retained text-input information exposed to the runtime/native boundary.
-/// The controller remains the source of truth; this value is a frame-local
-/// snapshot and contains no native handles.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum TextInputTypeHint {
-    #[default]
-    Text,
-    Multiline,
-    Number,
-    Phone,
-    Email,
-    Url,
-    Password,
-}
+/// A renderer-neutral keyboard policy from widget build to the platform.
+pub type TextInputTypeHint = incular_platform::TextInputType;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum TextInputActionHint {
+    /// Choose Done or Newline from the selected keyboard type.
     #[default]
+    Automatic,
+    /// Explicitly ask the platform for its unspecified action.
     Unspecified,
     None,
     Done,
@@ -39,6 +119,10 @@ pub enum TextInputActionHint {
     Next,
     Previous,
     Newline,
+    ContinueAction,
+    Join,
+    Route,
+    EmergencyCall,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,7 +130,7 @@ pub struct TextFieldInputSnapshot {
     /// Stable for the lifetime of the mounted text field and opaque to the
     /// application. Native input bridges use it to reject stale updates.
     pub client_id: u64,
-    pub text: String,
+    pub text: std::sync::Arc<str>,
     pub selection: TextSelection,
     pub composing: Option<TextRange>,
     pub multiline: bool,
@@ -55,6 +139,8 @@ pub struct TextFieldInputSnapshot {
     pub obscure_text: bool,
     pub input_type: TextInputTypeHint,
     pub input_action: TextInputActionHint,
+    /// Flutter's remaining `TextInputConfiguration` keyboard hints.
+    pub traits: incular_platform::TextInputTraits,
     pub bounds: Rect,
     pub caret_rect: Rect,
 }
@@ -86,6 +172,19 @@ impl PointerCapture {
             .expect("pointer capture tokens are created only for pointer arena streams")
     }
 }
+/// A press reported to [`WidgetTree::button_ink`](super::WidgetTree::button_ink).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ButtonInk {
+    /// A pointer pressed the button at this window position.
+    Down(incular_core::Offset),
+    /// Keyboard activation: a splash at the center, confirmed at once.
+    Activate,
+    /// The press activated the button.
+    Confirm,
+    /// The press was canceled or left the button.
+    Cancel,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ButtonState {
     #[default]
@@ -94,11 +193,157 @@ pub enum ButtonState {
     Focused,
     Pressed,
 }
+/// The resolved parent data of a laid-out Stack or IndexedStack child.
+/// The offset is local to the stack, not to the window or a paint transform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StackParentData {
+    pub positioning: incular_layout::Positioned,
+    pub offset: incular_core::Offset,
+}
+
+/// A widget identity. Value, object, string and unique keys are local: they match
+/// only among the children of one parent. A `Global` key is unique in the whole
+/// tree, so its element (state, controllers and render object) moves with
+/// it to a new parent within one build (Flutter `GlobalKey`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Key {
     Value(u64),
+    Unique(incular_core::UniqueKey),
+    Object(incular_core::ObjectKey),
+    #[doc(hidden)]
+    TypedValue(TypedWidgetValueKey),
+    #[doc(hidden)]
+    GridCell(usize),
+    #[doc(hidden)]
+    TableDecoration(usize),
+    #[doc(hidden)]
+    SwitcherEntry(u64),
+    #[doc(hidden)]
+    WidgetsAppEntry(u64),
+    #[doc(hidden)]
+    VisibilityRetention(u8),
+    #[doc(hidden)]
+    SliverDelegateGlobal(GlobalKey),
+    #[doc(hidden)]
+    SliverDelegateGlobalObject(super::GlobalObjectKey),
     String(String),
+    PageStorage(crate::PageStorageKey),
+    Global(GlobalKey),
+    GlobalObject(super::GlobalObjectKey),
 }
+
+/// Shared identity for a typed local value without a specialized key variant.
+#[doc(hidden)]
+#[derive(Clone)]
+pub struct TypedWidgetValueKey(Rc<dyn incular_core::Key>);
+
+impl std::fmt::Debug for TypedWidgetValueKey {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, out)
+    }
+}
+
+impl PartialEq for TypedWidgetValueKey {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0) || self.0.eq_key(&*other.0)
+    }
+}
+
+impl Eq for TypedWidgetValueKey {}
+
+impl std::hash::Hash for TypedWidgetValueKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.0.key_id(), state);
+    }
+}
+
+/// A key unique across the whole tree (Flutter `GlobalKey`).
+///
+/// Every [`GlobalKey::new`] is a distinct identity. A widget keyed with it
+/// that moves to a different parent in the same build keeps its element,
+/// retained state and render object instead of being rebuilt; inherited
+/// values are re-resolved from the new position. Using one global key on
+/// two widgets in one build fails with
+/// [`TreeError::DuplicateGlobalKey`](super::TreeError::DuplicateGlobalKey).
+#[derive(Clone, Copy)]
+pub struct GlobalKey(u64, Option<&'static str>);
+
+impl PartialEq for GlobalKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl Eq for GlobalKey {}
+
+impl std::hash::Hash for GlobalKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.0);
+    }
+}
+
+static NEXT_GLOBAL_KEY: IdGenerator = IdGenerator::new();
+
+impl GlobalKey {
+    /// Creates a new, distinct global key.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(NEXT_GLOBAL_KEY.next(), None)
+    }
+
+    /// Creates a distinct global key with a label for diagnostics.
+    /// Labels do not participate in equality or hashing.
+    #[must_use]
+    pub fn with_debug_label(label: &'static str) -> Self {
+        Self(NEXT_GLOBAL_KEY.next(), Some(label))
+    }
+
+    /// The diagnostic label, if configured.
+    #[must_use]
+    pub const fn debug_label(self) -> Option<&'static str> {
+        self.1
+    }
+
+    /// The process-local identity of this key.
+    #[must_use]
+    pub const fn id(self) -> u64 {
+        self.0
+    }
+}
+
+impl Default for GlobalKey {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for GlobalKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("GlobalKey").field(&self.0).finish()
+    }
+}
+
+impl From<GlobalKey> for Key {
+    fn from(value: GlobalKey) -> Self {
+        Self::Global(value)
+    }
+}
+impl From<super::GlobalObjectKey> for Key {
+    fn from(value: super::GlobalObjectKey) -> Self {
+        Self::GlobalObject(value)
+    }
+}
+
+impl Key {
+    pub(crate) fn global_identity(&self) -> Option<GlobalKey> {
+        match self {
+            Self::Global(key) => Some(*key),
+            Self::GlobalObject(key) => Some(key.identity()),
+            _ => None,
+        }
+    }
+}
+
 impl std::hash::Hash for Key {
     // Discriminant is folded into the hashed payload so cross-variant
     // collisions stay impossible while hashing becomes one `write_u64`
@@ -108,6 +353,58 @@ impl std::hash::Hash for Key {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
             Key::Value(value) => state.write_u64(*value),
+            Key::Unique(key) => {
+                state.write_u64(key.id());
+                state.write_u8(0x55);
+            }
+            Key::Object(key) => {
+                state.write_u8(0x4f);
+                key.hash(state);
+            }
+            Key::TypedValue(key) => {
+                state.write_u8(0x59);
+                key.hash(state);
+            }
+            Key::SwitcherEntry(index) => {
+                state.write_u64(*index);
+                state.write_u8(0x53);
+            }
+            Key::WidgetsAppEntry(index) => {
+                state.write_u64(*index);
+                state.write_u8(0x57);
+            }
+            Key::VisibilityRetention(topology) => {
+                state.write_u8(0x56);
+                state.write_u8(*topology);
+            }
+            Key::GridCell(index) => {
+                state.write_usize(*index);
+                state.write_u8(0x43);
+            }
+            Key::TableDecoration(index) => {
+                state.write_usize(*index);
+                state.write_u8(0x54);
+            }
+            Key::SliverDelegateGlobal(key) => {
+                state.write_u64(key.0);
+                state.write_u8(0x4c);
+            }
+            Key::SliverDelegateGlobalObject(key) => {
+                state.write_u8(0x49);
+                key.hash(state);
+            }
+            Key::GlobalObject(key) => {
+                state.write_u8(0x48);
+                key.hash(state);
+            }
+            Key::Global(key) => {
+                state.write_u64(key.0);
+                state.write_u8(0x47);
+            }
+            Key::PageStorage(key) => {
+                state.write_u8(0x50);
+                key.hash(state);
+            }
             Key::String(text) => {
                 // Strings cannot collide with values because their hashed
                 // length participates; hash str bytes plus a tagged length.
@@ -117,9 +414,42 @@ impl std::hash::Hash for Key {
         }
     }
 }
+impl From<crate::PageStorageKey> for Key {
+    fn from(value: crate::PageStorageKey) -> Self {
+        Self::PageStorage(value)
+    }
+}
 impl From<u64> for Key {
     fn from(value: u64) -> Self {
         Self::Value(value)
+    }
+}
+impl<T> From<incular_core::ValueKey<T>> for Key
+where
+    T: std::any::Any + Clone + Eq + std::hash::Hash + std::fmt::Debug,
+{
+    fn from(mut key: incular_core::ValueKey<T>) -> Self {
+        // Explicit value keys with the same concrete type as an existing
+        // shorthand share its identity and keep the compact hot path.
+        let value = &mut key.0 as &mut dyn std::any::Any;
+        if let Some(&integer) = value.downcast_ref::<u64>() {
+            Self::Value(integer)
+        } else if let Some(text) = value.downcast_mut::<String>() {
+            Self::String(std::mem::take(text))
+        } else {
+            Self::TypedValue(TypedWidgetValueKey(Rc::new(key)))
+        }
+    }
+}
+
+impl From<incular_core::ObjectKey> for Key {
+    fn from(key: incular_core::ObjectKey) -> Self {
+        Self::Object(key)
+    }
+}
+impl From<incular_core::UniqueKey> for Key {
+    fn from(key: incular_core::UniqueKey) -> Self {
+        Self::Unique(key)
     }
 }
 impl From<&str> for Key {
@@ -193,6 +523,25 @@ impl ScaleController {
         let animation = AnimationController::new(duration);
         animation.forward(now);
         *self.animation.borrow_mut() = animation;
+    }
+    /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
+    /// starts on the frame after the call. Use it from a build or handler
+    /// that has no frame timestamp, so a slow build does not eat into the
+    /// animation.
+    pub fn animate_to_on_next_frame(&self, target: f32, duration: Duration) {
+        self.animate_to_curved(target, duration, Curve::Linear, None);
+    }
+    /// [`Self::animate_to`] along `curve`, timed from `now` or, without one,
+    /// from the next frame.
+    pub fn animate_to_curved(
+        &self,
+        target: f32,
+        duration: Duration,
+        curve: Curve,
+        now: Option<Instant>,
+    ) {
+        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
+        restart_animation(&self.animation, curve, now);
     }
     pub(super) fn tick(&self, now: Instant) -> bool {
         let animation = self.animation.borrow();
@@ -275,6 +624,25 @@ impl RotationController {
         animation.forward(now);
         *self.animation.borrow_mut() = animation;
     }
+    /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
+    /// starts on the frame after the call. Use it from a build or handler
+    /// that has no frame timestamp, so a slow build does not eat into the
+    /// animation.
+    pub fn animate_to_on_next_frame(&self, target: f32, duration: Duration) {
+        self.animate_to_curved(target, duration, Curve::Linear, None);
+    }
+    /// [`Self::animate_to`] along `curve`, timed from `now` or, without one,
+    /// from the next frame.
+    pub fn animate_to_curved(
+        &self,
+        target: f32,
+        duration: Duration,
+        curve: Curve,
+        now: Option<Instant>,
+    ) {
+        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
+        restart_animation(&self.animation, curve, now);
+    }
     pub fn animate_to_turns(&self, target: f32, duration: Duration, now: Instant) {
         self.animate_to(target * std::f32::consts::TAU, duration, now);
     }
@@ -338,6 +706,25 @@ impl TranslationController {
         animation.forward(now);
         *self.animation.borrow_mut() = animation;
     }
+    /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
+    /// starts on the frame after the call. Use it from a build or handler
+    /// that has no frame timestamp, so a slow build does not eat into the
+    /// animation.
+    pub fn animate_to_on_next_frame(&self, target: Offset, duration: Duration) {
+        self.animate_to_curved(target, duration, Curve::Linear, None);
+    }
+    /// [`Self::animate_to`] along `curve`, timed from `now` or, without one,
+    /// from the next frame.
+    pub fn animate_to_curved(
+        &self,
+        target: Offset,
+        duration: Duration,
+        curve: Curve,
+        now: Option<Instant>,
+    ) {
+        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
+        restart_animation(&self.animation, curve, now);
+    }
     pub(super) fn tick(&self, now: Instant) -> bool {
         let animation = self.animation.borrow();
         if !animation.tick(now) {
@@ -352,6 +739,11 @@ impl TranslationController {
     pub(super) fn is_active(&self) -> bool {
         self.animation.borrow().is_active()
     }
+    /// The animation of the latest [`Self::animate_to`].
+    #[must_use]
+    pub fn animation(&self) -> AnimationController {
+        self.animation.borrow().clone()
+    }
 }
 
 /// Retained opacity state. Updating this controller changes only the
@@ -363,6 +755,16 @@ pub struct OpacityController {
     animation: Rc<RefCell<AnimationController>>,
     from: Rc<Cell<f32>>,
     to: Rc<Cell<f32>>,
+    /// A fade waiting to be handed to the compositor; see
+    /// [`Self::fade_on_gpu`].
+    gpu_fade: Rc<Cell<Option<GpuFade>>>,
+}
+
+/// A fade [`OpacityController::fade_on_gpu`] asked for.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GpuFade {
+    pub(super) to: f32,
+    pub(super) timing: incular_rendering::SlotTiming,
 }
 impl std::fmt::Debug for OpacityController {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -386,6 +788,7 @@ impl Default for OpacityController {
             ))),
             from: Rc::new(Cell::new(1.)),
             to: Rc::new(Cell::new(1.)),
+            gpu_fade: Rc::new(Cell::new(None)),
         }
     }
 }
@@ -419,6 +822,83 @@ impl OpacityController {
         animation.forward(now);
         *self.animation.borrow_mut() = animation;
     }
+    /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
+    /// starts on the frame after the call. Use it from a build or handler
+    /// that has no frame timestamp, so a slow build does not eat into the
+    /// animation.
+    pub fn animate_to_on_next_frame(&self, target: f32, duration: Duration) {
+        self.animate_to_curved(target, duration, Curve::Linear, None);
+    }
+    /// [`Self::animate_to`] along `curve`, timed from `now` or, without one,
+    /// from the next frame.
+    pub fn animate_to_curved(
+        &self,
+        target: f32,
+        duration: Duration,
+        curve: Curve,
+        now: Option<Instant>,
+    ) {
+        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
+        restart_animation(&self.animation, curve, now);
+    }
+    /// Fades to `target` over `duration` along `curve` from `now`, with the
+    /// renderer evaluating the fade on the GPU when it can: the runtime then
+    /// neither ticks the controller nor touches the scene until the fade
+    /// ends, and only presents frames.
+    ///
+    /// The renderer can fade between two opacities strictly between zero and
+    /// one along a linear or cubic curve, when the opacity's subtree may be
+    /// composited as a slot (see [`incular_rendering::LayerTree::animate_opacity`]).
+    /// Other fades run as [`Self::animate_to_curved`] does. Once the next
+    /// frame hands a GPU fade over, [`Self::opacity`] reports `target`.
+    pub fn fade_on_gpu(&self, target: f32, duration: Duration, curve: Curve, now: Instant) {
+        let target = normalize_opacity(target);
+        let slot_curve = match curve {
+            Curve::Linear => Some(incular_rendering::SlotCurve::Linear),
+            _ => curve
+                .cubic_points()
+                .map(|(x1, y1, x2, y2)| incular_rendering::SlotCurve::Cubic { x1, y1, x2, y2 }),
+        };
+        let fractional = |alpha: f32| alpha > 0. && alpha < 1.;
+        match slot_curve {
+            Some(slot_curve) if fractional(self.opacity()) && fractional(target) => {
+                // Stop a running fade where it is; the tree hands this one over.
+                *self.animation.borrow_mut() = AnimationController::new(duration);
+                self.gpu_fade.set(Some(GpuFade {
+                    to: target,
+                    timing: incular_rendering::SlotTiming {
+                        start: now,
+                        duration,
+                        curve: slot_curve,
+                    },
+                }));
+                incular_animation::scheduler::schedule_frame();
+            }
+            _ => self.animate_to_curved(target, duration, curve, Some(now)),
+        }
+    }
+
+    /// Takes the fade waiting for the compositor.
+    pub(super) fn take_gpu_fade(&self) -> Option<GpuFade> {
+        self.gpu_fade.take()
+    }
+
+    /// Runs a fade the compositor could not take on the CPU instead.
+    pub(super) fn fall_back(&self, fade: GpuFade) {
+        let curve = match fade.timing.curve {
+            incular_rendering::SlotCurve::Linear => Curve::Linear,
+            incular_rendering::SlotCurve::Cubic { x1, y1, x2, y2 } => {
+                Curve::cubic_bezier(x1, y1, x2, y2)
+            }
+        };
+        self.animate_to_curved(
+            fade.to,
+            fade.timing.duration,
+            curve,
+            Some(fade.timing.start),
+        );
+    }
+
     pub(super) fn tick(&self, now: Instant) -> bool {
         let animation = self.animation.borrow();
         if !animation.tick(now) {
@@ -429,6 +909,11 @@ impl OpacityController {
     }
     pub(super) fn is_active(&self) -> bool {
         self.animation.borrow().is_active()
+    }
+    /// The animation of the latest [`Self::animate_to`].
+    #[must_use]
+    pub fn animation(&self) -> AnimationController {
+        self.animation.borrow().clone()
     }
 }
 
@@ -484,6 +969,25 @@ impl BlurController {
         let animation = AnimationController::new(duration);
         animation.forward(now);
         *self.animation.borrow_mut() = animation;
+    }
+    /// [`Self::animate_to`] timed from the next frame, as Flutter's ticker
+    /// starts on the frame after the call. Use it from a build or handler
+    /// that has no frame timestamp, so a slow build does not eat into the
+    /// animation.
+    pub fn animate_to_on_next_frame(&self, target: f32, duration: Duration) {
+        self.animate_to_curved(target, duration, Curve::Linear, None);
+    }
+    /// [`Self::animate_to`] along `curve`, timed from `now` or, without one,
+    /// from the next frame.
+    pub fn animate_to_curved(
+        &self,
+        target: f32,
+        duration: Duration,
+        curve: Curve,
+        now: Option<Instant>,
+    ) {
+        self.animate_to(target, duration, now.unwrap_or_else(Instant::now));
+        restart_animation(&self.animation, curve, now);
     }
     pub(super) fn tick(&self, now: Instant) -> bool {
         let animation = self.animation.borrow();
@@ -571,10 +1075,7 @@ impl ColorFilterController {
         let t = animation.value();
         let from = self.from.get();
         let to = self.to.get();
-        let mut matrix = [0.; 20];
-        for index in 0..20 {
-            matrix[index] = from[index] + (to[index] - from[index]) * t;
-        }
+        let matrix = std::array::from_fn(|index| from[index] + (to[index] - from[index]) * t);
         self.set_matrix(matrix)
     }
     pub(super) fn is_active(&self) -> bool {
@@ -690,5 +1191,141 @@ impl DropShadowController {
 impl Default for DropShadowController {
     fn default() -> Self {
         Self::new(Offset::new(0., 4.), 8., Color::rgba(0, 0, 0, 96))
+    }
+}
+
+/// Re-times a transition controller's fresh animation: eased by `curve`, and
+/// started at `now` or on the next tick.
+fn restart_animation(slot: &Rc<RefCell<AnimationController>>, curve: Curve, now: Option<Instant>) {
+    let animation = slot.borrow();
+    animation.set_curve(curve);
+    match now {
+        Some(now) => animation.forward(now),
+        None => animation.forward_on_next_tick(),
+    };
+}
+
+/// Independent transform components composed in a fixed order: the child is
+/// scaled, skewed and rotated about `origin`, then translated by
+/// `translation` plus `fraction` of its own size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AffineParts {
+    pub translation: Offset,
+    /// Translation as a fraction of the child's size.
+    pub fraction: Offset,
+    pub scale_x: f32,
+    pub scale_y: f32,
+    /// Clockwise radians.
+    pub rotation: f32,
+    pub skew_x: f32,
+    pub skew_y: f32,
+    /// Pivot for scale, skew and rotation, in the child's box.
+    pub origin: incular_config::Alignment,
+}
+
+impl Default for AffineParts {
+    fn default() -> Self {
+        Self::IDENTITY
+    }
+}
+
+impl AffineParts {
+    pub const IDENTITY: Self = Self {
+        translation: Offset::ZERO,
+        fraction: Offset::ZERO,
+        scale_x: 1.,
+        scale_y: 1.,
+        rotation: 0.,
+        skew_x: 0.,
+        skew_y: 0.,
+        origin: incular_config::Alignment::CENTER,
+    };
+
+    #[must_use]
+    pub fn is_identity(&self) -> bool {
+        self.translation == Offset::ZERO
+            && self.fraction == Offset::ZERO
+            && self.scale_x == 1.
+            && self.scale_y == 1.
+            && self.rotation == 0.
+            && self.skew_x == 0.
+            && self.skew_y == 0.
+    }
+
+    /// The composed transform for a child of `size`.
+    #[must_use]
+    pub fn resolve(&self, size: Size) -> CoreTransform {
+        let finite = |v: f32, fallback: f32| if v.is_finite() { v } else { fallback };
+        let pivot = Offset::new(
+            (self.origin.x + 1.) * 0.5 * size.width,
+            (self.origin.y + 1.) * 0.5 * size.height,
+        );
+        let mut local = CoreTransform::IDENTITY;
+        let rotation = finite(self.rotation, 0.);
+        if rotation != 0. {
+            local = CoreTransform::rotation(rotation);
+        }
+        if self.skew_x != 0. || self.skew_y != 0. {
+            local = local.then(CoreTransform::skew(
+                finite(self.skew_x, 0.),
+                finite(self.skew_y, 0.),
+            ));
+        }
+        if self.scale_x != 1. || self.scale_y != 1. {
+            local = local.then(CoreTransform::scale_non_uniform(
+                finite(self.scale_x, 1.),
+                finite(self.scale_y, 1.),
+            ));
+        }
+        let translation = Offset::new(
+            finite(self.translation.x, 0.) + finite(self.fraction.x, 0.) * size.width,
+            finite(self.translation.y, 0.) + finite(self.fraction.y, 0.) * size.height,
+        );
+        CoreTransform::translation(translation)
+            .then(CoreTransform::translation(pivot))
+            .then(local)
+            .then(CoreTransform::translation(Offset::new(-pivot.x, -pivot.y)))
+    }
+}
+
+/// Retained affine transform state for motion. Setting new parts changes
+/// only a compositor transform layer: the child keeps its layout and picture.
+#[derive(Clone, Default)]
+pub struct AffineController {
+    parts: Rc<Cell<AffineParts>>,
+}
+
+impl std::fmt::Debug for AffineController {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AffineController")
+            .field("parts", &self.parts())
+            .finish()
+    }
+}
+
+impl PartialEq for AffineController {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.parts, &other.parts)
+    }
+}
+
+impl AffineController {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    #[must_use]
+    pub fn parts(&self) -> AffineParts {
+        self.parts.get()
+    }
+
+    /// Replaces the parts; returns whether they changed.
+    pub fn set_parts(&self, parts: AffineParts) -> bool {
+        if self.parts.get() == parts {
+            return false;
+        }
+        self.parts.set(parts);
+        true
     }
 }

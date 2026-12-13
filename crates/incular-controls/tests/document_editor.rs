@@ -67,6 +67,7 @@ fn document_editor_paints_its_text() {
         .expect("layout");
     let runs = tree
         .paint()
+        .expanded()
         .commands()
         .iter()
         .filter(|command| matches!(command, incular_rendering::PaintCommand::GlyphRun { .. }))

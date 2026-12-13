@@ -8,11 +8,11 @@
 use crate::{SizedBox, Widget};
 
 mod menu;
+mod shortcut_serialization;
 pub(crate) use menu::{MenuCallbackSet, build_snapshot};
 
 #[doc(hidden)]
 pub use menu::PlatformMenuBinding;
-pub(crate) use menu::PlatformMenuRetainedMarker;
 pub use menu::{
     MenuDispatchResult, MenuItemId, MenuOwnerId, NoopPlatformMenuDelegate, PlatformMenu,
     PlatformMenuBar, PlatformMenuBarController, PlatformMenuBuildError, PlatformMenuDelegate,
@@ -20,3 +20,5 @@ pub use menu::{
     PlatformMenuShortcut, PlatformMenuSnapshot, PlatformMenuSnapshotNode, PlatformMenuUpdate,
     ShortcutModifiers,
 };
+pub(crate) use menu::{PlatformMenuIntentSink, PlatformMenuRetainedMarker};
+pub use shortcut_serialization::ShortcutSerialization;

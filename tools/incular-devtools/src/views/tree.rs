@@ -1,5 +1,11 @@
-use super::shared::{WARNING, column, input_style, quiet_button, refresh, text_style};
-use super::{BORDER, CONTROL, CONTROL_ACTIVE, PRIMARY, TEXT_MUTED, TEXT_PRIMARY, gap, ui_text};
+use std::borrow::Cow;
+
+use super::icons::IconName;
+use super::shared::{
+    column, quiet_button, quiet_button_hover, quiet_icon_button, refresh, text_style, warning,
+};
+use super::theme::accent_text;
+use super::{border, control_active, gap, primary, text_muted, text_primary, ui_text};
 use crate::{
     inspector::{Shared, TreeNavigation},
     transport::ClientBridge,
@@ -25,12 +31,9 @@ pub(crate) fn select(shared: &Shared, bridge: &ClientBridge, tick: &Signal<u64>,
             .then_some(state.active_window)
             .flatten()
     });
-    if let Some(window) = window {
+    // Selecting never leaves an overlay in the target: only hover draws one.
+    if window.is_some() {
         bridge.send_or_report(RequestMethod::GetNodeDetails { id });
-        bridge.send_or_report(RequestMethod::HighlightNode {
-            window,
-            id: Some(id),
-        });
     }
     refresh(tick);
 }
@@ -41,22 +44,7 @@ pub(crate) fn inspect_mode(
     tick: &Signal<u64>,
     enabled: Option<bool>,
 ) -> bool {
-    let request = shared.lock().ok().and_then(|mut state| {
-        let window = state.active_window?;
-        state.select_mode = enabled.unwrap_or(!state.select_mode);
-        Some(if state.select_mode {
-            RequestMethod::StartInspectMode { window }
-        } else {
-            RequestMethod::StopInspectMode { window }
-        })
-    });
-    if let Some(request) = request {
-        bridge.send_or_report(request);
-        refresh(tick);
-        true
-    } else {
-        false
-    }
+    super::hover::pick(shared, bridge, tick, enabled)
 }
 
 pub(crate) fn build(
@@ -84,8 +72,8 @@ pub(crate) fn build(
         )
     };
     let search_field: Widget = TextField::new(search)
-        .size(Size::new(0., 18.))
-        .style(input_style())
+        .size(Size::new(0., 20.))
+        .style(super::shared::search_input_style())
         .placeholder("Search type, text, key or id…")
         .on_submit({
             let shared = shared.clone();
@@ -119,10 +107,13 @@ pub(crate) fn build(
         })
         .into();
     let mut controls = Vec::new();
-    for (label, expand) in [("Expand tree", true), ("Collapse tree", false)] {
+    for (label, expand, icon) in [
+        ("Expand tree", true, IconName::ChevronDown),
+        ("Collapse tree", false, IconName::ChevronRight),
+    ] {
         let shared = shared.clone();
         let tick = tick.clone();
-        controls.push(quiet_button(label, false, true, move || {
+        controls.push(quiet_icon_button(label, icon, false, true, move || {
             if let Ok(mut state) = shared.lock() {
                 if let Some(root) = state.focused_root {
                     state.expand_branch(root, expand);
@@ -139,12 +130,13 @@ pub(crate) fn build(
         let shared = shared.clone();
         let tick = tick.clone();
         let scroll = scroll.clone();
-        controls.push(quiet_button(
+        controls.push(quiet_icon_button(
             if focused_root.is_some() {
                 "Whole tree"
             } else {
                 "Focus subtree"
             },
+            IconName::Target,
             focused_root.is_some(),
             selected.is_some() || focused_root.is_some(),
             move || {
@@ -179,13 +171,14 @@ pub(crate) fn build(
             }));
         }
     }
-    let mut breadcrumbs = vec![ui_text("SELECTION", 9., TEXT_MUTED), gap(6., 1.)];
-    let visible_path = if path.len() > 5 {
-        let mut short = vec![path[0]];
+    let mut breadcrumbs = vec![super::shared::caption("Path"), gap(6., 1.)];
+    let visible_path: Cow<[DevWidgetId]> = if path.len() > 5 {
+        let mut short = Vec::with_capacity(5);
+        short.push(path[0]);
         short.extend_from_slice(&path[path.len() - 4..]);
-        short
+        Cow::Owned(short)
     } else {
-        path.clone()
+        Cow::Borrowed(&path)
     };
     for (index, id) in visible_path.iter().copied().enumerate() {
         if index > 0 {
@@ -196,7 +189,7 @@ pub(crate) fn build(
                     "/"
                 },
                 12.,
-                TEXT_MUTED,
+                text_muted(),
             ));
         }
         let label = shared
@@ -207,9 +200,16 @@ pub(crate) fn build(
         let shared = shared.clone();
         let bridge = bridge.clone();
         let tick = tick.clone();
-        breadcrumbs.push(quiet_button(label, selected == Some(id), true, move || {
-            select(&shared, &bridge, &tick, id);
-        }));
+        let (enter_shared, enter_bridge) = (shared.clone(), bridge.clone());
+        let (exit_shared, exit_bridge) = (shared.clone(), bridge.clone());
+        breadcrumbs.push(quiet_button_hover(
+            label,
+            selected == Some(id),
+            true,
+            move || select(&shared, &bridge, &tick, id),
+            move || super::hover::enter_node(&enter_shared, &enter_bridge, id),
+            move || super::hover::leave_node(&exit_shared, &exit_bridge, id),
+        ));
     }
     let breadcrumbs = Wrap::new(breadcrumbs).spacing(4.).run_spacing(4.).into();
     let list_shared = shared.clone();
@@ -228,10 +228,10 @@ pub(crate) fn build(
                         "No widgets match this search"
                     },
                     13.,
-                    TEXT_PRIMARY,
+                    text_primary(),
                 ),
                 gap(1., 8.),
-                ui_text("Try type:Text, key:save, or a label.", 11., TEXT_MUTED),
+                ui_text("Try type:Text, key:save, or a label.", 11., text_muted()),
             ]),
         )
         .into()
@@ -263,7 +263,6 @@ pub(crate) fn build(
                         node.label.clone(),
                         node.child_ids.len(),
                         state.selected,
-                        state.hovered,
                         state.expanded.contains(&node.id),
                         !node.child_ids.is_empty(),
                         state.search.trim().is_empty(),
@@ -277,7 +276,6 @@ pub(crate) fn build(
                     text,
                     children,
                     selected,
-                    hovered,
                     expanded,
                     has_children,
                     is_tree,
@@ -289,7 +287,7 @@ pub(crate) fn build(
                 let disclosure: Widget = if has_children && is_tree {
                     let icon: Widget = Icon::new(icons::chevron_right())
                         .size(11.)
-                        .brush(TEXT_MUTED)
+                        .brush(text_muted())
                         .into();
                     let icon: Widget = if expanded {
                         Transform::rotation(std::f32::consts::FRAC_PI_2, icon).into()
@@ -335,9 +333,9 @@ pub(crate) fn build(
                 };
                 let label_content = LayoutBuilder::new(move |_, constraints| {
                     let type_color = if selected_row {
-                        TEXT_PRIMARY
+                        text_primary()
                     } else {
-                        Color::rgba(177, 194, 237, 255)
+                        accent_text()
                     };
                     let text_widget = |value: String, color| {
                         Text::new(value)
@@ -366,7 +364,7 @@ pub(crate) fn build(
                                     (constraints.max_width() * 0.3).min(160.),
                                     ROW_HEIGHT,
                                 )),
-                                text_widget(format!("#{key}"), PRIMARY),
+                                text_widget(format!("#{key}"), primary()),
                             )
                             .into(),
                         );
@@ -376,7 +374,7 @@ pub(crate) fn build(
                         parts.push(
                             Expanded::new(text_widget(
                                 format!("\"{}\"", text.replace(['\n', '\r'], " ")),
-                                WARNING,
+                                warning(),
                             ))
                             .into(),
                         );
@@ -397,7 +395,7 @@ pub(crate) fn build(
                                     String::new()
                                 },
                                 10.,
-                                TEXT_MUTED,
+                                text_muted(),
                             ),
                             gap(10., 1.),
                         ]),
@@ -408,34 +406,20 @@ pub(crate) fn build(
                     .size(Size::new(0., ROW_HEIGHT))
                     .content(content)
                     .color(Color::TRANSPARENT)
-                    .hover_color(CONTROL)
-                    .focused_color(CONTROL_ACTIVE)
+                    .hover_color(super::theme::row_hover())
+                    .pressed_color(super::theme::pressed_overlay())
+                    .focused_color(super::theme::focus_ring())
                     .on_press(move || {
                         workspace_focus.unfocus();
                         focus.request_focus();
                         select(&shared, &bridge, &tick, id);
                     })
                     .on_hover(move || {
-                        let window = hover_shared.lock().ok().and_then(|mut state| {
-                            state.hovered = Some(id);
-                            state.active_window
-                        });
-                        if let Some(window) = window {
-                            hover_bridge.send_or_report(RequestMethod::HighlightNode {
-                                window,
-                                id: Some(id),
-                            });
-                        }
+                        super::hover::enter_node(&hover_shared, &hover_bridge, id);
                         refresh(&hover_tick);
                     })
                     .on_exit(move || {
-                        let selection = exit_shared.lock().ok().map(|mut state| {
-                            state.hovered = None;
-                            (state.active_window, state.selected)
-                        });
-                        if let Some((Some(window), id)) = selection {
-                            exit_bridge.send_or_report(RequestMethod::HighlightNode { window, id });
-                        }
+                        super::hover::leave_node(&exit_shared, &exit_bridge, id);
                         refresh(&exit_tick);
                     })
                     .into();
@@ -447,14 +431,14 @@ pub(crate) fn build(
                             Offset::new(f32::from(depth) * 14. + 9., 0.),
                             Size::new(1., ROW_HEIGHT),
                         ),
-                        BORDER,
+                        border(),
                     );
                 }
                 Container::with_child(Row::new([
                     Widget::box_(
                         Size::new(3., ROW_HEIGHT),
                         if selected_row {
-                            PRIMARY
+                            primary()
                         } else {
                             Color::TRANSPARENT
                         },
@@ -465,9 +449,7 @@ pub(crate) fn build(
                     Expanded::new(button).into(),
                 ]))
                 .color(if selected_row {
-                    CONTROL_ACTIVE
-                } else if hovered == Some(id) {
-                    CONTROL
+                    control_active()
                 } else {
                     Color::TRANSPARENT
                 })
@@ -512,7 +494,7 @@ pub(crate) fn build(
         })
         .into();
     TreeWidgets {
-        search: SizedBox::new().height(30.).child(search_field).into(),
+        search: super::shared::search_box(search_field, 34.),
         list,
         controls: Wrap::new(controls).spacing(4.).run_spacing(4.).into(),
         breadcrumbs,

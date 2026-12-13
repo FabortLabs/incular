@@ -25,12 +25,87 @@ impl WidgetKind {
     }
 }
 
-pub(super) fn resolve_text_style(style: &TextStyle, context: &DependencyContext) -> TextStyle {
+pub(super) fn resolve_text_style<'a>(
+    style: &'a TextStyle,
+    context: &DependencyContext,
+) -> std::borrow::Cow<'a, TextStyle> {
     // With no ambient `DefaultTextStyle` the style resolves on its own; its
     // unset size is already Flutter's `kDefaultFontSize` (`WidgetDefaults`).
+    let mut resolved = context
+        .depend_shared::<TextStyle>()
+        .map_or(std::borrow::Cow::Borrowed(style), |default| {
+            std::borrow::Cow::Owned(default.merge(style))
+        });
+    // Flutter's `Text` and `EditableText` apply the platform's bold-text
+    // preference and text-spacing overrides over the effective style.
+    use super::context::{
+        RuntimeBoldText, RuntimeLetterSpacingOverride, RuntimeLineHeightScaleFactorOverride,
+        RuntimeWordSpacingOverride,
+    };
+    if context
+        .depend::<RuntimeBoldText>()
+        .is_some_and(|bold| bold.0)
+    {
+        resolved = std::borrow::Cow::Owned(resolved.into_owned().bold());
+    }
+    if let Some(factor) = context
+        .depend::<RuntimeLineHeightScaleFactorOverride>()
+        .and_then(|value| value.0)
+    {
+        resolved = std::borrow::Cow::Owned(resolved.into_owned().line_height_multiplier(factor));
+    }
+    if let Some(spacing) = context
+        .depend::<RuntimeLetterSpacingOverride>()
+        .and_then(|value| value.0)
+    {
+        resolved = std::borrow::Cow::Owned(resolved.into_owned().letter_spacing(spacing));
+    }
+    if let Some(spacing) = context
+        .depend::<RuntimeWordSpacingOverride>()
+        .and_then(|value| value.0)
+    {
+        resolved = std::borrow::Cow::Owned(resolved.into_owned().word_spacing(Some(spacing)));
+    }
+    resolved
+}
+
+/// Explicit media overrides are linear; a bare runtime reads the platform
+/// scale. Both record their aspect so a text-scale change relayouts only its
+/// consumers.
+pub(super) fn environment_text_scaler(context: &DependencyContext) -> TextScaler {
+    if let Some(scale) = context.depend::<super::context::MediaQueryTextScale>() {
+        return scale.0;
+    }
     context
-        .depend::<TextStyle>()
-        .map_or_else(|| style.clone(), |default| default.merge(style))
+        .depend::<super::context::RuntimeTextScale>()
+        .map_or(TextScaler::NO_SCALING, |scale| TextScaler::system(scale.0))
+}
+
+/// Resolves the editor style before scaling its logical font size.
+pub(super) fn text_field_style(
+    style: &TextStyle,
+    context: &DependencyContext,
+    scaler: TextScaler,
+) -> (TextStyle, Option<f32>) {
+    let mut resolved = resolve_text_style(style, context).into_owned();
+    let input_font_size = resolved.has_explicit_size.then_some(resolved.size);
+    resolved.size = scaler.scale(resolved.size);
+    (resolved, input_font_size)
+}
+
+fn shared_text_style(
+    style: &Arc<TextStyle>,
+    context: &DependencyContext,
+    scaler: Option<TextScaler>,
+) -> Arc<TextStyle> {
+    let resolved = resolve_text_style(style, context);
+    let size = scaler.map_or(resolved.size, |scaler| scaler.scale(resolved.size));
+    if matches!(resolved, std::borrow::Cow::Borrowed(_)) && size.to_bits() == style.size.to_bits() {
+        return Arc::clone(style);
+    }
+    let mut resolved = resolved.into_owned();
+    resolved.size = size;
+    Arc::new(resolved)
 }
 
 /// Carries a compositor transition across a declarative rebuild when a
@@ -151,6 +226,7 @@ pub(super) fn transform_around(
 pub(super) fn resolve_transform(
     transform: CoreTransform,
     origin: Option<Offset>,
+    alignment: Option<Alignment>,
     fraction: Option<Offset>,
     bounds_size: Size,
     child_size: Size,
@@ -162,6 +238,12 @@ pub(super) fn resolve_transform(
         ))),
         None => transform,
     };
+    // Flutter resolves a single pivot: the local origin plus the
+    // aligned point of this box. Separate translation proxies would
+    // incorrectly impose an extra hit boundary at each intermediate.
+    let origin = alignment
+        .map(|alignment| origin.unwrap_or(Offset::ZERO) + alignment.along_size(bounds_size))
+        .or(origin);
     transform_around(absolute, origin, bounds_size)
 }
 
@@ -182,7 +264,9 @@ pub(super) fn fitted_transform(
     alignment: Alignment,
 ) -> CoreTransform {
     if source.width <= 0. || source.height <= 0. || bounds.width <= 0. || bounds.height <= 0. {
-        return CoreTransform::IDENTITY;
+        // Flutter does not draw this child. Identity would expose its
+        // unfitted geometry to paint, hit testing, and accessibility.
+        return CoreTransform::scale(0.);
     }
     let sx = bounds.width / source.width;
     let sy = bounds.height / source.height;
@@ -217,51 +301,35 @@ pub fn image_fit_rects(
     fit: ImageFit,
     alignment: Alignment,
 ) -> (Rect, Rect) {
-    if source.size.width == 0.
-        || source.size.height == 0.
-        || bounds.size.width == 0.
-        || bounds.size.height == 0.
-    {
-        return (source, Rect::from_origin_size(bounds.origin, Size::ZERO));
-    }
-    if fit == ImageFit::Fill {
-        return (source, bounds);
-    }
-    let sx = bounds.size.width / source.size.width;
-    let sy = bounds.size.height / source.size.height;
-    let (scale_x, scale_y) = match fit {
-        ImageFit::Cover => {
-            let s = sx.max(sy);
-            (s, s)
-        }
-        ImageFit::FitWidth => (sx, sx),
-        ImageFit::FitHeight => (sy, sy),
-        ImageFit::None => (1., 1.),
-        ImageFit::ScaleDown => {
-            let s = sx.min(sy).min(1.);
-            (s, s)
-        }
-        _ => {
-            let s = sx.min(sy);
-            (s, s)
-        }
-    };
-    let scale = scale_x.min(scale_y);
-    let rendered = Size::new(source.size.width * scale, source.size.height * scale);
-    if fit == ImageFit::Cover {
-        let crop = Size::new(
-            (bounds.size.width / scale).min(source.size.width),
-            (bounds.size.height / scale).min(source.size.height),
+    image_fit_rects_scaled(source, bounds, fit, alignment, 1.0)
+}
+
+pub(super) fn image_fit_rects_scaled(
+    source: Rect,
+    bounds: Rect,
+    fit: ImageFit,
+    alignment: Alignment,
+    scale: f32,
+) -> (Rect, Rect) {
+    // Fit in logical units, while inscribing the crop in original image
+    // pixels. This distinction affects None and ScaleDown even without
+    // a crop, since they use the image's scale to limit the destination.
+    let (fit, pixels) = if scale == 1.0 {
+        let fit = crate::apply_box_fit(fit, source.size, bounds.size);
+        (fit, fit.source)
+    } else {
+        let logical = Size::new(source.size.width / scale, source.size.height / scale);
+        let fit = crate::apply_box_fit(fit, logical, bounds.size);
+        let pixels = Size::new(
+            (fit.source.width * scale).min(source.size.width),
+            (fit.source.height * scale).min(source.size.height),
         );
-        let x = source.origin.x + (source.size.width - crop.width) * (alignment.x + 1.) / 2.;
-        let y = source.origin.y + (source.size.height - crop.height) * (alignment.y + 1.) / 2.;
-        return (Rect::from_origin_size(Offset::new(x, y), crop), bounds);
-    }
-    let origin = Offset::new(
-        bounds.origin.x + (bounds.size.width - rendered.width) * (alignment.x + 1.) / 2.,
-        bounds.origin.y + (bounds.size.height - rendered.height) * (alignment.y + 1.) / 2.,
-    );
-    (source, Rect::from_origin_size(origin, rendered))
+        (fit, pixels)
+    };
+    (
+        alignment.inscribe(pixels, source),
+        alignment.inscribe(fit.destination, bounds),
+    )
 }
 
 /// Returns all local destinations required to repeat one image tile within a

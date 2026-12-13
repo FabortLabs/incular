@@ -72,7 +72,7 @@ struct MaskStage {
 fn mask_stages(list: &DisplayList) -> Vec<MaskStage> {
     let mut transforms = vec![CoreTransform::IDENTITY];
     let mut out = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *transforms.last().unwrap();
@@ -110,7 +110,8 @@ struct BackdropStage {
 }
 
 fn backdrop_stages(list: &DisplayList) -> Vec<BackdropStage> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushBackdropFilter {
@@ -345,12 +346,7 @@ fn blend_change_updates_layer_without_layout_or_paint() {
 }
 
 #[test]
-fn ancestor_move_keeps_resolve_time_transform_with_live_bounds() {
-    // Placement follows the live transform stack every flatten, but the
-    // recorded mask transform is a resolve-time snapshot: moving an
-    // ancestor without repainting the mask leaves the snapshot behind
-    // while bounds track the move. Both halves are pinned so the
-    // boundary cannot drift silently.
+fn ancestor_move_tracks_live_bounds_without_resolving_the_shader_again() {
     let probe = Probe::new(Color::WHITE);
     let make = |offset: Offset| {
         centered(Widget::from(Transform::translation(
@@ -381,8 +377,8 @@ fn ancestor_move_keeps_resolve_time_transform_with_live_bounds() {
     );
     assert_eq!(
         stages[0].mask_origin,
-        Offset::new(91., 13.),
-        "snapshot stays at resolve time"
+        Offset::new(100., 0.),
+        "mask and content move together"
     );
     assert_rect_eq(
         stages[0].bounds,
@@ -394,8 +390,8 @@ fn ancestor_move_keeps_resolve_time_transform_with_live_bounds() {
 #[test]
 fn mask_under_clip_and_transform_positions_together() {
     // Nested clipping and transforms compose: the clip encloses the mask
-    // stage, the mask bounds carry the ancestor transform, and the child
-    // stays hittable with whole semantic bounds.
+    // stage, the mask bounds carry the ancestor transform, and hit/semantic
+    // geometry still obeys the ancestor clip.
     let probe = Probe::new(Color::WHITE);
     let mut tree = WidgetTree::new();
     let root = tree
@@ -436,8 +432,8 @@ fn mask_under_clip_and_transform_positions_together() {
         .expect("masked semantics");
     assert_rect_eq(
         semantic.bounds,
-        Rect::from_origin_size(Offset::new(90., 5.), Size::new(40., 40.)),
-        "masked semantic bounds",
+        Rect::from_origin_size(Offset::new(90., 5.), Size::new(30., 35.)),
+        "masked semantic bounds after intersecting the ancestor clip",
     );
 }
 
@@ -532,11 +528,13 @@ fn backdrop_filter_bounds_child_with_prior_backdrop() {
     let stages = backdrop_stages(&list);
     // The enclosing clip stays active across the filter stage.
     let clip_at = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushClip { .. }))
         .expect("enclosing clip");
     let filter_at = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
@@ -554,12 +552,13 @@ fn backdrop_filter_bounds_child_with_prior_backdrop() {
         "backdrop bounds cover the child only",
     );
     let backdrop_end = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
         .expect("backdrop stage");
     assert!(
-        list.commands()[..backdrop_end]
+        list.expanded().commands()[..backdrop_end]
             .iter()
             .any(|command| matches!(
                 command,
@@ -621,7 +620,7 @@ fn backdrop_disabled_and_zero_sigma_pass_through() {
         "disabled filter records no stage"
     );
     assert!(
-        list.commands().iter().any(|command| matches!(
+        list.expanded().commands().iter().any(|command| matches!(
             command,
             PaintCommand::Rect { rect, .. } if rect.size == Size::new(40., 40.)
         )),

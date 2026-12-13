@@ -43,7 +43,8 @@ fn native_application_shell_smoke() {
     );
 }
 
-fn main() {
+#[test]
+fn live() {
     #[cfg(target_os = "linux")]
     {
         if std::env::var_os("INCULAR_DESKTOP_LIVE_TESTS").is_none() {

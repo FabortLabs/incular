@@ -6,6 +6,10 @@
 //! `RenderEditable`, whose `TextPainter` makes `TextAlign.start`/`end`
 //! physical. `TextAlign.left`/`right` never depend on direction.
 
+/// The 8 px text inset these geometry expectations measure. It belongs to
+/// field wrappers; the bare editor has none, as in Flutter.
+const INSET: incular_config::EdgeInsets = incular_config::EdgeInsets::all(8.);
+
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Size};
 use incular_rendering::PaintCommand;
@@ -19,13 +23,15 @@ const HEIGHT: f32 = 32.0;
 /// Horizontal text inset of the editor: the text box spans `8..192`.
 const LEFT_EDGE: f32 = 8.0;
 const RIGHT_EDGE: f32 = WIDTH - 8.0;
+// RenderEditable reserves a two-pixel cursor and one-pixel caret gap.
+const RIGHT_TEXT_EDGE: f32 = RIGHT_EDGE - 3.;
 const TOLERANCE: f32 = 1.5;
 
 fn glyph_bounds(list: &incular_rendering::DisplayList) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut min = f32::INFINITY;
     let mut max = f32::NEG_INFINITY;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -54,6 +60,7 @@ fn glyph_bounds(list: &incular_rendering::DisplayList) -> (f32, f32) {
 
 fn field(text: &str, placeholder: &str, align: TextAlign) -> EditableText {
     let mut field = EditableText::new(TextEditingController::with_text(text))
+        .content_padding(INSET)
         .text_align(align)
         .size(Size::new(WIDTH, HEIGHT));
     if !placeholder.is_empty() {
@@ -82,17 +89,25 @@ fn assert_left(bounds: (f32, f32), message: &str) {
 }
 
 fn assert_right(bounds: (f32, f32), message: &str) {
+    assert_right_at(bounds, RIGHT_TEXT_EDGE, message);
+}
+
+fn assert_right_at(bounds: (f32, f32), edge: f32, message: &str) {
     assert!(
-        (bounds.1 - RIGHT_EDGE).abs() < TOLERANCE,
-        "{message}: expected the text to end at the right edge {RIGHT_EDGE}, got {bounds:?}"
+        (bounds.1 - edge).abs() < TOLERANCE,
+        "{message}: expected the text to end at the right edge {edge}, got {bounds:?}"
     );
 }
 
 fn caret_edges(list: &incular_rendering::DisplayList, color: incular_core::Color) -> (f32, f32) {
-    let rect = list.commands().iter().find_map(|command| match command {
-        PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
-        _ => None,
-    });
+    let rect = list
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
+            _ => None,
+        });
     let rect = rect.expect("focused EditableText must paint its caret");
     (rect.origin.x, rect.origin.x + rect.size.width)
 }
@@ -104,7 +119,7 @@ fn glyph_cluster_bounds(
 ) -> (f32, f32) {
     let mut stack = vec![Offset::ZERO];
     let mut bounds: Option<(f32, f32)> = None;
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 let top = *stack.last().expect("transform stack");
@@ -135,7 +150,8 @@ fn glyph_cluster_bounds(
 }
 
 fn colored_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<incular_core::Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
@@ -154,8 +170,9 @@ fn start_and_end_follow_the_explicit_direction() {
         directed("hi", TextAlign::Start, TextDirection::Rtl),
         "rtl + start",
     );
-    assert_right(
+    assert_right_at(
         directed("hi", TextAlign::End, TextDirection::Ltr),
+        RIGHT_TEXT_EDGE,
         "ltr + end",
     );
     assert_left(
@@ -296,6 +313,7 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
     let root = tree
         .mount(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_direction(TextDirection::Rtl)
                 .text_align(TextAlign::Start)
                 .cursor_color(cursor)
@@ -320,7 +338,9 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
             left >= LEFT_EDGE && right <= WIDTH,
             "Flutter 3.41.7 packages/flutter/lib/src/rendering/editable.dart:1817-1829 keeps the RTL caret for neutral punctuation inside the field: offset {offset}, rect {left}..{right}"
         );
-        caret_x.push((offset, left));
+        // Flutter draws an RTL caret at `caretEnd - width`: its right edge
+        // is the text position.
+        caret_x.push((offset, right));
     }
 
     assert_ne!(
@@ -331,7 +351,7 @@ fn rtl_neutral_punctuation_caret_and_pointer_round_trip() {
         assert!(
             tree.text_field_set_caret(
                 root,
-                Offset::new(x + 0.25, HEIGHT / 2.0),
+                Offset::new(x - 0.25, HEIGHT / 2.0),
                 false,
                 Instant::now(),
             ),
@@ -355,6 +375,7 @@ fn mixed_paragraph_selection_round_trips_through_rtl_caret_pointer_geometry() {
     let root = tree
         .mount(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_direction(TextDirection::Rtl)
                 .text_align(TextAlign::Start)
                 .cursor_color(cursor)
@@ -442,7 +463,7 @@ fn arabic_hebrew_and_neutral_text_use_the_resolved_field_direction() {
         );
         let rtl = directed(text, TextAlign::Start, TextDirection::Rtl);
         assert!(
-            (rtl.1 - RIGHT_EDGE).abs() < TOLERANCE,
+            (rtl.1 - RIGHT_TEXT_EDGE).abs() < TOLERANCE,
             "Flutter 3.41.7 packages/flutter/lib/src/widgets/editable_text.dart:1138-1142 and packages/flutter/lib/src/painting/text_painter.dart:856-859 resolve {label} TextAlign.start against the RTL field direction: {rtl:?}"
         );
     }
@@ -456,6 +477,7 @@ fn rtl_caret_pointer_and_native_input_share_the_painted_geometry() {
     let root = tree
         .mount(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_direction(TextDirection::Rtl)
                 .text_align(TextAlign::Start)
                 .size(Size::new(WIDTH, HEIGHT))
@@ -474,12 +496,12 @@ fn rtl_caret_pointer_and_native_input_share_the_painted_geometry() {
     let glyph = glyph_bounds(&painted);
     let caret = caret_edges(&painted, cursor);
     assert!(
-        (caret.0 - glyph.1).abs() < TOLERANCE,
-        "Flutter 3.41.7 packages/flutter/lib/src/rendering/editable.dart:1817-1829 places the logical-start RTL caret at the painted right edge: caret {caret:?}, glyph {glyph:?}"
+        (caret.1 - glyph.1).abs() < TOLERANCE,
+        "Flutter 3.50.0 places the full width of the RTL caret before the logical right edge: caret {caret:?}, glyph {glyph:?}"
     );
 
     let snapshot = tree
-        .text_field_input_snapshot(root)
+        .text_field_ime_snapshot(root, true)
         .expect("native text input snapshot");
     assert!(
         (snapshot.caret_rect.origin.x - caret.0).abs() < TOLERANCE,
@@ -547,7 +569,7 @@ fn empty_placeholder_and_caret_follow_start_direction() {
                 - if direction == TextDirection::Ltr {
                     LEFT_EDGE
                 } else {
-                    RIGHT_EDGE
+                    RIGHT_TEXT_EDGE
                 })
             .abs()
                 < TOLERANCE,
@@ -583,6 +605,7 @@ fn rtl_overflow_keeps_each_caret_visible_and_pointer_mappable() {
     let root = tree
         .mount(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_direction(TextDirection::Rtl)
                 .text_align(TextAlign::Start)
                 .cursor_color(cursor)
@@ -680,6 +703,7 @@ fn explicit_and_ambient_direction_updates_retain_field_identity() {
     let explicit_field = explicit
         .mount(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_align(TextAlign::Start)
                 .text_direction(TextDirection::Ltr)
                 .size(Size::new(WIDTH, HEIGHT))
@@ -700,6 +724,7 @@ fn explicit_and_ambient_direction_updates_retain_field_identity() {
         .update(
             explicit_field,
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_align(TextAlign::Start)
                 .text_direction(TextDirection::Rtl)
                 .size(Size::new(WIDTH, HEIGHT))
@@ -726,6 +751,7 @@ fn explicit_and_ambient_direction_updates_retain_field_identity() {
             Directionality::new(
                 TextDirection::Ltr,
                 EditableText::new(ambient_controller.clone())
+                    .content_padding(INSET)
                     .text_align(TextAlign::Start)
                     .size(Size::new(WIDTH, HEIGHT)),
             )
@@ -748,6 +774,7 @@ fn explicit_and_ambient_direction_updates_retain_field_identity() {
             Directionality::new(
                 TextDirection::Rtl,
                 EditableText::new(ambient_controller)
+                    .content_padding(INSET)
                     .text_align(TextAlign::Start)
                     .size(Size::new(WIDTH, HEIGHT)),
             )
@@ -795,5 +822,49 @@ fn changing_the_ambient_direction_relayouts_the_field() {
     assert_right(
         glyph_bounds(&tree.paint()),
         "Directionality.updateShouldNotify must re-lay-out the editor",
+    );
+}
+
+#[test]
+fn a_field_that_narrows_brings_its_caret_back_into_view() {
+    // Flutter's `EditableText.didChangeMetrics` shows the caret again when
+    // the view resizes (the keyboard opens). A field squeezed by a sibling
+    // that appears after the edit must not leave the caret hidden.
+    let cursor = incular_core::Color::rgba(255, 0, 0, 255);
+    let text = "abcdefghijklmnop";
+    let controller = TextEditingController::with_text(text);
+    controller.set_selection(TextSelection::collapsed(text.len()));
+    let mut tree = WidgetTree::new();
+    let root = tree
+        .mount(
+            EditableText::new(controller.clone())
+                .content_padding(INSET)
+                .cursor_color(cursor)
+                .size(Size::new(WIDTH, HEIGHT))
+                .text_direction(TextDirection::Ltr)
+                .into(),
+        )
+        .expect("mount");
+    tree.layout(Constraints::tight(Size::new(WIDTH, HEIGHT)))
+        .expect("wide layout");
+    tree.set_focused(root, true, Instant::now()).expect("focus");
+    controller.reset_caret(Instant::now());
+    let wide = tree.paint();
+    assert!(caret_edges(&wide, cursor).1 <= RIGHT_EDGE + 2.5);
+    assert_left(glyph_bounds(&wide), "the text fits, so it does not scroll");
+
+    let narrow = 60.;
+    tree.layout(Constraints::tight(Size::new(narrow, HEIGHT)))
+        .expect("narrow layout");
+    let painted = tree.paint();
+    let caret = caret_edges(&painted, cursor);
+    assert!(
+        caret.0 >= LEFT_EDGE && caret.0 <= narrow - INSET.right,
+        "the caret stays inside the text viewport: {caret:?}"
+    );
+    let glyphs = glyph_bounds(&painted);
+    assert!(
+        (glyphs.1 - caret.0).abs() < TOLERANCE,
+        "the text scrolled so its end meets the caret: {glyphs:?} {caret:?}"
     );
 }

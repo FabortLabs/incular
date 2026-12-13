@@ -180,3 +180,53 @@ fn arrow_keys_cross_paragraphs_in_a_document_layout() {
     controller.move_left_visual(&layout, false);
     assert_eq!(controller.value().selection.extent, 2);
 }
+
+/// A whole-text layout composed after an edit matches a fresh layout of the
+/// edited text, and the lines below the edit that kept their height share
+/// their glyph runs with the previous layout instead of copying them.
+#[test]
+fn whole_text_edits_match_a_fresh_layout_and_share_runs_below_the_edit() {
+    let style = TextStyle::default();
+    let base = document(120);
+    let middle = base.find("Paragraph 60:").expect("paragraph 60");
+    let edits = [
+        format!("{}X{}", &base[..middle], &base[middle..]),
+        format!("{}\n{}", &base[..middle], &base[middle..]),
+        base.replacen("Paragraph 60:", "P60:", 1),
+        format!("X{base}"),
+        format!("{base}X"),
+        base[..base.len() - 10].to_string(),
+        "same\nsame\nsame\nsame".to_owned(),
+    ];
+    for width in [None, Some(240.)] {
+        for edited in &edits {
+            let mut engine = TextEngine::new();
+            let before = engine.layout_with_options(&base, &style, options(width));
+            let after = engine.layout_with_options(edited, &style, options(width));
+            let fresh = TextEngine::new().layout_with_options(edited, &style, options(width));
+            assert_same_geometry(&*after, &*fresh);
+            for (line, fresh_line) in after.lines.iter().zip(fresh.lines.iter()) {
+                assert_eq!(line.runs.len(), fresh_line.runs.len());
+                for (run, fresh_run) in line.runs.iter().zip(fresh_line.runs.iter()) {
+                    assert_eq!(run.origin, fresh_run.origin);
+                    assert_eq!(run.glyphs, fresh_run.glyphs);
+                }
+            }
+            // Inserting a character mid-document keeps every line below it
+            // where it was.
+            if *edited == edits[0] {
+                let shared = after
+                    .lines
+                    .iter()
+                    .zip(before.lines.iter())
+                    .rev()
+                    .take_while(|(after, before)| std::sync::Arc::ptr_eq(&after.runs, &before.runs))
+                    .count();
+                assert!(
+                    shared >= 59,
+                    "the paragraphs below the edit share their runs: {shared}"
+                );
+            }
+        }
+    }
+}

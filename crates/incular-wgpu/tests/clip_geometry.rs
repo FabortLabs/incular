@@ -65,7 +65,7 @@ fn assert_mesh_follows_shape(path: &Path) {
         (area - expected).abs() / expected < 0.05,
         "mesh area {area} must match path area {expected}"
     );
-    let bounds = path.bounds().expect("nonempty clip path");
+    let bounds = path.tight_bounds().expect("nonempty clip path");
     let boxed = (bounds.size.width * bounds.size.height) as f64;
     assert!(
         area < boxed * 0.7,
@@ -85,9 +85,17 @@ fn rotated_rrect_fallback_tessellates_to_diamond_mesh() {
 }
 
 #[test]
-fn rotated_oval_fallback_tessellates_to_ellipse_mesh() {
-    let path = flatten_clip_under(Transform::rotation(0.5), |tree| {
-        tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)))
-    });
-    assert_mesh_follows_shape(&path);
+fn rounded_superellipse_inset_stencil_stays_within_its_edges() {
+    use incular_rendering::CornerRadii;
+
+    let area = Rect::from_origin_size(Offset::new(2., 2.), Size::new(96., 96.));
+    let mut builder = Path::builder();
+    builder.rounded_superellipse(area, CornerRadii::uniform(18.));
+    let path = builder.build();
+    let mesh = tessellate_path(&path, FillRule::NonZero, None).expect("superellipse stencil");
+    assert!(!mesh.indices.is_empty());
+    assert!(mesh.vertices.iter().all(|&[x, y]| {
+        (2. - 0.001..=98. + 0.001).contains(&x) && (2. - 0.001..=98. + 0.001).contains(&y)
+    }));
+    assert!(mesh_area(&mesh.vertices, &mesh.indices) < 96. * 96.);
 }

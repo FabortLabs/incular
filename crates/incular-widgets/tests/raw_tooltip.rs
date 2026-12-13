@@ -2,11 +2,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-pub use incular_widgets::{
-    CompositedTransformFollower, CompositedTransformTarget, FocusNode, FocusableActionDetector,
-    HitTestBehavior, IgnorePointer, Listener, MouseRegion, OverlayPortal, RawGestureDetector,
-    RawPointerEvent, RawTooltip, RawTooltipController, RawTooltipDurations, RawTooltipVisibility,
-    Semantics, SizedBox, TapRegion, Text, TooltipComponentBuilder, TooltipTriggerMode, Widget,
+use incular_widgets::{
+    RawTooltip, RawTooltipController, RawTooltipDurations, RawTooltipVisibility, SizedBox, Text,
+    TooltipComponentBuilder, TooltipTriggerMode,
 };
 
 fn instant() -> Instant {
@@ -124,12 +122,15 @@ fn descriptor_retains_semantics_and_composited_overlay_hooks() {
     .expect("layout");
     tree.update_semantics();
 
-    let descriptions = tree
+    // Flutter 3.41.7 `RawTooltip` wraps its child in
+    // `Semantics(tooltip: semanticsTooltip)` (widgets/raw_tooltip.dart:850-853):
+    // the message is the node's `tooltip` property, not its hint.
+    let tooltips = tree
         .semantics()
         .iter()
-        .filter_map(|(_, node)| node.description.as_deref())
+        .filter_map(|(_, node)| node.state.tooltip.as_deref())
         .collect::<Vec<_>>();
-    assert!(descriptions.contains(&"Helpful label"));
+    assert!(tooltips.contains(&"Helpful label"), "{tooltips:?}");
     assert!(
         tree.element_count() > 1,
         "target and overlay should be retained"
@@ -152,4 +153,19 @@ fn rich_and_custom_builder_content_are_supported() {
     });
     let custom = RawTooltip::with_builder(SizedBox::shrink(), builder);
     assert!(custom.tooltip_builder().is_some());
+}
+
+#[test]
+fn an_expired_hover_reveal_registers_for_dismiss_all() {
+    let controller = RawTooltipController::with_durations(RawTooltipDurations {
+        wait_duration: Duration::from_millis(100),
+        ..RawTooltipDurations::default()
+    });
+    let start = Instant::now();
+    assert!(!controller.mouse_enter_at(1, start));
+    assert!(controller.tick(start + Duration::from_millis(100)));
+    assert!(RawTooltipController::dismiss_all_at(
+        start + Duration::from_millis(101)
+    ));
+    assert!(!controller.is_visible());
 }

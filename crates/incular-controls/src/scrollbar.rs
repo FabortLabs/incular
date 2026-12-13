@@ -85,7 +85,7 @@ impl Scrollbar {
             // Reusing an existing viewport should not create nested scroll
             // positions. Rebuild it with the chosen controller so the style
             // and interaction contract stay attached to the visible viewport.
-            Some((_, child)) => (controller.unwrap(), child),
+            Some((_, child)) => (controller.unwrap_or_default(), child),
             // For ordinary content, retain the complete descriptor (including
             // its key/semantics) as the scroll viewport's child.
             None => (controller.unwrap_or_default(), child),
@@ -114,7 +114,7 @@ impl Scrollbar {
 impl From<Scrollbar> for Widget {
     fn from(value: Scrollbar) -> Self {
         let value = std::rc::Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = crate::theme::current_control_theme(context);
             value.build(&theme)
         }))

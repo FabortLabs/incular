@@ -8,6 +8,7 @@ use std::{
 };
 
 use incular_config::Constraints;
+use incular_core::input::InputEvent;
 
 use crate::tree::{ElementId, RenderObjectId};
 
@@ -129,10 +130,46 @@ impl fmt::Display for RecursionReport {
     }
 }
 
+/// Cause of pending frame work. Input triggers keep the event and format it
+/// only if a report is produced, so ordinary input never allocates a label.
+enum DiagnosticTrigger {
+    Label(String),
+    Input {
+        prefix: Option<&'static str>,
+        event: InputEvent,
+        format: fn(&InputEvent) -> String,
+    },
+}
+
+impl DiagnosticTrigger {
+    fn render(&self) -> String {
+        match self {
+            Self::Label(label) => label.clone(),
+            Self::Input {
+                prefix,
+                event,
+                format,
+            } => {
+                let text = format(event);
+                match prefix {
+                    Some(prefix) => format!("{prefix}{text}"),
+                    None => text,
+                }
+            }
+        }
+    }
+}
+
 struct RecursionState {
     active: Vec<DiagnosticNode>,
-    trigger: Option<String>,
+    trigger: Option<DiagnosticTrigger>,
+    /// Labels of the external calls in progress, innermost last. Entries
+    /// past `external_depth` are spare buffers kept for reuse, so a text
+    /// layout per render object does not allocate a fresh label each time.
     external_calls: Vec<String>,
+    external_depth: usize,
+    /// Scratch buffer for the elided text inside a call label.
+    external_preview: String,
     last_report: Option<RecursionReport>,
     report_directory: PathBuf,
     limit: usize,
@@ -144,6 +181,8 @@ impl RecursionState {
             active: Vec::with_capacity(64),
             trigger: None,
             external_calls: Vec::with_capacity(4),
+            external_depth: 0,
+            external_preview: String::new(),
             last_report: None,
             report_directory: default_report_directory(),
             limit: configured_recursion_limit(),
@@ -257,11 +296,14 @@ impl RecursionDiagnostics {
                 phase: node.phase,
                 reason,
                 reentered: repeated_at.is_some(),
-                trigger: state.trigger.clone(),
+                trigger: state.trigger.as_ref().map(DiagnosticTrigger::render),
                 repeated_node: format_node(&node),
                 constraints: node.constraints.map(|value| format!("{value:?}")),
                 widget_path,
-                last_external_call: state.external_calls.last().cloned(),
+                last_external_call: state
+                    .external_depth
+                    .checked_sub(1)
+                    .map(|index| state.external_calls[index].clone()),
                 backtrace: Backtrace::force_capture().to_string(),
                 log_path: None,
             }
@@ -271,19 +313,49 @@ impl RecursionDiagnostics {
         panic!("{report}");
     }
 
-    pub(crate) fn external_call(&self, name: impl Into<String>) -> ExternalCallGuard {
-        self.inner
-            .state
-            .borrow_mut()
-            .external_calls
-            .push(name.into());
+    /// Records a call into the text engine as `method("text")`, with the text
+    /// elided after 80 characters, until the guard drops.
+    pub(crate) fn external_text_call(&self, method: &str, text: &str) -> ExternalCallGuard {
+        use std::fmt::Write as _;
+        let mut state = self.inner.state.borrow_mut();
+        let state = &mut *state;
+        let depth = state.external_depth;
+        if state.external_calls.len() == depth {
+            state.external_calls.push(String::new());
+        }
+        let preview = &mut state.external_preview;
+        preview.clear();
+        match text.char_indices().nth(80) {
+            Some((end, _)) => {
+                preview.push_str(&text[..end]);
+                preview.push('…');
+            }
+            None => preview.push_str(text),
+        }
+        let label = &mut state.external_calls[depth];
+        label.clear();
+        let _ = write!(label, "{method}({preview:?})");
+        state.external_depth = depth + 1;
         ExternalCallGuard {
             diagnostics: self.clone(),
         }
     }
 
     pub(crate) fn set_trigger(&self, trigger: impl Into<String>) {
-        self.inner.state.borrow_mut().trigger = Some(trigger.into());
+        self.inner.state.borrow_mut().trigger = Some(DiagnosticTrigger::Label(trigger.into()));
+    }
+
+    pub(crate) fn set_input_trigger(
+        &self,
+        prefix: Option<&'static str>,
+        event: &InputEvent,
+        format: fn(&InputEvent) -> String,
+    ) {
+        self.inner.state.borrow_mut().trigger = Some(DiagnosticTrigger::Input {
+            prefix,
+            event: event.clone(),
+            format,
+        });
     }
 
     pub(crate) fn last_report(&self) -> Option<RecursionReport> {
@@ -322,12 +394,7 @@ pub(crate) struct ExternalCallGuard {
 
 impl Drop for ExternalCallGuard {
     fn drop(&mut self) {
-        self.diagnostics
-            .inner
-            .state
-            .borrow_mut()
-            .external_calls
-            .pop();
+        self.diagnostics.inner.state.borrow_mut().external_depth -= 1;
     }
 }
 
@@ -368,10 +435,19 @@ fn default_report_directory() -> PathBuf {
             return PathBuf::from(path).join(".local/state/incular/crashes");
         }
     }
+    // `temp_dir` panics on wasm, where there is no filesystem to persist to.
+    if cfg!(target_arch = "wasm32") {
+        return PathBuf::from("incular-crashes");
+    }
     std::env::temp_dir().join("incular-crashes")
 }
 
 fn persist_report(directory: &Path, report: &RecursionReport) -> Option<PathBuf> {
+    // Browsers have no filesystem, and `std::process::id` panics there; the
+    // report is still returned to the caller and logged.
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
     fs::create_dir_all(directory).ok()?;
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)

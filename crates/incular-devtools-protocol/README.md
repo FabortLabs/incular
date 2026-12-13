@@ -17,3 +17,9 @@ Diagnostic constraints encode an unbounded maximum as JSON `null` and decode
 it back to positive infinity. Finite bounds keep their numeric representation.
 This also supports existing targets, whose default float serialization already
 emitted `null` for unbounded maxima.
+
+Protocol 5 adds `GetParentChain` and `GetChildren`. Both requests require a
+live window and a widget ID from that window. They return compact summaries
+of retained elements without subscribing to whole-tree deltas. The path
+preserves actual ancestry, while the child query respects debug visibility
+scopes. Existing requests are unchanged for earlier clients.

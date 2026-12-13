@@ -38,7 +38,9 @@ use incular_image::ImageHandle;
 use incular_platform::WindowOptions;
 use incular_rendering::{Brush, GradientStop, GradientStops, LinearGradient};
 use incular_runtime::{Application, GpuResourceSummary, Signal, Simulation, SimulationError};
-use incular_widgets::{Column, DecoratedBox, RawImage, Row, SizedBox, Text, Widget};
+use incular_widgets::{
+    Column, DecoratedBox, Directionality, RawImage, Row, SizedBox, Text, TextDirection, Widget,
+};
 
 const WIN_W: f32 = 320.0;
 const WIN_H: f32 = 240.0;
@@ -100,6 +102,7 @@ fn epoch_gradient(epoch: u64, index: u64) -> Brush {
                 ),
             },
         ]),
+        tile_mode: Default::default(),
     })
 }
 
@@ -179,6 +182,7 @@ fn shared_rows(shared_image: &ImageHandle, shared_gradient: &Brush) -> Vec<Widge
     vec![
         RawImage::new()
             .image(shared_image.clone())
+            .fit(incular_widgets::internal::ImageFit::Fill)
             .width(64.)
             .height(64.)
             .into(),
@@ -353,6 +357,7 @@ fn two_window_resource_churn() {
                 color: Color::rgba(0, 255, 120, 255),
             },
         ]),
+        tile_mode: Default::default(),
     });
     let shared_image = shared_image_handle();
     let churn_epoch = Signal::new(0u64);
@@ -386,12 +391,12 @@ fn two_window_resource_churn() {
                     'A',
                     (900.0 / context.scale_factor().max(0.25)).clamp(100.0, 2000.0) as f32,
                 ));
-                incular_widgets::ColoredBox::new(
+                let root = incular_widgets::ColoredBox::new(
                     Color::BLACK,
                     Column::new(rows)
                         .cross_axis_alignment(incular_config::CrossAxisAlignment::Start),
-                )
-                .into()
+                );
+                Directionality::new(TextDirection::Ltr, root).into()
             },
         )
         .expect("open churn window A");
@@ -416,12 +421,12 @@ fn two_window_resource_churn() {
                             })
                             .into(),
                     ];
-                    return incular_widgets::ColoredBox::new(
+                    let root = incular_widgets::ColoredBox::new(
                         Color::BLACK,
                         Column::new(rows)
                             .cross_axis_alignment(incular_config::CrossAxisAlignment::Start),
-                    )
-                    .into();
+                    );
+                    return Directionality::new(TextDirection::Ltr, root).into();
                 }
                 let e = churn_epoch.get();
                 // Logical size rasterizing near 900 physical px on this
@@ -463,12 +468,12 @@ fn two_window_resource_churn() {
                     ));
                     rows.push(Row::new([churn_text(e, 12.0), churn_text(e, 14.0)]).into());
                 }
-                incular_widgets::ColoredBox::new(
+                let root = incular_widgets::ColoredBox::new(
                     Color::BLACK,
                     Column::new(rows)
                         .cross_axis_alignment(incular_config::CrossAxisAlignment::Start),
-                )
-                .into()
+                );
+                Directionality::new(TextDirection::Ltr, root).into()
             },
         )
         .expect("open churn window B");
@@ -789,7 +794,8 @@ fn two_window_resource_churn() {
     settled.store(true, Ordering::SeqCst);
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var("INCULAR_DESKTOP_LIVE_TESTS").as_deref() != Ok("1") {
         eprintln!(
             "two_window_resource_churn: skipped live native regression; \

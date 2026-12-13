@@ -55,12 +55,17 @@ fn default_text_style_is_resolved_for_descendant_text() {
     tree.layout(Constraints::tight(Size::new(200.0, 80.0)))
         .expect("layout");
 
-    let child = tree.children(root).expect("materialized text")[0];
-    let RenderKind::Text { style, .. } = tree
-        .render_object_kind(tree.render_id(child).expect("text render"))
-        .expect("text render object")
-    else {
-        panic!("expected text render kind");
+    // DefaultTextStyle lowers to nested environment scopes (the paragraph
+    // policy and the style, text-004), so the Text is a deeper descendant.
+    let mut child = tree.children(root).expect("materialized text")[0];
+    let style = loop {
+        if let Some(RenderKind::Text { style, .. }) = tree
+            .render_id(child)
+            .and_then(|render| tree.render_object_kind(render))
+        {
+            break style.clone();
+        }
+        child = tree.children(child).expect("scope child")[0];
     };
     assert_eq!(style.size, default_style.size);
     assert_eq!(style.color, Color::BLACK);
@@ -283,12 +288,21 @@ fn plain_text_uses_the_documented_natural_default_style() {
 #[test]
 fn icons_fit_and_center_their_declared_logical_box() {
     let icon: Widget = Icon::new(icons::check()).size(12.).into();
-    let context = incular_core::BuildContext::new();
-    let RenderKind::Shape { path, desired, .. } = render_kind(&icon, &context) else {
-        panic!("Icon should retain a shape render kind");
-    };
-    let bounds = path.bounds().expect("check path has geometry");
-    assert_eq!(desired, Size::new(12., 12.));
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(icon).unwrap();
+    tree.layout(Constraints::loose(Size::new(100., 100.)))
+        .unwrap();
+    let display = tree.paint();
+    let bounds = display
+        .expanded()
+        .commands()
+        .iter()
+        .find_map(|command| match command {
+            PaintCommand::FillPath { path, .. } => path.bounds(),
+            _ => None,
+        })
+        .expect("check path has geometry");
+    assert_eq!(tree.element_bounds(root).unwrap().size, Size::new(12., 12.));
     assert!(bounds.origin.x.abs() < 0.001);
     assert!(bounds.size.width <= 12.001);
     assert!(bounds.size.height <= 12.001);
@@ -342,7 +356,9 @@ fn affine_transform_uses_inverse_hit_testing_and_transformed_semantics() {
         )
         .unwrap();
     let button = tree.children(root).unwrap()[0];
-    tree.layout(Constraints::tight(Size::new(100., 100.)))
+    // Loose: under tight constraints the transform would hand them to
+    // the button, as Flutter's `RenderTransform` does.
+    tree.layout(Constraints::loose(Size::new(100., 100.)))
         .expect("layout");
     let (changed, _) = tree
         .update_compositor(Instant::now())
@@ -708,6 +724,10 @@ fn table_uses_max_content_cell_sizes_and_row_major_offsets() {
                     Widget::box_(Size::new(7., 6.), Color::WHITE),
                 ],
             )
+            // Flutter's Table defaults to FlexColumnWidth (table.dart
+            // `defaultColumnWidth = const FlexColumnWidth()`, layout-005);
+            // this test pins max-content columns explicitly.
+            .default_column_width(TableColumnWidth::Intrinsic)
             .column_spacing(2.)
             .row_spacing(3.)
             .into(),
@@ -774,7 +794,7 @@ fn custom_paint_replays_its_display_list_in_the_retained_picture() {
         .unwrap();
     tree.layout(Constraints::tight(Size::new(10., 8.)))
         .expect("layout");
-    assert!(tree.paint().commands().iter().any(|command| {
+    assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::Rect { rect, .. } if rect.size == Size::new(4., 3.))
     }));
 }
@@ -1005,8 +1025,10 @@ fn retained_text_pictures_keep_independent_column_origins() {
         .render_size(tree.render_id(children[1]).unwrap())
         .unwrap()
         .height;
-    assert_eq!(origins[1].y - origins[0].y, a_height);
-    assert_eq!(origins[2].y - origins[1].y, b_height);
+    // Proportional leading puts baselines on fractional positions, so the
+    // origins are f32 sums that round independently.
+    assert!((origins[1].y - origins[0].y - a_height).abs() < 1e-4);
+    assert!((origins[2].y - origins[1].y - b_height).abs() < 1e-4);
     assert!(origins[0].y < origins[1].y && origins[1].y < origins[2].y);
 }
 
@@ -1136,8 +1158,11 @@ fn transparent_opacity_keeps_hit_testing_and_semantics() {
         .expect("layout");
     tree.update_semantics();
     assert!(tree.hit_test(Offset::new(10., 10.)).is_some());
+    // Flutter's RenderOpacity drops a zero-alpha child's semantics unless
+    // alwaysIncludeSemantics is set (implicit-004).
     assert!(
-        tree.semantics()
+        !tree
+            .semantics()
             .iter()
             .any(|(_, node)| node.role == SemanticRole::Button)
     );
@@ -1167,7 +1192,7 @@ fn effect_parameter_animation_is_compositor_only_and_keeps_semantics() {
         .expect("compositor update");
     assert!(changed);
     let list = tree.paint();
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushBlur { blur, .. } if blur.sigma_x == 14.)
     }));
     assert_eq!(tree.diagnostics().paints, paints);

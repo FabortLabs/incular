@@ -128,6 +128,9 @@ fn completed_navigation_facade_scopes_reconcile_and_route_retained_interaction()
         })
         .into();
     let mut barrier_tree = WidgetTree::new();
+    // Flutter exposes the barrier label only where platforms can dismiss
+    // it; flutter_test defaults to Android.
+    barrier_tree.set_runtime_target_platform(incular_config::TargetPlatform::Android);
     barrier_tree.mount(barrier).expect("mount modal barrier");
     barrier_tree
         .layout(Constraints::tight(Size::new(100., 40.)))

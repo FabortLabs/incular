@@ -129,7 +129,8 @@ fn culling_execution() {
     settled.store(true, Ordering::SeqCst);
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var("INCULAR_DESKTOP_LIVE_TESTS").as_deref() != Ok("1") {
         eprintln!(
             "glyph_run_culling: skipped live native regression; \

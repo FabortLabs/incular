@@ -24,6 +24,14 @@ by the renderer; shaping, advances, clusters, logical baselines, wrapping, and
 caret geometry remain here. Scroll and compositor transforms are renderer
 placement only and never alter the shaped text.
 
+## Word selection and line breaking
+
+On Windows 10 version 1903 and later, Incular uses Windows ICU for Unicode
+word boundaries and dictionary line breaks in Thai, Lao, Khmer and Burmese.
+The `bundled-dictionaries` feature selects ICU4X data distributed with the
+application, including on systems without `icu.dll`. Other native targets
+use the bundled dictionaries. The web host uses the browser’s word segmenter.
+
 ## Font resolution and fallback
 
 `TextEngine` owns one Parley `FontContext` and reusable `LayoutContext`.
@@ -37,8 +45,28 @@ rasterizer; color-glyph formats are outside this path.
 
 ## Paragraph bounds and overflow
 
+`TextEngine::intrinsic_widths` measures the width with all or no ordinary soft
+line breaks, without laying out a viewport or adding widget padding.
+
 `Text` and `RichText` expose `soft_wrap`, `max_lines`, and `TextOverflow`
 without leaking Parley layout types. The same `TextLayoutOptions` reaches the
 retained widget tree. `Clip` restricts retained paint to the laid-out bounds,
 `Visible` preserves the full logical layout, and `Ellipsis` shapes U+2026 with
 Parley after grapheme-safe truncation, including mixed-direction text.
+
+Use `TextEditingDelta::try_apply` or `TextEditingController::try_apply_delta`
+when malformed offsets need to be reported. A reversed, out-of-range, or
+misaligned UTF-8 replacement range does not edit the value or run formatters.
+
+Use `TextScaler::try_clamp(min, max)` to cap or floor a linear scale before
+laying out text. Invalid bounds return `TextScaleBoundsError`. No scaling
+and a linear factor of one are equal as scaling policies.
+
+For packaged fonts, use `FontFamily::packaged(package, name)` and register
+the bytes under that family’s `name()` via `register_application_font_as`.
+`TextStyle` can use the same package keys for the primary family and an
+ordered fallback list.
+
+Use `FontLoader` to register several asynchronously supplied faces under
+a shared family. Queue bytes or asset futures and await `load` once;
+registration uses their declaration order, not completion speed.

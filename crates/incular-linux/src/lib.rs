@@ -24,7 +24,7 @@ pub fn application_shell_capabilities(
 #[cfg(target_os = "linux")]
 struct LinuxDesktopPlatformServices {
     application_shell: application_shell::LinuxApplicationShell,
-    xlib: Option<x11_dl::xlib::Xlib>,
+    xlib: Option<std::rc::Rc<x11_dl::xlib::Xlib>>,
     environment: environment::LinuxEnvironmentState,
 }
 
@@ -33,7 +33,7 @@ impl Default for LinuxDesktopPlatformServices {
     fn default() -> Self {
         Self {
             application_shell: application_shell::LinuxApplicationShell::default(),
-            xlib: x11_dl::xlib::Xlib::open().ok(),
+            xlib: x11_dl::xlib::Xlib::open().ok().map(std::rc::Rc::new),
             environment: environment::LinuxEnvironmentState::default(),
         }
     }
@@ -59,6 +59,40 @@ impl incular_desktop::DesktopPlatformServices for LinuxDesktopPlatformServices {
 
     fn take_system_environment_change(&self) -> bool {
         self.environment.take_change()
+    }
+
+    fn window_system_alert(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn Fn()>> {
+        use raw_window_handle::RawDisplayHandle;
+        let xlib = self.xlib.as_ref()?.clone();
+        let handles = incular_desktop::winit_adapter::raw_window_handles(window);
+        let Some(RawDisplayHandle::Xlib(handle)) = handles.display else {
+            return None;
+        };
+        handle.display?;
+        let window = std::sync::Arc::downgrade(window);
+        Some(Box::new(move || {
+            let Some(window) = window.upgrade() else {
+                return;
+            };
+            let handles = incular_desktop::winit_adapter::raw_window_handles(&window);
+            let Some(RawDisplayHandle::Xlib(handle)) = handles.display else {
+                return;
+            };
+            let Some(display) = handle.display else {
+                return;
+            };
+            let display = display.as_ptr().cast::<x11_dl::xlib::Display>();
+            // SAFETY: the Winit window keeps its Xlib display live throughout
+            // this call. It runs on the owning UI thread. Zero selects the
+            // user's configured bell volume.
+            unsafe {
+                (xlib.XkbBell)(display, 0, 0, 0);
+                (xlib.XFlush)(display);
+            }
+        }))
     }
 
     fn external_file_drag_support(

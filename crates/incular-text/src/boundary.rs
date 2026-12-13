@@ -1,14 +1,62 @@
 //! Text boundaries used by keyboard caret movement and deletion.
 //!
-//! These are ports of Flutter 3.41's `TextBoundary` family
-//! (`services/text_boundary.dart`) and of `WordBoundary.moveByWordBoundary`
-//! (`painting/text_painter.dart`), over UTF-8 byte offsets instead of UTF-16
-//! code units. Line boundaries depend on the laid-out text and live with the
-//! text layout; everything here is a pure function of the string.
+//! Character, word, paragraph, and document boundaries use the unchanged
+//! UTF-8 text. A line boundary additionally depends on the layout.
+//! This mirrors Flutter's logical boundaries without exposing UTF-16 indices.
 
-use icu_properties::{CodePointMapData, props::GeneralCategory};
+use std::{cell::RefCell, rc::Rc};
+
+use icu_properties::{
+    CodePointMapData,
+    props::{GeneralCategory, GraphemeClusterBreak},
+};
 use icu_segmenter::options::WordBreakInvariantOptions;
 use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
+
+use crate::{TextGeometry, TextLineRef, TextRange};
+
+type WordBreaks = Rc<dyn Fn(&str) -> Option<Vec<usize>>>;
+
+thread_local! {
+    static WORD_SEGMENTER: RefCell<Option<WordBreaks>> = const { RefCell::new(None) };
+}
+
+/// Replaces word segmentation on the calling (UI) thread. `segment` returns
+/// the ascending UTF-8 byte offsets of a text's word boundaries, including
+/// `0` and its length, or `None` to use the built-in segmenter.
+///
+/// The built-in segmenter follows UAX #29 everywhere. On native targets it
+/// also segments Chinese, Japanese, Thai, Lao, Khmer and Burmese with ICU's
+/// word dictionaries. The web host supplies the browser's word segmenter.
+pub fn set_word_segmenter(segment: impl Fn(&str) -> Option<Vec<usize>> + 'static) {
+    WORD_SEGMENTER.set(Some(Rc::new(segment)));
+}
+
+fn word_boundaries(text: &str) -> Vec<usize> {
+    if let Some(segment) = WORD_SEGMENTER.with_borrow(Clone::clone)
+        && let Some(boundaries) = segment(text)
+    {
+        return boundaries;
+    }
+    #[cfg(all(target_os = "windows", not(feature = "bundled-dictionaries")))]
+    if !text.is_ascii()
+        && let Some(boundaries) = crate::windows_segmentation::word_boundaries(text)
+    {
+        return boundaries;
+    }
+    #[cfg(any(
+        feature = "bundled-dictionaries",
+        not(any(target_os = "windows", target_arch = "wasm32"))
+    ))]
+    let segmenter = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+    #[cfg(all(
+        not(feature = "bundled-dictionaries"),
+        any(target_os = "windows", target_arch = "wasm32")
+    ))]
+    let segmenter =
+        WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
+    segmenter.segment_str(text).collect()
+}
 
 /// The string-only boundary kinds a caret can move or delete by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,7 +77,7 @@ impl TextBoundaryKind {
     #[must_use]
     pub fn leading_at(self, text: &str, position: isize) -> Option<usize> {
         match self {
-            Self::Character => character_leading(text, position),
+            Self::Character => character_at(text, position).0,
             Self::Word => word_leading(text, position),
             Self::Paragraph => paragraph_leading(text, position),
             Self::Document => (position >= 0).then_some(0),
@@ -41,11 +89,26 @@ impl TextBoundaryKind {
     #[must_use]
     pub fn trailing_at(self, text: &str, position: isize) -> Option<usize> {
         match self {
-            Self::Character => character_trailing(text, position),
+            Self::Character => character_at(text, position).1,
             Self::Word => word_trailing(text, position),
             Self::Paragraph => paragraph_trailing(text, position),
-            Self::Document => ((position.max(0) as usize) < text.len()).then_some(text.len()),
+            Self::Document => {
+                (position < 0 || (position as usize) < text.len()).then_some(text.len())
+            }
         }
+    }
+
+    /// Returns both endpoints, using `None` for an unavailable side rather
+    /// than Flutter's negative sentinel. Offsets are UTF-8 byte positions.
+    #[must_use]
+    pub fn at(self, text: &str, position: isize) -> (Option<usize>, Option<usize>) {
+        if self == Self::Character {
+            return character_at(text, position);
+        }
+        (
+            self.leading_at(text, position),
+            self.trailing_at(text, position),
+        )
     }
 
     /// Flutter's `_moveBeyondTextBoundary`: the closest boundary to `extent`
@@ -53,7 +116,7 @@ impl TextBoundaryKind {
     /// text), in the given direction.
     #[must_use]
     pub fn move_beyond(self, text: &str, extent: usize, forward: bool) -> usize {
-        let extent = floor_char_boundary(text, extent);
+        let extent = text.floor_char_boundary(extent);
         if forward {
             self.trailing_at(text, extent as isize)
                 .unwrap_or(text.len())
@@ -65,6 +128,68 @@ impl TextBoundaryKind {
     }
 }
 
+/// Logical boundaries of already laid-out lines. A hard line terminator
+/// belongs to the preceding line for selection, but is excluded from the
+/// returned text range.
+pub struct LineBoundary<'a> {
+    layout: &'a dyn TextGeometry,
+}
+
+impl<'a> LineBoundary<'a> {
+    #[must_use]
+    pub fn new(layout: &'a dyn TextGeometry) -> Self {
+        Self { layout }
+    }
+
+    /// Returns the containing line, clamping negative input to the start.
+    #[must_use]
+    pub fn at(&self, position: isize) -> Option<TextRange> {
+        let line = self.line_at(position)?;
+        Some(TextRange::new(line.start(), line.caret_end()))
+    }
+
+    /// Returns the measured line corresponding to the logical boundary.
+    #[must_use]
+    pub fn line_at(&self, position: isize) -> Option<TextLineRef<'a>> {
+        let position = position.max(0) as usize;
+        let shaped = self
+            .layout
+            .get_line(self.layout.line_for_offset(position))?;
+        if shaped.start() <= position && position <= shaped.caret_end() {
+            return Some(shaped);
+        }
+        // line_for_offset uses half-open shaped ranges. A hard break can
+        // start at caret_end even though it has no glyph in that range.
+        let mut low = 0;
+        let mut high = self.layout.line_count();
+        while low < high {
+            let middle = low + (high - low) / 2;
+            if self.layout.get_line(middle)?.start() <= position {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let line = self.layout.get_line(low.checked_sub(1)?)?;
+        (position <= line.caret_end()).then_some(line)
+    }
+
+    /// Returns no leading boundary before the start of the text.
+    #[must_use]
+    pub fn leading_at(&self, position: isize) -> Option<usize> {
+        if position < 0 {
+            return None;
+        }
+        self.at(position).map(|range| range.start)
+    }
+
+    /// Returns the last text position on the containing line.
+    #[must_use]
+    pub fn trailing_at(&self, position: isize) -> Option<usize> {
+        self.at(position).map(|range| range.end)
+    }
+}
+
 /// The byte offset one character before `offset`, or -1 at the start.
 fn previous_unit(text: &str, offset: usize) -> isize {
     text[..offset]
@@ -73,43 +198,55 @@ fn previous_unit(text: &str, offset: usize) -> isize {
         .map_or(-1, |(index, _)| index as isize)
 }
 
-fn floor_char_boundary(text: &str, offset: usize) -> usize {
-    let mut offset = offset.min(text.len());
-    while offset > 0 && !text.is_char_boundary(offset) {
-        offset -= 1;
-    }
-    offset
-}
-
 fn clamp_position(text: &str, position: isize) -> usize {
-    floor_char_boundary(text, position.max(0) as usize)
+    text.floor_char_boundary(position.max(0) as usize)
 }
 
 // ----- Character -----
 
-fn grapheme_boundaries(text: &str) -> impl Iterator<Item = usize> + '_ {
-    GraphemeClusterSegmenter::new().segment_str(text)
-}
-
-fn character_leading(text: &str, position: isize) -> Option<usize> {
+fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
     if position < 0 {
-        return None;
+        return (None, Some(0));
     }
-    let position = clamp_position(text, position);
-    grapheme_boundaries(text)
-        .take_while(|boundary| *boundary <= position)
-        .last()
-        .or(Some(0))
-}
-
-fn character_trailing(text: &str, position: isize) -> Option<usize> {
     let position = clamp_position(text, position);
     if position >= text.len() {
-        return None;
+        return (Some(text.len()), None);
     }
-    grapheme_boundaries(text)
-        .find(|boundary| *boundary > position)
-        .or(Some(text.len()))
+    let start = grapheme_scan_start(text, position);
+    let mut leading = start;
+    for relative in GraphemeClusterSegmenter::new().segment_str(&text[start..]) {
+        let boundary = start + relative;
+        if boundary > position {
+            return (Some(leading), Some(boundary));
+        }
+        leading = boundary;
+    }
+    (Some(leading), Some(text.len()))
+}
+
+// ICU segments forward. Restart only at a guaranteed break under UAX #29:
+// after LF (GB4), or between two ordinary scalars (GB999). Neither can
+// split a CRLF, Indic conjunct, emoji sequence or regional-indicator pair.
+fn grapheme_scan_start(text: &str, position: usize) -> usize {
+    let classes = CodePointMapData::<GraphemeClusterBreak>::new();
+    let mut right = classes.get(
+        text[position..]
+            .chars()
+            .next()
+            .expect("position is inside the text"),
+    );
+    // Bound the extra work on runs with no easy break. A fixed-size suffix
+    // alone would lose context, so fall back to the full string in that case.
+    for (index, c) in text[..position].char_indices().rev().take(32) {
+        let left = classes.get(c);
+        if left == GraphemeClusterBreak::LF
+            || (left == GraphemeClusterBreak::Other && right == GraphemeClusterBreak::Other)
+        {
+            return index + c.len_utf8();
+        }
+        right = left;
+    }
+    0
 }
 
 // ----- Word -----
@@ -140,8 +277,7 @@ fn is_space_separator_or_punctuation(c: char) -> bool {
 fn word_range_at(text: &str, position: usize) -> (usize, usize) {
     let mut start = 0;
     let mut end = text.len();
-    for boundary in WordSegmenter::new_auto(WordBreakInvariantOptions::default()).segment_str(text)
-    {
+    for boundary in word_boundaries(text) {
         if boundary <= position {
             start = boundary;
         } else {
@@ -224,7 +360,7 @@ fn paragraph_leading(text: &str, position: isize) -> Option<usize> {
     let char_before = |index: usize| text[..index].chars().next_back();
     // A CRLF pair counts as one terminator: step back over both.
     if index > 1 && char_at(index) == Some('\n') && char_before(index) == Some('\r') {
-        index -= 2;
+        index = previous_unit(text, index - 1).max(0) as usize;
     } else if char_at(index).is_some_and(is_line_terminator) {
         index = previous_unit(text, index).max(0) as usize;
     }
@@ -267,4 +403,62 @@ fn paragraph_trailing(text: &str, position: isize) -> Option<usize> {
             return Some(index);
         }
     }
+}
+
+/// Flutter's `TextPainter.getWordBoundary`: the UAX #29 word segment that
+/// contains `offset` (whitespace and punctuation runs are segments too), as
+/// a `(start, end)` byte range. An offset at the end of the text yields the
+/// empty range there.
+#[must_use]
+pub fn word_boundary_at(text: &str, offset: usize) -> (usize, usize) {
+    let offset = text.floor_char_boundary(offset);
+    if offset >= text.len() {
+        return (text.len(), text.len());
+    }
+    let boundaries = word_boundaries(text);
+    let mut start = 0;
+    for boundary in boundaries {
+        if boundary > offset {
+            return (start, boundary);
+        }
+        start = boundary;
+    }
+    (start, text.len())
+}
+
+/// The next/previous visible word's beginning for an assistive cursor move.
+#[doc(hidden)]
+#[must_use]
+pub fn accessibility_word_cursor(text: &str, offset: usize, forward: bool) -> Option<usize> {
+    let offset = text.floor_char_boundary(offset);
+    let boundaries = word_boundaries(text);
+    let current = boundaries
+        .partition_point(|&boundary| boundary <= offset)
+        .saturating_sub(1);
+    let visible_word = |pair: &&[usize]| {
+        text.get(pair[0]..pair[1])
+            .is_some_and(|word| word.chars().any(|c| !is_layout_whitespace(c)))
+    };
+    if forward {
+        boundaries.windows(2).skip(current + 1).find(visible_word)
+    } else {
+        boundaries.windows(2).take(current).rev().find(visible_word)
+    }
+    .map(|word| word[0])
+}
+
+/// Flutter's `TextLayoutMetrics.isWhitespace` for one character.
+#[must_use]
+pub const fn is_layout_whitespace(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0009..=0x000D
+            | 0x001C..=0x0020
+            | 0x00A0
+            | 0x1680
+            | 0x2000..=0x200A
+            | 0x202F
+            | 0x205F
+            | 0x3000
+    )
 }

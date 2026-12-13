@@ -2,6 +2,7 @@ use crate::material_theme::{StateProperty, ThemeData};
 use crate::{K_TAB_SCROLL_DURATION, TabAlignment, TabBarIndicatorSize};
 use incular_config::{CrossAxisAlignment, MainAxisAlignment};
 use incular_core::Color;
+use incular_core::time::Instant;
 use incular_text::TextStyle;
 use incular_widgets::{
     AnimationController, Column, Container, ExcludeSemantics, IgnorePointer, PageView, Positioned,
@@ -9,7 +10,6 @@ use incular_widgets::{
 };
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Instant;
 use typed_builder::TypedBuilder;
 
 /// A Material tab descriptor. `text` and `icon` are convenience constructors;
@@ -94,7 +94,7 @@ impl Tab {
 
         let label = self.text.as_ref().map(|text| {
             let mut text = Text::new(text.clone());
-            if let Some(style) = style.clone() {
+            if let Some(style) = style {
                 text = text.style(match color {
                     Some(color) => style.color(color),
                     None => style,
@@ -227,7 +227,7 @@ impl TabController {
         self.revision.get()
     }
 
-    fn revision_cell(&self) -> Rc<Cell<u64>> {
+    pub(crate) fn revision_cell(&self) -> Rc<Cell<u64>> {
         self.revision.clone()
     }
 
@@ -412,7 +412,7 @@ impl TabBar {
             TabAlignment::Fill => MainAxisAlignment::SpaceEvenly,
         };
         let indicator_size = self.indicator_size;
-        let children = self.tabs.iter().cloned().enumerate().map(|(index, tab)| {
+        let children = self.tabs.iter().enumerate().map(|(index, tab)| {
             let enabled = tab.enabled;
             let is_selected = index == selected;
             let label_style = if is_selected {
@@ -491,7 +491,7 @@ impl From<TabBar> for Widget {
             .as_ref()
             .map(TabController::revision_cell)
             .unwrap_or_else(|| Rc::new(Cell::new(0)));
-        Widget::stateful_layout_builder(revision, move |context, _| value.build(context))
+        Widget::stateful_builder(revision, move |context| value.build(context))
     }
 }
 

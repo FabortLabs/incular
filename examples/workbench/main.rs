@@ -5,11 +5,8 @@
 //! retained editing, semantics, navigation, a virtualized list, painting,
 //! image loading, and compositor-safe transition widgets.
 
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use incular::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use incular::prelude::*;
 
@@ -75,7 +72,7 @@ impl LocalizationCatalog for WorkbenchCatalog {
     }
 
     fn message(&self, locale: &Locale, key: &str) -> Option<&str> {
-        match (locale.to_string().as_str(), key) {
+        match (locale.id.language.as_str(), key) {
             (value, "greeting") if value.starts_with("fr") => Some("Bonjour"),
             (_, "greeting") => Some("Hello"),
             _ => None,
@@ -165,7 +162,7 @@ fn main() {
             let result = app_async.clone();
             cx.spawn_into(
                 async {
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    incular::runtime::sleep(Duration::from_millis(500)).await;
                     "Tokio task completed".to_owned()
                 },
                 move |value, _| {
@@ -369,7 +366,9 @@ fn main() {
                     let nav = app_navigator.clone();
                     let revision = app_navigation_revision.clone();
                     move || {
-                        let _ = nav.pop();
+                        if nav.can_pop() {
+                            let _ = nav.pop();
+                        }
                         revision.update(|value| *value = value.saturating_add(1));
                     }
                 }),

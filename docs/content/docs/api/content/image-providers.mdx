@@ -21,21 +21,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let handle = cache.load_bytes(&bytes).expect("load image");
     let direct = MemoryImage::new(bytes).load().expect("decode image");
     let app = Application::new(move |_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Column::builder()
-                    .main_axis_size(MainAxisSize::Min)
-                    .spacing(8.0)
-                    .children(Vec::<Widget>::from([
-                        Image::new(handle.clone()).width(64.0).height(64.0).into(),
-                        Image::new(direct.clone()).width(64.0).height(64.0).into(),
-                    ]))
-                    .build(),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Column::builder()
+                        .main_axis_size(MainAxisSize::Min)
+                        .spacing(8.0)
+                        .children(Vec::<Widget>::from([
+                            Image::new(handle.clone()).width(64.0).height(64.0).into(),
+                            Image::new(direct.clone()).width(64.0).height(64.0).into(),
+                        ]))
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -47,6 +50,10 @@ load through `ImageHandle::from_file` the same way.
 
 [`ImageProvider`](/docs/api/content/image-providers) is the `Clone`-description trait behind all three
 (`load()` / `load_with(configuration)`).
+
+For one-off custom decoding, use `FileImage::resolve_with_decoder` with an
+`EncodedImageDecoder`. The resulting stream skips the shared provider cache.
+It reports an empty file without calling the decoder.
 
 ## ImageCache
 
@@ -75,3 +82,15 @@ image_decodes, evictions }`.
 `Embedded` / `Memory` / `FileSystem` / `Generated`.
 
 Related: [`Image`](/docs/api/content/image).
+
+## Image stream progress
+
+`ImageStream::state()` includes the most recent chunk while loading.
+Use `listen_chunks` for new progress events without replaying old ones.
+Keep the returned subscription alive; dropping it stops future reports.
+Use `listen_frame` separately for a ready image or error.
+
+Use `ImageStreamListener` with `ImageStream::listen` when one
+subscription should own image, chunk, and error handlers. Cloning
+the descriptor keeps callback identity; dropping the subscription
+drops both frame and progress observation.

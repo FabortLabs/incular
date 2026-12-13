@@ -47,7 +47,7 @@ fn replacing_title_preserves_configured_app_bar_slots_and_background() {
         .expect("layout");
     let commands = tree.paint();
     let painted = |expected| {
-        commands.commands().iter().any(|command| {
+        commands.expanded().commands().iter().any(|command| {
             matches!(command,
                 PaintCommand::Rect { color, .. }
                 | PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == expected
@@ -94,6 +94,12 @@ fn floating_material_header_reappears_with_measured_bottom_content() {
         let render = tree.render_id(child).expect("render");
         assert_eq!(tree.render_size(render), Some(Size::new(200., 55.)));
         let before = tree.diagnostics();
+        // Flutter 3.41.7 reveals a floating header only while the user scrolls
+        // toward the start (`RenderSliverFloatingPersistentHeader.performLayout`
+        // `allowFloatingExpansion`, rendering/sliver_persistent_header.dart:
+        // 661-673); a bare `jumpTo` runs with an idle direction and never
+        // reveals it. Open a user-scroll activity so the jumps act as one.
+        controller.begin_activity();
         for (offset, origin) in [(400., -55.), (390., -45.), (345., 0.)] {
             assert!(controller.jump_to(offset));
             tree.update_compositor(Instant::now()).expect("scroll");
@@ -182,9 +188,15 @@ fn header_measures_bottom_content_and_resolves_the_mounted_theme() {
     tree.layout(Constraints::tight(Size::new(200., 200.)))
         .expect("layout");
     let commands = tree.paint();
-    assert!(commands.commands().iter().any(|command| matches!(command,
-        PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == surface
-    )));
+    assert!(
+        commands
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { brush: Brush::Solid(color), .. } if *color == surface
+            ))
+    );
     // Inspect the sliver protocol's measured extent independently of text size.
     let header = SliverAppBar::from_app_bar(
         AppBar::new(Text::new("Header").text_direction(incular_widgets::TextDirection::Ltr))
@@ -290,10 +302,14 @@ fn natural_stretch_expands_toolbar_and_tracks_later_content_changes() {
             assert_eq!(controller.content_extent(), 855.);
             let display = tree.paint();
             assert!(
-                display.commands().iter().any(|command| matches!(command,
-                    PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-                    if *color == background && rrect.rect.size.height == height - 15.
-                )),
+                display
+                    .expanded()
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(command,
+                        PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                        if *color == background && rrect.rect.size.height == height - 15.
+                    )),
                 "toolbar must fill remaining height at {pinned}/{floating}"
             );
             assert!(
@@ -470,6 +486,7 @@ fn natural_stretch_honors_disabled_clamping_and_theme() {
     assert!(
         themed
             .paint()
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command,
@@ -618,10 +635,14 @@ fn natural_stretch_measures_hintless_layout_builder_bottom() {
             assert_eq!(controller.content_extent(), 860.);
             let display = tree.paint();
             assert!(
-                display.commands().iter().any(|command| matches!(command,
-                    PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-                    if *color == background && rrect.rect.size.height == height - 20.
-                )),
+                display
+                    .expanded()
+                    .commands()
+                    .iter()
+                    .any(|command| matches!(command,
+                        PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                        if *color == background && rrect.rect.size.height == height - 20.
+                    )),
                 "toolbar must fill remaining height at {pinned}/{floating}"
             );
             assert!(
@@ -719,10 +740,14 @@ fn natural_stretch_uses_wrapped_text_height_and_tracks_cross_resize() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - bottom_height
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - bottom_height
+            )),
         "toolbar must fill remaining height above wrapped bottom"
     );
     tree.update_semantics();
@@ -955,10 +980,14 @@ fn taller_replacement_bottom_during_overscroll_revalidates() {
     assert_eq!(tree.render_origin(header), Offset::ZERO);
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - 25.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - 25.
+            )),
         "toolbar must fill remaining height above taller bottom"
     );
     assert!(
@@ -1086,10 +1115,14 @@ fn stateful_bottom_change_during_overscroll_revalidates() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - 40.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - 40.
+            )),
         "toolbar must fill remaining height above grown bottom"
     );
     assert!(
@@ -1338,10 +1371,14 @@ fn inherited_theme_change_during_overscroll_revalidates() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == height - 45.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == height - 45.
+            )),
         "toolbar must fill remaining height above theme-grown bottom"
     );
     assert!(
@@ -1452,12 +1489,19 @@ fn text_style_change_reflows_bottom_through_render_updates() {
         &mut tree,
         DefaultTextStyle::new(styled(16., ink), viewport.clone()),
     );
-    let constraints = Constraints::tight(Size::new(200., 200.));
+    let constraints = Constraints::tight(Size::new(200., 400.));
     tree.layout(constraints).expect("layout");
     let content = content_root(&tree, root);
-    let scope_child = tree.children(content).expect("scope child")[0];
+    // `DefaultTextStyle` publishes its style and its paragraph policy
+    // (Flutter's maxLines/overflow/softWrap) as separate environment scopes,
+    // so walk its single-child chain down to the viewport, the first element
+    // with several children; the header is the viewport's first sliver.
+    let mut viewport_element = content;
+    while let [only] = tree.children(viewport_element).expect("scope chain") {
+        viewport_element = *only;
+    }
     let header = tree
-        .render_id(tree.children(scope_child).expect("header")[0])
+        .render_id(tree.children(viewport_element).expect("header")[0])
         .expect("render");
     tree.update_semantics();
     let bottom_height = tree
@@ -1512,7 +1556,7 @@ fn text_style_change_reflows_bottom_through_render_updates() {
     assert_eq!(tree.render_size(header), Some(Size::new(200., height)));
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
+        display.expanded().commands().iter().any(|command| matches!(command,
             PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
             if *color == background && rrect.rect.size.height == height - grown_bottom.size.height
         )),
@@ -1731,10 +1775,14 @@ fn controller_driven_text_growth_uses_supported_behavior() {
     // Growth never consumes the configured toolbar height.
     let display = tree.paint();
     assert!(
-        display.commands().iter().any(|command| matches!(command,
-            PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
-            if *color == background && rrect.rect.size.height == 40.
-        )),
+        display
+            .expanded()
+            .commands()
+            .iter()
+            .any(|command| matches!(command,
+                PaintCommand::RRect { rrect, brush: Brush::Solid(color), .. }
+                if *color == background && rrect.rect.size.height == 40.
+            )),
         "toolbar must keep its configured height while the bottom grows"
     );
     // Hit tests identify the intended descendants, not merely something. The
