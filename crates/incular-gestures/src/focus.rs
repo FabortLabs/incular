@@ -1554,6 +1554,8 @@ fn reading_order(nodes: Vec<FocusNode>) -> Vec<FocusNode> {
 /// Repeatedly picks the topmost remaining item, takes every remaining item
 /// whose rectangle overlaps it vertically as its band, and emits the band's
 /// left-most member. Items keep their input order where the sort ties.
+/// For each axis, a NaN separates runs of comparable coordinates.
+/// The rectangle callback must return stable bounds throughout this call.
 #[must_use]
 pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> Vec<T> {
     if unplaced.len() <= 1 {
@@ -1586,30 +1588,55 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
         }
         return unplaced;
     }
-    let mut sorted = Vec::with_capacity(unplaced.len());
-    while !unplaced.is_empty() {
+    // Each rectangle is read once for the band loop below. The pick sits
+    // in the band at the front, so a deque removes it without shifting the
+    // rest.
+    let mut items: std::collections::VecDeque<(Rect, T)> = unplaced
+        .into_iter()
+        .map(|item| (rect(&item), item))
+        .collect();
+    let mut sorted = Vec::with_capacity(items.len());
+    let mut band = Vec::new();
+    while !items.is_empty() {
         if !ordered_tops {
-            unplaced.sort_by(by_top);
+            sort_coordinate_runs(items.make_contiguous(), |(bounds, _)| bounds.origin.y);
         }
-        let topmost = rect(&unplaced[0]);
-        let band: Vec<usize> = (0..unplaced.len())
-            .filter(|&index| overlaps_band(rect(&unplaced[index]), topmost))
-            .collect();
+        let topmost = items[0].0;
+        let bottom = topmost.origin.y + topmost.size.height;
+        band.clear();
+        for (index, (bounds, _)) in items.iter().enumerate() {
+            // With finite tops sorted, nothing from the first item that
+            // starts at or below the topmost one's bottom can overlap it.
+            if ordered_tops && bounds.origin.y >= bottom {
+                break;
+            }
+            if overlaps_band(*bounds, topmost) {
+                band.push(index);
+            }
+        }
         let mut pick = 0;
         if band.len() > 1 {
-            let mut band = band;
-            band.sort_by(|&left, &right| {
-                rect(&unplaced[left])
-                    .origin
-                    .x
-                    .partial_cmp(&rect(&unplaced[right]).origin.x)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            });
+            sort_coordinate_runs(&mut band, |&index| items[index].0.origin.x);
             pick = band[0];
         }
-        sorted.push(unplaced.remove(pick));
+        let (_, item) = items.remove(pick).expect("the pick is a remaining index");
+        sorted.push(item);
     }
     sorted
+}
+
+// NaN compares equal to every position under the traversal tie rule.
+// Keep each NaN in place and sort only between them: passing non-transitive
+// equality to slice::sort_by can panic for longer lists. Infinity still
+// orders normally, and signed zeroes retain registration order.
+fn sort_coordinate_runs<T>(items: &mut [T], coordinate: impl Fn(&T) -> f32) {
+    for run in items.split_mut(|item| coordinate(item).is_nan()) {
+        run.sort_by(|a, b| {
+            coordinate(a)
+                .partial_cmp(&coordinate(b))
+                .expect("NaN coordinates separate the runs")
+        });
+    }
 }
 
 fn has_disjoint_rows<T>(items: &[T], rect: &impl Fn(&T) -> Rect) -> bool {
