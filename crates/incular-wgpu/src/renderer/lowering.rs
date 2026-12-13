@@ -1833,7 +1833,8 @@ impl WgpuRenderer {
                     let (end, needs_target_bounds) = find_opacity_end(commands, command_index)?;
                     let start = command_index + 1;
                     let parent_clip = clip;
-                    let normalized = normalize_opacity(self.slot_opacity.take().unwrap_or(*alpha));
+                    let slot_alpha = self.slot_opacity.take();
+                    let normalized = normalize_opacity(slot_alpha.unwrap_or(*alpha));
                     command_index = end.saturating_add(1);
                     if normalized <= 0. {
                         self.counters.opacity_zero_fast_paths += 1;
@@ -1848,6 +1849,26 @@ impl WgpuRenderer {
                             parent_clip,
                             batches,
                         )?;
+                        continue;
+                    }
+                    #[cfg(not(incular_d3d11))]
+                    if !needs_target_bounds
+                        && slot_alpha.is_none()
+                        && transform.is_translation()
+                        && let Some(batch) = self.fold_opacity_rects(
+                            LayerGroup {
+                                commands: &commands[start..end],
+                                scale,
+                                layer: *layer,
+                                generation: *generation,
+                                bounds: *bounds,
+                                parent_clip,
+                                translation,
+                            },
+                            normalized,
+                        )
+                    {
+                        batches.push(batch);
                         continue;
                     }
                     if opacity_folds_into_content(&commands[start..end]) {

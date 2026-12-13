@@ -9,7 +9,7 @@ use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_platform::PhysicalSize;
 use incular_rendering::{
     BlendMode, ClipCoverage, ColorFilter, DisplayList, GaussianBlur, ImageFilter, LayerId,
-    PaintCommand,
+    LayerTree, PaintCommand, RRect,
 };
 use incular_wgpu::{CapturedFrame, FrameOutcome, WgpuRenderer};
 
@@ -275,4 +275,277 @@ fn a_destination_read_inside_nested_clips_stays_inside_them() {
     assert_eq!(pixel(&frame, 25, 5), WHITE);
     assert_eq!(pixel(&frame, 35, 25), [0, 255, 0, 255]);
     assert_eq!(pixel(&frame, 35, 5), [255, 0, 0, 255]);
+}
+
+#[test]
+fn disjoint_opacity_restores_exact_bytes_without_source_pass() {
+    let Some(mut gpu) = renderer(53, 37) else {
+        return;
+    };
+    let Some(mut baseline) = renderer(53, 37) else {
+        return;
+    };
+    for (i, a) in [1, 7, 64, 127, 128, 254].into_iter().enumerate() {
+        let scene = |force: bool| {
+            let mut commands = vec![
+                fill(
+                    rect(0., 0., 53., 37.),
+                    Color::rgba(17, 227, 57, if i % 2 == 0 { 255 } else { 137 }),
+                ),
+                PaintCommand::PushClip {
+                    rect: rect(7., 4., 36., 31.),
+                },
+                PaintCommand::PushTransform {
+                    transform: Transform::translation(Offset::new(5., 3.)),
+                },
+                PaintCommand::PushOpacity {
+                    layer: LayerId::canvas_group(1),
+                    generation: i as u64,
+                    alpha: a as f32 / 255.,
+                    bounds: rect(5., 3., 40., 30.),
+                },
+            ];
+            // Duplicating an opaque child forces the old isolated path without
+            // changing any source byte. Two others share a hard edge.
+            let first = fill(rect(0., 0., 13., 10.), Color::rgba(185, 21, 255, 255));
+            if force {
+                commands.push(first.clone());
+            }
+            commands.extend([
+                first,
+                PaintCommand::CanvasRect {
+                    rect: rect(13., 0., 9., 10.),
+                    color: Color::rgba(254, 183, 11, 255),
+                },
+                PaintCommand::PushTransform {
+                    transform: Transform::translation(Offset::new(2., 1.)),
+                },
+                fill(rect(29., 15., 9., 14.), Color::WHITE),
+                PaintCommand::PopTransform,
+                PaintCommand::PopOpacity,
+                PaintCommand::PopTransform,
+                PaintCommand::PopClip,
+                fill(rect(20., 8., 3., 12.), Color::rgba(211, 18, 92, 163)),
+            ]);
+            list(commands)
+        };
+        let before = gpu.counters();
+        let actual = frame(&mut gpu, &scene(false));
+        let folded = gpu.counters();
+        assert_eq!(
+            folded.opacity_disjoint_rect_folds,
+            before.opacity_disjoint_rect_folds + 1
+        );
+        assert_eq!(
+            folded.offscreen_group_rerenders,
+            before.offscreen_group_rerenders
+        );
+        let original = baseline.counters();
+        let reference = frame(&mut baseline, &scene(true));
+        let isolated = baseline.counters();
+        if i == 0 {
+            assert_eq!(
+                isolated.offscreen_color_texture_creations,
+                folded.offscreen_color_texture_creations + 1
+            );
+        }
+        assert_eq!(folded.offscreen_cached_bytes, 0);
+        assert!(isolated.offscreen_cached_bytes > 0);
+        assert_eq!(
+            isolated.offscreen_render_passes - original.offscreen_render_passes,
+            folded.offscreen_render_passes - before.offscreen_render_passes + 1
+        );
+        assert_eq!(
+            isolated.opacity_disjoint_rect_folds,
+            original.opacity_disjoint_rect_folds
+        );
+        assert_eq!(
+            isolated.opacity_restore_destination_texels
+                - original.opacity_restore_destination_texels,
+            folded.opacity_restore_destination_texels - before.opacity_restore_destination_texels
+        );
+        assert_eq!(actual.rgba8.len(), reference.rgba8.len());
+        for (index, (pixel, expected)) in actual
+            .rgba8
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(reference.rgba8.as_chunks::<4>().0)
+            .enumerate()
+        {
+            assert_eq!(pixel, expected, "alpha {a}, pixel {index}");
+        }
+    }
+}
+
+#[test]
+fn disjoint_opacity_real_pictures_at_double_scale_survive_resize_and_alpha_changes() {
+    let Some(mut gpu) = renderer(80, 40) else {
+        return;
+    };
+    let mut tree = LayerTree::new();
+    let root = tree.create_opacity(128. / 255.);
+    let mut children = vec![];
+    for i in 0..32 {
+        let bounds = rect(i as f32 + 1., 2., 1., 6.);
+        let picture = tree.create_picture(
+            list([fill(bounds, Color::rgba(i * 7, 15, 95, 255))]),
+            bounds,
+        );
+        children.push(picture);
+    }
+    tree.set_children(root, children);
+    let window = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(window, vec![root]);
+    tree.set_root(window);
+    for (width, a) in [(80, 128), (87, 247), (85, 33)] {
+        gpu.resize(PhysicalSize::new(width, 40));
+        tree.update_opacity(root, a as f32 / 255.);
+        let before = gpu.counters();
+        gpu.request_capture();
+        let flattened = tree.flatten();
+        let promoted = flattened
+            .commands()
+            .iter()
+            .any(|command| matches!(command, PaintCommand::PushSlot { .. }));
+        gpu.render(&flattened, 2.).unwrap();
+        let frame = gpu.take_capture().unwrap().unwrap();
+        assert_eq!(
+            gpu.counters().opacity_disjoint_rect_folds,
+            before.opacity_disjoint_rect_folds + u64::from(!promoted)
+        );
+        // Repeated opacity changes promote the retained group to a slot,
+        // where future values can be fractional and require isolation.
+        if promoted {
+            assert!(gpu.counters().offscreen_cached_bytes > 0);
+        } else {
+            assert_eq!(gpu.counters().offscreen_cached_bytes, 0);
+        }
+        if width == 80 {
+            assert!(!promoted);
+            let image = tree
+                .record_offset_layer_for_image(window, rect(0., 0., 40., 20.), 2.)
+                .unwrap();
+            let capture = gpu.capture_layer_image(&image).unwrap();
+            assert_eq!(capture.rgba8, frame.rgba8);
+            assert_eq!(
+                gpu.counters().opacity_disjoint_rect_folds,
+                before.opacity_disjoint_rect_folds + 2
+            );
+        }
+        for x in 0..width {
+            let alpha = if (2..66).contains(&x) { a } else { 0 };
+            assert_eq!(pixel(&frame, x, 6)[3], alpha);
+        }
+    }
+}
+
+#[test]
+fn disjoint_opacity_falls_back_for_unproven_coverage_and_non_byte_alpha() {
+    let Some(mut gpu) = renderer(48, 32) else {
+        return;
+    };
+    let area = rect(0., 0., 48., 32.);
+    let second = rect(15., 3., 10., 10.);
+    let first = fill(rect(2., 3., 10., 10.), Color::WHITE);
+    for case in 0..14 {
+        let mut commands = vec![
+            PaintCommand::PushOpacity {
+                layer: LayerId::canvas_group(2),
+                generation: case,
+                alpha: if case == 0 { 0.5 } else { 128. / 255. },
+                bounds: match case {
+                    1 => rect(0., 0., 20., 20.),
+                    2 => rect(0., 0., 0., 1.),
+                    3 => rect(f32::NAN, 0., 10., 10.),
+                    _ => area,
+                },
+            },
+            first.clone(),
+        ];
+        match case {
+            4 => commands.push(fill(rect(11., 3., 10., 10.), Color::BLACK)),
+            5 => commands.push(fill(rect(15.25, 3., 10., 10.), Color::BLACK)),
+            6 => commands.push(fill(second, Color::rgba(204, 111, 85, 254))),
+            7 => commands.push(PaintCommand::RRect {
+                rrect: RRect::uniform(second, 3.),
+                brush: Color::BLACK.into(),
+            }),
+            8 => commands.extend([
+                PaintCommand::PushTransform {
+                    transform: Transform::scale(0.9),
+                },
+                fill(second, Color::BLACK),
+                PaintCommand::PopTransform,
+            ]),
+            9 => commands.extend([
+                PaintCommand::PushClipOval {
+                    rect: second,
+                    coverage: ClipCoverage::AntiAlias,
+                    isolation: None,
+                    clip_transform: None,
+                },
+                fill(second, Color::BLACK),
+                PaintCommand::PopClip,
+            ]),
+            10 => commands.extend([
+                PaintCommand::PushOpacity {
+                    layer: LayerId::canvas_group(3),
+                    generation: case,
+                    alpha: 128. / 255.,
+                    bounds: area,
+                },
+                first.clone(),
+                fill(second, Color::BLACK),
+                PaintCommand::PopOpacity,
+            ]),
+            11 => commands.extend((0..32).map(|i| fill(rect(i as f32, 20., 1., 2.), Color::BLACK))),
+            12 => commands.extend([
+                backdrop(true, Color::WHITE, second),
+                fill(second, Color::BLACK),
+                PaintCommand::PopEffect,
+            ]),
+            _ => commands.push(fill(second, Color::BLACK)),
+        }
+        commands.push(PaintCommand::PopOpacity);
+        if case == 13 {
+            commands.insert(
+                0,
+                PaintCommand::PushClipOval {
+                    rect: area,
+                    coverage: ClipCoverage::AntiAlias,
+                    isolation: None,
+                    clip_transform: None,
+                },
+            );
+            commands.push(PaintCommand::PopClip);
+        }
+        let before = gpu.counters();
+        let capture = frame(&mut gpu, &list(commands.clone()));
+        let after = gpu.counters();
+        assert_eq!(
+            after.opacity_disjoint_rect_folds, before.opacity_disjoint_rect_folds,
+            "case {case}"
+        );
+        if matches!(case, 2 | 3) {
+            assert!(capture.rgba8.iter().all(|&b| b == 0));
+        } else {
+            assert!(
+                after.offscreen_group_rerenders > before.offscreen_group_rerenders,
+                "case {case}"
+            );
+        }
+        if case == 1 {
+            assert_eq!(pixel(&capture, 21, 8)[3], 0);
+        }
+        // Force a fresh isolated source with an equivalent opaque overdraw.
+        let index = usize::from(case == 13);
+        let PaintCommand::PushOpacity { generation, .. } = &mut commands[index] else {
+            unreachable!()
+        };
+        *generation += 100;
+        commands.insert(index + 1, first.clone());
+        let reference = frame(&mut gpu, &list(commands));
+        assert_eq!(capture.rgba8, reference.rgba8, "case {case}");
+    }
 }

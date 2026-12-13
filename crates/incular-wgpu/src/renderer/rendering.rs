@@ -243,6 +243,22 @@ impl WgpuRenderer {
                     streams[4].extend_from_slice(bytemuck::bytes_of(instance));
                     streams[4].extend_from_slice(bytemuck::cast_slice(more));
                 }
+                #[cfg(not(incular_d3d11))]
+                DrawBatch::Blend {
+                    clip,
+                    instance,
+                    source: BlendSource::SolidRects(rects),
+                    ..
+                } if *clip != ClipState::Empty => {
+                    // Preserve the clipped snapshot origin and size from frame.rs.
+                    let mut quad = *instance;
+                    quad.options[3] = SOLID_RECT_RESTORE;
+                    for &[x, y, w, h, rgb] in rects.iter() {
+                        quad.rect = [x, y, w, h];
+                        quad.options[0] = rgb;
+                        streams[5].extend_from_slice(bytemuck::bytes_of(&quad));
+                    }
+                }
                 DrawBatch::Offscreen { clip, instance, .. }
                 | DrawBatch::RetainedLayerImage { clip, instance, .. }
                 | DrawBatch::Filtered { clip, instance, .. }
@@ -603,8 +619,10 @@ impl WgpuRenderer {
                     DrawBatch::Filtered { .. } | DrawBatch::Shadow { .. } => {
                         composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     }
-                    DrawBatch::Blend { .. } => {
-                        composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
+                    DrawBatch::Blend { source, .. } => {
+                        composite_offset += (source.instance_count()
+                            * std::mem::size_of::<GpuCompositeInstance>())
+                            as u64;
                     }
                     DrawBatch::Backdrop { .. } => {}
                 }
@@ -983,22 +1001,32 @@ impl WgpuRenderer {
                     ..
                 } => {
                     let start = composite_offset;
-                    composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
+                    let count = source.instance_count();
+                    composite_offset +=
+                        (count * std::mem::size_of::<GpuCompositeInstance>()) as u64;
                     let frame = self.counters.frames;
                     let (source_bind_group, source_view) = match source {
+                        #[cfg(not(incular_d3d11))]
+                        BlendSource::SolidRects(_) => {
+                            // Binding zero must be populated but is never sampled.
+                            let Some(snapshot) = destination_view else {
+                                continue;
+                            };
+                            (None, snapshot)
+                        }
                         BlendSource::Group => {
                             let Some(entry) = self.offscreen_cache.get_mut(layer) else {
                                 continue;
                             };
                             entry.last_used_frame = frame;
-                            (&entry.bind_group, &entry.target.color_view)
+                            (Some(&entry.bind_group), &entry.target.color_view)
                         }
                         BlendSource::Effect => {
                             let Some(entry) = self.effect_cache.get_mut(layer) else {
                                 continue;
                             };
                             entry.last_used_frame = frame;
-                            (&entry.bind_group, &entry.target.color_view)
+                            (Some(&entry.bind_group), &entry.target.color_view)
                         }
                     };
                     if !batch_reads_destination(batch) {
@@ -1009,7 +1037,11 @@ impl WgpuRenderer {
                             continue;
                         };
                         pass.set_pipeline(pipeline.get_for(stenciled)?);
-                        pass.set_bind_group(0, source_bind_group, &[]);
+                        pass.set_bind_group(
+                            0,
+                            source_bind_group.expect("fixed blend requires a texture"),
+                            &[],
+                        );
                         if !quad_bound {
                             quad_bound = true;
                             pass.set_vertex_buffer(0, self.mesh.slice(..));
@@ -1061,13 +1093,15 @@ impl WgpuRenderer {
                     }
                     pass.set_vertex_buffer(
                         1,
-                        self.composite_instances.slice(
-                            start..start + std::mem::size_of::<GpuCompositeInstance>() as u64,
-                        ),
+                        self.composite_instances.slice(start..composite_offset),
                     );
-                    pass.draw(0..6, 0..1);
+                    pass.draw(0..6, 0..count as u32);
                     if instance.options[3] == PRECISE_OPACITY_RESTORE {
-                        self.counters.offscreen_composite_draws += 1;
+                        if count == 1 {
+                            self.counters.offscreen_composite_draws += 1;
+                        } else {
+                            self.counters.opacity_disjoint_rect_folds += 1;
+                        }
                     } else {
                         self.counters.blend_destination_read_draws += 1;
                     }

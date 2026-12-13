@@ -68,10 +68,12 @@ impl FrameTally {
             | DrawBatch::RetainedLayerImage { clip, .. }
             | DrawBatch::Filtered { clip, .. }
             | DrawBatch::Shadow { clip, .. }
-            | DrawBatch::Blend { clip, .. }
                 if *clip != ClipState::Empty =>
             {
                 self.composites += 1;
+            }
+            DrawBatch::Blend { clip, source, .. } if *clip != ClipState::Empty => {
+                self.composites += source.instance_count();
             }
             _ => {}
         }

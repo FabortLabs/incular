@@ -22,12 +22,22 @@ fn read_blend_destination(input: Out) -> vec4<f32> {
   let dst_uv = (input.position.xy - origin) / max(input.options.yz, vec2<f32>(1.));
   return textureSampleLevel(destination, blend_sampler, dst_uv, 0.);
 }
+const SOLID_RECT_RESTORE: f32 = 2.;
 fn blend_draw(input: Out, dst_sample: vec4<f32>) -> vec4<f32> {
-  let src_texel = textureSampleLevel(source, blend_sampler, input.uv, 0.);
+  var src_texel = vec4<f32>(0.);
+  if (input.options.w != SOLID_RECT_RESTORE) {
+    src_texel = textureSampleLevel(source, blend_sampler, input.uv, 0.);
+  }
   if (input.options.w != 0.) {
     // Isolated byte-opacity restoration truncates after adding the two
     // premultiplied weighted inputs, not after a floating-point SrcOver.
-    let src_bytes = vec4<u32>(round(clamp(src_texel, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
+    var src_bytes = vec4<u32>(round(clamp(src_texel, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
+    if (input.options.w == SOLID_RECT_RESTORE) {
+      // Opaque, non-overlapping hard rectangles: exact UNORM8 source
+      // bytes packed in the otherwise unused flat blend-mode field.
+      let rgb = u32(input.options.x);
+      src_bytes = vec4<u32>(rgb & 255u, (rgb >> 8u) & 255u, rgb >> 16u, 255u);
+    }
     let dst_bytes = vec4<u32>(round(clamp(dst_sample, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
     let w = u32(round(input.alpha * 255.)) + 1u;
     let v = 65535u - src_bytes.a * w;
