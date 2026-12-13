@@ -942,6 +942,20 @@ impl DisplayList {
             recording_scope_imbalance: self.recording_scope_imbalance,
         }
     }
+    /// Replaces the commands in `range` with markers that hold nothing,
+    /// releasing what they shared, so a list kept only as a source of
+    /// copies stops holding a removed layer's resources. The list is no
+    /// longer a scene to draw. Returns false when `range` lies outside it.
+    pub(crate) fn blank_range(&mut self, range: std::ops::Range<usize>) -> bool {
+        if range.end > self.len() {
+            return false;
+        }
+        if range.is_empty() {
+            return true;
+        }
+        self.commands_mut()[range].fill(PaintCommand::PopSurfacePartition);
+        true
+    }
     /// Makes room for `total` commands in one allocation, for a recording
     /// whose size is known from the previous one.
     pub(crate) fn reserve_total(&mut self, total: usize) {

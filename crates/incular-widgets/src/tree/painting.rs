@@ -48,6 +48,65 @@ pub(super) fn visible_paint_children(node: &RenderNode) -> &[RenderObjectId] {
     }
 }
 
+/// A render's children in hit-test paint order: see
+/// [`WidgetTree::hit_children`]. A sliver viewport reads its children through
+/// its retained paint slots instead of copying them into paint order.
+pub(super) struct HitChildren<'a> {
+    children: std::borrow::Cow<'a, [RenderObjectId]>,
+    /// Paint order as slots into `children`, which is then the render's
+    /// whole child list.
+    slots: Option<&'a [usize]>,
+}
+
+impl<'a> HitChildren<'a> {
+    fn listed(children: impl Into<std::borrow::Cow<'a, [RenderObjectId]>>) -> Self {
+        Self {
+            children: children.into(),
+            slots: None,
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.slots.map_or(self.children.len(), <[usize]>::len)
+    }
+
+    fn contains(&self, child: RenderObjectId) -> bool {
+        // Slots are a permutation of the child list.
+        self.children.contains(&child)
+    }
+
+    /// Children from the top of the paint order down, the order hits are
+    /// tested in.
+    fn rev(&self) -> HitChildrenRev<'_> {
+        HitChildrenRev {
+            children: &self.children,
+            slots: self.slots,
+            end: self.len(),
+        }
+    }
+}
+
+pub(super) struct HitChildrenRev<'a> {
+    children: &'a [RenderObjectId],
+    slots: Option<&'a [usize]>,
+    end: usize,
+}
+
+impl Iterator for HitChildrenRev<'_> {
+    type Item = RenderObjectId;
+
+    fn next(&mut self) -> Option<RenderObjectId> {
+        while self.end > 0 {
+            self.end -= 1;
+            let slot = self.slots.map_or(self.end, |slots| slots[self.end]);
+            if let Some(&child) = self.children.get(slot) {
+                return Some(child);
+            }
+        }
+        None
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SpanPointerHit {
     pub(super) element: ElementId,
@@ -1751,29 +1810,33 @@ impl WidgetTree {
             subtree_hit: true,
             ..RawHitResult::default()
         };
-        let (child_hit, mut target) =
-            match self.indexed_hit_order(id, node, &hit_children, children_point - child_origin) {
-                Some(order) => self.collect_pointer_hit_children(
-                    id,
-                    order,
-                    node.wheel_state(),
-                    children_point,
-                    child_origin,
-                    want_target,
-                    precise,
-                    &mut result,
-                ),
-                None => self.collect_pointer_hit_children(
-                    id,
-                    hit_children.iter().rev().copied(),
-                    node.wheel_state(),
-                    children_point,
-                    child_origin,
-                    want_target,
-                    precise,
-                    &mut result,
-                ),
-            };
+        let (child_hit, mut target) = match self.indexed_hit_order(
+            id,
+            node,
+            hit_children.len(),
+            children_point - child_origin,
+        ) {
+            Some(order) => self.collect_pointer_hit_children(
+                id,
+                order,
+                node.wheel_state(),
+                children_point,
+                child_origin,
+                want_target,
+                precise,
+                &mut result,
+            ),
+            None => self.collect_pointer_hit_children(
+                id,
+                hit_children.rev(),
+                node.wheel_state(),
+                children_point,
+                child_origin,
+                want_target,
+                precise,
+                &mut result,
+            ),
+        };
         let local = point - current;
         let span_hit = if result.accepts_hit {
             None
@@ -2244,8 +2307,9 @@ impl WidgetTree {
         // Invoke child painters in the same back-to-front order that the
         // compositor uses for their layers. Only mixed sliver viewports
         // whose children need reordering allocate a slot list.
-        let slots =
-            self.viewport_paint_slots(id, self.render_live(id, "retained render must remain live"));
+        let slots = self
+            .viewport_paint_slots(id, self.render_live(id, "retained render must remain live"))
+            .map(<[usize]>::to_vec);
         for index in 0.. {
             let slot = match &slots {
                 Some(slots) => match slots.get(index) {
@@ -3168,8 +3232,8 @@ impl WidgetTree {
                     if let Some(slots) = self.viewport_paint_slots(id, node) {
                         work.extend(
                             slots
-                                .into_iter()
-                                .filter_map(|slot| node.children.get(slot))
+                                .iter()
+                                .filter_map(|&slot| node.children.get(slot))
                                 .copied()
                                 .map(child),
                         );
@@ -3322,19 +3386,17 @@ impl WidgetTree {
         };
         let hit_children = self.hit_children(id, node);
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
-        let child_hit =
-            match self.indexed_hit_order(id, node, &hit_children, children_point - child_origin) {
-                Some(order) => {
-                    self.hit_test_children(id, node, order, children_point, child_origin)
-                }
-                None => self.hit_test_children(
-                    id,
-                    node,
-                    hit_children.iter().rev().copied(),
-                    children_point,
-                    child_origin,
-                ),
-            };
+        let child_hit = match self.indexed_hit_order(
+            id,
+            node,
+            hit_children.len(),
+            children_point - child_origin,
+        ) {
+            Some(order) => self.hit_test_children(id, node, order, children_point, child_origin),
+            None => {
+                self.hit_test_children(id, node, hit_children.rev(), children_point, child_origin)
+            }
+        };
         if child_hit.is_some() {
             return child_hit;
         }
@@ -3549,7 +3611,7 @@ impl WidgetTree {
             let Some(&next) = path.last() else {
                 return Some(point - self.hit_origin(id, node, origin));
             };
-            if !self.hit_children(id, node).contains(&next) {
+            if !self.hit_children(id, node).contains(next) {
                 return None;
             }
             if delegates_transformed_hits(kind) {
@@ -3709,7 +3771,11 @@ impl WidgetTree {
         }
     }
 
-    fn viewport_paint_slots(&self, id: RenderObjectId, node: &RenderNode) -> Option<Vec<usize>> {
+    fn viewport_paint_slots<'a>(
+        &'a self,
+        id: RenderObjectId,
+        node: &RenderNode,
+    ) -> Option<&'a [usize]> {
         let RenderKind::SliverViewport { config } = node.object.kind() else {
             return None;
         };
@@ -3727,7 +3793,7 @@ impl WidgetTree {
                     .all(|(render, child)| self.render_id(*child) == Some(*render)),
             "viewport render children are parallel to its element's children"
         );
-        crate::scrolling::sliver_paint_slots(element.sliver_child_ids(), config.paint_order)
+        element.sliver_paint_slots(config.paint_order)
     }
 
     /// A drag, ballistic or driven scroll can ignore hits on its content
@@ -3792,10 +3858,10 @@ impl WidgetTree {
         &self,
         id: RenderObjectId,
         node: &'a RenderNode,
-        children: &[RenderObjectId],
+        children: usize,
         point: Offset,
     ) -> Option<impl Iterator<Item = RenderObjectId> + 'a> {
-        if children.len() < super::hit_index::MIN_INDEXED_CHILDREN {
+        if children < super::hit_index::MIN_INDEXED_CHILDREN {
             return None;
         }
         self.child_hit_index(id, node, children)?
@@ -3810,12 +3876,12 @@ impl WidgetTree {
         &self,
         id: RenderObjectId,
         node: &'a RenderNode,
-        children: &[RenderObjectId],
+        children: usize,
     ) -> Option<&'a super::hit_index::ChildHitIndex> {
         let RenderKind::Flex { flex, .. } = node.object.kind() else {
             return None;
         };
-        if children.len() != node.children.len()
+        if children != node.children.len()
             || node.wheel_state().is_some()
             || self
                 .rendered_overlay_spaces
@@ -3885,15 +3951,11 @@ impl WidgetTree {
 
     /// Children in paint order, hit-tested in reverse. Sliver viewports paint
     /// whole slivers in their SliverPaintOrder; an indexed stack shows one child.
-    fn hit_children<'a>(
-        &self,
-        id: RenderObjectId,
-        node: &'a RenderNode,
-    ) -> std::borrow::Cow<'a, [RenderObjectId]> {
+    fn hit_children<'a>(&'a self, id: RenderObjectId, node: &'a RenderNode) -> HitChildren<'a> {
         if children_hidden_by_empty_extent(node)
             || self.viewport_ignores_child_pointers(id, node.object.kind())
         {
-            return std::borrow::Cow::Borrowed(&[]);
+            return HitChildren::listed(&[]);
         }
         if let Some(popups) = self.measured_overlay_slots.get(&id) {
             let visible = visible_paint_children(node);
@@ -3906,28 +3968,31 @@ impl WidgetTree {
                         .filter_map(|&(owner, popup)| (owner == entry).then_some(popup)),
                 );
             }
-            return std::borrow::Cow::Owned(combined);
+            return HitChildren::listed(combined);
         }
         if matches!(node.object.kind(), RenderKind::Stack { .. })
             && let Some(popup) = self.independent_overlay_popup_child(id)
         {
-            return visible_paint_children(node)
-                .iter()
-                .copied()
-                .filter(|&child| child != popup)
-                .collect::<Vec<_>>()
-                .into();
+            return HitChildren::listed(
+                visible_paint_children(node)
+                    .iter()
+                    .copied()
+                    .filter(|&child| child != popup)
+                    .collect::<Vec<_>>(),
+            );
         }
-        if let Some(slots) = self.viewport_paint_slots(id, node) {
-            slots
-                .into_iter()
-                .filter_map(|slot| node.children.get(slot).copied())
-                .collect::<Vec<_>>()
-                .into()
-        } else {
-            visible_paint_children(node).into()
+        match self.viewport_paint_slots(id, node) {
+            // Read through the slots rather than collected: a pointer event
+            // over a long list under a pinned header would otherwise copy
+            // every row.
+            Some(slots) => HitChildren {
+                children: std::borrow::Cow::Borrowed(&node.children),
+                slots: Some(slots),
+            },
+            None => HitChildren::listed(visible_paint_children(node)),
         }
     }
+
     pub(super) fn scrollbar_controller_and_geometry(
         &self,
         render: RenderObjectId,

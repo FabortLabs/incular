@@ -131,25 +131,22 @@ pub enum SliverPaintOrder {
     LastIsTop,
 }
 
-/// Paint order of a sliver viewport's retained children, as slots into
-/// `ids` (the viewport's children, parallel to their sliver ids). Children
-/// of one top-level sliver keep their own order; whole slivers are ordered by
-/// `order` (Flutter `RenderViewport.childrenInPaintOrder`). `None` means the
-/// children already paint in that order.
-pub(crate) fn sliver_paint_slots(
-    ids: &[SliverChildId],
-    order: SliverPaintOrder,
-) -> Option<Vec<usize>> {
-    if order == SliverPaintOrder::LastIsTop {
-        return None;
-    }
+/// Paint order of a sliver viewport's retained children under
+/// [`SliverPaintOrder::FirstIsTop`], as slots into `ids` (the viewport's
+/// children, parallel to their sliver ids). Children of one top-level sliver
+/// keep their own order; whole slivers paint last to first (Flutter
+/// `RenderViewport.childrenInPaintOrder`). `None` means the children already
+/// paint in that order. [`SliverPaintOrder::LastIsTop`] always paints in
+/// child order. The viewport's element keeps the result with its ids, since
+/// every pointer event reads it.
+pub(crate) fn sliver_paint_slots(ids: &[SliverChildId]) -> Option<Box<[usize]>> {
     let first = ids.first()?.scope();
     if ids.iter().all(|id| id.scope() == first) {
         return None;
     }
     let mut slots: Vec<usize> = (0..ids.len()).collect();
     slots.sort_by_key(|slot| std::cmp::Reverse(ids[*slot].scope()));
-    Some(slots)
+    Some(slots.into_boxed_slice())
 }
 
 /// One child placement returned by a render sliver.

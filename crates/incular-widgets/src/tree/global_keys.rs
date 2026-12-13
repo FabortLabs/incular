@@ -224,7 +224,7 @@ impl WidgetTree {
                 // `children`.
                 if let Some(scrolling) = element.scrolling_state.as_mut() {
                     if scrolling.sliver_child_ids.len() == count {
-                        scrolling.sliver_child_ids.remove(position);
+                        scrolling.remove_sliver_child_id(position);
                     }
                     if scrolling.sliver_child_semantic_indices.len() == count {
                         scrolling.sliver_child_semantic_indices.remove(position);

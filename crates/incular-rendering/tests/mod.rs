@@ -94,6 +94,8 @@ mod rendering_defaults;
 mod scene_revision;
 #[path = "shared_pictures.rs"]
 mod shared_pictures;
+#[path = "slot_reuse.rs"]
+mod slot_reuse;
 #[path = "slots.rs"]
 mod slots;
 #[path = "subtree_reuse.rs"]
