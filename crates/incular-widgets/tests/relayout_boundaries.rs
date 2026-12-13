@@ -1,7 +1,6 @@
-//! Flutter's relayout boundaries: a node under tight constraints re-lays out
-//! alone when something inside it changes, unless its parent reads more than
-//! its size. Every case compares the incremental result with a tree mounted
-//! fresh from the final widget.
+//! Relayout boundaries under tight constraints and under loose constraints
+//! where the parent does not use child size. Compare incremental layouts
+//! with freshly mounted trees and check actual dependent geometry.
 
 use incular_config::{Alignment, Constraints, CrossAxisAlignment, EdgeInsets};
 use incular_core::{Rect, Size};
@@ -284,4 +283,368 @@ fn a_child_added_under_a_tight_box_lays_out_only_that_box() {
             "{laid_out} render objects laid out: the row and its new child"
         );
     }
+}
+
+fn swatch(width: f32) -> Widget {
+    Widget::box_(Size::new(width, 18.), incular_core::Color::BLACK).with_key(9_u64)
+}
+
+fn swatch_id(tree: &WidgetTree) -> ElementId {
+    tree.element_with_key(&incular_widgets::internal::Key::from(9_u64))
+        .unwrap()
+}
+
+fn resize(tree: &mut WidgetTree, width: f32) -> (u64, u64) {
+    let before = tree.diagnostics();
+    tree.update(swatch_id(tree), swatch(width)).unwrap();
+    tree.layout(bounds()).unwrap();
+    let after = tree.diagnostics();
+    (
+        after.layouts - before.layouts,
+        after.layout_cache_hits - before.layout_cache_hits,
+    )
+}
+
+#[test]
+fn independent_loose_child_skips_the_long_column_but_still_updates_its_hit_bounds() {
+    use incular_core::Offset;
+    use incular_widgets::SizedOverflowBox;
+    let scene = |width| {
+        ltr(Column::new((0..1_000).map(|row| {
+            let child = if row == 0 {
+                swatch(width)
+            } else {
+                Widget::box_(Size::new(20., 18.), incular_core::Color::WHITE)
+            };
+            SizedOverflowBox::new(Size::new(100., 20.), child).alignment(Alignment::TOP_LEFT)
+        })))
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(10.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    let _ = tree.paint();
+    let leaf = swatch_id(&tree);
+    let point = tree.element_bounds(leaf).unwrap().origin + Offset::new(60., 5.);
+    assert_ne!(tree.hit_test(point), tree.render_id(leaf));
+    for width in [80., 10., 120.] {
+        let (layouts, cached) = resize(&mut tree, width);
+        eprintln!("loose fixed row: {layouts} laid out, {cached} cached visits");
+        let _ = tree.paint();
+        assert_eq!(geometry(&tree), fresh(scene(width)));
+        assert_eq!(tree.hit_test(point) == tree.render_id(leaf), width > 60.);
+        assert_eq!(layouts, 1);
+        assert!(cached < 5, "visited {cached} clean siblings");
+    }
+}
+
+#[test]
+fn flow_uses_changed_sizes_in_paint_without_measuring_its_other_children() {
+    use incular_core::{Color, Offset, Transform};
+    use incular_widgets::{Flow, FlowDelegate, FlowPaintingContext};
+    use std::{cell::Cell, rc::Rc};
+    struct Strip(Rc<Cell<usize>>);
+    impl FlowDelegate for Strip {
+        fn get_constraints_for_child(&self, _: usize, constraints: Constraints) -> Constraints {
+            self.0.set(self.0.get() + 1);
+            constraints.loosen()
+        }
+        fn paint_children(&self, context: &mut FlowPaintingContext<'_>) {
+            let mut x = 0.;
+            for i in 0..context.child_count() {
+                context.paint_child(i, Transform::translation(Offset::new(x, 0.)), 1.);
+                x += context.get_child_size(i).unwrap().width;
+            }
+        }
+        fn should_repaint(&self, _: &Self) -> bool {
+            false
+        }
+    }
+    let calls = Rc::new(Cell::new(0));
+    let scene = |width| {
+        Widget::from(Flow::new(
+            Strip(calls.clone()),
+            (0..128).map(|i| {
+                if i == 0 {
+                    swatch(width)
+                } else {
+                    Widget::box_(Size::new(2., 18.), Color::WHITE).with_key(10_u64 + i)
+                }
+            }),
+        ))
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(10.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    let _ = tree.paint();
+    let sibling = tree
+        .element_with_key(&incular_widgets::internal::Key::from(11_u64))
+        .unwrap();
+    assert_eq!(tree.hit_test(Offset::new(11., 5.)), tree.render_id(sibling));
+    for width in [80., 5., 75.] {
+        calls.set(0);
+        let (layouts, cached) = resize(&mut tree, width);
+        let actual = tree.paint();
+        eprintln!(
+            "flow resize: {layouts} laid out, {cached} cached visits, {} constraints",
+            calls.get()
+        );
+        assert_eq!(
+            tree.hit_test(Offset::new(width + 1., 5.)),
+            tree.render_id(sibling)
+        );
+        let constraints = calls.get();
+        let mut control = WidgetTree::new();
+        control.mount(scene(width)).unwrap();
+        control.layout(bounds()).unwrap();
+        // Retained layers can add identity transforms. Compare actual
+        // painted bounds rather than command counts or layer generations.
+        let actual = painted_rects(&actual);
+        assert_eq!(actual.len(), 128);
+        assert_eq!(actual, painted_rects(&control.paint()));
+        assert_eq!(actual[1].origin.x, width);
+        assert_eq!(constraints, 0);
+        assert!(cached < 5);
+    }
+}
+
+#[test]
+fn measured_offstage_child_lays_out_without_changing_its_siblings_then_reveals() {
+    use incular_widgets::Offstage;
+    let scene = |hidden, width| {
+        ltr(Column::new([
+            Widget::from(Offstage::new(swatch(width)).offstage(hidden)),
+            text("next", 14.),
+        ]))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(true, 10.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    let _ = tree.paint();
+    let (layouts, cached) = resize(&mut tree, 75.);
+    eprintln!("offstage resize: {layouts} laid out, {cached} cached visits");
+    assert_eq!(
+        tree.element_layout_size(swatch_id(&tree)),
+        Some(Size::new(75., 18.))
+    );
+    assert_eq!(geometry(&tree), fresh(scene(true, 75.)));
+    tree.update(root, scene(false, 75.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    assert_eq!(geometry(&tree), fresh(scene(false, 75.)));
+    assert_eq!(layouts, 1);
+}
+
+#[test]
+fn centered_fixed_box_repositions_its_child_without_revisiting_the_column() {
+    use incular_widgets::SizedOverflowBox;
+    let scene = |width| {
+        ltr(Column::new([
+            Widget::from(
+                SizedOverflowBox::new(Size::new(100., 30.), swatch(width))
+                    .alignment(Alignment::CENTER),
+            ),
+            text("next", 14.),
+        ]))
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(10.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    let x = tree.element_bounds(swatch_id(&tree)).unwrap().origin.x;
+    let (layouts, _) = resize(&mut tree, 80.);
+    assert_eq!(geometry(&tree), fresh(scene(80.)));
+    assert_eq!(
+        tree.element_bounds(swatch_id(&tree)).unwrap().origin.x,
+        x - 35.
+    );
+    assert_eq!(layouts, 2);
+}
+
+#[test]
+fn dependent_loose_wrappers_move_the_following_sibling() {
+    use incular_widgets::{OverflowBox, OverflowBoxFit};
+    for kind in 0..3 {
+        let scene = |width| {
+            let first: Widget = match kind {
+                0 => Align::new(Alignment::TOP_LEFT, swatch(width)).into(),
+                1 => OverflowBox::new(swatch(width))
+                    .alignment(Alignment::TOP_LEFT)
+                    .fit(OverflowBoxFit::DeferToChild)
+                    .into(),
+                _ => OverflowBox::new(swatch(width))
+                    .alignment(Alignment::TOP_LEFT)
+                    .fit(OverflowBoxFit::Max)
+                    .into(),
+            };
+            ltr(Row::new([first, text("next", 14.)]))
+        };
+        let mut tree = WidgetTree::new();
+        tree.mount(scene(10.)).unwrap();
+        tree.layout(bounds()).unwrap();
+        let before = geometry(&tree);
+        resize(&mut tree, 80.);
+        let after = geometry(&tree);
+        assert_eq!(after, fresh(scene(80.)));
+        assert_eq!(
+            after.last().unwrap().origin.x,
+            before.last().unwrap().origin.x + 70.
+        );
+    }
+}
+
+#[test]
+fn fixed_origin_still_propagates_a_changed_baseline_to_the_row() {
+    use incular_widgets::SizedOverflowBox;
+    let scene = |size| {
+        ltr(Row::new([
+            Widget::from(
+                SizedOverflowBox::new(Size::new(100., 60.), text("Ag", size))
+                    .alignment(Alignment::TOP_LEFT),
+            ),
+            text("next", 14.),
+        ])
+        .cross_axis_alignment(CrossAxisAlignment::Baseline))
+    };
+    let next = scene(36.);
+    let (tree, _) = update(scene(12.), &next);
+    let after = geometry(&tree);
+    assert_eq!(after, fresh(next));
+    assert!(after.last().unwrap().origin.y > fresh(scene(12.)).last().unwrap().origin.y);
+}
+
+#[test]
+fn bounded_top_left_alignment_still_reports_intrinsic_changes() {
+    let scene = |width| {
+        ltr(Center::new(IntrinsicWidth::new(Align::new(
+            Alignment::TOP_LEFT,
+            swatch(width),
+        ))))
+    };
+    let mut tree = WidgetTree::new();
+    tree.mount(scene(10.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    resize(&mut tree, 80.);
+    assert_eq!(geometry(&tree), fresh(scene(80.)));
+    assert_eq!(
+        tree.element_layout_size(swatch_id(&tree)).unwrap().width,
+        80.
+    );
+}
+
+fn painted_rects(list: &incular_rendering::DisplayList) -> Vec<Rect> {
+    use incular_rendering::PaintCommand;
+    let mut transforms = vec![incular_core::Transform::IDENTITY];
+    let mut rects = Vec::new();
+    for command in list.expanded().commands() {
+        match command {
+            PaintCommand::PushTransform { transform } => {
+                let current = *transforms.last().unwrap();
+                transforms.push(current.then(*transform));
+            }
+            PaintCommand::PopTransform => {
+                transforms.pop();
+            }
+            PaintCommand::Rect { rect, .. } => {
+                rects.push(transforms.last().unwrap().transform_rect_bbox(*rect));
+            }
+            _ => {}
+        }
+    }
+    rects
+}
+
+#[test]
+fn bounded_align_and_max_overflow_ignore_size_until_the_placement_changes() {
+    use incular_widgets::OverflowBox;
+    for overflow in [true, false] {
+        let scene = |width, alignment| -> Widget {
+            if overflow {
+                OverflowBox::new(swatch(width))
+                    .min_width(0.)
+                    .min_height(0.)
+                    .alignment(alignment)
+                    .into()
+            } else {
+                Align::new(alignment, swatch(width)).into()
+            }
+        };
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(scene(10., Alignment::TOP_LEFT)).unwrap();
+        tree.layout(bounds()).unwrap();
+        assert_eq!(resize(&mut tree, 80.).0, 1);
+        assert_eq!(geometry(&tree), fresh(scene(80., Alignment::TOP_LEFT)));
+        tree.update(swatch_id(&tree), swatch(35.)).unwrap();
+        tree.update(root, scene(35., Alignment::CENTER)).unwrap();
+        tree.layout(bounds()).unwrap();
+        assert_eq!(geometry(&tree), fresh(scene(35., Alignment::CENTER)));
+        resize(&mut tree, 50.);
+        assert_eq!(geometry(&tree), fresh(scene(50., Alignment::CENTER)));
+    }
+}
+
+#[test]
+fn loose_boundary_refreshes_semantics_and_discards_a_replaced_child() {
+    use incular_widgets::Semantics;
+    let scene = |width| {
+        Widget::from(Align::new(
+            Alignment::TOP_LEFT,
+            Semantics::new(Padding::all(0., swatch(width))).label("swatch"),
+        ))
+    };
+    let semantic_bounds = |tree: &mut WidgetTree| {
+        let _ = tree.paint();
+        tree.update_semantics();
+        tree.semantics()
+            .iter()
+            .find(|(_, node)| node.label.as_deref() == Some("swatch"))
+            .unwrap()
+            .1
+            .bounds
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(10.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    assert_eq!(semantic_bounds(&mut tree).size.width, 10.);
+    let (layouts, _) = resize(&mut tree, 80.);
+    assert_eq!(layouts, 2);
+    assert_eq!(semantic_bounds(&mut tree).size.width, 80.);
+    tree.update(swatch_id(&tree), swatch(55.)).unwrap();
+    let replacement = Widget::from(Align::new(
+        Alignment::TOP_LEFT,
+        Text::new("replacement").text_direction(TextDirection::Ltr),
+    ));
+    tree.update(root, replacement.clone()).unwrap();
+    tree.layout(bounds()).unwrap();
+    assert_eq!(geometry(&tree), fresh(replacement));
+    let _ = tree.paint();
+    tree.update_semantics();
+    assert!(
+        !tree
+            .semantics()
+            .iter()
+            .any(|(_, node)| node.label.as_deref() == Some("swatch"))
+    );
+}
+
+#[test]
+fn pending_loose_resize_does_not_mask_a_positioned_parent_data_change() {
+    use incular_widgets::SizedOverflowBox;
+    let scene = |left, width| {
+        ltr(Stack::new([Widget::from(
+            Positioned::new(
+                SizedOverflowBox::new(Size::new(100., 30.), swatch(width))
+                    .alignment(Alignment::TOP_LEFT),
+            )
+            .left(left)
+            .top(15.),
+        )]))
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(10., 20.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    tree.update(swatch_id(&tree), swatch(70.)).unwrap();
+    tree.update(root, scene(125., 70.)).unwrap();
+    tree.layout(bounds()).unwrap();
+    assert_eq!(geometry(&tree), fresh(scene(125., 70.)));
+    let leaf = tree.element_bounds(swatch_id(&tree)).unwrap();
+    assert_eq!(leaf.origin.x, 125.);
+    assert_eq!(leaf.size.width, 70.);
 }

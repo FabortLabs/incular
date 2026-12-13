@@ -715,9 +715,22 @@ impl WidgetTree {
                 return Err(error);
             }
             let node = self.render_live(id, "relayout boundary must remain live");
-            if parent_visible_layout(node) != before
+            let after = parent_visible_layout(node);
+            if after != before
                 && let Some(parent) = node.parent
             {
+                match child_layout_use(self.render_live(parent, "boundary parent must remain live"))
+                {
+                    ChildLayoutUse::Ignored => continue,
+                    ChildLayoutUse::Paint => {
+                        if after.0 != before.0 {
+                            self.mark_render_paint(parent);
+                        }
+                        continue;
+                    }
+                    ChildLayoutUse::Baselines if after.1 == before.1 => continue,
+                    _ => {}
+                }
                 self.mark_render_dirty(parent, DirtyFlags::LAYOUT, true);
                 escalated = true;
             }
@@ -725,19 +738,26 @@ impl WidgetTree {
         Ok(escalated)
     }
 
-    /// Flutter's relayout boundary rule: tight constraints fix a node's
-    /// size, so its parent reads nothing new when it lays out again, unless
-    /// a probe read the node or one of its ancestors. That reader may
-    /// depend on more than the size. A changed baseline is caught after the
-    /// boundary's layout (`flush_layout_boundaries`).
+    /// Stop when the node's outer size is fixed, or the parent does
+    /// not use that size in layout. Probes can read more than geometry;
+    /// always report to them. Check baselines again after layout.
     fn is_relayout_boundary(&self, id: RenderObjectId) -> bool {
         let Some(node) = self.renders.get(id.0) else {
             return false;
         };
-        let tight = node.constraints.is_some_and(|bounds| {
-            bounds.min_width() == bounds.max_width() && bounds.min_height() == bounds.max_height()
-        });
-        if !tight || node.parked || node.parent.is_none() {
+        let (Some(bounds), Some(parent)) = (node.constraints, node.parent) else {
+            return false;
+        };
+        let tight =
+            bounds.min_width() == bounds.max_width() && bounds.min_height() == bounds.max_height();
+        if node.parked
+            || (!tight
+                && fixed_alignment(node).is_none()
+                && matches!(
+                    child_layout_use(self.render_live(parent, "layout parent must remain live")),
+                    ChildLayoutUse::Geometry
+                ))
+        {
             return false;
         }
         let mut current = node.parent;
@@ -3858,6 +3878,53 @@ fn advanced_viewport_size(constraints: Constraints) -> Size {
         constraints.min_height()
     };
     constraints.constrain(Size::new(width, height))
+}
+
+/// The aligned box has a fixed outer size under these constraints.
+/// Unless aligned to the physical origin it still has to place its child.
+fn fixed_alignment(node: &RenderNode) -> Option<Alignment> {
+    let bounds = node.constraints?;
+    match node.object.kind() {
+        RenderKind::SizedOverflow { alignment, .. } => Some(*alignment),
+        RenderKind::Align {
+            alignment,
+            width_factor: None,
+            height_factor: None,
+        }
+        | RenderKind::Overflow {
+            alignment,
+            fit: OverflowBoxFit::Max,
+            ..
+        } if bounds.is_width_bounded() && bounds.is_height_bounded() => Some(*alignment),
+        _ => None,
+    }
+}
+
+enum ChildLayoutUse {
+    Geometry,
+    Baselines,
+    Paint,
+    Ignored,
+}
+
+/// Mirror layout/behavior for built-ins with a known child contract.
+/// Unknown delegates, parent data and size-dependent placement stay on
+/// the ordinary path. Re-evaluate on flush rather than caching an edge
+/// across reconciliation or reparenting.
+fn child_layout_use(parent: &RenderNode) -> ChildLayoutUse {
+    match parent.object.kind() {
+        RenderKind::CustomLayout {
+            delegate: crate::custom_layout::CustomLayoutDelegate::Flow(_),
+        } => ChildLayoutUse::Paint,
+        RenderKind::Visibility {
+            visible: false,
+            maintain_size: false,
+            skip_hidden_measure: false,
+            ..
+        } => ChildLayoutUse::Ignored,
+        _ if fixed_alignment(parent) == Some(Alignment::TOP_LEFT) => ChildLayoutUse::Baselines,
+        _ => ChildLayoutUse::Geometry,
+    }
 }
 
 /// What a parent reads from a laid-out child under unchanged constraints.
