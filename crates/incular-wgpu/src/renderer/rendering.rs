@@ -76,12 +76,6 @@ impl WgpuRenderer {
             create_composite_buffer(&self.device, self.composite_instance_capacity);
         true
     }
-    /// One counted queue write for per-frame instance data.
-    pub(super) fn write_counted(&mut self, buffer: wgpu::Buffer, offset: u64, data: &[u8]) {
-        self.counters.buffer_uploads += 1;
-        self.counters.buffer_upload_bytes += data.len() as u64;
-        self.uploads.write(&self.queue, &buffer, offset, data);
-    }
     /// The buffer of instance stream `index`, in the order
     /// [`Self::upload_instance_data`] packs them.
     fn stream_buffer(&self, index: usize) -> &wgpu::Buffer {
@@ -150,25 +144,22 @@ impl WgpuRenderer {
         }
         let buffer = self.stream_buffer(index).clone();
         let end = offset + data.len() as u64;
-        // A buffer that holds these bytes at the start already, from the
-        // last frame, needs no write.
-        let reused = offset == 0
-            && self.instance_uploaded_to[index].as_ref() == Some(&buffer)
-            && self.instance_uploaded[index].starts_with(data);
-        if reused {
+        self.instance_staging_peak[index] = self.instance_staging_peak[index].max(data.len());
+        self.instance_shadow_peak[index] = self.instance_shadow_peak[index].max(end as usize);
+        let known = &mut self.instance_uploaded[index];
+        if self.instance_uploaded_to[index].as_ref() != Some(&buffer) {
+            debug_assert_eq!(offset, 0);
+            known.clear();
+            self.instance_uploaded_to[index] = Some(buffer.clone());
+        }
+        let dirty = super::instance_stream::update(known, offset as usize, data);
+        if dirty.is_empty() {
             self.counters.instance_uploads_reused += 1;
         } else {
-            self.write_counted(buffer.clone(), offset, data);
-            if offset == 0 {
-                // Swapped rather than copied: the record costs nothing.
-                std::mem::swap(data, &mut self.instance_uploaded[index]);
-                data.clear();
-                self.instance_uploaded_to[index] = Some(buffer.clone());
-            } else {
-                // Only the prefix before this write is still known.
-                let known = &mut self.instance_uploaded[index];
-                known.truncate(known.len().min(offset as usize));
-            }
+            self.counters.buffer_uploads += 1;
+            self.counters.buffer_upload_bytes += dirty.len() as u64;
+            self.uploads
+                .write(&self.queue, &buffer, dirty.start as u64, &known[dirty]);
         }
         self.instance_cursor[index] = (Some(buffer), end);
         offset
@@ -266,7 +257,6 @@ impl WgpuRenderer {
         }
         let mut bases = [0; 6];
         for (index, data) in streams.iter_mut().enumerate() {
-            self.instance_staging_peak[index] = self.instance_staging_peak[index].max(data.len());
             if !data.is_empty() {
                 bases[index] = self.append_stream(index, data);
             }
@@ -287,25 +277,28 @@ impl WgpuRenderer {
         self.composite_upload = data;
         start..start + std::mem::size_of::<GpuCompositeInstance>() as u64
     }
-    /// Releases staging a frame no longer needs. Offscreen groups and the
-    /// main pass share the staging vectors, so the largest upload of the
-    /// frame decides, not the last one: one unusually large frame must not
-    /// pin its staging forever, and a small group upload must not shrink
-    /// what the main pass packs again next frame.
+    /// Staging needs the largest individual pass; the shadow must cover
+    /// all passes up to a submission. Trim independently so many small
+    /// passes cannot pin a large staging allocation from an earlier frame.
     pub(super) fn trim_instance_staging(&mut self) {
-        for ((data, uploaded), peak) in self
+        for (data, peak) in self
             .instance_staging
             .iter_mut()
-            .zip(&mut self.instance_uploaded)
             .zip(&mut self.instance_staging_peak)
         {
             if data.capacity() > STAGING_RETAIN_BYTES && data.capacity() / 4 > *peak {
                 data.clear();
                 data.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
             }
+            *peak = 0;
+        }
+        for (uploaded, peak) in self
+            .instance_uploaded
+            .iter_mut()
+            .zip(&mut self.instance_shadow_peak)
+        {
             if uploaded.capacity() > STAGING_RETAIN_BYTES && uploaded.capacity() / 4 > *peak {
-                // A truncated record is still a prefix of what the buffer
-                // holds, which is all the reuse test needs.
+                // A truncated record is still a known prefix.
                 uploaded.truncate(*peak);
                 uploaded.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
             }

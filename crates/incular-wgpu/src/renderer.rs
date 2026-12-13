@@ -10,6 +10,7 @@ mod frame_commands;
 mod glyph_prefetch;
 #[cfg(not(incular_d3d11))]
 mod image_mips;
+mod instance_stream;
 mod layer_images;
 mod lowering;
 mod matrix_filter;

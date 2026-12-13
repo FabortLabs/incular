@@ -194,12 +194,11 @@ pub struct WgpuRenderer {
     /// CPU staging for the six per-frame instance streams, kept between
     /// uploads so packing a frame reuses last frame's storage.
     pub(super) instance_staging: [Vec<u8>; 6],
-    /// Largest upload of each stream in the current frame.
+    /// Largest individual packed pass and largest submission extent.
     pub(super) instance_staging_peak: [usize; 6],
-    /// The bytes last written to each stream's buffer, and that buffer.
-    /// A stream packed to the same bytes for the same buffer is not
-    /// uploaded again. Swapped with the staging vector on every upload, so
-    /// it costs no copy.
+    pub(super) instance_shadow_peak: [usize; 6],
+    /// Known prefix of each stream and the buffer it belongs to. A single
+    /// shadow covers every pass, even when the pass boundaries move.
     pub(super) instance_uploaded: [Vec<u8>; 6],
     pub(super) instance_uploaded_to: [Option<wgpu::Buffer>; 6],
     /// Where each stream's next upload goes, and the buffer that offset is
@@ -569,6 +568,7 @@ impl WgpuRenderer {
             picture_batches: PictureBatches::default(),
             instance_staging: Default::default(),
             instance_staging_peak: [0; 6],
+            instance_shadow_peak: [0; 6],
             instance_uploaded: Default::default(),
             instance_uploaded_to: Default::default(),
             instance_cursor: Default::default(),
