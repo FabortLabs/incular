@@ -240,3 +240,181 @@ fn nothing_is_handed_out_without_a_clip() {
     tree.set_root(far);
     assert!(tree.flatten().prefetch_pictures().is_empty());
 }
+
+fn first_color(scene: &DisplayList) -> u8 {
+    match scene.prefetch_pictures()[0].picture().commands() {
+        [PaintCommand::Rect { color, .. }] => color.red,
+        commands => panic!("unexpected commands {commands:?}"),
+    }
+}
+
+#[test]
+fn direction_survives_slot_promotion_and_idle_and_reverses_after_overscan() {
+    for nested in [false, true] {
+        let mut list = List::new(nested);
+        list.scroll_to(405.);
+        assert_eq!(first_color(&list.tree.flatten()), 45);
+        list.scroll_to(395.);
+        let reverse = list.tree.flatten();
+        // The promoted slot records rows starting at y=375, so row 36
+        // is the nearest row beyond the upper overscan.
+        assert_eq!(first_color(&reverse), 36);
+        // Rewalk a stationary list, rather than taking the no-change path.
+        assert!(list.tree.mark_layer_needs_composition(list.scroll));
+        let idle = list.tree.flatten();
+        assert_eq!(reverse.revision(), idle.revision());
+        assert_eq!(
+            reverse.prefetch_pictures().as_ptr(),
+            idle.prefetch_pictures().as_ptr()
+        );
+        list.scroll_to(435.);
+        let forward = list.tree.flatten();
+        let y = forward.prefetch_pictures()[0]
+            .transform()
+            .translation_offset()
+            .y;
+        assert!(y > 40., "approaching lower edge, including overscan: {y}");
+    }
+}
+
+fn strip(
+    tree: &mut LayerTree,
+    horizontal: bool,
+    reversed: bool,
+    tag: u8,
+    initial: Transform,
+) -> (LayerId, LayerId) {
+    let scroll = tree.create_transform(initial);
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(8., 8.));
+    let mut children: Vec<_> = (0..60)
+        .map(|index| {
+            let mut picture = DisplayList::new();
+            picture.push(PaintCommand::Rect {
+                rect: bounds,
+                color: Color::rgba(tag + index, 0, 0, 255),
+            });
+            let picture = tree.create_picture(picture, bounds);
+            let pos = f32::from(index) * 10. + 1.;
+            let offset = if horizontal {
+                Offset::new(pos, 1.)
+            } else {
+                Offset::new(1., pos)
+            };
+            let row = tree.create_transform(Transform::translation(offset));
+            tree.set_children(row, vec![picture]);
+            row
+        })
+        .collect();
+    if reversed {
+        children.reverse();
+    }
+    tree.set_children(scroll, children);
+    let clip = tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)));
+    tree.set_children(clip, vec![scroll]);
+    (clip, scroll)
+}
+
+#[test]
+fn horizontal_vertical_reverse_and_mirror_prepare_the_approaching_edge() {
+    for horizontal in [false, true] {
+        for reversed in [false, true] {
+            for mirrored in [false, true] {
+                for toward_start in [false, true] {
+                    let mut tree = LayerTree::new();
+                    let place = |offset: f32| {
+                        let shift = if mirrored { 40. + offset } else { -offset };
+                        let scale = if mirrored { -1. } else { 1. };
+                        if horizontal {
+                            Transform::translation(Offset::new(shift, 0.))
+                                .then(Transform::scale_non_uniform(scale, 1.))
+                        } else {
+                            Transform::translation(Offset::new(0., shift))
+                                .then(Transform::scale_non_uniform(1., scale))
+                        }
+                    };
+                    let initial = place(if toward_start { 260. } else { 240. });
+                    let (clip, scroll) = strip(&mut tree, horizontal, reversed, 0, initial);
+                    tree.set_root(clip);
+                    let _ = tree.flatten();
+                    tree.update_transform(scroll, place(250.));
+                    let scene = tree.flatten();
+                    let expected = if toward_start { 24 } else { 29 };
+                    assert_eq!(
+                        first_color(&scene),
+                        expected,
+                        "horizontal={horizontal}, reversed={reversed}, mirrored={mirrored}, toward_start={toward_start}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn separate_viewports_predict_independently_and_resize_resets_direction() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let (a, sa) = strip(
+        &mut tree,
+        false,
+        false,
+        0,
+        Transform::translation(Offset::new(0., -270.)),
+    );
+    let (b, sb) = strip(
+        &mut tree,
+        true,
+        false,
+        100,
+        Transform::translation(Offset::new(-230., 0.)),
+    );
+    tree.set_children(root, vec![a, b]);
+    tree.set_root(root);
+    let _ = tree.flatten();
+    tree.update_transform(sa, Transform::translation(Offset::new(0., -250.)));
+    tree.update_transform(sb, Transform::translation(Offset::new(-250., 0.)));
+    let scene = tree.flatten();
+    assert_eq!(first_color(&scene), 24);
+    let second = scene
+        .prefetch_pictures()
+        .iter()
+        .find_map(|p| match p.picture().commands() {
+            [PaintCommand::Rect { color, .. }] if color.red >= 100 => Some(color.red),
+            _ => None,
+        });
+    assert_eq!(second, Some(129));
+    tree.update_clip(a, Rect::from_origin_size(Offset::ZERO, Size::new(40., 50.)));
+    assert_eq!(first_color(&tree.flatten()), 30);
+}
+
+#[test]
+fn an_approaching_edge_can_use_the_entire_picture_budget() {
+    let mut tree = LayerTree::new();
+    let scroll = tree.create_transform(Transform::translation(Offset::new(0., -303.)));
+    let rows = (0..220_u8)
+        .map(|i| {
+            let rect =
+                Rect::from_origin_size(Offset::new(1., 3. * f32::from(i) + 1.), Size::new(10., 1.));
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::Rect {
+                rect,
+                color: Color::rgba(i, 0, 0, 255),
+            });
+            tree.create_picture(list, rect)
+        })
+        .collect();
+    tree.set_children(scroll, rows);
+    let clip = tree.create_clip_rect(viewport());
+    tree.set_children(clip, vec![scroll]);
+    tree.set_root(clip);
+    let _ = tree.flatten();
+    tree.update_transform(scroll, Transform::translation(Offset::new(0., -300.)));
+    let scene = tree.flatten();
+    assert_eq!(scene.prefetch_pictures().len(), 64);
+    for (picture, expected) in scene.prefetch_pictures().iter().zip((36..100).rev()) {
+        let [PaintCommand::Rect { color, .. }] = picture.picture().commands() else {
+            panic!("expected a single row")
+        };
+        assert_eq!(color.red, expected);
+    }
+}

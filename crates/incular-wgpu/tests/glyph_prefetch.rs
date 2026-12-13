@@ -302,4 +302,58 @@ mod renderer {
             "DPI change restarted the run"
         );
     }
+    #[test]
+    fn reversing_a_list_prepares_the_approaching_row_before_a_busy_trailing_row() {
+        let Some(mut gpu) = renderer() else { return };
+        let mut text = TextEngine::new();
+        let mut tree = LayerTree::new();
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(200., ROW - 2.));
+        // A long row behind the scroll consumes all 2,048 lookups if visited
+        // first. The next approaching row needs masks not used anywhere else.
+        let normal = layout(&mut text, "A", 14.);
+        let distinct = layout(&mut text, "Z", 14.);
+        let approaching = layout(&mut text, "BCDEFGHIJK", 14.);
+        let busy = layout(&mut text, &"A".repeat(2048), 14.);
+        let rows = (0..80)
+            .map(|i| {
+                let layout = match i {
+                    39 => &approaching,
+                    40 => &distinct,
+                    43 => &busy,
+                    _ => &normal,
+                };
+                let mut list = DisplayList::new();
+                list.push(PaintCommand::GlyphRun {
+                    run: layout.lines[0].runs[0].clone(),
+                    color: Color::BLACK,
+                });
+                let picture = tree.create_picture(list, bounds);
+                let row = tree
+                    .create_transform(Transform::translation(Offset::new(0., i as f32 * ROW + 1.)));
+                tree.set_children(row, vec![picture]);
+                row
+            })
+            .collect();
+        let scroll = tree.create_transform(Transform::translation(Offset::new(0., -41. * ROW)));
+        tree.set_children(scroll, rows);
+        let clip =
+            tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(200., 40.)));
+        tree.set_children(clip, vec![scroll]);
+        tree.set_root(clip);
+        let late = incular_wgpu::PrefetchBudget::until(incular_core::time::Instant::now());
+        gpu.render_with_budget(&tree.flatten(), 1., late).unwrap();
+        assert_eq!(gpu.counters().glyphs_prefetched, 0);
+        frame(&mut gpu, &mut tree, scroll, 40.);
+        let prepared = gpu.counters().glyphs_prefetched;
+        gpu.request_capture();
+        let misses = frame(&mut gpu, &mut tree, scroll, 39.);
+        let warm = gpu.take_capture().unwrap().unwrap().rgba8;
+        let Some(mut cold) = renderer() else { return };
+        cold.request_capture();
+        cold.render_with_budget(&tree.flatten(), 1., late).unwrap();
+        assert_eq!(warm, cold.take_capture().unwrap().unwrap().rgba8);
+        eprintln!("approaching row: prepared {prepared}, visible misses {misses}");
+        assert!(prepared >= 10);
+        assert_eq!(misses, 0);
+    }
 }

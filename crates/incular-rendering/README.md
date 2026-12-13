@@ -95,6 +95,17 @@ Scenes holding slots, leaders or followers are walked whole, since their
 output depends on state outside the subtree being walked, as is content
 inside a projective transform or recorded in a rotated filter's raster axes.
 
+For lists with at least 32 cullable children ordered along an axis, the
+compositor uses both increasing and decreasing bounds to find the visible
+range. Relative motion between the viewport and its content determines
+which neighbours enter the 64-picture prefetch list first. Each list
+remembers its own direction between structural flattens. A stationary
+viewport keeps the last order; a change of scale, axis or viewport extent
+starts again in child order. A slot-only move reuses the recording until
+the next structural flatten. Prefetch hints do not change paint order,
+the scene revision or the clip. The renderer may defer their glyph work
+when a visible frame needs the time.
+
 ## Retained opacity isolation
 
 `LayerTree` also retains an `Opacity` isolation layer. It owns only a
