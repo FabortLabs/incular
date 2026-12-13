@@ -511,6 +511,10 @@ struct ElementScrollingState {
     /// Parallel to `children` for a sliver viewport. IDs are viewport-scoped
     /// and remain stable while the cache window moves.
     sliver_child_ids: Vec<SliverChildId>,
+    /// [`crate::scrolling::sliver_paint_slots`] of `sliver_child_ids`, kept
+    /// with them: pointer hit tests, paint and child syncs all read it, and
+    /// deriving it scans every child.
+    sliver_paint_slots: Option<Box<[usize]>>,
     /// Parallel to `children` for a sliver viewport. This is separate from
     /// the retained identity because reorderable and grid slivers may use a
     /// stable row/item ID while their accessibility position is different.
@@ -530,6 +534,24 @@ struct ElementScrollingState {
     /// Last consumed wheel-controller revision, mirroring
     /// `sliver_scroll_revision`.
     wheel_scroll_revision: u64,
+}
+
+impl ElementScrollingState {
+    /// Replaces the sliver ids and the paint order derived from them.
+    fn set_sliver_child_ids(&mut self, ids: Vec<SliverChildId>) {
+        self.sliver_paint_slots = crate::scrolling::sliver_paint_slots(&ids);
+        self.sliver_child_ids = ids;
+    }
+
+    fn clear_sliver_child_ids(&mut self) {
+        self.sliver_child_ids.clear();
+        self.sliver_paint_slots = None;
+    }
+
+    fn remove_sliver_child_id(&mut self, position: usize) {
+        self.sliver_child_ids.remove(position);
+        self.sliver_paint_slots = crate::scrolling::sliver_paint_slots(&self.sliver_child_ids);
+    }
 }
 
 /// Full scope paths and physical column counts for packed grids. Reuse
@@ -662,6 +684,21 @@ impl Element {
         self.scrolling_state
             .as_ref()
             .map_or(&[], |state| &state.sliver_child_ids)
+    }
+
+    /// Paint order of a sliver viewport's children under `order`, as slots
+    /// into `children`; `None` when they paint in child order.
+    fn sliver_paint_slots(&self, order: crate::scrolling::SliverPaintOrder) -> Option<&[usize]> {
+        if order == crate::scrolling::SliverPaintOrder::LastIsTop {
+            return None;
+        }
+        let state = self.scrolling_state.as_ref()?;
+        debug_assert_eq!(
+            state.sliver_paint_slots,
+            crate::scrolling::sliver_paint_slots(&state.sliver_child_ids),
+            "sliver paint slots are kept with the ids they order"
+        );
+        state.sliver_paint_slots.as_deref()
     }
 
     fn sliver_child_semantic_indices(&self) -> &[Option<usize>] {

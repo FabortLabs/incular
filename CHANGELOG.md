@@ -11,6 +11,13 @@ a version and date when publishing.
   it painted. A frame that repaints one of 1,000 texts in a column takes
   about 102k instructions instead of 189k; its paint work falls from about
   126k to 40k (callgrind, `crates/incular-runtime/benches/frame_phases.rs`).
+- Pointer events over a scroll view built from slivers no longer cost a
+  pass over every row. Each hit test re-derived the viewport's sliver paint
+  order, scanning all children and, with more than one sliver, copying and
+  sorting them; the order is now kept with the children when they change.
+  A pointer hit on a 2,000-row list takes about 2.3k instructions instead of
+  18.3k, and under a pinned header about 3.0k instead of 140k (callgrind,
+  `benches/hit_test.rs`).
 - Moving the caret, extending a selection and deleting a character in long
   text fields now scan from a nearby grapheme boundary when possible.
 - Added synchronous and awaitable typed asset loading, including shared font
@@ -37,6 +44,15 @@ a version and date when publishing.
   ambient text direction once per batch of new rows instead of once per
   row. A 40 px step takes about 10% fewer instructions per frame and a
   3 px step about 9% fewer (`benches/scroll_frame.rs`, callgrind).
+- Scrolling a list while its rows change redraws only the rows that
+  changed. The compositor used to walk every row of a scrolled list again
+  whenever anything inside it changed, because the scroll offset moved each
+  row's position. It now keeps the list where it was recorded and moves it
+  through the slot table, so unchanged rows are copied from the last frame,
+  and removing a row no longer makes every other row walk again. A 3 px
+  step takes about 5% fewer instructions per frame and a 40 px step about
+  5% fewer; a page step, where every row changes, is unchanged
+  (`benches/scroll_frame.rs`, callgrind).
 
 ## 0.1.6 — 2026-12-12
 
