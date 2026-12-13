@@ -61,6 +61,12 @@ impl CommandSlot {
         commands.open.is_none() && commands.finished.is_empty()
     }
 
+    /// An empty slot alone does not rule out an encoder still on loan.
+    /// Every lease holds a clone; the renderer owns the only other handle.
+    pub(super) fn fully_submitted(&self) -> bool {
+        Arc::strong_count(&self.0) == 1 && self.is_empty()
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, FrameCommands> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

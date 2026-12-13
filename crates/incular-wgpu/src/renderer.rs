@@ -15,6 +15,8 @@ mod layer_images;
 mod lowering;
 mod matrix_filter;
 mod memory;
+mod mesh_arena;
+mod mesh_ranges;
 mod morphology;
 mod picture_cache;
 use picture_cache::PictureBatches;

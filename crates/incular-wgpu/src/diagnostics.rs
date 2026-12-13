@@ -182,6 +182,14 @@ pub struct GpuCounters {
     pub path_gpu_cache_misses: u64,
     pub path_gpu_uploads: u64,
     pub path_gpu_evictions: u64,
+    /// Cumulative physical mesh buffers created, including oversized meshes.
+    pub path_buffer_allocations: u64,
+    /// Live physical buffers and their capacity versus occupied mesh bytes.
+    pub path_buffers: u64,
+    pub path_buffer_bytes: u64,
+    pub path_mesh_bytes: u64,
+    pub path_vertex_buffer_binds: u64,
+    pub path_index_buffer_binds: u64,
     pub path_draw_calls: u64,
     /// Path batches drawn as extra instances of the previous path draw
     /// (same mesh, gradient and clip) instead of a draw call of their own.

@@ -277,13 +277,24 @@ same compositor/DPI path as other paint commands.
 
 Paths use a retained two-stage cache owned by this crate. An immutable
 `PathId` plus fill rule, or stroke width/cap/join/miter-limit, keys local Lyon
-tessellation. The resulting local `[f32; 2]` vertices and u32 GPU indices are
-uploaded once into retained vertex/index buffers; translation and solid paint
-color are per-draw instance data, so moving or recoloring an icon does not
-retessellate or reupload it. GPU path meshes unused for 600 submitted frames
-are evicted while the CPU mesh remains available for a later reupload. Ordered
-path batches preserve interleaving with rectangles, rounded rectangles, images,
-and text, and honor the current rectangular scissor clip.
+tessellation. Paths and stencil masks share pages of interleaved vertices;
+Canvas triangle lists have their own vertex stride and share the same u32
+index pages. A vertex page holds up to 64 KiB, an index page 32 KiB, each
+rounded down to a whole stride and capped by the device. Larger legal ranges
+get dedicated storage. Local indices stay unchanged: consecutive draws bind
+a page once and use the mesh's first index and base vertex, or a vertex
+slice on adapters without base-vertex support. Quads and pass boundaries
+reset vertex bindings. Draw and clip order do not change.
+
+Translation and paint are per-instance. Meshes age after lowered frames
+and submitted layer captures, not slot-only redraws. The cache retires both
+CPU and GPU entries after 600 unused epochs, or at idle trim if not used
+in the last epoch. Only a fully submitted encoder set can release ranges:
+subsequent writes are ordered after previous readers on the same queue.
+Adjacent holes coalesce and empty pages are dropped. `GpuCounters` separates
+logical uploads and `path_mesh_bytes` from physical `path_buffer_allocations`,
+live `path_buffers` and `path_buffer_bytes`. The `mesh_arena_frames` bench
+cycles through 256, 32 and zero new meshes per capture.
 
 Path fill and stroke are implemented through Lyon and the GPU path pipeline;
 quadratic and cubic verbs, fill rules, caps, joins, and miter limits are passed

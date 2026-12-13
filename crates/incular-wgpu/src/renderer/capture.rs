@@ -242,6 +242,8 @@ impl WgpuRenderer {
         self.frame_pinned_glyph_pages.clear();
         self.shared.release_glyph_frame_protection();
 
+        // A capture-only renderer also needs to age its mesh pages.
+        self.evict_unused_path_meshes();
         let target = rasterized.map_err(|error| error.to_string())?;
         Ok(self.owned_layer_image(target))
     }

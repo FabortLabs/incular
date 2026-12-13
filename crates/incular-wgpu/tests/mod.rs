@@ -124,6 +124,8 @@ mod lazy_glyph_rasterization;
 mod matrix_filter_ink;
 #[path = "memory_report.rs"]
 mod memory_report;
+#[path = "mesh_arenas.rs"]
+mod mesh_arenas;
 #[path = "parsed_font_retention.rs"]
 mod parsed_font_retention;
 #[path = "path_meshes.rs"]

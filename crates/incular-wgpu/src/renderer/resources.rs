@@ -525,7 +525,7 @@ impl WgpuRenderer {
 
     /// The retained path of a rectangle or oval of `size` at the origin.
     pub(super) fn shape_path(&mut self, oval: bool, size: Size) -> std::sync::Arc<Path> {
-        let frame = self.counters.frames;
+        let frame = self.mesh_arena.epoch;
         let entry = self
             .shape_paths
             .entry(ShapePathKey {
@@ -610,34 +610,24 @@ impl WgpuRenderer {
             }
         };
         if let Some(gpu) = self.gpu_path_cache.get_mut(&key) {
-            gpu.last_used_frame = self.counters.frames;
+            gpu.last_used_frame = self.mesh_arena.epoch;
             self.counters.path_gpu_cache_hits += 1;
             return true;
         }
-        let vertices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("incular retained path vertices"),
-                contents: bytemuck::cast_slice(&mesh.gpu_vertices()),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let indices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("incular retained path indices"),
-                contents: bytemuck::cast_slice(&mesh.indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-        self.gpu_path_cache.insert(
-            key,
-            GpuPathMesh {
-                vertices,
-                indices,
-                index_count: mesh.indices.len() as u32,
-                bounds: mesh_bounds(&mesh.vertices),
-                last_used_frame: self.counters.frames,
-            },
-        );
+        let Some(gpu) = self.mesh_arena.upload(
+            &self.device,
+            &self.queue,
+            &mut self.uploads,
+            super::mesh_arena::MeshVertices::Path(&mesh.gpu_vertices()),
+            &mesh.indices,
+            mesh_bounds(&mesh.vertices),
+        ) else {
+            // A request beyond the device limit has no GPU cache entry
+            // to retire its CPU copy later.
+            self.cpu_path_cache.remove(&key);
+            return false;
+        };
+        self.gpu_path_cache.insert(key, gpu);
         self.counters.path_gpu_cache_misses += 1;
         self.counters.path_gpu_uploads += 1;
         true
@@ -661,7 +651,7 @@ impl WgpuRenderer {
             return false;
         }
         if let Some(mesh) = self.gpu_path_cache.get_mut(&key) {
-            mesh.last_used_frame = self.counters.frames;
+            mesh.last_used_frame = self.mesh_arena.epoch;
             self.counters.path_gpu_cache_hits += 1;
             return true;
         }
@@ -697,35 +687,22 @@ impl WgpuRenderer {
             }
             raster_indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
         }
-        let vertices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("incular solid mesh vertices"),
-                contents: bytemuck::cast_slice(&packed),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
-        let indices = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("incular solid mesh indices"),
-                contents: bytemuck::cast_slice(&raster_indices),
-                usage: wgpu::BufferUsages::INDEX,
-            });
-        self.gpu_path_cache.insert(
-            key,
-            GpuPathMesh {
-                vertices,
-                indices,
-                index_count: raster_indices.len() as u32,
-                bounds: mesh_bounds(
-                    &packed
-                        .iter()
-                        .flat_map(|vertex| vertex.points)
-                        .collect::<Vec<_>>(),
-                ),
-                last_used_frame: self.counters.frames,
-            },
-        );
+        let Some(gpu) = self.mesh_arena.upload(
+            &self.device,
+            &self.queue,
+            &mut self.uploads,
+            super::mesh_arena::MeshVertices::Canvas(&packed),
+            &raster_indices,
+            mesh_bounds(
+                &packed
+                    .iter()
+                    .flat_map(|vertex| vertex.points)
+                    .collect::<Vec<_>>(),
+            ),
+        ) else {
+            return false;
+        };
+        self.gpu_path_cache.insert(key, gpu);
         self.counters.path_gpu_cache_misses += 1;
         self.counters.path_gpu_uploads += 1;
         true
@@ -916,22 +893,43 @@ impl WgpuRenderer {
             .set_glyph_page_budget(max_pages, &self.frame_pinned_glyph_pages);
     }
     pub(super) fn evict_unused_path_meshes(&mut self) {
-        let frame = self.counters.frames;
+        self.mesh_arena.epoch = self.mesh_arena.epoch.saturating_add(1);
+        if self.mesh_arena.epoch > PATH_CACHE_MAX_UNUSED_FRAMES {
+            self.trim_path_meshes(PATH_CACHE_MAX_UNUSED_FRAMES);
+        }
+    }
+
+    pub(super) fn trim_path_meshes(&mut self, age: u64) {
+        // All encoded readers must have reached queue.submit (D3D11:
+        // ExecuteCommandList) before a later write can reuse their bytes.
+        // Queue ordering then protects in-flight readers without a GPU wait.
+        if !self.commands.fully_submitted() {
+            return;
+        }
+        let frame = self.mesh_arena.epoch;
         let before = self.gpu_path_cache.len();
         // A mesh leaves both caches together: the CPU copy only ever backs
         // its GPU buffers, and a path that returns is tessellated again.
         let cpu = &mut self.cpu_path_cache;
         self.gpu_path_cache.retain(|key, mesh| {
-            let keep = frame.saturating_sub(mesh.last_used_frame) <= PATH_CACHE_MAX_UNUSED_FRAMES;
+            let keep = frame.saturating_sub(mesh.last_used_frame) <= age;
             if !keep {
+                self.mesh_arena.release(mesh);
                 cpu.remove(key);
             }
             keep
         });
-        self.shape_paths.retain(|_, shape| {
-            frame.saturating_sub(shape.last_used_frame) <= PATH_CACHE_MAX_UNUSED_FRAMES
-        });
-        self.counters.path_gpu_evictions += (before - self.gpu_path_cache.len()) as u64;
+        self.shape_paths
+            .retain(|_, shape| frame.saturating_sub(shape.last_used_frame) <= age);
+        let removed = before - self.gpu_path_cache.len();
+        self.counters.path_gpu_evictions += removed as u64;
+        // A run of headless captures can outlive a retained window scene.
+        // Do not replay any cached draw whose mesh was just evicted.
+        if removed > 0 && self.slots.key.is_some() && self.slots.batches.iter().any(|batch| {
+            matches!(batch, DrawBatch::Path { key, .. } | DrawBatch::StencilPath { key, .. } if !self.gpu_path_cache.contains_key(key))
+        }) {
+            self.slots.key = None;
+        }
     }
     pub(super) fn evict_unused_gradients(&mut self) {
         let dropped = self
