@@ -3175,6 +3175,7 @@ impl WidgetTree {
             let selection_overlay = propagate_layout
                 && needs_layout
                 && self.is_selection_accessory_layout_boundary(render);
+            self.paint_marks += u64::from(needs_paint);
             let node = self.render_live_mut(render, "dirty propagation render must remain live");
             node.dirty.insert(flags);
             // Every node that receives PAINT must lead the paint pass to it.
@@ -3331,6 +3332,7 @@ impl WidgetTree {
                 break;
             }
             node.subtree_needs_paint = true;
+            self.paint_marks += 1;
             current = node.parent;
         }
     }

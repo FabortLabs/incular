@@ -2342,6 +2342,10 @@ pub struct WidgetTree {
     /// collection: cached sibling reading orders are valid only while it
     /// stands.
     semantic_geometry_epoch: u64,
+    /// Bumped each time a render's `subtree_needs_paint` is set, so a paint
+    /// visit can tell that none of the children it skipped as clean was
+    /// marked while it painted the others.
+    paint_marks: u64,
     // Only size-dependent CustomPainter regions observe this demand.
     painter_semantics_demand: OnceCell<PainterSemanticsDemand>,
     /// The focused editor whose host clipboard permits semantic Paste.
