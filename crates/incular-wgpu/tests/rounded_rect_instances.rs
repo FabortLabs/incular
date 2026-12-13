@@ -249,3 +249,50 @@ fn rounded_rect_fills_keep_their_exact_colors() {
         );
     }
 }
+
+#[test]
+fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
+    let Some(mut gpu) = renderer("sparse recolors") else {
+        return;
+    };
+    let Some(mut reference) = renderer("full uploads") else {
+        return;
+    };
+    // 96-byte solid instances, one packed RGBA word at byte 72. Start
+    // with a fresh buffer, then alternate staged patches and full writes.
+    let mut check = |count, changes: &[usize], bytes| {
+        let list = rounded_rects(count, |index| {
+            let red = if changes.contains(&index) { 200 } else { 40 };
+            Brush::Solid(Color::rgba(red, 20, 120, 255))
+        });
+        let before = gpu.counters();
+        let pixels = render(&mut gpu, &list, 1.);
+        let after = gpu.counters();
+        assert_eq!(
+            after.buffer_upload_bytes - before.buffer_upload_bytes,
+            bytes,
+            "count {count}, changes {changes:?}"
+        );
+        assert_eq!(
+            after.buffer_uploads - before.buffer_uploads,
+            u64::from(bytes != 0)
+        );
+        // Force changes at both ends of the control stream before each
+        // capture so no inner patch can affect the reference pixels.
+        let control = rounded_rects(count, |_| Brush::Solid(Color::rgba(0, 0, 0, 255)));
+        render(&mut reference, &control, 1.);
+        let expected = render(&mut reference, &list, 1.);
+        assert!(pixels == expected, "count {count}, changes {changes:?}");
+    };
+    check(128, &[], 128 * 96);
+    check(128, &[64], 4);
+    check(128, &[64], 0);
+    check(128, &[5, 64, 125], 120 * 96 + 4);
+    check(64, &[5], 0); // Unchanged shorter prefix keeps the known tail.
+    check(128, &[5, 64, 125], 0);
+    check(64, &[], 4); // Changed prefix replaces the record.
+    check(128, &[], 64 * 96); // The unknown suffix must be written.
+    check(256, &[], 256 * 96); // Growth replaces the GPU buffer.
+    check(256, &[255], 4);
+    check(256, &[0, 255], 4);
+}

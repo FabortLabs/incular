@@ -205,7 +205,13 @@ neighboring allocations. CPU staging is released after submission.
 Per-pass instance data is packed by vertex stream, preserving its original
 within-stream order. At most six nonempty stream writes replace the former
 per-batch writes. Draw batches remain in painter order; this is upload batching,
-not draw sorting. [Memory evidence](../../benchmarks/desktop/GPU-UPLOADS.md).
+not draw sorting. A stream starting at offset zero in the same buffer reuses
+its known contents: identical data needs no write, and edits upload one
+four-byte-aligned span from the first changed word through the last. Any
+unknown tail is included. Appended passes and replacement buffers still
+receive full streams. This saves transfer bytes, not CPU packing work.
+The `rounded_rects` benchmark compares one recolor with changing all colors.
+[Memory evidence](../../benchmarks/desktop/GPU-UPLOADS.md).
 
 Text fallback does not change the atlas topology. Each font-specific logical run carries its own stable `FontId` (font bytes plus OpenType collection face index). The table parser receives that same collection index, so a shaped TTC/OTC face is rasterized as the same face. Mixed-script paragraphs safely share R8 atlas pages: warm Latin masks remain warm while a fallback run uploads only its own glyphs. Color glyph tables are a future non-R8 boundary and are not interpreted as alpha masks.
 

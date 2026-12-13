@@ -17,6 +17,32 @@ pub(super) const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 /// groups share one encoder, and 1 ms loses it.
 const SUBMIT_AFTER_US: u32 = 250;
 
+/// One queue-write range spanning every changed word. Only the start of
+/// the buffer is known: a later pass may have overwritten the rest. If
+/// the incoming stream extends beyond that prefix, write through its end.
+fn instance_write_range(known: &[u8], data: &[u8]) -> std::ops::Range<usize> {
+    debug_assert!(known.len().is_multiple_of(4) && data.len().is_multiple_of(4));
+    let shared = known.len().min(data.len());
+    let mut start = 0;
+    let mut end = data.len();
+    // Compare large equal runs in blocks, narrowing to queue alignment
+    // only at a mismatch. Dense edits need only check the two edges.
+    for block in [16384, 1024, 64, 4] {
+        while shared.min(end) - start >= block
+            && known[start..start + block] == data[start..start + block]
+        {
+            start += block;
+        }
+        while end <= shared
+            && end - start >= block
+            && known[end - block..end] == data[end - block..end]
+        {
+            end -= block;
+        }
+    }
+    start..end
+}
+
 impl WgpuRenderer {
     /// The square and rounded pipelines for a rounded-rectangle batch: solid
     /// batches read compact instances.
@@ -150,15 +176,17 @@ impl WgpuRenderer {
         }
         let buffer = self.stream_buffer(index).clone();
         let end = offset + data.len() as u64;
-        // A buffer that holds these bytes at the start already, from the
-        // last frame, needs no write.
-        let reused = offset == 0
-            && self.instance_uploaded_to[index].as_ref() == Some(&buffer)
-            && self.instance_uploaded[index].starts_with(data);
-        if reused {
+        // Only the pass at zero can reuse the recorded prefix. Reserve
+        // the entire stream above even when just one word needs a write.
+        let dirty = if offset == 0 && self.instance_uploaded_to[index].as_ref() == Some(&buffer) {
+            instance_write_range(&self.instance_uploaded[index], data)
+        } else {
+            0..data.len()
+        };
+        if dirty.is_empty() {
             self.counters.instance_uploads_reused += 1;
         } else {
-            self.write_counted(buffer.clone(), offset, data);
+            self.write_counted(buffer.clone(), offset + dirty.start as u64, &data[dirty]);
             if offset == 0 {
                 // Swapped rather than copied: the record costs nothing.
                 std::mem::swap(data, &mut self.instance_uploaded[index]);

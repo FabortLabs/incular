@@ -1,8 +1,6 @@
-//! Frames of many small solid rounded rectangles (cards, chips, buttons)
-//! whose colours change every frame, so each frame packs and uploads every
-//! instance. Solid rounded rectangles upload a compact instance without the
-//! gradient lanes; this measures what that saves end to end, including the
-//! GPU work, since each capture waits for the frame.
+//! Recolor all 4,096 rounded rectangles or just the middle one. Each
+//! capture packs the same solid instances and waits for the GPU. Count
+//! steady-state writes separately from the initial buffer population.
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
@@ -15,12 +13,16 @@ const CELL: f32 = 8.;
 const PER_ROW: usize = (SIDE / CELL) as usize;
 const COUNT: usize = PER_ROW * PER_ROW;
 
-/// `COUNT` rounded rectangles, one per `CELL` square, tinted by `hue`.
-fn scene(hue: u8) -> LayerImageScene {
+fn scene(hue: u8, sparse: bool) -> LayerImageScene {
     let frame = Rect::from_origin_size(Offset::ZERO, Size::new(SIDE, SIDE));
     let mut list = DisplayList::new();
     for index in 0..COUNT {
         let (column, row) = ((index % PER_ROW) as f32, (index / PER_ROW) as f32);
+        let hue = if sparse && index != COUNT / 2 {
+            40
+        } else {
+            hue
+        };
         list.push(PaintCommand::RRect {
             rrect: RRect::new(
                 Rect::from_origin_size(
@@ -46,25 +48,26 @@ fn rounded_rects(c: &mut Criterion) {
         eprintln!("No GPU renderer; skipping rounded rect benches");
         return;
     };
-    let scenes = [scene(40), scene(200)];
-    let before = gpu.counters().buffer_upload_bytes;
-    for scene in &scenes {
-        gpu.capture_layer_image(scene).expect("capture");
-    }
-    eprintln!(
-        "rounded_rects: {COUNT} instances, {} upload bytes per frame",
-        (gpu.counters().buffer_upload_bytes - before) / 2
-    );
     let mut group = c.benchmark_group("rounded_rects");
     group.throughput(Throughput::Elements(COUNT as u64));
-    let mut frame = 0;
-    group.bench_function("solid_recolored", |b| {
-        b.iter(|| {
-            frame += 1;
-            gpu.capture_layer_image(&scenes[frame % 2])
-                .expect("capture")
+    for (name, sparse) in [("solid_recolored", false), ("solid_one_recolored", true)] {
+        let scenes = [scene(40, sparse), scene(200, sparse)];
+        gpu.capture_layer_image(&scenes[0]).expect("warm up");
+        let before = gpu.counters().buffer_upload_bytes;
+        gpu.capture_layer_image(&scenes[1]).expect("capture");
+        eprintln!(
+            "rounded_rects/{name}: {COUNT} instances, {} upload bytes per frame",
+            gpu.counters().buffer_upload_bytes - before
+        );
+        let mut frame = 0;
+        group.bench_function(name, |b| {
+            b.iter(|| {
+                let pixels = gpu.capture_layer_image(&scenes[frame]).expect("capture");
+                frame ^= 1;
+                pixels
+            });
         });
-    });
+    }
     group.finish();
 }
 
