@@ -393,6 +393,11 @@ impl WgpuRenderer {
                 layer.hash(hasher);
                 mode.code().hash(hasher);
                 match blend_source {
+                    #[cfg(not(incular_d3d11))]
+                    BlendSource::SolidRects(rects) => {
+                        hasher.write(bytemuck::cast_slice(rects.as_ref()));
+                        (3_u8, None)
+                    }
                     BlendSource::Group => (
                         0_u8,
                         self.offscreen_cache.get(layer).map(|entry| entry.revision),

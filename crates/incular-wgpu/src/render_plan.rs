@@ -56,14 +56,31 @@ pub(crate) enum ClipMask {
 /// sample a clipped snapshot, not the compositing frame's alternate target.
 pub(crate) const PRECISE_OPACITY_RESTORE: f32 = 1.;
 
-/// The retained texture a `DrawBatch::Blend` reads as its source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Per-instance source mode in blend_shader.wgsl, set only at upload.
+#[cfg(not(incular_d3d11))]
+pub(crate) const SOLID_RECT_RESTORE: f32 = 2.;
+
+/// Source for a `DrawBatch::Blend`.
+#[derive(Clone, Debug)]
 pub(crate) enum BlendSource {
     /// The layer's isolated group (`offscreen_cache`): a blend group.
     Group,
     /// The layer's effect texture (`effect_cache`): a shader-mask fill,
     /// blended over the group being painted.
     Effect,
+    /// Non-overlapping hard quads with opaque RGB24 instead of a layer texture.
+    #[cfg(not(incular_d3d11))]
+    SolidRects(std::sync::Arc<[[f32; 5]]>),
+}
+
+impl BlendSource {
+    pub(crate) fn instance_count(&self) -> usize {
+        match self {
+            #[cfg(not(incular_d3d11))]
+            Self::SolidRects(rects) => rects.len(),
+            _ => 1,
+        }
+    }
 }
 #[derive(Debug)]
 pub(crate) struct SourcePaintFilter {
@@ -681,7 +698,11 @@ pub(crate) fn count_composites(batches: &[DrawBatch]) -> usize {
                     if *clip != ClipState::Empty
             )
         })
-        .count()
+        .map(|batch| match batch {
+            DrawBatch::Blend { source, .. } => source.instance_count(),
+            _ => 1,
+        })
+        .sum()
 }
 /// The downsample factor a Gaussian blur of `sigma_physical` device pixels
 /// runs at: Impeller's `GaussianBlurFilterContents::CalculateScale`. Up to

@@ -328,11 +328,28 @@ shader; paths reuse their existing fill-rule Lyon/GPU mesh cache.
 ## Retained offscreen group opacity
 
 `PaintCommand::PushOpacity`/`PopOpacity` is lowered as an ordered isolation
-boundary, not as per-descendant alpha. For a partial alpha the child commands
+boundary, not as per-descendant alpha. Normally, for a partial alpha the child commands
 are rendered in painter order into a transparent target, then a dedicated
 compositor quad samples that target and applies the group alpha exactly once.
 Alpha `0` and `1` use visual fast paths; layout, hit testing, focus, and
 semantics remain independent of opacity.
+
+For Flutter byte opacity on RGBA8/BGRA8 UNORM, wgpu can restore an exact
+source without rendering it first. A top-level group of 2–32 disjoint,
+opaque, pixel-aligned solid rectangles becomes one instanced draw. Each
+instance supplies RGB24 to the existing integer opacity restore against one
+clipped snapshot of the destination. There is no source allocation or pass.
+Touching hard edges are allowed; transparent gaps leave the destination
+unchanged. `GpuCounters::opacity_disjoint_rect_folds` counts these draws.
+
+The bounded proof inspects up to 96 commands including expanded pictures,
+at most eight nested translations, at scales 1×, 2× or 4×. It requires
+in-bounds device geometry, no cropping, and at most a hard parent scissor.
+Overlap, fractional edges, rounded shapes, non-translation transforms, slots,
+nested groups and effects keep the existing paths. Floating-point opacity,
+sRGB targets and D3D11 do not use this byte-restore optimization. An already
+cached isolated group may also avoid rerendering; the optimization does not
+remove the destination copy or imply a universal frame-time improvement.
 
 The offscreen color target uses the configured surface format so all existing
 rectangle, text, image, gradient, path, and stencil pipelines remain compatible.

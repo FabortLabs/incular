@@ -18,6 +18,8 @@ mod memory;
 mod mesh_arena;
 mod mesh_ranges;
 mod morphology;
+#[cfg(not(incular_d3d11))]
+mod opacity_rects;
 mod picture_cache;
 use picture_cache::PictureBatches;
 mod rendering;
