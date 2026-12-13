@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Resizing a child no longer remeasures unrelated siblings in Flow,
+  measured offstage content or fixed-size alignment and overflow layouts.
+  Flow still updates paint and hit positions, and changes to a forwarded
+  baseline still reach the parent.
+
 - Indexed lists now prioritize the approaching edge for glyph preparation
   when scrolling in either direction, including reversed and horizontal
   lists. This changes only speculative work, not paint order.

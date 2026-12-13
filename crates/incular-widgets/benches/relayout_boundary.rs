@@ -2,13 +2,15 @@
 //! relayout stops at that ancestor, also when a row or a stack lays the
 //! leaf out, and when the change is a layout's own padding; without one it
 //! reaches the root and the column places all of its rows again. A row
-//! gaining a child stops at the fixed-size box too.
+//! gaining a child stops at the fixed-size box too. An independent loose
+//! child can stop even before its fixed-output wrapper.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use incular_config::{Constraints, EdgeInsets};
+use incular_config::{Alignment, Constraints, EdgeInsets};
 use incular_core::Size;
 use incular_widgets::internal::{ElementId, WidgetTree};
 use incular_widgets::{
-    Column, Directionality, Padding, Positioned, Row, SizedBox, Stack, Text, TextDirection, Widget,
+    Column, Directionality, Padding, Positioned, Row, SizedBox, SizedOverflowBox, Stack, Text,
+    TextDirection, Widget,
 };
 
 const ROWS: usize = 1_000;
@@ -25,6 +27,8 @@ enum Shape {
     TightPadding,
     /// A fixed-size box holding a row that gains and loses a badge.
     TightChildren,
+    /// Loose text at a fixed origin in a fixed-output box.
+    Independent,
     /// The text only in padding.
     Loose,
 }
@@ -72,6 +76,9 @@ fn row(shape: Shape) -> Widget {
         )])),
         Shape::TightPadding => fixed(padding(0)),
         Shape::TightChildren => fixed(badged(0)),
+        Shape::Independent => SizedOverflowBox::new(Size::new(200., 20.), label(0))
+            .alignment(Alignment::TOP_LEFT)
+            .into(),
         Shape::Loose => Padding::all(1., label(0)).into(),
     }
 }
@@ -96,9 +103,11 @@ fn prepared(shape: Shape) -> (WidgetTree, ElementId, fn(u64) -> Widget) {
             let positioned = only_child(&tree, only_child(&tree, wrapper));
             only_child(&tree, positioned)
         }
-        Shape::Tight | Shape::TightPadding | Shape::TightChildren | Shape::Loose => {
-            only_child(&tree, wrapper)
-        }
+        Shape::Tight
+        | Shape::TightPadding
+        | Shape::TightChildren
+        | Shape::Loose
+        | Shape::Independent => only_child(&tree, wrapper),
     };
     let next = match shape {
         Shape::TightPadding => padding,
@@ -120,6 +129,7 @@ fn bench(c: &mut Criterion) {
         ("tight_stack_row", Shape::TightStack),
         ("tight_padding_row", Shape::TightPadding),
         ("tight_badge_row", Shape::TightChildren),
+        ("independent_loose_row", Shape::Independent),
         ("loose_row", Shape::Loose),
     ] {
         let (mut tree, target, next) = prepared(shape);
