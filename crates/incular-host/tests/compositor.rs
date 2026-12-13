@@ -3,8 +3,8 @@
 //! waits on a busy renderer, and a closed surface's queued frames are
 //! discarded with its renderer dropped on the owning thread.
 //!
-//! Headless renderers have no swapchain, so every frame settles as skipped;
-//! what is under test is the hand-off, not the pixels.
+//! Unconfigured headless renderers skip presentation. The queue-budget
+//! test configures one so it actually renders and prepares glyph masks.
 
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
@@ -180,4 +180,88 @@ fn the_environment_variable_keeps_presentation_inline() {
     assert!(Compositor::from_env(|| {}).is_some());
     // SAFETY: as above.
     unsafe { std::env::remove_var(COMPOSITOR_THREAD_ENV) };
+}
+
+/// One glyph just below the target, produced by real text layout.
+fn ahead(letter: &'static str) -> DisplayList {
+    use incular_config::{Constraints, TextDirection};
+    use incular_core::{Offset, Transform};
+    use incular_rendering::{PaintCommand, expand_pictures};
+    use incular_runtime::Runtime;
+    use incular_widgets::{Directionality, Text};
+
+    let mut runtime =
+        Runtime::new(Directionality::new(TextDirection::Ltr, Text::new(letter)).into()).unwrap();
+    let (scene, _) = runtime
+        .run_frame(Constraints::tight(Size::new(100., 40.)))
+        .unwrap();
+    let glyph = expand_pictures(scene.commands())
+        .find(|command| matches!(command, PaintCommand::GlyphRun { .. }))
+        .expect("text draws a glyph");
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::PushTransform {
+        transform: Transform::translation(Offset::new(0., 100.)),
+    });
+    list.push(glyph.clone());
+    list.push(PaintCommand::PopTransform);
+    list
+}
+
+#[test]
+fn compositor_yields_to_queued_frames_and_resumes_when_the_queue_drains() {
+    use incular_core::time::Instant;
+    let Some(mut gpu) = renderer("frame budget") else {
+        return;
+    };
+    let size = PhysicalSize::new(100, 40);
+    gpu.resize(size);
+    let mut app = application();
+    let id = app.primary_window();
+    let (entered, wakes) = mpsc::channel::<()>();
+    let (release, released) = mpsc::channel::<()>();
+    let paused = std::cell::Cell::new(true);
+    // Block only the first wake so both test frames are queued together.
+    let mut compositor = Compositor::new(move || {
+        let _ = entered.send(());
+        if paused.replace(false) {
+            let _ = released.recv_timeout(TIMEOUT);
+        }
+    })
+    .unwrap();
+    let mut surface = HostSurface::threaded(id, gpu, WindowMetrics::new(size, 1.), &compositor);
+    let late = Instant::now() - Duration::from_secs(1);
+    assert!(matches!(
+        surface.present_at(&mut app, ahead("A"), late),
+        PresentOutcome::Queued
+    ));
+    wakes.recv_timeout(TIMEOUT).unwrap();
+    let first = compositor.take_completion().unwrap();
+    assert!(matches!(
+        surface.settle(&mut app, first),
+        PresentOutcome::Presented { .. }
+    ));
+    assert_eq!(surface.renderer().counters().glyphs_prefetched, 0);
+
+    // Synthetic future starts remove clock speed from the queue assertion.
+    let start = Instant::now() + TIMEOUT;
+    for letter in ["B", "C"] {
+        assert!(matches!(
+            surface.present_at(&mut app, ahead(letter), start),
+            PresentOutcome::Queued
+        ));
+    }
+    release.send(()).unwrap();
+    for _ in 0..2 {
+        let result = next_completion(&mut compositor, &wakes);
+        assert!(matches!(
+            surface.settle(&mut app, result),
+            PresentOutcome::Presented { .. }
+        ));
+    }
+    let counts = surface.renderer().counters();
+    assert_eq!(counts.glyph_runs_culled, 3);
+    assert_eq!(
+        counts.glyphs_prefetched, 1,
+        "only the final frame had spare time"
+    );
 }

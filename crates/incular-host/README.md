@@ -13,6 +13,11 @@ metrics its content was laid out for, and the `PresentationRetry` pacing for
 skipped frames. `HostSurface::present` renders a display list and settles
 presentation, render metrics and simulation captures with the runtime.
 
+Pass the UI frame start to `HostSurface::present_at` to include build time
+and queue latency in the preparation budget. The observed frame interval is
+clamped to 4–16.67 ms, reserving the last eighth for host and upload work.
+Waiting compositor jobs take priority over prefetch across windows.
+
 On native targets a `Compositor` renders and presents frames on its own
 thread. A surface made with `HostSurface::threaded` queues each display list
 there and settles it with `HostSurface::settle` once the frame finished, so

@@ -8,6 +8,7 @@ mod effects;
 mod frame;
 mod frame_commands;
 mod glyph_prefetch;
+pub use glyph_prefetch::PrefetchBudget;
 #[cfg(not(incular_d3d11))]
 mod image_mips;
 mod instance_stream;

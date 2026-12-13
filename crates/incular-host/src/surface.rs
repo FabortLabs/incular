@@ -6,13 +6,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::compositor::{Completion, Compositor, CompositorLink};
 use crate::{PresentationRetry, render_metrics};
-use incular_core::time::Instant;
+use incular_core::time::{Duration, Instant};
 use incular_platform::{PhysicalSize, WindowId, WindowMetrics};
 use incular_rendering::DisplayList;
 use incular_runtime::{Application, GpuSample, Screenshot};
 use incular_wgpu::{
-    CapturedFrame, DrawSource, FrameOutcome, GpuFrameTimings, RenderStats, RendererError,
-    WgpuRenderer,
+    CapturedFrame, DrawSource, FrameOutcome, GpuFrameTimings, PrefetchBudget, RenderStats,
+    RendererError, WgpuRenderer,
 };
 
 /// One window's renderer, shared between the UI thread and the compositor
@@ -54,6 +54,7 @@ pub struct HostSurface {
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<CompositorLink>,
     requests: FrameRequests,
+    previous_start: Option<Instant>,
     /// Copied into every frame's requests: see `set_draw_attribution`.
     draw_attribution: bool,
     in_flight: u8,
@@ -126,6 +127,7 @@ pub(crate) struct Rendered {
 /// renders it so the UI thread never waits on the renderer for them.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FrameRequests {
+    deadline: Option<Instant>,
     capture: bool,
     present_unchanged: bool,
     draw_attribution: bool,
@@ -137,6 +139,7 @@ pub(crate) fn render_frame(
     list: &DisplayList,
     scale_factor: f64,
     requests: FrameRequests,
+    queued: Option<&std::sync::atomic::AtomicUsize>,
 ) -> Rendered {
     if requests.capture {
         renderer.request_capture();
@@ -145,7 +148,11 @@ pub(crate) fn render_frame(
         renderer.forget_presented_scene();
     }
     renderer.set_draw_attribution(requests.draw_attribution);
-    let result = renderer.render(list, scale_factor);
+    let mut budget = PrefetchBudget::until(requests.deadline.unwrap_or_else(Instant::now));
+    if let Some(queued) = queued {
+        budget = budget.yield_to(queued);
+    }
+    let result = renderer.render_with_budget(list, scale_factor, budget);
     let presented = matches!(result, Ok(FrameOutcome::Presented(_)));
     Rendered {
         sources: if presented && requests.draw_attribution {
@@ -196,6 +203,7 @@ impl HostSurface {
             #[cfg(not(target_arch = "wasm32"))]
             compositor: None,
             requests: FrameRequests::default(),
+            previous_start: None,
             draw_attribution: false,
             in_flight: 0,
         }
@@ -318,7 +326,28 @@ impl HostSurface {
     /// runtime; a threaded surface queues it and answers
     /// [`PresentOutcome::Queued`], leaving that to [`Self::settle`].
     pub fn present(&mut self, application: &mut Application, list: DisplayList) -> PresentOutcome {
+        self.present_at(application, list, Instant::now())
+    }
+
+    /// Presents a frame whose UI work began at `started`. An observed shorter
+    /// frame interval tightens the default 60 Hz budget; never extrapolate
+    /// a long idle gap into a long speculative pass. A late frame still
+    /// presents normally, but defers optional resource preparation.
+    pub fn present_at(
+        &mut self,
+        application: &mut Application,
+        list: DisplayList,
+        started: Instant,
+    ) -> PresentOutcome {
         let mut requests = std::mem::take(&mut self.requests);
+        let cadence = self
+            .previous_start
+            .replace(started)
+            .map(|last| started.saturating_duration_since(last))
+            .unwrap_or(Duration::from_nanos(16_666_667))
+            .clamp(Duration::from_millis(4), Duration::from_nanos(16_666_667));
+        // Leave an eighth of the frame for the final upload and host work.
+        requests.deadline = started.checked_add(cadence - cadence / 8);
         requests.draw_attribution = self.draw_attribution;
         #[cfg(not(target_arch = "wasm32"))]
         let list = match &self.compositor {
@@ -344,6 +373,7 @@ impl HostSurface {
             &list,
             self.metrics.scale_factor,
             requests,
+            None,
         );
         self.settle_rendered(application, rendered)
     }

@@ -476,7 +476,7 @@ impl MobileEngine {
         {
             Ok(Some((list, _))) => {
                 if let incular_host::PresentOutcome::Failed(error) =
-                    surface.present(&mut self.application, list)
+                    surface.present_at(&mut self.application, list, now)
                 {
                     tracing::error!("Incular renderer error: {error}");
                 }

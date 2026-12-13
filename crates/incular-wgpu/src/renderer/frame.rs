@@ -742,6 +742,21 @@ impl WgpuRenderer {
         list: &DisplayList,
         scale_factor: f64,
     ) -> Result<FrameOutcome, RendererError> {
+        self.render_with_budget(
+            list,
+            scale_factor,
+            PrefetchBudget::for_surface(self.window_gpu.native.is_some()),
+        )
+    }
+
+    /// Presents as in [`Self::render`], yielding optional glyph preparation
+    /// to the host's deadline and any queued frames.
+    pub fn render_with_budget(
+        &mut self,
+        list: &DisplayList,
+        scale_factor: f64,
+        budget: PrefetchBudget<'_>,
+    ) -> Result<FrameOutcome, RendererError> {
         let result = self.render_composited(list, scale_factor);
         // Passes a failed frame recorded still run: caches may already
         // name the targets they fill.
@@ -765,7 +780,7 @@ impl WgpuRenderer {
             }
         }
         if !matches!(outcome, FrameOutcome::Skipped(_)) {
-            self.prefetch_glyphs(list, normalized_scale(scale_factor));
+            self.prefetch_glyphs(list, normalized_scale(scale_factor), budget);
         }
         Ok(outcome)
     }

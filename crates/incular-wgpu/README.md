@@ -16,6 +16,12 @@ dynamic instance buffers, and retained compositor/effect caches. This lets
 multiple desktop windows share one GPU device without leaking Winit types
 through Incular's public API.
 
+`WgpuRenderer::render_with_budget` accepts a `PrefetchBudget` deadline and
+optional queue count. They limit only speculative glyph work after the
+visible frame, not presentation, and never interrupt an admitted raster or
+its upload. Plain `render` allows 16 ms from entry on native surfaces and
+uses only deterministic work limits for unpaced headless rendering.
+
 On a memory warning, call `SharedGpuContext::trim_memory_pressure` with
 exclusive access to all its renderers (including popups). It releases
 regenerable window caches and resets adaptive budgets without resetting

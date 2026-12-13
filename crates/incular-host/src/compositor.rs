@@ -15,6 +15,7 @@
 //! surface empties its slot, and frames still queued for it are discarded.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
@@ -66,7 +67,7 @@ impl Completion {
 /// The worker runs until the compositor and every threaded surface dropped,
 /// finishing the frames already queued.
 pub struct Compositor {
-    jobs: Sender<Job>,
+    jobs: CompositorLink,
     completions: Receiver<Completion>,
     worker: Option<JoinHandle<()>>,
 }
@@ -98,18 +99,32 @@ impl Compositor {
     pub fn new(wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
         let (jobs, queue) = mpsc::channel::<Job>();
         let (done, completions) = mpsc::channel();
+        let jobs = CompositorLink {
+            sender: jobs,
+            queued: Arc::new(AtomicUsize::new(0)),
+        };
+        let queued = Arc::clone(&jobs.queued);
         let worker = std::thread::Builder::new()
             .name("incular-compositor".into())
             .spawn(move || {
                 let wake = WakeOnExit(wake);
                 for job in queue {
+                    // The active job no longer competes with itself. Count
+                    // all windows and retire even jobs for closed surfaces.
+                    queued.fetch_sub(1, Ordering::Relaxed);
                     let rendered = {
                         let mut slot = lock(&job.slot);
                         let Some(renderer) = slot.as_mut() else {
                             // The surface closed after queueing this frame.
                             continue;
                         };
-                        render_frame(renderer, &job.list, job.scale_factor, job.requests)
+                        render_frame(
+                            renderer,
+                            &job.list,
+                            job.scale_factor,
+                            job.requests,
+                            Some(&queued),
+                        )
                     };
                     let completion = Completion {
                         window: job.window,
@@ -176,13 +191,16 @@ impl Compositor {
     }
 
     pub(crate) fn link(&self) -> CompositorLink {
-        CompositorLink(self.jobs.clone())
+        self.jobs.clone()
     }
 }
 
 /// A surface's handle for queueing frames on a [`Compositor`].
 #[derive(Clone)]
-pub(crate) struct CompositorLink(Sender<Job>);
+pub(crate) struct CompositorLink {
+    sender: Sender<Job>,
+    queued: Arc<AtomicUsize>,
+}
 
 impl CompositorLink {
     pub(crate) fn submit(
@@ -193,7 +211,10 @@ impl CompositorLink {
         scale_factor: f64,
         requests: FrameRequests,
     ) -> Result<(), DisplayList> {
-        self.0
+        // Publish the hint before send so a fast receiver cannot decrement
+        // first. The channel synchronizes the jobs, not this advisory count.
+        self.queued.fetch_add(1, Ordering::Relaxed);
+        self.sender
             .send(Job {
                 window,
                 slot: Arc::clone(slot),
@@ -201,6 +222,9 @@ impl CompositorLink {
                 scale_factor,
                 requests,
             })
-            .map_err(|error| error.0.list)
+            .map_err(|error| {
+                self.queued.fetch_sub(1, Ordering::Relaxed);
+                error.0.list
+            })
     }
 }

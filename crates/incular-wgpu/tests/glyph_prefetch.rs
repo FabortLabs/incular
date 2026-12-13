@@ -179,4 +179,127 @@ mod renderer {
         let far = frame(&mut renderer, &mut tree, scroll, 20.);
         assert!(far >= 2, "U and V at least: {far}");
     }
+
+    fn generous_budget() -> incular_wgpu::PrefetchBudget<'static> {
+        incular_wgpu::PrefetchBudget::until(
+            incular_core::time::Instant::now() + std::time::Duration::from_secs(60),
+        )
+    }
+
+    #[test]
+    fn missed_deadlines_and_waiting_frames_defer_only_speculation() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let Some(mut gpu) = renderer() else { return };
+        let mut text = TextEngine::new();
+        let (mut tree, scroll) = list(&mut text);
+        let scene = tree.flatten();
+        let queued = AtomicUsize::new(1);
+        let busy = incular_wgpu::PrefetchBudget::until(incular_core::time::Instant::now());
+        let capture = |gpu: &mut WgpuRenderer, budget| {
+            gpu.request_capture();
+            assert!(matches!(
+                gpu.render_with_budget(&scene, 1., budget).unwrap(),
+                FrameOutcome::Presented(_)
+            ));
+            gpu.take_capture().unwrap().unwrap().rgba8
+        };
+        let late = capture(&mut gpu, busy);
+        assert_eq!(gpu.counters().glyph_cache_misses, 2);
+        assert_eq!(gpu.counters().glyphs_prefetched, 0);
+        let schedule = generous_budget().yield_to(&queued);
+        assert_eq!(capture(&mut gpu, schedule), late);
+        assert_eq!(gpu.counters().glyphs_prefetched, 0);
+        queued.store(0, Ordering::Relaxed);
+        assert_eq!(capture(&mut gpu, schedule), late);
+        let prepared = gpu.counters().glyphs_prefetched;
+        assert_eq!(prepared as usize, scene.prefetch_pictures().len());
+        assert!(prepared >= 10);
+        eprintln!("optional masks: late=0, queued=0, spare={prepared}");
+        assert_eq!(frame(&mut gpu, &mut tree, scroll, 2.), 0);
+    }
+
+    #[test]
+    fn command_limit_resumes_inside_a_transformed_picture_after_a_late_frame() {
+        let Some(mut gpu) = renderer() else { return };
+        let mut text = TextEngine::new();
+        let mut tree = LayerTree::new();
+        let mut picture = DisplayList::new();
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(200., ROW));
+        // Only the final command needs raster work. Exhaust the command
+        // budget with the inner fractional translation still on the stack.
+        for _ in 0..2047 {
+            picture.push(PaintCommand::Rect {
+                rect: bounds,
+                color: Color::WHITE,
+            });
+        }
+        picture.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(0.5, 0.)),
+        });
+        picture.push(PaintCommand::GlyphRun {
+            run: layout(&mut text, "G", 14.).lines[0].runs[0].clone(),
+            color: Color::BLACK,
+        });
+        picture.push(PaintCommand::PopTransform);
+        let hidden = tree.create_picture(picture, bounds);
+        let move_row = tree.create_transform(Transform::translation(Offset::new(0., 60.)));
+        tree.set_children(move_row, vec![hidden]);
+        let clip =
+            tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(200., 40.)));
+        tree.set_children(clip, vec![move_row]);
+        tree.set_root(clip);
+        let scene = tree.flatten();
+        assert_eq!(scene.prefetch_pictures().len(), 1);
+        gpu.render_with_budget(&scene, 1., generous_budget())
+            .unwrap();
+        assert_eq!(gpu.counters().glyphs_prefetched, 0);
+        let late = incular_wgpu::PrefetchBudget::until(incular_core::time::Instant::now());
+        gpu.render_with_budget(&scene, 1., late).unwrap();
+        assert_eq!(gpu.counters().glyphs_prefetched, 0);
+        gpu.render_with_budget(&scene, 1., generous_budget())
+            .unwrap();
+        assert_eq!(gpu.counters().glyphs_prefetched, 1);
+        assert_eq!(
+            frame(&mut gpu, &mut tree, move_row, 0.),
+            0,
+            "fractional mask phase retained"
+        );
+    }
+
+    #[test]
+    fn re_lowering_a_long_culled_run_keeps_its_lookup_cursor() {
+        let Some(mut gpu) = renderer() else { return };
+        let mut text = TextEngine::new();
+        let mut scene = DisplayList::new();
+        let mut run = first_run(&layout(&mut text, "AB", 14.)).clone();
+        let mut glyphs = vec![run.glyphs[0]; 2048];
+        glyphs.push(run.glyphs[1]);
+        run.glyphs = glyphs.into();
+        scene.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(0., 70.)),
+        });
+        scene.push(PaintCommand::GlyphRun {
+            run: Arc::new(run),
+            color: Color::BLACK,
+        });
+        scene.push(PaintCommand::PopTransform);
+        gpu.render_with_budget(&scene, 1., generous_budget())
+            .unwrap();
+        assert_eq!(gpu.counters().glyphs_prefetched, 1);
+        gpu.forget_presented_scene();
+        gpu.render_with_budget(&scene, 1., generous_budget())
+            .unwrap();
+        assert_eq!(
+            gpu.counters().glyphs_prefetched,
+            2,
+            "resumed after 2048 cached lookups"
+        );
+        gpu.render_with_budget(&scene, 2., generous_budget())
+            .unwrap();
+        assert_eq!(
+            gpu.counters().glyphs_prefetched,
+            3,
+            "DPI change restarted the run"
+        );
+    }
 }

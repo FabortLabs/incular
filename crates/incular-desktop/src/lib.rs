@@ -1500,6 +1500,7 @@ impl DesktopHost {
         #[cfg(feature = "devtools")]
         self.devtools_state
             .begin_deep_frame(&mut self.application, id);
+        let started = Instant::now();
         let result = self.application.run_window_frame_at(
             id,
             Constraints::tight(metrics.logical_size()),
@@ -1589,6 +1590,7 @@ impl DesktopHost {
                     &mut self.application,
                     state,
                     parent_list,
+                    started,
                     #[cfg(feature = "devtools")]
                     devtools_frame,
                     #[cfg(feature = "devtools")]
