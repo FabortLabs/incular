@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Indexed lists now prioritize the approaching edge for glyph preparation
+  when scrolling in either direction, including reversed and horizontal
+  lists. This changes only speculative work, not paint order.
+
 - Ahead-of-scroll glyph preparation now yields to late and queued frames,
   resuming unfinished work when time is available. Visible text still draws
   immediately.

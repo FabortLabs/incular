@@ -37,6 +37,46 @@ fn prefetch_bounds(clip: Rect) -> Rect {
     )
 }
 
+/// Position of the viewport along the list, in child order. Keep the last
+/// direction when a stationary list re-flattens: changing the order then
+/// would discard the renderer's partially completed prefetch cursor.
+#[derive(Debug, Default)]
+pub(super) struct Prediction {
+    previous: Option<(f64, f32, f64)>,
+    before_first: bool,
+}
+
+impl Prediction {
+    fn update(&mut self, order: ListOrder, world: Transform, clip: Rect) -> bool {
+        let [a, _, _, d, x, y] = world.coefficients();
+        let (scale, translation) = match order.axis {
+            Axis::Horizontal => (a, x),
+            Axis::Vertical => (d, y),
+        };
+        let (offset, size) = match order.axis {
+            Axis::Horizontal => (clip.origin.x, clip.size.width),
+            Axis::Vertical => (clip.origin.y, clip.size.height),
+        };
+        // Compare relative motion, not layer translation alone: a list and
+        // its clip moving together did not scroll. Mirroring the transform
+        // and reversing the child order are independent flips.
+        let position = (f64::from(offset) - translation)
+            * if order.descending {
+                -scale.signum()
+            } else {
+                scale.signum()
+            };
+        self.before_first = match self.previous {
+            Some((last, old_size, old_scale)) if old_size == size && old_scale == scale => {
+                position < last || (position == last && self.before_first)
+            }
+            _ => false,
+        };
+        self.previous = Some((position, size, scale));
+        self.before_first
+    }
+}
+
 impl LayerTree {
     /// Notes the pictures of `id`'s subtree, drawn under `parent_world`,
     /// that this flatten culled against `clip` but that lie within
@@ -74,22 +114,38 @@ impl LayerTree {
         let Some(reach) = self.visible_children(id, world, near) else {
             return;
         };
-        let start = self.child_stack.len();
-        if let Some(layer) = self.layers.get(id.0) {
-            // Nearest first on each side: rows just past the edge come
-            // into view before rows further out.
-            let before = reach.start..drawn.start.max(reach.start);
-            let after = drawn.end.min(reach.end)..reach.end;
-            self.child_stack
-                .extend(layer.children[after].iter().copied());
-            self.child_stack
-                .extend(layer.children[before].iter().rev().copied());
+        // Slot promotion grows the cull clip symmetrically. It is not
+        // a resize and must not reverse the prediction.
+        let viewport = self.slots.reported_clip(Some(clip)).unwrap_or(clip);
+        let Some(content) = self
+            .layers
+            .get_mut(id.0)
+            .and_then(|layer| layer.content.as_deref_mut())
+        else {
+            return;
+        };
+        let Some(order) = content.order else { return };
+        let before_first = content.prediction.update(order, world, viewport);
+        let before = reach.start..drawn.start.max(reach.start);
+        let after = drawn.end.min(reach.end)..reach.end;
+        // Take the approaching side first, nearest to farthest. Stop at
+        // the cap without copying an arbitrarily large margin of tiny rows
+        // into the child stack. This walk never mutates the child list.
+        for previous in [before_first, !before_first] {
+            let range = if previous { &before } else { &after };
+            for index in 0..range.len() {
+                if !self.prefetching() {
+                    return;
+                }
+                let at = if previous {
+                    range.end - 1 - index
+                } else {
+                    range.start + index
+                };
+                let child = self.layers.get(id.0).expect("indexed layer").children[at];
+                self.collect_prefetch(child, world, near, 0);
+            }
         }
-        for index in start..self.child_stack.len() {
-            let child = self.child_stack[index];
-            self.collect_prefetch(child, world, near, 0);
-        }
-        self.child_stack.truncate(start);
     }
 
     /// Publishes this flatten's prefetch set with the scene. An unchanged

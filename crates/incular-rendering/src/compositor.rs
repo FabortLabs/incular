@@ -699,7 +699,7 @@ struct MemoStamp {
     flatten: u64,
 }
 
-/// Children at least this many enable [`ContentCull::axis`]: below it, a
+/// Children at least this many enable [`ContentCull::order`]: below it, a
 /// linear cull test per child is as cheap as the binary search.
 const CHILD_INDEX_MIN: usize = 32;
 
@@ -711,13 +711,58 @@ struct ContentCull {
     /// Union of every child's cull bounds, in this layer's content space.
     bounds: Option<Rect>,
     cullable: bool,
-    /// The axis along which both edges of the children's bounds ascend in
-    /// child order, as in a list: the children a clip can reach are then
-    /// one contiguous run, found by binary search. Only set when every
-    /// child is cullable and has bounds.
-    axis: Option<Axis>,
-    /// Each child's cull bounds, in child order, while `axis` is set.
+    /// In a monotone list the children a clip reaches are one contiguous
+    /// run. Its direction can be reversed (a reverse list or RTL row).
+    order: Option<ListOrder>,
+    /// Each child's cull bounds, in paint order, while `order` is set.
     children: Vec<Rect>,
+    /// Per-list history, never shared by independent viewports.
+    prediction: prefetch::Prediction,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ListOrder {
+    axis: Axis,
+    descending: bool,
+}
+
+impl ListOrder {
+    fn detect(children: &[Rect]) -> Option<Self> {
+        let first = *children.first()?;
+        let last = *children.last()?;
+        for axis in [Axis::Vertical, Axis::Horizontal] {
+            let start = axis_extent(first, axis);
+            let end = axis_extent(last, axis);
+            // A horizontal strip usually has identical vertical bounds.
+            // A constant axis tells us nothing about which edge is next.
+            if start == end {
+                continue;
+            }
+            let order = Self {
+                axis,
+                descending: end < start,
+            };
+            if children.windows(2).all(|pair| {
+                let (a, b) = order.extent(pair[0]);
+                let (c, d) = order.extent(pair[1]);
+                a <= c && b <= d
+            }) {
+                return Some(order);
+            }
+        }
+        None
+    }
+
+    /// Orient coordinates in increasing child order so the same two
+    /// partition points work for either direction, without sorting rows.
+    fn extent(self, rect: Rect) -> (f32, f32) {
+        let (start, end) = axis_extent(rect, self.axis);
+        if self.descending {
+            (-end, -start)
+        } else {
+            (start, end)
+        }
+    }
 }
 
 fn axis_extent(rect: Rect, axis: Axis) -> (f32, f32) {
@@ -3420,22 +3465,16 @@ impl LayerTree {
             }
         }
         if let Some(mut content) = content {
-            let ascends = |axis| {
-                content.children.windows(2).all(|pair| {
-                    let ((start, end), (next_start, next_end)) =
-                        (axis_extent(pair[0], axis), axis_extent(pair[1], axis));
-                    start <= next_start && end <= next_end
-                })
+            let order = if cullable && every_child_bounded {
+                ListOrder::detect(&content.children)
+            } else {
+                None
             };
-            content.axis =
-                (cullable && every_child_bounded && content.children.len() >= CHILD_INDEX_MIN)
-                    .then(|| {
-                        [Axis::Vertical, Axis::Horizontal]
-                            .into_iter()
-                            .find(|axis| ascends(*axis))
-                    })
-                    .flatten();
-            if content.axis.is_none() {
+            if content.order != order {
+                content.prediction = Default::default();
+            }
+            content.order = order;
+            if order.is_none() {
                 content.children.clear();
             }
             content.bounds = bounds;
@@ -3450,7 +3489,7 @@ impl LayerTree {
 
     /// The children of `id` that can reach `clip` when its content is
     /// drawn with `world`: a contiguous run of an indexed list (see
-    /// [`ContentCull::axis`]), or `None` to visit every child. The run is
+    /// [`ContentCull::order`]), or `None` to visit every child. The run is
     /// conservative; each child in it is still culled on its own.
     fn visible_children(
         &mut self,
@@ -3473,18 +3512,18 @@ impl LayerTree {
         self.content_cull_bounds(id);
         let layer = self.layers.get(id.0)?;
         let content = layer.content.as_deref().filter(|content| content.valid)?;
-        let axis = content.axis?;
+        let order = content.order?;
         if content.children.len() != layer.children.len() {
             return None;
         }
         let local_clip = conservative(world.inverse()?.try_transform_rect_bbox(clip)?)?;
-        let (low, high) = axis_extent(local_clip, axis);
+        let (low, high) = order.extent(local_clip);
         let start = content
             .children
-            .partition_point(|rect| axis_extent(*rect, axis).1 < low);
+            .partition_point(|rect| order.extent(*rect).1 < low);
         let end = content
             .children
-            .partition_point(|rect| axis_extent(*rect, axis).0 <= high);
+            .partition_point(|rect| order.extent(*rect).0 <= high);
         Some(start..end.max(start))
     }
 

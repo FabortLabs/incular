@@ -147,3 +147,32 @@ fn moved_reordered_and_removed_rows_match_a_full_walk() {
         scroll_to(list, Transform::translation(Offset::new(0., -offset)));
     });
 }
+
+#[test]
+fn descending_lists_match_full_walk_through_direction_changes() {
+    for horizontal in [true, false] {
+        let mut indexed = list(100, horizontal, false);
+        let mut reference = list(100, horizontal, false);
+        indexed.rows.reverse();
+        reference.rows.reverse();
+        let empty = reference.tree.create_transform(Transform::IDENTITY);
+        reference.rows.push(empty);
+        indexed
+            .tree
+            .set_children(indexed.scroll, indexed.rows.clone());
+        reference
+            .tree
+            .set_children(reference.scroll, reference.rows.clone());
+        for step in 0..60 {
+            let offset = -((step as f32 - 30.).abs() * 49.25);
+            let t = if horizontal {
+                Offset::new(offset, 0.)
+            } else {
+                Offset::new(0., offset)
+            };
+            scroll_to(&mut indexed, Transform::translation(t));
+            scroll_to(&mut reference, Transform::translation(t));
+            assert_same(&mut indexed, &mut reference, "descending");
+        }
+    }
+}
