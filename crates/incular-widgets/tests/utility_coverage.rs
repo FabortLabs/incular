@@ -45,6 +45,18 @@ fn only_child(tree: &WidgetTree, id: ElementId) -> ElementId {
     kids[0]
 }
 
+/// The widget a SafeArea wraps. Flutter 3.50 `SafeArea.build`
+/// (widgets/safe_area.dart:113-136) composes `Padding` over
+/// `MediaQuery.removePadding`, so the child sits below several single-child
+/// elements rather than directly under the SafeArea root.
+fn safe_area_leaf(tree: &WidgetTree, root: ElementId) -> ElementId {
+    let mut id = root;
+    while let Some([only]) = tree.children(id) {
+        id = *only;
+    }
+    id
+}
+
 fn bounds(tree: &WidgetTree, id: ElementId) -> (Offset, Size) {
     let rect = tree.element_bounds(id).expect("element has bounds");
     (rect.origin, rect.size)
@@ -89,7 +101,7 @@ fn safe_area_applies_all_edges() {
         .mount(SafeArea::new(box_(50., 50.)).into())
         .expect("mount");
     tight(&mut tree, root, 200., 200.);
-    let (origin, size) = bounds(&tree, only_child(&tree, root));
+    let (origin, size) = bounds(&tree, safe_area_leaf(&tree, root));
     assert_eq!(origin, Offset::new(10., 20.));
     // The box fills the padded area, proving the padding was subtracted.
     assert_eq!(size, Size::new(160., 140.));
@@ -112,7 +124,7 @@ fn safe_area_disabled_edges_fall_to_minimum() {
         )
         .expect("mount");
     tight(&mut tree, root, 200., 200.);
-    let (origin, _) = bounds(&tree, only_child(&tree, root));
+    let (origin, _) = bounds(&tree, safe_area_leaf(&tree, root));
     assert_eq!(origin, Offset::new(5., 20.));
 }
 
@@ -132,12 +144,12 @@ fn safe_area_minimum_raises_padding() {
         )
         .expect("mount");
     tight(&mut tree, root, 200., 200.);
-    let (origin, _) = bounds(&tree, only_child(&tree, root));
+    let (origin, _) = bounds(&tree, safe_area_leaf(&tree, root));
     assert_eq!(origin, Offset::new(50., 50.));
 }
 
 #[test]
-fn safe_area_nested_accumulates() {
+fn safe_area_nested_consumes_padding_once() {
     let mut tree = WidgetTree::new();
     tree.set_environment(environment_with(
         EdgeInsets::only(10., 20., 30., 40.),
@@ -148,11 +160,13 @@ fn safe_area_nested_accumulates() {
         .mount(SafeArea::new(SafeArea::new(box_(50., 50.))).into())
         .expect("mount");
     tight(&mut tree, root, 300., 300.);
-    let inner = only_child(&tree, root);
-    let (origin, size) = bounds(&tree, only_child(&tree, inner));
-    assert_eq!(origin, Offset::new(20., 40.));
-    // Both padding layers subtract: 300 - 2*(10+30) by 300 - 2*(20+40).
-    assert_eq!(size, Size::new(220., 180.));
+    // Flutter 3.50 `SafeArea.build` (widgets/safe_area.dart:128-135) wraps
+    // its child in `MediaQuery.removePadding` for every enabled side, so the
+    // inner SafeArea reads zero padding and adds nothing: the insets apply
+    // once, 300 - (10+30) by 300 - (20+40).
+    let (origin, size) = bounds(&tree, safe_area_leaf(&tree, root));
+    assert_eq!(origin, Offset::new(10., 20.));
+    assert_eq!(size, Size::new(260., 240.));
 }
 
 // A device with a 20px persistent home indicator and a 180px keyboard.
@@ -179,7 +193,7 @@ fn keyboard_shown() -> RuntimeEnvironment {
 }
 
 fn child_height(tree: &WidgetTree, root: ElementId) -> f32 {
-    bounds(tree, only_child(tree, root)).1.height
+    bounds(tree, safe_area_leaf(tree, root)).1.height
 }
 
 #[test]
@@ -284,11 +298,7 @@ fn safe_area_nested_maintained_accumulates_from_snapshot() {
         )
         .expect("mount");
     tight(&mut tree, root, 400., 400.);
-    let inner = only_child(&tree, root);
-    assert_eq!(
-        bounds(&tree, only_child(&tree, inner)).1.height,
-        400. - 2. * PERSISTENT_BOTTOM
-    );
+    assert_eq!(child_height(&tree, root), 400. - 2. * PERSISTENT_BOTTOM);
 }
 
 #[test]
@@ -326,12 +336,20 @@ fn safe_area_disabled_bottom_and_minimum_ignore_maintenance() {
 }
 
 #[test]
-fn safe_area_tracks_padding_and_safe_margin_not_occlusion() {
+fn safe_area_geometry_uses_persistent_padding_and_forwards_occlusion() {
     let mut tree = WidgetTree::new();
     tree.set_environment(keyboard_shown());
+    let seen = std::rc::Rc::new(std::cell::Cell::new(0.));
+    let child = incular_widgets::Builder::new({
+        let seen = seen.clone();
+        move |context| {
+            seen.set(context.view_insets().bottom);
+            box_(50., 50.)
+        }
+    });
     let root = tree
         .mount(
-            SafeArea::new(box_(50., 50.))
+            SafeArea::new(child)
                 .maintain_bottom_view_padding(true)
                 .into(),
         )
@@ -349,27 +367,28 @@ fn safe_area_tracks_padding_and_safe_margin_not_occlusion() {
     tight(&mut tree, root, FRAME, FRAME);
     assert_eq!(child_height(&tree, root), FRAME - 30.);
 
-    // Occlusion 180 -> 100 with padding fixed: padding is unaffected, and
-    // the transient change alone dirties nothing in this tree.
+    // Occlusion 180 -> 100 with padding fixed: geometry stays fixed, but
+    // descendants still receive the new inset through the media scope.
     let dirty = tree.set_environment(environment_with(
         EdgeInsets::ZERO,
         bottom_only(30.),
         bottom_only(100.),
     ));
-    assert!(!dirty, "occlusion alone must not dirty SafeArea");
+    assert!(dirty, "descendants must see the live keyboard inset");
     tight(&mut tree, root, FRAME, FRAME);
     assert_eq!(child_height(&tree, root), FRAME - 30.);
 
-    // Usable margin 0 -> 40 above the persistent 30: safe margin still
-    // participates in the maintained edge.
+    assert_eq!(seen.get(), 100.);
+    // Usable margin 0 -> 40 above persistent 30: maintained geometry
+    // still uses the persistent value, not the larger usable value.
     let dirty = tree.set_environment(environment_with(
         bottom_only(40.),
         bottom_only(30.),
         bottom_only(100.),
     ));
-    assert!(dirty, "safe-margin change must dirty SafeArea");
+    assert!(dirty, "inherited padding changed");
     tight(&mut tree, root, FRAME, FRAME);
-    assert_eq!(child_height(&tree, root), FRAME - 40.);
+    assert_eq!(child_height(&tree, root), FRAME - 30.);
 }
 
 #[test]
@@ -714,16 +733,15 @@ fn split_view_divider_spans_cross_axis_for_hit() {
         Offset::new(12., 49.),
         Offset::new(14., 0.5),
     ] {
-        assert_ne!(
-            hit_at(&tree, point),
-            Some(root),
+        assert!(
+            hit_at(&tree, point).is_some_and(|hit| hit != root),
             "divider must be hittable at {point:?}"
         );
     }
-    // Just outside the 8px strip — clear of the 10px panes — the root
-    // background answers again.
+    // Just outside the 8px strip — clear of the 10px panes — nothing is
+    // hit: the row has no hit surface of its own.
     for point in [Offset::new(9.5, 10.), Offset::new(18.5, 90.)] {
-        assert_eq!(hit_at(&tree, point), Some(root));
+        assert_eq!(hit_at(&tree, point), None);
     }
 
     let mut tree = WidgetTree::new();
@@ -736,15 +754,14 @@ fn split_view_divider_spans_cross_axis_for_hit() {
         Offset::new(95., 17.5),
         Offset::new(50., 12.),
     ] {
-        assert_ne!(
-            hit_at(&tree, point),
-            Some(root),
+        assert!(
+            hit_at(&tree, point).is_some_and(|hit| hit != root),
             "vertical divider must be hittable at {point:?}"
         );
     }
     // Clear of the centered 10px panes above and below the strip.
     for point in [Offset::new(5., 9.5), Offset::new(5., 18.5)] {
-        assert_eq!(hit_at(&tree, point), Some(root));
+        assert_eq!(hit_at(&tree, point), None);
     }
 }
 
@@ -785,7 +802,10 @@ fn split_view_unbounded_cross_degrades_without_collapse() {
         &mut tree,
         SplitView::horizontal(box_(10., 10.), box_(10., 10.)),
     );
-    tree.layout(Constraints::unbounded()).expect("layout");
+    // Only the cross axis is unbounded: an Expanded pane on an unbounded
+    // main axis is a Flutter RenderFlex error.
+    tree.layout(Constraints::new(0., 200., 0., f32::INFINITY))
+        .expect("layout");
     let root = ltr_child(&tree, scope);
     let kids = tree.children(root).expect("row children").to_vec();
     let (_, divider_size) = bounds(&tree, kids[1]);
@@ -814,10 +834,12 @@ fn split_view_pan_reports_main_axis_delta() {
         tree.dispatch_device_gesture_in_window(9, 11, down)
             .is_some()
     );
-    // The pointer has no device kind, so the divider's pan uses touch slops:
-    // kPanSlop = 36 (Flutter 3.41.7 gestures/constants.dart), accepted by
-    // path length strictly greater than it. The accepting move only starts the
-    // drag; the update reports `DragUpdateDetails.delta`, the 20px since it.
+    // The divider's pan recognizer is the arena's sole member, so Flutter
+    // 3.41.7 accepts it right after the press (gestures/arena.dart:254-255
+    // `_resolveByDefault`) without waiting for kPanSlop. Under the default
+    // `DragStartBehavior.start`, `_checkDrag` starts the pan at the press with
+    // no pending delta (gestures/monodrag.dart:796-812), so every move is an
+    // update reporting its own `DragUpdateDetails.delta`: 40px, then 20px.
     let mv = PointerEvent {
         pointer: 5,
         position: Offset::new(52., 70.),
@@ -825,9 +847,10 @@ fn split_view_pan_reports_main_axis_delta() {
         time: now,
     };
     assert!(tree.dispatch_device_gesture_in_window(9, 11, mv).is_some());
-    assert!(
-        deltas.borrow().is_empty(),
-        "the accepting move is not an update"
+    assert_eq!(
+        *deltas.borrow(),
+        vec![40.],
+        "the first move after a sole acceptance is an update"
     );
     let mv = PointerEvent {
         position: Offset::new(72., 70.),
@@ -840,7 +863,7 @@ fn split_view_pan_reports_main_axis_delta() {
         ..down
     };
     let _ = tree.dispatch_device_gesture_in_window(9, 11, up);
-    assert_eq!(*deltas.borrow(), vec![20.]);
+    assert_eq!(*deltas.borrow(), vec![40., 20.]);
 }
 
 fn pointer_at(x: f32, phase: PointerPhase) -> PointerEvent {
@@ -869,8 +892,8 @@ fn split_view_callback_replacement_applies_to_new_gestures() {
             tree.dispatch_device_gesture_in_window(9, 11, pointer_at(12., PointerPhase::Down))
                 .is_some()
         );
-        // 40px clears kPanSlop (36), the touch pan acceptance distance; that
-        // move only starts the pan and the next 20px move is its update.
+        // The sole pan recognizer wins at the press (Flutter 3.41.7
+        // gestures/arena.dart:254-255), so both moves are updates: 40px, 20px.
         assert!(
             tree.dispatch_device_gesture_in_window(9, 11, pointer_at(52., PointerPhase::Move))
                 .is_some()
@@ -882,7 +905,7 @@ fn split_view_callback_replacement_applies_to_new_gestures() {
         let _ = tree.dispatch_device_gesture_in_window(9, 11, pointer_at(72., PointerPhase::Up));
     };
     drag(&mut tree);
-    assert_eq!(*first.borrow(), vec![20.]);
+    assert_eq!(*first.borrow(), vec![40., 20.]);
 
     // A replacement callback observes gestures started after the update;
     // the old one stays isolated. (An in-flight stream keeps the
@@ -900,8 +923,8 @@ fn split_view_callback_replacement_applies_to_new_gestures() {
     .expect("update");
     tight(&mut tree, root, 200., 100.);
     drag(&mut tree);
-    assert_eq!(*first.borrow(), vec![20.]);
-    assert_eq!(*second.borrow(), vec![20.]);
+    assert_eq!(*first.borrow(), vec![40., 20.]);
+    assert_eq!(*second.borrow(), vec![40., 20.]);
 }
 
 #[test]

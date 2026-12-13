@@ -40,6 +40,15 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         self
     }
 
+    fn window_system_alert(
+        &self,
+        _window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn Fn()>> {
+        Some(Box::new(|| {
+            objc2_app_kit::NSBeep();
+        }))
+    }
+
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
         self.environment.preferences()
     }
@@ -92,9 +101,7 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         }
         let native = appkit_window(window)?;
         let view = native.contentView()?;
-        // SAFETY: both AppKit queries run synchronously on the native event-loop
-        // thread while NSWindow/NSView are retained by the live Winit window.
-        let point = unsafe { native.mouseLocationOutsideOfEventStream() };
+        let point = native.mouseLocationOutsideOfEventStream();
         let local = view.convertPoint_fromView(point, None);
         let bounds = view.bounds();
         let scale = window.scale_factor();
@@ -219,10 +226,8 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         // this call runs on AppKit's event-loop thread. The child relationship
         // is removed explicitly before the popup Winit window is dropped.
         unsafe {
-            parent_window.addChildWindow_ordered(
-                &popup_window,
-                objc2_app_kit::NSWindowOrderingMode::NSWindowAbove,
-            );
+            parent_window
+                .addChildWindow_ordered(&popup_window, objc2_app_kit::NSWindowOrderingMode::Above);
         }
         Ok(())
     }
@@ -240,8 +245,7 @@ impl incular_desktop::DesktopPlatformServices for MacosDesktopPlatformServices {
         if let (Some(parent_window), Some(popup_window)) =
             (appkit_window(parent), appkit_window(popup))
         {
-            // SAFETY: same live-window/event-thread invariant as attachment.
-            unsafe { parent_window.removeChildWindow(&popup_window) };
+            parent_window.removeChildWindow(&popup_window);
         }
     }
 }

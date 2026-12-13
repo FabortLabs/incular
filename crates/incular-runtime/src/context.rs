@@ -2,10 +2,13 @@ use crate::application_shell::ApplicationShellService;
 use crate::application_types::WindowError;
 use crate::environment::{BUILD_SCOPE, EnvironmentFields, install_focus_scope_watch};
 use crate::file_dialogs::FileDialogService;
+use crate::first_frame::FirstFrameController;
 use crate::frame::Runtime;
 use crate::global_shortcuts::GlobalShortcutService;
 use crate::restoration::{self, Restorable, RestorationHandle};
-use crate::tasks::{RuntimeSpawner, Task, TaskFailure, TaskHandle, TaskScope, TokioHandle};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::tasks::TokioHandle;
+use crate::tasks::{RuntimeSpawner, Task, TaskFailure, TaskHandle, TaskScope};
 use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::RuntimeEnvironment;
@@ -23,6 +26,7 @@ use std::{
 /// return the current value and create no dependency.
 pub struct BuildContext {
     spawner: RuntimeSpawner,
+    first_frame: FirstFrameController,
     owner_scope: TaskScope,
     environment: Rc<RefCell<RuntimeEnvironment>>,
     environment_dependencies: Rc<Cell<EnvironmentFields>>,
@@ -33,6 +37,7 @@ pub struct BuildContext {
 impl BuildContext {
     pub(crate) fn new(
         spawner: RuntimeSpawner,
+        first_frame: FirstFrameController,
         owner_scope: TaskScope,
         environment: Rc<RefCell<RuntimeEnvironment>>,
         environment_dependencies: Rc<Cell<EnvironmentFields>>,
@@ -41,6 +46,7 @@ impl BuildContext {
     ) -> Self {
         Self {
             spawner,
+            first_frame,
             owner_scope,
             environment,
             environment_dependencies,
@@ -51,6 +57,13 @@ impl BuildContext {
             window_manager,
         }
     }
+    /// Returns the presentation gate shared by this native window's
+    /// startup work. Keep a clone to balance a deferral on completion.
+    #[must_use]
+    pub fn first_frame_controller(&self) -> FirstFrameController {
+        self.first_frame.clone()
+    }
+
     /// Spawns Tokio work owned by this declarative owner. Its output must be
     /// `Send`; use [`Self::spawn_into`] to update UI-local state on completion.
     pub fn spawn<F, T>(&self, future: F) -> Task<T>
@@ -199,6 +212,21 @@ impl BuildContext {
             .map(|manager| WindowOpener { manager })
     }
 
+    /// Creates a host for a retained ViewAnchor to open real secondary
+    /// Application windows. Keep the resulting host or anchor controller in
+    /// retained state instead of replacing it on every rebuild.
+    #[must_use]
+    pub fn auxiliary_view_host(
+        &self,
+        options: WindowOptions,
+    ) -> Option<Rc<dyn incular_widgets::AuxiliaryViewHost>> {
+        let manager = self.window_manager.clone()?;
+        let parent = self.spawner.window_id()?;
+        Some(Rc::new(
+            crate::auxiliary_view_host::ApplicationAuxiliaryViewHost::new(manager, parent, options),
+        ))
+    }
+
     /// Returns a command handle for the native window owning this build.
     /// Standalone/headless runtimes without an application window return None.
     #[must_use]
@@ -239,6 +267,7 @@ impl BuildContext {
     /// directly through it are not owner-scoped; prefer [`Self::spawn`] or
     /// [`Self::spawn_into`] for UI work.
     #[must_use]
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn tokio_handle(&self) -> TokioHandle {
         self.spawner.tokio_handle()
     }
@@ -346,6 +375,85 @@ impl BuildContext {
     pub fn window_occluded(&self) -> bool {
         self.record_environment(EnvironmentFields::WINDOW_OCCLUSION);
         self.environment.borrow().window_occluded
+    }
+    #[must_use]
+    pub fn system_gesture_insets(&self) -> incular_config::EdgeInsets {
+        self.record_environment(EnvironmentFields::SYSTEM_GESTURE_INSETS);
+        self.environment.borrow().system_gesture_insets
+    }
+    /// Flutter's `MediaQuery.displayFeaturesOf`; changes with the viewport.
+    #[must_use]
+    pub fn display_features(&self) -> Vec<incular_config::DisplayFeature> {
+        self.record_environment(EnvironmentFields::VIEWPORT);
+        self.environment.borrow().display_features.clone()
+    }
+    #[must_use]
+    pub fn always_use_24_hour_format(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().always_use_24_hour_format
+    }
+    #[must_use]
+    pub fn accessible_navigation(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().accessible_navigation
+    }
+    #[must_use]
+    pub fn invert_colors(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().invert_colors
+    }
+    #[must_use]
+    pub fn on_off_switch_labels(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().on_off_switch_labels
+    }
+    #[must_use]
+    pub fn bold_text(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().bold_text
+    }
+    #[must_use]
+    pub fn supports_announce(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().supports_announce
+    }
+    #[must_use]
+    pub fn navigation_mode(&self) -> incular_config::NavigationMode {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().navigation_mode
+    }
+    #[must_use]
+    pub fn supports_showing_system_context_menu(&self) -> bool {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment
+            .borrow()
+            .supports_showing_system_context_menu
+    }
+    #[must_use]
+    pub fn line_height_scale_factor_override(&self) -> Option<f32> {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().line_height_scale_factor_override
+    }
+    #[must_use]
+    pub fn letter_spacing_override(&self) -> Option<f32> {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().letter_spacing_override
+    }
+    #[must_use]
+    pub fn word_spacing_override(&self) -> Option<f32> {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().word_spacing_override
+    }
+    #[must_use]
+    pub fn paragraph_spacing_override(&self) -> Option<f32> {
+        self.record_environment(EnvironmentFields::ACCESSIBILITY);
+        self.environment.borrow().paragraph_spacing_override
+    }
+    /// Flutter's `MediaQueryData.disableAnimations`, which Incular reads
+    /// from the reduced-motion preference.
+    #[must_use]
+    pub fn disable_animations(&self) -> bool {
+        self.reduced_motion()
     }
     fn record_environment(&self, field: EnvironmentFields) {
         self.environment_dependencies

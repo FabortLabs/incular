@@ -1,8 +1,9 @@
 //! Stack navigation, retained route transitions, and modal overlay state.
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
+use incular::time::Instant;
 use incular::widgets::internal::{OpacityController, TranslationController};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 fn page(title: &str, color: Color) -> Widget {
     DecoratedBox::new(Widget::from(Column::new(Vec::<Widget>::from([
@@ -38,10 +39,15 @@ fn main() {
         page("Home", Color::rgba(45, 92, 170, 255)),
     ));
 
+    // Redraw on every stack change, including pops from the system back.
+    let observed = revision.clone();
+    let redraw = navigator.observe(move |_| observed.update(|value| *value += 1));
+
     let app_navigator = navigator.clone();
     let app_overlay = overlay.clone();
     let app_revision = revision.clone();
     let app = Application::new(move |_| -> Widget {
+        let _ = &redraw;
         let root: Widget = {
             let content: Widget = {
                 let _ = app_revision.get();
@@ -58,6 +64,7 @@ fn main() {
                 let close = app_overlay.clone();
                 let rerender_after_pop = app_revision.clone();
 
+                let entries = app_overlay.entries();
                 let mut layers = vec![Widget::from(Column::new(Vec::<Widget>::from([
                     Text::new("Navigation & overlays")
                         .style(TextStyle {
@@ -70,7 +77,7 @@ fn main() {
                     Text::new(format!(
                         "route: {}   stack depth: {route_count}   overlay entries: {}",
                         current.name,
-                        app_overlay.entries().len()
+                        entries.len()
                     ))
                     .color(Color::rgba(225, 232, 248, 255))
                     .into(),
@@ -143,7 +150,7 @@ fn main() {
                     ]))),
                 ])))];
 
-                for entry in app_overlay.entries() {
+                for entry in entries {
                     if let Some(barrier) = entry.barrier {
                         layers.push(Widget::box_(Size::new(560., 430.), barrier.color));
                     }

@@ -172,15 +172,25 @@ fn control_y_is_not_a_redo_shortcut() {
         TextSelection::collapsed(3),
         false,
     );
+    use incular_core::time::Instant;
+    use std::time::Duration;
+
+    // The focused editor records its seed and later text groups after
+    // Flutter's 500 ms history throttle. Without the seed, an immediate
+    // Ctrl+Z correctly does nothing and the test never reaches Ctrl+Y.
+    let now = Instant::now();
+    let at = |ms| now + Duration::from_millis(ms);
+    let bounds = Constraints::tight(Size::new(300., 120.));
+    runtime.run_frame_at(bounds, at(500)).unwrap();
     controller.insert("d");
-    press(&mut runtime, Code::KeyZ, Modifiers::CONTROL);
+    runtime.run_frame_at(bounds, at(1000)).unwrap();
+    let _ = runtime.handle_input_at(key(Code::KeyZ, Modifiers::CONTROL), at(1001));
     assert_eq!(controller.text(), "abc");
-    press(&mut runtime, Code::KeyY, Modifiers::CONTROL);
+    let _ = runtime.handle_input_at(key(Code::KeyY, Modifiers::CONTROL), at(1002));
     assert_eq!(controller.text(), "abc", "Ctrl+Y does not redo");
-    press(
-        &mut runtime,
-        Code::KeyZ,
-        Modifiers::CONTROL | Modifiers::SHIFT,
+    let _ = runtime.handle_input_at(
+        key(Code::KeyZ, Modifiers::CONTROL | Modifiers::SHIFT),
+        at(1003),
     );
     assert_eq!(controller.text(), "abcd");
 }
@@ -367,4 +377,175 @@ fn paragraph_boundaries_via_shift_control_arrows() {
     );
     // The next paragraph boundary is after the line terminator.
     assert_eq!(caret(&controller), (1, 4));
+}
+
+#[test]
+fn home_and_end_preserve_the_line_at_hard_breaks() {
+    for platform in [TextShortcutPlatform::Linux, TextShortcutPlatform::Windows] {
+        for text in ["abcd\nmiddle\nlast", "aébc\r\nmiddle\nlast"] {
+            let break_start = text.find(['\r', '\n']).unwrap();
+            let end = text.find('\n').unwrap();
+            let (mut runtime, controller) =
+                mount(platform, text, TextSelection::collapsed(break_start), true);
+            press(&mut runtime, Code::Home, PLAIN);
+            assert_eq!(caret(&controller), (0, 0), "{platform:?}: {text:?}");
+
+            let field = runtime.focused_element().unwrap();
+            let first_line_y = runtime
+                .tree()
+                .text_field_offset_rect(field, 0, controller.caret_affinity())
+                .unwrap()
+                .origin
+                .y;
+
+            controller.set_selection(TextSelection::collapsed(break_start));
+            press(&mut runtime, Code::End, PLAIN);
+            assert_eq!(caret(&controller), (end, end), "{platform:?}: {text:?}");
+
+            assert_eq!(
+                runtime
+                    .tree()
+                    .text_field_offset_rect(field, end, controller.caret_affinity())
+                    .unwrap()
+                    .origin
+                    .y,
+                first_line_y,
+                "End keeps the caret on the first drawn line for {platform:?}: {text:?}",
+            );
+
+            controller.set_selection(TextSelection::collapsed(break_start));
+            press(&mut runtime, Code::Home, Modifiers::SHIFT);
+            assert_eq!(
+                caret(&controller),
+                (break_start, 0),
+                "{platform:?}: {text:?}"
+            );
+
+            controller.set_selection(TextSelection::collapsed(1));
+            press(&mut runtime, Code::End, Modifiers::SHIFT);
+            assert_eq!(caret(&controller), (1, end), "{platform:?}: {text:?}");
+        }
+    }
+}
+
+#[test]
+fn linux_raw_numlock_transitions_drive_keypad_editing_without_per_event_lock_flags() {
+    let (mut runtime, controller) = mount(
+        TextShortcutPlatform::Linux,
+        "abc def",
+        TextSelection::collapsed(3),
+        false,
+    );
+    toggle_num_lock(&mut runtime);
+    press(&mut runtime, Code::Numpad6, PLAIN);
+    assert_eq!(
+        caret(&controller),
+        (3, 3),
+        "locked keypad must not navigate when Shift is absent"
+    );
+    press(&mut runtime, Code::Numpad6, Modifiers::SHIFT);
+    assert_eq!(
+        caret(&controller),
+        (3, 4),
+        "locked keypad with Shift extends"
+    );
+    toggle_num_lock(&mut runtime);
+    controller.set_selection(TextSelection::collapsed(3));
+    press(&mut runtime, Code::Numpad6, PLAIN);
+    assert_eq!(
+        caret(&controller),
+        (4, 4),
+        "unlocked keypad moves without Shift"
+    );
+    controller.set_selection(TextSelection::collapsed(0));
+    press(&mut runtime, Code::Numpad6, Modifiers::CONTROL);
+    assert_eq!(caret(&controller), (3, 3));
+    controller.set_selection(TextSelection::collapsed(0));
+    press(&mut runtime, Code::NumpadDecimal, Modifiers::CONTROL);
+    assert_eq!(controller.text(), " def");
+}
+
+fn toggle_num_lock(runtime: &mut Runtime) {
+    let down = KeyboardEvent::key_down(KeyboardKey::Named(NamedKey::NumLock), Code::NumLock);
+    let up = KeyboardEvent::key_up(KeyboardKey::Named(NamedKey::NumLock), Code::NumLock);
+    assert!(!runtime.dispatch_keyboard_event(down));
+    assert!(!runtime.dispatch_keyboard_event(up));
+}
+
+#[test]
+fn linux_raw_numlock_also_controls_read_only_selectable_text() {
+    use incular_widgets::internal::SelectionAreaController;
+
+    let label = Widget::selectable_text_styled(
+        "abc def",
+        incular_text::TextStyle::default(),
+        incular_text::TextAlign::Start,
+    );
+    let widget = Widget::selection_area(SelectionAreaController::new(), label);
+    let mut runtime = Runtime::new(widget).unwrap();
+    runtime.set_text_shortcut_platform(TextShortcutPlatform::Linux);
+    let constraints = Constraints::tight(Size::new(300., 120.));
+    runtime.run_frame(constraints).unwrap();
+    let area = runtime.tree().root().unwrap();
+    let label = runtime.tree().children(area).unwrap()[0];
+    let bounds = runtime.tree().element_bounds(label).unwrap();
+    let point = bounds.origin + Offset::new(2., 4.);
+    for phase in [PointerPhase::Down, PointerPhase::Up] {
+        let _ = runtime.handle_input(InputEvent::Pointer {
+            phase,
+            position: point,
+        });
+    }
+    assert_eq!(runtime.focused_element(), Some(label));
+    assert!(
+        runtime
+            .tree_mut()
+            .selectable_text_select(label, TextSelection::collapsed(3))
+    );
+
+    toggle_num_lock(&mut runtime);
+    let check = |runtime: &Runtime, selection| {
+        let (text, value, _) = runtime.tree().selectable_text_editing_value(label).unwrap();
+        assert_eq!(text, "abc def");
+        assert_eq!(value, selection);
+    };
+    press(&mut runtime, Code::Numpad6, PLAIN);
+    check(&runtime, TextSelection::collapsed(3));
+    press(&mut runtime, Code::Numpad6, Modifiers::SHIFT);
+    check(&runtime, TextSelection::new(3, 4));
+    toggle_num_lock(&mut runtime);
+    press(&mut runtime, Code::Numpad6, PLAIN);
+    check(&runtime, TextSelection::collapsed(4));
+}
+
+#[test]
+fn unlocked_linux_keypad_four_moves_the_focused_editor_caret_without_inserting() {
+    let (mut runtime, controller) = mount(
+        TextShortcutPlatform::Linux,
+        "Flutter",
+        TextSelection::collapsed(7),
+        false,
+    );
+    assert!(
+        !runtime
+            .hardware_keyboard()
+            .lock_modes_enabled()
+            .contains(Modifiers::NUM_LOCK)
+    );
+    let focused = runtime.focused_element().unwrap();
+    let key = KeyboardKey::Character("4".into());
+    assert!(runtime.dispatch_keyboard_event(KeyboardEvent::key_down(key.clone(), Code::Numpad4)));
+    assert!(!runtime.dispatch_keyboard_event(KeyboardEvent::key_up(key, Code::Numpad4)));
+    runtime
+        .run_frame(Constraints::tight(Size::new(300., 120.)))
+        .unwrap();
+    assert_eq!(caret(&controller), (6, 6));
+    assert_eq!(controller.text(), "Flutter");
+    assert_eq!(runtime.focused_element(), Some(focused));
+    assert!(
+        !runtime
+            .hardware_keyboard()
+            .lock_modes_enabled()
+            .contains(Modifiers::NUM_LOCK)
+    );
 }

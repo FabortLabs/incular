@@ -5,10 +5,29 @@ icon: Keyboard
 ---
 
 [`TextInputCommand`](/docs/api/platform/text-input) values queue without native handles:
-`SetClient { configuration, state, caret_rect }` / `Update` / `SetCaretRect` /
-`Hide` / `Clear`. `TextInputClientId(u64)` identifies retained-tree clients.
-[`TextInputType`](/docs/api/platform/text-input): [`Text`](/docs/api/content/text) / `Multiline` / `Number` / `Phone` / `Email` / `Url` /
+`SetClient { configuration, state, caret_rect }` (attaches without showing the keyboard) /
+`Show` / `Update` / `SetCaretRect` / `Hide` / `Clear`. `TextInputClientId(u64)` identifies retained-tree clients.
+[`TextInputType`](/docs/api/platform/text-input): [`Text`](/docs/api/content/text) / `Multiline` / `Number { signed, decimal }` (`TextInputType::NUMBER`) / `Phone` / `Email` / `Url` /
 `Password` (soft-keyboard hints).
+
+Flutter-compatible embedders can pass a `flutter/textinput`
+`TextInputClient.updateEditingState` JSON message to
+`Runtime::handle_flutter_text_input_editing_call`. It validates UTF-16
+positions before touching the active editor and ignores updates for a
+retired client.
+
+`FlutterTextInputConfiguration` compares and hashes implicit smart punctuation
+using its effective values. Use `configuration.copy_with(|copy| { ... })` to
+change settings while retaining the source configuration's effective smart dashes
+and quotes. Set either setting to `None` inside the update to resolve it again
+from the copy's `obscure_text` value.
+
+A Flutter-compatible embedder can also route
+`TextInputClient.performPrivateCommand` through
+`Runtime::handle_flutter_text_input_private_command_call`. Register
+`EditableText::on_app_private_command` to receive the action and its JSON
+object. Missing or null data is an empty object. The editor does not interpret
+the command, and a retired attachment cannot send it to the new editor.
 
 ```rust
 use incular::prelude::*;

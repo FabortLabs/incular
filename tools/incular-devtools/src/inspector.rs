@@ -1,45 +1,109 @@
-use crate::{activity::ActivityLog, performance::TraceRange};
+use crate::{
+    activity::ActivityLog,
+    diagnostics::{DiagnosticsHistory, INSPECTION_PROTOCOL_VERSION, TreeView},
+    performance::TraceRange,
+};
 use incular_devtools_protocol::{
     DebugOption, DebugProperty, DebugValue, DeepFrameTrace, DevSignalId, DevWidgetId, DevWindowId,
-    DevtoolsProfilerMode, EditableValue, FrameRecordEvent, LayoutDetails, MemorySnapshot,
-    NodeDetails, SignalSubscriber, SignalSummary, TargetInfo, TreeDelta, WidgetNode, WindowSummary,
+    DevtoolsProfilerMode, DiscoveryRecord, EditableValue, FrameRecordEvent, LayerNodeWire,
+    LayoutDetails, MemorySnapshot, NodeDetails, RequestMethod, SemanticsNodeWire, SignalSubscriber,
+    SignalSummary, TargetInfo, TreeDelta, WidgetNode, WindowSummary, WorkCountEntry,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
-pub(crate) type Shared = Arc<Mutex<InspectorModel>>;
+/// The inspector model behind a poison-tolerant lock.
+///
+/// A panic while the model was held (a bug in one view, say) must not wedge
+/// every later `lock()` into silently doing nothing: the whole UI would stop
+/// reacting while the window stayed open. `lock` therefore recovers the guard
+/// from a poisoned mutex and always returns `Ok`.
+pub struct ModelCell(Mutex<InspectorModel>);
 
+type ModelGuard<'a> = MutexGuard<'a, InspectorModel>;
+
+impl ModelCell {
+    pub fn new(model: InspectorModel) -> Self {
+        Self(Mutex::new(model))
+    }
+
+    /// Locks the model, recovering it if a previous holder panicked.
+    pub fn lock(&self) -> Result<ModelGuard<'_>, PoisonError<ModelGuard<'_>>> {
+        Ok(self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+}
+
+pub(crate) type Shared = Arc<ModelCell>;
+
+/// Where the DevTools client is in its connection life cycle.
+///
+/// `Busy` and `TakenOver` are terminal until the user acts: the client never
+/// reconnects on its own, because that would steal the session back and forth
+/// between two DevTools windows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ConnectionState {
+pub enum ConnectionState {
     #[default]
     Discovering,
     Connecting,
     Authenticating,
     Connected,
+    /// Another DevTools window already inspects the target.
+    Busy,
+    /// Another DevTools window took the session over from this one.
+    TakenOver,
     Disconnected,
     Stopping,
 }
 
 impl ConnectionState {
-    pub(crate) const fn label(self) -> &'static str {
+    pub const fn label(self) -> &'static str {
         match self {
-            Self::Discovering => "discovering",
+            Self::Discovering => "searching",
             Self::Connecting => "connecting",
             Self::Authenticating => "authenticating",
             Self::Connected => "connected",
+            Self::Busy => "session busy",
+            Self::TakenOver => "taken over",
             Self::Disconnected => "disconnected",
             Self::Stopping => "stopping",
         }
+    }
+
+    /// Upper-case text of the header badge.
+    pub const fn badge(self) -> &'static str {
+        match self {
+            Self::Discovering => "SEARCHING",
+            Self::Connecting | Self::Authenticating => "CONNECTING",
+            Self::Connected => "CONNECTED",
+            Self::Busy => "BUSY",
+            Self::TakenOver => "TAKEN OVER",
+            Self::Disconnected => "OFFLINE",
+            Self::Stopping => "STOPPING",
+        }
+    }
+
+    /// States in which the user must choose to take the session over.
+    pub const fn is_conflict(self) -> bool {
+        matches!(self, Self::Busy | Self::TakenOver)
+    }
+
+    const fn clears_session(self) -> bool {
+        matches!(
+            self,
+            Self::Busy | Self::TakenOver | Self::Disconnected | Self::Stopping
+        )
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeRow {
-    pub(crate) id: DevWidgetId,
-    pub(crate) depth: u16,
+    /// The widget this row shows.
+    pub id: DevWidgetId,
+    /// Its nesting depth below the visible root.
+    pub depth: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,6 +121,38 @@ pub struct ConsoleEntry {
     pub level: String,
     pub target: String,
     pub message: String,
+    /// When DevTools received the entry, in Unix milliseconds.
+    pub time_ms: u64,
+}
+
+/// Live console entries per severity, for filter chips and navigation badges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleCounts {
+    pub errors: usize,
+    pub warnings: usize,
+    pub info: usize,
+    pub debug: usize,
+}
+
+/// A memory snapshot and when DevTools received it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct TimedSnapshot {
+    pub time_ms: u64,
+    pub snapshot: MemorySnapshot,
+}
+
+/// When this DevTools session started, the origin of session timestamps.
+/// The first call fixes it; the application calls it before connecting.
+pub fn session_start_ms() -> u64 {
+    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *START.get_or_init(unix_millis)
+}
+
+/// Wall-clock Unix milliseconds (DevTools is a desktop tool).
+pub(crate) fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -91,10 +187,16 @@ impl ConsoleLevel {
     fn matches(self, level: &str) -> bool {
         match self {
             Self::All => true,
-            Self::Errors => matches!(level.to_ascii_lowercase().as_str(), "error" | "fatal"),
-            Self::Warnings => matches!(level.to_ascii_lowercase().as_str(), "warn" | "warning"),
+            Self::Errors => {
+                level.eq_ignore_ascii_case("error") || level.eq_ignore_ascii_case("fatal")
+            }
+            Self::Warnings => {
+                level.eq_ignore_ascii_case("warn") || level.eq_ignore_ascii_case("warning")
+            }
             Self::Info => level.eq_ignore_ascii_case("info"),
-            Self::Debug => matches!(level.to_ascii_lowercase().as_str(), "debug" | "trace"),
+            Self::Debug => {
+                level.eq_ignore_ascii_case("debug") || level.eq_ignore_ascii_case("trace")
+            }
         }
     }
 }
@@ -115,25 +217,27 @@ pub(crate) enum InspectorSection {
 pub struct InspectorModel {
     pub(crate) connection: ConnectionState,
     pub(crate) connected: bool,
-    pub(crate) error: Option<String>,
+    pub error: Option<String>,
     pub(crate) target: String,
     pub(crate) target_info: Option<TargetInfo>,
-    pub(crate) windows: Vec<WindowSummary>,
-    pub(crate) active_window: Option<DevWindowId>,
-    pub(crate) nodes: HashMap<DevWidgetId, WidgetNode>,
+    pub(crate) latest_target_info_response: u64,
+    pub windows: Vec<WindowSummary>,
+    pub active_window: Option<DevWindowId>,
+    pub nodes: HashMap<DevWidgetId, WidgetNode>,
     pub(crate) tree_payload_bytes: usize,
     pub(crate) roots: HashMap<DevWindowId, DevWidgetId>,
     pub(crate) expanded: HashSet<DevWidgetId>,
-    pub(crate) rows: Vec<TreeRow>,
-    pub(crate) selected: Option<DevWidgetId>,
-    pub(crate) selection_revision: u64,
+    pub rows: Vec<TreeRow>,
+    pub selected: Option<DevWidgetId>,
+    pub selection_revision: u64,
+    pub(crate) details_request: Option<(u64, u64, DevWidgetId)>,
     pub(crate) picked_revision: u64,
     pub(crate) selection_history: VecDeque<DevWidgetId>,
     pub(crate) history_cursor: Option<usize>,
-    pub(crate) focused_root: Option<DevWidgetId>,
+    pub focused_root: Option<DevWidgetId>,
     pub(crate) hovered: Option<DevWidgetId>,
     pub(crate) select_mode: bool,
-    pub(crate) details: Option<NodeDetails>,
+    pub details: Option<NodeDetails>,
     pub(crate) frames: VecDeque<FrameRecordEvent>,
     pub(crate) deep_traces: VecDeque<DeepFrameTrace>,
     pub(crate) deep_trace_events: usize,
@@ -148,6 +252,8 @@ pub struct InspectorModel {
     pub(crate) memory: Option<MemorySnapshot>,
     pub(crate) memory_a: Option<MemorySnapshot>,
     pub(crate) memory_b: Option<MemorySnapshot>,
+    /// Every snapshot this session, oldest first, bounded by `MEMORY_HISTORY`.
+    pub(crate) memory_history: VecDeque<TimedSnapshot>,
     pub(crate) console: VecDeque<ConsoleEntry>,
     pub(crate) console_payload_bytes: usize,
     pub(crate) console_filter: String,
@@ -162,10 +268,55 @@ pub struct InspectorModel {
     pub(crate) debug_options: HashSet<DebugOption>,
     pub(crate) animation_scale: Option<f32>,
     pub(crate) tree_retry_sent: bool,
-    pub(crate) tree_resync_pending: bool,
-    pub(crate) tree_revision: u64,
+    pub tree_resync_pending: bool,
+    pub tree_revision: u64,
     pub(crate) tree_truncated: bool,
     pub(crate) search: String,
+    pub(crate) retry_at: Option<Instant>,
+    pub(crate) connect_pid: Option<u32>,
+    pub(crate) connect_app: Option<String>,
+    pub(crate) targets: Vec<DiscoveryRecord>,
+    pub(crate) target_protocol: Option<u32>,
+    pub(crate) last_connection_note: Option<String>,
+    pub(crate) discovery_warnings: Vec<String>,
+    pub(crate) poll_rendering: bool,
+    pub(crate) diagnostics: DiagnosticsHistory,
+    pub(crate) work_counts: Vec<WorkCountEntry>,
+    pub(crate) semantics: TreeView<SemanticsNodeWire>,
+    pub(crate) layers: TreeView<LayerNodeWire>,
+    /// Identity transforms are spliced out of the layer tree unless this is set.
+    pub(crate) show_identity_transforms: bool,
+    /// What the target window currently outlines, if anything.
+    pub(crate) highlight: Option<ActiveHighlight>,
+    /// Set when the user turns "Highlight on hover" off (default is on).
+    pub(crate) hover_highlight_disabled: bool,
+    /// Live FPS last shown in the header, to redraw only on change.
+    pub(crate) fps_shown: Option<crate::performance::LiveFps>,
+    /// Semantics or layer row under the pointer.
+    pub(crate) hovered_row: Option<u64>,
+    /// The target's rejection of the latest property edit: widget, property, message.
+    pub(crate) property_error: Option<(DevWidgetId, String, String)>,
+    /// Change counters the transport bumps, so the UI can tell a frame
+    /// record from a change every view may show.
+    pub(crate) revisions: Revisions,
+}
+
+/// Monotonic counters of model changes by kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Revisions {
+    /// Tree, details, console, connection, requests: anything a view shows.
+    pub content: u64,
+    /// Streamed frame records and deep traces.
+    pub telemetry: u64,
+    /// The header's live FPS reading changed.
+    pub header: u64,
+}
+
+/// Overlay the target is currently drawing on behalf of the pointer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ActiveHighlight {
+    Node(DevWindowId, DevWidgetId),
+    Rect(DevWindowId),
 }
 
 pub fn editable_value(signal: &SignalSummary, input: &str) -> Option<EditableValue> {
@@ -192,6 +343,114 @@ impl InspectorModel {
     pub const MAX_CONSOLE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
     pub const MAX_CONSOLE_ENTRY_BYTES: usize = 8 * 1024;
     pub(crate) const CONSOLE_HISTORY: usize = 500;
+    pub const MEMORY_HISTORY: usize = 32;
+
+    /// Moves the connection to `next` in one place so the header, the offline
+    /// workspace and the console always agree.
+    ///
+    /// `note` explains a failure; it is logged once per distinct
+    /// `(state, note)` so a target that keeps refusing does not fill the
+    /// console. `retry_in` schedules the visible auto-reconnect countdown.
+    pub fn transition(
+        &mut self,
+        next: ConnectionState,
+        note: Option<String>,
+        retry_in: Option<Duration>,
+    ) {
+        self.connection = next;
+        self.connected = next == ConnectionState::Connected;
+        self.retry_at = retry_in.map(|delay| Instant::now() + delay);
+        match next {
+            ConnectionState::Connected => {
+                self.error = None;
+                self.last_connection_note = None;
+            }
+            ConnectionState::Discovering
+            | ConnectionState::Connecting
+            | ConnectionState::Authenticating => self.error = None,
+            _ => {
+                if next.clears_session() {
+                    self.selected = None;
+                    self.hovered = None;
+                    self.hovered_row = None;
+                    self.details = None;
+                    self.signal_subscribers.clear();
+                    self.select_mode = false;
+                    self.recording = false;
+                    self.tree_resync_pending = false;
+                    self.diagnostics.clear();
+                    self.work_counts.clear();
+                    self.highlight = None;
+                }
+                let message = note.unwrap_or_else(|| next.label().to_owned());
+                let key = format!("{next:?}:{message}");
+                if self.last_connection_note.as_deref() != Some(key.as_str()) {
+                    self.last_connection_note = Some(key);
+                    let level = if next == ConnectionState::Disconnected {
+                        "error"
+                    } else {
+                        "warn"
+                    };
+                    self.push_console(level, "devtools", message.clone());
+                }
+                self.error = Some(message);
+            }
+        }
+    }
+
+    /// Header badge and one-line status text for the current state.
+    pub fn connection_headline(&self, now: Instant) -> (String, String) {
+        let app = self
+            .connect_app
+            .clone()
+            .or_else(|| self.connect_pid.map(|pid| format!("pid {pid}")));
+        let text = match self.connection {
+            ConnectionState::Discovering => "Searching for targets…".to_owned(),
+            ConnectionState::Connecting | ConnectionState::Authenticating => match app {
+                Some(app) => format!("Connecting to {app}…"),
+                None => "Connecting…".to_owned(),
+            },
+            ConnectionState::Connected => format!("Connected to {}", self.target),
+            ConnectionState::Busy => {
+                "Session busy: another DevTools window is inspecting this application".to_owned()
+            }
+            ConnectionState::TakenOver => {
+                "Taken over: another DevTools window took over this session".to_owned()
+            }
+            ConnectionState::Disconnected => match self.retry_at {
+                Some(at) => format!(
+                    "Disconnected: retrying in {}s",
+                    at.saturating_duration_since(now).as_secs_f32().ceil() as u64
+                ),
+                None => "Disconnected".to_owned(),
+            },
+            ConnectionState::Stopping => "Stopping…".to_owned(),
+        };
+        (self.connection.badge().to_owned(), text)
+    }
+
+    /// Whether the target understands the v3 inspection requests.
+    pub fn supports_inspection(&self) -> bool {
+        self.target_protocol
+            .or(self.target_info.as_ref().map(|info| info.protocol_version))
+            .is_some_and(|version| version >= INSPECTION_PROTOCOL_VERSION)
+    }
+
+    /// Stores a semantics snapshot, capped at the protocol bound.
+    pub fn set_semantics(&mut self, mut nodes: Vec<SemanticsNodeWire>, truncated: bool) {
+        let over = nodes.len() > 4096;
+        nodes.truncate(4096);
+        self.semantics.replace(nodes, truncated || over);
+    }
+
+    /// Stores a layer snapshot, capped at the protocol bound.
+    pub fn set_layers(&mut self, mut layers: Vec<LayerNodeWire>, truncated: bool) {
+        let over = layers.len() > 4096;
+        layers.truncate(4096);
+        // Compositor trees are chains of transforms; open deeper to reach pictures.
+        self.layers.initial_depth = 12;
+        self.layers.replace(layers, truncated || over);
+    }
 
     /// Returns the number of currently visible virtual tree rows.
     pub fn row_count(&self) -> usize {
@@ -201,6 +460,11 @@ impl InspectorModel {
     /// Returns the currently selected widget, if any.
     pub fn selected_node(&self) -> Option<DevWidgetId> {
         self.selected
+    }
+
+    pub(crate) fn owns_details_request(&self, request: u64, id: DevWidgetId) -> bool {
+        self.selected == Some(id)
+            && self.details_request == Some((request, self.selection_revision, id))
     }
 
     /// Reports whether a widget's descendants are currently visible.
@@ -232,6 +496,46 @@ impl InspectorModel {
         self.memory_b = Some(second);
     }
 
+    /// Records a snapshot from the target: it becomes the current one, fills
+    /// baseline A or comparison B when labelled so, and joins the history.
+    pub fn push_memory_snapshot(&mut self, snapshot: MemorySnapshot) {
+        match snapshot.label.as_str() {
+            "A" => self.memory_a = Some(snapshot.clone()),
+            "B" => self.memory_b = Some(snapshot.clone()),
+            _ => {}
+        }
+        if self.memory_history.len() >= Self::MEMORY_HISTORY {
+            self.memory_history.pop_front();
+        }
+        self.memory_history.push_back(TimedSnapshot {
+            time_ms: unix_millis(),
+            snapshot: snapshot.clone(),
+        });
+        self.memory = Some(snapshot);
+    }
+
+    /// The retained snapshot history, oldest first.
+    pub fn memory_history(&self) -> impl DoubleEndedIterator<Item = &TimedSnapshot> {
+        self.memory_history.iter()
+    }
+
+    /// Severity counts over the live (not paused) console.
+    pub fn console_counts(&self) -> ConsoleCounts {
+        let mut counts = ConsoleCounts::default();
+        for entry in &self.console {
+            if ConsoleLevel::Errors.matches(&entry.level) {
+                counts.errors += 1;
+            } else if ConsoleLevel::Warnings.matches(&entry.level) {
+                counts.warnings += 1;
+            } else if ConsoleLevel::Debug.matches(&entry.level) {
+                counts.debug += 1;
+            } else {
+                counts.info += 1;
+            }
+        }
+        counts
+    }
+
     pub fn push_console(
         &mut self,
         level: impl Into<String>,
@@ -242,6 +546,7 @@ impl InspectorModel {
             level: level.into(),
             target: target.into(),
             message: message.into(),
+            time_ms: unix_millis(),
         };
         truncate_utf8(&mut entry.level, 64);
         truncate_utf8(&mut entry.target, 512);
@@ -266,8 +571,207 @@ impl InspectorModel {
         self.console.push_back(entry);
     }
 
+    /// Makes `window` the window whose tree, overlays and picker are shown.
+    pub fn activate_window(&mut self, window: DevWindowId) {
+        self.switch_window(Some(window));
+    }
+
+    /// Retires tree and selection state at a window boundary, independently
+    /// of whether the next window was chosen in the UI or by the picker.
+    pub(crate) fn switch_window(&mut self, window: Option<DevWindowId>) -> bool {
+        if self.active_window == window {
+            return false;
+        }
+        self.active_window = window;
+        self.nodes.clear();
+        self.tree_payload_bytes = 0;
+        self.rows.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.selection_revision = self.selection_revision.saturating_add(1);
+        self.details_request = None;
+        self.details = None;
+        self.selection_history.clear();
+        self.history_cursor = None;
+        self.focused_root = None;
+        self.hovered = None;
+        self.hovered_row = None;
+        self.highlight = None;
+        self.select_mode = false;
+        self.property_error = None;
+        self.tree_revision = 0;
+        self.tree_truncated = false;
+        self.tree_retry_sent = false;
+        self.tree_resync_pending = false;
+        self.selected_frame = None;
+        self.selected_range = None;
+        self.range_anchor = None;
+        self.timeline_offset = 0;
+        true
+    }
+
+    /// Orders the old window's picker teardown before fetching the new
+    /// window, so switching tabs cannot leave application input intercepted.
+    pub fn choose_window(&mut self, window: DevWindowId) -> Vec<RequestMethod> {
+        if self.active_window == Some(window) {
+            return Vec::new();
+        }
+        let stop = self.end_pick();
+        let clear = self.clear_highlight();
+        self.switch_window(Some(window));
+        stop.into_iter()
+            .chain(clear)
+            .chain([RequestMethod::GetWidgetTree { window }])
+            .collect()
+    }
+
+    /// The overlay the target is currently asked to draw.
+    pub fn active_highlight(&self) -> Option<ActiveHighlight> {
+        self.highlight
+    }
+
+    /// Whether the target picker is active.
+    pub fn select_mode_active(&self) -> bool {
+        self.select_mode
+    }
+
+    /// Whether the transport is connected.
+    pub fn connected_now(&self) -> bool {
+        self.connected
+    }
+
+    /// Whether pointer hover should outline widgets in the target window.
+    pub fn hover_highlight_enabled(&self) -> bool {
+        !self.hover_highlight_disabled
+    }
+
+    /// The request that clears whatever the target currently outlines.
+    ///
+    /// Idempotent: nothing is sent when nothing is shown, so callers can
+    /// invoke it freely on every exit, view switch or scroll.
+    pub fn clear_highlight(&mut self) -> Option<RequestMethod> {
+        match self.highlight.take()? {
+            ActiveHighlight::Node(window, _) => {
+                Some(RequestMethod::HighlightNode { window, id: None })
+            }
+            ActiveHighlight::Rect(window) => {
+                Some(RequestMethod::HighlightRect { window, rect: None })
+            }
+        }
+    }
+
+    /// The pointer entered a widget row. Returns the requests to send.
+    pub fn begin_hover(&mut self, id: DevWidgetId) -> Vec<RequestMethod> {
+        self.hovered = Some(id);
+        let Some(window) = self.active_window else {
+            return Vec::new();
+        };
+        if self.hover_highlight_disabled
+            || !self.connected
+            || self.select_mode
+            || self.highlight == Some(ActiveHighlight::Node(window, id))
+        {
+            return Vec::new();
+        }
+        let mut requests = Vec::new();
+        if matches!(self.highlight, Some(ActiveHighlight::Rect(_))) {
+            requests.extend(self.clear_highlight());
+        }
+        self.highlight = Some(ActiveHighlight::Node(window, id));
+        requests.push(RequestMethod::HighlightNode {
+            window,
+            id: Some(id),
+        });
+        requests
+    }
+
+    /// The pointer left a widget row. A late exit from a row that is no
+    /// longer the hovered one (the next row was entered first) is ignored so
+    /// it cannot clear the newer highlight.
+    pub fn end_hover(&mut self, id: DevWidgetId) -> Option<RequestMethod> {
+        if self.hovered != Some(id) {
+            return None;
+        }
+        self.hovered = None;
+        self.clear_highlight()
+    }
+
+    /// The pointer entered a semantics or layer row with the given bounds
+    /// (`None` for a row without geometry, which shows nothing).
+    pub fn begin_hover_rect(&mut self, row: u64, rect: Option<[f32; 4]>) -> Vec<RequestMethod> {
+        self.hovered_row = Some(row);
+        let Some(window) = self.active_window else {
+            return Vec::new();
+        };
+        let Some(rect) = rect else {
+            return self.clear_highlight().into_iter().collect();
+        };
+        if self.hover_highlight_disabled || !self.connected || self.select_mode {
+            return Vec::new();
+        }
+        let mut requests = Vec::new();
+        if matches!(self.highlight, Some(ActiveHighlight::Node(..))) {
+            requests.extend(self.clear_highlight());
+        }
+        self.highlight = Some(ActiveHighlight::Rect(window));
+        requests.push(RequestMethod::HighlightRect {
+            window,
+            rect: Some(rect),
+        });
+        requests
+    }
+
+    /// The pointer left a semantics or layer row; stale exits are ignored.
+    pub fn end_hover_rect(&mut self, row: u64) -> Option<RequestMethod> {
+        if self.hovered_row != Some(row) {
+            return None;
+        }
+        self.hovered_row = None;
+        self.clear_highlight()
+    }
+
+    /// Turns hover highlighting on or off; turning it off clears any overlay.
+    pub fn set_hover_highlight(&mut self, enabled: bool) -> Option<RequestMethod> {
+        self.hover_highlight_disabled = !enabled;
+        if enabled {
+            None
+        } else {
+            self.clear_highlight()
+        }
+    }
+
+    /// Enters target inspect mode (the picker). Any hover overlay is cleared
+    /// first because the target draws its own preview while picking.
+    pub fn begin_pick(&mut self) -> Vec<RequestMethod> {
+        let Some(window) = self.active_window else {
+            return Vec::new();
+        };
+        let mut requests: Vec<_> = self.clear_highlight().into_iter().collect();
+        self.hovered = None;
+        self.hovered_row = None;
+        self.select_mode = true;
+        requests.push(RequestMethod::StartInspectMode { window });
+        requests
+    }
+
+    /// Leaves inspect mode. The target swallows every click while it is on,
+    /// so this must run on any path that could hide the Pick button: view
+    /// switches, Escape, disconnects.
+    pub fn end_pick(&mut self) -> Option<RequestMethod> {
+        if !self.select_mode {
+            return None;
+        }
+        self.select_mode = false;
+        self.active_window
+            .map(|window| RequestMethod::StopInspectMode { window })
+    }
+
     pub(crate) fn note_frame_arrival(&mut self, window: DevWindowId) {
-        let now = Instant::now();
+        self.record_frame_arrival(window, Instant::now());
+    }
+
+    /// Records that a frame for `window` reached DevTools at `now`.
+    pub fn record_frame_arrival(&mut self, window: DevWindowId, now: Instant) {
         let arrivals = self.frame_arrivals.entry(window).or_default();
         arrivals.push_back(now);
         while arrivals
@@ -281,13 +785,44 @@ impl InspectorModel {
         }
     }
 
-    pub(crate) fn fps(&self, window: Option<DevWindowId>) -> Option<f32> {
-        let arrivals = self.frame_arrivals.get(&window?)?;
-        let first = *arrivals.front()?;
-        let last = *arrivals.back()?;
-        let elapsed = last.duration_since(first).as_secs_f32();
-        (arrivals.len() > 1 && elapsed > f32::EPSILON)
-            .then(|| ((arrivals.len() - 1) as f32 / elapsed).min(240.))
+    /// Live FPS of `window` (or of the busiest window when none is active).
+    pub fn live_fps(
+        &self,
+        window: Option<DevWindowId>,
+        now: Instant,
+    ) -> crate::performance::LiveFps {
+        let live = |arrivals: &VecDeque<Instant>| crate::performance::live_fps(arrivals, now);
+        match window.and_then(|window| self.frame_arrivals.get(&window)) {
+            Some(arrivals) => live(arrivals),
+            None => self
+                .frame_arrivals
+                .values()
+                .map(live)
+                .max_by_key(|live| live.fps)
+                .unwrap_or(crate::performance::LiveFps { fps: 0, idle: true }),
+        }
+    }
+
+    /// CPU time of the most recent `count` frames, oldest first, for the
+    /// header sparkline. Independent of recording: it reads the live ring.
+    pub fn recent_cpu_micros(&self, window: Option<DevWindowId>, count: usize) -> Vec<u32> {
+        let mut recent: Vec<u32> = self
+            .frames
+            .iter()
+            .rev()
+            .filter(|frame| window.is_none() || Some(frame.window) == window)
+            .take(count)
+            .map(|frame| frame.timings.cpu_total)
+            .collect();
+        recent.reverse();
+        recent
+    }
+
+    /// True when the header FPS pill would read differently than last time it
+    /// was refreshed; drives a 4 Hz redraw only while the value is changing.
+    pub fn live_fps_changed(&mut self, now: Instant) -> bool {
+        let live = self.live_fps(self.active_window, now);
+        self.fps_shown.replace(live) != Some(live)
     }
 
     pub(crate) fn latest_frame(&self, window: Option<DevWindowId>) -> Option<&FrameRecordEvent> {
@@ -384,7 +919,7 @@ impl InspectorModel {
             let delta = after as i128 - before as i128;
             format!("{delta:+}")
         };
-        vec![
+        let mut lines = vec![
             format!("Memory diff: {} → {}", a.label, b.label),
             format!(
                 "  RSS {} MB → {} MB ({})",
@@ -413,12 +948,112 @@ impl InspectorModel {
                 b.counts.tasks_active,
                 signed(a.counts.tasks_active, b.counts.tasks_active),
             ),
-        ]
+        ];
+        let bytes = |label: &str, before: u64, after: u64| -> String {
+            format!(
+                "  {label} {} → {} ({})",
+                crate::memory::format_bytes(before),
+                crate::memory::format_bytes(after),
+                crate::memory::format_byte_delta(i128::from(after) - i128::from(before)),
+            )
+        };
+        if a.process.private_bytes > 0 && b.process.private_bytes > 0 {
+            lines.push(bytes(
+                "private",
+                a.process.private_bytes,
+                b.process.private_bytes,
+            ));
+        }
+        for (label, before, after) in [
+            (
+                "Rust heap",
+                a.process.heap_live_bytes,
+                b.process.heap_live_bytes,
+            ),
+            (
+                "GPU reserved",
+                a.process.gpu_reserved_bytes,
+                b.process.gpu_reserved_bytes,
+            ),
+        ] {
+            if let (Some(before), Some(after)) = (before, after) {
+                lines.push(bytes(label, before, after));
+            }
+        }
+        for change in crate::memory::bucket_changes(a, b).into_iter().take(8) {
+            lines.push(bytes(
+                &format!("{} · {}", change.group, change.name),
+                change.before,
+                change.after,
+            ));
+        }
+        lines
+    }
+
+    /// Applies a live tree edit and names the selected node if its details
+    /// need refreshing. Unrelated deltas must not refetch the inspector pane.
+    pub(crate) fn apply_streamed_tree(
+        &mut self,
+        revision: u64,
+        deltas: Vec<TreeDelta>,
+    ) -> Option<DevWidgetId> {
+        if revision < self.tree_revision {
+            return None;
+        }
+        // The target repeats the selected descriptor when only its world
+        // bounds changed. Invalidate the detail pane without rebuilding rows.
+        if deltas.iter().all(|delta| {
+            matches!(delta, TreeDelta::Update { node }
+                if self.nodes.get(&node.id) == Some(node.as_ref()))
+        }) {
+            self.tree_revision = revision;
+            return self.selected.filter(|id| {
+                deltas
+                    .iter()
+                    .any(|delta| matches!(delta, TreeDelta::Update { node } if node.id == *id))
+            });
+        }
+        let previous = self.selected;
+        let old_path = previous.map(|id| self.ancestor_path(id));
+        let selected_updated = deltas.iter().any(|delta| match delta {
+            TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id) == previous,
+            _ => false,
+        });
+        self.apply_tree(revision, deltas);
+        let selected = self.selected.filter(|id| self.nodes.contains_key(id))?;
+        let new_path = self.ancestor_path(selected);
+        let moved = old_path.is_some_and(|path| path != new_path);
+        if moved {
+            if self
+                .focused_root
+                .is_some_and(|root| !new_path.contains(&root))
+            {
+                self.focused_root = None;
+            }
+            self.selection_revision = self.selection_revision.saturating_add(1);
+            self.reveal(selected);
+        }
+        (selected_updated || moved || previous != Some(selected)).then_some(selected)
     }
 
     pub fn apply_tree(&mut self, revision: u64, deltas: impl IntoIterator<Item = TreeDelta>) {
         if revision < self.tree_revision {
             return;
+        }
+        let deltas: Vec<_> = deltas.into_iter().collect();
+        // The target diffs two snapshots: it can remove an old ancestor
+        // before it sends the update for a child that moved out of it.
+        // That update certifies the child (and its unchanged subtree) survives.
+        let mut surviving_roots = HashSet::new();
+        if deltas
+            .iter()
+            .any(|delta| matches!(delta, TreeDelta::Remove { .. }))
+        {
+            surviving_roots.extend(deltas.iter().filter_map(|delta| match delta {
+                TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id),
+                TreeDelta::Move { id, .. } => Some(*id),
+                _ => None,
+            }));
         }
         self.tree_revision = revision;
         for delta in deltas {
@@ -437,9 +1072,9 @@ impl InspectorModel {
                         }
                         self.nodes.clear();
                         self.tree_payload_bytes = 0;
-                        self.roots.insert(window, root.id);
-                        self.expanded.insert(root.id);
-                        self.selected.get_or_insert(root.id);
+                        let root_id = root.id;
+                        self.roots.insert(window, root_id);
+                        self.expanded.insert(root_id);
                         let (root, root_trimmed) = normalize_widget_node(*root);
                         self.tree_payload_bytes = widget_node_bytes(&root);
                         self.nodes.insert(root.id, root);
@@ -464,6 +1099,20 @@ impl InspectorModel {
                             payload_truncated |= trimmed;
                         }
                         self.tree_truncated = truncated || oversized || payload_truncated;
+                        // Only a complete snapshot can prove that a widget
+                        // no longer exists. Keep live details across a
+                        // partial view, but never display an authoritatively
+                        // retired selection after a full resync.
+                        if self.selected.is_none()
+                            || (!self.tree_truncated
+                                && self
+                                    .selected
+                                    .is_some_and(|id| !self.nodes.contains_key(&id)))
+                        {
+                            self.selected = Some(root_id);
+                            self.details = None;
+                            self.selection_revision = self.selection_revision.saturating_add(1);
+                        }
                     }
                 }
                 TreeDelta::Insert { node } | TreeDelta::Update { node } => {
@@ -484,7 +1133,7 @@ impl InspectorModel {
                         self.tree_truncated = true;
                     }
                 }
-                TreeDelta::Remove { id } => self.remove_subtree(id),
+                TreeDelta::Remove { id } => self.remove_subtree_preserving(id, &surviving_roots),
                 TreeDelta::Move {
                     id,
                     parent,
@@ -496,10 +1145,18 @@ impl InspectorModel {
     }
 
     pub(crate) fn remove_subtree(&mut self, id: DevWidgetId) {
+        self.remove_subtree_preserving(id, &HashSet::new());
+    }
+
+    fn remove_subtree_preserving(
+        &mut self,
+        id: DevWidgetId,
+        surviving_roots: &HashSet<DevWidgetId>,
+    ) {
         let mut work = vec![id];
         let mut visited = HashSet::new();
         while let Some(current) = work.pop() {
-            if !visited.insert(current) {
+            if (current != id && surviving_roots.contains(&current)) || !visited.insert(current) {
                 continue;
             }
             if let Some(node) = self.nodes.remove(&current) {
@@ -894,6 +1551,9 @@ impl InspectorModel {
                             "padding L{:.1} T{:.1} R{:.1} B{:.1}",
                             padding[0], padding[1], padding[2], padding[3]
                         ));
+                    }
+                    if let Some(parent) = layout.parent_flex {
+                        lines.push(format!("parent flex: {} · {:?}", parent.factor, parent.fit));
                     }
                     lines.extend(layout_detail_lines(&layout.details));
                 } else {

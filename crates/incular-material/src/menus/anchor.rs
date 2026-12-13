@@ -1,8 +1,5 @@
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use incular_core::time::Instant;
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use super::{
     controls::{MenuCloseScope, MenuController},
@@ -311,7 +308,7 @@ impl MenuAnchor {
         {
             style = style.merge(inherited);
         }
-        let items = if let Some(item_style) = self.item_style.clone() {
+        let items = if let Some(item_style) = self.item_style.as_ref() {
             self.menu_children
                 .iter()
                 .cloned()
@@ -408,7 +405,7 @@ impl From<MenuAnchor> for Widget {
         let value = Rc::new(value);
         let revision = value.controller.revision();
         let value_for_build = value.clone();
-        let child = Widget::stateful_layout_builder(revision.clone(), move |context, _| {
+        let child = Widget::stateful_builder(revision.clone(), move |context| {
             value_for_build.build(context)
         });
         if !value.animated {

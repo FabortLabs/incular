@@ -6,6 +6,10 @@
 //! stored line offset. Glyph x positions, caret edges, and pointer
 //! mapping must all observe the alignment translation exactly once.
 
+/// The 8 px text inset these geometry expectations measure. It belongs to
+/// field wrappers; the bare editor has none, as in Flutter.
+const INSET: incular_config::EdgeInsets = incular_config::EdgeInsets::all(8.);
+
 use incular_config::Constraints;
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::PaintCommand;
@@ -20,7 +24,9 @@ fn mount_field(
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(Widget::from(build(
-            EditableText::new(controller).text_direction(incular_widgets::TextDirection::Ltr),
+            EditableText::new(controller)
+                .content_padding(INSET)
+                .text_direction(incular_widgets::TextDirection::Ltr),
         )))
         .expect("mount field");
     (tree, root)
@@ -36,7 +42,7 @@ fn layout_tight(tree: &mut WidgetTree, width: f32, height: f32) {
 fn glyph_edges(list: &incular_rendering::DisplayList) -> Vec<(f32, f32)> {
     let mut shift = Offset::ZERO;
     let mut edges = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 shift = shift + transform.translation_offset();
@@ -66,7 +72,8 @@ fn ink_bounds(edges: &[(f32, f32)]) -> (f32, f32) {
 }
 
 fn selection_rects(list: &incular_rendering::DisplayList, color: Color) -> Vec<Rect> {
-    list.commands()
+    list.expanded()
+        .commands()
         .iter()
         .filter_map(|command| match command {
             PaintCommand::Rect { rect, color: paint } if *paint == color => Some(*rect),
@@ -94,7 +101,9 @@ fn field_edges(
 #[test]
 fn alignment_modes_space_short_single_line() {
     let width = 200.;
-    let avail = width - 16.;
+    // Flutter RenderEditable reserves the 2 px EditableText cursor plus
+    // one pixel of caret gap before aligning against the available width.
+    let avail = width - 16. - 3.;
     let edges = field_edges(
         TextEditingController::with_text("hi"),
         width,
@@ -151,7 +160,7 @@ fn alignment_modes_space_short_single_line() {
 #[test]
 fn alignment_start_end_follow_text_direction() {
     let width = 200.;
-    let avail = width - 16.;
+    let avail = width - 16. - 3.;
     // Left-to-right: start is left, end is right.
     let ltr_start = field_edges(
         TextEditingController::with_text("hi"),
@@ -217,7 +226,7 @@ fn alignment_empty_text_and_placeholder() {
     let carets = selection_rects(&tree.paint(), cursor);
     assert_eq!(carets.len(), 1);
     assert!(
-        (carets[0].origin.x - (8. + (200. - 16.) / 2.)).abs() < 1.5,
+        (carets[0].origin.x - (8. + (200. - 16. - 3.) / 2.)).abs() < 1.5,
         "empty centered caret sits mid-area, got {}",
         carets[0].origin.x
     );
@@ -327,6 +336,7 @@ fn alignment_and_width_change_while_mounted() {
         root,
         Widget::from(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_direction(incular_widgets::TextDirection::Ltr)
                 .text_align(TextAlign::Center)
                 .size(Size::new(width, 32.)),
@@ -340,6 +350,7 @@ fn alignment_and_width_change_while_mounted() {
         root,
         Widget::from(
             EditableText::new(controller.clone())
+                .content_padding(INSET)
                 .text_direction(incular_widgets::TextDirection::Ltr)
                 .text_align(TextAlign::End)
                 .size(Size::new(300., 32.)),
@@ -418,4 +429,40 @@ fn pointer_maps_through_centered_text() {
     // Padding after the ink maps to the buffer end, not back inside.
     assert!(tree.text_field_set_caret(root, Offset::new(ink_max + 2., 16.), false, now));
     assert_eq!(controller.selection().extent, 2);
+}
+
+#[test]
+fn changing_text_alignment_invalidates_the_retained_text_layout_once() {
+    let size = Size::new(200., 32.);
+    let controller = TextEditingController::with_text("test");
+    let scene = |center| {
+        let field = EditableText::new(controller.clone())
+            .text_direction(incular_widgets::TextDirection::Ltr)
+            .size(size);
+        Widget::from(if center {
+            field.text_align(TextAlign::Center)
+        } else {
+            field
+        })
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(scene(false)).unwrap();
+    let render = tree.render_id(root);
+    layout_tight(&mut tree, size.width, size.height);
+    let left = ink_bounds(&glyph_edges(&tree.paint())).0;
+    assert_eq!(left, 0.);
+    let clean = tree.diagnostics().layouts;
+    layout_tight(&mut tree, size.width, size.height);
+    assert_eq!(tree.diagnostics().layouts, clean);
+
+    tree.update(root, scene(true)).unwrap();
+    assert_eq!(tree.diagnostics().layouts, clean, "not yet processed");
+    layout_tight(&mut tree, size.width, size.height);
+    assert_eq!(tree.render_id(root), render, "updated the original render");
+    assert!(tree.diagnostics().layouts > clean);
+    let centered = ink_bounds(&glyph_edges(&tree.paint())).0;
+    assert!(centered > left + 10.);
+    let settled = tree.diagnostics().layouts;
+    layout_tight(&mut tree, size.width, size.height);
+    assert_eq!(tree.diagnostics().layouts, settled);
 }

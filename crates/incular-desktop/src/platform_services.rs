@@ -4,9 +4,11 @@ use incular_platform::{
     NativeWindowSystem, PhysicalScreenRect, PlatformCapabilities, PlatformLifecycle,
     PlatformOperationResult, SystemEnvironmentPreferences,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use incular_runtime::TokioHandle;
 use incular_runtime::{
     NativeApplicationShellApplyResult, NativeApplicationShellCompletion,
-    NativeApplicationShellRequest, TokioHandle,
+    NativeApplicationShellRequest,
 };
 use incular_widgets::{NoopPlatformMenuDelegate, PlatformMenuDelegate};
 use std::{rc::Rc, sync::Arc};
@@ -49,12 +51,20 @@ pub trait DesktopPlatformServices {
     /// naturally surfaced by Winit. Implementations update their snapshot and
     /// invoke `wake` only after a semantic preference change.
     /// `tokio` starts the application's Tokio runtime on demand; watches
-    /// that do not need async work leave it unstarted.
+    /// that do not need async work leave it unstarted. Browser targets have
+    /// no Tokio runtime and omit the parameter.
     fn start_system_environment_watch(
         &self,
-        _tokio: &dyn Fn() -> TokioHandle,
+        #[cfg(not(target_arch = "wasm32"))] _tokio: &dyn Fn() -> TokioHandle,
         _wake: Arc<dyn Fn() + Send + Sync>,
     ) {
+    }
+
+    /// Adjusts attributes for an application window before it is created,
+    /// for example to bind a browser canvas. Transient popups use
+    /// [`Self::configure_transient_attributes`] instead.
+    fn configure_window_attributes(&self, attributes: WindowAttributes) -> WindowAttributes {
+        attributes
     }
 
     /// Drains one coalesced native settings-change notification. A `true`
@@ -143,6 +153,136 @@ pub trait DesktopPlatformServices {
     }
 
     fn unregister_platform_menu_window(&self, _system: NativeWindowSystem, _window: &Window) {}
+
+    /// Returns the operating system's alert for this native window, if supported.
+    /// This callback runs on the UI thread. Click and Tick are not desktop sounds.
+    fn window_system_alert(&self, _window: &Arc<Window>) -> Option<Box<dyn Fn()>> {
+        None
+    }
+
+    /// Clipboard for a new application window. `None` uses the host's own
+    /// clipboard; a browser host supplies the page clipboard.
+    fn window_clipboard(&self) -> Option<Box<dyn incular_platform::Clipboard>> {
+        None
+    }
+
+    /// A browser host can expose canvas selections to its native context menu.
+    fn window_browser_selection(
+        &self,
+        _window: &Arc<Window>,
+    ) -> Option<Box<dyn incular_platform::BrowserSelection>> {
+        None
+    }
+
+    /// Installs a host that can hand Tab traversal back to its embedding UI.
+    fn install_keyboard_traversal(&self, _window: &Arc<Window>) {}
+
+    /// A Tab at a retained route edge released focus to the native host.
+    fn release_keyboard_traversal(&self, _window: &Window) {}
+
+    /// An application window is live. `title` is its requested title, which
+    /// some backends (browsers) cannot report back through Winit.
+    fn window_created(&self, _window: &Window, _title: &str) {}
+
+    /// A web surface's render attempt presented or failed terminally.
+    /// Deferred scenes and retriable surface skips have not settled yet.
+    #[cfg(target_arch = "wasm32")]
+    fn window_render_settled(&self, _window: &Window) {}
+
+    /// The application changed a window's title.
+    fn window_title_changed(&self, _window: &Window, _title: &str) {}
+
+    /// An application window is about to be dropped.
+    fn window_destroyed(&self, _window: &Window) {}
+
+    /// Applies a text-input command for `window` and returns `true`, or
+    /// returns `false` to let the host use Winit's IME API. Browsers have no
+    /// Winit IME and edit through a page element instead.
+    fn apply_text_input_command(
+        &self,
+        _window: &Window,
+        _command: &incular_platform::TextInputCommand,
+    ) -> bool {
+        false
+    }
+
+    /// Applies a platform undo manager command (Flutter's `UndoManager`
+    /// channel) to the system undo state for `window`. Desktop systems have
+    /// none Flutter drives, so the default drops it.
+    fn apply_undo_manager_command(
+        &self,
+        _window: &Window,
+        _command: &incular_platform::UndoManagerCommand,
+    ) {
+    }
+
+    /// How this host composites platform views. The shared host has no
+    /// native view support on any platform, so the default is
+    /// [`incular_platform::PlatformViewCompositing::Unsupported`].
+    fn platform_view_compositing(&self) -> incular_platform::PlatformViewCompositing {
+        incular_platform::PlatformViewCompositing::Unsupported
+    }
+
+    /// Applies a platform view command (Flutter's `flutter/platform_views`
+    /// channel) for `window`: creates, places, forwards pointers to or
+    /// disposes a native view. A WGPU surface cannot composite native views
+    /// into its own output, so a host that supports them places them above
+    /// it. The default drops every command and the view's area stays empty.
+    fn apply_platform_view_command(
+        &self,
+        _window: &Window,
+        _command: &incular_platform::PlatformViewCommand,
+    ) {
+    }
+
+    /// Applies a platform view command, optionally returning a synchronous
+    /// host acknowledgement. Existing adapters can keep the one-way hook.
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.apply_platform_view_command(window, command);
+        None
+    }
+
+    /// Text input that arrived outside Winit, in order, for the windows it
+    /// targets. The service wakes the host through its environment watch.
+    fn take_text_input_events(&self) -> Vec<(winit::window::WindowId, incular_core::InputEvent)> {
+        Vec::new()
+    }
+
+    /// Text events which retain their platform connection identity through
+    /// the event-loop queue. Legacy ownerless input uses the method above.
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
+        Vec::new()
+    }
+
+    /// Receives a window's semantics while the services present them
+    /// (after [`DesktopSemanticsEvent::Enable`]). Platforms without an
+    /// AccessKit adapter, such as a browser page, render these themselves.
+    fn publish_semantics(
+        &self,
+        _window: &Window,
+        _update: incular_accessibility::MobileAccessibilityUpdate,
+    ) {
+    }
+
+    /// Semantics requests that arrived outside Winit, in order, for the
+    /// windows they target. The service wakes the host through its
+    /// environment watch.
+    fn take_semantics_events(&self) -> Vec<(winit::window::WindowId, DesktopSemanticsEvent)> {
+        Vec::new()
+    }
+
+    /// Modifiers held during the keyboard event being delivered, for
+    /// backends whose `ModifiersChanged` arrives after the key it applies to
+    /// (browsers). `None` trusts `ModifiersChanged` ordering.
+    fn keyboard_event_modifiers(&self) -> Option<winit::keyboard::ModifiersState> {
+        None
+    }
 
     /// Drains native menu events captured in OS callbacks. Implementations
     /// queue rather than execute Rust callbacks across an FFI stack frame.
@@ -236,6 +376,21 @@ pub trait DesktopPlatformServices {
     }
 }
 
+/// Binds a window's system sounds to a desktop alert. Flutter ignores
+/// `Click` and `Tick` on desktop, so only `Alert` reaches `alert`; keeping
+/// this policy in the shared host prevents individual desktop shells from
+/// substituting sounds.
+pub fn bind_desktop_system_alert(
+    sound: &incular_platform::SystemSound,
+    alert: impl Fn() + 'static,
+) {
+    sound.bind_host(move |effect| {
+        if effect == incular_platform::SystemSoundType::Alert {
+            alert();
+        }
+    });
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct DefaultDesktopPlatformServices;
 
@@ -300,3 +455,16 @@ pub trait DesktopApplicationShellServices {
 }
 
 impl DesktopApplicationShellServices for DefaultDesktopPlatformServices {}
+
+/// A semantics request from platform services that present semantics
+/// themselves.
+#[derive(Clone, Debug, PartialEq)]
+pub enum DesktopSemanticsEvent {
+    /// An assistive technology wants the window's semantics.
+    Enable,
+    /// An assistive technology invoked `action` on a published node.
+    Action {
+        native_id: u64,
+        action: incular_accessibility::SemanticAction,
+    },
+}

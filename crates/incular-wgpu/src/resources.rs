@@ -1,5 +1,10 @@
 use super::prelude::*;
 use super::*;
+use crate::cache_budget::AdaptiveBudget;
+#[cfg(incular_d3d11)]
+use crate::d3d11 as wgpu;
+use crate::glyphs::GlyphInstanceMap;
+use std::collections::BTreeMap;
 use std::hash::Hash;
 
 /// Stable, process-local identity for an immutable GPU resource shared by all
@@ -22,7 +27,7 @@ impl SharedGpuResourceId {
 pub struct SharedGpuResourceRegistry {
     next_identity: u64,
     images: HashMap<ImageId, SharedGpuResourceId>,
-    glyphs: HashMap<GlyphCacheKey, SharedGpuResourceId>,
+    glyphs: GlyphInstanceMap<SharedGpuResourceId>,
 }
 impl SharedGpuResourceRegistry {
     fn allocate(&mut self) -> SharedGpuResourceId {
@@ -44,6 +49,10 @@ impl SharedGpuResourceRegistry {
     /// Returns the one context-local identity allocated for this DPI-specific
     /// glyph raster key.
     pub fn glyph_identity(&mut self, glyph: GlyphCacheKey) -> SharedGpuResourceId {
+        self.glyph_instance_identity(glyph.into())
+    }
+
+    pub fn glyph_instance_identity(&mut self, glyph: GlyphInstanceKey) -> SharedGpuResourceId {
         if let Some(identity) = self.glyphs.get(&glyph) {
             return *identity;
         }
@@ -67,7 +76,11 @@ impl SharedGpuResourceRegistry {
     /// placement. Re-resolution re-registers the same key idempotently; a
     /// fresh identity is only allocated when the key was actually absent.
     pub fn remove_glyph(&mut self, glyph: GlyphCacheKey) -> bool {
-        self.glyphs.remove(&glyph).is_some()
+        self.remove_glyph_instance(&glyph.into())
+    }
+
+    pub fn remove_glyph_instance(&mut self, glyph: &GlyphInstanceKey) -> bool {
+        self.glyphs.remove(glyph).is_some()
     }
     pub fn remove_image(&mut self, image: ImageId) -> bool {
         self.images.remove(&image).is_some()
@@ -78,7 +91,7 @@ impl SharedGpuResourceRegistry {
 ///
 /// `max_bytes` counts nominal texel bytes per entry, computed with checked
 /// arithmetic (per-extent `width × height × 4` for the single-mip
-/// `Rgba8UnormSrgb` image textures; a fixed LUT constant for gradients).
+/// `Rgba8Unorm` image textures; a fixed LUT constant for gradients).
 /// It is an accounting estimate, not physical GPU memory: row-pitch
 /// padding, driver overhead, samplers, and bind groups are not counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,7 +119,7 @@ impl SharedTextureBudget {
     }
 }
 
-/// Nominal texel bytes for one `Rgba8UnormSrgb` texture extent. `None` on
+/// Nominal texel bytes for one `Rgba8Unorm` texture extent. `None` on
 /// arithmetic overflow — callers reject the upload instead of admitting an
 /// unaccounted entry.
 #[must_use]
@@ -160,7 +173,16 @@ pub struct SharedTextureCounters {
     pub unadmitted_uploads: u64,
     /// Touches refused because the caller named a superseded generation.
     pub stale_touches: u64,
+    /// Times the limits grew because an entry evicted to fit them was
+    /// uploaded again within a second of frames.
+    pub budget_growths: u64,
 }
+
+/// Frames within which re-uploading an entry evicted to fit the limits
+/// counts as thrash (about a second at 60 Hz: a scroll back and forth).
+const TEXTURE_THRASH_WINDOW_FRAMES: u64 = 60;
+/// Budget evictions remembered for the thrash check.
+const TEXTURE_RECENT_EVICTIONS: usize = 16;
 
 /// Device-owned admission/eviction/accounting for shared image textures.
 /// Holds metadata only — no wgpu types — so the policy is deterministic
@@ -183,14 +205,30 @@ pub struct SharedTextureCounters {
 /// drops one reference, never a texture: counters report dropped entries
 /// and their nominal bytes, plus how many were still referenced elsewhere.
 /// They never claim freed GPU memory.
+///
+/// The configured limits are a base: they grow by a quarter, up to four
+/// times, whenever an entry evicted to fit them is uploaded again within
+/// about a second of frames, and step back after a long calm (see
+/// [`Self::end_frame`]).
 #[derive(Debug)]
 pub struct SharedTextureCache<K> {
+    /// The configured limits, before adaptive growth.
+    base: SharedTextureBudget,
+    /// Growth over `base`, in percent.
+    scale: AdaptiveBudget,
+    /// The limits in force: `base` scaled by `scale`.
     limits: SharedTextureBudget,
+    /// Frames ended through [`Self::end_frame`].
+    frame: u64,
+    /// The last budget evictions, with the frame each happened in.
+    recent: [(Option<K>, u64); TEXTURE_RECENT_EVICTIONS],
+    next_recent: usize,
     entries: HashMap<K, CachedTexture>,
-    /// Least-recently-used order; front is evicted first. Touch moves to
-    /// the back. Length always equals entries length, so metadata scales
-    /// with retained entries — themselves capped by the budget.
-    lru: VecDeque<K>,
+    /// Least-recently-used order, keyed by each entry's `last_use` tick; the
+    /// smallest tick is evicted first. Length always equals entries length,
+    /// so metadata scales with retained entries — themselves capped by the
+    /// budget.
+    lru: BTreeMap<u64, K>,
     tick: u64,
     retained_bytes: u64,
     /// Bumped once per dropped entry. Host event loops compare this
@@ -202,15 +240,7 @@ pub struct SharedTextureCache<K> {
 
 impl<K> Default for SharedTextureCache<K> {
     fn default() -> Self {
-        Self {
-            limits: SharedTextureBudget::default(),
-            entries: HashMap::new(),
-            lru: VecDeque::new(),
-            tick: 0,
-            retained_bytes: 0,
-            eviction_revision: 0,
-            counters: SharedTextureCounters::default(),
-        }
+        Self::with_limits(SharedTextureBudget::default())
     }
 }
 
@@ -223,9 +253,14 @@ impl<K> SharedTextureCache<K> {
     #[must_use]
     pub fn with_limits(limits: SharedTextureBudget) -> Self {
         Self {
+            base: limits,
+            scale: AdaptiveBudget::new(100),
             limits,
+            frame: 0,
+            recent: std::array::from_fn(|_| (None, 0)),
+            next_recent: 0,
             entries: HashMap::new(),
-            lru: VecDeque::new(),
+            lru: BTreeMap::new(),
             tick: 0,
             retained_bytes: 0,
             eviction_revision: 0,
@@ -241,9 +276,29 @@ impl<K> SharedTextureCache<K> {
         self.eviction_revision
     }
 
+    /// The limits in force: the configured ones, grown while uploads
+    /// thrash.
     #[must_use]
     pub const fn limits(&self) -> SharedTextureBudget {
         self.limits
+    }
+
+    /// The configured limits adaptive growth starts from and decays to.
+    #[must_use]
+    pub const fn base_limits(&self) -> SharedTextureBudget {
+        self.base
+    }
+
+    /// Recomputes the limits in force from the base and the growth.
+    fn rescale(&mut self) {
+        let percent = self.scale.value();
+        let scale = |limit: u64| {
+            u64::try_from(u128::from(limit) * u128::from(percent) / 100).unwrap_or(u64::MAX)
+        };
+        self.limits = SharedTextureBudget {
+            max_entries: usize::try_from(scale(self.base.max_entries as u64)).unwrap_or(usize::MAX),
+            max_bytes: scale(self.base.max_bytes),
+        };
     }
 
     #[must_use]
@@ -292,26 +347,17 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
     /// nothing, so a stale local entry can never keep a different upload
     /// alive. Returns false for unknown ids (uncounted).
     pub fn touch(&mut self, id: K, generation: u64) -> bool {
-        let matched = self
-            .entries
-            .get(&id)
-            .is_some_and(|entry| entry.generation == generation);
-        if !matched {
-            if self.entries.contains_key(&id) {
-                self.counters.stale_touches += 1;
-            }
+        let Some(entry) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        if entry.generation != generation {
+            self.counters.stale_touches += 1;
             return false;
         }
         self.tick = self.tick.saturating_add(1);
-        let tick = self.tick;
-        if let Some(entry) = self.entries.get_mut(&id) {
-            entry.last_use = tick;
-        }
-        if let Some(position) = self.lru.iter().position(|candidate| *candidate == id)
-            && let Some(key) = self.lru.remove(position)
-        {
-            self.lru.push_back(key);
-        }
+        self.lru.remove(&entry.last_use);
+        entry.last_use = self.tick;
+        self.lru.insert(self.tick, id);
         self.counters.shared_hits += 1;
         true
     }
@@ -345,6 +391,10 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         if !self.fits(bytes) {
             return Vec::new();
         }
+        if self.evicted_recently(id) && self.scale.grow(self.frame) {
+            self.counters.budget_growths += 1;
+            self.rescale();
+        }
         self.tick = self.tick.saturating_add(1);
         let tick = self.tick;
         self.entries.insert(
@@ -355,19 +405,71 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
                 generation,
             },
         );
-        self.lru.push_back(id);
+        self.lru.insert(tick, id);
         self.retained_bytes = self.retained_bytes.saturating_add(bytes);
         self.counters.admissions += 1;
+        let evicted = self.evict_excess(is_live);
+        for eviction in &evicted {
+            self.recent[self.next_recent] = (Some(eviction.id), self.frame);
+            self.next_recent = (self.next_recent + 1) % TEXTURE_RECENT_EVICTIONS;
+        }
+        evicted
+    }
+
+    /// Whether `id` was evicted to fit the limits within the thrash window,
+    /// forgetting it if so.
+    fn evicted_recently(&mut self, id: K) -> bool {
+        let frame = self.frame;
+        self.recent.iter_mut().any(|(slot, evicted_at)| {
+            let hit = *slot == Some(id)
+                && frame.saturating_sub(*evicted_at) <= TEXTURE_THRASH_WINDOW_FRAMES;
+            if hit {
+                *slot = None;
+            }
+            hit
+        })
+    }
+
+    /// Ends one renderer frame. After a long calm the limits step back
+    /// toward the configured base, evicting least-recently-used entries
+    /// down to them; returns those evictions for the owner to drop.
+    pub fn end_frame(&mut self, is_live: &dyn Fn(K) -> bool) -> Vec<SharedTextureEviction<K>> {
+        self.frame += 1;
+        if !self.scale.decay(self.frame) {
+            return Vec::new();
+        }
+        self.rescale();
         self.evict_excess(is_live)
     }
 
-    /// Replaces the budget and immediately trims oldest-first to it.
+    /// Drops `id` outright, as one eviction (its owner knows nothing can use
+    /// it again). Returns whether an entry was retained.
+    pub fn remove(&mut self, id: K) -> bool {
+        let Some(entry) = self.entries.remove(&id) else {
+            return false;
+        };
+        self.lru.remove(&entry.last_use);
+        self.retained_bytes = self.retained_bytes.saturating_sub(entry.bytes);
+        self.eviction_revision = self
+            .eviction_revision
+            .checked_add(1)
+            .expect("eviction revision exhausted");
+        self.counters.evictions += 1;
+        self.counters.evicted_bytes = self.counters.evicted_bytes.saturating_add(entry.bytes);
+        debug_assert_eq!(self.lru.len(), self.entries.len());
+        true
+    }
+
+    /// Replaces the configured limits, dropping any adaptive growth, and
+    /// immediately trims oldest-first to them.
     pub fn set_limits(
         &mut self,
         limits: SharedTextureBudget,
         is_live: &dyn Fn(K) -> bool,
     ) -> Vec<SharedTextureEviction<K>> {
-        self.limits = limits;
+        self.base = limits;
+        self.scale.rebase(100);
+        self.rescale();
         self.evict_excess(is_live)
     }
 
@@ -379,7 +481,7 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         while self.entries.len() > self.limits.max_entries
             || self.retained_bytes > self.limits.max_bytes
         {
-            let Some(oldest) = self.lru.pop_front() else {
+            let Some((_, oldest)) = self.lru.pop_first() else {
                 break;
             };
             if let Some(entry) = self.entries.remove(&oldest) {
@@ -495,6 +597,10 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
     #[must_use]
     pub fn get_mut(&mut self, id: &K) -> Option<&mut RendererImageEntry<R>> {
         self.entries.get_mut(id).map(|(entry, _)| entry)
+    }
+
+    pub(crate) fn retained_resources(&self) -> impl Iterator<Item = &R> {
+        self.entries.values().map(|(entry, _)| &entry.resource)
     }
 
     /// Records use of a locally retained entry for `frame`. Returns false
@@ -728,6 +834,9 @@ pub struct WindowGpuPresentation {
     pub configured: bool,
     pub presented_frames: u64,
     pub skipped_frames: u64,
+    /// Frames settled as [`crate::FrameOutcome::Unchanged`]: the surface
+    /// already showed the requested scene, so nothing was drawn.
+    pub unchanged_frames: u64,
 }
 impl WindowGpuPresentation {
     #[must_use]
@@ -739,6 +848,7 @@ impl WindowGpuPresentation {
             configured,
             presented_frames: 0,
             skipped_frames: 0,
+            unchanged_frames: 0,
         }
     }
     /// Updates only this window's physical presentation state. A zero-sized
@@ -770,13 +880,20 @@ impl WindowGpuPresentation {
     pub fn record_skipped(&mut self) {
         self.skipped_frames = self.skipped_frames.saturating_add(1);
     }
+    pub fn record_unchanged(&mut self) {
+        self.unchanged_frames = self.unchanged_frames.saturating_add(1);
+    }
 }
 
-/// Surface and compositor ownership for exactly one native window. The owned
-/// target keeps the native window alive through rendering and surface recovery.
-pub struct WindowGpuState {
+pub(crate) struct NativeGpuSurface {
     pub(crate) target: WindowSurfaceTarget,
     pub(crate) surface: wgpu::Surface<'static>,
+}
+
+/// Presentation state for one native window, or unconfigured state for a
+/// renderer used exclusively for offscreen images.
+pub struct WindowGpuState {
+    pub(crate) native: Option<NativeGpuSurface>,
     pub(crate) config: wgpu::SurfaceConfiguration,
     pub(crate) transparency_mode: TransparencyMode,
     pub(crate) background_color: Color,
@@ -785,6 +902,8 @@ pub struct WindowGpuState {
     /// stencil clip and released on resize. Most UIs never need it.
     pub(crate) stencil: Option<(wgpu::Texture, wgpu::TextureView)>,
     pub(crate) presentation: WindowGpuPresentation,
+    /// The frame a renderer without a surface draws into once it has a size.
+    pub(crate) headless_frame: Option<wgpu::Texture>,
 }
 impl WindowGpuState {
     #[must_use]
@@ -833,9 +952,9 @@ pub(crate) struct SharedGpuContextInner {
     ///   supported format-key space: entries only arise for formats the
     ///   surface stack actually configures, not one per adapter, window,
     ///   or frame.
-    /// - Each entry holds the closed `pipeline_contracts()` registry (11
+    /// - Each entry holds the closed `pipeline_contracts()` registry (12
     ///   fixed classes + 11 Porter-Duff blends + 4 clip-mask directions =
-    ///   26 contracts), each compiled at most once on first use per format.
+    ///   27 contracts), each compiled at most once on first use per format.
     /// - Renderers clone shared deferred entries and wgpu resource handles
     ///   (reference-counted ownership, never duplicate GPU allocations),
     ///   so dropping shared-cache ownership cannot invalidate an active
@@ -862,6 +981,10 @@ pub(crate) struct SharedGpuResources {
     /// keys always equal the policy entries: every admission and eviction
     /// updates both together, and oversized uploads bypass both.
     pub(crate) image_textures: SharedTextureCache<ImageId>,
+    /// Who can still draw each admitted image. Every decode has its own
+    /// [`ImageId`], so once all handles are gone the texture can never be
+    /// requested again and is released instead of waiting for LRU pressure.
+    pub(crate) image_owners: HashMap<ImageId, incular_image::WeakImageHandle>,
     pub(crate) gradients: HashMap<GradientResourceKey, Arc<SharedGpuGradient>>,
     /// Device-owned admission/eviction/accounting for `gradients`, under
     /// the same map-keys-equal-policy-entries invariant.
@@ -961,9 +1084,8 @@ pub struct GradientResourceKey {
     pub format: wgpu::TextureFormat,
 }
 
-/// Nominal texel bytes of one gradient lookup texture: a fixed
-/// 256-sample single-row RGBA8 upload. Constant for every entry, so the
-/// byte budget for gradients behaves as a scaled entry budget.
+/// Texel bytes of an ordinary smooth gradient's 256-sample RGBA8 LUT.
+/// Exact stop tables use their actual texture byte count.
 pub const SHARED_GRADIENT_TEXEL_BYTES: u64 = 256 * 4;
 pub(crate) struct SharedGpuAtlasPage {
     pub(crate) texture: wgpu::Texture,
@@ -979,10 +1101,51 @@ impl SharedGpuContext {
         target: WindowSurfaceTarget,
         transparency_mode: TransparencyMode,
     ) -> Result<Self, RendererError> {
+        #[cfg(incular_d3d11)]
+        {
+            let (instance, adapter, device, queue) = crate::d3d11::open_device()?;
+            let surface = target
+                .create_surface(&instance)
+                .map_err(RendererError::Surface)?;
+            SurfaceAlphaPlan::select(
+                transparency_mode,
+                &surface.get_capabilities(&adapter).alpha_modes,
+            )
+            .map_err(RendererError::SurfaceAlpha)?;
+            Ok(Self::from_device(instance, adapter, device, queue))
+        }
+        #[cfg(not(incular_d3d11))]
+        Self::select_backend(target, transparency_mode).await
+    }
+
+    #[cfg(not(incular_d3d11))]
+    async fn select_backend(
+        target: WindowSurfaceTarget,
+        transparency_mode: TransparencyMode,
+    ) -> Result<Self, RendererError> {
         // Avoid loading every vendor's Vulkan/OpenGL runtime for an ordinary
         // Windows window. Explicit backend/adapter choices keep WGPU's behavior.
         // Retry the broader set only when DX12 cannot meet the surface contract.
-        if cfg!(all(target_os = "windows", feature = "dx12"))
+        let backends = wgpu::Instance::enabled_backend_features();
+        // Browsers can expose WebGPU without an adapter (blocklisted or
+        // GPU-less machines), and a canvas that handed out a WebGPU context
+        // never yields a WebGL2 one. Probe for an adapter before the surface
+        // claims the canvas, and use WebGL2 when there is none.
+        if cfg!(target_arch = "wasm32")
+            && backends.contains(wgpu::Backends::BROWSER_WEBGPU)
+            && backends.contains(wgpu::Backends::GL)
+            && std::env::var_os("WGPU_BACKEND").is_none()
+        {
+            let chosen = if wgpu::util::is_browser_webgpu_supported().await {
+                wgpu::Backends::BROWSER_WEBGPU
+            } else {
+                wgpu::Backends::GL
+            };
+            return Self::new_with_backends(target, transparency_mode, Some(chosen)).await;
+        }
+        if cfg!(target_os = "windows")
+            && backends.contains(wgpu::Backends::DX12)
+            && backends.intersects(wgpu::Backends::VULKAN | wgpu::Backends::GL)
             && std::env::var_os("WGPU_BACKEND").is_none()
             && std::env::var_os("WGPU_ADAPTER_NAME").is_none()
         {
@@ -1007,12 +1170,29 @@ impl SharedGpuContext {
         Self::new_with_backends(target, transparency_mode, None).await
     }
 
+    #[cfg(not(incular_d3d11))]
     async fn new_with_backends(
         target: WindowSurfaceTarget,
         transparency_mode: TransparencyMode,
         backends: Option<wgpu::Backends>,
     ) -> Result<Self, RendererError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        // The Android emulator's host-GPU Vulkan driver (gfxstream,
+        // `vulkan.ranchu.so`) segfaults in `vkSetDebugUtilsObjectNameEXT`,
+        // which wgpu calls for every labelled object in debug builds. Labels
+        // only help native GPU debuggers, which Android rarely attaches.
+        #[cfg(target_os = "android")]
+        descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
+        // wgpu compiles compute shaders at device creation to validate
+        // indirect draws and dispatches. Incular issues neither, so skip that
+        // work unless `WGPU_VALIDATION_INDIRECT_CALL` asks for it.
+        if std::env::var_os("WGPU_VALIDATION_INDIRECT_CALL").is_none() {
+            descriptor
+                .flags
+                .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+        }
+        #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
+        crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         if let Some(backends) = backends {
             descriptor.backends = backends;
         }
@@ -1060,7 +1240,7 @@ impl SharedGpuContext {
                     .filter(|adapter| {
                         adapter_supports_window_transparency(&surface, adapter, transparency_mode)
                     });
-                select_fallback_adapter(candidates, power_preference).ok_or_else(|| {
+                select_fallback_adapter(candidates, power_preference).ok_or(
                     RendererError::SurfaceAlpha(match transparency_mode {
                         TransparencyMode::Transparent => {
                             crate::surface::SurfaceAlphaError::TransparentCompositingUnsupported
@@ -1068,10 +1248,62 @@ impl SharedGpuContext {
                         TransparencyMode::Opaque => {
                             crate::surface::SurfaceAlphaError::NoOpaqueCompositingMode
                         }
-                    })
-                })?
+                    }),
+                )?
             }
         };
+        let (device, queue) = Self::request_device(&adapter).await?;
+        if cfg!(target_os = "windows")
+            && crate::driver_workarounds::needs_present_bootstrap(&adapter.get_info())
+        {
+            let modules = crate::pipelines::shader_modules(
+                &device,
+                "AMD presentation bootstrap",
+                crate::built_in_shaders::BOOTSTRAP_SHADER,
+                crate::bind_layouts::ResourceSet::None,
+                "vs_main",
+                "fs_main",
+            );
+            crate::driver_workarounds::bootstrap_presentation(
+                &surface,
+                &adapter,
+                &device,
+                &queue,
+                transparency_mode,
+                modules,
+            )
+            .await?;
+        }
+        Ok(Self::from_device(instance, adapter, device, queue))
+    }
+
+    /// A GPU context for offscreen recording without a native display surface.
+    #[cfg(not(incular_d3d11))]
+    pub(crate) async fn new_headless() -> Result<Self, RendererError> {
+        #[cfg_attr(
+            not(all(windows, feature = "dx12", not(feature = "static-dxc"))),
+            expect(unused_mut, reason = "only DX12 picks a shader compiler")
+        )]
+        let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
+        crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
+        let instance = wgpu::Instance::new(descriptor);
+        let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
+        let adapter = instance
+            .request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference,
+                ..Default::default()
+            })
+            .await
+            .map_err(RendererError::Adapter)?;
+        let (device, queue) = Self::request_device(&adapter).await?;
+        Ok(Self::from_device(instance, adapter, device, queue))
+    }
+
+    #[cfg(not(incular_d3d11))]
+    async fn request_device(
+        adapter: &wgpu::Adapter,
+    ) -> Result<(wgpu::Device, wgpu::Queue), RendererError> {
         // GPU timing is opt-in (enabled by desktop DevTools). Ordinary apps
         // do not allocate query pools or readback buffers just to paint.
         // Unsupported adapters still report unavailable instead of failing.
@@ -1082,6 +1314,12 @@ impl SharedGpuContext {
         {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;
         }
+        // Built-in pipelines pass precompiled DXIL or Metal libraries to the
+        // driver.
+        #[cfg(incular_precompiled)]
+        {
+            required_features |= crate::precompiled_shaders::required_features(adapter);
+        }
         // The common UI path needs far fewer live descriptors. Applications
         // retaining unusually many bind groups can opt back into a larger
         // heap without changing any image, gradient or glyph capability.
@@ -1090,7 +1328,7 @@ impl SharedGpuContext {
             .and_then(|value| value.parse::<u32>().ok())
             .filter(|value| *value > 0)
             .unwrap_or(8_192);
-        let (device, queue) = adapter
+        adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("incular shared device"),
                 required_features,
@@ -1100,30 +1338,44 @@ impl SharedGpuContext {
                 // system RAM even when almost all descriptors are unused.
                 // A higher opt-in limit keeps unusually large applications
                 // supported while ordinary windows reserve less memory.
-                required_limits: wgpu::Limits {
-                    max_non_sampler_bindings,
-                    ..Default::default()
+                // Browser adapters (WebGL2 in particular) are below WGPU's
+                // native defaults; request exactly what the adapter offers.
+                required_limits: if cfg!(target_arch = "wasm32") {
+                    adapter.limits()
+                } else {
+                    // Some native adapters sit just below WGPU's defaults
+                    // (the iOS simulator allows 15 inter-stage variables,
+                    // not 16); never request more than the adapter has.
+                    wgpu::Limits {
+                        max_non_sampler_bindings,
+                        ..Default::default()
+                    }
+                    .or_worse_values_from(&adapter.limits())
                 },
-                // Begin with WGPU's smallest supported 4 MiB allocation
-                // blocks; grow to the same 64 MiB ceiling as MemoryUsage.
-                // This is a block-size hint, not a cap on app resources.
+                // Fixed 4 MiB suballocation blocks, WGPU's smallest. Anything
+                // larger (layer targets, big images) gets a dedicated block of
+                // exactly its size that is returned the moment it is freed.
+                // Growing blocks (up to 64 MiB) left a UI's few large,
+                // short-lived targets scattered over mostly empty blocks:
+                // about 100 MiB reserved beyond what was allocated. This is
+                // a block-size hint, not a cap on app resources.
                 memory_hints: wgpu::MemoryHints::Manual {
-                    suballocated_device_memory_block_size: (4 << 20)..(64 << 20),
+                    suballocated_device_memory_block_size: GPU_MEMORY_BLOCK_BYTES
+                        ..GPU_MEMORY_BLOCK_BYTES,
                 },
                 ..Default::default()
             })
             .await
-            .map_err(RendererError::Device)?;
-        crate::driver_workarounds::bootstrap_presentation(
-            &surface,
-            &adapter,
-            &device,
-            &queue,
-            transparency_mode,
-        )
-        .await?;
-        drop(surface);
-        Ok(Self {
+            .map_err(RendererError::Device)
+    }
+
+    fn from_device(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Self {
+        Self {
             inner: Arc::new(SharedGpuContextInner {
                 instance,
                 adapter,
@@ -1134,6 +1386,7 @@ impl SharedGpuContext {
                 resources: Mutex::new(SharedGpuResources {
                     registry: SharedGpuResourceRegistry::default(),
                     images: HashMap::new(),
+                    image_owners: HashMap::new(),
                     image_textures: SharedTextureCache::new(),
                     gradients: HashMap::new(),
                     gradient_textures: SharedTextureCache::new(),
@@ -1145,7 +1398,7 @@ impl SharedGpuContext {
                 }),
                 texture_upload_bytes: std::sync::atomic::AtomicU64::new(0),
             }),
-        })
+        }
     }
     /// Creates a renderer for one additional native surface without creating a
     /// second device context.
@@ -1230,6 +1483,18 @@ impl SharedGpuContext {
             .eviction_revision()
     }
 
+    /// Marks atlas `pages` used by a draw resolved in an earlier frame, when
+    /// each still holds the generation it names; see
+    /// [`crate::GlyphAtlas::touch_pages`].
+    pub(crate) fn touch_glyph_pages(&self, pages: &[(u16, u64)]) -> bool {
+        self.inner
+            .resources
+            .lock()
+            .expect("shared resource lock")
+            .glyph_atlas
+            .touch_pages(pages)
+    }
+
     /// Combined texture-eviction revision across the image, gradient, and
     /// glyph-page caches: the saturating sum of all three revisions. Any
     /// family's eviction strictly advances it (none ever decreases), so one
@@ -1270,13 +1535,21 @@ impl SharedGpuContext {
     }
     #[must_use]
     pub fn glyph_resource_identity(&self, glyph: GlyphCacheKey) -> Option<SharedGpuResourceId> {
+        self.glyph_instance_resource_identity(&glyph.into())
+    }
+
+    #[must_use]
+    pub fn glyph_instance_resource_identity(
+        &self,
+        glyph: &GlyphInstanceKey,
+    ) -> Option<SharedGpuResourceId> {
         self.inner
             .resources
             .lock()
             .expect("shared resource lock")
             .registry
             .glyphs
-            .get(&glyph)
+            .get(glyph)
             .copied()
     }
     pub(crate) fn create_surface(
@@ -1331,6 +1604,7 @@ impl SharedGpuContext {
             images,
             image_textures,
             registry,
+            image_owners,
             ..
         } = &mut *resources;
         let hit = images.get(&id).cloned();
@@ -1339,14 +1613,11 @@ impl SharedGpuContext {
             // recency order, keeping another window's textures alive. The
             // generation comes from the retained entry itself, so a hit
             // always names the current upload.
-            if let Some(generation) = image_textures.generation(id) {
+            let generation = image_textures.generation(id);
+            if let Some(generation) = generation {
                 image_textures.touch(id, generation);
             }
-            return Ok(SharedImageAcquisition::new(
-                resource,
-                false,
-                image_textures.generation(id),
-            ));
+            return Ok(SharedImageAcquisition::new(resource, false, generation));
         }
         let decoded = image.decoded();
         let limit = self.inner.device.limits().max_texture_dimension_2d;
@@ -1380,7 +1651,7 @@ impl SharedGpuContext {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: wgpu::TextureFormat::Rgba8Unorm,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -1432,63 +1703,34 @@ impl SharedGpuContext {
             });
             for eviction in &evicted {
                 images.remove(&eviction.id);
+                image_owners.remove(&eviction.id);
                 registry.remove_image(eviction.id);
             }
             images.insert(id, Arc::clone(&resource));
+            image_owners.insert(id, image.downgrade());
         } else {
             image_textures.note_unadmitted_upload();
         }
         let generation = admitted.then(|| resource.identity.get());
         Ok(SharedImageAcquisition::new(resource, true, generation))
     }
-    pub(crate) fn rasterize_glyph(
-        &self,
-        run: &GlyphRun,
-        glyph: u16,
+    /// Starts resolving the masks of `run`'s glyphs: one acquisition of the
+    /// shared lock for the whole run, instead of one per glyph. The resolver
+    /// holds the lock until it is dropped, so the caller must not call back
+    /// into this context while it lives.
+    pub(crate) fn resolve_glyph_run<'a>(
+        &'a self,
+        run: &'a GlyphRun,
         scale: f64,
-        phase: [u8; 2],
-        protected_pages: &std::collections::HashSet<u16>,
-    ) -> Option<RasterizedGlyph> {
-        let mut resources = self.inner.resources.lock().expect("shared resource lock");
-        let request = GlyphRasterRequest::new(run.font_size, scale);
-        let key = request.cache_key(run.font.id(), glyph, phase);
-        let raster =
-            resources
-                .glyph_atlas
-                .lookup_or_rasterize_at(run, glyph, scale, phase, protected_pages);
-        // Split field borrows up front: the prune closure below observes
-        // the atlas while retirement mutates the texture slots.
-        let SharedGpuResources {
-            registry,
-            glyph_atlas,
-            glyph_pages,
-            glyph_prune_revision,
-            ..
-        } = &mut *resources;
-        // Retire placement identities evicted while resolving above, then
-        // (re-)register this key. Re-registration is idempotent, so the
-        // stale-refresh path below neither leaks nor duplicates identities.
-        retire_glyph_page_resources(glyph_atlas, registry, glyph_pages, glyph_prune_revision);
-        if raster.is_some() {
-            registry.glyph_identity(key);
+    ) -> GlyphRunResolver<'a> {
+        GlyphRunResolver {
+            context: self,
+            resources: self.inner.resources.lock().expect("shared resource lock"),
+            run,
+            // A run's glyphs share one font, size and scale.
+            request: GlyphRasterRequest::new(run.font_size, scale),
+            pinned_page: None,
         }
-        if let Some(raster) = &raster
-            && let Some(bitmap) = &raster.bitmap
-        {
-            let texture = self.glyph_texture_locked(
-                &mut resources,
-                raster.entry.page,
-                raster.entry.generation,
-            );
-            resources.glyph_uploads.push(
-                &self.inner.device,
-                &self.inner.queue,
-                texture,
-                raster.entry,
-                bitmap,
-            );
-        }
-        raster
     }
 
     pub(crate) fn set_glyph_page_budget(
@@ -1524,7 +1766,7 @@ impl SharedGpuContext {
         &self,
         id: GradientId,
         format: wgpu::TextureFormat,
-        pixels: &[[u8; 4]],
+        upload: &GradientTextureUpload,
         layout: &wgpu::BindGroupLayout,
         sampler: &wgpu::Sampler,
     ) -> SharedGradientAcquisition {
@@ -1551,27 +1793,19 @@ impl SharedGpuContext {
             }
             return SharedGradientAcquisition::new(resource, false, generation);
         }
-        // Lookup textures are fixed-size: every entry costs the same nominal
-        // bytes, so the byte budget behaves as a scaled entry budget. The
-        // oversized/bypass path below exists for tiny custom budgets, not
-        // for real uploads.
-        debug_assert_eq!(
-            pixels.len().max(1) * 4,
-            SHARED_GRADIENT_TEXEL_BYTES as usize,
-            "gradient lookup uploads must stay fixed-size",
-        );
-        let admitted = gradient_textures.fits(SHARED_GRADIENT_TEXEL_BYTES);
-        self.inner.texture_upload_bytes.fetch_add(
-            (pixels.len().max(1) * 4) as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
+        let bytes = (upload.pixels.len() as u64) * 4;
+        let admitted = gradient_textures.fits(bytes);
+        self.inner
+            .texture_upload_bytes
+            .fetch_add(bytes, std::sync::atomic::Ordering::Relaxed);
         let resource = Arc::new(SharedGpuGradient {
             resource: create_gradient_resource(
                 &self.inner.device,
                 &self.inner.queue,
                 layout,
                 sampler,
-                pixels,
+                &upload.pixels,
+                upload.size,
             ),
         });
         let generation = if admitted {
@@ -1585,7 +1819,7 @@ impl SharedGpuContext {
         if admitted {
             let evicted = gradient_textures.admit(
                 key,
-                SHARED_GRADIENT_TEXEL_BYTES,
+                bytes,
                 generation.expect("admitted uploads name a generation"),
                 &|candidate| {
                     gradients
@@ -1640,8 +1874,8 @@ pub fn retire_glyph_page_resources<T>(
     slots: &mut [Option<T>],
     last_revision: &mut u64,
 ) -> usize {
-    for key in atlas.take_retired_keys() {
-        registry.remove_glyph(key);
+    for key in atlas.take_retired_instance_keys() {
+        registry.remove_glyph_instance(&key);
     }
     if *last_revision == atlas.eviction_revision() {
         return 0;
@@ -1650,7 +1884,189 @@ pub fn retire_glyph_page_resources<T>(
     prune_vacant_glyph_page_slots(slots, &|page| atlas.page_generation(page))
 }
 
+/// Resolves the glyph masks of one run while holding the shared resource
+/// lock (see [`SharedGpuContext::resolve_glyph_run`]).
+pub(crate) struct GlyphRunResolver<'a> {
+    context: &'a SharedGpuContext,
+    resources: std::sync::MutexGuard<'a, SharedGpuResources>,
+    run: &'a GlyphRun,
+    request: GlyphRasterRequest,
+    /// The page the run pinned last. A run's glyphs nearly always share one
+    /// atlas page, so this skips the protection set for all but the first.
+    pinned_page: Option<u16>,
+}
+
+impl GlyphRunResolver<'_> {
+    /// The placement of `glyph` rasterized at `phase`, and whether this call
+    /// rasterized its mask; `None` for a glyph that has no mask.
+    ///
+    /// A placement with pixels pins its page in `protected_pages` before the
+    /// next glyph resolves: shared eviction must not reuse a page while an
+    /// emitted batch still references its content, or the replacement would
+    /// rebind under those batches at submit time.
+    pub(crate) fn resolve(
+        &mut self,
+        glyph: u16,
+        phase: [u8; 2],
+        protected_pages: &mut std::collections::HashSet<u16>,
+    ) -> Option<(AtlasEntry, bool)> {
+        let resources = &mut *self.resources;
+        let hits_before = resources.glyph_atlas.cache_hits();
+        let raster = resources.glyph_atlas.lookup_or_rasterize_request(
+            self.run,
+            self.request,
+            glyph,
+            phase,
+            protected_pages,
+        );
+        // A live placement was registered when it was rasterized and stays
+        // registered until its page retires, so a hit has nothing to add.
+        let served_from_cache = resources.glyph_atlas.cache_hits() != hits_before;
+        // Retire placement identities evicted while resolving above, then
+        // (re-)register this key. Re-registration is idempotent, so the
+        // stale-refresh path below neither leaks nor duplicates identities.
+        resources.retire_glyph_resources();
+        let raster = raster?;
+        if !served_from_cache {
+            resources
+                .registry
+                .glyph_instance_identity(GlyphInstanceKey::for_run(
+                    self.request,
+                    self.run,
+                    glyph,
+                    phase,
+                ));
+        }
+        let fresh = raster.bitmap.is_some();
+        if let Some(bitmap) = &raster.bitmap {
+            let texture = self.context.glyph_texture_locked(
+                resources,
+                raster.entry.page,
+                raster.entry.generation,
+            );
+            resources.glyph_uploads.push(
+                &self.context.inner.device,
+                &self.context.inner.queue,
+                texture,
+                raster.entry,
+                bitmap,
+            );
+        }
+        if raster.entry.width > 0
+            && raster.entry.height > 0
+            && self.pinned_page != Some(raster.entry.page)
+        {
+            self.pinned_page = Some(raster.entry.page);
+            protected_pages.insert(raster.entry.page);
+        }
+        Some((raster.entry, fresh))
+    }
+
+    /// Prepares the mask of `glyph` at `phase` for a later frame without
+    /// drawing it (see [`crate::GlyphAtlas::prefetch_request`]), staging a
+    /// fresh mask's upload. A fresh placement pins its page in `protected`,
+    /// so a later prefetch in the same pass cannot retire it.
+    pub(crate) fn prefetch(
+        &mut self,
+        glyph: u16,
+        phase: [u8; 2],
+        protected: &mut std::collections::HashSet<u16>,
+    ) -> crate::GlyphPrefetch {
+        let resources = &mut *self.resources;
+        let outcome =
+            resources
+                .glyph_atlas
+                .prefetch_request(self.run, self.request, glyph, phase, protected);
+        resources.retire_glyph_resources();
+        let crate::GlyphPrefetch::Rasterized(raster) = &outcome else {
+            return outcome;
+        };
+        resources
+            .registry
+            .glyph_instance_identity(GlyphInstanceKey::for_run(
+                self.request,
+                self.run,
+                glyph,
+                phase,
+            ));
+        if let Some(bitmap) = &raster.bitmap {
+            let texture = self.context.glyph_texture_locked(
+                resources,
+                raster.entry.page,
+                raster.entry.generation,
+            );
+            resources.glyph_uploads.push(
+                &self.context.inner.device,
+                &self.context.inner.queue,
+                texture,
+                raster.entry,
+                bitmap,
+            );
+        }
+        if raster.entry.width > 0 && raster.entry.height > 0 {
+            protected.insert(raster.entry.page);
+        }
+        outcome
+    }
+}
+
 impl SharedGpuResources {
+    /// Ends one renderer frame for the shared texture caches, so their
+    /// adaptive limits can step back after a calm, and drops what that
+    /// evicts. Renderers release their local bindings on their next sync or
+    /// reclaim, like any other shared eviction.
+    pub(crate) fn end_texture_frame(&mut self) {
+        let Self {
+            images,
+            image_textures,
+            image_owners,
+            registry,
+            gradients,
+            gradient_textures,
+            ..
+        } = self;
+        let evicted = image_textures.end_frame(&|candidate| {
+            images
+                .get(&candidate)
+                .is_some_and(|held| Arc::strong_count(held) > 1)
+        });
+        for eviction in &evicted {
+            images.remove(&eviction.id);
+            image_owners.remove(&eviction.id);
+            registry.remove_image(eviction.id);
+        }
+        let evicted = gradient_textures.end_frame(&|candidate| {
+            gradients
+                .get(&candidate)
+                .is_some_and(|held| Arc::strong_count(held) > 1)
+        });
+        for eviction in &evicted {
+            gradients.remove(&eviction.id);
+        }
+    }
+
+    /// Drops shared image textures whose every [`ImageHandle`] is gone,
+    /// returning how many. Renderers release their local bindings on their
+    /// next sync or reclaim, like any other shared eviction.
+    pub(crate) fn release_dropped_images(&mut self) -> usize {
+        let before = self.image_owners.len();
+        let (images, registry, image_textures) = (
+            &mut self.images,
+            &mut self.registry,
+            &mut self.image_textures,
+        );
+        self.image_owners.retain(|id, owner| {
+            if !owner.is_dropped() {
+                return true;
+            }
+            images.remove(id);
+            registry.remove_image(*id);
+            image_textures.remove(*id);
+            false
+        });
+        before - self.image_owners.len()
+    }
+
     fn retire_glyph_resources(&mut self) {
         retire_glyph_page_resources(
             &mut self.glyph_atlas,
@@ -1714,6 +2130,7 @@ impl SharedGpuContext {
     }
 }
 
+#[cfg(not(incular_d3d11))]
 fn adapter_supports_window_transparency(
     surface: &wgpu::Surface<'_>,
     adapter: &wgpu::Adapter,
@@ -1726,6 +2143,7 @@ fn adapter_supports_window_transparency(
     .is_ok()
 }
 
+#[cfg(not(incular_d3d11))]
 fn select_fallback_adapter(
     mut candidates: impl Iterator<Item = wgpu::Adapter>,
     preference: wgpu::PowerPreference,
@@ -1741,6 +2159,7 @@ fn select_fallback_adapter(
     }
 }
 
+#[cfg(not(incular_d3d11))]
 const fn low_power_rank(device_type: wgpu::DeviceType) -> u8 {
     match device_type {
         wgpu::DeviceType::IntegratedGpu => 5,
@@ -1751,6 +2170,7 @@ const fn low_power_rank(device_type: wgpu::DeviceType) -> u8 {
     }
 }
 
+#[cfg(not(incular_d3d11))]
 const fn high_performance_rank(device_type: wgpu::DeviceType) -> u8 {
     match device_type {
         wgpu::DeviceType::DiscreteGpu => 5,

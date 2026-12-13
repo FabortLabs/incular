@@ -1,11 +1,14 @@
 //! Shared desktop event-loop bridge for Incular.
 mod application_shell;
+mod auxiliary_positioning;
+#[cfg_attr(target_arch = "wasm32", path = "browser/clipboard.rs")]
 mod clipboard;
 mod display;
 mod display_identity;
 mod environment;
 mod external_drag;
 mod file_dialogs;
+#[cfg_attr(target_arch = "wasm32", path = "browser/global_shortcuts.rs")]
 mod global_shortcuts;
 mod host_environment;
 mod input;
@@ -14,11 +17,11 @@ mod platform_menus;
 mod platform_services;
 mod pointer;
 mod presentation;
-pub use presentation::PresentationRetry;
 mod window_host;
 pub mod winit_adapter;
 use input::{InputKind, WindowInputState};
 use window_host::{NativeAccessibilityState, NativeWindowState};
+#[cfg_attr(target_arch = "wasm32", path = "browser/single_instance.rs")]
 mod single_instance;
 mod transient_input;
 mod transients;
@@ -27,6 +30,7 @@ mod transients;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 pub use application_shell::NativeTrays;
 pub use application_shell::{ShellEventRegistration, ShellEventSink, emit_shell_event};
+pub use auxiliary_positioning::{AuxiliaryWindowGeometry, NativePlacement, plan_auxiliary_window};
 pub use external_drag::ExternalFileDragState;
 #[doc(hidden)]
 pub use platform_menus::{
@@ -35,11 +39,14 @@ pub use platform_menus::{
 };
 pub use platform_services::{
     DefaultDesktopPlatformServices, DesktopApplicationShellServices, DesktopPlatformServices,
+    DesktopSemanticsEvent, bind_desktop_system_alert,
 };
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub use single_instance::acquire_single_instance_in;
 #[doc(hidden)]
 pub use single_instance::{
     SingleInstanceError, SingleInstancePrimary, SingleInstanceRole, acquire_single_instance,
-    acquire_single_instance_in,
 };
 
 use crate::winit_adapter::{apply_text_input_command, native_window_system};
@@ -51,11 +58,8 @@ use incular_config::Constraints;
 #[cfg(feature = "devtools")]
 use incular_core::InputEvent;
 use incular_core::Offset;
-#[cfg(feature = "devtools")]
-use incular_core::PRIMARY_POINTER_BUTTON;
-#[cfg(feature = "devtools")]
-use incular_core::PointerPhase;
 use incular_core::WindowResizeDirection;
+use incular_core::time::Instant;
 use incular_platform::{
     ApplicationActivation, CapabilitySupport, ContentSensitivityBackend,
     ContentSensitivityNoOpReason, ContentSensitivityOutcome, CursorGrabMode,
@@ -67,16 +71,14 @@ use incular_platform::{
 };
 use incular_runtime::{
     Application, NativeApplicationShellCompletion, NativeApplicationShellEvent,
-    NativeFileDialogCompletion, NativeWindowCommand, RenderFrameMetrics, Runtime, RuntimeWake,
-    TransientFallbackReason,
+    NativeFileDialogCompletion, NativeWindowCommand, Runtime, RuntimeWake, TransientFallbackReason,
 };
-use incular_wgpu::{ReclaimStaleTextures, RenderStats, SharedGpuContext, SharedImageMaintenance};
+use incular_wgpu::{ReclaimStaleTextures, SharedGpuContext, SharedImageMaintenance};
 use incular_widgets::{PlatformMenuDelegate, ShortcutModifiers, internal::ActionId};
 use std::{
     collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
-    time::Instant,
 };
 #[cfg(feature = "devtools")]
 use std::{path::PathBuf, process::Command};
@@ -94,6 +96,7 @@ use winit::{
 
 use crate::clipboard::DesktopClipboard;
 #[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
 pub use crate::clipboard::desktop_clipboard_write_report;
 use crate::display::DesktopDisplayRegistry;
 use crate::environment::DesktopEnvironmentProvider;
@@ -113,22 +116,6 @@ pub enum RunError {
     SingleInstance(#[source] SingleInstanceError),
 }
 
-fn runtime_render_metrics(stats: &RenderStats) -> RenderFrameMetrics {
-    RenderFrameMetrics {
-        draw_calls: stats.draw_calls,
-        instances: stats.total_instances(),
-        render_passes: stats.render_passes,
-        path_triangles: stats.path_triangles,
-        upload_bytes: stats.upload_bytes,
-        texture_upload_bytes: stats.texture_upload_bytes,
-        pipelines_created: stats.pipelines_created,
-        queue_submissions: stats.queue_submissions,
-        prepare_us: stats.prepare_us,
-        encode_us: stats.encode_us,
-        submit_us: stats.submit_us,
-        ..RenderFrameMetrics::default()
-    }
-}
 /// Runs a native desktop window until close. The renderer's owned surface target
 /// keeps the native window alive for the complete surface lifetime.
 pub fn run_window(
@@ -171,6 +158,22 @@ enum RuntimeWakeEvent {
     ApplicationShellCompletion(NativeApplicationShellCompletion),
     SingleInstanceActivation,
     SystemEnvironmentChanged,
+    /// The compositor thread finished a frame; settle it on this thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    CompositorFrame,
+    /// A browser window whose renderer finished initializing on a later page
+    /// task. Native targets create renderers inline and never send this.
+    #[cfg(target_arch = "wasm32")]
+    WindowRendererReady(Box<PendingWindow>),
+}
+
+/// A native window that exists but has no renderer yet.
+struct PendingWindow {
+    id: IncularWindowId,
+    options: WindowOptions,
+    window: Arc<winit::window::Window>,
+    metrics: WindowMetrics,
+    renderer: Result<(incular_wgpu::WgpuRenderer, SharedGpuContext), incular_wgpu::RendererError>,
 }
 
 impl From<AccessKitEvent> for RuntimeWakeEvent {
@@ -187,6 +190,8 @@ impl RuntimeWake for DesktopWake {
 }
 /// Runs an application built with Incular's declarative root API. Button
 /// callbacks are dispatched by `Runtime`; the legacy action callback is empty.
+#[cfg(feature = "devtools")]
+pub mod devtools_overlay;
 #[cfg(feature = "devtools")]
 pub mod devtools_runner;
 #[cfg(feature = "hot-reload")]
@@ -306,8 +311,8 @@ pub fn run_application_with_services(
 ) -> Result<(), RunError> {
     application.set_platform_capabilities(desktop_platform_capabilities());
     let launch_activation = ApplicationActivation::Launch(application.launch_activation());
-    let single_instance = if let Some(policy) = application.single_instance_policy().cloned() {
-        match acquire_single_instance(&policy, launch_activation.clone())
+    let single_instance = if let Some(policy) = application.single_instance_policy() {
+        match acquire_single_instance(policy, launch_activation.clone())
             .map_err(RunError::SingleInstance)?
         {
             SingleInstanceRole::Primary(primary) => Some(primary),
@@ -322,10 +327,34 @@ pub fn run_application_with_services(
     application.handle_application_activation(launch_activation);
     let platform_menu_delegate = platform_services.platform_menu_delegate();
     let mut event_loop_builder = EventLoop::<RuntimeWakeEvent>::with_user_event();
+    // Windows and Linux run an event loop on whichever thread creates it.
+    // Winit refuses anything but the main thread by default, which rules out
+    // driving an application from a test thread. macOS truly requires the
+    // main thread, so it keeps Winit's check.
     #[cfg(target_os = "windows")]
-    if let Some(hook) = platform_services.windows_message_hook() {
+    {
         use winit::platform::windows::EventLoopBuilderExtWindows;
-        event_loop_builder.with_msg_hook(hook);
+        event_loop_builder.with_any_thread(true);
+        if let Some(hook) = platform_services.windows_message_hook() {
+            event_loop_builder.with_msg_hook(hook);
+        }
+    }
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd"
+    ))]
+    {
+        winit::platform::x11::EventLoopBuilderExtX11::with_any_thread(
+            &mut event_loop_builder,
+            true,
+        );
+        winit::platform::wayland::EventLoopBuilderExtWayland::with_any_thread(
+            &mut event_loop_builder,
+            true,
+        );
     }
     let event_loop = event_loop_builder.build().map_err(RunError::EventLoop)?;
     let window_system = event_loop_window_system(&event_loop);
@@ -348,12 +377,14 @@ pub fn run_application_with_services(
     let proxy = event_loop.create_proxy();
     let wake = Arc::new(DesktopWake(proxy.clone()));
     let environment_proxy = proxy.clone();
-    platform_services.start_system_environment_watch(
-        &|| application.tokio_handle(),
-        Arc::new(move || {
-            let _ = environment_proxy.send_event(RuntimeWakeEvent::SystemEnvironmentChanged);
-        }),
-    );
+    let environment_wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
+        let _ = environment_proxy.send_event(RuntimeWakeEvent::SystemEnvironmentChanged);
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    platform_services
+        .start_system_environment_watch(&|| application.tokio_handle(), environment_wake);
+    #[cfg(target_arch = "wasm32")]
+    platform_services.start_system_environment_watch(environment_wake);
     let activation_proxy = proxy.clone();
     platform_services.start_application_activation_watch(Arc::new(move |activation| {
         let _ = activation_proxy.send_event(RuntimeWakeEvent::ApplicationActivation(activation));
@@ -394,6 +425,10 @@ pub fn run_application_with_services(
                 .unwrap_or_else(|| "incular-app".into()),
         };
         let devtools_proxy = proxy.clone();
+        let log_proxy = proxy.clone();
+        incular_runtime::set_log_wake(Arc::new(move || {
+            let _ = log_proxy.send_event(RuntimeWakeEvent::DevTools);
+        }));
         match incular_devtools::spawn(
             config,
             application.tokio_handle(),
@@ -434,6 +469,14 @@ pub fn run_application_with_services(
         transient_windows: HashMap::new(),
         transient_native_ids: HashMap::new(),
         transient_native_rejections: HashMap::new(),
+        ready_transient_partitions: HashSet::new(),
+        #[cfg(not(target_arch = "wasm32"))]
+        compositor: {
+            let proxy = proxy.clone();
+            incular_host::Compositor::from_env(move || {
+                let _ = proxy.send_event(RuntimeWakeEvent::CompositorFrame);
+            })
+        },
         shared_gpu: None,
         shared_image_maintenance: SharedImageMaintenance::new(),
         frame_timestamp: Instant::now(),
@@ -458,7 +501,16 @@ pub fn run_application_with_services(
             PlatformLifecycle::Inactive
         });
     }
-    event_loop.run_app(&mut app).map_err(RunError::EventLoop)
+    #[cfg(not(target_arch = "wasm32"))]
+    return event_loop.run_app(&mut app).map_err(RunError::EventLoop);
+    // The page owns the event loop. Spawning returns immediately and the
+    // host lives on in browser callbacks after this function returns.
+    #[cfg(target_arch = "wasm32")]
+    {
+        use winit::platform::web::EventLoopExtWebSys as _;
+        event_loop.spawn_app(app);
+        Ok(())
+    }
 }
 /// Winit 0.30 adapter for an [`Application`] with many retained roots. Native
 /// IDs stay in these two maps and are never exposed through Incular APIs.
@@ -469,6 +521,13 @@ struct DesktopHost {
     transient_windows: HashMap<NativeWindowId, NativeTransientState>,
     transient_native_ids: HashMap<TransientHostKey, NativeWindowId>,
     transient_native_rejections: HashMap<TransientHostKey, TransientNativeRejection>,
+    /// Scratch set of transient partitions rendered this frame. Reused across
+    /// frames so the per-frame path does not allocate.
+    ready_transient_partitions: HashSet<incular_rendering::SurfacePartitionId>,
+    /// Presents every window off this thread; `None` presents inline
+    /// (browsers, or `INCULAR_COMPOSITOR_THREAD=0`).
+    #[cfg(not(target_arch = "wasm32"))]
+    compositor: Option<incular_host::Compositor>,
     shared_gpu: Option<SharedGpuContext>,
     /// Revision gate for shared image-texture reclamation. Compared against
     /// the device-owned eviction revision once per event-loop pass; only an
@@ -496,6 +555,51 @@ struct DesktopHost {
 }
 
 impl DesktopHost {
+    /// Wraps a new window renderer, presenting on the compositor thread
+    /// when there is one.
+    fn host_surface(
+        &self,
+        id: IncularWindowId,
+        renderer: incular_wgpu::WgpuRenderer,
+        metrics: WindowMetrics,
+    ) -> incular_host::HostSurface {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(compositor) = &self.compositor {
+            return incular_host::HostSurface::threaded(id, renderer, metrics, compositor);
+        }
+        incular_host::HostSurface::new(id, renderer, metrics)
+    }
+
+    /// Settles every frame the compositor thread finished.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn settle_compositor_frames(&mut self) {
+        while let Some(completion) = self
+            .compositor
+            .as_mut()
+            .and_then(incular_host::Compositor::take_completion)
+        {
+            let id = completion.window();
+            // A window closed after queueing its frame has nothing to settle.
+            let Some(state) = self
+                .native_ids
+                .get(&id)
+                .and_then(|native_id| self.windows.get_mut(native_id))
+            else {
+                continue;
+            };
+            // Settling may resolve frame waiters that request more frames,
+            // and a frame held back by the full pipeline is due now.
+            presentation::settle_compositor_frame(
+                &mut self.application,
+                state,
+                completion,
+                #[cfg(feature = "devtools")]
+                &mut self.devtools_state,
+            );
+            self.request_frame_if_needed(id);
+        }
+    }
+
     fn transient_context(&mut self) -> crate::transients::TransientContext<'_> {
         crate::transients::TransientContext {
             application: &mut self.application,
@@ -581,7 +685,7 @@ impl DesktopHost {
         if requests.is_empty() {
             return;
         }
-        let tokio = self.application.tokio_handle();
+        let tokio = crate::file_dialogs::dialog_runtime(&self.application);
         for request in requests {
             let parent = self
                 .native_ids
@@ -612,22 +716,16 @@ impl DesktopHost {
         let state = self.windows.get(&native_id)?;
         self.platform_services
             .external_drag_position(system, &state.window)
-            .map(|position| logical_cursor_position(position, state.metrics))
+            .map(|position| logical_cursor_position(position, state.surface.metrics()))
     }
 
     fn flush_external_file_drops(&mut self) {
-        let drops = self
-            .windows
-            .values_mut()
-            .filter_map(|state| {
-                state
-                    .external_file_drag
-                    .take_drop()
-                    .map(|event| (state.id, event))
-            })
-            .collect::<Vec<_>>();
-        for (id, event) in drops {
-            let _ = self.application.handle_external_drag_event(id, event);
+        for state in self.windows.values_mut() {
+            if let Some(event) = state.external_file_drag.take_drop() {
+                let _ = self
+                    .application
+                    .handle_external_drag_event(state.surface.id(), event);
+            }
         }
     }
 
@@ -643,9 +741,10 @@ impl DesktopHost {
         let Some(system) = self.window_system else {
             return;
         };
+        let monitors = target.available_monitors().collect::<Vec<_>>();
         let sync = self.displays.synchronize(
-            target.available_monitors().collect(),
-            target.primary_monitor(),
+            &monitors,
+            target.primary_monitor().as_ref(),
             system,
             self.platform_services.as_ref(),
         );
@@ -654,11 +753,12 @@ impl DesktopHost {
         }
         self.application
             .publish_displays(sync.snapshots, sync.primary);
-        // Current-monitor association can change when an output is removed even
-        // if no window movement event is delivered for the surviving windows.
+        // Current-monitor association and the available work area can both
+        // change without a movement event for the window.
         let ids = self.application.active_window_ids();
         for id in ids {
             self.publish_window_state(id);
+            self.reposition_native_auxiliary(id);
         }
     }
 
@@ -706,7 +806,9 @@ impl DesktopHost {
             return;
         }
         let attributes = match window_attributes(&options) {
-            Ok(attributes) => attributes.with_visible(false),
+            Ok(attributes) => self
+                .platform_services
+                .configure_window_attributes(attributes.with_visible(false)),
             Err(error) => {
                 let _ = self.application.record_platform_operation_error(id, error);
                 let _ = self.application.close_window(id);
@@ -721,44 +823,81 @@ impl DesktopHost {
                 return;
             }
         };
-        let system = native_window_system(&window);
-        debug_assert_eq!(self.window_system, Some(system));
-        self.refresh_displays(target);
+        debug_assert_eq!(self.window_system, Some(native_window_system(&window)));
+        // Position an opted-in side view while its native surface is hidden.
+        let _ = self.place_native_auxiliary(id, &window);
         let metrics = WindowMetrics::new(
             PhysicalSize::new(window.inner_size().width, window.inner_size().height),
             window.scale_factor(),
         );
         let surface_target = incular_wgpu::WindowSurfaceTarget::new(window.clone());
-        let renderer = match self.shared_gpu.clone() {
-            Some(shared) => pollster::block_on(shared.create_renderer(
-                surface_target.clone(),
+        let shared = self.shared_gpu.clone();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let renderer = pollster::block_on(incular_host::create_renderer(
+                shared,
+                surface_target,
                 metrics.physical_size,
                 options.transparency_mode,
                 options.background_color,
-            )),
-            None => {
-                match pollster::block_on(SharedGpuContext::new(
-                    surface_target.clone(),
+            ));
+            self.finish_window(
+                target,
+                PendingWindow {
+                    id,
+                    options,
+                    window,
+                    metrics,
+                    renderer,
+                },
+            );
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let proxy = self.event_proxy.clone();
+            wasm_bindgen_futures::spawn_local(async move {
+                let renderer = incular_host::create_renderer(
+                    shared,
+                    surface_target,
+                    metrics.physical_size,
                     options.transparency_mode,
-                )) {
-                    Ok(shared) => {
-                        let renderer = pollster::block_on(shared.create_renderer(
-                            surface_target.clone(),
-                            metrics.physical_size,
-                            options.transparency_mode,
-                            options.background_color,
-                        ));
-                        if renderer.is_ok() {
-                            self.shared_gpu = Some(shared);
-                        }
-                        renderer
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-        };
+                    options.background_color,
+                )
+                .await;
+                let _ = proxy.send_event(RuntimeWakeEvent::WindowRendererReady(Box::new(
+                    PendingWindow {
+                        id,
+                        options,
+                        window,
+                        metrics,
+                        renderer,
+                    },
+                )));
+            });
+        }
+    }
+
+    /// Completes a native window once its renderer exists. A window closed
+    /// while a browser renderer was initializing is released here instead.
+    fn finish_window(&mut self, target: &ActiveEventLoop, pending: PendingWindow) {
+        let PendingWindow {
+            id,
+            options,
+            window,
+            metrics,
+            renderer,
+        } = pending;
+        if self.native_ids.contains_key(&id) || !self.application.contains_window(id) {
+            self.track_native_window_drop(window.id());
+            return;
+        }
         let renderer = match renderer {
-            Ok(renderer) => renderer,
+            Ok((renderer, shared)) => {
+                // The first context that produced a renderer becomes the
+                // application's shared device.
+                self.shared_gpu.get_or_insert(shared);
+                renderer
+            }
             Err(error) => {
                 eprintln!("Incular renderer initialization failed: {error}");
                 self.track_native_window_drop(window.id());
@@ -766,6 +905,8 @@ impl DesktopHost {
                 return;
             }
         };
+        let system = native_window_system(&window);
+        self.refresh_displays(target);
         let mut accessibility = NativeAccessibilityState {
             adapter: AccessKitAdapter::with_event_loop_proxy(
                 target,
@@ -774,6 +915,7 @@ impl DesktopHost {
             ),
             projection: AccessKitProjection::new(),
             active: false,
+            service: Default::default(),
         };
         accessibility.projection.note_adapter_created();
         // Semantics are collected only while an assistive technology listens
@@ -781,8 +923,13 @@ impl DesktopHost {
         if !cfg!(feature = "devtools") {
             self.application.set_semantics_enabled(id, false);
         }
-        let clipboard = DesktopClipboard::new();
-        let clipboard_capabilities = clipboard.native_capabilities();
+        let clipboard = self
+            .platform_services
+            .window_clipboard()
+            .unwrap_or_else(|| {
+                Box::new(DesktopClipboard::new()) as Box<dyn incular_platform::Clipboard>
+            });
+        let clipboard_capabilities = clipboard.capabilities();
         let mut capabilities = refine_window_capabilities(
             desktop_platform_capabilities(),
             system,
@@ -811,8 +958,17 @@ impl DesktopHost {
         if let Some(error) = unsupported_initial_window_policy(&options, &capabilities) {
             let _ = self.application.record_platform_operation_error(id, error);
         }
-        self.application
-            .set_window_clipboard(id, Box::new(clipboard));
+        self.application.set_window_clipboard(id, clipboard);
+        if let (Some(sound), Some(alert)) = (
+            self.application.window_system_sound(id),
+            self.platform_services.window_system_alert(&window),
+        ) {
+            platform_services::bind_desktop_system_alert(&sound, alert);
+        }
+        self.platform_services.install_keyboard_traversal(&window);
+        if let Some(browser) = self.platform_services.window_browser_selection(&window) {
+            self.application.set_window_browser_selection(id, browser);
+        }
         self.application
             .handle_window_event(IncularWindowEvent::platform(
                 id,
@@ -847,35 +1003,60 @@ impl DesktopHost {
                 id,
                 PlatformEvent::Environment(environment.snapshot(metrics)),
             ));
-        window.set_visible(options.visible);
-        let observed_state = observed_window_state(&window, &self.displays, system);
+        // Flutter's Windows and Linux runners show the window once its
+        // first frame is drawn, so it never appears empty. macOS shows it at
+        // once, as Flutter's runner does; Wayland maps a window with its
+        // first buffer anyway.
+        let reveal_after_first_frame = options.visible
+            && matches!(system, NativeWindowSystem::Win32 | NativeWindowSystem::X11);
+        if !reveal_after_first_frame {
+            window.set_visible(options.visible);
+        }
+        self.platform_services
+            .window_created(&window, &options.title);
+        let mut observed_state = observed_window_state(&window, &self.displays, system);
+        if reveal_after_first_frame {
+            observed_state.visible = Some(true);
+        }
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
             NativeWindowState {
-                id,
+                surface: self.host_surface(id, renderer, metrics),
                 window,
-                renderer,
-                retry: crate::presentation::PresentationRetry::new(),
-                metrics,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
                 environment,
                 external_file_drag: ExternalFileDragState::default(),
                 accessibility,
                 content_sensitivity: NoopContentSensitivityBackend,
+                #[cfg(feature = "devtools")]
+                pending_frames: std::collections::VecDeque::new(),
+                reveal_deadline: reveal_after_first_frame
+                    .then(|| Instant::now() + FIRST_FRAME_REVEAL_TIMEOUT),
             },
         );
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
         self.application
             .handle_window_event(IncularWindowEvent::state_changed(id, observed_state));
+        // A browser renderer arrives on a later page task, and `Resized`
+        // events delivered meanwhile found no registered window. Apply the
+        // window's current size through the ordinary resize path.
+        if let Some(state) = self.windows.get(&native_id) {
+            let size = state.window.inner_size();
+            let scale_factor = state.window.scale_factor();
+            self.resize_window(id, PhysicalSize::new(size.width, size.height), scale_factor);
+        }
         self.request_frame_if_needed(id);
     }
 
     fn operate_window(&mut self, command: WindowCommand) {
         let window_id = command.window_id;
         let request_id = command.request_id;
+        if matches!(command.operation, WindowOperation::RequestRedraw) {
+            self.reposition_native_auxiliary(window_id);
+        }
         let Some(native_id) = self.native_ids.get(&command.window_id).copied() else {
             if let Some(request_id) = request_id {
                 let error = if self.application.contains_window(window_id) {
@@ -894,6 +1075,9 @@ impl DesktopHost {
             return;
         };
         if matches!(command.operation, WindowOperation::Close) {
+            #[cfg(feature = "devtools")]
+            self.devtools_state
+                .abandon_window_inspection(command.window_id);
             let external_position = self.native_external_drag_position(native_id).or_else(|| {
                 self.windows
                     .get(&native_id)
@@ -917,6 +1101,7 @@ impl DesktopHost {
                     self.platform_services
                         .unregister_platform_menu_window(system, &state.window);
                 }
+                self.platform_services.window_destroyed(&state.window);
                 self.track_native_window_drop(native_id);
                 state.accessibility.projection.note_adapter_destroyed();
             }
@@ -957,8 +1142,16 @@ impl DesktopHost {
                 operation_result = Err(PlatformOperationError::unsupported());
             } else {
                 match command.operation {
-                    WindowOperation::SetTitle(title) => state.window.set_title(&title),
-                    WindowOperation::SetVisible(visible) => state.window.set_visible(visible),
+                    WindowOperation::SetTitle(title) => {
+                        state.window.set_title(&title);
+                        self.platform_services
+                            .window_title_changed(&state.window, &title);
+                    }
+                    WindowOperation::SetVisible(visible) => {
+                        // An explicit request overrides a pending reveal.
+                        state.reveal_deadline = None;
+                        state.window.set_visible(visible);
+                    }
                     WindowOperation::SetLogicalSize(size) => {
                         synchronous_resize = state
                             .window
@@ -1108,7 +1301,11 @@ impl DesktopHost {
         let Some(system) = self.window_system else {
             return;
         };
-        let observed = observed_window_state(&state.window, &self.displays, system);
+        let mut observed = observed_window_state(&state.window, &self.displays, system);
+        if state.reveal_deadline.is_some() {
+            // Hidden only until its first frame: report what it will be.
+            observed.visible = Some(true);
+        }
         self.application
             .handle_window_event(IncularWindowEvent::state_changed(id, observed));
         self.transient_context().publish_native_transient_bounds(id);
@@ -1124,12 +1321,16 @@ impl DesktopHost {
         if self.application.frame_requested(id)
             && let Some(native_id) = self.native_ids.get(&id).copied()
             && let Some(state) = self.windows.get(&native_id)
+            // The runtime skips zero-size frames but keeps their demand, so
+            // requesting one would spin (a browser canvas has no size until
+            // the page lays it out). `Resized` re-requests the frame.
+            && !state.surface.metrics().physical_size.is_zero()
             && !state.environment.is_occluded()
             && state
                 .window
                 .is_minimized()
                 .is_none_or(|minimized| !minimized)
-            && state.retry.attempt_due(std::time::Instant::now())
+            && state.surface.retry().attempt_due(incular_core::time::Instant::now())
         {
             state.window.request_redraw();
             self.application.note_frame_requested(id);
@@ -1143,30 +1344,47 @@ impl DesktopHost {
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        let metrics = WindowMetrics::new(size, scale_factor);
-        let metrics_changed = state.metrics != metrics;
-        let surface_size_changed = state.renderer.physical_size() != size;
-        if !metrics_changed && !surface_size_changed {
-            return;
-        }
-        state.metrics = metrics;
-        if surface_size_changed {
-            state.renderer.resize(size);
-        }
-        if metrics_changed {
+        let resized = state.surface.resize(size, scale_factor);
+        if resized.metrics_changed {
             self.application
                 .handle_window_event(IncularWindowEvent::platform(
                     id,
-                    PlatformEvent::Metrics(metrics),
+                    PlatformEvent::Metrics(state.surface.metrics()),
                 ));
         }
-        if !size.is_zero() {
-            // A usable size makes attempts useful again: clear any
-            // backoff or dormancy so recovery is prompt.
-            state.retry.note_recovered();
+        if resized.redraw {
             state.window.request_redraw();
             self.application.note_frame_requested(id);
         }
+        if resized.metrics_changed && size.is_zero() {
+            // A collapsed native surface may not receive a redraw event.
+            // Withdraw accessibility children without scheduling GPU work.
+            self.sync_window_accessibility(id, native_id);
+        }
+    }
+
+    fn sync_window_accessibility(&mut self, id: IncularWindowId, native_id: NativeWindowId) {
+        let Some(state) = self.windows.get_mut(&native_id) else {
+            return;
+        };
+        if state.accessibility.active
+            && let Some(update) = self
+                .application
+                .sync_accessibility(id, &mut state.accessibility.projection)
+        {
+            state
+                .accessibility
+                .adapter
+                .update_if_active(|| update.into_accesskit());
+        }
+        if let Some(projection) = state.accessibility.service.projection()
+            && let Some(update) = self.application.sync_semantics_projection(id, projection)
+        {
+            self.platform_services
+                .publish_semantics(&state.window, update);
+        }
+        self.application
+            .set_accessibility_diagnostics(id, state.accessibility.projection.diagnostics());
     }
 
     /// Releases shared-evicted image textures held by idle renderers.
@@ -1190,7 +1408,7 @@ impl DesktopHost {
             shared.texture_eviction_revision(),
             self.windows
                 .values_mut()
-                .map(|state| &mut state.renderer as &mut dyn ReclaimStaleTextures),
+                .map(|state| &mut state.surface as &mut dyn ReclaimStaleTextures),
         );
     }
 
@@ -1207,44 +1425,10 @@ impl DesktopHost {
                 .copied()
                 .and_then(|native_id| self.windows.get(&native_id))
                 .map(|state| {
-                    let counters = state.renderer.counters();
-                    let shared = self.shared_gpu.as_ref().map(|shared| shared.diagnostics());
-                    let allocator = self
-                        .shared_gpu
-                        .as_ref()
-                        .and_then(|shared| shared.allocator_report());
-                    incular_runtime::GpuResourceSummary {
-                        window_stencil_creations: counters.stencil_texture_creations,
-                        window_stencil_recreations: counters.stencil_texture_recreations,
-                        allocator_live_bytes: allocator
-                            .as_ref()
-                            .map(|report| report.total_allocated_bytes),
-                        allocator_reserved_bytes: allocator
-                            .as_ref()
-                            .map(|report| report.total_reserved_bytes),
-                        shared_image_entries: shared
-                            .map(|diagnostics| diagnostics.shared_image_resources as u64)
-                            .unwrap_or_default(),
-                        shared_image_evictions: shared
-                            .map(|diagnostics| diagnostics.shared_image_evictions)
-                            .unwrap_or_default(),
-                        shared_gradient_entries: shared
-                            .map(|diagnostics| diagnostics.shared_gradient_resources as u64)
-                            .unwrap_or_default(),
-                        shared_gradient_evictions: shared
-                            .map(|diagnostics| diagnostics.shared_gradient_evictions)
-                            .unwrap_or_default(),
-                        glyph_live_pages: shared
-                            .map(|diagnostics| diagnostics.glyph_atlas_pages as u64)
-                            .unwrap_or_default(),
-                        glyph_page_evictions: shared
-                            .map(|diagnostics| diagnostics.glyph_page_evictions)
-                            .unwrap_or_default(),
-                        glyphs_rasterized: counters.glyphs_rasterized,
-                        local_image_entries: counters.local_image_entries,
-                        local_gradient_entries: counters.local_gradient_entries,
-                        local_glyph_pages: counters.local_glyph_page_bindings,
-                    }
+                    incular_host::gpu_resource_summary(
+                        &state.surface.renderer(),
+                        self.shared_gpu.as_ref(),
+                    )
                 });
             // A live runtime window without a native renderer yet (native
             // creation still in flight) keeps its waiters; the query
@@ -1278,24 +1462,39 @@ impl DesktopHost {
             // while the window could not contribute visible pixels.
             return;
         }
-        if self
-            .windows
-            .get(&native_id)
-            .is_some_and(|state| !state.retry.attempt_due(std::time::Instant::now()))
-        {
+        if self.windows.get(&native_id).is_some_and(|state| {
+            !state
+                .surface
+                .retry()
+                .attempt_due(incular_core::time::Instant::now())
+        }) {
             // Paced backoff or dormant parking: demand flags stay set and
             // the armed deadline (or a recovery event) re-fires the attempt.
             // This gate covers every RedrawRequested path, so ordinary
             // demand cannot bypass the retry pacing and recreate a loop.
             return;
         }
-        let Some(metrics) = self.windows.get(&native_id).map(|state| state.metrics) else {
+        if self
+            .windows
+            .get(&native_id)
+            .is_some_and(|state| !state.surface.ready_for_frame())
+        {
+            // Both pipeline slots are taken: presentation paces the
+            // application. Demand stays set, and settling a frame asks
+            // for this one again.
+            return;
+        }
+        let Some(metrics) = self
+            .windows
+            .get(&native_id)
+            .map(|state| state.surface.metrics())
+        else {
             return;
         };
         if self.application.simulation_capture_pending(id)
             && let Some(state) = self.windows.get_mut(&native_id)
         {
-            state.renderer.request_capture();
+            state.surface.request_capture();
         }
         self.transient_context().publish_native_transient_bounds(id);
         #[cfg(feature = "devtools")]
@@ -1315,7 +1514,22 @@ impl DesktopHost {
                 #[cfg(not(feature = "devtools"))]
                 let _ = frame;
                 #[cfg(feature = "devtools")]
-                self.devtools_state.paint_overlay(id, &mut list);
+                {
+                    self.devtools_state.frame_update(&self.application, id);
+                    let (windows, shared) = (&self.windows, self.shared_gpu.as_ref());
+                    self.devtools_state.log_memory(&self.application, &|| {
+                        let renderers = windows
+                            .values()
+                            .map(|state| state.surface.renderer())
+                            .collect::<Vec<_>>();
+                        devtools_runner::RendererMemory::gather(
+                            shared,
+                            renderers.iter().map(|renderer| &**renderer),
+                        )
+                    });
+                    self.devtools_state
+                        .paint_overlay(id, metrics.logical_size(), &mut list);
+                }
 
                 let snapshots = self.application.transient_surfaces(id);
                 let selected = self
@@ -1323,7 +1537,8 @@ impl DesktopHost {
                     .synchronize_transient_hosts(target, id, &snapshots);
                 let (_, detached) = list.detach_surface_partitions(&selected);
                 let mut failed = Vec::new();
-                let mut ready = HashSet::new();
+                let mut ready = std::mem::take(&mut self.ready_transient_partitions);
+                ready.clear();
                 for snapshot in snapshots.iter().copied() {
                     let partition = snapshot.id.surface_partition();
                     if !selected.contains(&partition) {
@@ -1365,19 +1580,34 @@ impl DesktopHost {
                 self.transient_context()
                     .publish_transient_presentations(id, &snapshots);
                 let (parent_list, _) = list.detach_surface_partitions(&ready);
+                self.ready_transient_partitions = ready;
 
                 let Some(state) = self.windows.get_mut(&native_id) else {
                     return;
                 };
-                presentation::present_window(
+                let render_settled = presentation::present_window(
                     &mut self.application,
                     state,
-                    &parent_list,
+                    parent_list,
                     #[cfg(feature = "devtools")]
-                    &devtools_frame,
+                    devtools_frame,
                     #[cfg(feature = "devtools")]
                     &mut self.devtools_state,
                 );
+                #[cfg(target_arch = "wasm32")]
+                if render_settled {
+                    self.platform_services.window_render_settled(&state.window);
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = render_settled;
+                // Flashes fade over time, so keep the window redrawing until
+                // they finish even when the application itself went idle.
+                #[cfg(feature = "devtools")]
+                if self.devtools_state.wants_redraw(id)
+                    && let Some(state) = self.windows.get(&native_id)
+                {
+                    state.window.request_redraw();
+                }
             }
             Ok(None) => self.application.note_presented(id, false),
             Err(error) => {
@@ -1394,21 +1624,10 @@ impl DesktopHost {
                         });
             }
         }
+        self.sync_window_accessibility(id, native_id);
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        if state.accessibility.active
-            && let Some(update) = self
-                .application
-                .sync_accessibility(id, &mut state.accessibility.projection)
-        {
-            state
-                .accessibility
-                .adapter
-                .update_if_active(|| update.into_accesskit());
-        }
-        self.application
-            .set_accessibility_diagnostics(id, state.accessibility.projection.diagnostics());
         if let Some(cursor) = self.application.window_mouse_cursor(id)
             && let Some(native) = state.native_cursor.update(cursor)
         {
@@ -1428,13 +1647,86 @@ impl DesktopHost {
             return;
         };
         for command in commands {
-            apply_text_input_command(&state.window, &command);
+            if !self
+                .platform_services
+                .apply_text_input_command(&state.window, &command)
+            {
+                apply_text_input_command(&state.window, &command);
+            }
+        }
+        for command in self.application.take_window_undo_manager_commands(id) {
+            self.platform_services
+                .apply_undo_manager_command(&state.window, &command);
+        }
+        for command in self.application.take_window_platform_view_commands(id) {
+            if let Some(event) = self
+                .platform_services
+                .apply_platform_view_command_with_reply(&state.window, &command)
+            {
+                self.application
+                    .handle_window_event(IncularWindowEvent::platform(
+                        id,
+                        PlatformEvent::PlatformView(event),
+                    ));
+            }
+        }
+    }
+
+    fn drain_platform_semantics(&mut self) {
+        for (native_id, event) in self.platform_services.take_semantics_events() {
+            let Some(state) = self.windows.get_mut(&native_id) else {
+                continue;
+            };
+            let id = state.surface.id();
+            match event {
+                DesktopSemanticsEvent::Enable => {
+                    if state
+                        .accessibility
+                        .service
+                        .activate(&mut self.application, id)
+                    {
+                        // The tree may already be up to date for AccessKit;
+                        // the new platform consumer still needs its snapshot.
+                        state.window.request_redraw();
+                    }
+                }
+                DesktopSemanticsEvent::Action { native_id, action } => {
+                    let request = state
+                        .accessibility
+                        .service
+                        .projection()
+                        .and_then(|projection| projection.translate_action(native_id, action));
+                    if let Some(request) = request {
+                        let _ = self.application.dispatch_accessibility_action(id, request);
+                    }
+                }
+            }
+            self.request_frame_if_needed(id);
+        }
+    }
+
+    fn drain_platform_text_input(&mut self) {
+        let routed = self.platform_services.take_routed_text_input_events();
+        let legacy = self
+            .platform_services
+            .take_text_input_events()
+            .into_iter()
+            .map(|(window, input)| (window, PlatformEvent::Input(input)));
+        for (native_id, event) in routed.into_iter().chain(legacy) {
+            let Some(id) = self.windows.get(&native_id).map(|state| state.surface.id()) else {
+                continue;
+            };
+            self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
+            self.request_frame_if_needed(id);
         }
     }
 
     fn route_window_event(&mut self, native_id: NativeWindowId, event: IncularWindowEvent) {
-        if self.windows.contains_key(&native_id) {
-            self.application.handle_window_event(event);
+        if let Some(state) = self.windows.get(&native_id)
+            && self.application.handle_window_event_for_host(event)
+        {
+            self.platform_services
+                .release_keyboard_traversal(&state.window);
         }
     }
 
@@ -1457,7 +1749,7 @@ impl DesktopHost {
         let Some(state) = self.windows.get_mut(&native_id) else {
             return;
         };
-        let events = state.input.cancel(state.metrics);
+        let events = state.input.cancel(state.surface.metrics());
         for event in events.into_iter().flatten() {
             self.route_window_event(native_id, IncularWindowEvent::platform(id, event));
         }
@@ -1495,18 +1787,31 @@ impl DesktopHost {
         } else {
             None
         };
+        let key_modifiers = matches!(event, WindowEvent::KeyboardInput { .. })
+            .then(|| self.platform_services.keyboard_event_modifiers())
+            .flatten();
         let state = self
             .windows
             .get_mut(&native_id)
             .expect("known native window");
-        let Some(input) =
-            state
-                .input
-                .translate(event, state.metrics, &mut self.pointer_devices, native)
-        else {
+        if let Some(modifiers) = key_modifiers {
+            state.input.modifiers = modifiers;
+        }
+        #[cfg(feature = "devtools")]
+        if matches!(event, WindowEvent::CursorLeft { .. })
+            && self.devtools_state.leave_inspection_hover(id)
+        {
+            state.window.request_redraw();
+        }
+        let Some(input) = state.input.translate(
+            event,
+            state.surface.metrics(),
+            &mut self.pointer_devices,
+            native,
+        ) else {
             return;
         };
-        let position = logical_cursor_position(state.input.cursor, state.metrics);
+        let position = logical_cursor_position(state.input.cursor, state.surface.metrics());
         let external_over = if matches!(event, WindowEvent::CursorMoved { .. }) {
             state.external_file_drag.over(position)
         } else {
@@ -1524,21 +1829,13 @@ impl DesktopHost {
                 }
                 return;
             }
-            let press = input.events.iter().flatten().any(|event| {
-                matches!(
-                    event,
-                    PlatformEvent::Input(InputEvent::PointerWithMetadata {
-                        phase: PointerPhase::Down,
-                        button: Some(PRIMARY_POINTER_BUTTON),
-                        ..
-                    })
-                )
-            });
-            if (press || matches!(event, WindowEvent::CursorMoved { .. }))
-                && self
-                    .devtools_state
-                    .inspect_pointer(&self.application, id, position, press)
-            {
+            if self.devtools_state.inspect_platform_input(
+                &self.application,
+                id,
+                position,
+                matches!(event, WindowEvent::CursorMoved { .. }),
+                input.events.iter().flatten(),
+            ) {
                 if let Some(state) = self.windows.get(&native_id) {
                     state.window.request_redraw();
                 }
@@ -1558,7 +1855,7 @@ impl DesktopHost {
         let Some(state) = self.windows.get_mut(&event.window_id) else {
             return;
         };
-        let id = state.id;
+        let id = state.surface.id();
         match event.window_event {
             AccessKitWindowEvent::InitialTreeRequested => {
                 state.accessibility.active = true;
@@ -1612,7 +1909,17 @@ fn event_loop_window_system<T: 'static>(event_loop: &EventLoop<T>) -> NativeWind
     }
 }
 
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[cfg(target_arch = "wasm32")]
+fn event_loop_window_system<T: 'static>(_: &EventLoop<T>) -> NativeWindowSystem {
+    NativeWindowSystem::Web
+}
+
+#[cfg(not(any(
+    target_os = "windows",
+    target_os = "macos",
+    target_os = "linux",
+    target_arch = "wasm32"
+)))]
 fn event_loop_window_system<T: 'static>(_: &EventLoop<T>) -> NativeWindowSystem {
     NativeWindowSystem::Other
 }
@@ -1795,6 +2102,37 @@ fn refine_window_capabilities(
             capabilities.advanced_input.stylus = CapabilitySupport::Unsupported;
             capabilities.advanced_input.trackpad_gestures = CapabilitySupport::Unsupported;
         }
+        NativeWindowSystem::Web => {
+            // A page canvas is not an OS window: it has no frame, stacking
+            // level, icon, position, or desktop-global display geometry.
+            capabilities.window.set_title = CapabilitySupport::Unknown;
+            capabilities.window.set_visibility = CapabilitySupport::Unsupported;
+            capabilities.window.begin_move_drag = CapabilitySupport::Unsupported;
+            capabilities.window.begin_resize_drag = CapabilitySupport::Unsupported;
+            capabilities.window.minimize = CapabilitySupport::Unsupported;
+            capabilities.window.maximize = CapabilitySupport::Unsupported;
+            capabilities.window.set_resizable = CapabilitySupport::Unsupported;
+            capabilities.window.set_decorations = CapabilitySupport::Unsupported;
+            capabilities.window.set_size_limits = CapabilitySupport::Unsupported;
+            capabilities.window.set_window_level = CapabilitySupport::Unsupported;
+            capabilities.window.set_window_icon = CapabilitySupport::Unsupported;
+            capabilities.window.request_user_attention = CapabilitySupport::Unsupported;
+            // Fullscreen goes through the page's Fullscreen API, which the
+            // browser may refuse outside a user gesture.
+            capabilities.window.fullscreen = CapabilitySupport::Unknown;
+            capabilities.display.enumerate_displays = CapabilitySupport::Unknown;
+            capabilities.display.query_current_display = CapabilitySupport::Unknown;
+            capabilities.display.display_bounds = CapabilitySupport::Unsupported;
+            capabilities.display.work_area = CapabilitySupport::Unsupported;
+            capabilities.display.query_window_position = CapabilitySupport::Unsupported;
+            capabilities.display.set_window_position = CapabilitySupport::Unsupported;
+            capabilities.advanced_input.cursor_position = CapabilitySupport::Unsupported;
+            capabilities.advanced_input.cursor_confine = CapabilitySupport::Unsupported;
+            // Pointer Lock requires a user gesture and page permission.
+            capabilities.advanced_input.cursor_lock = CapabilitySupport::Unknown;
+            capabilities.advanced_input.stylus = CapabilitySupport::Unsupported;
+            capabilities.advanced_input.trackpad_gestures = CapabilitySupport::Unsupported;
+        }
         NativeWindowSystem::Other => {}
     }
     services.refine_advanced_input_capabilities(system, &mut capabilities);
@@ -1807,7 +2145,12 @@ fn refine_window_capabilities(
         crate::file_dialogs::desktop_file_dialog_capabilities(Some(system));
     capabilities.application_services.global_shortcuts =
         crate::global_shortcuts::support_for(system);
-    capabilities.application_services.single_instance_activation = CapabilitySupport::Supported;
+    capabilities.application_services.single_instance_activation =
+        if system == NativeWindowSystem::Web {
+            CapabilitySupport::Unsupported
+        } else {
+            CapabilitySupport::Supported
+        };
     capabilities
 }
 
@@ -1901,6 +2244,11 @@ fn unsupported_initial_window_policy(
     })
 }
 
+/// How long a window waits hidden for its first frame before it is shown
+/// anyway. Flutter's runners wait without a limit; this only keeps a
+/// renderer that never presents from leaving the window invisible.
+const FIRST_FRAME_REVEAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
 fn observed_window_state(
     window: &Window,
     displays: &DesktopDisplayRegistry,
@@ -1915,13 +2263,20 @@ fn observed_window_state(
             .map(|position| PhysicalScreenPosition::new(position.x, position.y))
     };
     let outer_size = window.outer_size();
+    let decorations = window.is_decorated();
+    let resizable = window.is_resizable();
+    // On AppKit, winit temporarily adds a title bar and enables resizing to
+    // query isZoomed. Changing the style emits more window events and can
+    // invalidate the content view while we are observing those events.
+    let maximized = (system != NativeWindowSystem::AppKit || (decorations && resizable))
+        .then(|| window.is_maximized());
     WindowObservedState {
         visible: window.is_visible(),
         minimized: window.is_minimized(),
-        maximized: Some(window.is_maximized()),
+        maximized,
         fullscreen: Some(window.fullscreen().is_some()),
-        resizable: Some(window.is_resizable()),
-        decorations: Some(window.is_decorated()),
+        resizable: Some(resizable),
+        decorations: Some(decorations),
         outer_position,
         outer_size: Some(PhysicalSize::new(outer_size.width, outer_size.height)),
         current_display: window
@@ -2012,10 +2367,16 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         self.refresh_displays(target);
         self.refresh_system_environment(true);
         self.drain_application_lifecycle();
+        self.drain_platform_text_input();
+        self.drain_platform_semantics();
         self.drain_single_instance_activations();
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
         self.start_pending_file_dialogs();
+    }
+
+    fn memory_warning(&mut self, _: &ActiveEventLoop) {
+        self.application.handle_memory_pressure();
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
@@ -2047,7 +2408,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             self.apply_window_commands(target);
             return;
         }
-        let Some(id) = self.windows.get(&native_id).map(|state| state.id) else {
+        let Some(id) = self.windows.get(&native_id).map(|state| state.surface.id()) else {
             return;
         };
         if let Some(state) = self.windows.get_mut(&native_id) {
@@ -2066,14 +2427,18 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .windows
                     .get(&native_id)
                     .expect("known native window")
-                    .metrics
+                    .surface
+                    .metrics()
                     .scale_factor;
                 self.resize_window(id, PhysicalSize::new(size.width, size.height), scale);
                 self.publish_window_state(id);
+                self.reposition_native_auxiliary(id);
+                self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Moved(_) => {
                 self.refresh_displays(target);
                 self.publish_window_state(id);
+                self.reposition_native_auxiliary_children(id);
                 self.transient_context().reposition_transient_hosts(id);
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
@@ -2087,6 +2452,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.refresh_displays(target);
                 self.publish_window_state(id);
                 self.transient_context().reposition_transient_hosts(id);
+                self.reposition_native_auxiliary(id);
+                self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Focused(focused) => {
                 let environment_changed = self
@@ -2095,6 +2462,14 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .is_some_and(|state| state.environment.set_focused(focused));
                 if !focused {
                     self.cancel_window_mouse_pointer(native_id, id);
+                    // Losing focus ends Select Widget mode so the next click
+                    // in this window is never silently captured.
+                    #[cfg(feature = "devtools")]
+                    if self.devtools_state.abandon_window_inspection(id)
+                        && let Some(state) = self.windows.get(&native_id)
+                    {
+                        state.window.request_redraw();
+                    }
                 }
                 self.route_window_event(
                     native_id,
@@ -2133,7 +2508,10 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     // windows (occlusion parks without deadlines), so clear
                     // any parking/backoff and repaint explicitly instead of
                     // waiting for demand.
-                    state.retry.note_recovered();
+                    state.surface.retry_mut().note_recovered();
+                    // The platform may have dropped the hidden window's
+                    // pixels: present the scene again even if unchanged.
+                    state.surface.forget_presented_scene();
                     state.window.request_redraw();
                 }
             }
@@ -2178,6 +2556,15 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
             WindowEvent::RedrawRequested => {
+                // An uncomposited X11 display reports exposed (erased)
+                // regions only as redraw requests, indistinguishable from
+                // our own, so X11 always presents instead of trusting the
+                // surface to still show the previous scene.
+                if self.window_system == Some(NativeWindowSystem::X11)
+                    && let Some(state) = self.windows.get_mut(&native_id)
+                {
+                    state.surface.forget_presented_scene();
+                }
                 self.route_window_event(native_id, IncularWindowEvent::redraw_requested(id));
                 self.redraw_window(target, id);
             }
@@ -2185,6 +2572,8 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         }
         self.refresh_system_environment(false);
         self.drain_application_lifecycle();
+        self.drain_platform_text_input();
+        self.drain_platform_semantics();
         self.drain_single_instance_activations();
         self.apply_window_commands(target);
         self.process_pending_global_shortcuts();
@@ -2198,13 +2587,15 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         self.refresh_displays(target);
         self.refresh_system_environment(false);
         self.drain_application_lifecycle();
+        self.drain_platform_text_input();
+        self.drain_platform_semantics();
         self.drain_single_instance_activations();
         self.flush_external_file_drops();
         self.apply_window_commands(target);
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
         self.start_pending_file_dialogs();
-        let now = std::time::Instant::now();
+        let now = incular_core::time::Instant::now();
         // One authoritative scheduling pass: each window's poll decides
         // both its redraw dispatch and its wake-deadline contribution, so
         // the two can never disagree. Hidden or minimized normal windows
@@ -2212,23 +2603,48 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         // for a window that cannot attempt. Transients poll as always
         // runnable: their first render is what shows them, and backoff
         // still bounds repeated failures.
-        let mut wake_at: Option<std::time::Instant> = None;
-        let mut take_wake = |wake: Option<std::time::Instant>| {
+        let mut wake_at: Option<incular_core::time::Instant> = None;
+        let mut take_wake = |wake: Option<incular_core::time::Instant>| {
             wake_at = match (wake_at, wake) {
                 (Some(current), Some(next)) => Some(current.min(next)),
                 (current, next) => current.or(next),
             };
         };
+        #[cfg(feature = "devtools")]
+        take_wake(
+            self.devtools_state
+                .flush_deferred_tree_updates(&self.application, now),
+        );
         for state in self.windows.values_mut() {
+            if let Some(deadline) = state.reveal_deadline {
+                if now >= deadline {
+                    state.reveal();
+                } else {
+                    take_wake(Some(deadline));
+                }
+            }
             let runnable = !state.environment.is_occluded()
                 && state
                     .window
                     .is_minimized()
                     .is_none_or(|minimized| !minimized);
-            let (dispatch, wake) = state.retry.poll(now, runnable);
+            let (dispatch, wake) = state.surface.retry_mut().poll(now, runnable);
             take_wake(wake);
             if dispatch {
                 state.window.request_redraw();
+            }
+            // A window that stopped rendering gives back what only its next
+            // frame would have reused. One wake per burst of frames: the
+            // deadline is cleared by the trim and re-armed by a frame.
+            // Windows with frames in flight are not idle and skip this.
+            if let Some(mut renderer) = state.surface.idle_renderer()
+                && let Some(deadline) = renderer.idle_trim_deadline()
+            {
+                if now >= deadline {
+                    renderer.trim_idle();
+                } else {
+                    take_wake(Some(deadline));
+                }
             }
         }
         for state in self.transient_windows.values_mut() {
@@ -2240,6 +2656,36 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         }
         for id in self.application.active_window_ids() {
             self.request_frame_if_needed(id);
+            // Windows sends no paint messages to a hidden window, so a
+            // window held hidden for its first frame is drawn from here.
+            if self.application.frame_requested(id)
+                && self
+                    .native_ids
+                    .get(&id)
+                    .and_then(|native_id| self.windows.get(native_id))
+                    .is_some_and(|state| state.reveal_deadline.is_some())
+            {
+                self.redraw_window(target, id);
+            }
+            if self
+                .native_ids
+                .get(&id)
+                .and_then(|native_id| self.windows.get(native_id))
+                .is_some_and(|state| {
+                    !state.surface.metrics().physical_size.is_zero()
+                        && !state.environment.is_occluded()
+                        && state
+                            .window
+                            .is_minimized()
+                            .is_none_or(|minimized| !minimized)
+                })
+            {
+                take_wake(
+                    self.application
+                        .frame_deadline(id)
+                        .filter(|deadline| *deadline > now),
+                );
+            }
         }
         self.reclaim_stale_shared_images();
         self.fulfill_gpu_resource_queries();
@@ -2258,9 +2704,21 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
     fn user_event(&mut self, target: &ActiveEventLoop, event: RuntimeWakeEvent) {
         match event {
             RuntimeWakeEvent::Runtime => self.application.process_runtime_work(),
+            #[cfg(not(target_arch = "wasm32"))]
+            RuntimeWakeEvent::CompositorFrame => self.settle_compositor_frames(),
             #[cfg(feature = "devtools")]
             RuntimeWakeEvent::DevTools => {
-                let _ = self.devtools_state.drain(&mut self.application);
+                let (windows, shared) = (&self.windows, self.shared_gpu.as_ref());
+                let _ = self.devtools_state.drain(&mut self.application, &|| {
+                    let renderers = windows
+                        .values()
+                        .map(|state| state.surface.renderer())
+                        .collect::<Vec<_>>();
+                    devtools_runner::RendererMemory::gather(
+                        shared,
+                        renderers.iter().map(|renderer| &**renderer),
+                    )
+                });
             }
             #[cfg(feature = "hot-reload")]
             RuntimeWakeEvent::HotPatch(patch) => {
@@ -2287,9 +2745,13 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
             }
             RuntimeWakeEvent::SingleInstanceActivation => self.drain_single_instance_activations(),
             RuntimeWakeEvent::SystemEnvironmentChanged => self.refresh_system_environment(true),
+            #[cfg(target_arch = "wasm32")]
+            RuntimeWakeEvent::WindowRendererReady(pending) => self.finish_window(target, *pending),
         }
         self.refresh_system_environment(false);
         self.drain_application_lifecycle();
+        self.drain_platform_text_input();
+        self.drain_platform_semantics();
         self.drain_single_instance_activations();
         self.platform_services.flush_platform_menu_events();
         self.sync_platform_menus();
@@ -2304,18 +2766,19 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
 }
 
 fn logical_cursor_position(cursor: PhysicalPosition<f64>, metrics: WindowMetrics) -> Offset {
-    let scale = if metrics.scale_factor.is_finite() && metrics.scale_factor > 0.0 {
-        metrics.scale_factor
+    if metrics.scale_factor.is_finite() && metrics.scale_factor > 0.0 {
+        winit_adapter::normalize_cursor(cursor, metrics)
     } else {
-        1.0
-    };
-    Offset::new((cursor.x / scale) as f32, (cursor.y / scale) as f32)
+        Offset::new(cursor.x as f32, cursor.y as f32)
+    }
 }
 
-fn platform_menu_key(event: &winit::event::KeyEvent) -> Option<String> {
+fn platform_menu_key(event: &winit::event::KeyEvent) -> Option<std::borrow::Cow<'_, str>> {
     match &event.logical_key {
-        winit::keyboard::Key::Character(value) if !value.is_empty() => Some(value.to_string()),
-        winit::keyboard::Key::Named(value) => Some(format!("{value:?}")),
+        winit::keyboard::Key::Character(value) if !value.is_empty() => {
+            Some(std::borrow::Cow::Borrowed(value.as_str()))
+        }
+        winit::keyboard::Key::Named(value) => Some(std::borrow::Cow::Owned(format!("{value:?}"))),
         _ => None,
     }
 }
@@ -2370,5 +2833,24 @@ fn window_attributes(options: &WindowOptions) -> Result<WindowAttributes, Platfo
         );
     attributes.min_inner_size = minimum.map(Into::into);
     attributes.max_inner_size = maximum.map(Into::into);
-    Ok(attributes)
+    Ok(styled_for_kind(attributes, options.kind))
+}
+
+/// Native styling for what a window is for. Popups and tooltips are
+/// borderless and fixed-size; a tooltip also floats above its owner and
+/// opens without taking focus.
+fn styled_for_kind(
+    attributes: WindowAttributes,
+    kind: incular_platform::WindowKind,
+) -> WindowAttributes {
+    use incular_platform::WindowKind;
+    match kind {
+        WindowKind::Regular | WindowKind::Dialog | WindowKind::Satellite => attributes,
+        WindowKind::Popup => attributes.with_decorations(false).with_resizable(false),
+        WindowKind::Tooltip => attributes
+            .with_decorations(false)
+            .with_resizable(false)
+            .with_window_level(NativeWindowLevel::AlwaysOnTop)
+            .with_active(false),
+    }
 }

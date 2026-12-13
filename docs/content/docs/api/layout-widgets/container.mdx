@@ -91,12 +91,15 @@ use incular::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(Text::new("Hello, Container!"))
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(Text::new("Hello, Container!"))
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -112,6 +115,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ### `child(child: impl Into<Widget>)`
 
 Set or replace the child — any widget converts via `Into<Widget>`.
+
+With no child and no tight explicit constraints, Container fills bounded
+axes and uses the parent minimum on unbounded axes. A fixed width alone
+does not prevent it from filling a bounded height.
 
 ### `alignment(alignment: Alignment)`
 
@@ -138,6 +145,14 @@ Last writer wins — prefer `color` for solids, `background` for gradients.
 
 ### `border(border: impl Into<Border>)` and `decoration(decoration: BoxDecoration)`
 
+Wrap decorations with directional corner radii in a
+[`Directionality`](/docs/api/environment/directionality) scope so leading and
+trailing corners resolve correctly. A physical radius does not require it.
+
+Use `BoxDecoration::clip_path(rect)` to get the decoration outline, or
+`BoxDecoration::hit_test(size, position)` to check a point in local coordinates.
+A circle is centered on the rectangle and takes its diameter from the shorter side.
+
 ### `radius(radius: impl Into<CornerRadii>)`
 
 ### `width(f32)` and `height(f32)`
@@ -150,10 +165,19 @@ See [`Constraints`](/docs/api/values/constraints).
 
 Affine after layout; size unchanged, only painting/hit-test/semantics observe.
 
+### `transform_alignment(alignment: impl Into<AlignmentGeometry>)`
+
+Choose where the transform pivots. It defaults to the top-left corner
+of the outer box, including margin. Physical and direction-relative
+alignments both work; the pivot does not change layout size.
+
 ### `clip_behavior(clip: Clip)`
 
-`None` (overflow paints) / `HardEdge` (default, fast) / `AntiAlias` /
-`AntiAliasWithSaveLayer` (smooth + isolated, costly).
+`None` is the default and allows overflow. Choose `HardEdge` for a fast
+clip, `AntiAlias` for smoother edges, or `AntiAliasWithSaveLayer` for
+smoother edges with an isolated layer. With an explicit `BoxDecoration`,
+only the padded child is clipped to the decoration's outline. Shadows and
+outside strokes are not clipped.
 
 ## Complete example
 
@@ -166,26 +190,29 @@ use incular::config::Clip;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .margin(EdgeInsets::symmetric(16.0, 8.0))
-            .padding(EdgeInsets::all(16.0))
-            .alignment(Alignment::CENTER_LEFT)
-            .color(Color::WHITE)
-            .border(Border::new(1.0, Color::BLACK))
-            .radius(12.0)
-            .clip_behavior(Clip::AntiAlias)
-            .width(320.0)
-            .child(
-                Column::builder()
-                    .spacing(8.0)
-                    .children(Vec::<Widget>::from([
-                        Text::new("Title").into(),
-                        Text::new("Body text").into(),
-                    ]))
-                    .build(),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .margin(EdgeInsets::symmetric(16.0, 8.0))
+                .padding(EdgeInsets::all(16.0))
+                .alignment(Alignment::CENTER_LEFT)
+                .color(Color::WHITE)
+                .border(Border::new(1.0, Color::BLACK))
+                .radius(12.0)
+                .clip_behavior(Clip::AntiAlias)
+                .width(320.0)
+                .child(
+                    Column::builder()
+                        .spacing(8.0)
+                        .children(Vec::<Widget>::from([
+                            Text::new("Title").into(),
+                            Text::new("Body text").into(),
+                        ]))
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -201,28 +228,32 @@ use incular::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
-        Container::new()
-            .background(Brush::LinearGradient(LinearGradient {
-                start: Offset::new(0.0, 0.0),
-                end: Offset::new(200.0, 0.0),
-                stops: GradientStops::new(vec![
-                    GradientStop {
-                        offset: 0.0,
-                        color: Color::WHITE,
-                    },
-                    GradientStop {
-                        offset: 1.0,
-                        color: Color::BLACK,
-                    },
-                ]),
-            }))
-            .decoration(BoxDecoration::new().color(Color::WHITE))
-            .constraints(Constraints::new(0.0, 300.0, 0.0, 200.0))
-            .transform(AffineTransform::rotation(0.1))
-            .height(160.0)
-            .padding(EdgeInsets::only(8.0, 4.0, 8.0, 4.0))
-            .child(Text::new("Decorated"))
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::new()
+                .background(Brush::LinearGradient(LinearGradient {
+                    start: Offset::new(0.0, 0.0),
+                    end: Offset::new(200.0, 0.0),
+                    stops: GradientStops::new(vec![
+                        GradientStop {
+                            offset: 0.0,
+                            color: Color::WHITE,
+                        },
+                        GradientStop {
+                            offset: 1.0,
+                            color: Color::BLACK,
+                        },
+                    ]),
+                    tile_mode: TileMode::Clamp,
+                }))
+                .decoration(BoxDecoration::new().color(Color::WHITE))
+                .constraints(Constraints::new(0.0, 300.0, 0.0, 200.0))
+                .transform(AffineTransform::rotation(0.1))
+                .height(160.0)
+                .padding(EdgeInsets::only(8.0, 4.0, 8.0, 4.0))
+                .child(Text::new("Decorated")),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())

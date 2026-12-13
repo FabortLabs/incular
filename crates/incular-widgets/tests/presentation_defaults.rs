@@ -28,11 +28,19 @@ fn raw_scrollbar_style_default_preserves_public_values() {
             min_overscroll_thumb_extent: 18.0,
             main_axis_margin: 0.0,
             cross_axis_margin: 0.0,
+            padding: None,
             track_color: Color::TRANSPARENT,
+            track_visibility: None,
+            track_fill_color: None,
+            track_border_color: None,
+            track_radius: None,
+            radius: None,
             thumb_color: Color::rgba(188, 188, 188, 102),
-            orientation: RawScrollbarOrientation::Right,
+            orientation: RawScrollbarOrientation::Auto,
             interactive: true,
             thumb_visibility: None,
+            fade_duration: Duration::from_millis(300),
+            time_to_fade: Duration::from_millis(600),
         }
     );
 }

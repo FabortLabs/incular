@@ -32,23 +32,26 @@ fn main() {
     let path = Arc::new(b.build());
     println!("bounded: {}", path.bounds().is_some());
     let app = Application::new(move |_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(CustomPaint::new(
-                Size::new(200.0, 120.0),
-                {
-                    let mut canvas = Canvas::default();
-                    canvas.fill_path(
-                        path.clone(),
-                        Brush::from(Color::WHITE),
-                        FillRule::NonZero,
-                    );
-                    canvas.finish()
-                },
-            ))
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(CustomPaint::new(
+                    Size::new(200.0, 120.0),
+                    {
+                        let mut canvas = Canvas::default();
+                        canvas.fill_path(
+                            path.clone(),
+                            Brush::from(Color::WHITE),
+                            FillRule::NonZero,
+                        );
+                        canvas.finish()
+                    },
+                ))
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -82,11 +85,18 @@ fn main() {
 Widget-level extras: [`BorderSide`](/docs/api/painting/path), [`BoxBorder`](/docs/api/painting/path), `BoxShape::Rectangle`
 (default) / `Circle`, [`BlurStyle`](/docs/api/painting/path), [`BoxShadow`](/docs/api/painting/path), [`TileMode`](/docs/api/painting/path), [`DecorationImage`](/docs/api/painting/path),
 full [`BoxDecoration`](/docs/api/painting/path) with `is_valid()`, `change_impact()`, `invalidation()`.
+Its `padding()` returns the border's insets, or `None` for a decoration
+without a border. Logical insets retain start and end until resolved.
 [`PathBuilder`](/docs/api/painting/path) constructs paths (`move_to` / `line_to` / `quadratic_to` /
 `cubic_to` / `close` / `build`). `BorderDirectional` mirrors [`Border`](/docs/api/painting/path) with
 start/end edges; [`BorderRadiusDirectional`](/docs/api/painting/path) mirrors corner radii;
 [`BorderRadius`](/docs/api/painting/path) is the four-corner radius set; `BorderStyle`: solid and
 decorative stroke styles.
+
+Use `BorderRadiusGeometry::try_resolve(direction)` when text direction may
+be missing. Physical radii resolve without it. Directional and mixed radii
+return `BorderRadiusResolutionError` instead of guessing which corner is
+start or end.
 
 Related: [`Paint`](/docs/api/painting/paint),
 [`Canvas`](/docs/api/painting/canvas).

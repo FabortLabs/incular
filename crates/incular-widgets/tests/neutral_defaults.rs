@@ -23,7 +23,7 @@ fn container_empty_expands_when_bounded_shrinks_when_unbounded_and_paints_nothin
     );
 
     let display_list = tree.paint();
-    let has_visual_draw = display_list.commands().iter().any(|cmd| {
+    let has_visual_draw = display_list.expanded().commands().iter().any(|cmd| {
         matches!(
             cmd,
             PaintCommand::Rect { .. }
@@ -35,7 +35,7 @@ fn container_empty_expands_when_bounded_shrinks_when_unbounded_and_paints_nothin
     assert!(
         !has_visual_draw,
         "Container::new() must produce 0 visual draw commands: {:?}",
-        display_list.commands()
+        display_list.expanded().commands()
     );
 
     // 2. Unbounded parent: Container shrinks to zero
@@ -68,6 +68,7 @@ fn button_with_child_sizes_strictly_to_child_and_is_unpainted() {
 
     let display_list = tree.paint();
     let has_rrect = display_list
+        .expanded()
         .commands()
         .iter()
         .any(|cmd| matches!(cmd, PaintCommand::RRect { .. }));
@@ -88,6 +89,7 @@ fn button_with_color_paints_background_rrect() {
         .expect("layout");
     let display_list = tree.paint();
     let has_rrect = display_list
+        .expanded()
         .commands()
         .iter()
         .any(|cmd| matches!(cmd, PaintCommand::RRect { .. }));

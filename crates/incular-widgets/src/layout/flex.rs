@@ -5,20 +5,26 @@
 //! Layout algorithms are authoritative in `incular-layout`.
 
 use incular_config::{
-    Axis, CrossAxisAlignment, FlexFit, MainAxisAlignment, MainAxisSize, TextDirection,
+    Axis, Clip, CrossAxisAlignment, FlexFit, MainAxisAlignment, MainAxisSize, TextDirection,
     VerticalDirection,
 };
-use smart_default::SmartDefault;
+use incular_text::TextBaseline;
 use typed_builder::TypedBuilder;
 
-use crate::{SizedBox, Widget, WidgetKind, macros::widget_from_kind};
+use crate::{SizedBox, Widget, WidgetKind};
+
+#[track_caller]
+fn checked_flex_spacing(spacing: f32) -> f32 {
+    debug_assert!(spacing >= 0.0, "RenderFlex.spacing must be non-negative");
+    spacing.max(0.0)
+}
 
 /// Declares a fixed-axis flex container ([`Row`] or [`Column`]); the two
 /// differ only in their axis.
 macro_rules! axis_flex {
     ($name:ident, $axis:ident, $doc:literal) => {
         #[doc = $doc]
-        #[derive(Clone, Debug, PartialEq, TypedBuilder, SmartDefault)]
+        #[derive(Clone, Debug, PartialEq, TypedBuilder)]
         pub struct $name {
             #[builder(
                         default = Vec::new(),
@@ -32,20 +38,45 @@ macro_rules! axis_flex {
             #[builder(default = MainAxisSize::Max)]
             pub main_axis_size: MainAxisSize,
             #[builder(default = CrossAxisAlignment::Center)]
-            #[default(CrossAxisAlignment::Center)]
             pub cross_axis_alignment: CrossAxisAlignment,
             #[builder(default = None, setter(strip_option))]
             pub text_direction: Option<TextDirection>,
+            #[builder(default, setter(strip_option))]
+            pub text_baseline: Option<TextBaseline>,
             #[builder(default = VerticalDirection::Down)]
             pub vertical_direction: VerticalDirection,
             #[builder(
                         default = 0.0,
-                        setter(transform = |spacing: f32| spacing.max(0.0))
+                        setter(transform = |spacing: f32| checked_flex_spacing(spacing))
                     )]
             pub spacing: f32,
+            #[builder(default = Clip::None)]
+            pub clip_behavior: Clip,
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::empty()
+            }
         }
 
         impl $name {
+            /// Creates an empty flex container, also usable in constants.
+            #[must_use]
+            pub const fn empty() -> Self {
+                Self {
+                    children: Vec::new(),
+                    main_axis_alignment: MainAxisAlignment::Start,
+                    main_axis_size: MainAxisSize::Max,
+                    cross_axis_alignment: CrossAxisAlignment::Center,
+                    text_direction: None,
+                    text_baseline: None,
+                    vertical_direction: VerticalDirection::Down,
+                    spacing: 0.,
+                    clip_behavior: Clip::None,
+                }
+            }
+
             /// Creates the flex container.
             #[must_use]
             pub fn new(children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
@@ -99,6 +130,14 @@ macro_rules! axis_flex {
                 self
             }
 
+            /// Selects the text baseline for baseline-aligned children.
+            /// Omitted selectors keep Incular's alphabetic default.
+            #[must_use]
+            pub fn text_baseline(mut self, baseline: TextBaseline) -> Self {
+                self.text_baseline = Some(baseline);
+                self
+            }
+
             /// Sets the vertical direction.
             #[must_use]
             pub fn vertical_direction(mut self, direction: VerticalDirection) -> Self {
@@ -109,7 +148,14 @@ macro_rules! axis_flex {
             /// Sets the fixed spacing gap between consecutive children.
             #[must_use]
             pub fn spacing(mut self, spacing: f32) -> Self {
-                self.spacing = spacing.max(0.0);
+                self.spacing = checked_flex_spacing(spacing);
+                self
+            }
+
+            /// Clips main-axis overflow; the default leaves overflow unclipped.
+            #[must_use]
+            pub fn clip_behavior(mut self, clip: Clip) -> Self {
+                self.clip_behavior = clip;
                 self
             }
 
@@ -130,7 +176,7 @@ macro_rules! axis_flex {
 
             #[must_use]
             pub fn get_spacing(&self) -> f32 {
-                self.spacing.max(0.0)
+                checked_flex_spacing(self.spacing)
             }
         }
 
@@ -138,12 +184,15 @@ macro_rules! axis_flex {
             fn from(value: $name) -> Self {
                 Widget::from_kind(WidgetKind::Flex {
                     axis: Axis::$axis,
+                    fixed_axis: true,
                     main_axis_alignment: value.main_axis_alignment,
                     main_axis_size: value.main_axis_size,
                     cross_axis_alignment: value.cross_axis_alignment,
                     text_direction: value.text_direction,
+                    text_baseline: value.text_baseline,
                     vertical_direction: value.vertical_direction,
-                    spacing: value.spacing.max(0.0),
+                    spacing: checked_flex_spacing(value.spacing),
+                    clip_behavior: value.clip_behavior,
                     children: value.children,
                 })
             }
@@ -155,7 +204,7 @@ axis_flex!(Row, Horizontal, "A horizontal flex container.");
 axis_flex!(Column, Vertical, "A vertical flex container.");
 
 /// A direction-configurable flex container.
-#[derive(Clone, Debug, PartialEq, TypedBuilder, SmartDefault)]
+#[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct Flex {
     #[builder(default = Axis::Horizontal)]
     pub direction: Axis,
@@ -171,27 +220,53 @@ pub struct Flex {
     #[builder(default = MainAxisSize::Max)]
     pub main_axis_size: MainAxisSize,
     #[builder(default = CrossAxisAlignment::Center)]
-    #[default(CrossAxisAlignment::Center)]
     pub cross_axis_alignment: CrossAxisAlignment,
     #[builder(default = None, setter(strip_option))]
     pub text_direction: Option<TextDirection>,
+    #[builder(default, setter(strip_option))]
+    pub text_baseline: Option<TextBaseline>,
     #[builder(default = VerticalDirection::Down)]
     pub vertical_direction: VerticalDirection,
     #[builder(
         default = 0.0,
-        setter(transform = |spacing: f32| spacing.max(0.0))
+        setter(transform = |spacing: f32| checked_flex_spacing(spacing))
     )]
     pub spacing: f32,
+    #[builder(default = Clip::None)]
+    pub clip_behavior: Clip,
+}
+
+impl Default for Flex {
+    fn default() -> Self {
+        Self::empty(Axis::Horizontal)
+    }
 }
 
 impl Flex {
+    /// Creates an empty flex container, also usable in constants.
+    #[must_use]
+    pub const fn empty(direction: Axis) -> Self {
+        Self {
+            direction,
+            children: Vec::new(),
+            main_axis_alignment: MainAxisAlignment::Start,
+            main_axis_size: MainAxisSize::Max,
+            cross_axis_alignment: CrossAxisAlignment::Center,
+            text_direction: None,
+            text_baseline: None,
+            vertical_direction: VerticalDirection::Down,
+            spacing: 0.,
+            clip_behavior: Clip::None,
+        }
+    }
+
     /// Creates a flex container with explicit direction.
     #[must_use]
     pub fn new(direction: Axis, children: impl IntoIterator<Item = impl Into<Widget>>) -> Self {
         Self {
             direction,
             children: children.into_iter().map(Into::into).collect(),
-            ..Self::default()
+            ..Self::empty(direction)
         }
     }
 
@@ -235,6 +310,14 @@ impl Flex {
         self
     }
 
+    /// Selects the text baseline for baseline-aligned children.
+    /// Omitted selectors keep Incular's alphabetic default.
+    #[must_use]
+    pub fn text_baseline(mut self, baseline: TextBaseline) -> Self {
+        self.text_baseline = Some(baseline);
+        self
+    }
+
     #[must_use]
     pub fn vertical_direction(mut self, direction: VerticalDirection) -> Self {
         self.vertical_direction = direction;
@@ -243,7 +326,14 @@ impl Flex {
 
     #[must_use]
     pub fn spacing(mut self, spacing: f32) -> Self {
-        self.spacing = spacing.max(0.0);
+        self.spacing = checked_flex_spacing(spacing);
+        self
+    }
+
+    /// Clips main-axis overflow; the default leaves overflow unclipped.
+    #[must_use]
+    pub fn clip_behavior(mut self, clip: Clip) -> Self {
+        self.clip_behavior = clip;
         self
     }
 }
@@ -252,12 +342,15 @@ impl From<Flex> for Widget {
     fn from(value: Flex) -> Self {
         Widget::from_kind(WidgetKind::Flex {
             axis: value.direction,
+            fixed_axis: false,
             main_axis_alignment: value.main_axis_alignment,
             main_axis_size: value.main_axis_size,
             cross_axis_alignment: value.cross_axis_alignment,
             text_direction: value.text_direction,
+            text_baseline: value.text_baseline,
             vertical_direction: value.vertical_direction,
-            spacing: value.spacing.max(0.0),
+            spacing: checked_flex_spacing(value.spacing),
+            clip_behavior: value.clip_behavior,
             children: value.children,
         })
     }
@@ -318,7 +411,16 @@ impl Flexible {
     }
 }
 
-widget_from_kind!(Flexible => Flexible { flex, fit, child });
+impl From<Flexible> for Widget {
+    fn from(value: Flexible) -> Self {
+        Widget::from_kind(WidgetKind::Flexible {
+            flex: value.flex,
+            fit: value.fit,
+            is_expanded: false,
+            child: value.child,
+        })
+    }
+}
 
 /// A tight flexible child occupying its proportional share of available flex space.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
@@ -362,6 +464,7 @@ impl From<Expanded> for Widget {
         Widget::from_kind(WidgetKind::Flexible {
             flex: value.flex,
             fit: FlexFit::Tight,
+            is_expanded: true,
             child: value.child,
         })
     }

@@ -8,7 +8,6 @@ description = "Hot reload playground for Incular applications"
 publish = false
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 # `tests/simulations.rs` is a module of the example, not a test target.
 autotests = false
 [lints]

@@ -7,6 +7,7 @@
 
 mod app_shell;
 mod buttons;
+mod catalog;
 mod feedback;
 mod inputs;
 mod lists;
@@ -18,6 +19,7 @@ mod material_selection;
 mod material_theme;
 mod menus;
 mod navigation;
+mod page_transitions;
 mod surfaces;
 
 pub use app_shell::{
@@ -41,14 +43,17 @@ pub use material_selection::{
     SliderInteraction, SliderThemeData, Switch,
 };
 pub use menus::{
-    CheckedPopupMenuItem, DropdownButton, DropdownButtonBuilder, DropdownButtonFormField,
-    DropdownButtonHideUnderline, DropdownMenu, DropdownMenuCloseBehavior,
+    CheckboxMenuButton, CheckedPopupMenuItem, DropdownButton, DropdownButtonBuilder,
+    DropdownButtonFormField, DropdownButtonHideUnderline, DropdownMenu, DropdownMenuCloseBehavior,
     DropdownMenuDecorationBuilder, DropdownMenuEntry, DropdownMenuFormField, DropdownMenuItem,
-    DropdownMenuThemeData, FilterCallback, MenuAnchor, MenuBar, MenuController, MenuItemButton,
-    MenuStyle, MenuThemeData, PopupMenuButton, PopupMenuDivider, PopupMenuEntry, PopupMenuItem,
-    PopupMenuPosition, PopupMenuThemeData, SearchCallback, SubmenuButton,
+    DropdownMenuThemeData, FilterCallback, MenuAcceleratorCallbackBinding,
+    MenuAcceleratorChildBuilder, MenuAcceleratorLabel, MenuAnchor, MenuBar, MenuController,
+    MenuItemButton, MenuStyle, MenuThemeData, PopupMenuButton, PopupMenuDivider, PopupMenuEntry,
+    PopupMenuItem, PopupMenuPosition, PopupMenuThemeData, RadioMenuButton, SearchCallback,
+    SubmenuButton, character_shortcut_label, shortcut_label,
 };
 pub use navigation::{Tab, TabBar, TabBarThemeData, TabBarView, TabController};
+pub use page_transitions::{PageTransitionBuilders, PageTransitionsBuilder};
 
 pub use app_shell::{AppBar, Scaffold, SliverAppBar};
 pub use buttons::{
@@ -56,6 +61,7 @@ pub use buttons::{
     FloatingActionButton, IconButton, K_FLOATING_ACTION_BUTTON_MARGIN, OutlinedButton, StyleFrom,
     TextButton, style_from,
 };
+pub use catalog::*;
 pub use feedback::{CircularProgressIndicator, LinearProgressIndicator};
 pub use inputs::*;
 pub use lists::{
@@ -190,6 +196,25 @@ pub mod prelude {
         TooltipController, TooltipThemeData, TooltipTriggerMode, Typography, UnderlineInputBorder,
         VerticalDivider, VisualDensity, WidgetState, WidgetStateProperty, WidgetStatePropertyAll,
         WidgetStates, WidgetStatesController, show_dialog, show_dialog_result,
+    };
+    pub use super::{PageTransitionBuilders, PageTransitionsBuilder};
+    // The component catalog, menu accelerators and text selection toolbars.
+    pub use super::{
+        AboutDialog, AboutListTile, AdaptiveTextSelectionToolbar, AnimatedIcon, AnimatedIconData,
+        AnimatedIcons, ButtonSegment, CalendarDatePicker, CarouselController, CarouselView,
+        CheckboxMenuButton, CupertinoDesktopTextSelectionToolbar,
+        CupertinoDesktopTextSelectionToolbarButton, DataCell, DataColumn, DataRow, DataTable,
+        DataTableSource, Date, DatePickerDialog, DateRangePickerDialog, DateTimeRange,
+        DesktopTextSelectionToolbar, DesktopTextSelectionToolbarButton, ExpansionPanel,
+        ExpansionPanelList, ExpansionTile, ExpansionTileController, FlexibleSpaceBar, GridTile,
+        GridTileBar, InkRipple, InkSparkle, InkSplash, LicenseEntry, LicensePage, LicenseRegistry,
+        MaterialBanner, MenuAcceleratorCallbackBinding, MenuAcceleratorLabel, ModalBottomSheet,
+        NoSplash, PaginatedDataTable, RadioMenuButton, RefreshCompleter, RefreshIndicator,
+        ReorderableListView, SearchAnchor, SearchBar, SearchController, SegmentedButton, Step,
+        Stepper, TabPageSelector, TabPageSelectorIndicator, TextSelectionToolbar,
+        TextSelectionToolbarTextButton, TimeOfDay, TimePickerDialog, ToggleButtons,
+        character_shortcut_label, search_suggestion, shortcut_label, show_date_picker,
+        show_date_range_picker, show_modal_bottom_sheet, show_time_picker,
     };
     // Compatibility aliases retained for Incular applications; Flutter's
     // canonical button entry points are the four concrete variants above.

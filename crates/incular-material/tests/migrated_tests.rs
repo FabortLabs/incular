@@ -463,6 +463,9 @@ mod menu_tests {
         tree.layout(Constraints::tight(Size::new(480.0, 320.0)))
             .expect("initial layout");
         outer.open();
+        // The submenu's controller attaches once the outer menu builds it.
+        tree.layout(Constraints::tight(Size::new(480.0, 320.0)))
+            .expect("open outer menu");
         inner.open();
         tree.layout(Constraints::tight(Size::new(480.0, 320.0)))
             .expect("open nested layout");
@@ -533,6 +536,9 @@ mod menu_tests {
         tree.layout(Constraints::tight(Size::new(480.0, 320.0)))
             .expect("initial semantic layout");
         outer.open();
+        // The submenu's controller attaches once the outer menu builds it.
+        tree.layout(Constraints::tight(Size::new(480.0, 320.0)))
+            .expect("open outer menu");
         inner.open();
         tree.layout(Constraints::tight(Size::new(480.0, 320.0)))
             .expect("open semantic layout");

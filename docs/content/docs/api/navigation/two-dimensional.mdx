@@ -30,3 +30,21 @@ Layouts: [`TwoDimensionalChildLayout`](/docs/api/navigation/two-dimensional), [`
 
 Related: [`ScrollController`](/docs/api/navigation/scroll-controller),
 [`CustomScrollView`](/docs/api/navigation/custom-scroll-view).
+
+In a mounted `TwoDimensionalScrollView`, use
+`scrollable_mut().set_axis_physics(axis, Some(physics))` to override one axis
+while the other follows its surrounding scroll configuration. Pass `None`
+to restore inheritance. An override set directly on the viewport takes
+precedence on that axis only.
+
+If the surrounding scroll behavior uses the stretch indicator, the grid
+stretches only the axes that are pulled. Use
+`.decoration_clip_behavior(Axis::Horizontal, Clip::AntiAlias)` (or the
+vertical axis) to change that axis's stretch clip. This does not change
+the viewport's clip. The default hard clip applies only while the axis
+is stretched and its viewport extent differs from the surrounding
+MediaQuery's extent on that axis.
+
+Mounted grids expose distinct horizontal and vertical accessibility actions.
+Set `scrollable_mut().set_exclude_from_semantics(true)` to hide those actions
+while keeping cell descriptions and other input available.

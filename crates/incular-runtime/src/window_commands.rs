@@ -394,6 +394,8 @@ impl WindowHandle {
     /// Requests the window's normalized content-capture policy. The command
     /// is applied by the native adapter on its event-loop thread. Unsupported
     /// adapters resolve the returned request with a typed platform error.
+    /// A supporting host rejects a manual request while a widget override
+    /// owns the policy or an earlier policy request awaits acknowledgement.
     pub fn set_content_sensitivity(
         &self,
         sensitivity: incular_config::ContentSensitivity,
@@ -524,6 +526,10 @@ impl WindowCommandBridge {
             })
             .map_err(channel_error)
     }
+    pub(crate) fn reserve_native_request_id(&self) -> Option<NativeRequestId> {
+        self.channel.reserve_id().map(NativeRequestId::new)
+    }
+
     pub(crate) fn cancel_request(&self, request_id: NativeRequestId) {
         self.channel.cancel(&self.cancellation_sender, request_id);
     }

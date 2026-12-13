@@ -1,6 +1,6 @@
 //! AppKit/UserNotifications application-shell integration.
 
-use block2::Block;
+use block2::DynBlock;
 use incular_desktop::{NativeTrays, ShellEventRegistration, ShellEventSink};
 use incular_platform::{
     ApplicationShellError, ApplicationShellFeature, CapabilitySupport, NativeWindowSystem,
@@ -11,10 +11,11 @@ use incular_runtime::{
     NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
 };
 use objc2::{
-    ClassType, DeclaredClass, declare_class, msg_send_id, mutability, rc::Retained,
-    runtime::ProtocolObject,
+    AnyThread, DefinedClass, define_class, msg_send, rc::Retained, runtime::ProtocolObject,
 };
-use objc2_foundation::{MainThreadMarker, NSArray, NSObject, NSObjectProtocol, NSSet, NSString};
+use objc2_foundation::{
+    MainThreadMarker, NSArray, NSBundle, NSObject, NSObjectProtocol, NSSet, NSString,
+};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNMutableNotificationContent, UNNotification, UNNotificationAction,
     UNNotificationActionOptionNone, UNNotificationCategory, UNNotificationCategoryOptions,
@@ -35,45 +36,36 @@ struct NotificationDelegateIvars {
     deliver: ShellEventSink,
 }
 
-declare_class!(
+define_class!(
+    // SAFETY: NSObject has no extra subclassing invariants. The notification
+    // center can call this delegate off the main thread; the sole ivar is a
+    // Send + Sync event sink, and callbacks never access AppKit.
+    #[unsafe(super(NSObject))]
+    #[name = "IncularNotificationCenterDelegate"]
+    #[ivars = NotificationDelegateIvars]
     struct IncularNotificationCenterDelegate;
-
-    // SAFETY: NSObject has no extra subclassing invariants. UserNotifications
-    // installs and calls this delegate from the application's main-thread
-    // notification center, matching the MainThreadOnly mutability marker.
-    unsafe impl ClassType for IncularNotificationCenterDelegate {
-        type Super = NSObject;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IncularNotificationCenterDelegate";
-    }
-
-    impl DeclaredClass for IncularNotificationCenterDelegate {
-        type Ivars = NotificationDelegateIvars;
-    }
 
     unsafe impl NSObjectProtocol for IncularNotificationCenterDelegate {}
 
     unsafe impl UNUserNotificationCenterDelegate for IncularNotificationCenterDelegate {
-        #[method(userNotificationCenter:willPresentNotification:withCompletionHandler:)]
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
         fn will_present(
             &self,
             _center: &UNUserNotificationCenter,
             _notification: &UNNotification,
-            completion_handler: &Block<dyn Fn(UNNotificationPresentationOptions)>,
+            completion_handler: &DynBlock<dyn Fn(UNNotificationPresentationOptions)>,
         ) {
-            completion_handler.call((
-                UNNotificationPresentationOptions::UNNotificationPresentationOptionBanner
-                    | UNNotificationPresentationOptions::UNNotificationPresentationOptionList
-                    | UNNotificationPresentationOptions::UNNotificationPresentationOptionSound,
-            ));
+            completion_handler.call((UNNotificationPresentationOptions::Banner
+                | UNNotificationPresentationOptions::List
+                | UNNotificationPresentationOptions::Sound,));
         }
 
-        #[method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:)]
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
         fn did_receive(
             &self,
             _center: &UNUserNotificationCenter,
             response: &UNNotificationResponse,
-            completion_handler: &Block<dyn Fn()>,
+            completion_handler: &DynBlock<dyn Fn()>,
         ) {
             // SAFETY: UserNotifications retains the response for the callback;
             // its notification/request/action identifier accessors return
@@ -92,9 +84,7 @@ declare_class!(
                     } else {
                         NativeApplicationShellEvent::NotificationAction {
                             id,
-                            action: incular_platform::NotificationActionId::new(
-                                action.to_string(),
-                            ),
+                            action: incular_platform::NotificationActionId::new(action.to_string()),
                         }
                     }
                 })
@@ -108,12 +98,12 @@ declare_class!(
 );
 
 impl IncularNotificationCenterDelegate {
-    fn new(deliver: ShellEventSink, mtm: MainThreadMarker) -> Retained<Self> {
-        let this = mtm.alloc();
+    fn new(deliver: ShellEventSink) -> Retained<Self> {
+        let this = Self::alloc();
         let this = this.set_ivars(NotificationDelegateIvars { deliver });
         // SAFETY: `this` is freshly allocated with all Rust ivars initialized;
         // NSObject's `init` is the designated initializer for this subclass.
-        unsafe { msg_send_id![super(this), init] }
+        unsafe { msg_send![super(this), init] }
     }
 }
 
@@ -153,12 +143,7 @@ impl Drop for MacosApplicationShellInner {
         self.categories.get_mut().clear();
         self.completion_sink.get_mut().take();
         if self.notification_delegate.get_mut().take().is_some() {
-            // SAFETY: UserNotifications' center is process-global and removing
-            // our retained delegate during application-shell teardown cannot
-            // outlive any reference stored by this inner state.
-            unsafe {
-                UNUserNotificationCenter::currentNotificationCenter().setDelegate(None);
-            }
+            UNUserNotificationCenter::currentNotificationCenter().setDelegate(None);
         }
     }
 }
@@ -171,13 +156,15 @@ impl MacosApplicationShell {
     ) {
         let shell_supported = system == NativeWindowSystem::AppKit;
         let support = CapabilitySupport::from_supported(shell_supported);
+        let notification_support =
+            CapabilitySupport::from_supported(shell_supported && notifications_available());
         let unsupported = CapabilitySupport::Unsupported;
         let services = &mut capabilities.application_services;
         services.tray_or_status_item = support;
-        services.notifications = support;
-        services.notification_actions = support;
-        services.notification_update = support;
-        services.notification_dismiss = support;
+        services.notifications = notification_support;
+        services.notification_actions = notification_support;
+        services.notification_update = notification_support;
+        services.notification_dismiss = notification_support;
         services.taskbar_progress = unsupported;
         services.application_badge = support;
         services.taskbar_overlay_icon = unsupported;
@@ -188,16 +175,10 @@ impl MacosApplicationShell {
         *self.inner.events.borrow_mut() = Some(registration);
         *self.inner.completion_sink.borrow_mut() = Some(complete);
 
-        if self.inner.notification_delegate.borrow().is_none() {
-            let mtm = MainThreadMarker::new()
-                .expect("macOS notification watch must be installed on the main thread");
-            let delegate = IncularNotificationCenterDelegate::new(sink, mtm);
-            // SAFETY: delegate is retained by our shell for at least as long as
-            // it remains installed in the process-global notification center.
-            unsafe {
-                UNUserNotificationCenter::currentNotificationCenter()
-                    .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-            }
+        if self.inner.notification_delegate.borrow().is_none() && notifications_available() {
+            let delegate = IncularNotificationCenterDelegate::new(sink);
+            UNUserNotificationCenter::currentNotificationCenter()
+                .setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
             *self.inner.notification_delegate.borrow_mut() = Some(delegate);
         }
     }
@@ -208,9 +189,17 @@ impl MacosApplicationShell {
         request: NativeApplicationShellRequest,
         _target_window: Option<&winit::window::Window>,
     ) -> NativeApplicationShellApplyResult {
-        if system != NativeWindowSystem::AppKit {
+        let feature = request.operation.required_feature();
+        let notification = matches!(
+            feature,
+            ApplicationShellFeature::Notifications
+                | ApplicationShellFeature::NotificationActions
+                | ApplicationShellFeature::NotificationUpdate
+                | ApplicationShellFeature::NotificationDismiss
+        );
+        if system != NativeWindowSystem::AppKit || (notification && !notifications_available()) {
             return NativeApplicationShellApplyResult::Completed(Err(
-                ApplicationShellError::Unsupported(request.operation.required_feature()),
+                ApplicationShellError::Unsupported(feature),
             ));
         }
         let request_id = request.request_id;
@@ -265,26 +254,22 @@ impl MacosApplicationShell {
         id: incular_platform::NotificationId,
         presentation: incular_platform::NotificationPresentation,
     ) -> NativeApplicationShellApplyResult {
-        let center = unsafe { UNUserNotificationCenter::currentNotificationCenter() };
+        let center = UNUserNotificationCenter::currentNotificationCenter();
         let category_identifier = match self.install_category(id, &presentation, &center) {
             Ok(identifier) => identifier,
             Err(error) => return NativeApplicationShellApplyResult::Completed(Err(error)),
         };
 
-        let content = unsafe { UNMutableNotificationContent::new() };
-        unsafe {
-            content.setTitle(&NSString::from_str(&presentation.title));
-            content.setBody(&NSString::from_str(&presentation.body));
-            content.setCategoryIdentifier(&NSString::from_str(&category_identifier));
-        }
+        let content = UNMutableNotificationContent::new();
+        content.setTitle(&NSString::from_str(&presentation.title));
+        content.setBody(&NSString::from_str(&presentation.body));
+        content.setCategoryIdentifier(&NSString::from_str(&category_identifier));
         let identifier = NSString::from_str(&notification_identifier(id));
-        let request = unsafe {
-            UNNotificationRequest::requestWithIdentifier_content_trigger(
-                &identifier,
-                &content,
-                None,
-            )
-        };
+        let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
+            &identifier,
+            &content,
+            None,
+        );
         let Some(complete) = self.inner.completion_sink.borrow().as_ref().cloned() else {
             return NativeApplicationShellApplyResult::Completed(Err(
                 ApplicationShellError::NativeFailure(
@@ -321,6 +306,7 @@ impl MacosApplicationShell {
                             .lock()
                             .expect("macOS pending notification authorization lock");
                         if pending.get(&id).copied() != Some(request_id) {
+                            drop(pending);
                             authorization_complete(NativeApplicationShellCompletion {
                                 request_id,
                                 result: Err(ApplicationShellError::StaleResource),
@@ -357,21 +343,19 @@ impl MacosApplicationShell {
                                 "macOS notification authorization failed".to_owned(),
                             ))
                         };
+                        drop(pending);
                         authorization_complete(NativeApplicationShellCompletion {
                             request_id,
                             result,
                         });
-                        drop(pending);
                     },
                 );
-                unsafe {
-                    center.requestAuthorizationWithOptions_completionHandler(
-                        UNAuthorizationOptions::UNAuthorizationOptionAlert
-                            | UNAuthorizationOptions::UNAuthorizationOptionBadge
-                            | UNAuthorizationOptions::UNAuthorizationOptionSound,
-                        &completion,
-                    );
-                }
+                center.requestAuthorizationWithOptions_completionHandler(
+                    UNAuthorizationOptions::Alert
+                        | UNAuthorizationOptions::Badge
+                        | UNAuthorizationOptions::Sound,
+                    &completion,
+                );
                 NativeApplicationShellApplyResult::Deferred
             }
         }
@@ -387,7 +371,7 @@ impl MacosApplicationShell {
         let native_actions = presentation
             .actions
             .iter()
-            .map(|action| unsafe {
+            .map(|action| {
                 UNNotificationAction::actionWithIdentifier_title_options(
                     &NSString::from_str(action.id.as_str()),
                     &NSString::from_str(&action.label),
@@ -395,16 +379,15 @@ impl MacosApplicationShell {
                 )
             })
             .collect::<Vec<_>>();
-        let actions = NSArray::from_id_slice(&native_actions);
-        let intents = NSArray::<NSString>::from_id_slice(&[]);
-        let category = unsafe {
+        let actions = NSArray::from_retained_slice(&native_actions);
+        let intents = NSArray::<NSString>::from_retained_slice(&[]);
+        let category =
             UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
                 &NSString::from_str(&identifier),
                 &actions,
                 &intents,
-                UNNotificationCategoryOptions::UNNotificationCategoryOptionCustomDismissAction,
-            )
-        };
+                UNNotificationCategoryOptions::CustomDismissAction,
+            );
         self.inner.categories.borrow_mut().insert(id, category);
         self.publish_categories();
         Ok(identifier)
@@ -418,26 +401,17 @@ impl MacosApplicationShell {
             .values()
             .cloned()
             .collect::<Vec<_>>();
-        let categories = NSArray::from_id_slice(&categories);
-        // SAFETY: Cocoa's native `setWithArray:` retains and hashes these
-        // UserNotifications category objects. The safe objc2 NSSet constructor
-        // requires a Rust stable-hash marker which the interior-mutable
-        // `UNNotificationCategory` binding intentionally does not implement.
-        let categories = unsafe { NSSet::setWithArray(&categories) };
-        unsafe {
-            UNUserNotificationCenter::currentNotificationCenter()
-                .setNotificationCategories(&categories);
-        }
+        let categories = NSSet::from_retained_slice(&categories);
+        UNUserNotificationCenter::currentNotificationCenter()
+            .setNotificationCategories(&categories);
     }
 
     fn remove_notification_request(&self, id: incular_platform::NotificationId) {
         let identifier = NSString::from_str(&notification_identifier(id));
-        let identifiers = NSArray::from_id_slice(&[identifier]);
-        let center = unsafe { UNUserNotificationCenter::currentNotificationCenter() };
-        unsafe {
-            center.removePendingNotificationRequestsWithIdentifiers(&identifiers);
-            center.removeDeliveredNotificationsWithIdentifiers(&identifiers);
-        }
+        let identifiers = NSArray::from_retained_slice(&[identifier]);
+        let center = UNUserNotificationCenter::currentNotificationCenter();
+        center.removePendingNotificationRequestsWithIdentifiers(&identifiers);
+        center.removeDeliveredNotificationsWithIdentifiers(&identifiers);
     }
 }
 
@@ -458,10 +432,8 @@ fn submit_notification_request(
             },
         });
     });
-    unsafe {
-        UNUserNotificationCenter::currentNotificationCenter()
-            .addNotificationRequest_withCompletionHandler(&request, Some(&completion));
-    }
+    UNUserNotificationCenter::currentNotificationCenter()
+        .addNotificationRequest_withCompletionHandler(&request, Some(&completion));
 }
 
 fn set_dock_state(state: incular_platform::TaskbarDockState) -> Result<(), ApplicationShellError> {
@@ -487,10 +459,16 @@ fn set_dock_state(state: incular_platform::TaskbarDockState) -> Result<(), Appli
         incular_platform::ApplicationBadge::Text(value) => Some(value),
     };
     let badge = badge.as_deref().map(NSString::from_str);
-    unsafe {
-        application.dockTile().setBadgeLabel(badge.as_deref());
-    }
+    application.dockTile().setBadgeLabel(badge.as_deref());
     Ok(())
+}
+
+/// Whether this process may use UserNotifications. The framework raises an
+/// Objective-C exception, which aborts the process, when an executable outside
+/// an app bundle (such as `cargo run --example`) asks for the notification
+/// center, so only bundled apps get notifications.
+fn notifications_available() -> bool {
+    NSBundle::mainBundle().bundleIdentifier().is_some()
 }
 
 fn notification_identifier(id: incular_platform::NotificationId) -> String {

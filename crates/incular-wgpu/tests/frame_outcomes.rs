@@ -75,16 +75,16 @@ fn texture_less_backend_results_classify_through_of() {
     }
 }
 
-/// Retry scheduling per skip reason: recovered surfaces and timeouts
-/// retry host-paced; unconfigured and occluded surfaces wait for
-/// resize/unocclude instead of spinning full-frame work.
+/// Retry scheduling per skip reason: recovered surfaces, timeouts and
+/// occluded acquisitions retry host-paced; unconfigured surfaces wait for
+/// a resize instead of spinning full-frame work.
 #[test]
 fn skip_reasons_schedule_retries_without_spinning() {
     use FrameSkipReason as Reason;
     let cases = [
         (Reason::UnconfiguredSurface, false),
         (Reason::AcquisitionTimeout, true),
-        (Reason::SurfaceOccluded, false),
+        (Reason::SurfaceOccluded, true),
         (Reason::SurfaceReconfigured, true),
         (Reason::SurfaceRecreated, true),
     ];
@@ -116,7 +116,7 @@ fn frame_outcome_distinguishes_presentation_from_skips() {
     for (reason, retry) in [
         (FrameSkipReason::UnconfiguredSurface, false),
         (FrameSkipReason::AcquisitionTimeout, true),
-        (FrameSkipReason::SurfaceOccluded, false),
+        (FrameSkipReason::SurfaceOccluded, true),
         (FrameSkipReason::SurfaceReconfigured, true),
         (FrameSkipReason::SurfaceRecreated, true),
     ] {

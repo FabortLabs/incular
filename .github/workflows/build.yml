@@ -1,8 +1,13 @@
 name: Build
 
+# Builds, lints and documents Incular for every platform: desktop (Linux,
+# Windows, macOS) on stable and the MSRV, the browser (wasm32), Android and
+# the iOS device target. Running the examples and taking screenshots,
+# including building the iOS simulator bundles, is screenshots.yml.
+
 on:
   push:
-    branches: [master]
+    branches: [master, 'feat/mobile']
   pull_request:
   workflow_dispatch:
 
@@ -10,19 +15,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.ref }}
+  group: build-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build:
+  desktop:
     name: ${{ matrix.os }} / Rust ${{ matrix.rust }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
-        rust: [stable, '1.89.0']
+        rust: [stable, '1.99.0']
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -43,14 +51,65 @@ jobs:
         run: python scripts/check-features.py
       - name: Check formatting
         if: matrix.rust == 'stable'
-        run: cargo fmt --all -- --check
+        run: python scripts/check-format.py
       - name: Lint library and application builds
         if: matrix.rust == 'stable'
         run: cargo clippy --workspace --lib --bins --all-features --locked -- -D warnings
+      - name: Lint the browser target and every example for wasm32
+        if: runner.os == 'Linux' && matrix.rust == 'stable'
+        run: |
+          rustup target add wasm32-unknown-unknown
+          cargo clippy -p incular --lib --examples --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
       - name: Build documentation
         if: matrix.rust == 'stable'
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps --locked
 
-# Tests and native GUI scenarios are run locally before release, never by this workflow.
+  android:
+    name: Android APKs (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: '8.11.1'
+      - name: Install Rust target
+        run: rustup target add aarch64-linux-android
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: android-arm64
+      - name: Build every example
+        run: python3 scripts/screenshots.py android --build-only --release --abi arm64-v8a
+
+  ios:
+    # The simulator bundles of every example are built (and run) by the iOS
+    # simulator job in screenshots.yml, with the same release profile and
+    # features; building them here too spent a macOS runner on duplicate
+    # work. This job lints the device target, which nothing else builds.
+    name: iOS device lint
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust target
+        run: rustup target add aarch64-apple-ios
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ios-device
+      - name: Lint the iOS device target
+        run: cargo clippy -p incular --lib --examples --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
+
+# Tests and native GUI scenarios run locally before release, never in CI.
+# Benchmarks run in benchmarks.yml.

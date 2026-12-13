@@ -23,18 +23,21 @@ use incular::widgets::HitTestBehavior;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Listener::new(Text::new("Touch me"))
-                    .on_pointer_down(|_| println!("down"))
-                    .on_pointer_up(|_| println!("up"))
-                    .on_pointer_hover(|_| println!("hover"))
-                    .behavior(HitTestBehavior::Opaque),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Listener::new(Text::new("Touch me"))
+                        .on_pointer_down(|_| println!("down"))
+                        .on_pointer_up(|_| println!("up"))
+                        .on_pointer_hover(|_| println!("hover"))
+                        .behavior(HitTestBehavior::Opaque),
+                )
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -57,6 +60,18 @@ Custom recognizers implement [`GestureRecognizer`](/docs/api/input/raw-input) (`
 (`with_initializer` for `Default` types). Mismatched types raise
 `GestureRecognizerFactoryError { expected, actual }`.
 
+A raw recognizer inside a scrollable competes with its ancestor for the same
+pointer. For example, an eager pan can claim a move before the scroll starts;
+with ordinary pan slop, the scrollable can claim that same move while the
+raw pan is still waiting.
+
+By default, a raw detector exposes all actions provided by its semantic
+delegate or built-in recognizers. Use
+`.semantics_actions([SemanticActionKind::ScrollRight])` to expose only the allowed
+actions, or `.semantics_actions([])` to hide all of this detector's gestures
+from accessibility. Updating the allow-list does not affect existing touches
+or a descendant's independent accessibility actions.
+
 ## MouseRegion
 
 ```rust
@@ -64,17 +79,20 @@ use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                MouseRegion::new(Text::new("Hover me"))
-                    .on_enter(|_| println!("enter"))
-                    .on_exit(|_| println!("exit"))
-                    .on_hover(|_| println!("hover")),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    MouseRegion::new(Text::new("Hover me"))
+                        .on_enter(|_| println!("enter"))
+                        .on_exit(|_| println!("exit"))
+                        .on_hover(|_| println!("hover")),
+                )
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -91,19 +109,22 @@ use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                TapRegionSurface::new(
-                    TapRegion::new(Text::new("Tap inside or out"))
-                        .on_tap_inside(|_| println!("inside"))
-                        .on_tap_outside(|_| println!("outside"))
-                        .consume_outside_taps(false),
-                ),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    TapRegionSurface::new(
+                        TapRegion::new(Text::new("Tap inside or out"))
+                            .on_tap_inside(|_| println!("inside"))
+                            .on_tap_outside(|_| println!("outside"))
+                            .consume_outside_taps(false),
+                    ),
+                )
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");

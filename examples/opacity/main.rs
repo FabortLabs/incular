@@ -1,13 +1,10 @@
 //! Retained offscreen group-opacity showcase.
 use incular::material::RawMaterialButton;
 use incular::prelude::*;
+use incular::time::Instant;
 use incular::widgets::internal::icons;
 use incular::widgets::internal::{OpacityController, TranslationController};
-use std::{
-    cell::Cell,
-    rc::Rc,
-    time::{Duration, Instant},
-};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 fn stops(colors: &[(f32, Color)]) -> GradientStops {
     GradientStops::new(
@@ -44,6 +41,7 @@ fn main() {
             (0.5, Color::rgba(180, 90, 220, 255)),
             (1., Color::rgba(45, 195, 180, 255)),
         ]),
+        tile_mode: Default::default(),
     };
     let image = ImageHandle::from_rgba8(
         2,

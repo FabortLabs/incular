@@ -74,17 +74,25 @@ pub(crate) fn editable_query_surface(
     on_query_change: Option<Rc<dyn Fn(String) + 'static>>,
 ) -> Widget {
     let controller = TextEditingController::with_text(query);
-    let mut editor: Widget = EditableText::new(controller).into();
+    let mut editor = EditableText::new(controller)
+        .center_single_line_vertically(true)
+        .selection_color(crate::EDITOR_SELECTION_COLOR);
     if let Some(callback) = on_query_change {
-        editor = editor.with_edit_callbacks(
-            None,
-            Some(Rc::new(move |text: &str| callback(text.to_owned()))),
-        );
+        editor = editor.on_changed(move |text: &str| callback(text.to_owned()));
     }
+    let editor: Widget = editor.into();
     match visual {
         None => editor,
         Some(visual) => {
-            Stack::new([visual, Positioned::fill(Opacity::new(0.0, editor)).into()]).into()
+            // The invisible editor keeps its semantics: since Opacity follows
+            // Flutter (a zero alpha drops semantics unless
+            // `alwaysIncludeSemantics`, rendering/proxy_box.dart
+            // `RenderOpacity.visitChildrenForSemantics`), opt back in.
+            Stack::new([
+                visual,
+                Positioned::fill(Opacity::new(0.0, editor).always_include_semantics(true)).into(),
+            ])
+            .into()
         }
     }
 }
@@ -92,7 +100,7 @@ pub(crate) fn editable_query_surface(
 impl From<Root> for Widget {
     fn from(value: Root) -> Self {
         let value = Rc::new(value);
-        Widget::from(incular_widgets::LayoutBuilder::new(move |context, _| {
+        Widget::from(incular_widgets::Builder::new(move |context| {
             value.build(&crate::theme::current_control_theme(context))
         }))
     }

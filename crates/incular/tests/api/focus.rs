@@ -6,12 +6,11 @@ fn test_focus_and_traversal_contract() {
     let node2 = FocusNode::new();
     let node3 = FocusNode::new();
 
+    // As in Flutter, a node outside the focus tree defers the request until
+    // it is attached instead of taking focus.
     node1.request_focus();
-    assert!(node1.has_focus());
-    assert!(node1.has_primary_focus());
-
-    node1.unfocus();
     assert!(!node1.has_focus());
+    assert!(!node1.has_primary_focus());
 
     node2.set_skip_traversal(true);
     assert!(node2.skip_traversal());

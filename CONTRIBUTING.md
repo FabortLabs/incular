@@ -16,6 +16,7 @@ focused changes with clear tests are especially valuable.
    ```text
    cargo install cargo-deny --locked
    cargo install cargo-machete --locked
+   cargo install cargo-nextest --locked
    ```
 
 6. Run the relevant repository checks from the repository root:
@@ -23,7 +24,7 @@ focused changes with clear tests are especially valuable.
    ```text
    cargo fmt --all -- --check
    cargo clippy --workspace --all-targets --all-features -- -D warnings
-   cargo test-constrained --all-features
+   cargo nextest run -p incular-tests
    cargo doc --workspace --all-features --no-deps
    ```
 

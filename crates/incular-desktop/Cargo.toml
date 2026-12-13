@@ -8,13 +8,14 @@ description = "Shared desktop shell integration for Incular"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-desktop"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
 readme = "README.md"
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
 
 [lints]
 workspace = true
@@ -28,6 +29,7 @@ incular-core = { workspace = true }
 incular-config = { workspace = true }
 incular-platform = { workspace = true }
 incular-runtime = { workspace = true }
+incular-host = { workspace = true }
 incular-wgpu = { workspace = true }
 incular-widgets = { workspace = true }
 incular-rendering = { workspace = true }
@@ -38,24 +40,36 @@ thiserror = { workspace = true }
 winit = { workspace = true }
 raw-window-handle = { workspace = true }
 pollster = { workspace = true }
-arboard = { workspace = true }
-fs4 = { workspace = true }
-getrandom = { workspace = true }
-global-hotkey = { workspace = true }
-interprocess = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 url = { workspace = true }
 tungstenite = { workspace = true, optional = true }
 
 [dev-dependencies]
+incular-animation = { workspace = true }
+incular-assets = { workspace = true }
+incular-navigation = { workspace = true }
 wgpu = { workspace = true, features = ["wgsl"] }
 incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
 tempfile = { workspace = true }
+tungstenite = { workspace = true }
 # Live GPU churn regression builds raw image handles; dev-dependencies are
 # excluded from the reviewed dependency boundary so integration tests may
 # compose layers.
 incular-image = { workspace = true }
+
+# Process, clipboard and global-input services that exist only outside a
+# browser page. The wasm32 host reports these capabilities as unsupported.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+arboard = { workspace = true }
+fs4 = { workspace = true }
+getrandom = { workspace = true }
+global-hotkey = { workspace = true }
+interprocess = { workspace = true }
+
+# Browser targets resolve GPU adapters and devices on later page tasks.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = { workspace = true }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 native-dialog = { workspace = true }
@@ -65,50 +79,14 @@ tray-icon = { workspace = true }
 ashpd = { workspace = true }
 
 [features]
+d3d11 = ["incular-wgpu/d3d11"]
+dx12 = ["incular-wgpu/dx12"]
+metal = ["incular-wgpu/metal"]
+vulkan = ["incular-wgpu/vulkan"]
 default = []
 devtools = ["dep:incular-devtools", "dep:incular-devtools-protocol", "incular-runtime/devtools", "incular-widgets/devtools", "incular-wgpu/gpu-profiling"]
 # Development-only: applies patches published by `dx serve --hot-patch`.
 hot-reload = ["incular-runtime/hot-reload", "dep:tungstenite"]
-
-[[test]]
-name = "in_place_resize"
-path = "tests/in_place_resize.rs"
-harness = false
-
-[[test]]
-name = "two_window_resource_churn"
-path = "tests/two_window_resource_churn.rs"
-harness = false
-
-[[test]]
-name = "window_control"
-path = "tests/window_control.rs"
-harness = false
-
-[[test]]
-name = "pointer_input_native"
-path = "tests/pointer_input_native.rs"
-harness = false
-
-[[test]]
-name = "unsupported_effect_execution"
-path = "tests/unsupported_effect_execution.rs"
-harness = false
-
-[[test]]
-name = "image_tint_execution"
-path = "tests/image_tint_execution.rs"
-harness = false
-
-[[test]]
-name = "glyph_run_culling"
-path = "tests/glyph_run_culling.rs"
-harness = false
-
-[[test]]
-name = "wgpu_idle_probe"
-path = "tests/wgpu_idle_probe.rs"
-harness = false
 
 [package.metadata.docs.rs]
 all-features = true

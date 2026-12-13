@@ -17,10 +17,16 @@ fn tree_with_subscribers(subscribers: usize) -> (Runtime, Signal<u64>) {
     for index in 0..1_000 {
         children.push(incular_widgets::Text::new(format!("cold {index}")).into());
     }
-    let root = incular_widgets::Widget::from(incular_widgets::Column::new(children));
-    let mut app = Runtime::new(root).expect("runtime");
+    let root = incular_widgets::Directionality::new(
+        incular_widgets::TextDirection::Ltr,
+        incular_widgets::Column::new(children),
+    );
+    let mut app = Runtime::new(root.into()).expect("runtime");
+    // Directionality builds its child during the first frame.
+    app.run_frame(frame()).expect("mount frame");
     let root = app.tree().root().expect("root");
-    let elements = app.tree().children(root).expect("children")[..subscribers].to_vec();
+    let column = app.tree().children(root).expect("children")[0];
+    let elements = app.tree().children(column).expect("children")[..subscribers].to_vec();
     for (index, element) in elements.into_iter().enumerate() {
         let hot = signal.clone();
         app.register_builder(element, move || {

@@ -9,12 +9,17 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-wgpu"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "build.rs", "README.md", "LICENSE"]
+include = ["src/**", "build.rs", "shader_source.rs", "dxil.rs", "metallib.rs", "precompile.rs", "README.md", "LICENSE"]
+# No native library: `links` lets dependents' build scripts read the
+# `incular_d3d11` decision and the generated shader directory.
+links = "incular_wgpu"
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -25,10 +30,17 @@ path = "src/lib.rs"
 # Native GPU backends compiled into the renderer. Each is ignored on
 # platforms that cannot use it; at least one must be enabled.
 default = ["dx12", "metal", "vulkan", "gl"]
+d3d11 = ["dep:windows", "dep:naga-d3d11"]
 dx12 = ["wgpu/dx12"]
+# Links DXC into the binary so DX12 compiles shaders fast on any machine,
+# without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC.
+static-dxc = ["dx12", "wgpu/static-dxc"]
 metal = ["wgpu/metal"]
 vulkan = ["wgpu/vulkan"]
 gl = ["wgpu/gles"]
+# Browser backends for the wasm32 web host. Each is ignored on native targets.
+webgpu = ["wgpu/webgpu"]
+webgl = ["wgpu/webgl"]
 gpu-profiling = ["dep:wgpu-profiler"]
 
 [dependencies]
@@ -43,7 +55,8 @@ wgpu = { workspace = true }
 wgpu-profiler = { workspace = true, optional = true }
 pollster = { workspace = true }
 bytemuck = { workspace = true }
-ab_glyph = { workspace = true }
+ab_glyph_rasterizer = { workspace = true }
+skrifa = { workspace = true }
 self_cell = "1.2"
 lyon_tessellation = { workspace = true }
 kurbo = { workspace = true }
@@ -51,13 +64,31 @@ kurbo = { workspace = true }
 naga = { version = "30", default-features = false, features = ["deserialize"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
+# The page thread is the only thread on `wasm32-unknown-unknown` without
+# atomics, which is exactly what WGPU's fragile Send/Sync opt-in requires.
+# Renderer handles then keep their native `Send + Sync` contract.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2 = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { workspace = true, optional = true, features = [
+    "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D_Fxc",
+    "Win32_Graphics_Dxgi_Common", "Win32_Graphics_DirectComposition",
+] }
+
 [build-dependencies]
-naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize"] }
+# This writer targets D3D11 sampler registers. The newer D3D12 writer
+# targets descriptor heaps and register spaces unavailable in Shader Model 5.
+naga-d3d11 = { package = "naga", version = "22.1", optional = true, features = ["wgsl-in", "hlsl-out"] }
+naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "hlsl-out", "msl-out"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
 wgpu = { workspace = true, features = ["wgsl"] }
-naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize"] }
+naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "glsl-out"] }
 fontdue = { workspace = true }
 raw-window-handle = { workspace = true }
 trybuild = { workspace = true }
@@ -70,7 +101,39 @@ criterion = { workspace = true }
 name = "path_tessellation"
 harness = false
 
+[[bench]]
+name = "clipped_frames"
+harness = false
+
+[[bench]]
+name = "glyph_budget"
+harness = false
+
+[[bench]]
+name = "glyph_prefetch"
+harness = false
+
+[[bench]]
+name = "list_rows"
+harness = false
+
+[[bench]]
+name = "frame_allocations"
+harness = false
+
+[[bench]]
+name = "cold_text"
+harness = false
+
+[[bench]]
+name = "rounded_rects"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
 targets = []
+
+[[bench]]
+name = "effect_frames"
+harness = false

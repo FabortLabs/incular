@@ -145,7 +145,9 @@ fn forms_restoration_undo_environment_and_routes_are_deployable() {
     assert_eq!(field.error().as_deref(), Some("required"));
     assert!(form_changes.get() > 0);
     editor.set_text("saved");
-    assert!(form.save());
+    // Flutter 3.41.7 `FormState.save` (widgets/form.dart:314-319) runs every
+    // onSaved without validating; validate-then-save is `submit`.
+    assert!(form.submit());
     form.reset();
     assert_eq!(editor.text(), "initial");
     assert!(form.remove_listener(form_listener));
@@ -223,4 +225,16 @@ fn route_and_overlay_lifecycle_stress_stays_bounded() {
         assert!(overlay.entries().is_empty());
         assert!(!overlay.blocks_background_input());
     }
+}
+
+#[test]
+fn standalone_preview_composition_is_available_without_a_design_system() {
+    let mut builder = incular::widget_previews::PreviewBuilder::new();
+    builder.add_wrapper(|child| Padding::all(4.0, child).into());
+    let preview = builder.build();
+    assert_eq!(preview.group(), "Default");
+    assert_eq!(
+        preview.wrap(SizedBox::shrink()).debug_type_name(),
+        "Padding"
+    );
 }

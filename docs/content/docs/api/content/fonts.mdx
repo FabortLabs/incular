@@ -42,32 +42,35 @@ use incular::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Column::builder()
-                    .main_axis_size(MainAxisSize::Min)
-                    .spacing(8.0)
-                    .children(Vec::<Widget>::from([
-                        Text::new("Bold weight").style(
-                                TextStyle::new()
-                                    .font_weight(FontWeight::BOLD),
-                            ).into(),
-                        Text::new("Italic system font").style(
-                                TextStyle::new()
-                                    .font_style(FontStyle::Italic)
-                                    .font_family("Inter"),
-                            ).into(),
-                        Text::new("Custom 600").style(
-                                TextStyle::new()
-                                    .font_weight(FontWeight::new(600)),
-                            ).into(),
-                    ]))
-                    .build(),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Column::builder()
+                        .main_axis_size(MainAxisSize::Min)
+                        .spacing(8.0)
+                        .children(Vec::<Widget>::from([
+                            Text::new("Bold weight").style(
+                                    TextStyle::new()
+                                        .font_weight(FontWeight::BOLD),
+                                ).into(),
+                            Text::new("Italic system font").style(
+                                    TextStyle::new()
+                                        .font_style(FontStyle::Italic)
+                                        .font_family("Inter"),
+                                ).into(),
+                            Text::new("Custom 600").style(
+                                    TextStyle::new()
+                                        .font_weight(FontWeight::new(600)),
+                                ).into(),
+                        ]))
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -88,3 +91,25 @@ above.
 
 Related: [`TextStyle`](/docs/api/content/text-style),
 [`TextDecoration`](/docs/api/content/text-decoration).
+
+For a bundled font with a package-specific name, use
+`FontFamily::packaged("my-package", "Body")`. Register its bytes with
+`incular::text::register_application_font_as(family.name(), bytes)` before
+selecting that family in a `TextStyle`. Existing text refreshes at the next
+layout if registration happens later.
+
+For several faces delivered asynchronously, use `FontLoader` from
+`incular::text`: queue the faces under the family name and await `load`.
+The current UI thread registers them in declaration order and updates
+existing text engines on their next layout.
+
+## Loading font bytes
+
+Use `load_typed::<FontBytes>(key)` on a `&dyn AssetBundle` from
+`incular::assets` to share the original font buffer with a `FontHandle`.
+For network bundles, await `load_typed_async::<FontBytes>(key)`. The loader
+returns the bytes without validating the font or registering a family.
+
+To preview a replacement font, wrap the shared bundle with
+`PathOverrideBundle::new(bundle).with_override("fonts/body.ttf", "preview.ttf")`.
+Only consumers of that wrapper see the replacement.

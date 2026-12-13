@@ -3,10 +3,7 @@ use std::path::Path;
 
 #[test]
 fn test_code_is_kept_under_tests_directories() {
-    let repository = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .and_then(Path::parent)
-        .expect("incular crate lives under <repo>/crates/incular");
+    let repository = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
     let mut violations = Vec::new();
 
     for root in ["crates", "tools", "examples"] {
@@ -59,8 +56,10 @@ fn collect_rust_files(directory: &Path, repository: &Path, violations: &mut Vec<
             let has_test_attribute = (trimmed.starts_with("#[cfg(") && trimmed.contains("test"))
                 || trimmed.starts_with("#[test]")
                 || trimmed.starts_with("#[bench]");
-            let has_test_module = is_test_module_declaration(trimmed);
-            if has_test_attribute || has_test_module {
+            // Every source file is scanned, so a test module in its own file
+            // is caught by its attributes; module names are not inspected
+            // (`mod hit_test;` is not test code).
+            if has_test_attribute {
                 violations.push(format!(
                     "{relative_display}:{}: move test code into a tests/ directory",
                     line_number + 1
@@ -83,25 +82,4 @@ fn is_legacy_example_test_file(path: &Path) -> bool {
             components[2].as_os_str().to_str(),
             Some("tests.rs" | "example_tests.rs" | "simulations.rs")
         )
-}
-
-fn is_test_module_declaration(line: &str) -> bool {
-    let Some(rest) = line
-        .strip_prefix("mod ")
-        .or_else(|| line.strip_prefix("pub mod "))
-        .or_else(|| line.strip_prefix("pub(crate) mod "))
-    else {
-        return false;
-    };
-
-    let name = rest
-        .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    name == "test"
-        || name == "tests"
-        || name.starts_with("test_")
-        || name.ends_with("_test")
-        || name.ends_with("_tests")
 }
