@@ -110,6 +110,9 @@ pub(crate) enum DrawBatch {
         bounds: BatchBounds,
     },
     Glyphs {
+        /// All glyphs in this draw are already positioned in device pixels.
+        /// A single affine glyph keeps the entire draw on the full stream.
+        snapped: bool,
         clear: bool,
         page: u16,
         clip: ClipState,
@@ -638,17 +641,6 @@ pub(crate) fn count_rectangles(batches: &[DrawBatch]) -> usize {
         })
         .sum()
 }
-pub(crate) fn count_glyphs(batches: &[DrawBatch]) -> usize {
-    batches
-        .iter()
-        .map(|batch| match batch {
-            DrawBatch::Glyphs {
-                clip, instances, ..
-            } if *clip != ClipState::Empty => instances.len(),
-            _ => 0,
-        })
-        .sum()
-}
 pub(crate) fn count_images(batches: &[DrawBatch]) -> usize {
     batches
         .iter()
@@ -1078,14 +1070,20 @@ pub(crate) fn append_glyph(
     } else {
         joined_batch(batches, device, GLYPH_FRINGE, instance.slot, joins)
     };
+    let snapped = instance.surface[3] == 1.;
     if let Some(DrawBatch::Glyphs {
-        instances, bounds, ..
+        instances,
+        bounds,
+        snapped: all_snapped,
+        ..
     }) = joined.map(|index| &mut batches[index])
     {
+        *all_snapped &= snapped;
         bounds.add(device);
         instances.push(instance);
     } else {
         batches.push(DrawBatch::Glyphs {
+            snapped,
             clear,
             page,
             clip,

@@ -356,7 +356,6 @@ impl WgpuRenderer {
 
     pub(super) fn prepare_batch_capacity(&mut self, batches: BatchSpan<'_>) {
         self.ensure_rectangle_capacity(batches.count(count_rectangles));
-        self.ensure_glyph_capacity(batches.count(count_glyphs));
         self.ensure_image_capacity(batches.count(count_images));
         self.ensure_composite_capacity(batches.count(count_composites));
         let rounded = batches.count(count_rounded);
@@ -892,7 +891,7 @@ impl WgpuRenderer {
         } = FrameTally::of(&batches);
         let path_draws_this_frame = paths;
         let rectangle_reallocated = self.ensure_rectangle_capacity(rectangles);
-        let glyph_reallocated = self.ensure_glyph_capacity(glyphs);
+        let glyph_allocations = self.counters.glyph_instance_buffer_reallocations;
         let image_reallocated = self.ensure_image_capacity(images);
         let _composite_reallocated = self.ensure_composite_capacity(composites);
         if rounded > self.rounded_rect_instance_capacity {
@@ -908,6 +907,8 @@ impl WgpuRenderer {
         let frame_batches = BatchSpan::from(batches.as_slice());
         let frame_bases =
             self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
+        let glyph_reallocated =
+            self.counters.glyph_instance_buffer_reallocations != glyph_allocations;
         self.prepare_image_bind_groups(frame_batches);
         let prepare_us = us_since(prepare_started);
         let encode_started = incular_core::time::Instant::now();

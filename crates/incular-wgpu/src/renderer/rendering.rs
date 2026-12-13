@@ -17,6 +17,15 @@ pub(super) const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 /// groups share one encoder, and 1 ms loses it.
 const SUBMIT_AFTER_US: u32 = 250;
 
+fn glyph_bytes(count: usize, snapped: bool) -> usize {
+    count
+        * if snapped {
+            size_of::<GpuSnappedGlyph>()
+        } else {
+            size_of::<GpuGlyphInstance>()
+        }
+}
+
 impl WgpuRenderer {
     /// The square and rounded pipelines for a rounded-rectangle batch: solid
     /// batches read compact instances.
@@ -33,11 +42,12 @@ impl WgpuRenderer {
             (&self.square_rect_pipeline, &self.rounded_rect_pipeline)
         }
     }
-    fn glyph_pipeline(&self, clear: bool) -> &DeferredPipeline {
-        if clear {
-            &self.clear_text_pipeline
-        } else {
-            &self.text_pipeline
+    fn glyph_pipeline(&self, clear: bool, snapped: bool) -> &DeferredPipeline {
+        match (clear, snapped) {
+            (true, true) => &self.snapped_clear_text_pipeline,
+            (false, true) => &self.snapped_text_pipeline,
+            (true, false) => &self.clear_text_pipeline,
+            (false, false) => &self.text_pipeline,
         }
     }
 
@@ -48,15 +58,6 @@ impl WgpuRenderer {
         self.instance_capacity = required.next_power_of_two();
         self.instances = create_instance_buffer(&self.device, self.instance_capacity);
         self.counters.buffer_reallocations += 1;
-        true
-    }
-    pub(super) fn ensure_glyph_capacity(&mut self, required: usize) -> bool {
-        if required <= self.glyph_instance_capacity {
-            return false;
-        }
-        self.glyph_instance_capacity = required.next_power_of_two();
-        self.glyph_instances = create_glyph_buffer(&self.device, self.glyph_instance_capacity);
-        self.counters.glyph_instance_buffer_reallocations += 1;
         true
     }
     pub(super) fn ensure_image_capacity(&mut self, required: usize) -> bool {
@@ -102,8 +103,12 @@ impl WgpuRenderer {
                 self.counters.buffer_reallocations += 1;
             }
             1 => {
-                self.glyph_instance_capacity = count::<GpuGlyphInstance>(bytes);
-                self.glyph_instances = create_glyph_buffer(device, self.glyph_instance_capacity);
+                // A pass can mix both strides. Size from the packed byte count,
+                // using the smaller of the two geometric growth ladders so a
+                // full affine stream never reserves more than before.
+                let compact = glyph_bytes(count::<GpuSnappedGlyph>(bytes), true);
+                let full = glyph_bytes(count::<GpuGlyphInstance>(bytes), false);
+                self.glyph_instances = create_glyph_buffer(device, compact.min(full));
                 self.counters.glyph_instance_buffer_reallocations += 1;
             }
             2 => {
@@ -197,9 +202,21 @@ impl WgpuRenderer {
                     }
                 }
                 DrawBatch::Glyphs {
-                    clip, instances, ..
+                    clip,
+                    instances,
+                    snapped,
+                    ..
                 } if *clip != ClipState::Empty => {
-                    streams[1].extend_from_slice(bytemuck::cast_slice(instances));
+                    if *snapped {
+                        streams[1].reserve(glyph_bytes(instances.len(), true));
+                        for glyph in instances {
+                            streams[1].extend_from_slice(bytemuck::bytes_of(
+                                &GpuSnappedGlyph::from(glyph),
+                            ));
+                        }
+                    } else {
+                        streams[1].extend_from_slice(bytemuck::cast_slice(instances));
+                    }
                 }
                 DrawBatch::Images {
                     clip, instances, ..
@@ -384,7 +401,7 @@ impl WgpuRenderer {
         for batch in batches.iter() {
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
-                DrawBatch::Glyphs { clear, .. } => self.glyph_pipeline(*clear),
+                DrawBatch::Glyphs { clear, snapped, .. } => self.glyph_pipeline(*clear, *snapped),
                 DrawBatch::Images { filter, .. } => {
                     if filter.is_some() {
                         &self.filtered_image_pipeline
@@ -587,9 +604,10 @@ impl WgpuRenderer {
                         rectangle_offset +=
                             (instances.len() * std::mem::size_of::<GpuInstance>()) as u64;
                     }
-                    DrawBatch::Glyphs { instances, .. } => {
-                        glyph_offset +=
-                            (instances.len() * std::mem::size_of::<GpuGlyphInstance>()) as u64;
+                    DrawBatch::Glyphs {
+                        instances, snapped, ..
+                    } => {
+                        glyph_offset += glyph_bytes(instances.len(), *snapped) as u64;
                     }
                     DrawBatch::Images { instances, .. } => {
                         image_offset +=
@@ -657,13 +675,13 @@ impl WgpuRenderer {
                 }
                 DrawBatch::Glyphs {
                     page,
+                    snapped,
                     clear,
                     instances,
                     ..
                 } if !instances.is_empty() => {
                     let start = glyph_offset;
-                    glyph_offset +=
-                        (instances.len() * std::mem::size_of::<GpuGlyphInstance>()) as u64;
+                    glyph_offset += glyph_bytes(instances.len(), *snapped) as u64;
                     let drawn = self.slots.reaching(instances, scissor);
                     self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
                     if drawn.is_empty() {
@@ -672,7 +690,7 @@ impl WgpuRenderer {
                     let Some(atlas_page) = self.atlas_pages.get(*page) else {
                         continue;
                     };
-                    pass.set_pipeline(self.glyph_pipeline(*clear).get_for(stenciled)?);
+                    pass.set_pipeline(self.glyph_pipeline(*clear, *snapped).get_for(stenciled)?);
                     pass.set_bind_group(0, &atlas_page.bind_group, &[]);
                     if !quad_bound {
                         quad_bound = true;

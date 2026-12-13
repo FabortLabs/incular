@@ -47,6 +47,8 @@ pub struct WgpuRenderer {
     pub(super) rectangle_pipeline: DeferredPipeline,
     pub(super) text_pipeline: DeferredPipeline,
     pub(super) clear_text_pipeline: DeferredPipeline,
+    pub(super) snapped_text_pipeline: DeferredPipeline,
+    pub(super) snapped_clear_text_pipeline: DeferredPipeline,
     pub(super) image_pipeline: DeferredPipeline,
     pub(super) filtered_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
@@ -80,7 +82,6 @@ pub struct WgpuRenderer {
     pub(super) instances: wgpu::Buffer,
     pub(super) instance_capacity: usize,
     pub(super) glyph_instances: wgpu::Buffer,
-    pub(super) glyph_instance_capacity: usize,
     pub(super) image_instances: wgpu::Buffer,
     pub(super) image_instance_capacity: usize,
     pub(super) rounded_rect_instances: wgpu::Buffer,
@@ -404,7 +405,7 @@ impl WgpuRenderer {
         pipelines: Arc<SharedPipelineResources>,
     ) -> Result<Self, RendererError> {
         let instances = create_instance_buffer(&device, 1);
-        let glyph_instances = create_glyph_buffer(&device, 1);
+        let glyph_instances = create_glyph_buffer(&device, size_of::<GpuGlyphInstance>());
         let image_instances = create_image_buffer(&device, 1);
         let rounded_rect_instances = create_rrect_buffer(&device, 1);
         let path_instances = create_path_instance_buffer(&device, 1);
@@ -462,6 +463,8 @@ impl WgpuRenderer {
             rectangle_pipeline: pipelines.rectangle_pipeline.clone(),
             text_pipeline: pipelines.text_pipeline.clone(),
             clear_text_pipeline: pipelines.clear_text_pipeline.clone(),
+            snapped_text_pipeline: pipelines.snapped_text_pipeline.clone(),
+            snapped_clear_text_pipeline: pipelines.snapped_clear_text_pipeline.clone(),
             image_pipeline: pipelines.image_pipeline.clone(),
             filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
@@ -495,7 +498,6 @@ impl WgpuRenderer {
             instances,
             instance_capacity: 1,
             glyph_instances,
-            glyph_instance_capacity: 1,
             image_instances,
             image_instance_capacity: 1,
             rounded_rect_instances,
@@ -628,7 +630,10 @@ impl WgpuRenderer {
             + u64::from(self.square_rect_pipeline.is_created())
             + u64::from(self.solid_rounded_rect_pipeline.is_created())
             + u64::from(self.solid_square_rect_pipeline.is_created());
-        counters.text_pipeline_creations = u64::from(self.text_pipeline.is_created());
+        counters.text_pipeline_creations = u64::from(self.text_pipeline.is_created())
+            + u64::from(self.clear_text_pipeline.is_created())
+            + u64::from(self.snapped_text_pipeline.is_created())
+            + u64::from(self.snapped_clear_text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
         counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())
             + u64::from(self.convex_path_pipeline.is_created())

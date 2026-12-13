@@ -140,6 +140,7 @@ impl Device {
                     Format: match a.format {
                         VertexFormat::Float32 => DXGI_FORMAT_R32_FLOAT,
                         VertexFormat::Float32x2 => DXGI_FORMAT_R32G32_FLOAT,
+                        VertexFormat::Float32x3 => DXGI_FORMAT_R32G32B32_FLOAT,
                         VertexFormat::Float32x4 => DXGI_FORMAT_R32G32B32A32_FLOAT,
                         VertexFormat::Unorm8x4 => DXGI_FORMAT_R8G8B8A8_UNORM,
                         VertexFormat::Uint32 => DXGI_FORMAT_R32_UINT,

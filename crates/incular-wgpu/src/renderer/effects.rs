@@ -110,13 +110,11 @@ impl WgpuRenderer {
             return Ok(());
         }
         let rectangles = count_rectangles(batches);
-        let glyphs = count_glyphs(batches);
         let images = count_images(batches);
         let rounded = count_rounded(batches);
         let paths = count_paths(batches);
         let composites = count_composites(batches);
         self.ensure_rectangle_capacity(rectangles);
-        self.ensure_glyph_capacity(glyphs);
         self.ensure_image_capacity(images);
         self.ensure_composite_capacity(composites);
         if rounded > self.rounded_rect_instance_capacity {
@@ -169,7 +167,6 @@ impl WgpuRenderer {
     ) -> Result<(), RendererError> {
         debug_assert!(!batches.iter().any(batch_reads_destination));
         self.ensure_rectangle_capacity(count_rectangles(batches));
-        self.ensure_glyph_capacity(count_glyphs(batches));
         self.ensure_image_capacity(count_images(batches));
         self.ensure_composite_capacity(count_composites(batches));
         let rounded = count_rounded(batches);

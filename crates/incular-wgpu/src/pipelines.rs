@@ -30,6 +30,35 @@ pub(crate) struct GpuGlyphInstance {
     /// zero outside every slot.
     pub(crate) slot: u32,
 }
+/// Snapped glyphs already occupy device pixels. The affine is identity,
+/// the translation zero and the snap flag one. Keep the baseline in full
+/// precision: a moving slot rounds it again at its new vertical position.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Pod, Zeroable)]
+pub(crate) struct GpuSnappedGlyph {
+    rect: [f32; 4],
+    surface: [f32; 3],
+    uv: [f32; 4],
+    color: [u8; 4],
+    slot: u32,
+}
+
+impl From<&GpuGlyphInstance> for GpuSnappedGlyph {
+    fn from(glyph: &GpuGlyphInstance) -> Self {
+        debug_assert_eq!(glyph.affine, [1., 0., 0., 1.]);
+        debug_assert_eq!(glyph.translation, [0.; 2]);
+        let [width, height, baseline, snapped] = glyph.surface;
+        debug_assert_eq!(snapped, 1.);
+        Self {
+            rect: glyph.rect,
+            surface: [width, height, baseline],
+            uv: glyph.uv,
+            color: glyph.color,
+            slot: glyph.slot,
+        }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuImageInstance {
@@ -457,6 +486,8 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) rectangle_pipeline: DeferredPipeline,
     pub(crate) text_pipeline: DeferredPipeline,
     pub(crate) clear_text_pipeline: DeferredPipeline,
+    pub(crate) snapped_text_pipeline: DeferredPipeline,
+    pub(crate) snapped_clear_text_pipeline: DeferredPipeline,
     pub(crate) image_pipeline: DeferredPipeline,
     pub(crate) filtered_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
@@ -513,6 +544,8 @@ impl SharedPipelineResources {
             &self.rectangle_pipeline,
             &self.text_pipeline,
             &self.clear_text_pipeline,
+            &self.snapped_text_pipeline,
+            &self.snapped_clear_text_pipeline,
             &self.image_pipeline,
             &self.filtered_image_pipeline,
             &self.rounded_rect_pipeline,
@@ -580,6 +613,8 @@ pub(crate) enum PipelineClass {
     Rectangle,
     Text,
     ClearText,
+    SnappedText,
+    SnappedClearText,
     Image,
     FilteredImage,
     RoundedRect,
@@ -652,6 +687,7 @@ pub(crate) enum VertexStreams {
     EffectQuad,
     RectInstances,
     GlyphInstances,
+    SnappedGlyphInstances,
     ImageInstances,
     RRectInstances,
     /// [`GpuSolidRRectInstance`]s, read by the shader's `vs_solid` entry.
@@ -665,6 +701,7 @@ impl VertexStreams {
     /// The shader's vertex entry point that reads these streams.
     pub(crate) const fn vertex_entry(self) -> &'static str {
         match self {
+            Self::SnappedGlyphInstances => "vs_snapped",
             Self::SolidRRectInstances => "vs_solid",
             _ => "vs_main",
         }
@@ -782,6 +819,28 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             streams: VertexStreams::GlyphInstances,
             // With an opaque input, source alpha is precisely the glyph
             // coverage. DstOut multiplies destination by its complement.
+            blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SnappedText,
+            label: "incular snapped text pipeline",
+            shader_module_label: "incular text pipeline",
+            shader: TEXT_SHADER,
+            resources: ResourceSet::GlyphAtlas,
+            streams: VertexStreams::SnappedGlyphInstances,
+            blend: ColorBlend::StraightAlpha,
+            stencil: StencilRequirement::ContentEqualKeep,
+            color_writes: wgpu::ColorWrites::ALL,
+        },
+        PipelineContract {
+            class: PipelineClass::SnappedClearText,
+            label: "incular snapped glyph coverage clear pipeline",
+            shader_module_label: "incular text pipeline",
+            shader: TEXT_SHADER,
+            resources: ResourceSet::GlyphAtlas,
+            streams: VertexStreams::SnappedGlyphInstances,
             blend: ColorBlend::FixedPorterDuff(BlendMode::DstOut),
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
@@ -1200,6 +1259,9 @@ pub(crate) fn stream_layouts(
         VertexStreams::RectInstances => {
             vec![Some(quad_layout()), Some(rectangle_layout())]
         }
+        VertexStreams::SnappedGlyphInstances => {
+            vec![Some(quad_layout()), Some(snapped_glyph_layout())]
+        }
         VertexStreams::GlyphInstances => vec![Some(quad_layout()), Some(glyph_layout())],
         VertexStreams::ImageInstances => vec![Some(quad_layout()), Some(image_layout())],
         VertexStreams::RRectInstances => {
@@ -1329,6 +1391,8 @@ pub(crate) fn create_contract_pipeline(
             PipelineClass::Rectangle
                 | PipelineClass::Text
                 | PipelineClass::ClearText
+                | PipelineClass::SnappedText
+                | PipelineClass::SnappedClearText
                 | PipelineClass::Image
                 | PipelineClass::FilteredImage
                 | PipelineClass::RoundedRect
@@ -1566,6 +1630,8 @@ pub(crate) async fn create_shared_pipeline_resources(
     let rectangle_pipeline = take_pipeline(PipelineClass::Rectangle);
     let text_pipeline = take_pipeline(PipelineClass::Text);
     let clear_text_pipeline = take_pipeline(PipelineClass::ClearText);
+    let snapped_text_pipeline = take_pipeline(PipelineClass::SnappedText);
+    let snapped_clear_text_pipeline = take_pipeline(PipelineClass::SnappedClearText);
     let image_pipeline = take_pipeline(PipelineClass::Image);
     let filtered_image_pipeline = take_pipeline(PipelineClass::FilteredImage);
     let rounded_rect_pipeline = take_pipeline(PipelineClass::RoundedRect);
@@ -1609,6 +1675,8 @@ pub(crate) async fn create_shared_pipeline_resources(
         rectangle_pipeline,
         text_pipeline,
         clear_text_pipeline,
+        snapped_text_pipeline,
+        snapped_clear_text_pipeline,
         image_pipeline,
         filtered_image_pipeline,
         rounded_rect_pipeline,
@@ -1663,7 +1731,7 @@ pub(crate) async fn create_shared_pipeline_resources(
     #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
     crate::deferred_pipeline::warm(&[
         &resources.rectangle_pipeline,
-        &resources.text_pipeline,
+        &resources.snapped_text_pipeline,
         &resources.image_pipeline,
         &resources.solid_square_rect_pipeline,
         &resources.solid_rounded_rect_pipeline,
@@ -1853,6 +1921,23 @@ pub(crate) fn glyph_layout() -> wgpu::VertexBufferLayout<'static> {
         ],
     }
 }
+fn snapped_glyph_layout() -> wgpu::VertexBufferLayout<'static> {
+    wgpu::VertexBufferLayout {
+        array_stride: size_of::<GpuSnappedGlyph>() as u64,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &[
+            f32x4_attr!(GpuSnappedGlyph, rect, 1),
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: std::mem::offset_of!(GpuSnappedGlyph, surface) as u64,
+                shader_location: 4,
+            },
+            f32x4_attr!(GpuSnappedGlyph, uv, 5),
+            unorm8x4_attr!(GpuSnappedGlyph, color, 6),
+            slot_attr!(GpuSnappedGlyph, 7),
+        ],
+    }
+}
 pub(crate) fn image_layout() -> wgpu::VertexBufferLayout<'static> {
     wgpu::VertexBufferLayout {
         array_stride: std::mem::size_of::<GpuImageInstance>() as u64,
@@ -1963,10 +2048,10 @@ pub(crate) fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> 
         mapped_at_creation: false,
     })
 }
-pub(crate) fn create_glyph_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+pub(crate) fn create_glyph_buffer(device: &wgpu::Device, bytes: usize) -> wgpu::Buffer {
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("incular glyph instances"),
-        size: (capacity * std::mem::size_of::<GpuGlyphInstance>()) as u64,
+        size: bytes as u64,
         usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         mapped_at_creation: false,
     })

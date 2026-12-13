@@ -18,6 +18,8 @@ mod built_in_shaders;
 mod clip_geometry;
 #[path = "color_filter_stage.rs"]
 mod color_filter_stage;
+#[path = "compact_glyphs.rs"]
+mod compact_glyphs;
 #[path = "compound_stroke_scan.rs"]
 mod compound_stroke_scan;
 #[path = "convex_clip_coverage.rs"]
