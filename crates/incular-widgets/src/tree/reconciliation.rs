@@ -1403,6 +1403,8 @@ impl WidgetTree {
         self.check_widget_child_keys(None, &widget)?;
         let layers = RenderLayers::create(&mut self.compositor, widget.kind());
         let (kind, insets) = render_context.build(|context| render_configuration(&widget, context));
+        // A new render starts out needing paint.
+        self.paint_marks += 1;
         let render = self.renders.insert(RenderNode {
             parent: None,
             children: Vec::new(),

@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Repainting one child of a long list or column no longer checks every
+  sibling twice. Paint skips the clean children in one pass and, unless
+  something was marked for paint while it ran, rechecks only the children
+  it painted. A frame that repaints one of 1,000 texts in a column takes
+  about 102k instructions instead of 189k; its paint work falls from about
+  126k to 40k (callgrind, `crates/incular-runtime/benches/frame_phases.rs`).
 - Pointer events over a scroll view built from slivers no longer cost a
   pass over every row. Each hit test re-derived the viewport's sliver paint
   order, scanning all children and, with more than one sliver, copying and
