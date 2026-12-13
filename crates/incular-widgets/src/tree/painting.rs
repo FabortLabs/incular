@@ -1811,33 +1811,29 @@ impl WidgetTree {
             subtree_hit: true,
             ..RawHitResult::default()
         };
-        let (child_hit, mut target) = match self.indexed_hit_order(
-            id,
-            node,
-            hit_children.len(),
-            children_point - child_origin,
-        ) {
-            Some(order) => self.collect_pointer_hit_children(
-                id,
-                order,
-                node.wheel_state(),
-                children_point,
-                child_origin,
-                want_target,
-                precise,
-                &mut result,
-            ),
-            None => self.collect_pointer_hit_children(
-                id,
-                hit_children.rev(),
-                node.wheel_state(),
-                children_point,
-                child_origin,
-                want_target,
-                precise,
-                &mut result,
-            ),
-        };
+        let (child_hit, mut target) =
+            match self.indexed_hit_order(id, node, &hit_children, children_point, child_origin) {
+                Some(order) => self.collect_pointer_hit_children(
+                    id,
+                    order,
+                    node.wheel_state(),
+                    children_point,
+                    child_origin,
+                    want_target,
+                    precise,
+                    &mut result,
+                ),
+                None => self.collect_pointer_hit_children(
+                    id,
+                    hit_children.rev(),
+                    node.wheel_state(),
+                    children_point,
+                    child_origin,
+                    want_target,
+                    precise,
+                    &mut result,
+                ),
+            };
         let local = point - current;
         let span_hit = if result.accepts_hit {
             None
@@ -3416,17 +3412,19 @@ impl WidgetTree {
         };
         let hit_children = self.hit_children(id, node);
         let children_point = self.matrix_scroll_child_point(node, point, current, child_origin);
-        let child_hit = match self.indexed_hit_order(
-            id,
-            node,
-            hit_children.len(),
-            children_point - child_origin,
-        ) {
-            Some(order) => self.hit_test_children(id, node, order, children_point, child_origin),
-            None => {
-                self.hit_test_children(id, node, hit_children.rev(), children_point, child_origin)
-            }
-        };
+        let child_hit =
+            match self.indexed_hit_order(id, node, &hit_children, children_point, child_origin) {
+                Some(order) => {
+                    self.hit_test_children(id, node, order, children_point, child_origin)
+                }
+                None => self.hit_test_children(
+                    id,
+                    node,
+                    hit_children.rev(),
+                    children_point,
+                    child_origin,
+                ),
+            };
         if child_hit.is_some() {
             return child_hit;
         }
@@ -3874,8 +3872,8 @@ impl WidgetTree {
 
     /// The children of `node` (`children`, from [`Self::hit_children`]) that
     /// can take a hit at `point`, given in the children's coordinate space,
-    /// last painted first; `None` when every child must be visited. A long
-    /// Flex visits only the children its [`ChildHitIndex`] places under the
+    /// last painted first; `None` when every child must be visited. An indexed
+    /// layout visits only the children its [`ChildHitIndex`] places under the
     /// point, plus those that can be hit outside their box.
     ///
     /// Callers walk the plain child list on `None` rather than through one
@@ -3888,30 +3886,45 @@ impl WidgetTree {
         &self,
         id: RenderObjectId,
         node: &'a RenderNode,
-        children: usize,
+        children: &HitChildren<'_>,
         point: Offset,
+        origin: Offset,
     ) -> Option<impl Iterator<Item = RenderObjectId> + 'a> {
-        if children < super::hit_index::MIN_INDEXED_CHILDREN {
+        if children.len() < super::hit_index::MIN_INDEXED_CHILDREN {
             return None;
         }
+        // Local subtraction must agree with the real walk, which adds
+        // child offsets to the origin before subtracting. At large world
+        // coordinates f32 rounding can exceed the index's one-pixel pad.
+        if origin.x.abs() > 1_048_576. || origin.y.abs() > 1_048_576. {
+            return None;
+        }
+        let point = point - origin;
         self.child_hit_index(id, node, children)?
             .candidates(point.x, point.y)
             .map(|candidates| candidates.map(|index| node.children[index]))
     }
 
-    /// The index over a long Flex's children, built on first use, or `None`
-    /// when `children` are not its whole child list in child order: grafted
-    /// popups and wheel projections place children elsewhere.
+    /// Only use the index for the exact, unprojected render child list.
+    /// Even a permutation of the same length can have different hit order.
     fn child_hit_index<'a>(
         &self,
         id: RenderObjectId,
         node: &'a RenderNode,
-        children: usize,
+        children: &HitChildren<'_>,
     ) -> Option<&'a super::hit_index::ChildHitIndex> {
-        let RenderKind::Flex { flex, .. } = node.object.kind() else {
-            return None;
+        let horizontal = match node.object.kind() {
+            RenderKind::Flex { flex, .. } => Some(flex.direction == Axis::Horizontal),
+            RenderKind::ListBody { direction } => Some(direction.axis().is_horizontal()),
+            RenderKind::Wrap { .. }
+            | RenderKind::Table { .. }
+            | RenderKind::Stack { .. }
+            | RenderKind::OverflowBar { .. }
+            | RenderKind::CustomLayout { .. } => None,
+            _ => return None,
         };
-        if children != node.children.len()
+        if children.slots.is_some()
+            || !std::ptr::eq(children.children.as_ref(), node.children.as_slice())
             || node.wheel_state().is_some()
             || self
                 .rendered_overlay_spaces
@@ -3920,52 +3933,49 @@ impl WidgetTree {
         {
             return None;
         }
-        let horizontal = flex.direction == Axis::Horizontal;
         Some(node.hit_index.get_or_init(|| {
-            let children = node
-                .children
-                .iter()
-                .map(|&child| self.child_hit_extent(child, horizontal));
-            // An index dropped by an invalidation lends its buffers.
-            match self.spare_hit_index.take() {
-                Some(mut index) => {
-                    index.rebuild(horizontal, children);
-                    index
-                }
-                None => Box::new(super::hit_index::ChildHitIndex::build(horizontal, children)),
-            }
+            let mut index = self.spare_hit_index.take().unwrap_or_default();
+            index.rebuild(
+                horizontal,
+                node.children
+                    .iter()
+                    .map(|&child| self.child_hit_bounds(child, 0)),
+            );
+            index
         }))
     }
 
-    /// `child`'s layout box along its parent's main axis, or `None` when it
-    /// can take hits outside that box.
-    ///
-    /// A layout builder with one child (every component's root) spans its
-    /// own box and its child's: a component builder hit-tests through its
-    /// synthetic box, so its child decides where it can be hit.
-    /// [`Self::invalidate_child_hit_index`] drops the index above such a
-    /// builder when its child moves.
-    fn child_hit_extent(&self, child: RenderObjectId, horizontal: bool) -> Option<(f32, f32)> {
+    /// A superset of the points accepted by the bounds check in
+    /// `misses_outside_bounds`. Moving transforms and projections can
+    /// change without layout, so never cull them here. Positioned and
+    /// synthetic builder nodes can delegate beyond their own box; include
+    /// that child and propagate invalidations through both wrappers.
+    fn child_hit_bounds(
+        &self,
+        child: RenderObjectId,
+        depth: usize,
+    ) -> Option<super::hit_index::Bounds> {
         let node = self.renders.get(child.0)?;
         let kind = node.object.kind();
         if matches!(
             kind,
-            RenderKind::Positioned { .. }
-                | RenderKind::Translate { .. }
-                | RenderKind::PersistentHeader { .. }
-                | RenderKind::Follower { .. }
+            RenderKind::Translate { .. } | RenderKind::PersistentHeader { .. }
         ) || delegates_transformed_hits(kind)
             || self.precise_sliver_placement(child, node).is_some()
         {
             return None;
         }
-        let (start, size) = if horizontal {
-            (node.offset.x, node.size.width)
-        } else {
-            (node.offset.y, node.size.height)
-        };
-        if !matches!(kind, RenderKind::LayoutBuilder) {
-            return Some((start, size));
+        let bounds = super::hit_index::Bounds::new(
+            node.offset.x,
+            node.offset.y,
+            node.size.width,
+            node.size.height,
+        )?;
+        if !matches!(
+            kind,
+            RenderKind::LayoutBuilder | RenderKind::Positioned { .. }
+        ) {
+            return Some(bounds);
         }
         let [inner] = node.children[..] else {
             return None;
@@ -3973,10 +3983,12 @@ impl WidgetTree {
         if self.measured_overlay_slots.contains_key(&child) {
             return None;
         }
-        let (inner_start, inner_size) = self.child_hit_extent(inner, horizontal)?;
-        let lowest = start.min(start + inner_start);
-        let highest = (start + size).max(start + inner_start + inner_size);
-        Some((lowest, highest - lowest))
+        // Bound both recursive work and accumulated placement rounding.
+        // Beyond this, visiting the wrapper is safer than narrowing it.
+        if depth >= 8 || node.offset.x.abs() > 65_536. || node.offset.y.abs() > 65_536. {
+            return None;
+        }
+        bounds.with_child(self.child_hit_bounds(inner, depth + 1)?)
     }
 
     /// Children in paint order, hit-tested in reverse. Sliver viewports paint

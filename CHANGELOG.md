@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Pointer hit testing now skips distant children in long ListBody layouts
+  and large Wrap, Stack, Table, OverflowBar and custom layouts. It keeps
+  reverse paint order and falls back to the ordinary walk for dense overlap
+  or projected children.
+
 - Repainting one child of a long list or column no longer checks every
   sibling twice. Paint skips the clean children in one pass and, unless
   something was marked for paint while it ran, rechecks only the children

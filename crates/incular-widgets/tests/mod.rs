@@ -1302,6 +1302,8 @@ mod sliver_paint_order;
 mod sliver_semantics;
 #[path = "snap_headers.rs"]
 mod snap_headers;
+#[path = "spatial_hit_index.rs"]
+mod spatial_hit_index;
 #[path = "spell_check.rs"]
 mod spell_check;
 #[path = "stack_layout.rs"]
