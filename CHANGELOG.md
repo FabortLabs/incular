@@ -9,7 +9,8 @@ a version and date when publishing.
   controls now caches bounds for the band scan and stops once further
   controls cannot overlap. Ordering 1,024 staggered fields was about 24×
   faster in the focus reading-order benchmark. Forms with separate rows
-  keep their existing fast path.
+  keep their existing fast path. NaN coordinates no longer cause sort
+  panics on long lists.
 - Pointer events over a scroll view built from slivers no longer cost a
   pass over every row. Each hit test re-derived the viewport's sliver paint
   order, scanning all children and, with more than one sliver, copying and

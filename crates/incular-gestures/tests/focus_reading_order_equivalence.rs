@@ -179,3 +179,25 @@ fn staggered_layouts_match_the_repeated_band_pick() {
         assert_matches(staggered(&mut rng));
     }
 }
+
+/// NaNs tie with every coordinate. A comparison sort of a whole run with
+/// those ties is not a total order, and can panic on longer lists.
+#[test]
+fn unordered_coordinates_preserve_registration_barriers() {
+    let nan = f32::NAN;
+    let inf = f32::INFINITY;
+    let positions = [
+        83., 5., 55., 67., 62., 3., 66., 69., 68., 85., nan, 39., 14., 53., 1., 10., nan, 9., 33.,
+        66., 52., 23., 3., 25., nan, 30., 38., inf, 89., 18., 96.,
+    ];
+    let expected = [
+        5, 1, 2, 4, 6, 3, 8, 7, 0, 9, 10, 14, 15, 12, 11, 13, 16, 22, 17, 21, 23, 18, 20, 19, 24,
+        29, 25, 26, 28, 30, 27,
+    ];
+    // Empty heights isolate vertical ordering; a single band isolates lefts.
+    let items: Vec<_> = (0..positions.len()).collect();
+    let vertical = reading_order_by(items.clone(), |&i| rect(0., positions[i], 1., 0.));
+    assert_eq!(vertical, expected);
+    let horizontal = reading_order_by(items, |&i| rect(positions[i], 0., 1., 1.));
+    assert_eq!(horizontal, expected);
+}
