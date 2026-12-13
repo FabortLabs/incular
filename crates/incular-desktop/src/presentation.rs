@@ -12,6 +12,7 @@ pub(crate) fn present_window(
     application: &mut Application,
     state: &mut NativeWindowState,
     list: DisplayList,
+    started: incular_core::time::Instant,
     #[cfg(feature = "devtools")] frame: incular_runtime::FrameStats,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
 ) -> bool {
@@ -19,7 +20,7 @@ pub(crate) fn present_window(
     state
         .surface
         .set_draw_attribution(devtools.streams_frames());
-    let outcome = state.surface.present(application, list);
+    let outcome = state.surface.present_at(application, list, started);
     if matches!(outcome, PresentOutcome::Queued) {
         #[cfg(feature = "devtools")]
         state.pending_frames.push_back(frame);

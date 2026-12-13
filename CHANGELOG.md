@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Ahead-of-scroll glyph preparation now yields to late and queued frames,
+  resuming unfinished work when time is available. Visible text still draws
+  immediately.
+
 - Desktop, Android and iOS memory warnings now release regenerable GPU and
   renderer caches as well as retained CPU assets. Live images and submitted
   captures remain valid, and configured cache limits survive warnings.

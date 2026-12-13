@@ -15,6 +15,56 @@
 use super::*;
 use incular_painting::{GlyphRun, PREFETCH_MARGIN};
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Scheduling of speculative work **after** the visible frame. The deadline
+/// includes time spent in the UI and compositor queue. It never cancels or
+/// delays the visible draw. The renderer yields between units of work, not
+/// inside one rasterization or the upload of masks already admitted.
+#[derive(Clone, Copy, Debug)]
+pub struct PrefetchBudget<'a> {
+    deadline: Option<Instant>,
+    queued: Option<&'a AtomicUsize>,
+}
+
+impl PrefetchBudget<'_> {
+    /// Allow speculation only until this instant. An expired deadline
+    /// disables it for this frame, without losing the pending cursor.
+    #[must_use]
+    pub const fn until(deadline: Instant) -> Self {
+        Self {
+            deadline: Some(deadline),
+            queued: None,
+        }
+    }
+
+    /// Yield as soon as another visible frame is waiting on this compositor.
+    /// The count excludes the frame currently being rendered.
+    #[must_use]
+    pub const fn yield_to(self, queued: &AtomicUsize) -> PrefetchBudget<'_> {
+        PrefetchBudget {
+            deadline: self.deadline,
+            queued: Some(queued),
+        }
+    }
+
+    pub(super) fn for_surface(native: bool) -> Self {
+        // Direct native callers without a host clock assume 60 Hz.
+        // Offline headless rendering has no refresh deadline.
+        Self {
+            deadline: native.then(|| Instant::now() + Duration::from_millis(16)),
+            queued: None,
+        }
+    }
+
+    fn exhausted(self) -> bool {
+        self.queued
+            .is_some_and(|count| count.load(Ordering::Relaxed) != 0)
+            || self
+                .deadline
+                .is_some_and(|deadline| Instant::now() >= deadline)
+    }
+}
 
 /// Masks one frame rasterizes ahead at most: about two rows of new text,
 /// a small fraction of a frame next to the rasterization it saves.
@@ -24,12 +74,18 @@ const PREFETCH_MASKS_PER_FRAME: usize = 48;
 /// prefetch set whose glyphs are all resident stays cheap to re-walk.
 const PREFETCH_LOOKUPS_PER_FRAME: usize = 2048;
 
+/// Non-text paint commands also cost time; limit walks even with a
+/// coarse browser clock or an unpaced headless target.
+const PREFETCH_COMMANDS_PER_FRAME: usize = 2048;
+
 /// The pass's state, kept across frames so it can resume.
 #[derive(Default)]
 pub(super) struct GlyphPrefetch {
     /// Whether lowering notes the runs it culls: only while lowering a
     /// frame's scene, not effect or capture content.
     noting: bool,
+    noted: usize,
+    scale: u32,
     /// Runs the last lowering culled within the margin, as drawn.
     culled: Vec<(Arc<GlyphRun>, Transform)>,
     /// Next culled run, and the next glyph in it.
@@ -48,12 +104,20 @@ impl GlyphPrefetch {
     /// Starts noting the runs the scene lowering about to begin culls.
     pub(super) fn begin_lowering(&mut self) {
         self.noting = true;
-        self.culled.clear();
-        self.culled_cursor = (0, 0);
+        self.noted = 0;
+        // Recheck a finished set on the next full lowering: atlas pages
+        // may have been evicted in the meantime. Never rewind a partial run.
+        if self.culled_cursor.0 == self.culled.len() {
+            self.culled_cursor = (0, 0);
+        }
     }
 
     pub(super) fn end_lowering(&mut self) {
         self.noting = false;
+        self.culled.truncate(self.noted);
+        if self.culled_cursor.0 >= self.noted {
+            self.culled_cursor = (self.noted, 0);
+        }
     }
 
     /// Notes `run`, which lowering culled against `clip` or `target`, when
@@ -66,10 +130,21 @@ impl GlyphPrefetch {
         target: Rect,
     ) {
         if self.noting
-            && self.culled.len() < PREFETCH_LIMIT_RUNS
+            && self.noted < PREFETCH_LIMIT_RUNS
             && !glyph_run_beyond(run, transform, clip, target, PREFETCH_MARGIN)
         {
-            self.culled.push((Arc::clone(run), transform));
+            // Keep a partial run across re-lowering if its prefix is
+            // unchanged. Otherwise revisit the first changed placement.
+            if let Some((old, placement)) = self.culled.get_mut(self.noted) {
+                if !Arc::ptr_eq(old, run) || *placement != transform {
+                    self.culled_cursor = self.culled_cursor.min((self.noted, 0));
+                    *old = Arc::clone(run);
+                    *placement = transform;
+                }
+            } else {
+                self.culled.push((Arc::clone(run), transform));
+            }
+            self.noted += 1;
         }
     }
 }
@@ -78,16 +153,18 @@ impl GlyphPrefetch {
 const PREFETCH_LIMIT_RUNS: usize = 256;
 
 /// What is left of one frame's prefetch budget.
-struct Budget {
+struct Budget<'a> {
+    schedule: PrefetchBudget<'a>,
+    commands: usize,
     masks: usize,
     lookups: usize,
     /// The atlas refused a placement: it is full until something evicts.
     full: bool,
 }
 
-impl Budget {
+impl Budget<'_> {
     fn spent(&self) -> bool {
-        self.full || self.masks == 0 || self.lookups == 0
+        self.full || self.masks == 0 || self.lookups == 0 || self.schedule.exhausted()
     }
 }
 
@@ -95,10 +172,21 @@ impl WgpuRenderer {
     /// Rasterizes masks for text just outside the clips of the scene `list`
     /// last presented, within a per-frame budget; see the module docs.
     /// Returns how many masks it rasterized.
-    pub(super) fn prefetch_glyphs(&mut self, list: &DisplayList, scale: f32) -> usize {
+    pub(super) fn prefetch_glyphs(
+        &mut self,
+        list: &DisplayList,
+        scale: f32,
+        schedule: PrefetchBudget<'_>,
+    ) -> usize {
         let mut state = std::mem::take(&mut self.glyph_prefetch);
         state.pinned.clear();
+        if state.scale != scale.to_bits() {
+            state.scale = scale.to_bits();
+            state.culled_cursor = (0, 0);
+        }
         let mut budget = Budget {
+            schedule,
+            commands: PREFETCH_COMMANDS_PER_FRAME,
             masks: PREFETCH_MASKS_PER_FRAME,
             lookups: PREFETCH_LOOKUPS_PER_FRAME,
             full: false,
@@ -124,16 +212,18 @@ impl WgpuRenderer {
             state.picture_cursor = (0, 0, 0);
             state.transforms.clear();
         }
-        'pictures: while !budget.spent() {
+        'pictures: while state.picture_cursor.0 < pictures.len() && !budget.spent() {
             let (picture, command, glyph) = &mut state.picture_cursor;
-            let Some(prefetch) = pictures.get(*picture) else {
-                break;
-            };
+            let prefetch = &pictures[*picture];
             if state.transforms.is_empty() {
                 state.transforms.push(prefetch.transform());
             }
             let commands = prefetch.picture().commands();
             while let Some(paint) = commands.get(*command) {
+                if budget.commands == 0 || budget.spent() {
+                    break 'pictures;
+                }
+                budget.commands -= 1;
                 let top = *state.transforms.last().expect("picture transform pushed");
                 match paint {
                     PaintCommand::PushTransform { transform } => {
@@ -178,9 +268,12 @@ impl WgpuRenderer {
         transform: Transform,
         scale: f32,
         next: &mut usize,
-        budget: &mut Budget,
+        budget: &mut Budget<'_>,
         pinned: &mut HashSet<u16>,
     ) -> bool {
+        if budget.spent() {
+            return false;
+        }
         let surface = GlyphSurface {
             transform,
             width: self.target_width as f32,
