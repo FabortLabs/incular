@@ -9,7 +9,10 @@ use incular_animation::scheduler::{Priority, schedule_async_task};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ImageStream;
-use crate::{ImageChunkEvent, ImageError, ImageHandle, ImageSource, finite_positive_or_one};
+use crate::{
+    ImageChunkEvent, ImageError, ImageHandle, ImageResizeOptions, ImageSource,
+    finite_positive_or_one,
+};
 
 /// Maximum encoded response body accumulated for an image. Decoded output
 /// also passes the image decoder's independent allocation checks.
@@ -110,7 +113,7 @@ impl NetworkImageRequest {
         client: &dyn NetworkImageHttpClient,
         mut progress: impl FnMut(ImageChunkEvent),
     ) -> Result<ImageHandle, ImageError> {
-        self.load_events(client, |event| {
+        self.load_events(client, None, |event| {
             progress(event);
             Ok(())
         })
@@ -128,7 +131,7 @@ impl NetworkImageRequest {
         client: Arc<dyn NetworkImageHttpClient>,
         submit: impl FnOnce(NetworkImageJob) -> Result<(), ImageError>,
     ) -> ImageStream {
-        let (stream, pending) = self.prepare_resolution(client);
+        let (stream, pending) = self.prepare_resolution(client, None);
         pending.submit(submit);
         stream
     }
@@ -137,6 +140,7 @@ impl NetworkImageRequest {
     pub(crate) fn prepare_resolution(
         &self,
         client: Arc<dyn NetworkImageHttpClient>,
+        resize: Option<ImageResizeOptions>,
     ) -> (ImageStream, PendingNetworkImageJob) {
         let owner = std::thread::current().id();
         let (stream, completion) = ImageStream::loading();
@@ -195,7 +199,7 @@ impl NetworkImageRequest {
                 ))));
                 return;
             }
-            let result = request.load_events(client.as_ref(), |event| {
+            let result = request.load_events(client.as_ref(), resize, |event| {
                 worker
                     .blocking_send(Delivery::Progress(event))
                     .map_err(|_| ImageError::Io("network image progress consumer stopped".into()))
@@ -205,9 +209,10 @@ impl NetworkImageRequest {
         (stream, PendingNetworkImageJob { job, errors: send })
     }
 
-    fn load_events(
+    pub(crate) fn load_events(
         &self,
         client: &dyn NetworkImageHttpClient,
+        resize: Option<ImageResizeOptions>,
         mut progress: impl FnMut(ImageChunkEvent) -> Result<(), ImageError>,
     ) -> Result<ImageHandle, ImageError> {
         let NetworkImageResponse {
@@ -257,7 +262,8 @@ impl NetworkImageRequest {
                 uri: self.uri.clone(),
             });
         }
-        let mut image = ImageHandle::decode(&bytes, ImageSource::Network(self.uri.clone()))?;
+        let mut image =
+            ImageHandle::decode_variant(&bytes, ImageSource::Network(self.uri.clone()), resize)?;
         image.set_decoded_scale(self.scale());
         Ok(image)
     }

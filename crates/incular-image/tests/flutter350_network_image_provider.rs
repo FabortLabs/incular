@@ -445,3 +445,39 @@ fn nested_debug_scopes_restore_the_original_pending_job_after_an_unwind() {
     assert_eq!(outer.retained(), (1, 4));
     assert_eq!(inner.retained(), (1, 4));
 }
+
+#[test]
+fn network_thumbnail_decodes_on_worker_and_shares_its_own_cache_key() {
+    use super::thumbnail::{check_mean, stripes};
+    let response = || {
+        let jpeg = stripes(256, 128);
+        Ok(NetworkImageResponse::new(
+            200,
+            Some(jpeg.len() as u64),
+            [Ok(jpeg)].into_iter(),
+        ))
+    };
+    let client = Client::new([response(), response()]);
+    let owner = Executor::default();
+    let loader = owner.loader(client.clone());
+    let request = NetworkImageRequest::new(URL);
+    let provider = loader.image(request.clone());
+    let cfg = ImageConfiguration::empty();
+    let variant = ResizeImage::new(provider, Some(32), None);
+    check_mean(&variant.load().unwrap());
+    let stream = variant.resolve(&cfg);
+    assert_eq!(stream, variant.resolve(&cfg));
+    finish(&stream);
+    owner.join();
+    let ImageLoadState::Ready(image) = stream.state() else {
+        panic!("expected network thumbnail")
+    };
+    check_mean(&image);
+    assert_eq!(
+        image.source(),
+        &incular_image::ImageSource::Network(URL.into())
+    );
+    assert_eq!(variant.resolve_cached(&cfg, None), Some(stream));
+    assert!(!loader.contains_request(&request));
+    assert_eq!(client.calls(), 2);
+}

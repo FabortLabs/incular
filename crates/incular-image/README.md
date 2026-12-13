@@ -40,3 +40,35 @@ The UI's `BundleImageCache` deduplicates pending loads and keeps recently
 decoded bundle and hosted file images within independent count and byte limits.
 A runtime memory-pressure message drops those retained entries. It does not
 invalidate image handles already in use.
+
+## Thumbnail decoding
+
+For ordinary baseline YCbCr JPEGs, `ResizeImage` can decode directly at
+1/8, 1/4 or 1/2 resolution before resampling to the physical target.
+Both axes must fit. The original dimensions still have to pass the full
+decode limits. Reduced inverse DCT averages detail within blocks, so the
+pixels need not equal a bilinear resize of the full image. The normal
+decoder still handles progressive JPEGs, non-normal or ambiguous EXIF
+orientation, color profiles, other formats, upscales and full-size reads.
+Memory providers retain eligible variants and full frames separately under
+one bounded budget. Evicting the source evicts its variants.
+
+To profile a photo, run the following from the workspace root. The example
+uses the JPEG dependency's benchmark input, resized and re-encoded with
+ImageMagick to exercise the 4:2:0 camera-photo path. Any local JPEG works.
+
+```sh
+cargo build --release -j1 -p incular-image --example thumbnail_profile
+photo=$(echo "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/jpeg-decoder-0.3.2/benches/large_image.jpg)
+mkdir -p .tmp
+convert -limit thread 1 "$photo" -resize '4032x3024^' -gravity center -extent 4032x3024 -strip -sampling-factor 2x2 -quality 90 .tmp/photo.jpg
+for mode in pair baseline variant original warm-baseline warm-variant; do
+  cargo run --quiet --release -p incular-image --example thumbnail_profile -- .tmp/photo.jpg 320 "$mode"
+done
+cargo run --quiet --release -p incular-image --example thumbnail_profile -- "$photo" 2048 pair
+```
+
+The pair alternates full decode plus resize with size-aware loading.
+Compare separate processes for Linux peak RSS, not the pair's combined
+peak. The warm modes reuse provider caches. The final near-source-size
+control exercises the ordinary decoder on both sides.

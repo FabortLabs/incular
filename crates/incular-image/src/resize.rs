@@ -141,7 +141,14 @@ impl ImageResizeOptions {
         configuration: &ImageConfiguration,
     ) -> Result<ImageHandle, ImageError> {
         let source = (image.decoded().width(), image.decoded().height());
-        let (width, height) = self.target_size(source, configuration)?;
+        Self::resize_to(image, self.target_size(source, configuration)?)
+    }
+
+    pub(super) fn resize_to(
+        image: ImageHandle,
+        (width, height): (u32, u32),
+    ) -> Result<ImageHandle, ImageError> {
+        let source = (image.decoded().width(), image.decoded().height());
         if (width, height) == source {
             return Ok(image);
         }
