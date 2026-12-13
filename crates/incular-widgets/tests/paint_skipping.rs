@@ -207,14 +207,22 @@ fn several_controls_repaint_and_leave_nothing_pending() {
             .set_button_interaction(button, Some(true), None, None)
             .expect("hover");
     }
-    let (_, paints) = scene.assert_incremental(5 * PATH_VISITS);
-    assert!(paints >= 5, "each hovered control repaints");
-
-    // Every visited parent saw its children finish: the next frame enters
-    // nothing.
     let before = scene.tree.diagnostics();
-    let _ = scene.frame();
+    let incremental = scene.frame();
     let after = scene.tree.diagnostics();
-    assert_eq!(after.paint_visits, before.paint_visits);
-    assert_eq!(after.paints, before.paints);
+    assert!(after.paint_visits - before.paint_visits <= 5 * PATH_VISITS);
+    assert!(after.paints - before.paints >= 5, "each control repaints");
+    scene.tree.verify_invariants().expect("tree invariants");
+
+    // Check the very next frame before forcing a full repaint, which would
+    // otherwise clear any work left pending by the incremental walk.
+    assert_eq!(scene.frame(), incremental);
+    let idle = scene.tree.diagnostics();
+    assert_eq!(idle.paint_visits, after.paint_visits);
+    assert_eq!(idle.paints, after.paints);
+    assert_eq!(
+        incremental,
+        scene.full_repaint(),
+        "skipped subtrees went stale"
+    );
 }
