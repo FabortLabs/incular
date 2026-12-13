@@ -179,6 +179,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                 },
             ),
             DrawBatch::Glyphs {
+                snapped,
                 clear,
                 page,
                 clip,
@@ -190,6 +191,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                 |batches, instance| append_glyph(batches, *clip, *clear, *page, instance),
                 |last, rest| match last {
                     DrawBatch::Glyphs {
+                        snapped: all_snapped,
                         clear: old_clear,
                         page: old_page,
                         clip: old_clip,
@@ -202,6 +204,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                             .first()
                             .is_none_or(|glyph| same_slot(instances, glyph.slot)) =>
                     {
+                        *all_snapped &= *snapped;
                         bounds.extend(coverage);
                         instances.extend_from_slice(rest);
                         true

@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Pixel-snapped text now uploads 52 instead of 80 bytes per glyph. Mixed
+  and transformed draws keep the full affine layout without splitting
+  atlas batches or reducing position or texture-coordinate precision.
+
 - Small JPEG variants requested through `ResizeImage` can now decode at
   reduced resolution instead of expanding the entire photo. Eligible
   thumbnails average fine detail within JPEG blocks; their pixels can
