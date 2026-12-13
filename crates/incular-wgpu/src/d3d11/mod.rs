@@ -61,7 +61,7 @@ pub(crate) fn open_device() -> Result<(Instance, Adapter, Device, Queue), Render
             D3D11CreateDevice(
                 adapter,
                 kind,
-                None,
+                windows::Win32::Foundation::HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 Some(&[D3D_FEATURE_LEVEL_11_0]),
                 D3D11_SDK_VERSION,
