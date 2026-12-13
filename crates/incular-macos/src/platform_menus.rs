@@ -8,7 +8,7 @@ use incular_widgets::{
 };
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
+use objc2::{DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSMenu, NSMenuDelegate, NSMenuItem};
 use objc2_foundation::{MainThreadMarker, NSObject, NSObjectProtocol, NSString};
 use std::{
@@ -21,32 +21,26 @@ struct DispatcherIvars {
     messages: Rc<RefCell<VecDeque<NativeMenuMessage<usize>>>>,
 }
 
-declare_class!(
-    struct PlatformMenuDispatcher;
-
+define_class!(
     // SAFETY:
     // - NSObject has no additional subclassing requirements.
     // - AppKit targets/delegates are main-thread-only objects.
     // - The dispatcher owns only ordinary Rust ivars and implements no custom
     //   deallocation contract.
-    unsafe impl ClassType for PlatformMenuDispatcher {
-        type Super = NSObject;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IncularPlatformMenuDispatcher";
-    }
-
-    impl DeclaredClass for PlatformMenuDispatcher {
-        type Ivars = DispatcherIvars;
-    }
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularPlatformMenuDispatcher"]
+    #[ivars = DispatcherIvars]
+    struct PlatformMenuDispatcher;
 
     unsafe impl NSObjectProtocol for PlatformMenuDispatcher {}
 
-    unsafe impl PlatformMenuDispatcher {
-        #[method(incularMenuItemSelected:)]
+    impl PlatformMenuDispatcher {
+        #[unsafe(method(incularMenuItemSelected:))]
         fn selected(&self, sender: &NSMenuItem) {
-            // SAFETY: AppKit invokes this action with the NSMenuItem whose tag
+            // AppKit invokes this action with the NSMenuItem whose tag
             // was assigned from the generation-safe native command registry.
-            let tag = unsafe { sender.tag() };
+            let tag = sender.tag();
             if let Ok(command) = u32::try_from(tag) {
                 self.ivars()
                     .messages
@@ -57,7 +51,7 @@ declare_class!(
     }
 
     unsafe impl NSMenuDelegate for PlatformMenuDispatcher {
-        #[method(menuWillOpen:)]
+        #[unsafe(method(menuWillOpen:))]
         fn menu_will_open(&self, menu: &NSMenu) {
             self.ivars()
                 .messages
@@ -65,7 +59,7 @@ declare_class!(
                 .push_back(NativeMenuMessage::Opened(menu as *const NSMenu as usize));
         }
 
-        #[method(menuDidClose:)]
+        #[unsafe(method(menuDidClose:))]
         fn menu_did_close(&self, menu: &NSMenu) {
             self.ivars()
                 .messages
@@ -83,7 +77,7 @@ impl PlatformMenuDispatcher {
         let this = mtm.alloc().set_ivars(DispatcherIvars { messages });
         // SAFETY: NSObject's designated init is valid for this subclass after
         // the Rust ivars have been initialized.
-        unsafe { msg_send_id![super(this), init] }
+        unsafe { msg_send![super(this), init] }
     }
 }
 
@@ -298,16 +292,12 @@ fn capture_baseline_main_menu(
     application: &NSApplication,
     mtm: MainThreadMarker,
 ) -> BaselineMainMenu {
-    // SAFETY: queried synchronously on AppKit's main thread. Winit normally
-    // initializes the standard application menu before native windows mount.
-    let original = unsafe { application.mainMenu() };
+    let original = application.mainMenu();
     let root = original.clone().unwrap_or_else(|| {
         let title = NSString::from_str("");
-        // SAFETY: creating a detached NSMenu on the main thread is valid.
-        unsafe { NSMenu::initWithTitle(mtm.alloc(), &title) }
+        NSMenu::initWithTitle(mtm.alloc(), &title)
     });
-    // SAFETY: `root` is a live retained NSMenu on the main thread.
-    let original_item_count = usize::try_from(unsafe { root.numberOfItems() }).unwrap_or(0);
+    let original_item_count = usize::try_from(root.numberOfItems()).unwrap_or(0);
     BaselineMainMenu {
         original,
         root,
@@ -319,13 +309,11 @@ fn remove_owned_top_level_items(root: &NSMenu, original_item_count: usize) {
     // Remove from the end so every original item keeps its exact index and
     // identity. Incular owns only entries appended after the captured baseline.
     loop {
-        // SAFETY: main-thread-only menu query.
-        let count = usize::try_from(unsafe { root.numberOfItems() }).unwrap_or(0);
+        let count = usize::try_from(root.numberOfItems()).unwrap_or(0);
         if count <= original_item_count {
             break;
         }
-        // SAFETY: `count - 1` is an existing Incular-owned item index.
-        unsafe { root.removeItemAtIndex(isize::try_from(count - 1).expect("NSMenu index fits")) };
+        root.removeItemAtIndex(isize::try_from(count - 1).expect("NSMenu index fits"));
     }
 }
 
@@ -379,12 +367,9 @@ fn build_menu_item(
     let item = unsafe {
         NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &title, action, &key)
     };
-    // SAFETY: main-thread AppKit call on a menu item owned by this build pass.
-    unsafe {
-        item.setEnabled(node.enabled);
-        if let Some(tooltip) = &node.tooltip {
-            item.setToolTip(Some(&NSString::from_str(tooltip)));
-        }
+    item.setEnabled(node.enabled);
+    if let Some(tooltip) = &node.tooltip {
+        item.setToolTip(Some(&NSString::from_str(tooltip)));
     }
 
     if node.selectable {
@@ -394,7 +379,7 @@ fn build_menu_item(
         // SAFETY: main-thread AppKit call on a menu item owned by this build pass.
         unsafe {
             item.setTag(isize::try_from(command.get()).expect("AppKit NSInteger fits u32"));
-            item.setTarget(Some(dispatcher.as_super().as_super()));
+            item.setTarget(Some(dispatcher));
         }
         item.setKeyEquivalentModifierMask(appkit_modifiers(
             node.shortcut
@@ -403,12 +388,9 @@ fn build_menu_item(
         ));
     } else {
         let submenu_title = NSString::from_str(&node.label);
-        // SAFETY: construction and delegate assignment are main-thread-only.
-        let submenu = unsafe { NSMenu::initWithTitle(mtm.alloc(), &submenu_title) };
-        unsafe {
-            submenu.setAutoenablesItems(false);
-            submenu.setDelegate(Some(ProtocolObject::from_ref(dispatcher)));
-        }
+        let submenu = NSMenu::initWithTitle(mtm.alloc(), &submenu_title);
+        submenu.setAutoenablesItems(false);
+        submenu.setDelegate(Some(ProtocolObject::from_ref(dispatcher)));
         append_menu_nodes(
             &submenu,
             &node.children,
@@ -436,49 +418,37 @@ fn update_menu_nodes(
         let Ok(index) = isize::try_from(index) else {
             return false;
         };
-        // SAFETY: native_menu_structure_equal guarantees an item at every
-        // corresponding retained position.
-        let Some(item) = (unsafe { parent.itemAtIndex(index) }) else {
+        let Some(item) = parent.itemAtIndex(index) else {
             return false;
         };
         if node.separator {
-            // SAFETY: structure equality guarantees the existing item is also a
-            // separator, so it has no mutable command attributes to apply.
-            if !unsafe { item.isSeparatorItem() } {
+            if !item.isSeparatorItem() {
                 return false;
             }
             continue;
         }
-        // SAFETY: main-thread AppKit call on a menu item owned by the current update pass.
-        unsafe {
-            item.setTitle(&NSString::from_str(&node.label));
-            item.setEnabled(node.enabled);
-            item.setToolTip(
-                node.tooltip
-                    .as_ref()
-                    .map(|value| NSString::from_str(value))
-                    .as_deref(),
-            );
-        }
+        item.setTitle(&NSString::from_str(&node.label));
+        item.setEnabled(node.enabled);
+        item.setToolTip(
+            node.tooltip
+                .as_ref()
+                .map(|value| NSString::from_str(value))
+                .as_deref(),
+        );
         if node.selectable {
             let Some(command) = registry.command_for(&node.id) else {
                 return false;
             };
             let shortcut = node.shortcut.as_ref();
-            // SAFETY: main-thread AppKit call on a menu item owned by the current update pass.
-            unsafe {
-                item.setTag(isize::try_from(command.get()).expect("AppKit NSInteger fits u32"));
-                item.setKeyEquivalent(&NSString::from_str(
-                    shortcut.map_or("", |value| value.key.as_str()),
-                ));
-            }
+            item.setTag(isize::try_from(command.get()).expect("AppKit NSInteger fits u32"));
+            item.setKeyEquivalent(&NSString::from_str(
+                shortcut.map_or("", |value| value.key.as_str()),
+            ));
             item.setKeyEquivalentModifierMask(appkit_modifiers(
                 shortcut.map_or(ShortcutModifiers::empty(), |value| value.modifiers),
             ));
         } else {
-            // SAFETY: structure equality guarantees a retained submenu at this
-            // position; reusing it preserves native menu/item identity.
-            let Some(submenu) = (unsafe { item.submenu() }) else {
+            let Some(submenu) = item.submenu() else {
                 return false;
             };
             if !update_menu_nodes(&submenu, 0, &node.children, registry) {
@@ -492,16 +462,16 @@ fn update_menu_nodes(
 fn appkit_modifiers(modifiers: ShortcutModifiers) -> NSEventModifierFlags {
     let mut native = NSEventModifierFlags::empty();
     if modifiers.contains(ShortcutModifiers::SHIFT) {
-        native |= NSEventModifierFlags::NSEventModifierFlagShift;
+        native |= NSEventModifierFlags::Shift;
     }
     if modifiers.contains(ShortcutModifiers::CONTROL) {
-        native |= NSEventModifierFlags::NSEventModifierFlagControl;
+        native |= NSEventModifierFlags::Control;
     }
     if modifiers.contains(ShortcutModifiers::ALT) {
-        native |= NSEventModifierFlags::NSEventModifierFlagOption;
+        native |= NSEventModifierFlags::Option;
     }
     if modifiers.contains(ShortcutModifiers::META) {
-        native |= NSEventModifierFlags::NSEventModifierFlagCommand;
+        native |= NSEventModifierFlags::Command;
     }
     native
 }

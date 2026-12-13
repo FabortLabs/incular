@@ -140,7 +140,7 @@ windows-sys = { workspace = true }
 # `incular-wgpu`'s precompiled shader check mounts its lookup, which asks
 # objc2 0.6 whether the OS loads the Metal libraries.
 [target.'cfg(target_vendor = "apple")'.dev-dependencies]
-objc2 = "0.6"
+objc2 = { workspace = true }
 
 # `incular-desktop`'s clipboard test mounts its adapter source.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

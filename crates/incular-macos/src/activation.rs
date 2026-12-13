@@ -49,9 +49,7 @@ extern "C" fn application_open_files(
 ) {
     let paths = (0..filenames.count())
         .map(|index| {
-            // SAFETY: the index is generated from this NSArray's exact count
-            // and AppKit keeps the array alive for the callback.
-            let filename = unsafe { filenames.objectAtIndex(index) };
+            let filename = filenames.objectAtIndex(index);
             PathBuf::from(filename.to_string())
         })
         .collect::<Vec<_>>();
@@ -77,7 +75,9 @@ extern "C" fn application_should_handle_reopen(
 /// The event loop (winit) owns the application delegate and panics if it is
 /// replaced, so activation extends that delegate instead of installing its own.
 fn activation_subclass(superclass: &AnyClass) -> &'static AnyClass {
-    let name = format!("IncularActivation_{}", superclass.name());
+    let mut name = b"IncularActivation_".to_vec();
+    name.extend_from_slice(superclass.name().to_bytes());
+    let name = std::ffi::CString::new(name).expect("class names contain no interior NULs");
     let Some(mut builder) = ClassBuilder::new(&name, superclass) else {
         return AnyClass::get(&name).expect("activation subclass was registered under its name");
     };
@@ -121,23 +121,17 @@ fn normalize_urls(urls: &NSArray<NSURL>) -> Vec<ApplicationActivation> {
     let mut activations = Vec::new();
     let mut batch: Option<Batch> = None;
     for index in 0..urls.count() {
-        // SAFETY: index is bounded by this NSArray's count and the callback
-        // retains the array for the duration of normalization.
-        let native = unsafe { urls.objectAtIndex(index) };
-        // SAFETY: NSURL accessors return retained Foundation values and do not
-        // mutate AppKit state. This callback runs on the AppKit main thread.
-        let item = unsafe {
-            if native.isFileURL() {
-                native
-                    .path()
-                    .map(|path| EitherActivation::File(PathBuf::from(path.to_string())))
-            } else {
-                native.absoluteString().and_then(|value| {
-                    Url::parse(&value.to_string())
-                        .ok()
-                        .map(EitherActivation::Url)
-                })
-            }
+        let native = urls.objectAtIndex(index);
+        let item = if native.isFileURL() {
+            native
+                .path()
+                .map(|path| EitherActivation::File(PathBuf::from(path.to_string())))
+        } else {
+            native.absoluteString().and_then(|value| {
+                Url::parse(&value.to_string())
+                    .ok()
+                    .map(EitherActivation::Url)
+            })
         };
         let Some(item) = item else {
             continue;
@@ -193,15 +187,13 @@ impl MacosActivationState {
             .expect("AppKit application activation watch must be installed on the main thread");
         DELIVER.set(Some(deliver));
         let app = NSApplication::sharedApplication(mtm);
-        // SAFETY: reads the application's delegate on the main thread.
-        let Some(delegate) = (unsafe { app.delegate() }) else {
+        let Some(delegate) = app.delegate() else {
             // Without an event loop delegate AppKit has nowhere to send events.
             return;
         };
-        // SAFETY: `ProtocolObject` is a `repr(C)` wrapper around `AnyObject`.
-        let object: &AnyObject = unsafe { &*(&raw const *delegate).cast::<AnyObject>() };
+        let object: &AnyObject = (*delegate).as_ref();
         let class = object.class();
-        if !class.name().starts_with("IncularActivation_") {
+        if !class.name().to_bytes().starts_with(b"IncularActivation_") {
             // SAFETY: the subclass adds methods only (no ivars, so the
             // instance size is unchanged) and overrides nothing the delegate
             // already implements with a different signature.

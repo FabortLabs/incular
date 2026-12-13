@@ -2,7 +2,7 @@ use block2::RcBlock;
 use incular_platform::{
     PlatformLifecycle, SystemEnvironmentPreferences, canonicalize_system_locales,
 };
-use objc2::rc::Retained;
+use objc2::{rc::Retained, runtime::ProtocolObject};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidBecomeActiveNotification,
     NSApplicationDidResignActiveNotification, NSWorkspace,
@@ -11,7 +11,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{
     MainThreadMarker, NSCurrentLocaleDidChangeNotification, NSNotification, NSNotificationCenter,
-    NSObject,
+    NSObjectProtocol,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -34,10 +34,15 @@ struct CallbackState {
     active: Cell<bool>,
 }
 
+type NotificationObserver = (
+    Retained<NSNotificationCenter>,
+    Retained<ProtocolObject<dyn NSObjectProtocol>>,
+);
+
 #[derive(Default)]
 struct ObserverLease {
     state: Rc<CallbackState>,
-    observer_tokens: RefCell<Vec<(Retained<NSNotificationCenter>, Retained<NSObject>)>>,
+    observer_tokens: RefCell<Vec<NotificationObserver>>,
     watching: Cell<bool>,
 }
 
@@ -53,7 +58,7 @@ impl ObserverLease {
         // AppKit's main thread. Each observer retains the exact notification
         // center that created it, and removal is synchronous.
         for (center, observer) in observers.drain(..) {
-            unsafe { center.removeObserver(&observer) };
+            unsafe { center.removeObserver((*observer).as_ref()) };
         }
     }
 }
@@ -79,14 +84,11 @@ impl Default for MacosEnvironmentState {
 impl MacosEnvironmentState {
     pub(crate) fn preferences(&self) -> SystemEnvironmentPreferences {
         let locales = canonicalize_system_locales(sys_locale::get_locales());
-        // SAFETY: the platform service is queried on AppKit's event-loop
-        // thread. NSWorkspace returns a retained process-global workspace and
-        // the accessibility accessors are synchronous reads.
-        let workspace = unsafe { NSWorkspace::sharedWorkspace() };
+        let workspace = NSWorkspace::sharedWorkspace();
         SystemEnvironmentPreferences {
             locales: (!locales.is_empty()).then_some(locales),
-            reduced_motion: Some(unsafe { workspace.accessibilityDisplayShouldReduceMotion() }),
-            high_contrast: Some(unsafe { workspace.accessibilityDisplayShouldIncreaseContrast() }),
+            reduced_motion: Some(workspace.accessibilityDisplayShouldReduceMotion()),
+            high_contrast: Some(workspace.accessibilityDisplayShouldIncreaseContrast()),
             ..SystemEnvironmentPreferences::default()
         }
     }
@@ -94,8 +96,7 @@ impl MacosEnvironmentState {
     pub(crate) fn application_active(&self) -> Option<bool> {
         let mtm = MainThreadMarker::new()?;
         let application = NSApplication::sharedApplication(mtm);
-        // SAFETY: `mtm` proves this query runs on AppKit's main thread.
-        Some(unsafe { application.isActive() })
+        Some(application.isActive())
     }
 
     pub(crate) fn start_watch(&self, wake: Arc<dyn Fn() + Send + Sync>) {
@@ -103,12 +104,9 @@ impl MacosEnvironmentState {
             return;
         }
         self.state.active.set(true);
-        // SAFETY: watcher installation happens on the AppKit event-loop thread.
-        // NSNotificationCenter copies each block and the returned observer token
-        // is retained in `Inner` until explicit removal during Drop.
-        let center = unsafe { NSNotificationCenter::defaultCenter() };
-        let workspace = unsafe { NSWorkspace::sharedWorkspace() };
-        let workspace_center = unsafe { workspace.notificationCenter() };
+        let center = NSNotificationCenter::defaultCenter();
+        let workspace = NSWorkspace::sharedWorkspace();
+        let workspace_center = workspace.notificationCenter();
 
         // Locale changes are Foundation notifications and use the default
         // notification center.

@@ -44,8 +44,7 @@ fn haptic(mtm: MainThreadMarker, effect: HapticFeedbackType) {
         HapticFeedbackType::MediumImpact => impact(mtm, UIImpactFeedbackStyle::Medium),
         HapticFeedbackType::HeavyImpact => impact(mtm, UIImpactFeedbackStyle::Heavy),
         HapticFeedbackType::SelectionClick => {
-            // SAFETY: constructs and uses a local UIKit generator on the main thread.
-            unsafe { UISelectionFeedbackGenerator::new(mtm).selectionChanged() };
+            UISelectionFeedbackGenerator::new(mtm).selectionChanged();
         }
         HapticFeedbackType::SuccessNotification => {
             notification(mtm, UINotificationFeedbackType::Success)
@@ -63,11 +62,9 @@ fn haptic(mtm: MainThreadMarker, effect: HapticFeedbackType) {
 // initializer so the same effect works on its earlier deployment targets.
 #[allow(deprecated)]
 fn impact(mtm: MainThreadMarker, style: UIImpactFeedbackStyle) {
-    // SAFETY: uses a UIKit generator allocated on the main thread and a valid style.
-    unsafe { UIImpactFeedbackGenerator::initWithStyle(mtm.alloc(), style).impactOccurred() };
+    UIImpactFeedbackGenerator::initWithStyle(mtm.alloc(), style).impactOccurred();
 }
 
 fn notification(mtm: MainThreadMarker, effect: UINotificationFeedbackType) {
-    // SAFETY: constructs and uses a local UIKit generator on the main thread.
-    unsafe { UINotificationFeedbackGenerator::new(mtm).notificationOccurred(effect) };
+    UINotificationFeedbackGenerator::new(mtm).notificationOccurred(effect);
 }

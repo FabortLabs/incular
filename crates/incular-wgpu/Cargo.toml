@@ -70,10 +70,8 @@ postcard = { version = "1", default-features = false, features = ["alloc"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wgpu = { workspace = true, features = ["fragile-send-sync-non-atomic-wasm"] }
 
-# objc2 0.6 for `available!` (the workspace still pins 0.5); wgpu-hal already
-# builds it on Apple targets.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-objc2 = "0.6"
+objc2 = { workspace = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { workspace = true, optional = true, features = [

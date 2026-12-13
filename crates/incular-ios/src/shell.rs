@@ -13,19 +13,20 @@ use incular_core::{
 use incular_mobile::{MobileEngine, MobileEnvironment, TouchSample};
 use incular_platform::{PhysicalSize, PlatformLifecycle};
 use incular_runtime::{Application, RuntimeWake};
-use objc2::rc::Retained;
+use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
-use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
+use objc2::{
+    AnyThread, ClassType, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel,
+};
 use objc2_foundation::{
-    CGRect, MainThreadMarker, NSDictionary, NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSSet,
+    MainThreadMarker, NSDictionary, NSProcessInfo, NSRect, NSRunLoop, NSRunLoopCommonModes, NSSet,
     NSString,
 };
 use objc2_quartz_core::{CADisplayLink, CAMetalLayer};
 use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationMain,
-    UIEvent, UIResponder, UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession,
-    UITouch, UITouchPhase, UITouchType, UIView, UIViewController, UIWindow, UIWindowScene,
-    UIWindowSceneDelegate,
+    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIEvent, UIResponder,
+    UIScene, UISceneConnectionOptions, UISceneDelegate, UISceneSession, UITouch, UITouchPhase,
+    UITouchType, UIView, UIViewController, UIWindow, UIWindowScene, UIWindowSceneDelegate,
 };
 use raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawWindowHandle,
@@ -33,7 +34,6 @@ use raw_window_handle::{
 };
 use std::{
     cell::{Cell, RefCell},
-    ffi::{c_char, c_int},
     ptr::NonNull,
     sync::Arc,
 };
@@ -74,8 +74,7 @@ fn update_display_link() {
     SHELL.with(|shell| {
         if let Some(shell) = shell.borrow_mut().as_mut() {
             let wants_frame = shell.engine.sync_delayed_frame_wake();
-            // SAFETY: main-thread call on a live display link.
-            unsafe { shell.display_link.setPaused(!wants_frame) };
+            shell.display_link.setPaused(!wants_frame);
         }
     });
 }
@@ -129,19 +128,13 @@ impl HasDisplayHandle for UiKitSurface {
     }
 }
 
-declare_class!(
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "IncularFrameTarget"]
     struct IncularFrameTarget;
 
-    unsafe impl ClassType for IncularFrameTarget {
-        type Super = NSObject;
-        type Mutability = mutability::InteriorMutable;
-        const NAME: &'static str = "IncularFrameTarget";
-    }
-
-    impl DeclaredClass for IncularFrameTarget {}
-
-    unsafe impl IncularFrameTarget {
-        #[method(step:)]
+    impl IncularFrameTarget {
+        #[unsafe(method(step:))]
         fn step(&self, _link: &CADisplayLink) {
             IN_FRAME.set(true);
             with_shell(|shell| {
@@ -151,39 +144,33 @@ declare_class!(
             update_display_link();
         }
 
-        #[method(wake:)]
+        #[unsafe(method(wake:))]
         fn wake(&self, _argument: Option<&AnyObject>) {
             with_shell(|shell| shell.engine.process_runtime_work());
         }
     }
 );
 
-declare_class!(
+define_class!(
+    #[unsafe(super(UIView, UIResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularView"]
     struct IncularView;
 
-    unsafe impl ClassType for IncularView {
-        #[inherits(UIResponder, NSObject)]
-        type Super = UIView;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IncularView";
-    }
-
-    impl DeclaredClass for IncularView {}
-
-    unsafe impl IncularView {
-        #[method(layerClass)]
+    impl IncularView {
+        #[unsafe(method(layerClass))]
         fn layer_class() -> &'static objc2::runtime::AnyClass {
             CAMetalLayer::class()
         }
 
-        #[method(layoutSubviews)]
+        #[unsafe(method(layoutSubviews))]
         fn layout_subviews(&self) {
             // SAFETY: forwarding to UIView's implementation.
             let _: () = unsafe { msg_send![super(self), layoutSubviews] };
             self.report_size();
         }
 
-        #[method(safeAreaInsetsDidChange)]
+        #[unsafe(method(safeAreaInsetsDidChange))]
         fn safe_area_insets_did_change(&self) {
             // SAFETY: forwarding to UIView's implementation.
             let _: () = unsafe { msg_send![super(self), safeAreaInsetsDidChange] };
@@ -201,22 +188,22 @@ declare_class!(
             });
         }
 
-        #[method(touchesBegan:withEvent:)]
+        #[unsafe(method(touchesBegan:withEvent:))]
         fn touches_began(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
             self.forward_touches(touches);
         }
 
-        #[method(touchesMoved:withEvent:)]
+        #[unsafe(method(touchesMoved:withEvent:))]
         fn touches_moved(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
             self.forward_touches(touches);
         }
 
-        #[method(touchesEnded:withEvent:)]
+        #[unsafe(method(touchesEnded:withEvent:))]
         fn touches_ended(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
             self.forward_touches(touches);
         }
 
-        #[method(touchesCancelled:withEvent:)]
+        #[unsafe(method(touchesCancelled:withEvent:))]
         fn touches_cancelled(&self, touches: &NSSet<UITouch>, _event: Option<&UIEvent>) {
             self.forward_touches(touches);
         }
@@ -224,10 +211,10 @@ declare_class!(
 );
 
 impl IncularView {
-    fn new(mtm: MainThreadMarker, frame: CGRect) -> Retained<Self> {
+    fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<Self> {
         let this = mtm.alloc::<Self>().set_ivars(());
         // SAFETY: `initWithFrame:` is UIView's designated initializer.
-        let view: Retained<Self> = unsafe { msg_send_id![super(this), initWithFrame: frame] };
+        let view: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         view.setMultipleTouchEnabled(true);
         view
     }
@@ -254,8 +241,7 @@ impl IncularView {
 
     fn forward_touches(&self, touches: &NSSet<UITouch>) {
         let scale = self.contentScaleFactor();
-        // SAFETY: systemUptime reads the system clock without thread or lifetime restrictions.
-        let uptime = unsafe { NSProcessInfo::processInfo().systemUptime() };
+        let uptime = NSProcessInfo::processInfo().systemUptime();
         let samples: Vec<TouchSample> = touches
             .iter()
             .map(|touch| {
@@ -280,7 +266,7 @@ impl IncularView {
                 };
                 TouchSample {
                     // A touch object keeps its identity for the whole contact.
-                    pointer: std::ptr::from_ref::<UITouch>(touch) as usize as u64,
+                    pointer: std::ptr::from_ref::<UITouch>(&touch) as usize as u64,
                     device: 0,
                     phase,
                     kind,
@@ -306,21 +292,16 @@ impl IncularView {
     }
 }
 
-declare_class!(
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularAppDelegate"]
     struct IncularAppDelegate;
-
-    unsafe impl ClassType for IncularAppDelegate {
-        type Super = NSObject;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IncularAppDelegate";
-    }
-
-    impl DeclaredClass for IncularAppDelegate {}
 
     unsafe impl NSObjectProtocol for IncularAppDelegate {}
 
     unsafe impl UIApplicationDelegate for IncularAppDelegate {
-        #[method(application:didFinishLaunchingWithOptions:)]
+        #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn did_finish_launching(
             &self,
             _application: &UIApplication,
@@ -332,24 +313,27 @@ declare_class!(
     }
 );
 
-declare_class!(
+define_class!(
+    #[unsafe(super(UIResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "IncularSceneDelegate"]
+    #[ivars = RefCell<Option<Retained<UIWindow>>>]
     struct IncularSceneDelegate;
 
-    unsafe impl ClassType for IncularSceneDelegate {
-        #[inherits(NSObject)]
-        type Super = UIResponder;
-        type Mutability = mutability::MainThreadOnly;
-        const NAME: &'static str = "IncularSceneDelegate";
-    }
-
-    impl DeclaredClass for IncularSceneDelegate {
-        type Ivars = RefCell<Option<Retained<UIWindow>>>;
+    impl IncularSceneDelegate {
+        // UIKit constructs the delegate named in Info.plist through -init.
+        #[unsafe(method_id(init))]
+        fn init(this: Allocated<Self>) -> Retained<Self> {
+            let this = this.set_ivars(RefCell::new(None));
+            // SAFETY: the Rust ivars are initialized before forwarding to UIResponder.
+            unsafe { msg_send![super(this), init] }
+        }
     }
 
     unsafe impl NSObjectProtocol for IncularSceneDelegate {}
 
     unsafe impl UISceneDelegate for IncularSceneDelegate {
-        #[method(scene:willConnectToSession:options:)]
+        #[unsafe(method(scene:willConnectToSession:options:))]
         fn will_connect(
             &self,
             scene: &UIScene,
@@ -357,14 +341,10 @@ declare_class!(
             _options: &UISceneConnectionOptions,
         ) {
             let mtm = MainThreadMarker::from(self);
-            // SAFETY: the application role in the generated scene manifest
-            // only creates window scenes.
-            let scene = unsafe { &*std::ptr::from_ref(scene).cast::<UIWindowScene>() };
-            // SAFETY: `initWithWindowScene:` is UIWindow's scene initializer.
-            let window = unsafe { UIWindow::initWithWindowScene(mtm.alloc(), scene) };
+            let Some(scene) = scene.downcast_ref::<UIWindowScene>() else { return; };
+            let window = UIWindow::initWithWindowScene(mtm.alloc(), scene);
             let view = IncularView::new(mtm, window.bounds());
-            // SAFETY: plain main-thread view controller construction.
-            let controller = unsafe { UIViewController::new(mtm) };
+            let controller = UIViewController::new(mtm);
             controller.setView(Some(&view));
             window.setRootViewController(Some(&controller));
             window.makeKeyAndVisible();
@@ -378,34 +358,34 @@ declare_class!(
             *self.ivars().borrow_mut() = Some(window);
         }
 
-        #[method(sceneDidBecomeActive:)]
+        #[unsafe(method(sceneDidBecomeActive:))]
         fn did_become_active(&self, _scene: &UIScene) {
             with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Active));
         }
 
-        #[method(sceneWillResignActive:)]
+        #[unsafe(method(sceneWillResignActive:))]
         fn will_resign_active(&self, _scene: &UIScene) {
             with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Inactive));
         }
 
-        #[method(sceneWillEnterForeground:)]
+        #[unsafe(method(sceneWillEnterForeground:))]
         fn will_enter_foreground(&self, _scene: &UIScene) {
             with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Resumed));
         }
 
-        #[method(sceneDidEnterBackground:)]
+        #[unsafe(method(sceneDidEnterBackground:))]
         fn did_enter_background(&self, _scene: &UIScene) {
             with_shell(|shell| shell.engine.lifecycle(PlatformLifecycle::Suspended));
         }
     }
 
     unsafe impl UIWindowSceneDelegate for IncularSceneDelegate {
-        #[method_id(window)]
+        #[unsafe(method_id(window))]
         fn window(&self) -> Option<Retained<UIWindow>> {
             self.ivars().borrow().clone()
         }
 
-        #[method(setWindow:)]
+        #[unsafe(method(setWindow:))]
         fn set_window(&self, window: Option<&UIWindow>) {
             *self.ivars().borrow_mut() = window.map(|window| window.retain());
         }
@@ -418,7 +398,7 @@ fn start_engine(_mtm: MainThreadMarker) {
     };
     let target: Retained<IncularFrameTarget> =
         // SAFETY: plain NSObject subclass with no ivars.
-        unsafe { msg_send_id![IncularFrameTarget::alloc(), init] };
+        unsafe { msg_send![IncularFrameTarget::alloc(), init] };
     let wake = MainThreadWake(NonNull::from(&*target).cast());
     // SAFETY: the target is retained by the display link and leaked below;
     // `step:` matches the display link callback signature.
@@ -450,27 +430,13 @@ pub(crate) fn run(application: Application) -> ! {
         .with_ansi(false)
         .without_time()
         .try_init();
-    MainThreadMarker::new().expect("incular::run must be called on the main thread");
+    let mtm = MainThreadMarker::new().expect("incular::run must be called on the main thread");
     PENDING.with(|pending| *pending.borrow_mut() = Some(application));
     // UIKit looks classes up by name, so they must be registered first.
     let _ = IncularSceneDelegate::class();
     let _ = IncularView::class();
     let _ = IncularFrameTarget::class();
     let delegate = NSString::from_str(IncularAppDelegate::NAME);
-    unsafe extern "C" {
-        fn _NSGetArgc() -> *mut c_int;
-        fn _NSGetArgv() -> *mut *mut *mut c_char;
-    }
-    // SAFETY: the process arguments come from the C runtime and outlive the
-    // call; the delegate class is registered above.
-    unsafe {
-        let _ = IncularAppDelegate::class();
-        UIApplicationMain(
-            *_NSGetArgc(),
-            NonNull::new(*_NSGetArgv()).expect("argv"),
-            None,
-            Some(&delegate),
-        );
-    }
-    std::process::exit(0)
+    let _ = IncularAppDelegate::class();
+    UIApplication::main(None, Some(&delegate), mtm)
 }
