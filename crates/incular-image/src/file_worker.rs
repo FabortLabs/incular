@@ -4,10 +4,7 @@ use std::{cell::RefCell, rc::Rc};
 
 use incular_animation::scheduler::{Priority, schedule_task};
 
-use crate::{
-    FileImage, ImageConfiguration, ImageError, ImageHandle, ImageLoadCallback, ImageProvider,
-    ImageResizeOptions,
-};
+use crate::{FileImage, ImageError, ImageHandle, ImageLoadCallback, ImageResizeOptions};
 
 type Job = Box<dyn FnOnce() + Send>;
 
@@ -40,15 +37,7 @@ impl FileImageWorker {
         resize: Option<ImageResizeOptions>,
         complete: ImageLoadCallback,
     ) {
-        Self::submit(
-            move || {
-                file.load().and_then(|image| match resize {
-                    Some(size) => size.resize(image, &ImageConfiguration::empty()),
-                    None => Ok(image),
-                })
-            },
-            complete,
-        );
+        Self::submit(move || file.load_variant(resize), complete);
     }
 
     pub(crate) fn submit(

@@ -16,6 +16,7 @@ mod network_provider;
 mod playback;
 mod resize;
 mod stream;
+mod thumbnail;
 mod webp_animation;
 
 pub use asset_image::{
@@ -374,13 +375,16 @@ pub trait ImageProvider: Clone + fmt::Debug + PartialEq + Eq {
     }
 }
 
+type MemoryVariants = DecodedLru<(Arc<[u8]>, Option<ImageResizeOptions>)>;
+
 thread_local! {
-    static MEMORY_PROVIDER_CACHE: OnceCell<RefCell<ImageCache>> = const { OnceCell::new() };
+    static MEMORY_PROVIDER_CACHE: OnceCell<RefCell<MemoryVariants>> = const { OnceCell::new() };
 }
 
-fn with_memory_provider_cache<T>(access: impl FnOnce(&mut ImageCache) -> T) -> T {
+fn with_memory_provider_cache<T>(access: impl FnOnce(&mut MemoryVariants) -> T) -> T {
     MEMORY_PROVIDER_CACHE.with(|slot| {
-        let cache = slot.get_or_init(|| RefCell::new(ImageCache::default()));
+        let cache =
+            slot.get_or_init(|| RefCell::new(MemoryVariants::new(ImageCacheLimits::default())));
         access(&mut cache.borrow_mut())
     })
 }
@@ -451,6 +455,25 @@ impl MemoryImage {
         .with_debug_label(self.source_label())
     }
 
+    // Density is metadata on the returned handle, not a pixel cache key.
+    fn publish(
+        &self,
+        result: Result<ImageHandle, ImageError>,
+        resize: Option<ImageResizeOptions>,
+    ) -> ImageStream {
+        ImageStream::from_result(result.map(|image| {
+            with_memory_provider_cache(|cache| {
+                cache.admit(
+                    self.bytes.len(),
+                    || (self.bytes.clone(), resize),
+                    image.clone(),
+                );
+            });
+            image.with_scale(self.image_scale())
+        }))
+        .with_debug_label(self.source_label())
+    }
+
     fn source_label(&self) -> String {
         format!("MemoryImage(Uint8List#{:05x})", self.byte_identity_label())
     }
@@ -465,8 +488,24 @@ impl MemoryImage {
     /// Drops this image from the current UI thread's shared provider cache.
     pub fn evict(&self) -> bool {
         MEMORY_PROVIDER_CACHE.with(|slot| {
-            slot.get()
-                .is_some_and(|cache| self.evict_from(&mut cache.borrow_mut()))
+            let Some(cache) = slot.get() else {
+                return false;
+            };
+            let mut cache = cache.borrow_mut();
+            let before = cache.images.len();
+            let DecodedLru {
+                images,
+                resident_bytes,
+                ..
+            } = &mut *cache;
+            images.retain(|(bytes, _), (_, charge)| {
+                if *bytes != self.bytes {
+                    return true;
+                }
+                *resident_bytes -= *charge;
+                false
+            });
+            images.len() != before
         })
     }
 
@@ -490,25 +529,53 @@ impl ImageProvider for MemoryImage {
         ImageHandle::from_bytes(&*self.bytes).map(|image| image.with_scale(self.image_scale()))
     }
 
-    fn resolve(&self, _configuration: &ImageConfiguration) -> ImageStream {
-        with_memory_provider_cache(|cache| self.resolve_in_cache(cache))
+    fn load_resized(
+        &self,
+        config: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> Result<ImageHandle, ImageError> {
+        ImageHandle::decode_variant(
+            &self.bytes,
+            ImageSource::Memory,
+            Some(options.physical(config)),
+        )
+        .map(|image| image.with_scale(self.image_scale()))
+    }
+
+    fn resolve_resized(
+        &self,
+        config: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> ImageStream {
+        let options = options.physical(config);
+        if self.bytes.starts_with(&[0xff, 0xd8]) {
+            if let Some(stream) = self.resolve_cached(config, Some(options)) {
+                return stream;
+            }
+            if let Some(result) = thumbnail::thumbnail(&self.bytes, &ImageSource::Memory, options) {
+                return self.publish(result, Some(options));
+            }
+        }
+        self.resolve(config)
+            .map_image(move |frame| options.resize(frame, &ImageConfiguration::empty()))
+    }
+
+    fn resolve(&self, config: &ImageConfiguration) -> ImageStream {
+        self.resolve_cached(config, None)
+            .unwrap_or_else(|| self.publish(ImageHandle::from_bytes(&self.bytes), None))
     }
 
     fn resolve_cached(
         &self,
-        _configuration: &ImageConfiguration,
+        config: &ImageConfiguration,
         resize: Option<ImageResizeOptions>,
     ) -> Option<ImageStream> {
-        if resize.is_some() {
-            return None;
-        }
         MEMORY_PROVIDER_CACHE.with(|slot| {
-            let image = slot
-                .get()?
-                .borrow_mut()
-                .images
-                .get(self.bytes.as_ref())?
-                .clone();
+            let key = (
+                self.bytes.clone(),
+                resize.map(|options| options.physical(config)),
+            );
+            let image = slot.get()?.borrow_mut().images.get(&key)?.0.clone();
             Some(
                 ImageStream::ready(image.with_scale(self.image_scale()))
                     .with_debug_label(self.source_label()),
@@ -598,15 +665,23 @@ impl FileImage {
         .with_debug_label(self.path.to_string_lossy().into_owned())
     }
 
+    fn load_variant(&self, resize: Option<ImageResizeOptions>) -> Result<ImageHandle, ImageError> {
+        ImageHandle::file_variant(&self.path, resize)
+            .map(|image| image.with_scale(self.image_scale()))
+            .map_err(|error| match error {
+                ImageError::Decode(reason) => {
+                    ImageError::Decode(format!("Invalid image data: {reason}"))
+                }
+                other => other,
+            })
+    }
+
     fn resolve_with_size(&self, resize: Option<ImageResizeOptions>) -> ImageStream {
         let stream = if FileImageWorker::available() {
             shared_bundle_image_cache().resolve_file(self, resize)
         } else {
             // Preserve the immediacy of the explicit headless provider.
-            ImageStream::from_result(self.load().and_then(|image| match resize {
-                Some(options) => options.resize(image, &ImageConfiguration::empty()),
-                None => Ok(image),
-            }))
+            ImageStream::from_result(self.load_variant(resize))
         };
         stream.with_debug_label(self.path.to_string_lossy().into_owned())
     }
@@ -622,14 +697,15 @@ impl ImageProvider for FileImage {
     }
 
     fn load(&self) -> Result<ImageHandle, ImageError> {
-        ImageHandle::from_file(&self.path)
-            .map(|image| image.with_scale(self.image_scale()))
-            .map_err(|error| match error {
-                ImageError::Decode(reason) => {
-                    ImageError::Decode(format!("Invalid image data: {reason}"))
-                }
-                other => other,
-            })
+        self.load_variant(None)
+    }
+
+    fn load_resized(
+        &self,
+        config: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> Result<ImageHandle, ImageError> {
+        self.load_variant(Some(options.physical(config)))
     }
 
     fn resolve(&self, _configuration: &ImageConfiguration) -> ImageStream {
@@ -829,9 +905,12 @@ impl ImageHandle {
         Self::decode(bytes.as_ref(), ImageSource::Embedded)
     }
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ImageError> {
-        let path = path.as_ref();
+        Self::file_variant(path.as_ref(), None)
+    }
+
+    fn file_variant(path: &Path, resize: Option<ImageResizeOptions>) -> Result<Self, ImageError> {
         let bytes = read_nonempty_image_file(path)?;
-        Self::decode(&bytes, ImageSource::FileSystem(path.to_owned()))
+        Self::decode_variant(&bytes, ImageSource::FileSystem(path.to_owned()), resize)
     }
     pub fn from_rgba8(
         width: u32,
@@ -897,6 +976,30 @@ impl ImageHandle {
         }
     }
 
+    fn from_rgb(
+        source: ImageSource,
+        width: u32,
+        height: u32,
+        rgb: Vec<u8>,
+    ) -> Result<Self, ImageError> {
+        let len = rgb.len();
+        let rgba_len = (len / 3)
+            .checked_mul(4)
+            .ok_or(ImageError::DecodeTooLarge { width, height })?;
+        let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, rgba_len).collect();
+        for (out, pixel) in Arc::get_mut(&mut pixels)
+            .expect("new pixel buffer is unique")
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(rgb.as_chunks::<3>().0)
+        {
+            *out = [pixel[0], pixel[1], pixel[2], u8::MAX];
+        }
+        drop(rgb);
+        Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?)
+    }
+
     fn decode(bytes: &[u8], source: ImageSource) -> Result<Self, ImageError> {
         // One bounded decoder for the whole decode. Finite policy limits
         // apply from the first construction: dimensions are read from that
@@ -950,21 +1053,7 @@ impl ImageHandle {
             decoder
                 .read_image(&mut rgb)
                 .map_err(|error| Self::map_decode_error(error, width, height))?;
-            let rgba_len = (len / 3)
-                .checked_mul(4)
-                .ok_or(ImageError::DecodeTooLarge { width, height })?;
-            let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, rgba_len).collect();
-            for (out, pixel) in Arc::get_mut(&mut pixels)
-                .expect("new pixel buffer is unique")
-                .as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .zip(rgb.as_chunks::<3>().0)
-            {
-                *out = [pixel[0], pixel[1], pixel[2], u8::MAX];
-            }
-            drop(rgb);
-            return Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?);
+            return Self::from_rgb(source, width, height, rgb);
         }
         let decoded = image::DynamicImage::from_decoder(decoder)
             .map_err(|error| Self::map_decode_error(error, width, height))?;
@@ -1133,10 +1222,8 @@ impl ImageCacheLimits {
 /// cache's references only — previously returned handles stay valid because
 /// pixels and keys are reference-counted.
 pub struct ImageCache {
-    limits: ImageCacheLimits,
     decoder: EncodedImageDecoder,
-    images: LruCache<Arc<[u8]>, ImageHandle>,
-    resident_bytes: usize,
+    store: DecodedLru<Arc<[u8]>>,
     diagnostics: ImageCacheDiagnostics,
 }
 
@@ -1172,11 +1259,8 @@ impl ImageCache {
     #[must_use]
     pub fn with_limits_and_decoder(limits: ImageCacheLimits, decoder: EncodedImageDecoder) -> Self {
         Self {
-            limits,
             decoder,
-            // Explicit eviction keeps byte accounting and diagnostics in sync.
-            images: LruCache::unbounded(),
-            resident_bytes: 0,
+            store: DecodedLru::new(limits),
             diagnostics: ImageCacheDiagnostics::default(),
         }
     }
@@ -1184,31 +1268,30 @@ impl ImageCache {
     /// Replaces the budget and immediately evicts oldest-first down to it.
     /// Live handles previously returned are unaffected.
     pub fn set_limits(&mut self, limits: ImageCacheLimits) {
-        self.limits = limits;
-        self.evict_excess();
+        self.store.limits = limits;
+        self.diagnostics.evictions += self.store.evict_excess();
     }
 
     /// Drops every cached entry, releasing the cache's references. Live
     /// handles previously returned stay valid. Counters are cumulative and
     /// are not reset.
     pub fn clear(&mut self) {
-        self.images.clear();
-        self.resident_bytes = 0;
+        self.store.clear();
     }
 
     #[must_use]
     pub const fn limits(&self) -> ImageCacheLimits {
-        self.limits
+        self.store.limits
     }
 
     #[must_use]
     pub fn len(&self) -> usize {
-        self.images.len()
+        self.store.images.len()
     }
 
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.images.is_empty()
+        self.store.images.is_empty()
     }
 
     /// Cache-owned resident bytes (decoded pixels plus encoded keys) as
@@ -1216,15 +1299,15 @@ impl ImageCache {
     /// live handles outside the cache.
     #[must_use]
     pub const fn resident_bytes(&self) -> usize {
-        self.resident_bytes
+        self.store.resident_bytes
     }
 
     /// Removes one encoded key from this cache, leaving live handles valid.
     pub fn evict_bytes(&mut self, bytes: impl AsRef<[u8]>) -> bool {
-        let Some((key, image)) = self.images.pop_entry(bytes.as_ref()) else {
+        let Some((_, charge)) = self.store.images.pop(bytes.as_ref()) else {
             return false;
         };
-        self.resident_bytes -= key.len() + image.size_bytes();
+        self.store.resident_bytes -= charge;
         self.diagnostics.evictions += 1;
         true
     }
@@ -1240,7 +1323,7 @@ impl ImageCache {
         retained_key: impl FnOnce() -> Arc<[u8]>,
     ) -> Result<ImageHandle, ImageError> {
         self.diagnostics.loads_requested += 1;
-        if let Some(image) = self.images.get(bytes) {
+        if let Some((image, _)) = self.store.images.get(bytes) {
             let image = image.clone();
             self.diagnostics.load_cache_hits += 1;
             return Ok(image);
@@ -1248,7 +1331,8 @@ impl ImageCache {
         match self.decoder.decode_image_from_list(bytes) {
             Ok(image) => {
                 self.diagnostics.image_decodes += 1;
-                self.admit(bytes.len(), retained_key, image.clone());
+                self.diagnostics.evictions +=
+                    self.store.admit(bytes.len(), retained_key, image.clone());
                 Ok(image)
             }
             Err(error) => {
@@ -1262,40 +1346,65 @@ impl ImageCache {
     pub const fn diagnostics(&self) -> ImageCacheDiagnostics {
         self.diagnostics
     }
+}
+
+// Both byte-only application caches and the UI's size-aware memory
+// providers use one admission policy. Charge the encoded key on every
+// variant, even when several keys happen to share an allocation.
+struct DecodedLru<K> {
+    limits: ImageCacheLimits,
+    images: LruCache<K, (ImageHandle, usize)>,
+    resident_bytes: usize,
+}
+
+impl<K: Eq + std::hash::Hash> DecodedLru<K> {
+    fn new(limits: ImageCacheLimits) -> Self {
+        Self {
+            limits,
+            images: LruCache::unbounded(),
+            resident_bytes: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.images.clear();
+        self.resident_bytes = 0;
+    }
 
     /// Admits a freshly decoded image unless it cannot fit the budget, then
     /// evicts oldest-first back within the limits.
     fn admit(
         &mut self,
         encoded_len: usize,
-        retained_key: impl FnOnce() -> Arc<[u8]>,
+        retained_key: impl FnOnce() -> K,
         image: ImageHandle,
-    ) {
+    ) -> u64 {
         let entry_bytes = encoded_len.saturating_add(image.size_bytes());
         if self.limits.max_entries == 0 || entry_bytes > self.limits.max_bytes {
-            return;
+            return 0;
         }
         self.resident_bytes = self.resident_bytes.saturating_add(entry_bytes);
-        let previous = self.images.put(retained_key(), image);
+        let previous = self.images.put(retained_key(), (image, entry_bytes));
         debug_assert!(
             previous.is_none(),
             "a freshly decoded image must follow a cache miss"
         );
-        self.evict_excess();
+        self.evict_excess()
     }
 
     /// Evicts oldest-first until both limits hold. The just-admitted entry
     /// is most recent, so a fitting admission is never its own victim.
-    fn evict_excess(&mut self) {
+    fn evict_excess(&mut self) -> u64 {
+        let mut evictions = 0;
         while self.images.len() > self.limits.max_entries
             || self.resident_bytes > self.limits.max_bytes
         {
-            let Some((key, image)) = self.images.pop_lru() else {
+            let Some((_, (_, entry_bytes))) = self.images.pop_lru() else {
                 break;
             };
-            let entry_bytes = key.len().saturating_add(image.size_bytes());
             self.resident_bytes = self.resident_bytes.saturating_sub(entry_bytes);
-            self.diagnostics.evictions += 1;
+            evictions += 1;
         }
+        evictions
     }
 }

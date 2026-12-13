@@ -230,13 +230,9 @@ impl NetworkImageLoader {
                 .expect("network image generations exhausted");
             state.next_generation
         };
-        let (stream, job) = key.request.prepare_resolution(self.0.client.clone());
-        let stream = match key.resize {
-            Some(options) => {
-                stream.map_image(move |image| options.resize(image, &ImageConfiguration::empty()))
-            }
-            None => stream,
-        };
+        let (stream, job) = key
+            .request
+            .prepare_resolution(self.0.client.clone(), key.resize);
 
         let loader = Rc::downgrade(&self.0);
         let observed_key = key.clone();
@@ -386,6 +382,18 @@ impl ImageProvider for NetworkImage {
     fn load(&self) -> Result<ImageHandle, ImageError> {
         self.request
             .load(self.loader.active().0.client.as_ref(), |_| {})
+    }
+
+    fn load_resized(
+        &self,
+        config: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> Result<ImageHandle, ImageError> {
+        self.request.load_events(
+            self.loader.active().0.client.as_ref(),
+            Some(options.physical(config)),
+            |_| Ok(()),
+        )
     }
 
     fn hash_identity(&self, state: &mut impl Hasher) {

@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Small JPEG variants requested through `ResizeImage` can now decode at
+  reduced resolution instead of expanding the entire photo. Eligible
+  thumbnails average fine detail within JPEG blocks; their pixels can
+  differ from resizing a full decode. Original-size reads are unchanged.
+
 - Pointer hit testing now skips distant children in long ListBody layouts
   and large Wrap, Stack, Table, OverflowBar and custom layouts. It keeps
   reverse paint order and falls back to the ordinary walk for dense overlap

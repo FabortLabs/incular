@@ -12,8 +12,8 @@ use std::{
 use lru::LruCache;
 
 use crate::{
-    AssetBundleImageKey, FileImage, FileImageWorker, ImageCacheLimits, ImageConfiguration,
-    ImageError, ImageHandle, ImageLoadCallback, ImageProvider, ImageResizeOptions, ImageStream,
+    AssetBundleImageKey, FileImage, FileImageWorker, ImageCacheLimits, ImageError, ImageHandle,
+    ImageLoadCallback, ImageResizeOptions, ImageStream,
 };
 
 mod live_streams;
@@ -151,28 +151,17 @@ impl BundleDecodeKey {
     }
 
     fn read_uncached(&self) -> Result<ImageHandle, ImageError> {
-        let image = match &self.source {
-            DecodeSource::Bundle(asset) => asset.read_uncached()?,
-            DecodeSource::File(file) => file.load()?,
-            DecodeSource::Provider(_) => return Err(provider_loader_required()),
-        };
-        match self.resize {
-            Some(size) => size.resize(image, &ImageConfiguration::empty()),
-            None => Ok(image),
+        match &self.source {
+            DecodeSource::Bundle(asset) => asset.read_uncached(self.resize),
+            DecodeSource::File(file) => file.load_variant(self.resize),
+            DecodeSource::Provider(_) => Err(provider_loader_required()),
         }
     }
 
     fn read_uncached_async(self, done: ImageLoadCallback) {
         let Self { source, resize } = self;
         match (source, resize) {
-            (DecodeSource::Bundle(asset), None) => asset.read_uncached_async(done),
-            (DecodeSource::Bundle(asset), Some(size)) => {
-                asset.read_uncached_async(Box::new(move |outcome| {
-                    done(
-                        outcome.and_then(|image| size.resize(image, &ImageConfiguration::empty())),
-                    );
-                }));
-            }
+            (DecodeSource::Bundle(asset), resize) => asset.read_uncached_async(resize, done),
             (DecodeSource::File(file), resize) => FileImageWorker::load(file, resize, done),
             (DecodeSource::Provider(_), _) => done(Err(provider_loader_required())),
         }

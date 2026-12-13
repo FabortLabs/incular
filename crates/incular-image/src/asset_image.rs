@@ -92,11 +92,23 @@ impl AssetBundleImageKey {
         shared_bundle_image_cache().load_async(self, done);
     }
 
-    pub(crate) fn read_uncached(&self) -> Result<ImageHandle, ImageError> {
-        self.decode(&self.bundle.0.load(&self.name)?)
+    pub(crate) fn read_uncached(
+        &self,
+        resize: Option<ImageResizeOptions>,
+    ) -> Result<ImageHandle, ImageError> {
+        decode_asset(
+            &self.bundle.0.load(&self.name)?,
+            self.name.clone(),
+            self.scale,
+            resize,
+        )
     }
 
-    pub(crate) fn read_uncached_async(self, done: ImageLoadCallback) {
+    pub(crate) fn read_uncached_async(
+        self,
+        resize: Option<ImageResizeOptions>,
+        done: ImageLoadCallback,
+    ) {
         let Self {
             bundle,
             name,
@@ -109,19 +121,20 @@ impl AssetBundleImageKey {
                 done(
                     outcome
                         .map_err(ImageError::from)
-                        .and_then(|bytes| decode_asset(&bytes, name, scale)),
+                        .and_then(|bytes| decode_asset(&bytes, name, scale, resize)),
                 );
             }),
         );
     }
-
-    fn decode(&self, bytes: &[u8]) -> Result<ImageHandle, ImageError> {
-        decode_asset(bytes, self.name.clone(), self.scale)
-    }
 }
 
-fn decode_asset(bytes: &[u8], name: String, scale: f64) -> Result<ImageHandle, ImageError> {
-    let mut handle = ImageHandle::decode(bytes, ImageSource::Asset(name))?;
+fn decode_asset(
+    bytes: &[u8],
+    name: String,
+    scale: f64,
+    resize: Option<ImageResizeOptions>,
+) -> Result<ImageHandle, ImageError> {
+    let mut handle = ImageHandle::decode_variant(bytes, ImageSource::Asset(name), resize)?;
     handle.set_decoded_scale(scale);
     Ok(handle)
 }
@@ -281,6 +294,20 @@ impl AssetImage {
         bundle.or_else(|| self.package.as_ref().map(|_| select_bundle(None, config)))
     }
 
+    fn load_file(
+        &self,
+        config: &ImageConfiguration,
+        resize: Option<ImageResizeOptions>,
+    ) -> Result<ImageHandle, ImageError> {
+        let (path, scale) = config.target_device_pixel_ratio().map_or_else(
+            || (self.path.clone(), 1.0),
+            |ratio| self.file_variant(ratio),
+        );
+        let mut handle = ImageHandle::file_variant(&path, resize)?;
+        handle.set_decoded_scale(scale);
+        Ok(handle)
+    }
+
     fn bundled_load(
         &self,
         config: &ImageConfiguration,
@@ -418,13 +445,7 @@ impl ImageProvider for AssetImage {
         if let Some(bundle) = self.available_bundle(config) {
             return self.bundled_load(config, bundle, None);
         }
-        let (path, scale) = config.target_device_pixel_ratio().map_or_else(
-            || (self.path.clone(), 1.0),
-            |ratio| self.file_variant(ratio),
-        );
-        let mut handle = ImageHandle::from_file(path)?;
-        handle.set_decoded_scale(scale);
-        Ok(handle)
+        self.load_file(config, None)
     }
 
     fn resolve(&self, config: &ImageConfiguration) -> ImageStream {
@@ -463,7 +484,7 @@ impl ImageProvider for AssetImage {
         if let Some(bundle) = self.available_bundle(config) {
             return self.bundled_load(config, bundle, Some(options.physical(config)));
         }
-        options.resize(self.load_with(config)?, config)
+        self.load_file(config, Some(options.physical(config)))
     }
 
     fn resolve_resized(
