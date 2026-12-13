@@ -97,11 +97,8 @@ impl WgpuRenderer {
         );
         push(
             "Path meshes",
-            self.gpu_path_cache
-                .values()
-                .map(|mesh| mesh.vertices.size() + mesh.indices.size())
-                .sum(),
-            self.gpu_path_cache.len() as u64,
+            self.mesh_arena.reserved,
+            self.mesh_arena.buffers(),
         );
         push(
             "Path meshes (CPU)",
@@ -216,7 +213,10 @@ impl WgpuRenderer {
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
         self.picture_batches.trim(last_frame);
-        let mut released = self.offscreen_target_pool.bytes();
+        let mesh_bytes = self.mesh_arena.reserved;
+        self.trim_path_meshes(1);
+        let mut released =
+            self.offscreen_target_pool.bytes() + (mesh_bytes - self.mesh_arena.reserved) as usize;
         self.offscreen_target_pool.clear();
         let (_, stencil_texels) = self.offscreen_stencils.usage();
         released += (stencil_texels * STENCIL_TEXEL_BYTES) as usize;

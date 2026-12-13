@@ -137,3 +137,7 @@ targets = []
 [[bench]]
 name = "effect_frames"
 harness = false
+
+[[bench]]
+name = "mesh_arena_frames"
+harness = false

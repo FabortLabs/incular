@@ -500,6 +500,7 @@ impl WgpuRenderer {
         let mut bound_scissor = None;
         let mut bound_reference = None;
         let mut quad_bound = false;
+        let mut mesh_bindings = super::mesh_arena::MeshBindings::default();
         #[cfg(not(incular_d3d11))]
         let clip_bindings = if self.soft_clips.is_empty() {
             self.no_soft_clip.clone()
@@ -780,7 +781,7 @@ impl WgpuRenderer {
                     let start = path_offset;
                     path_offset += u64::from(count) * std::mem::size_of::<GpuPathInstance>() as u64;
                     if let Some(mesh) = self.gpu_path_cache.get_mut(key) {
-                        mesh.last_used_frame = self.counters.frames;
+                        mesh.last_used_frame = self.mesh_arena.epoch;
                     } else {
                         continue;
                     }
@@ -800,11 +801,15 @@ impl WgpuRenderer {
                         pass.set_pipeline(self.path_pipeline_for(instance).get_for(stenciled)?);
                         pass.set_bind_group(0, gradient_bind_group, &[]);
                     }
-                    quad_bound = false;
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    let (indices, base) = mesh_bindings.bind(
+                        &self.mesh_arena,
+                        mesh,
+                        &mut pass,
+                        &mut quad_bound,
+                        &mut self.counters,
+                    );
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
-                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..count);
+                    pass.draw_indexed(indices, base, 0..count);
                     draw_calls += 1;
                     self.counters.draw_breakdown.paths += 1;
                     self.counters.path_draw_calls += 1;
@@ -843,22 +848,27 @@ impl WgpuRenderer {
                     let count = 1 + more.len() as u32;
                     let start = path_offset;
                     path_offset += u64::from(count) * std::mem::size_of::<GpuPathInstance>() as u64;
-                    let Some(mesh) = self.gpu_path_cache.get(key) else {
+                    let Some(mesh) = self.gpu_path_cache.get_mut(key) else {
                         continue;
                     };
+                    mesh.last_used_frame = self.mesh_arena.epoch;
                     pass.set_pipeline(if *increment {
                         self.stencil_path_increment_pipeline.get_for(stenciled)?
                     } else {
                         self.stencil_path_decrement_pipeline.get_for(stenciled)?
                     });
-                    pass.set_bind_group(0, self.gradient_bind_group(None), &[]);
                     // The stencil mask is the path's own mesh: its indices
                     // address `mesh.vertices`, never the shared unit quad.
-                    quad_bound = false;
-                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    let (indices, base) = mesh_bindings.bind(
+                        &self.mesh_arena,
+                        mesh,
+                        &mut pass,
+                        &mut quad_bound,
+                        &mut self.counters,
+                    );
+                    pass.set_bind_group(0, self.gradient_bind_group(None), &[]);
                     pass.set_vertex_buffer(1, self.path_instances.slice(start..path_offset));
-                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..mesh.index_count, 0, 0..count);
+                    pass.draw_indexed(indices, base, 0..count);
                     draw_calls += 1;
                     self.counters.draw_breakdown.clip_masks += 1;
                     self.counters.stencil_mask_draws += 1;

@@ -90,7 +90,9 @@ pub struct WgpuRenderer {
     pub(super) composite_instances: wgpu::Buffer,
     pub(super) composite_instance_capacity: usize,
     pub(super) cpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, PathMesh>,
-    pub(super) gpu_path_cache: incular_core::fast_hash::FastHashMap<PathMeshKey, GpuPathMesh>,
+    pub(super) gpu_path_cache:
+        incular_core::fast_hash::FastHashMap<PathMeshKey, super::mesh_arena::GpuPathMesh>,
+    pub(super) mesh_arena: super::mesh_arena::MeshArena,
     /// Paths the renderer builds itself for oval clips and transformed
     /// rectangles, kept by shape and size so one shape keeps one identity
     /// (and one tessellated mesh) from frame to frame and across positions.
@@ -425,6 +427,7 @@ impl WgpuRenderer {
         #[cfg(feature = "gpu-profiling")]
         let gpu_profiler = create_gpu_profiler(&device)?;
         Ok(Self {
+            mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,
             window_gpu: WindowGpuState {
                 native,
@@ -614,6 +617,10 @@ impl WgpuRenderer {
     }
     pub(super) fn counters_snapshot(&self) -> GpuCounters {
         let mut counters = self.counters;
+        counters.path_buffer_allocations = self.mesh_arena.allocations;
+        counters.path_buffers = self.mesh_arena.buffers();
+        counters.path_buffer_bytes = self.mesh_arena.reserved;
+        counters.path_mesh_bytes = self.mesh_arena.occupied;
         // Pipeline counts belong to this format's shared device resources.
         // Deferred contracts do not count until compilation succeeds.
         counters.rectangle_pipeline_creations = u64::from(self.rectangle_pipeline.is_created())

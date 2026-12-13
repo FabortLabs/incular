@@ -430,15 +430,6 @@ pub(crate) struct RetainedShapePath {
     pub(crate) path: std::sync::Arc<Path>,
     pub(crate) last_used_frame: u64,
 }
-pub(crate) struct GpuPathMesh {
-    pub(crate) vertices: wgpu::Buffer,
-    pub(crate) indices: wgpu::Buffer,
-    pub(crate) index_count: u32,
-    /// Local bounds of the mesh vertices before antialiasing extrusion,
-    /// `[x, y, width, height]`.
-    pub(crate) bounds: [f32; 4],
-    pub(crate) last_used_frame: u64,
-}
 #[derive(Clone)]
 pub(crate) struct GpuGradient {
     pub(crate) _texture: wgpu::Texture,

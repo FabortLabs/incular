@@ -21,6 +21,7 @@ pub use resources::{
     BufferBinding, BufferSlice, Sampler, Texture, TextureView,
 };
 mod commands;
+pub(crate) use commands::Pass as RenderPass;
 pub use commands::{
     CommandBuffer, CommandEncoder, RenderPassColorAttachment, RenderPassDepthStencilAttachment,
     RenderPassDescriptor, TexelCopyTextureInfo,
