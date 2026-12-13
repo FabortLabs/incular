@@ -7,11 +7,7 @@ use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
-use windows::{
-    Foundation::{EventRegistrationToken, TypedEventHandler},
-    UI::ViewManagement::UISettings,
-    core::IInspectable,
-};
+use windows::{Foundation::TypedEventHandler, UI::ViewManagement::UISettings, core::IInspectable};
 use windows_sys::Win32::UI::{
     Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
     WindowsAndMessaging::{
@@ -39,7 +35,7 @@ struct Inner {
 
 struct TextScaleWatch {
     settings: UISettings,
-    token: EventRegistrationToken,
+    token: i64,
 }
 
 impl Drop for TextScaleWatch {

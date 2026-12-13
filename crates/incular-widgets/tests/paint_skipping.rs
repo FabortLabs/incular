@@ -192,3 +192,37 @@ fn scrollbar_fade_animation_repaints_only_the_viewport() {
         "the fade must animate over several frames"
     );
 }
+
+#[test]
+fn several_controls_repaint_and_leave_nothing_pending() {
+    let mut scene = Scene::new();
+    scene.settle();
+
+    // Controls far apart in one long child list, and one pair of
+    // neighbors, repaint in the same frame.
+    for &index in &[0, 3, 4, 117, BUTTONS - 1] {
+        let button = scene.buttons[index];
+        scene
+            .tree
+            .set_button_interaction(button, Some(true), None, None)
+            .expect("hover");
+    }
+    let before = scene.tree.diagnostics();
+    let incremental = scene.frame();
+    let after = scene.tree.diagnostics();
+    assert!(after.paint_visits - before.paint_visits <= 5 * PATH_VISITS);
+    assert!(after.paints - before.paints >= 5, "each control repaints");
+    scene.tree.verify_invariants().expect("tree invariants");
+
+    // Check the very next frame before forcing a full repaint, which would
+    // otherwise clear any work left pending by the incremental walk.
+    assert_eq!(scene.frame(), incremental);
+    let idle = scene.tree.diagnostics();
+    assert_eq!(idle.paint_visits, after.paint_visits);
+    assert_eq!(idle.paints, after.paints);
+    assert_eq!(
+        incremental,
+        scene.full_repaint(),
+        "skipped subtrees went stale"
+    );
+}

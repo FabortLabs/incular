@@ -21,6 +21,7 @@ fn bench(c: &mut Criterion) {
     for (name, rows, staggered) in [
         ("form_256_rows", 256, false),
         ("overlapping_32_rows", 32, true),
+        ("overlapping_256_rows", 256, true),
     ] {
         let fields: Vec<_> = (0..rows)
             .flat_map(|row| {

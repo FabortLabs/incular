@@ -6,7 +6,7 @@ use ::wgpu::{
 use std::sync::{Arc, Mutex};
 use windows::{
     Win32::{
-        Foundation::HWND,
+        Foundation::{E_HANDLE, HWND},
         Graphics::{
             DirectComposition::*,
             Dxgi::{Common::*, *},
@@ -99,9 +99,12 @@ impl WindowSurface {
                 let handle = self
                     .owner
                     .window_handle()
-                    .map_err(|_| windows::core::Error::from_win32())?;
+                    .map_err(|error| windows::core::Error::new(E_HANDLE, error.to_string()))?;
                 let RawWindowHandle::Win32(win) = handle.as_raw() else {
-                    return Err(windows::core::Error::from_win32());
+                    return Err(windows::core::Error::new(
+                        E_HANDLE,
+                        "expected a Win32 window handle",
+                    ));
                 };
                 let desc = DXGI_SWAP_CHAIN_DESC1 {
                     Width: config.width,
