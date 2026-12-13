@@ -84,6 +84,16 @@ impl MeshArena {
         }
     }
 
+    /// The renderer has dropped every mesh. Preserve device capabilities
+    /// and cumulative allocations without constructing holes for dead pages.
+    pub(super) fn clear(&mut self) {
+        self.pages = Vec::new();
+        self.fits = Default::default();
+        self.vacant = Vec::new();
+        self.reserved = 0;
+        self.occupied = 0;
+    }
+
     pub(super) fn buffers(&self) -> u64 {
         (self.pages.len() - self.vacant.len()) as u64
     }

@@ -653,6 +653,10 @@ extern "system" fn native_settings(
     });
 }
 
+extern "system" fn native_memory_warning(_env: *mut JNIEnv, _class: jclass) {
+    with_shell(|shell| shell.engine.memory_warning());
+}
+
 /// `state`: 0 resumed, 1 paused, 2 stopped, 3 Activity detached. An
 /// inactive Activity can still claim Back. Detachment resets only native
 /// Back ownership so a retained engine can be attached to a new Activity.
@@ -723,6 +727,11 @@ pub unsafe extern "system" fn JNI_OnLoad(vm: *mut JavaVM, _reserved: *mut c_void
             native_settings as *mut c_void,
         ),
         method(c"nativeWakeFrame", c"()V", native_wake_frame as *mut c_void),
+        method(
+            c"nativeMemoryWarning",
+            c"()V",
+            native_memory_warning as *mut c_void,
+        ),
         method(c"nativeLifecycle", c"(I)V", native_lifecycle as *mut c_void),
         method(
             c"nativeEditingState",

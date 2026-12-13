@@ -124,6 +124,8 @@ mod instance_upload_reuse;
 mod lazy_glyph_rasterization;
 #[path = "matrix_filter_ink.rs"]
 mod matrix_filter_ink;
+#[path = "memory_pressure.rs"]
+mod memory_pressure;
 #[path = "memory_report.rs"]
 mod memory_report;
 #[path = "mesh_arenas.rs"]

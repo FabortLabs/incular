@@ -256,6 +256,21 @@ impl MobileEngine {
         }
     }
 
+    /// Handles a platform memory warning on the main thread. A detached
+    /// Android surface leaves a reusable device behind, so trim the shared
+    /// caches even without a renderer. Observers run after all locks drop.
+    pub fn memory_warning(&mut self) {
+        if let Some(shared) = &self.shared_gpu {
+            let mut renderer = self
+                .window
+                .as_ref()
+                .and_then(|window| window.surface.as_ref())
+                .map(HostSurface::renderer);
+            shared.trim_memory_pressure(renderer.as_deref_mut());
+        }
+        self.application.handle_memory_pressure();
+    }
+
     /// Applies an application lifecycle transition reported by the shell.
     pub fn lifecycle(&mut self, lifecycle: PlatformLifecycle) {
         self.application.handle_application_lifecycle(lifecycle);

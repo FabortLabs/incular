@@ -1,6 +1,7 @@
 package dev.incular
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.pm.PackageManager
 import android.database.ContentObserver
 import android.graphics.Color
@@ -151,6 +152,24 @@ open class IncularActivity : Activity(), SurfaceHolder.Callback {
     override fun onBackPressed() {
         if (started && IncularNative.nativeBack()) return
         super.onBackPressed()
+    }
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (started && IncularNative.activity === this) IncularNative.nativeMemoryWarning()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // UI_HIDDEN alone is a lifecycle signal, not a pressure warning.
+        if (started && IncularNative.activity === this &&
+            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW &&
+            level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            IncularNative.nativeMemoryWarning()
+        }
     }
 
     override fun onDestroy() {

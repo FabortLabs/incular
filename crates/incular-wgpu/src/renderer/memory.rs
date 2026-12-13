@@ -270,3 +270,86 @@ impl WgpuRenderer {
         released
     }
 }
+
+impl SharedGpuContext {
+    /// Drops regenerable caches on a memory warning, including those of
+    /// windows that are not rendering. Pass every live renderer on this
+    /// device, with compositor access excluded for the duration of the call.
+    /// An empty iterator is valid when all surfaces have been detached.
+    ///
+    /// Returns whether the device caches were also trimmed. Omitted or
+    /// still-recording windows can be using atlas placements, so only the
+    /// supplied, fully submitted renderers on this device are trimmed in
+    /// that case. Submitted work, owned captures and application images
+    /// remain valid; this releases cache ownership, not necessarily VRAM.
+    pub fn trim_memory_pressure<'a>(
+        &self,
+        renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
+    ) -> bool {
+        let mut trimmed = 0;
+        for renderer in renderers {
+            if Arc::ptr_eq(&renderer.renderer_ticket, &self.inner.renderer_tickets)
+                && renderer.commands.fully_submitted()
+                && renderer.frame_pinned_glyph_pages.is_empty()
+            {
+                renderer.trim_window_for_pressure();
+                trimmed += 1;
+            }
+        }
+        let mut resources = self.inner.resources.lock().expect("shared resource lock");
+        // The context owns one ticket. Each mutable borrow covers a distinct
+        // renderer; a new renderer needs this same lock to resolve resources.
+        if Arc::strong_count(&self.inner.renderer_tickets) != trimmed + 1 {
+            return false;
+        }
+        resources.trim_for_pressure();
+        true
+    }
+}
+
+impl WgpuRenderer {
+    fn trim_window_for_pressure(&mut self) {
+        // Do not reset the GPU slot table's CPU mirror: an old nonzero
+        // transform must still be overwritten when the next scene is still.
+        self.slots.key = None;
+        self.slots.batches = Vec::new();
+        self.picture_batches = Default::default();
+        self.glyph_prefetch = Default::default();
+        self.retained_layer_images = Default::default();
+        self.counters.image_texture_evictions += self.image_cache.len() as u64;
+        self.counters.gradient_resource_evictions += self.gradient_cache.len() as u64;
+        self.image_cache = Default::default();
+        self.gradient_cache = Default::default();
+        self.atlas_pages = Default::default();
+        self.counters.path_gpu_evictions += self.gpu_path_cache.len() as u64;
+        self.gpu_path_cache = Default::default();
+        self.cpu_path_cache = Default::default();
+        self.shape_paths = Default::default();
+        self.mesh_arena.clear();
+
+        // Unlike an idle trim, release even the last frame's cached results.
+        self.counters.offscreen_texture_evictions +=
+            (self.offscreen_cache.len() + self.effect_cache.len()) as u64;
+        self.counters.effect_texture_evictions += self.effect_cache.len() as u64;
+        self.offscreen_cache = Default::default();
+        self.effect_cache = Default::default();
+        self.counters.offscreen_cached_bytes = 0;
+        self.counters.effect_cached_bytes = 0;
+        self.counters.effect_chain_cached_bytes = 0;
+        self.trim_idle();
+        self.counters.offscreen_cache_budget_bytes = self.offscreen_budget.bytes();
+        self.blur_kernel_cache = Default::default();
+        self.uploads = Default::default();
+        self.instance_staging = Default::default();
+        self.instance_uploaded = Default::default();
+        self.instance_uploaded_to = Default::default();
+        self.instance_cursor = Default::default();
+        self.instance_staging_peak = Default::default();
+        self.instance_shadow_peak = Default::default();
+        #[cfg(not(incular_d3d11))]
+        {
+            self.soft_clip_table = None;
+            self.soft_clips = Vec::new();
+        }
+    }
+}

@@ -89,6 +89,8 @@ internal object IncularNative {
         brieflyShowPassword: Boolean, locales: String,
     )
 
+    @JvmStatic external fun nativeMemoryWarning()
+
     /** 0 resumed, 1 paused, 2 stopped, 3 detached. */
     @JvmStatic external fun nativeLifecycle(state: Int)
 
