@@ -16,6 +16,14 @@ dynamic instance buffers, and retained compositor/effect caches. This lets
 multiple desktop windows share one GPU device without leaking Winit types
 through Incular's public API.
 
+On a memory warning, call `SharedGpuContext::trim_memory_pressure` with
+exclusive access to all its renderers (including popups). It releases
+regenerable window caches and resets adaptive budgets without resetting
+resource identities or configured limits. When any renderer is missing,
+only the supplied windows are trimmed: the device atlas may still be in
+use. An empty iterator trims a detached device with no renderers. Already
+submitted work and owned captures keep their allocations as long as needed.
+
 `WgpuRenderer::new` remains the single-window convenience constructor.
 The default `incular` desktop build on Windows executes the same retained renderer
 through Direct3D 11 and DirectComposition. Layout, glyph caches, paint batching,

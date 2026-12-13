@@ -43,6 +43,11 @@ impl AdaptiveBudget {
         self.value
     }
 
+    /// Forget adaptive growth without changing the owner's configured limit.
+    pub(crate) fn reset(&mut self) {
+        self.rebase(self.base);
+    }
+
     /// Grows after thrash seen at `frame`. Returns whether it grew; a
     /// budget at its ceiling, or with a zero base, stays.
     pub(crate) fn grow(&mut self, frame: u64) -> bool {

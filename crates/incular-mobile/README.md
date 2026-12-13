@@ -17,6 +17,11 @@ their device ID, button state, metadata and age. Report the age of each
 historical sample so a batch preserves its spacing for gesture velocity.
 `MobileEngine::scroll` takes the wheel position and delta in physical pixels.
 
+On a platform memory warning, call `MobileEngine::memory_warning` on the
+main thread. It drops regenerable renderer and shared device caches even
+when the view is detached, then clears runtime asset caches and notifies
+observers. The bundled Android and iOS shells forward these warnings.
+
 The engine binds the application's first window to the native view and
 refuses further windows with a typed `unsupported` error. All methods run on
 the platform main thread; `MobileEngine::frame` is called from the platform's

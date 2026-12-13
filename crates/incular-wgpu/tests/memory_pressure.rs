@@ -1,0 +1,244 @@
+//! A pressure warning is stronger than idle trimming, but it must not
+//! invalidate a submitted capture or change a reconstructible scene.
+#![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_image::ImageHandle;
+use incular_platform::PhysicalSize;
+use incular_rendering::{
+    Brush, DisplayList, FillRule, GaussianBlur, GradientStops, ImageSampling, LayerTree,
+    LinearGradient, PaintCommand, Path,
+};
+use incular_text::{TextAlign, TextEngine, TextStyle};
+use incular_wgpu::{FrameOutcome, WgpuRenderer};
+use std::sync::Arc;
+
+fn renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(mut renderer) => {
+            renderer.resize(PhysicalSize::new(256, 128));
+            Some(renderer)
+        }
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for memory pressure: {error}");
+            None
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
+fn frame(renderer: &mut WgpuRenderer, list: &DisplayList) -> Vec<u8> {
+    renderer.request_capture();
+    assert!(matches!(
+        renderer.render(list, 1.).unwrap(),
+        FrameOutcome::Presented(_)
+    ));
+    renderer.take_capture().unwrap().unwrap().rgba8
+}
+
+fn text() -> DisplayList {
+    let mut list = DisplayList::new();
+    let label = TextEngine::new().layout("Atlas", &TextStyle::default(), None, TextAlign::Start);
+    list.push(PaintCommand::GlyphRun {
+        run: label.lines[0].runs[0].clone(),
+        color: Color::WHITE,
+    });
+    list
+}
+
+fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
+    Rect::from_origin_size(Offset::new(x, y), Size::new(w, h))
+}
+
+#[test]
+fn pressure_releases_shared_and_window_caches_but_preserves_in_flight_images() {
+    let Some(mut gpu) = renderer() else { return };
+    gpu.set_glyph_page_budget(3);
+    let shared = gpu.shared_context();
+    let image = ImageHandle::from_rgba8(512, 512, [10_u8, 80, 140, 255].repeat(512 * 512)).unwrap();
+    let mut list = text();
+    list.push(PaintCommand::Image {
+        image: image.clone(),
+        source: rect(0., 0., 512., 512.),
+        destination: rect(120., 0., 128., 128.),
+        sampling: ImageSampling::LinearMipmap,
+        is_anti_alias: false,
+        opacity: 1.,
+    });
+    let mut path = Path::builder();
+    path.move_to(Offset::new(4., 34.))
+        .line_to(Offset::new(110., 50.))
+        .line_to(Offset::new(70., 115.))
+        .line_to(Offset::new(54., 70.))
+        .close();
+    list.push(PaintCommand::FillPath {
+        path: Arc::new(path.build()),
+        brush: Brush::LinearGradient(LinearGradient::new(
+            Offset::ZERO,
+            Offset::new(110., 0.),
+            GradientStops::even(&[Color::WHITE, Color::BLACK]),
+        )),
+        fill_rule: FillRule::NonZero,
+    });
+
+    let mut tree = LayerTree::new();
+    let bounds = rect(0., 0., 256., 128.);
+    let picture = tree.create_picture(list, bounds);
+    let blur = tree.create_blur(GaussianBlur::uniform(1.));
+    tree.set_children(blur, vec![picture]);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![blur]);
+    tree.set_root(root);
+    let list = tree.flatten();
+    let expected = frame(&mut gpu, &list);
+    assert!(expected.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+    let scene = tree
+        .record_offset_layer_for_image(root, bounds, 1.)
+        .unwrap();
+    let expected_capture = gpu.capture_layer_image(&scene).unwrap().rgba8;
+    let pending = gpu.submit_layer_image(&scene).unwrap();
+    gpu.trim_idle();
+    let before = gpu.counters();
+    assert!(before.local_image_entries > 0);
+    assert!(before.local_gradient_entries > 0);
+    assert!(before.local_glyph_page_bindings > 0);
+    assert!(before.path_buffer_bytes > 0);
+    assert!(before.offscreen_cached_bytes > 0);
+    assert!(before.effect_cached_bytes > 0);
+    let id = shared.image_resource_identity(image.id()).unwrap();
+    let revision = shared.texture_eviction_revision();
+    let bytes: u64 = shared
+        .shared_memory_usage()
+        .iter()
+        .map(|entry| entry.bytes)
+        .sum();
+    assert!(bytes > 512 * 512 * 4);
+    assert!(!shared.trim_memory_pressure([]), "a renderer was omitted");
+    assert_eq!(shared.texture_eviction_revision(), revision);
+    assert_eq!(shared.image_resource_identity(image.id()), Some(id));
+    assert!(shared.trim_memory_pressure([&mut gpu]));
+    let trimmed = gpu.counters();
+    assert!(shared.shared_memory_usage().is_empty());
+    assert!(shared.image_resource_identity(image.id()).is_none());
+    assert_eq!(shared.diagnostics().shared_glyph_resources, 0);
+    assert_eq!(trimmed.local_image_entries, 0);
+    assert_eq!(trimmed.local_gradient_entries, 0);
+    assert_eq!(trimmed.local_glyph_page_bindings, 0);
+    assert_eq!(trimmed.path_buffer_bytes, 0);
+    assert_eq!(trimmed.offscreen_cached_bytes, 0);
+    assert_eq!(trimmed.effect_cached_bytes, 0);
+    assert_eq!(trimmed.glyph_page_budget, 3);
+    assert!(
+        gpu.memory_usage()
+            .iter()
+            .all(|e| e.name != "Instance shadows (CPU)" && e.name != "Retained image mipmaps")
+    );
+    assert_eq!(gpu.owned_layer_image_count(), 1);
+    let retired = shared.texture_eviction_revision();
+    assert!(retired >= revision + 3);
+    assert!(shared.trim_memory_pressure([&mut gpu]));
+    assert_eq!(shared.texture_eviction_revision(), retired);
+    eprintln!(
+        "After idle trim: shared {bytes} B, mesh {} B, layers (including effects) {} B. After pressure: all three 0 B.",
+        before.path_buffer_bytes, before.offscreen_cached_bytes
+    );
+    assert!(frame(&mut gpu, &list) == expected);
+    assert_ne!(shared.image_resource_identity(image.id()).unwrap(), id);
+    assert!(gpu.counters().glyphs_rasterized > before.glyphs_rasterized);
+    assert!(pending.read_rgba8().unwrap().rgba8 == expected_capture);
+    assert!(frame(&mut gpu, &list) == expected);
+    drop(gpu);
+    assert!(shared.trim_memory_pressure([]), "detached device");
+    assert!(shared.shared_memory_usage().is_empty());
+}
+
+#[test]
+fn pressure_preserves_the_slot_mirror_and_rebuilds_atlas_bindings() {
+    let Some(mut gpu) = renderer() else { return };
+    let shared = gpu.shared_context();
+    let mut tree = LayerTree::new();
+    let picture = tree.create_picture(text(), rect(0., 0., 96., 32.));
+    let scroll = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(scroll, vec![picture]);
+    let root = tree.create_clip_rect(rect(0., 0., 256., 128.));
+    tree.set_children(root, vec![scroll]);
+    tree.set_root(root);
+    let mut last = Vec::new();
+    for y in [0., 2., 4., 8., 16.] {
+        tree.update_transform(scroll, Transform::translation(Offset::new(0., y)));
+        last = frame(&mut gpu, &tree.flatten());
+    }
+    let slots = gpu.counters().slot_table_frames;
+    assert!(slots > 0);
+    assert!(shared.trim_memory_pressure([&mut gpu]));
+    assert!(frame(&mut gpu, &tree.flatten()) == last);
+    assert_eq!(gpu.counters().slot_table_frames, slots);
+    assert!(frame(&mut gpu, &tree.flatten()) == last);
+    assert!(gpu.counters().slot_table_frames > slots);
+}
+
+#[test]
+fn omitting_a_live_sibling_keeps_its_atlas_and_shared_placements_intact() {
+    let Some(mut first) = renderer() else { return };
+    let shared = first.shared_context();
+    let mut sibling =
+        pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+    sibling.resize(PhysicalSize::new(256, 128));
+    let list = text();
+    let expected = frame(&mut first, &list);
+    assert!(frame(&mut sibling, &list) == expected);
+    let bytes = shared.shared_memory_usage();
+    assert!(!bytes.is_empty());
+    let revision = shared.texture_eviction_revision();
+    let old = sibling.counters();
+    assert!(old.local_glyph_page_bindings > 0);
+    assert!(!shared.trim_memory_pressure([&mut first]));
+    assert_eq!(first.counters().local_glyph_page_bindings, 0);
+    assert_eq!(
+        sibling.counters().local_glyph_page_bindings,
+        old.local_glyph_page_bindings
+    );
+    assert_eq!(shared.texture_eviction_revision(), revision);
+    assert_eq!(shared.shared_memory_usage(), bytes);
+    assert!(frame(&mut sibling, &list) == expected);
+    assert_eq!(sibling.counters().glyphs_rasterized, old.glyphs_rasterized);
+    assert!(shared.trim_memory_pressure([&mut first, &mut sibling]));
+    assert!(shared.shared_memory_usage().is_empty());
+    assert_eq!(sibling.counters().local_glyph_page_bindings, 0);
+    assert!(frame(&mut sibling, &list) == expected);
+    assert!(sibling.counters().glyphs_rasterized > old.glyphs_rasterized);
+    let warm = sibling.counters();
+    assert!(frame(&mut sibling, &list) == expected);
+    assert_eq!(sibling.counters().glyphs_rasterized, warm.glyphs_rasterized);
+    assert!(frame(&mut first, &list) == expected);
+}
+
+#[test]
+fn pressure_resets_adaptive_image_growth_and_allows_relearning() {
+    let Some(mut gpu) = renderer() else { return };
+    let shared = gpu.shared_context();
+    let mut list = DisplayList::new();
+    // One more texture than the default 256-entry budget. A second pass
+    // revisits the evicted texture, growing the budget to fit the set.
+    for n in 0_u16..=256 {
+        let [x, y] = n.to_le_bytes();
+        list.push(PaintCommand::Image {
+            image: ImageHandle::from_rgba8(1, 1, vec![x, y, 87, 255]).unwrap(),
+            source: rect(0., 0., 1., 1.),
+            destination: rect(f32::from(x), f32::from(y), 1., 1.),
+            sampling: ImageSampling::Linear,
+            is_anti_alias: false,
+            opacity: 1.,
+        });
+    }
+    let expected = frame(&mut gpu, &list);
+    assert_eq!(shared.diagnostics().shared_image_resources, 256);
+    assert!(frame(&mut gpu, &list) == expected);
+    assert_eq!(shared.diagnostics().shared_image_resources, 257);
+    assert!(shared.trim_memory_pressure([&mut gpu]));
+    assert_eq!(shared.diagnostics().shared_image_resources, 0);
+    assert!(frame(&mut gpu, &list) == expected);
+    assert_eq!(shared.diagnostics().shared_image_resources, 256);
+    assert!(frame(&mut gpu, &list) == expected);
+    assert_eq!(shared.diagnostics().shared_image_resources, 257);
+}

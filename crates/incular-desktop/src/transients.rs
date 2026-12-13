@@ -59,7 +59,7 @@ pub(super) struct TransientNativeRejection {
 pub(super) struct NativeTransientState {
     key: TransientHostKey,
     snapshot: TransientSurfaceSnapshot,
-    renderer: WgpuRenderer,
+    pub(super) renderer: WgpuRenderer,
     retry: incular_host::PresentationRetry,
     metrics: WindowMetrics,
     input: WindowInputState,

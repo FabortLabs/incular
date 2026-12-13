@@ -507,6 +507,24 @@ impl GlyphAtlas {
         Font::new(run.font.bytes().clone(), run.font.face_index())
     }
 
+    /// Whole-device purge: the owner clears all registry keys together.
+    /// Retire resident slots in place, keeping their monotonically increasing
+    /// generations. No per-page scans of the full placement map are needed.
+    pub(crate) fn trim_for_pressure(&mut self) {
+        self.entries = GlyphInstanceMap::default();
+        self.retired_keys = Vec::new();
+        self.counters.font_parser_evictions += self.fonts.len() as u64;
+        self.fonts = Default::default();
+        self.newest_font = None;
+        self.budget.reset();
+        self.over_budget = false;
+        for index in 0..self.pages.len() {
+            if self.pages[index].resident {
+                self.retire_page(index);
+            }
+        }
+    }
+
     /// Replaces the page budget, as the base it grows from and decays back
     /// to, and immediately retires resident unprotected pages down to it,
     /// least-recently-used first. Protected

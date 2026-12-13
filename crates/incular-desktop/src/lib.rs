@@ -2376,6 +2376,21 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
     }
 
     fn memory_warning(&mut self, _: &ActiveEventLoop) {
+        if let Some(shared) = &self.shared_gpu {
+            // The compositor holds at most one slot, only until submission.
+            // Lock all slots before touching device caches; queued frames
+            // then re-lower after the trim. Never notify observers under lock.
+            let mut windows: Vec<_> = self
+                .windows
+                .values()
+                .map(|window| window.surface.renderer())
+                .collect();
+            let popups = self
+                .transient_windows
+                .values_mut()
+                .map(|window| &mut window.renderer);
+            shared.trim_memory_pressure(windows.iter_mut().map(|guard| &mut **guard).chain(popups));
+        }
         self.application.handle_memory_pressure();
     }
 

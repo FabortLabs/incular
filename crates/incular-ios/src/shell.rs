@@ -301,6 +301,11 @@ define_class!(
     unsafe impl NSObjectProtocol for IncularAppDelegate {}
 
     unsafe impl UIApplicationDelegate for IncularAppDelegate {
+        #[unsafe(method(applicationDidReceiveMemoryWarning:))]
+        fn memory_warning(&self, _application: &UIApplication) {
+            with_shell(|shell| shell.engine.memory_warning());
+        }
+
         #[unsafe(method(application:didFinishLaunchingWithOptions:))]
         fn did_finish_launching(
             &self,

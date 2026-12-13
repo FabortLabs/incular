@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Desktop, Android and iOS memory warnings now release regenerable GPU and
+  renderer caches as well as retained CPU assets. Live images and submitted
+  captures remain valid, and configured cache limits survive warnings.
+
 - Pixel-snapped text now uploads 52 instead of 80 bytes per glyph. Mixed
   and transformed draws keep the full affine layout without splitting
   atlas batches or reducing position or texture-coordinate precision.

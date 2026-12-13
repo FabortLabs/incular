@@ -12,6 +12,7 @@ use std::collections::VecDeque;
 /// blending.
 pub struct WgpuRenderer {
     pub(super) shared: SharedGpuContext,
+    pub(super) renderer_ticket: Arc<()>,
     pub(super) window_gpu: WindowGpuState,
     pub(super) device: wgpu::Device,
     pub(super) queue: wgpu::Queue,
@@ -336,7 +337,13 @@ impl WgpuRenderer {
     /// does not open a native window or configure a swapchain.
     #[cfg(not(incular_d3d11))]
     pub async fn new_headless() -> Result<Self, RendererError> {
-        let shared = SharedGpuContext::new_headless().await?;
+        Self::new_headless_with_shared(SharedGpuContext::new_headless().await?).await
+    }
+
+    /// Creates an offscreen renderer sharing a device and its caches with
+    /// other surfaces or offscreen renderers.
+    #[cfg(not(incular_d3d11))]
+    pub async fn new_headless_with_shared(shared: SharedGpuContext) -> Result<Self, RendererError> {
         let device = shared.inner.device.clone();
         let queue = shared.inner.queue.clone();
         let texture_limit = device.limits().max_texture_dimension_2d;
@@ -367,10 +374,12 @@ impl WgpuRenderer {
             color_space: Default::default(),
             desired_maximum_frame_latency: 1,
         };
-        shared.register_pipeline_resources(
-            format,
-            create_shared_pipeline_resources(&device, &queue, format).await?,
-        );
+        if shared.pipeline_resources(format).is_none() {
+            shared.register_pipeline_resources(
+                format,
+                create_shared_pipeline_resources(&device, &queue, format).await?,
+            );
+        }
         let pipelines = shared
             .pipeline_resources(format)
             .expect("registered headless pipelines");
@@ -428,6 +437,7 @@ impl WgpuRenderer {
         #[cfg(feature = "gpu-profiling")]
         let gpu_profiler = create_gpu_profiler(&device)?;
         Ok(Self {
+            renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,
             window_gpu: WindowGpuState {

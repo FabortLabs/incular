@@ -34,6 +34,28 @@ fn engine() -> MobileEngine {
 }
 
 #[test]
+fn pressure_without_a_surface_notifies_once_per_warning_and_keeps_the_window() {
+    let mut engine = engine();
+    let window = engine.window_id().unwrap();
+    let warnings = Arc::new(AtomicUsize::new(0));
+    let subscription = engine.application_mut().observe_memory_pressure({
+        let warnings = warnings.clone();
+        move || {
+            warnings.fetch_add(1, Ordering::Relaxed);
+        }
+    });
+    engine.memory_warning();
+    engine.surface_destroyed();
+    engine.memory_warning();
+    assert_eq!(warnings.load(Ordering::Relaxed), 2);
+    assert_eq!(engine.window_id(), Some(window));
+    assert!(!engine.wants_frame());
+    drop(subscription);
+    engine.memory_warning();
+    assert_eq!(warnings.load(Ordering::Relaxed), 2);
+}
+
+#[test]
 fn first_window_binds_to_the_native_view() {
     let mut engine = engine();
     let id = engine

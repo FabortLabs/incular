@@ -473,6 +473,29 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         self.evict_excess(is_live)
     }
 
+    /// Retire every admission without materializing a second list of keys
+    /// under memory pressure. The owner drops the resources in the same lock.
+    fn trim_for_pressure(&mut self) {
+        let count = self.entries.len() as u64;
+        self.eviction_revision = self
+            .eviction_revision
+            .checked_add(count)
+            .expect("eviction revision exhausted");
+        self.counters.evictions += count;
+        self.counters.evicted_bytes = self
+            .counters
+            .evicted_bytes
+            .saturating_add(self.retained_bytes);
+        self.retained_bytes = 0;
+        self.entries = HashMap::new();
+        self.lru.clear();
+        self.scale.reset();
+        self.limits = self.base;
+        // Rewarming after a warning is not budget thrash.
+        self.recent.fill((None, 0));
+        self.next_recent = 0;
+    }
+
     /// Evicts least-recently-used entries until both limits hold. The
     /// just-admitted entry sits at the back, so a fitting admission is
     /// never its own victim.
@@ -936,6 +959,9 @@ pub struct SharedGpuContext {
     pub(crate) inner: Arc<SharedGpuContextInner>,
 }
 pub(crate) struct SharedGpuContextInner {
+    /// One ticket here and one per live renderer. Context clones and owned
+    /// captures hold none. Used only on a warning, never on the frame path.
+    pub(crate) renderer_tickets: Arc<()>,
     pub(crate) instance: wgpu::Instance,
     pub(crate) adapter: wgpu::Adapter,
     pub(crate) device: wgpu::Device,
@@ -1377,6 +1403,7 @@ impl SharedGpuContext {
     ) -> Self {
         Self {
             inner: Arc::new(SharedGpuContextInner {
+                renderer_tickets: Arc::new(()),
                 instance,
                 adapter,
                 device,
@@ -2011,6 +2038,22 @@ impl GlyphRunResolver<'_> {
 }
 
 impl SharedGpuResources {
+    /// All renderer bindings have been dropped, but submissions can still
+    /// own the old allocations. Never reset identity or generation sequences.
+    pub(crate) fn trim_for_pressure(&mut self) {
+        self.image_textures.trim_for_pressure();
+        self.gradient_textures.trim_for_pressure();
+        self.images = HashMap::new();
+        self.image_owners = HashMap::new();
+        self.gradients = HashMap::new();
+        self.registry.images = HashMap::new();
+        self.registry.glyphs = GlyphInstanceMap::default();
+        self.glyph_atlas.trim_for_pressure();
+        self.glyph_pages = Vec::new();
+        self.glyph_uploads = Default::default();
+        self.glyph_prune_revision = self.glyph_atlas.eviction_revision();
+    }
+
     /// Ends one renderer frame for the shared texture caches, so their
     /// adaptive limits can step back after a calm, and drops what that
     /// evicts. Renderers release their local bindings on their next sync or
