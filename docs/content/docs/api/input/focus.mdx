@@ -20,39 +20,77 @@ use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                FocusScope::new(
-                    Column::builder()
-                        .main_axis_size(MainAxisSize::Min)
-                        .spacing(8.0)
-                        .children(Vec::<Widget>::from([
-                            Focus::new(Text::new("First")).autofocus(true).into(),
-                            Focus::new(Text::new("Second")).into(),
-                        ]))
-                        .build(),
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    FocusScope::new(
+                        Column::builder()
+                            .main_axis_size(MainAxisSize::Min)
+                            .spacing(8.0)
+                            .children(Vec::<Widget>::from([
+                                Focus::new(Text::new("First")).autofocus(true).into(),
+                                Focus::new(Text::new("Second")).into(),
+                            ]))
+                            .build(),
+                    )
+                    .autofocus(true),
                 )
-                .autofocus(true),
-            )
-            .build()
-            .into()
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
 }
 ```
 
-Without an explicit node but with `autofocus` or `can_request_focus = false`,
-[`Focus`](/docs/api/input/focus) creates one internally. Fully default [`Focus`](/docs/api/input/focus) returns the child
-unchanged.
+Without an explicit node, [`Focus`](/docs/api/input/focus) creates one when
+mounted. It exposes focus state to accessibility by default, using the plain
+text labels in its subtree without absorbing independent controls. Set
+`.include_semantics(false)` to omit the focus annotation without changing
+keyboard focus. On iOS the annotation still reports focus state but does not
+offer the accessibility action that requests keyboard focus.
+
+Inside a Builder, `Focus::is_at(context)` reads whether the nearest Focus
+has focus and rebuilds that consumer when it changes. To read the actual
+node, use `Focus::maybe_of_context(context, scope_ok, create_dependency)`.
+Lookup stops at the nearest FocusScope even when `scope_ok` is false.
+Set `create_dependency` to false for a lookup that does not subscribe on
+its own.
+
+`.on_key_event(|node, event| ...)` receives the mounted focus node and a
+keyboard event. Events start at the focused element and bubble to its
+ancestors. Return `KeyEventResult::Ignored` to continue bubbling,
+`Handled` to consume the key, or `SkipRemainingHandlers` to stop
+framework handling without consuming the native event.
+
+Focus highlights follow the last keyboard or touch interaction by default.
+Desktop targets start with traditional focus rings. Mobile targets start
+with touch highlights unless a mouse is detected before the first input.
+A physical key selects traditional highlights; touch or stylus selects
+touch highlights. `FocusHighlightManager` can force either mode.
 
 ## FocusScope
 
 `autofocus`, `policy(FocusTraversalPolicyKind::WidgetOrder)`,
 `reading_order()`, `widget_order()`, `ordered()` — exercised in the runnable
 program above.
+
+`FocusScope::autofocus(true)` requests focus for the scope node itself.
+Set `Focus::autofocus(true)` on a specific child to nominate that control,
+or use `FocusScope::autofocus_first_descendant(true)` to select the first
+eligible child in traversal order.
+
+Use `.skip_traversal(true)` to omit the scope node without omitting its
+descendants. Use `.descendants_are_traversable(false)` to skip the scope's
+descendants during keyboard traversal while still allowing explicit focus
+requests. Use `.descendants_are_focusable(false)` to deny those requests
+without disabling the scope itself. When using
+`FocusScope::with_external_focus_node`, set these options on the external
+node rather than the widget.
 
 ## Traversal and exclusion
 
@@ -61,7 +99,7 @@ use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        FocusTraversalGroup::new(Text::new("Hi")).into()
+        Directionality::new(TextDirection::Ltr, FocusTraversalGroup::new(Text::new("Hi"))).into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -70,7 +108,13 @@ fn main() {
 
 [`FocusTraversalPolicy`](/docs/api/input/focus) trait (`find_first/last_focus`, `next`, `previous`)
 with [`WidgetOrderTraversalPolicy`](/docs/api/input/focus) / [`ReadingOrderTraversalPolicy`](/docs/api/input/focus) /
-[`OrderedTraversalPolicy`](/docs/api/input/focus) (explicit numeric order) implementations.
+[`OrderedTraversalPolicy`](/docs/api/input/focus) (explicit order) implementations.
+
+`FocusTraversalOrder::new(child)` gives a subtree an explicit order for
+`OrderedTraversalPolicy`: `.order(2.0)` (Flutter's `NumericFocusOrder`),
+`.lexical("b")` (`LexicalFocusOrder`, compared by UTF-16 code units as in
+Dart) or `.focus_order(FocusOrder::...)`. Numeric orders sort before lexical
+ones, and subtrees without an order come last.
 
 [`FocusScopeNode`](/docs/api/input/focus), [`FocusNode`](/docs/api/input/focus), [`FocusManager`](/docs/api/input/focus), and traversal policies
 (`Ordered`, `ReadingOrder`, `WidgetOrder`) live in `incular-gestures`.

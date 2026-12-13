@@ -119,7 +119,6 @@ impl From<Switch> for Widget {
     fn from(value: Switch) -> Self {
         let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
-            let value = value.as_ref().clone();
             let (theme, selection) = super::resolved_control_theme(context);
             let inherited = selection.as_ref().map(|selection| &selection.switch_theme);
             let mut on_states = WidgetStates::default().with(WidgetState::Selected);
@@ -160,13 +159,13 @@ impl From<Switch> for Widget {
                 let states = if value.value { on_states } else { off_states };
                 root = root.outline_color(property.resolve(states.into_control_state()));
             }
-            if let Some(width) = value
+            // `_SwitchDefaultsM3.trackOutlineWidth` is 2.
+            let width = value
                 .track_outline_width
                 .or_else(|| inherited.and_then(|theme| theme.side.map(|side| side.top.width)))
-            {
-                root = root.outline_width(width);
-            }
-            if let Some(callback) = value.on_changed {
+                .unwrap_or(2.0);
+            root = root.outline_width(width);
+            if let Some(callback) = value.on_changed.clone() {
                 root = root.on_checked_change(move |next| callback(next));
             }
             let widget = root.build(&theme);

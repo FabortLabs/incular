@@ -9,7 +9,37 @@
 
 pub mod commands;
 pub mod discovery;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_browser;
+pub mod preview_changes;
+pub mod preview_codegen;
+pub mod preview_connection_info;
+pub mod preview_dependencies;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_discovery;
+pub mod preview_execution;
+pub mod preview_gitignore;
+pub mod preview_host_control;
+pub mod preview_ide;
+pub mod preview_manifest;
+pub mod preview_preferences;
+pub mod preview_preferences_service;
+pub mod preview_project;
+pub mod preview_reload;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_source_scaffold;
+#[cfg(feature = "preview-watch")]
+pub mod preview_watcher;
+pub mod preview_web_build;
+pub mod preview_web_bundle;
+#[cfg(feature = "preview-discovery")]
+pub mod preview_web_host;
+pub mod preview_web_server;
+#[cfg(feature = "preview-watch")]
+pub mod preview_workspace_topology;
 pub mod session;
+
+pub use preview_preferences::PreviewPreferences;
 
 use incular_devtools_protocol::{
     ErrorCode, Hello, Message, PROTOCOL_VERSION, ResponsePayload, TargetEvent, TargetInfo,
@@ -31,7 +61,7 @@ pub(crate) struct BytePermit {
 
 impl BytePermit {
     pub(crate) fn try_acquire(used: &Arc<AtomicUsize>, bytes: usize, limit: usize) -> Option<Self> {
-        used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        used.try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             current.checked_add(bytes).filter(|next| *next <= limit)
         })
         .ok()?;
@@ -45,6 +75,20 @@ impl BytePermit {
 impl Drop for BytePermit {
     fn drop(&mut self) {
         self.used.fetch_sub(self.bytes, Ordering::AcqRel);
+    }
+}
+
+/// Counts serialized bytes without allocating the payload.
+struct ByteCounter(usize);
+
+impl std::io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
     }
 }
 
@@ -89,7 +133,11 @@ impl TelemetryQueue {
     /// a drop; DevTools receives periodic `DroppedTelemetry` accounting.
     #[must_use]
     pub fn try_push(&self, event: TargetEvent) -> bool {
-        let Some(bytes) = serde_json::to_vec(&event).ok().map(|payload| payload.len()) else {
+        let mut counter = ByteCounter(0);
+        let Some(bytes) = serde_json::to_writer(&mut counter, &event)
+            .ok()
+            .map(|()| counter.0)
+        else {
             self.dropped.fetch_add(1, Ordering::Relaxed);
             return false;
         };
@@ -255,12 +303,11 @@ pub fn spawn(
         .set_nonblocking(true)
         .map_err(SpawnError::NonBlocking)?;
     let token = session::generate_token().ok_or(SpawnError::Entropy)?;
-    let app_name = config.app_name.clone();
-    let _ = config;
+    let app_name = config.app_name;
 
     let registration = discovery::register_session(discovery::DiscoveryFileEntry {
         pid: std::process::id(),
-        app_name: app_name.clone(),
+        app_name,
         port,
         auth_token: token.clone(),
         started_unix_ms: now_unix_ms(),
@@ -379,25 +426,60 @@ pub fn validate_hello(hello: &Hello, expected_token: &str) -> Result<(), ErrorCo
 }
 
 /// Current process RSS in MiB, obtained without retaining a `sysinfo`
-/// snapshot or sampling unrelated processes. Non-Linux targets report zero
-/// until their platform adapter supplies an equivalent value.
+/// snapshot or sampling unrelated processes. Zero where
+/// [`process_memory`] cannot measure it.
 #[must_use]
 pub fn process_rss_mb() -> usize {
+    (process_memory().resident_bytes / (1024 * 1024)) as usize
+}
+
+/// Private, resident and peak resident bytes of this process, read from the
+/// operating system without sampling other processes. Heap and GPU fields
+/// stay unset: the caller fills them from its allocator and renderer.
+/// Platforms without an implementation here (macOS, the BSDs) report zeros.
+#[must_use]
+pub fn process_memory() -> incular_devtools_protocol::ProcessMemory {
+    #[allow(unused_mut)]
+    let mut memory = incular_devtools_protocol::ProcessMemory::default();
     #[cfg(target_os = "linux")]
-    {
-        let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
-            return 0;
+    if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+        let field = |name: &str| {
+            status
+                .lines()
+                .find_map(|line| line.strip_prefix(name))
+                .and_then(|value| value.split_whitespace().next())
+                .and_then(|kilobytes| kilobytes.parse::<u64>().ok())
+                .map_or(0, |kilobytes| kilobytes * 1024)
         };
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix("VmRSS:"))
-            .and_then(|value| value.split_whitespace().next())
-            .and_then(|kilobytes| kilobytes.parse::<usize>().ok())
-            .map(|kilobytes| kilobytes / 1024)
-            .unwrap_or_default()
+        memory.resident_bytes = field("VmRSS:");
+        memory.peak_resident_bytes = field("VmHWM:");
+        memory.private_bytes = field("RssAnon:") + field("VmSwap:");
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
-        0
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+        };
+        use windows_sys::Win32::System::Threading::GetCurrentProcess;
+        // SAFETY: the counters structure is plain data, zero is a valid
+        // initial value, and the call writes at most `cb` bytes into it for
+        // the pseudo-handle of this process.
+        unsafe {
+            let mut counters: PROCESS_MEMORY_COUNTERS_EX = std::mem::zeroed();
+            let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            counters.cb = size;
+            let counters_pointer: *mut PROCESS_MEMORY_COUNTERS_EX = &mut counters;
+            if K32GetProcessMemoryInfo(
+                GetCurrentProcess(),
+                counters_pointer.cast::<PROCESS_MEMORY_COUNTERS>(),
+                size,
+            ) != 0
+            {
+                memory.private_bytes = counters.PrivateUsage as u64;
+                memory.resident_bytes = counters.WorkingSetSize as u64;
+                memory.peak_resident_bytes = counters.PeakWorkingSetSize as u64;
+            }
+        }
     }
+    memory
 }

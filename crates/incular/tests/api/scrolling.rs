@@ -3,9 +3,12 @@ use incular::scroll::{BoundaryPhysics, Scrollability};
 
 #[test]
 fn test_scrolling_widgets_and_physics_contract() {
+    // Flutter's `AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics())`:
+    // the scrollability wrapper keeps the ancestor's boundary. The default
+    // policy is an explicit `ClampingScrollPhysics`, which would own it.
     let physics = ScrollPhysics::default()
         .bouncing()
-        .then(ScrollPhysics::default().always_scrollable());
+        .then(ScrollPhysics::ALWAYS_SCROLLABLE);
 
     assert!(matches!(physics.boundary, BoundaryPhysics::Bouncing { .. }));
     assert_eq!(physics.scrollability, Scrollability::Always);

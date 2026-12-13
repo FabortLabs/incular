@@ -3,6 +3,15 @@
 
 use incular_text::TextBoundaryKind::{Character, Document, Paragraph, Word};
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_word_selection_finds_words_without_spaces() {
+    for (text, expected) in [("ทุกสองสัปดาห์", "ทุก"), ("こんにちは世界", "こんにちは")]
+    {
+        assert_eq!(incular_text::word_boundary_at(text, 1), (0, expected.len()));
+    }
+}
+
 #[test]
 fn word_forward_stops_at_the_end_of_the_next_word() {
     // moveByWordBoundary skips the spaces between words: from the end of
@@ -70,4 +79,77 @@ fn character_boundaries_follow_grapheme_clusters() {
     assert_eq!(Character.move_beyond(text, 0, true), 3);
     assert_eq!(Character.move_beyond(text, 3, false), 0);
     assert_eq!(Character.trailing_at(text, 4), None);
+}
+
+#[test]
+fn character_queries_match_full_segmentation_at_every_byte() {
+    let segmenter = icu_segmenter::GraphemeClusterSegmenter::new();
+    let flags = "🇦🇧".repeat(40);
+    let accents = "\u{301}".repeat(80);
+    for text in [
+        "",
+        "a",
+        "hello\r\nworld\r\r\n\n",
+        "中文前缀👩🏽‍💻क्ष\u{200d}ण각한글",
+        "ab\u{600}x\u{301}y\u{200d}z\0a",
+        &format!("ab🇨{flags}🇩尾"),
+        &format!("ab{accents}z"),
+    ] {
+        let breaks: Vec<_> = segmenter.segment_str(text).collect();
+        for byte in 0..=text.len() + 1 {
+            let position = byte as isize;
+            let offset = text.floor_char_boundary(byte);
+            let leading = breaks.iter().copied().rfind(|&b| b <= offset);
+            let trailing = breaks.iter().copied().find(|&b| b > offset);
+            let previous = breaks.iter().copied().rfind(|&b| b < offset);
+            assert_eq!(
+                Character.at(text, position),
+                (leading, trailing),
+                "byte {byte} in {text:?}"
+            );
+            assert_eq!(Character.leading_at(text, position), leading);
+            assert_eq!(Character.trailing_at(text, position), trailing);
+            assert_eq!(
+                Character.move_beyond(text, byte, false),
+                previous.unwrap_or(0)
+            );
+            assert_eq!(
+                Character.move_beyond(text, byte, true),
+                trailing.unwrap_or(text.len())
+            );
+        }
+    }
+}
+
+#[test]
+fn caret_and_deletion_agree_on_a_joined_emoji_after_a_long_prefix() {
+    use incular_text::{TextEditingController, TextSelection};
+
+    let prefix = "日本語の入力".repeat(500);
+    let emoji = "👩🏽‍💻";
+    let controller = TextEditingController::with_text(format!("{prefix}{emoji}!"));
+    let start = prefix.len();
+    let end = start + emoji.len();
+    controller.move_cursor(start, false);
+    controller.move_right(true);
+    assert_eq!(controller.selection(), TextSelection::new(start, end));
+    controller.move_left(false);
+    assert_eq!(controller.selection(), TextSelection::collapsed(start));
+    controller.delete_forward();
+    assert_eq!(controller.text(), format!("{prefix}!"));
+    controller.insert_text(emoji);
+    controller.backspace();
+    assert_eq!(controller.text(), format!("{prefix}!"));
+    assert_eq!(controller.selection(), TextSelection::collapsed(start));
+}
+
+#[test]
+fn a_host_word_segmenter_replaces_the_built_in_one() {
+    // A host segmenting "東京都" as "東京" + "都", as a browser dictionary does.
+    let text = "東京都";
+    incular_text::set_word_segmenter(|text| (text == "東京都").then(|| vec![0, 6, 9]));
+    assert_eq!(Word.move_beyond(text, 0, true), 6);
+    assert_eq!(Word.move_beyond(text, 9, false), 6);
+    // Declining a text falls back to the built-in segmenter.
+    assert_eq!(Word.move_beyond("hello world", 0, true), 5);
 }

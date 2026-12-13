@@ -3,7 +3,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_config::{Alignment, Constraints};
 use incular_core::Size;
 use incular_widgets::internal::{ElementId, WidgetTree};
-use incular_widgets::{Padding, Text, Widget};
+use incular_widgets::{Directionality, Padding, Text, TextDirection, Widget};
 
 fn frame(size: f32) -> Constraints {
     Constraints::tight(Size::new(size, size))
@@ -48,9 +48,14 @@ fn stack_tree(depth: usize) -> Widget {
     incular_widgets::Stack::aligned(Alignment::CENTER, children).into()
 }
 
+/// Text resolves its paragraph direction from an ambient `Directionality`.
+fn ltr(root: Widget) -> Widget {
+    Directionality::new(TextDirection::Ltr, root).into()
+}
+
 fn prepared(root: Widget) -> (WidgetTree, ElementId) {
     let mut tree = WidgetTree::default();
-    let id = tree.mount(root).expect("mount");
+    let id = tree.mount(ltr(root)).expect("mount");
     tree.layout(frame(600.)).expect("layout");
     (tree, id)
 }
@@ -109,7 +114,7 @@ fn bench(c: &mut Criterion) {
             |b, &size| {
                 b.iter(|| {
                     let mut tree = WidgetTree::default();
-                    tree.mount(wide_tree(size)).expect("mount");
+                    tree.mount(ltr(wide_tree(size))).expect("mount");
                     tree.layout(frame(600.)).expect("layout");
                 });
             },

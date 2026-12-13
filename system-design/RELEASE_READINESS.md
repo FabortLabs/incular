@@ -20,7 +20,8 @@ deferred to the maintainer. Findings below describe the initial baseline.
 
 ## What already exists
 
-- 28 framework crates, all configured for publication at `0.1.0`; the DevTools
+- 29 framework crates, all configured for publication at `0.1.1` (`0.1.0` was
+  published on 2026-10-10); the DevTools
   application is a separate workspace member with `publish = false`.
 - Workspace descriptions, Apache-2.0 license declarations, repository/homepage
   metadata, versioned local dependencies, and a checked-in Cargo.lock.
@@ -151,12 +152,17 @@ successful full release rehearsal.
   skip unless `INCULAR_DESKTOP_LIVE_TESTS` is set. A green ordinary test run does
   not establish native runtime support. Record OS, GPU/backend, tested commit,
   passing scenarios, and known limitations.
+- [ ] Run `python scripts/web-smoke.py`: it loads every example in headless
+  Chrome on WebGPU and on the WebGL2 fallback and fails on errors, missing
+  frames or blank canvases. The `Screenshots` workflow covers only WebGL2
+  (SwiftShader); run both backends locally on a real GPU.
 
 Acceptance: required CI is green on the supported matrix; claimed runtime
 capabilities have native evidence; remaining defects are fixed, excluded from
 scope, or clearly documented with an owner. Mobile compile checks do not imply
 working mobile applications. The `wasm32` web target is experimental: it is
-validated manually in a Chromium WebGPU browser, not in CI.
+validated with the browser smoke test in Chromium (WebGPU and WebGL2), locally
+(both backends) and in the `Screenshots` workflow (WebGL2).
 
 ## Workstream 3 — Documentation and docs.rs (P1)
 

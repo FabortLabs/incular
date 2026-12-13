@@ -11,6 +11,7 @@ and [`Restoration`](/docs/api/application/restoration).
 | Constructor | When to use |
 | --- | --- |
 | `new(build)` | Default window options, no restoration |
+| `with_explicit_views(build)` | Require a `View` or `ViewCollection` root |
 | `new_with_options(options, build)` | Custom title/size/chrome |
 | `new_with_restoration(options, config, build)` | Persist state across launches |
 | `new_restorable(id, kind, options, config, build)` | Stable primary-window identity |
@@ -20,6 +21,13 @@ and [`Restoration`](/docs/api/application/restoration).
 
 The build closure takes `&mut BuildContext` and returns the root [`Widget`](/docs/api/layout-widgets/widget). It
 re-runs when state or environment it read changes. Keep it side-effect free.
+
+Use `Application::with_explicit_views(|_| View::primary(child()))` when the
+root must explicitly own its views. The builder can also return a
+`ViewCollection`, including an empty one. Ordinary widget roots are
+rejected by the compiler at this entry point; `Application::new` still
+accepts them. An empty collection paints nothing and retains the primary
+native host window.
 
 ```rust
 use incular::prelude::*;
@@ -35,7 +43,7 @@ fn root() -> Widget {
 
 fn main() {
     // Basic single-window app.
-    let app = Application::new(|_cx| root()).expect("valid application");
+    let app = Application::new(|_cx| Directionality::new(TextDirection::Ltr, root()).into()).expect("valid application");
     // Explicit window options also work:
     let _configured =
         Application::new_with_options(WindowOptions::default(), |_cx| root())
@@ -107,7 +115,7 @@ fn root() -> Widget {
 
 fn main() {
     let mut app =
-        Application::new(|_cx| Text::new("Primary").into()).expect("valid application");
+        Application::new(|_cx| Directionality::new(TextDirection::Ltr, Text::new("Primary")).into()).expect("valid application");
     let second = app
         .open_window(WindowOptions::default(), root())
         .expect("second window");
@@ -168,15 +176,18 @@ fn main() {
     let app = Application::new(|cx| {
         let size = cx.viewport();
         let dark = cx.brightness() == Brightness::Dark;
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(Text::new(format!(
-                "{}x{}, dark: {dark}",
-                size.width, size.height
-            )))
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(Text::new(format!(
+                    "{}x{}, dark: {dark}",
+                    size.width, size.height
+                )))
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -190,7 +201,7 @@ use incular::prelude::*;
 
 fn main() {
     let app =
-        Application::new(|_cx| Text::new("Profiled").into()).expect("valid application");
+        Application::new(|_cx| Directionality::new(TextDirection::Ltr, Text::new("Profiled")).into()).expect("valid application");
     let hub = PerformanceHub::new();
     hub.set_observed(true);
     for line in hub.snapshot().overlay_lines() {
@@ -204,3 +215,33 @@ Publishing throttles to ~5 Hz in `Diagnostic`+ modes while observed.
 
 Related: [`WindowHandle`](/docs/api/application/window),
 [`Signal`](/docs/api/state/signal), [`Desktop`](/docs/api/platform/desktop).
+
+## Programmatic widget previews
+
+Use `incular::widget_previews::PreviewBuilder` when you already have the widget
+you want to preview. Wrappers run in the order you add them, so the most
+recent wrapper is outermost. `MultiPreviewThemeData` nests its first theme
+outermost. Size, brightness, and text scale are optional metadata for your
+preview host; the builder does not change the application's environment.
+
+```rust
+use incular::prelude::*;
+use incular::widget_previews::PreviewBuilder;
+
+let mut preview = PreviewBuilder::new();
+preview.name = Some("Heading".to_owned());
+preview.add_wrapper(|child| Padding::all(16.0, child).into());
+let card = preview.build().wrap(Text::new("A preview"));
+```
+
+This API composes a supplied widget. It does not discover source annotations
+or start a preview server.
+
+
+## Flutter-compatible embedders
+
+`Application::bind_flutter_system_channel(&application, &inbound)` registers the
+optional `flutter/system` handler. Pass the same inbound messenger that received
+any early platform packets. Buffered packets run on the host's microtask queue
+after setup; a memory warning evicts cached images before notifying observers.
+Native hosts do not need this binding.

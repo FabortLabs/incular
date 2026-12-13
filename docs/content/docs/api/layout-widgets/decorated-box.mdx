@@ -5,24 +5,35 @@ icon: PaintBucket
 ---
 
 [`DecoratedBox`](/docs/api/layout-widgets/decorated-box) paints background/border around its child without clipping
-(pair with an explicit clip widget when needed).
+(pair with an explicit clip widget when needed). It paints behind the child
+by default. Use `DecoratedBox::empty()` when there is no child. Without a
+child or explicit size it takes the smallest size allowed by its parent.
+
+Calling `decoration(next)` replaces the prior `BoxDecoration`. A border,
+fill, or radius omitted by `next` is not carried over from that prior
+decoration. When a `BoxDecoration` supplies both a color and a gradient,
+the gradient determines the painted RGB. Only the color's alpha applies
+to the gradient, so an explicitly transparent color fades it completely.
 
 ```rust
 use incular::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                DecoratedBox::new(Text::new("Decorated"))
-                    .background(Color::WHITE)
-                    .border(Border::new(1.0, Color::BLACK))
-                    .radius(8.0),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    DecoratedBox::new(Text::new("Decorated"))
+                        .background(Color::WHITE)
+                        .border(Border::new(1.0, Color::BLACK))
+                        .radius(8.0),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -34,9 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 <TypeTable
   type={{
     child: {
-      description: 'Decorated content',
-      type: <a className="underline" href="/docs/api/layout-widgets/widget">Widget</a>,
-      default: 'required',
+      description: 'Optional decorated content',
+      type: <>Option&lt;<a className="underline" href="/docs/api/layout-widgets/widget">Widget</a>&gt;</>,
+      default: 'None with empty()',
     },
     size: {
       description: 'Fixed size; None shrink-wraps',
@@ -63,6 +74,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 See [`Path`](/docs/api/painting/path) for [`BoxDecoration`](/docs/api/painting/path), [`BoxShape`](/docs/api/painting/path), and
 shadow types.
+
+`BoxDecoration::border_radius_geometry` accepts physical radii, directional
+radii, or a combination of both. In a combination, leading and trailing
+corners follow the current text direction and are then added to the physical
+corners. For example:
+
+```rust
+use incular::prelude::*;
+
+let physical = BorderRadius::circular(6.0);
+let leading = BorderRadiusDirectional::horizontal(Radius::circular(4.0), Radius::ZERO);
+let decoration = BoxDecoration::new()
+    .border_radius_geometry(BorderRadiusGeometry::from(physical) + leading.into());
+```
 
 Related: [`Container`](/docs/api/layout-widgets/container),
 [`ClipRRect`](/docs/api/layout-widgets/clip-rrect).

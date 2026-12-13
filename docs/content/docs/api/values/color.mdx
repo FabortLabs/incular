@@ -16,6 +16,16 @@ fn main() {
 }
 ```
 
+HSL and HSV interpolation take the shorter path around the hue circle.
+Extrapolation continues along that arc; saturation, lightness or value, and
+alpha clamp independently.
+Use `with_hue`, `with_saturation`, `with_alpha`, and either
+`with_lightness` or `with_value` to copy a model with one changed channel.
+
+Use `Color::from_ahsl` or `Color::from_ahsv` to encode double-precision
+inputs directly to sRGBA8. This preserves which side of a half-byte
+boundary the original input was on, without changing the compact output.
+
 Swatches with a linear round-trip — copy, paste, and run:
 
 ```rust
@@ -25,30 +35,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let accent = Color::rgba(30, 32, 40, 255);
     let back = Color::from_linear_rgba(accent.to_linear_rgba());
     let app = Application::new(move |_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Row::builder()
-                    .spacing(8.0)
-                    .children(Vec::<Widget>::from([
-                        Container::new()
-                                .color(Color::WHITE)
-                                .width(80.0)
-                                .height(80.0).into(),
-                        Container::new()
-                                .color(accent)
-                                .width(80.0)
-                                .height(80.0).into(),
-                        Container::new()
-                                .color(back)
-                                .width(80.0)
-                                .height(80.0).into(),
-                    ]))
-                    .build(),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Row::builder()
+                        .spacing(8.0)
+                        .children(Vec::<Widget>::from([
+                            Container::new()
+                                    .color(Color::WHITE)
+                                    .width(80.0)
+                                    .height(80.0).into(),
+                            Container::new()
+                                    .color(accent)
+                                    .width(80.0)
+                                    .height(80.0).into(),
+                            Container::new()
+                                    .color(back)
+                                    .width(80.0)
+                                    .height(80.0).into(),
+                        ]))
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -69,3 +82,12 @@ Per-channel `Lerp` with clamped `t`. Used by [`Container`](/docs/api/layout-widg
 [`TextStyle`](/docs/api/content/text-style), and [`Paint`](/docs/api/painting/paint).
 
 Related: [`Brush`](/docs/api/painting/brush).
+
+Use `ColorSwatch` for a primary color and an insertion-ordered table of
+related shades. Interpolation keeps the source keys while a missing shade
+fades, without changing its RGB channels.
+
+`FloatColor` converts between sRGB, Display P3, and extended sRGB
+without rounding to bytes. Extended sRGB can retain negative
+channels and values above one. Call `to_srgba8` to convert and clip
+to the renderer's compact color format.

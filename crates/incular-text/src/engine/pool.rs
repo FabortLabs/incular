@@ -1,11 +1,11 @@
 //! Retained layout pools bounded by entry count and by approximate bytes.
 
 use super::{LayoutKey, TextCaretPosition, TextLayout, TextLine};
+use incular_core::fast_hash::{FastBuildHasher, FastHasher};
 use incular_rendering::{GlyphPosition, GlyphRun};
 use lru::LruCache;
 use parley::Layout;
 use std::{
-    collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     mem::size_of,
     num::NonZeroUsize,
@@ -47,7 +47,11 @@ impl RetainedBytes for Arc<TextLayout> {
         let layout = &**self;
         let mut bytes = size_of::<TextLayout>()
             + layout.lines.len() * size_of::<TextLine>()
-            + layout.font_runs.len() * size_of::<super::FontRunDebug>();
+            + layout.font_runs.len() * size_of::<super::FontRunDebug>()
+            + layout
+                .strut_content_metrics
+                .as_ref()
+                .map_or(0, |metrics| size_of_val(metrics.as_ref()));
         for line in layout.lines.iter() {
             bytes += line.runs.len() * size_of::<Arc<GlyphRun>>()
                 + line.clusters.len() * size_of::<super::TextClusterSpan>();
@@ -109,8 +113,8 @@ struct Entry<V> {
 /// accounted bytes exceed its budget. Entries pinned for a document being
 /// composed are exempt, so a long file never evicts its own paragraphs.
 pub(super) struct LayoutPool<V = Arc<TextLayout>> {
-    entries: LruCache<u64, Entry<V>>,
-    evicted: LruCache<u64, ()>,
+    entries: LruCache<u64, Entry<V>, KeyHashes>,
+    evicted: LruCache<u64, (), KeyHashes>,
     pub(super) growths: u64,
     pub(super) shrinks: u64,
     bytes: usize,
@@ -130,8 +134,8 @@ pub(super) struct LayoutPool<V = Arc<TextLayout>> {
 impl<V: RetainedBytes> LayoutPool<V> {
     pub(super) fn new(byte_budget: usize) -> Self {
         Self {
-            entries: LruCache::new(LAYOUT_CACHE_CAPACITY),
-            evicted: LruCache::new(LAYOUT_CACHE_CAPACITY),
+            entries: LruCache::with_hasher(LAYOUT_CACHE_CAPACITY, KeyHashes::default()),
+            evicted: LruCache::with_hasher(LAYOUT_CACHE_CAPACITY, KeyHashes::default()),
             growths: 0,
             shrinks: 0,
             bytes: 0,
@@ -326,8 +330,14 @@ impl<V: RetainedBytes> LayoutPool<V> {
     }
 }
 
+/// The pools' maps are keyed by [`key_hash`] values, already well mixed.
+type KeyHashes = FastBuildHasher;
+
+/// Hashes a key for the pool's index. A document layout hashes every
+/// paragraph on each edit, so this uses the fast hasher: SipHash took about
+/// a twelfth of an edit in a 5,000-line text area.
 fn key_hash(key: &LayoutKey<'_>) -> u64 {
-    let mut hasher = DefaultHasher::new();
+    let mut hasher = FastHasher::default();
     key.hash(&mut hasher);
     hasher.finish()
 }

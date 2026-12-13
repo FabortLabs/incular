@@ -1,12 +1,10 @@
+use super::icons::IconName;
 use super::shared::{
-    column, heading, key_value, legend_swatch, metric, mono, page_title, panel, quiet_button,
+    column, heading, key_value, legend_swatch, metric, mono, panel, quiet_button,
     segmented_control, success, surface_raised, warning,
 };
-use super::theme::{gpu_color, hover_overlay, on_accent, pressed_overlay};
-use super::{
-    background, border, compact_button, danger, gap, primary, section, text_muted, text_primary,
-    ui_text,
-};
+use super::theme::{gpu_color, hover_overlay, pressed_overlay};
+use super::{background, border, danger, gap, primary, section, text_muted, text_primary, ui_text};
 use crate::performance::{
     FlameBox, FramePhase, FrameStatistics, RankedTrace, TraceRange, format_micros, is_janky,
     percent_of_frame, phase_segments, stacked_total,
@@ -17,6 +15,7 @@ use incular::prelude::*;
 use incular_devtools_protocol::{
     DevWidgetId, DevWindowId, DevtoolsProfilerMode, FrameRecordEvent, RequestMethod, TracePhase,
 };
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 /// Frames shown before the user zooms.
@@ -43,6 +42,120 @@ pub(crate) struct PerformanceData {
     pub(crate) selected_range: Option<(u64, u64)>,
 }
 
+/// Gathers everything the Performance view shows from the model, for the
+/// active window, newest frame first.
+pub(crate) fn collect(state: &crate::inspector::InspectorModel) -> PerformanceData {
+    use crate::performance::{flamegraph_boxes, rank_traces};
+    let visible_frames = if state.timeline_visible == 0 {
+        DEFAULT_VISIBLE_FRAMES
+    } else {
+        state.timeline_visible.max(6)
+    };
+    let frames = state
+        .frames
+        .iter()
+        .filter(|frame| Some(frame.window) == state.active_window)
+        .rev()
+        .skip(state.timeline_offset)
+        .take(visible_frames)
+        .cloned()
+        .collect::<Vec<_>>();
+    let statistics = FrameStatistics::from_frames(
+        state
+            .frames
+            .iter()
+            .filter(|frame| Some(frame.window) == state.active_window),
+    );
+    let live = state.live_fps(state.active_window, std::time::Instant::now());
+    let selected_trace = state
+        .selected_frame
+        .and_then(|(window, frame)| {
+            state
+                .deep_traces
+                .iter()
+                .find(|trace| trace.window == window && trace.frame == frame)
+        })
+        .or_else(|| {
+            state
+                .deep_traces
+                .iter()
+                .rev()
+                .find(|trace| Some(trace.window) == state.active_window)
+        });
+    let flame_boxes = selected_trace
+        .map(|trace| flamegraph_boxes(trace, None, 900.))
+        .unwrap_or_default();
+    let ranked = rank_traces(
+        state.deep_traces.iter().filter(|trace| {
+            Some(trace.window) == state.active_window
+                && match state.trace_range {
+                    TraceRange::CurrentFrame => selected_trace.is_some_and(|selected| {
+                        selected.frame == trace.frame && selected.window == trace.window
+                    }),
+                    TraceRange::SelectedRange => {
+                        state.selected_range.is_some_and(|(start, end)| {
+                            (start.min(end)..=start.max(end)).contains(&trace.frame)
+                        })
+                    }
+                    TraceRange::EntireRecording => true,
+                }
+        }),
+        None,
+    );
+    let trace_status = selected_trace.map(|trace| {
+        format!(
+            "Deep frame #{} · {} events{}",
+            trace.frame,
+            trace.events.len(),
+            if trace.truncated {
+                format!(" · truncated, {} dropped", trace.dropped_events)
+            } else {
+                String::new()
+            }
+        )
+    });
+    let selected_frame_event = state
+        .selected_frame
+        .and_then(|(window, selected)| {
+            state
+                .frames
+                .iter()
+                .find(|frame| frame.window == window && frame.frame == selected)
+        })
+        .or_else(|| state.latest_frame(state.active_window))
+        .cloned();
+    let mut widget_names = HashMap::new();
+    let wanted = flame_boxes
+        .iter()
+        .map(|item| item.node)
+        .chain(ranked.iter().take(24).map(|entry| entry.node))
+        .chain(
+            selected_frame_event
+                .iter()
+                .flat_map(|frame| frame.draw_sources.iter().filter_map(|source| source.widget)),
+        );
+    for id in wanted {
+        if let Some(node) = state.nodes.get(&id) {
+            widget_names.insert(id, node.type_name.clone());
+        }
+    }
+    PerformanceData {
+        statistics,
+        fps: (!live.idle).then_some(live.fps as f32),
+        frames,
+        profiler_mode: state.profiler_mode,
+        recording: state.recording,
+        flame_boxes,
+        ranked,
+        trace_status,
+        selected_frame_event,
+        widget_names,
+        selected_frame: state.selected_frame,
+        trace_range: state.trace_range,
+        selected_range: state.selected_range,
+    }
+}
+
 pub(crate) fn phase_color(phase: FramePhase) -> Color {
     match phase {
         FramePhase::Build => super::theme::palette().phase_build,
@@ -50,6 +163,8 @@ pub(crate) fn phase_color(phase: FramePhase) -> Color {
         FramePhase::Paint => super::theme::palette().phase_paint,
         FramePhase::Semantics => super::theme::palette().phase_semantics,
         FramePhase::Composite => super::theme::palette().phase_composite,
+        FramePhase::Messages => super::theme::palette().phase_messages,
+        FramePhase::Render => super::theme::palette().phase_render,
         FramePhase::Other => super::theme::palette().phase_other,
     }
 }
@@ -64,8 +179,11 @@ fn trace_phase(phase: TracePhase) -> FramePhase {
     }
 }
 
-fn widget_label(names: &HashMap<DevWidgetId, String>, id: DevWidgetId) -> String {
-    names.get(&id).cloned().unwrap_or_else(|| id.to_string())
+fn widget_label(names: &HashMap<DevWidgetId, String>, id: DevWidgetId) -> Cow<'_, str> {
+    names.get(&id).map_or_else(
+        || Cow::Owned(id.to_string()),
+        |name| Cow::Borrowed(name.as_str()),
+    )
 }
 
 fn bump(tick: &Signal<u64>) {
@@ -155,16 +273,24 @@ fn toolbar(
     let record_bridge = bridge.clone();
     let record_shared = shared.clone();
     let record_tick = tick.clone();
-    let record: Widget = super::shared::state_surface(
-        RawMaterialButton::new(if recording {
+    let record: Widget = super::shared::button(
+        if recording {
             "Stop recording"
         } else {
             "Start recording"
-        })
-        .size(Size::new(0., 32.))
-        .padding(EdgeInsets::symmetric(16., 6.))
-        .label_style(super::shared::text_style(13., on_accent()).font_weight(FontWeight::W600))
-        .on_press(move || {
+        },
+        Some(if recording {
+            IconName::Stop
+        } else {
+            IconName::Record
+        }),
+        if recording {
+            super::shared::Variant::Danger
+        } else {
+            super::shared::Variant::Primary
+        },
+        true,
+        move || {
             // Reflect the toggle immediately so the label never lags the target's reply.
             if let Ok(mut state) = record_shared.lock() {
                 state.recording = !recording;
@@ -175,25 +301,29 @@ fn toolbar(
             } else {
                 RequestMethod::StartRecording
             })
-        }),
-        if recording { danger() } else { primary() },
-        4.,
+        },
     );
 
     let clear_shared = shared.clone();
     let clear_tick = tick.clone();
-    let clear = compact_button("Clear recording", false, move || {
-        if let Ok(mut state) = clear_shared.lock() {
-            state.frames.clear();
-            state.deep_traces.clear();
-            state.deep_trace_events = 0;
-            state.timeline_offset = 0;
-            state.selected_frame = None;
-            state.selected_range = None;
-            state.range_anchor = None;
-        }
-        bump(&clear_tick);
-    });
+    let clear = super::shared::button(
+        "Clear recording",
+        Some(IconName::Trash),
+        super::shared::Variant::Secondary,
+        true,
+        move || {
+            if let Ok(mut state) = clear_shared.lock() {
+                state.frames.clear();
+                state.deep_traces.clear();
+                state.deep_trace_events = 0;
+                state.timeline_offset = 0;
+                state.selected_frame = None;
+                state.selected_range = None;
+                state.range_anchor = None;
+            }
+            bump(&clear_tick);
+        },
+    );
 
     let mut quiet = Vec::new();
     for (label, visible_delta, offset_delta) in [
@@ -230,14 +360,16 @@ fn toolbar(
         gap(14., 1.),
         capture_state(recording),
     ])
-    .main_axis_size(MainAxisSize::Min);
+    .main_axis_size(MainAxisSize::Min)
+    .cross_axis_alignment(CrossAxisAlignment::Center);
     let secondary = Row::new(
         quiet
             .into_iter()
             .flat_map(|button| [button, gap(2., 1.)])
             .collect::<Vec<_>>(),
     )
-    .main_axis_size(MainAxisSize::Min);
+    .main_axis_size(MainAxisSize::Min)
+    .cross_axis_alignment(CrossAxisAlignment::Center);
     let primary: Widget = primary.into();
     let secondary: Widget = secondary.into();
     panel(
@@ -667,6 +799,193 @@ fn frame_details(frame: &FrameRecordEvent, selected: bool) -> Widget {
     )
 }
 
+/// One row of the draw-call table: what was drawn, its draws, and the
+/// instances those draws carried when the kind is instanced.
+struct DrawKind {
+    label: &'static str,
+    color: Color,
+    draws: u32,
+    instances: Option<u32>,
+    /// What starts a new draw of this kind.
+    splits: &'static str,
+}
+
+fn draw_kinds(frame: &FrameRecordEvent) -> [DrawKind; 8] {
+    let palette = super::theme::palette();
+    let draws = frame.draw_breakdown;
+    [
+        DrawKind {
+            label: "Text",
+            color: palette.phase_paint,
+            draws: draws.text,
+            instances: Some(draws.glyph_instances),
+            splits: "a new glyph-atlas page, a clip change, or a draw painted over earlier text",
+        },
+        DrawKind {
+            label: "Rounded rects",
+            color: palette.phase_build,
+            draws: draws.rounded_rects,
+            instances: Some(draws.rounded_rect_instances),
+            splits: "a gradient or clip change, or an overlapping draw of another kind",
+        },
+        DrawKind {
+            label: "Rectangles",
+            color: palette.phase_layout,
+            draws: draws.rectangles,
+            instances: Some(draws.rectangle_instances),
+            splits: "a clip change, or an overlapping draw of another kind",
+        },
+        DrawKind {
+            label: "Images",
+            color: palette.phase_semantics,
+            draws: draws.images,
+            instances: Some(draws.image_instances),
+            splits: "each distinct image or sampling",
+        },
+        DrawKind {
+            label: "Paths",
+            color: palette.phase_composite,
+            draws: draws.paths,
+            instances: None,
+            splits: "a different path, brush or clip",
+        },
+        DrawKind {
+            label: "Clip masks",
+            color: warning(),
+            draws: draws.clip_masks,
+            instances: None,
+            splits: "each rounded or path clip, which writes and clears a mask",
+        },
+        DrawKind {
+            label: "Layers",
+            color: gpu_color(),
+            draws: draws.layers,
+            instances: None,
+            splits: "each opacity, effect, shadow or blend layer",
+        },
+        DrawKind {
+            label: "Effect passes",
+            color: palette.phase_other,
+            draws: draws.effects,
+            instances: None,
+            splits: "each blur, filter or backdrop capture pass",
+        },
+    ]
+}
+
+/// The selected frame's draw calls by what they drew, largest first, with
+/// the instances each draw carried: a list that batches well shows many
+/// instances per draw.
+fn draw_call_breakdown(frame: &FrameRecordEvent, names: &HashMap<DevWidgetId, String>) -> Widget {
+    let total = frame.draw_breakdown.total();
+    if total == 0 {
+        return ui_text(
+            "This target reports no draw-call breakdown for the frame.",
+            12.,
+            text_muted(),
+        );
+    }
+    let mut kinds = draw_kinds(frame);
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind.draws));
+    let most = kinds[0].draws;
+    let mut rows = vec![
+        table_header(vec![
+            left_cell(132., ui_text("KIND", 11., text_muted())),
+            right_cell(64., ui_text("DRAWS", 11., text_muted())),
+            right_cell(84., ui_text("INSTANCES", 11., text_muted())),
+            right_cell(76., ui_text("PER DRAW", 11., text_muted())),
+        ]),
+        rule(),
+    ];
+    for kind in kinds.iter().filter(|kind| kind.draws > 0) {
+        let instances = kind
+            .instances
+            .map_or_else(|| String::from("—"), |count| count.to_string());
+        let per_draw = kind.instances.map_or_else(
+            || String::from("—"),
+            |count| format!("{:.1}", count as f32 / kind.draws as f32),
+        );
+        let (draws, color) = (kind.draws, kind.color);
+        rows.push(
+            Padding::new(
+                EdgeInsets::symmetric(0., 4.),
+                Row::new([
+                    left_cell(
+                        132.,
+                        Row::new([
+                            Widget::box_(Size::new(10., 10.), color),
+                            gap(8., 1.),
+                            ui_text(kind.label, 12., text_primary()),
+                        ])
+                        .into(),
+                    ),
+                    right_cell(64., mono(draws.to_string(), 12., text_primary())),
+                    right_cell(84., mono(instances, 12., text_muted())),
+                    right_cell(76., mono(per_draw, 12., text_muted())),
+                    gap(14., 1.),
+                    Expanded::new(LayoutBuilder::new(move |_, constraints| {
+                        let width = constraints.max_width().clamp(10., 4000.);
+                        let filled = width * draws as f32 / most.max(1) as f32;
+                        let mut canvas = Canvas::default();
+                        canvas.rect(rect(0., 3., width, 6.), surface_raised());
+                        canvas.rect(rect(0., 3., filled.min(width), 6.), color);
+                        CustomPaint::new(Size::new(width, 12.), canvas.finish()).into()
+                    }))
+                    .into(),
+                ]),
+            )
+            .into(),
+        );
+    }
+    rows.push(rule());
+    let top = &kinds[0];
+    let share = top.draws as f32 * 100. / total as f32;
+    rows.push(gap(1., 8.));
+    rows.push(ui_text(
+        format!(
+            "{total} draw calls. Most are {} ({share:.0}%); a new one starts at {}.",
+            top.label.to_lowercase(),
+            top.splits
+        ),
+        12.,
+        text_muted(),
+    ));
+    if !frame.draw_sources.is_empty() {
+        rows.push(gap(1., 14.));
+        rows.push(heading("Widgets that started the most draws", 13.));
+        rows.push(gap(1., 6.));
+        rows.push(table_header(vec![
+            left_cell(320., ui_text("WIDGET", 11., text_muted())),
+            right_cell(64., ui_text("DRAWS", 11., text_muted())),
+        ]));
+        rows.push(rule());
+        for source in &frame.draw_sources {
+            let name = source
+                .widget
+                .map_or(Cow::Borrowed("Unowned picture"), |id| {
+                    widget_label(names, id)
+                });
+            rows.push(
+                Padding::new(
+                    EdgeInsets::symmetric(0., 4.),
+                    Row::new([
+                        left_cell(320., ui_text(name.into_owned(), 12., text_primary())),
+                        right_cell(64., mono(source.draws.to_string(), 12., text_primary())),
+                    ]),
+                )
+                .into(),
+            );
+        }
+        rows.push(gap(1., 6.));
+        rows.push(ui_text(
+            "A widget that starts many draws breaks batching: what it paints cannot join the batch before it.",
+            12.,
+            text_muted(),
+        ));
+    }
+    column(rows)
+}
+
 fn flamegraph(boxes: Vec<FlameBox>, names: HashMap<DevWidgetId, String>) -> Widget {
     let depth = boxes.iter().map(|item| item.depth).max().unwrap_or(0);
     let height = (f32::from(depth) + 1.) * 22.;
@@ -740,7 +1059,7 @@ fn ranked_table(
                 gap(8., 1.),
                 ui_text(
                     if known {
-                        format!("#{}", node.index())
+                        format!("#{}", node.arena_slot())
                     } else {
                         String::new()
                     },
@@ -772,8 +1091,7 @@ fn ranked_table(
             let (exit_shared, exit_bridge) = (entry_shared.clone(), entry_bridge.clone());
             RawMaterialButton::new(label.clone())
                 .size(Size::new(width, 28.))
-                .padding(EdgeInsets::symmetric(6., 4.))
-                .content(content.clone())
+                .content(Padding::new(EdgeInsets::symmetric(8., 0.), content.clone()))
                 .color(Color::TRANSPARENT)
                 .hover_color(super::theme::hover_overlay())
                 .pressed_color(super::theme::pressed_overlay())
@@ -816,6 +1134,9 @@ pub(crate) fn build_performance(
         selected_range,
         ..
     } = data;
+    let draw_calls = selected_frame_event
+        .as_ref()
+        .map(|frame| draw_call_breakdown(frame, &widget_names));
 
     // The snapshot carries newest-first frames; the chart reads oldest to newest.
     let chronological = frames.into_iter().rev().collect::<Vec<_>>();
@@ -922,7 +1243,8 @@ pub(crate) fn build_performance(
             text_muted(),
         ));
         deep.push(gap(1., 10.));
-        deep.push(flamegraph(flame_boxes, widget_names.clone()));
+        let table = ranked_table(ranked, &widget_names, &bridge, &shared, &tick);
+        deep.push(flamegraph(flame_boxes, widget_names));
         deep.push(gap(1., 20.));
         deep.push(
             Wrap::new([
@@ -935,7 +1257,7 @@ pub(crate) fn build_performance(
             .into(),
         );
         deep.push(gap(1., 10.));
-        deep.push(ranked_table(ranked, &widget_names, &bridge, &shared, &tick));
+        deep.push(table);
     }
     let deep_section = section(
         "Deep trace",
@@ -944,10 +1266,6 @@ pub(crate) fn build_performance(
     );
 
     let mut page = vec![
-        page_title(
-            "Performance",
-            "Record frames, find expensive work, and inspect render phases.",
-        ),
         toolbar_widget,
         gap(1., 14.),
         stats,
@@ -957,6 +1275,14 @@ pub(crate) fn build_performance(
     ];
     if let Some(details) = details {
         page.push(details);
+        page.push(gap(1., 14.));
+    }
+    if let Some(draw_calls) = draw_calls {
+        page.push(section(
+            "Draw calls",
+            "What the selected frame's draw calls drew, most first. Many instances per draw is batching at work; one per draw means batches broke apart.",
+            draw_calls,
+        ));
         page.push(gap(1., 14.));
     }
     page.push(deep_section);

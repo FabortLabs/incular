@@ -55,7 +55,7 @@ fn review_performance(
     for _ in 0..90 {
         simulation.wait_for_frame()?;
     }
-    click_eventually(simulation, "Stop recording")?;
+    stop_recording(simulation)?;
     for _ in 0..4 {
         simulation.wait_for_frame()?;
     }
@@ -74,7 +74,7 @@ fn review_performance(
     for _ in 0..60 {
         simulation.wait_for_frame()?;
     }
-    click_eventually(simulation, "Stop recording")?;
+    stop_recording(simulation)?;
     for _ in 0..4 {
         simulation.wait_for_frame()?;
     }
@@ -82,6 +82,186 @@ fn review_performance(
     simulation.move_mouse_to(Offset::new(700., 500.))?;
     simulation.scroll(Offset::new(0., 700.))?;
     capture(simulation, directory, "perf-deep-scrolled")?;
+    Ok(())
+}
+
+/// Records the target's frames, then captures the Performance view's
+/// latest frame and its draw-call breakdown (`INCULAR_DEVTOOLS_REVIEW_DRAWS`).
+fn review_draw_calls(
+    simulation: &Simulation,
+    directory: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    click_eventually(simulation, "Performance")?;
+    click_eventually(simulation, "Start recording")?;
+    for _ in 0..90 {
+        simulation.wait_for_frame()?;
+    }
+    stop_recording(simulation)?;
+    settle(simulation, 500)?;
+    capture(simulation, directory, "draw-calls-frame")?;
+    simulation.move_mouse_to(Offset::new(700., 500.))?;
+    simulation.scroll(Offset::new(0., 520.))?;
+    settle(simulation, 300)?;
+    capture(simulation, directory, "draw-calls")?;
+    Ok(())
+}
+
+/// Wall-clock milliseconds `action` plus the next `frames` presented frames
+/// take.
+fn timed(
+    simulation: &Simulation,
+    frames: usize,
+    action: impl FnOnce() -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<f64, Box<dyn std::error::Error>> {
+    let start = std::time::Instant::now();
+    action()?;
+    for _ in 0..frames {
+        simulation.wait_for_frame()?;
+    }
+    Ok(start.elapsed().as_secs_f64() * 1000.)
+}
+
+/// Performance probe (`INCULAR_DEVTOOLS_REVIEW_PERF=1`): how long a view
+/// switch, a theme switch and an idle frame take, printed as a table. Each
+/// switch is measured until its first frame (`first`) and until three frames
+/// (`settled`); idle reports the mean interval of 60 frames on each view.
+fn review_perf(simulation: &Simulation) -> Result<(), Box<dyn std::error::Error>> {
+    use incular_devtools_ui::views::ToolView;
+    let rounds = std::env::var("INCULAR_DEVTOOLS_REVIEW_ROUNDS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(3_usize);
+    simulation.move_mouse_to(Offset::new(-1., -1.))?;
+    settle(simulation, 800)?;
+    println!(
+        "{:<18} {:>10} {:>10} {:>10}",
+        "view", "first ms", "settled", "idle ms"
+    );
+    let mut totals = (0., 0.);
+    for view in ToolView::ALL {
+        let mut first = 0.;
+        let mut settled = 0.;
+        for _ in 0..rounds {
+            simulation.click("Overview")?;
+            settle(simulation, 150)?;
+            first += timed(simulation, 1, || Ok(simulation.click(view.label())?))?;
+            settled += timed(simulation, 2, || Ok(()))?;
+        }
+        let first = first / rounds as f64;
+        let settled = first + settled / rounds as f64;
+        let idle = timed(simulation, 60, || Ok(()))? / 60.;
+        totals.0 += first;
+        totals.1 += settled;
+        println!(
+            "{:<18} {first:>10.1} {settled:>10.1} {idle:>10.2}",
+            view.label()
+        );
+    }
+    println!(
+        "{:<18} {:>10.1} {:>10.1}",
+        "mean switch",
+        totals.0 / ToolView::ALL.len() as f64,
+        totals.1 / ToolView::ALL.len() as f64
+    );
+    use incular_devtools_ui::views::theme::initial_theme;
+    let mut theme = initial_theme();
+    for view in ["Overview", "Widget inspector", "Performance"] {
+        simulation.click(view)?;
+        settle(simulation, 300)?;
+        let mut first = 0.;
+        for _ in 0..rounds * 2 {
+            let label = theme.switch_label();
+            first += timed(simulation, 1, || Ok(simulation.click(label)?))?;
+            theme = theme.toggled();
+            settle(simulation, 100)?;
+        }
+        println!("theme on {:<17} {:>8.1}", view, first / (rounds * 2) as f64);
+    }
+    Ok(())
+}
+
+/// Presses `code` with Control (and Shift when `shift`) held.
+fn chord(
+    simulation: &Simulation,
+    code: Code,
+    shift: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    simulation.key_down(Code::ControlLeft)?;
+    if shift {
+        simulation.key_down(Code::ShiftLeft)?;
+    }
+    simulation.press(code)?;
+    if shift {
+        simulation.key_up(Code::ShiftLeft)?;
+    }
+    simulation.key_up(Code::ControlLeft)?;
+    for _ in 0..3 {
+        simulation.wait_for_frame()?;
+    }
+    Ok(())
+}
+
+/// Workbench tour (`INCULAR_DEVTOOLS_REVIEW_TOUR=1`), in both themes:
+/// Overview, the command palette (empty, searched, keyboard-selected), the
+/// shortcut reference, the collapsed sidebar and the remaining views.
+fn review_tour(
+    simulation: &Simulation,
+    directory: &Path,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use incular_devtools_ui::views::theme::initial_theme;
+    let mut theme = initial_theme();
+    for _ in 0..2 {
+        let prefix = match theme {
+            incular_devtools_ui::views::Theme::Dark => "dark",
+            incular_devtools_ui::views::Theme::Light => "light",
+        };
+        let name = |view: &str| format!("tour-{prefix}-{view}");
+        simulation.click("Overview")?;
+        settle(simulation, 600)?;
+        capture(simulation, directory, &name("overview"))?;
+        chord(simulation, Code::KeyK, false)?;
+        capture(simulation, directory, &name("palette"))?;
+        for code in [Code::KeyO, Code::KeyV, Code::KeyE, Code::KeyR] {
+            simulation.press(code)?;
+        }
+        simulation.press(Code::ArrowDown)?;
+        settle(simulation, 100)?;
+        capture(simulation, directory, &name("palette-search"))?;
+        simulation.press(Code::Escape)?;
+        chord(simulation, Code::Slash, false)?;
+        capture(simulation, directory, &name("shortcuts"))?;
+        simulation.press(Code::Escape)?;
+        simulation.click("Widget inspector")?;
+        chord(simulation, Code::KeyB, false)?;
+        settle(simulation, 300)?;
+        capture(simulation, directory, &name("collapsed"))?;
+        chord(simulation, Code::KeyB, false)?;
+        simulation.click("Rendering")?;
+        settle(simulation, 2500)?;
+        capture(simulation, directory, &name("rendering"))?;
+        simulation.click("Application")?;
+        settle(simulation, 200)?;
+        capture(simulation, directory, &name("application"))?;
+        simulation.click("Overlays menu")?;
+        settle(simulation, 200)?;
+        capture(simulation, directory, &name("overlays-menu"))?;
+        simulation.press(Code::Escape)?;
+        simulation.click(theme.switch_label())?;
+        theme = theme.toggled();
+        settle(simulation, 300)?;
+    }
+    Ok(())
+}
+
+/// Stops a recording, unless the target already stopped it at its 300-frame
+/// limit (a fast-redrawing target reaches it before the review clicks Stop).
+fn stop_recording(simulation: &Simulation) -> Result<(), Box<dyn std::error::Error>> {
+    for _ in 0..30 {
+        if simulation.click("Stop recording").is_ok() {
+            return Ok(());
+        }
+        simulation.wait_for_frame()?;
+    }
     Ok(())
 }
 
@@ -192,7 +372,7 @@ fn review_theme_pass(
     for _ in 0..90 {
         simulation.wait_for_frame()?;
     }
-    click_eventually(simulation, "Stop recording")?;
+    stop_recording(simulation)?;
     for _ in 0..4 {
         simulation.wait_for_frame()?;
     }
@@ -285,6 +465,12 @@ fn review(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn std::
     if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_THEME").is_some() {
         return review_themes(simulation, directory);
     }
+    if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_PERF").is_some() {
+        return review_perf(simulation);
+    }
+    if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_TOUR").is_some() {
+        return review_tour(simulation, directory);
+    }
     if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_OFFLINE").is_some() {
         let hold = std::env::var("INCULAR_DEVTOOLS_REVIEW_HOLD")
             .ok()
@@ -303,6 +489,9 @@ fn review(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn std::
     if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_NEW").is_some() {
         review_new(simulation, directory)?;
         return Ok(());
+    }
+    if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_DRAWS").is_some() {
+        return review_draw_calls(simulation, directory);
     }
     if std::env::var_os("INCULAR_DEVTOOLS_REVIEW_PERFORMANCE").is_some() {
         review_performance(simulation, directory)?;
@@ -423,7 +612,7 @@ fn review(simulation: &Simulation, directory: &Path) -> Result<(), Box<dyn std::
         simulation.wait_for_frame()?;
     }
     capture(simulation, directory, "performance-recording")?;
-    click_eventually(simulation, "Stop recording")?;
+    stop_recording(simulation)?;
     simulation.click("Application")?;
     capture(simulation, directory, "application")?;
     simulation.click("Overview")?;

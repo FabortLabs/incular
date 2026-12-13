@@ -4,9 +4,62 @@
 //! sampling, display-list commands, and widget layout belong to their own
 //! crates, preserving a one-way dependency from those consumers to images.
 
+mod asset_image;
+mod bundled_cache;
+mod file_worker;
+mod gif_animation;
+mod info;
+mod listener;
+mod network_image;
+#[cfg(not(target_arch = "wasm32"))]
+mod network_provider;
+mod playback;
+mod resize;
+mod stream;
+mod webp_animation;
+
+pub use asset_image::{
+    AssetBundleImageKey, AssetImage, AssetImageKeyCallback, ExactAssetImage, ImageAssetBundle,
+};
+
+pub use bundled_cache::{
+    BundleImageCache, BundleImageCacheStatus, ProviderImageCache, clear_shared_bundle_image_cache,
+    clear_shared_bundle_live_images, shared_bundle_image_cache,
+};
+
+#[doc(hidden)]
+pub use file_worker::{FileImageWorker, FileImageWorkerScope};
+pub use gif_animation::{AnimatedGifDecoder, has_gif_signature};
+pub use info::ImageInfo;
+pub use listener::{
+    ImageChunkListener, ImageErrorListener, ImageListener, ImageStreamListener,
+    ImageStreamSubscription,
+};
+pub use network_image::{
+    MAX_NETWORK_IMAGE_ENCODED_BYTES, NetworkImageHttpClient, NetworkImageJob, NetworkImageRequest,
+    NetworkImageResponse,
+};
+#[cfg(not(target_arch = "wasm32"))]
+pub use network_provider::{NetworkImage, NetworkImageLoader};
+pub use playback::{
+    DecodedImageFrame, ImageDecodeCompletion, ImageFrameCodec, ImageFrameDemand, ImagePlayback,
+    ImagePlaybackIdleSubscription, ImagePlaybackKeepAlive, ImagePlaybackSubscription,
+    WeakImagePlayback,
+};
+pub use resize::{ImageResizeOptions, ResizeImage, ResizeImageKey, ResizeImagePolicy};
+#[doc(hidden)]
+pub use stream::ImageStreamLiveUse;
+pub use webp_animation::AnimatedWebpDecoder;
+
+pub use stream::{
+    AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageFramePublisher,
+    ImageFrameSubscription, ImageLoadState, ImageStream, ImageStreamCompleter,
+};
+
 use incular_core::finite_non_negative;
 use smart_default::SmartDefault;
 use std::{
+    cell::{OnceCell, RefCell},
     fmt,
     path::{Path, PathBuf},
     sync::{
@@ -17,17 +70,56 @@ use std::{
 
 use image::ImageDecoder as _;
 use incular_config::{Locale, TextDirection};
-use incular_core::Size;
+use incular_core::{IdGenerator, Size};
 use lru::LruCache;
 
-static NEXT_IMAGE_ID: AtomicU64 = AtomicU64::new(1);
+static NEXT_IMAGE_ID: IdGenerator = IdGenerator::new();
+static LIVE_IMAGES: AtomicU64 = AtomicU64::new(0);
+static LIVE_IMAGE_BYTES: AtomicU64 = AtomicU64::new(0);
 
 fn next_image_id() -> ImageId {
-    ImageId(
-        NEXT_IMAGE_ID
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .expect("image identity space exhausted"),
-    )
+    ImageId(NEXT_IMAGE_ID.next())
+}
+
+fn fmt_provider_scale(scale: f64, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let magnitude = scale.abs();
+    // A binary64 number can lie exactly on a half-tenth at .25 or .75.
+    // Rust rounds ties to even; Dart rounds them away from zero. At .75
+    // both choose .8, so only fix .25 without double-rounding neighboring values.
+    if magnitude.fract() == 0.25 {
+        let sign = if scale.is_sign_negative() { "-" } else { "" };
+        write!(f, "{sign}{:.0}.3", magnitude.trunc())
+    } else if magnitude >= 1e21 && magnitude.is_finite() {
+        let scientific = format!("{scale:e}");
+        let (mantissa, exponent) = scientific.split_once('e').expect("scientific notation");
+        write!(f, "{mantissa}e+{exponent}")
+    } else if scale.is_finite() {
+        write!(f, "{:.1}", if scale == 0.0 { 0.0 } else { scale })
+    } else {
+        f.write_str(if scale.is_nan() {
+            "NaN"
+        } else if scale.is_sign_negative() {
+            "-Infinity"
+        } else {
+            "Infinity"
+        })
+    }
+}
+
+struct ProviderScale(f64);
+
+impl fmt::Display for ProviderScale {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt_provider_scale(self.0, f)
+    }
+}
+
+fn finite_positive_or_one(value: f64) -> f64 {
+    if value.is_finite() && value > 0. {
+        value
+    } else {
+        1.0
+    }
 }
 
 /// Configuration used when resolving an image provider.
@@ -41,14 +133,71 @@ pub struct ImageConfiguration {
     pub size: Option<Size>,
     #[default(1.0)]
     pub device_pixel_ratio: f64,
+    /// Whether the target density participates in variant selection.
+    #[default(true)]
+    pub has_device_pixel_ratio: bool,
+    pub bundle: Option<ImageAssetBundle>,
     pub text_direction: Option<TextDirection>,
     pub locale: Option<Locale>,
+}
+
+impl fmt::Display for ImageConfiguration {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut fields = Vec::new();
+        if let Some(bundle) = &self.bundle {
+            fields.push(format!("bundle: {bundle:?}"));
+        }
+        if let Some(scale) = self.target_device_pixel_ratio() {
+            fields.push(format!("devicePixelRatio: {scale:.1}"));
+        }
+        if let Some(locale) = &self.locale {
+            fields.push(format!(
+                "locale: {}",
+                locale.id.to_string().replace('-', "_")
+            ));
+        }
+        if let Some(direction) = self.text_direction {
+            let direction = match direction {
+                TextDirection::Ltr => "ltr",
+                TextDirection::Rtl => "rtl",
+            };
+            fields.push(format!("textDirection: TextDirection.{direction}"));
+        }
+        if let Some(size) = self.size {
+            fields.push(format!("size: Size({:.1}, {:.1})", size.width, size.height));
+        }
+        write!(formatter, "ImageConfiguration({})", fields.join(", "))
+    }
 }
 
 impl ImageConfiguration {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Flutter's empty configuration: no bundle, size or target density.
+    #[must_use]
+    pub fn empty() -> Self {
+        Self::new().without_device_pixel_ratio()
+    }
+
+    #[must_use]
+    pub fn without_device_pixel_ratio(mut self) -> Self {
+        self.has_device_pixel_ratio = false;
+        self
+    }
+
+    #[must_use]
+    pub fn target_device_pixel_ratio(&self) -> Option<f64> {
+        self.has_device_pixel_ratio
+            .then(|| finite_positive_or_one(self.device_pixel_ratio))
+    }
+
+    #[must_use]
+    pub fn bundle(mut self, bundle: Arc<dyn incular_assets::AssetBundle>) -> Self {
+        self.bundle = Some(ImageAssetBundle::new(bundle));
+        self
     }
 
     #[must_use]
@@ -59,11 +208,8 @@ impl ImageConfiguration {
 
     #[must_use]
     pub fn device_pixel_ratio(mut self, ratio: f64) -> Self {
-        self.device_pixel_ratio = if ratio.is_finite() && ratio > 0. {
-            ratio
-        } else {
-            1.0
-        };
+        self.device_pixel_ratio = finite_positive_or_one(ratio);
+        self.has_device_pixel_ratio = true;
         self
     }
 
@@ -81,12 +227,7 @@ impl ImageConfiguration {
 
     #[must_use]
     pub fn normalized(mut self) -> Self {
-        self.device_pixel_ratio =
-            if self.device_pixel_ratio.is_finite() && self.device_pixel_ratio > 0. {
-                self.device_pixel_ratio
-            } else {
-                1.0
-            };
+        self.device_pixel_ratio = finite_positive_or_one(self.device_pixel_ratio);
         self.size = self.size.map(|size| {
             Size::new(
                 finite_non_negative(size.width),
@@ -108,14 +249,76 @@ pub enum ImageSource {
     Embedded,
     Memory,
     FileSystem(PathBuf),
+    Asset(String),
+    Network(String),
     Generated,
 }
 
-/// A Rust-native image provider. Providers are cheap descriptions; decoding
-/// happens only when [`Self::load`] is called, so rebuilds do not reread or
-/// recopy image bytes.
+/// The one-shot outcome of asynchronous image loading. The callback may
+/// run on the originating thread or a worker.
+pub type ImageLoadCallback = Box<dyn FnOnce(Result<ImageHandle, ImageError>) + Send>;
+
+type DecodeImageBytes = dyn Fn(&[u8]) -> Result<ImageHandle, ImageError> + Send + Sync;
+
+/// An explicitly scoped decoder for encoded image bytes. The default uses
+/// Incular's checked native decoder; custom decoders do not replace it in
+/// other applications or caches.
+#[derive(Clone, Default)]
+pub struct EncodedImageDecoder(Option<Arc<DecodeImageBytes>>);
+
+impl EncodedImageDecoder {
+    #[must_use]
+    pub fn new(
+        decode: impl Fn(&[u8]) -> Result<ImageHandle, ImageError> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Some(Arc::new(decode)))
+    }
+
+    /// Decodes one image without consulting or mutating a cache.
+    pub fn decode_image_from_list(&self, bytes: &[u8]) -> Result<ImageHandle, ImageError> {
+        self.decode_with_source(bytes, ImageSource::Memory)
+    }
+
+    fn decode_with_source(
+        &self,
+        bytes: &[u8],
+        source: ImageSource,
+    ) -> Result<ImageHandle, ImageError> {
+        match &self.0 {
+            Some(decode) => decode(bytes),
+            None => ImageHandle::decode(bytes, source),
+        }
+    }
+}
+
+/// Decodes one image with Incular's default encoded-image decoder.
+pub fn decode_image_from_list(bytes: &[u8]) -> Result<ImageHandle, ImageError> {
+    EncodedImageDecoder::default().decode_image_from_list(bytes)
+}
+
+/// A Rust-native image provider. Providers are cheap descriptions;
+/// constructing one does not read or decode the image. Consumers load or
+/// resolve it explicitly, reusing a cache where the provider supports it.
 pub trait ImageProvider: Clone + fmt::Debug + PartialEq + Eq {
     fn load(&self) -> Result<ImageHandle, ImageError>;
+
+    /// Supplies equality-compatible data for hashing an erased provider.
+    /// Providers with opaque equality can keep the default type-only hash.
+    /// Equal values of this provider type must write the same hash data.
+    fn hash_identity(&self, _state: &mut impl std::hash::Hasher) {}
+
+    /// Whether two environment configurations select the same source key.
+    /// Override this when resolution ignores some fields. An image widget
+    /// can then keep the same stream instead of reacquiring the source.
+    /// The default preserves provider behavior for all environment fields.
+    /// The relation must be stable and symmetric for equal providers.
+    fn configuration_key_eq(
+        &self,
+        first: &ImageConfiguration,
+        second: &ImageConfiguration,
+    ) -> bool {
+        first == second
+    }
 
     /// Resolves this provider for a target environment. Providers with
     /// density- or locale-specific sources can override this; the common
@@ -123,71 +326,332 @@ pub trait ImageProvider: Clone + fmt::Debug + PartialEq + Eq {
     fn load_with(&self, _configuration: &ImageConfiguration) -> Result<ImageHandle, ImageError> {
         self.load()
     }
+
+    /// Returns shared pending or decoded work without loading a cold source.
+    /// Scroll-aware widgets use this even when deferred loading is active.
+    fn resolve_cached(
+        &self,
+        _configuration: &ImageConfiguration,
+        _resize: Option<ImageResizeOptions>,
+    ) -> Option<ImageStream> {
+        None
+    }
+
+    /// Refreshes the cache for a frame already decoded for this provider
+    /// and configuration. This must not perform I/O or replace other work
+    /// already serving the same key. Providers without a cache do nothing.
+    fn retain_resolved_frame(&self, _configuration: &ImageConfiguration, _image: &ImageHandle) {}
+
+    /// Loads a resized frame immediately. Built-in asset providers use
+    /// the selected asset and effective resize parameters as a cache key.
+    fn load_resized(
+        &self,
+        configuration: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> Result<ImageHandle, ImageError> {
+        options.resize(self.load_with(configuration)?, configuration)
+    }
+
+    /// Resolves a resized stream, preserving any underlying delayed
+    /// delivery. Custom providers may override for native decoder scaling.
+    fn resolve_resized(
+        &self,
+        configuration: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> ImageStream {
+        let options = options.physical(configuration);
+        self.resolve(configuration)
+            .map_image(move |frame| options.resize(frame, &ImageConfiguration::empty()))
+    }
+
+    /// Flutter `ImageProvider.resolve`: the loading state of this provider
+    /// for `configuration`. The default loads synchronously through
+    /// [`Self::load_with`] and returns a completed stream. A provider that
+    /// loads asynchronously returns [`ImageStream::loading`] and completes
+    /// the stream from a UI-thread callback when its work finishes.
+    fn resolve(&self, configuration: &ImageConfiguration) -> ImageStream {
+        ImageStream::from_result(self.load_with(configuration))
+    }
 }
 
-/// Loads an image from an application asset path.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AssetImage(PathBuf);
-
-impl AssetImage {
-    #[must_use]
-    pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self(path.into())
-    }
-
-    #[must_use]
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
+thread_local! {
+    static MEMORY_PROVIDER_CACHE: OnceCell<RefCell<ImageCache>> = const { OnceCell::new() };
 }
 
-impl ImageProvider for AssetImage {
-    fn load(&self) -> Result<ImageHandle, ImageError> {
-        ImageHandle::from_file(&self.0)
-    }
+fn with_memory_provider_cache<T>(access: impl FnOnce(&mut ImageCache) -> T) -> T {
+    MEMORY_PROVIDER_CACHE.with(|slot| {
+        let cache = slot.get_or_init(|| RefCell::new(ImageCache::default()));
+        access(&mut cache.borrow_mut())
+    })
+}
+
+/// Releases retained in-memory provider images on this UI thread. Existing
+/// stream and rendering handles remain valid.
+pub fn clear_shared_memory_image_cache() {
+    MEMORY_PROVIDER_CACHE.with(|slot| {
+        if let Some(cache) = slot.get() {
+            cache.borrow_mut().clear();
+        }
+    });
 }
 
 /// Loads an image from encoded in-memory bytes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MemoryImage(Arc<[u8]>);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct MemoryImage {
+    bytes: Arc<[u8]>,
+    scale_bits: u64,
+}
+
+impl fmt::Display for MemoryImage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "MemoryImage(Uint8List#{:05x}, scale: {})",
+            self.byte_identity_label(),
+            ProviderScale(self.image_scale()),
+        )
+    }
+}
 
 impl MemoryImage {
     #[must_use]
     pub fn new(bytes: impl Into<Arc<[u8]>>) -> Self {
-        Self(bytes.into())
+        Self {
+            bytes: bytes.into(),
+            scale_bits: 1.0_f64.to_bits(),
+        }
     }
 
     #[must_use]
     pub fn bytes(&self) -> &Arc<[u8]> {
-        &self.0
+        &self.bytes
+    }
+
+    /// Source pixels per logical pixel. Changing scale does not decode twice.
+    #[must_use]
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.scale_bits = finite_positive_or_one(scale).to_bits();
+        self
+    }
+
+    #[must_use]
+    pub const fn image_scale(&self) -> f64 {
+        f64::from_bits(self.scale_bits)
+    }
+
+    /// Resolves through an explicitly supplied decoded-image cache without
+    /// changing the shared provider cache.
+    #[must_use]
+    pub fn resolve_in_cache(&self, cache: &mut ImageCache) -> ImageStream {
+        ImageStream::from_result(
+            cache
+                .load_with_key(&self.bytes, || self.bytes.clone())
+                .map(|image| image.with_scale(self.image_scale())),
+        )
+        .with_debug_label(self.source_label())
+    }
+
+    fn source_label(&self) -> String {
+        format!("MemoryImage(Uint8List#{:05x})", self.byte_identity_label())
+    }
+
+    fn byte_identity_label(&self) -> u64 {
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+        BuildHasherDefault::<DefaultHasher>::default()
+            .hash_one(Arc::as_ptr(&self.bytes).cast::<u8>())
+            & 0xfffff
+    }
+
+    /// Drops this image from the current UI thread's shared provider cache.
+    pub fn evict(&self) -> bool {
+        MEMORY_PROVIDER_CACHE.with(|slot| {
+            slot.get()
+                .is_some_and(|cache| self.evict_from(&mut cache.borrow_mut()))
+        })
+    }
+
+    /// Drops this image from just the supplied cache. Other caches and
+    /// already delivered image handles are unaffected.
+    pub fn evict_from(&self, cache: &mut ImageCache) -> bool {
+        cache.evict_bytes(&self.bytes)
     }
 }
 
 impl ImageProvider for MemoryImage {
+    fn configuration_key_eq(&self, _: &ImageConfiguration, _: &ImageConfiguration) -> bool {
+        true
+    }
+
+    fn hash_identity(&self, state: &mut impl std::hash::Hasher) {
+        std::hash::Hash::hash(self, state);
+    }
+
     fn load(&self) -> Result<ImageHandle, ImageError> {
-        ImageHandle::from_bytes(&*self.0)
+        ImageHandle::from_bytes(&*self.bytes).map(|image| image.with_scale(self.image_scale()))
+    }
+
+    fn resolve(&self, _configuration: &ImageConfiguration) -> ImageStream {
+        with_memory_provider_cache(|cache| self.resolve_in_cache(cache))
+    }
+
+    fn resolve_cached(
+        &self,
+        _configuration: &ImageConfiguration,
+        resize: Option<ImageResizeOptions>,
+    ) -> Option<ImageStream> {
+        if resize.is_some() {
+            return None;
+        }
+        MEMORY_PROVIDER_CACHE.with(|slot| {
+            let image = slot
+                .get()?
+                .borrow_mut()
+                .images
+                .get(self.bytes.as_ref())?
+                .clone();
+            Some(
+                ImageStream::ready(image.with_scale(self.image_scale()))
+                    .with_debug_label(self.source_label()),
+            )
+        })
     }
 }
 
 /// Loads an image from a filesystem path.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct FileImage(PathBuf);
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct FileImage {
+    path: PathBuf,
+    scale_bits: u64,
+}
 
 impl FileImage {
     #[must_use]
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self(path.into())
+        Self {
+            path: path.into(),
+            scale_bits: 1.0_f64.to_bits(),
+        }
+    }
+
+    /// Source pixels per logical pixel.
+    #[must_use]
+    pub fn scale(mut self, scale: f64) -> Self {
+        self.scale_bits = finite_positive_or_one(scale).to_bits();
+        self
+    }
+
+    #[must_use]
+    pub const fn image_scale(&self) -> f64 {
+        f64::from_bits(self.scale_bits)
     }
 
     #[must_use]
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
+    }
+
+    /// Reports the pending, retained and active-listener state of this
+    /// path and scale in the current host's image cache.
+    #[must_use]
+    pub fn cache_status(&self) -> BundleImageCacheStatus {
+        shared_bundle_image_cache().file_status(self)
+    }
+
+    /// Evicts the cached path and scale so the next resolve can reread it.
+    pub fn evict(&self) -> bool {
+        shared_bundle_image_cache().evict_file(self)
+    }
+
+    /// Reads this file and decodes its buffer using a caller-supplied decoder,
+    /// without reading or populating the shared provider cache. An empty file
+    /// invalidates its cached key and fails before invoking the decoder.
+    /// The file's scale and diagnostic label are applied to the result;
+    /// custom decoders retain their image identity.
+    ///
+    /// A hosted provider starts work on the file worker and delivers the result
+    /// on the UI scheduler. Without a host, resolution is synchronous.
+    #[must_use]
+    pub fn resolve_with_decoder(&self, decoder: EncodedImageDecoder) -> ImageStream {
+        let file = self.clone();
+        let (send, receive) = futures_channel::oneshot::channel();
+        FileImageWorker::submit(
+            move || {
+                let bytes = read_nonempty_image_file(&file.path)?;
+                let scale = file.image_scale();
+                decoder
+                    .decode_with_source(&bytes, ImageSource::FileSystem(file.path))
+                    .map(|image| image.with_scale(scale))
+            },
+            Box::new(move |result| {
+                let _ = send.send(result);
+            }),
+        );
+        let file = self.clone();
+        ImageStream::from_load_receiver_with_failure(
+            receive,
+            Some(Box::new(move |error| {
+                if matches!(error, ImageError::EmptyFile { path } if path == file.path()) {
+                    file.evict();
+                }
+            })),
+        )
+        .with_debug_label(self.path.to_string_lossy().into_owned())
+    }
+
+    fn resolve_with_size(&self, resize: Option<ImageResizeOptions>) -> ImageStream {
+        let stream = if FileImageWorker::available() {
+            shared_bundle_image_cache().resolve_file(self, resize)
+        } else {
+            // Preserve the immediacy of the explicit headless provider.
+            ImageStream::from_result(self.load().and_then(|image| match resize {
+                Some(options) => options.resize(image, &ImageConfiguration::empty()),
+                None => Ok(image),
+            }))
+        };
+        stream.with_debug_label(self.path.to_string_lossy().into_owned())
     }
 }
 
 impl ImageProvider for FileImage {
+    fn configuration_key_eq(&self, _: &ImageConfiguration, _: &ImageConfiguration) -> bool {
+        true
+    }
+
+    fn hash_identity(&self, state: &mut impl std::hash::Hasher) {
+        std::hash::Hash::hash(self, state);
+    }
+
     fn load(&self) -> Result<ImageHandle, ImageError> {
-        ImageHandle::from_file(&self.0)
+        ImageHandle::from_file(&self.path)
+            .map(|image| image.with_scale(self.image_scale()))
+            .map_err(|error| match error {
+                ImageError::Decode(reason) => {
+                    ImageError::Decode(format!("Invalid image data: {reason}"))
+                }
+                other => other,
+            })
+    }
+
+    fn resolve(&self, _configuration: &ImageConfiguration) -> ImageStream {
+        self.resolve_with_size(None)
+    }
+
+    fn resolve_cached(
+        &self,
+        configuration: &ImageConfiguration,
+        resize: Option<ImageResizeOptions>,
+    ) -> Option<ImageStream> {
+        shared_bundle_image_cache()
+            .resolve_cached_file(self, resize.map(|options| options.physical(configuration)))
+            .map(|stream| stream.with_debug_label(self.path.to_string_lossy().into_owned()))
+    }
+
+    fn resolve_resized(
+        &self,
+        configuration: &ImageConfiguration,
+        options: ImageResizeOptions,
+    ) -> ImageStream {
+        self.resolve_with_size(Some(options.physical(configuration)))
     }
 }
 
@@ -258,16 +722,34 @@ pub const MAX_DECODE_IMAGE_DIMENSION: u32 = 16_384;
 /// the native decoded storage (bounded separately by the allocation
 /// reservation below), the RGBA8 conversion output (bounded here), and
 /// decoder-internal scratch (best-effort cooperation only) can coexist.
-/// The final handoff allocates `Arc` storage and moves the bytes, so source
-/// buffer and destination coexist transiently. No aggregate peak bound is
-/// claimed while decoder scratch remains best-effort.
+/// Native RGBA8 decodes directly into shared storage, and native RGB8 widens
+/// into it from its native buffer. Other formats can also hold the
+/// conversion output during the final copy into that storage.
 pub const MAX_DECODE_OUTPUT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Image loading and decoding failure.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ImageError {
+    /// An application-defined provider failure. The message is delivered
+    /// unchanged to a widget's error builder or framework reporter.
+    #[error("{0}")]
+    Provider(String),
     #[error("image I/O error: {0}")]
     Io(String),
+    #[error(transparent)]
+    Asset(#[from] incular_assets::AssetError),
+    /// The source was readable but did not contain any bytes. This is
+    /// distinct from invalid image data and may succeed after a writer fills it.
+    #[error("{path} is empty and cannot be loaded as an image.")]
+    EmptyFile { path: PathBuf },
+    #[error("HTTP request failed, statusCode: {status}, {uri}")]
+    NetworkStatus { status: u16, uri: String },
+    #[error("NetworkImage is an empty file: {uri}")]
+    EmptyNetworkImage { uri: String },
+    #[error("network image response exceeds its {limit}-byte encoded body limit")]
+    NetworkBodyTooLarge { limit: u64 },
+    #[error("could not reserve {bytes} bytes for the network image response")]
+    NetworkBodyAllocation { bytes: u64 },
     #[error("image decode error: {0}")]
     Decode(String),
     #[error("invalid image dimensions")]
@@ -293,13 +775,52 @@ pub enum ImageError {
 
 /// Cheap `Send + Sync` strong handle. Cloning never reads or copies pixels.
 #[derive(Clone)]
-pub struct ImageHandle(Arc<ImageResource>);
+pub struct ImageHandle(Arc<ImageResource>, f64);
 #[derive(Debug)]
 struct ImageResource {
     id: ImageId,
     source: ImageSource,
     image: DecodedImage,
+    #[cfg(debug_assertions)]
+    _allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
+impl Drop for ImageResource {
+    fn drop(&mut self) {
+        LIVE_IMAGES.fetch_sub(1, Ordering::Relaxed);
+        LIVE_IMAGE_BYTES.fetch_sub(self.image.byte_len() as u64, Ordering::Relaxed);
+    }
+}
+
+/// Decoded images alive in this process, for memory diagnostics.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LiveImageStats {
+    /// Images with at least one [`ImageHandle`] still alive.
+    pub images: u64,
+    /// Their decoded RGBA8 pixel bytes on the process heap. These stay
+    /// resident for as long as a handle exists, whether or not the image is
+    /// on screen or already uploaded to the GPU.
+    pub pixel_bytes: u64,
+}
+
+/// Decoded images currently kept alive by handles anywhere in the process:
+/// application caches, widgets and renderer queues alike.
+#[must_use]
+pub fn live_image_stats() -> LiveImageStats {
+    LiveImageStats {
+        images: LIVE_IMAGES.load(Ordering::Relaxed),
+        pixel_bytes: LIVE_IMAGE_BYTES.load(Ordering::Relaxed),
+    }
+}
+fn read_nonempty_image_file(path: &Path) -> Result<Vec<u8>, ImageError> {
+    let bytes = std::fs::read(path).map_err(|error| ImageError::Io(error.to_string()))?;
+    if bytes.is_empty() {
+        return Err(ImageError::EmptyFile {
+            path: path.to_owned(),
+        });
+    }
+    Ok(bytes)
+}
+
 impl ImageHandle {
     pub fn from_bytes(bytes: impl AsRef<[u8]>) -> Result<Self, ImageError> {
         Self::decode(bytes.as_ref(), ImageSource::Memory)
@@ -309,7 +830,7 @@ impl ImageHandle {
     }
     pub fn from_file(path: impl AsRef<Path>) -> Result<Self, ImageError> {
         let path = path.as_ref();
-        let bytes = std::fs::read(path).map_err(|error| ImageError::Io(error.to_string()))?;
+        let bytes = read_nonempty_image_file(path)?;
         Self::decode(&bytes, ImageSource::FileSystem(path.to_owned()))
     }
     pub fn from_rgba8(
@@ -404,9 +925,47 @@ impl ImageHandle {
         // buffer exists. The decoder already carries the same limits for
         // its internal allocations; this covers the output buffer itself.
         let mut output_budget = Self::decode_policy_limits();
+        let native_bytes = decoder.total_bytes();
         output_budget
-            .reserve(decoder.total_bytes())
+            .reserve(native_bytes)
             .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
+        if decoder.color_type() == image::ColorType::Rgba8 {
+            // read_image fills exactly total_bytes() in the decoder's native
+            // format. For RGBA8 that is already the published pixel layout.
+            let len = usize::try_from(native_bytes)
+                .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
+            let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, len).collect();
+            decoder
+                .read_image(Arc::get_mut(&mut pixels).expect("new pixel buffer is unique"))
+                .map_err(|error| Self::map_decode_error(error, width, height))?;
+            return Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?);
+        }
+        if decoder.color_type() == image::ColorType::Rgb8 {
+            // JPEG photos and opaque PNGs. Widen the native rows straight
+            // into shared storage instead of through an intermediate RGBA
+            // buffer that is then copied again.
+            let len = usize::try_from(native_bytes)
+                .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
+            let mut rgb = vec![0; len];
+            decoder
+                .read_image(&mut rgb)
+                .map_err(|error| Self::map_decode_error(error, width, height))?;
+            let rgba_len = (len / 3)
+                .checked_mul(4)
+                .ok_or(ImageError::DecodeTooLarge { width, height })?;
+            let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, rgba_len).collect();
+            for (out, pixel) in Arc::get_mut(&mut pixels)
+                .expect("new pixel buffer is unique")
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(rgb.as_chunks::<3>().0)
+            {
+                *out = [pixel[0], pixel[1], pixel[2], u8::MAX];
+            }
+            drop(rgb);
+            return Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?);
+        }
         let decoded = image::DynamicImage::from_decoder(decoder)
             .map_err(|error| Self::map_decode_error(error, width, height))?;
         // Header and actual dimensions travel separately through decoders;
@@ -414,9 +973,6 @@ impl ImageHandle {
         // covered by checked arithmetic rather than by assumption.
         Self::check_decode_policy(decoded.width(), decoded.height())?;
         let (actual_width, actual_height) = (decoded.width(), decoded.height());
-        // Consuming conversion: an already-RGBA8 image hands over its buffer
-        // instead of cloning it first (`to_rgba8` would copy unconditionally).
-        // Other sources still allocate fresh output beside the native buffer.
         Self::ready(
             source,
             DecodedImage::from_rgba8(
@@ -430,11 +986,20 @@ impl ImageHandle {
         if image.width == 0 || image.height == 0 {
             return Err(ImageError::InvalidDimensions);
         }
-        Ok(Self(Arc::new(ImageResource {
-            id: next_image_id(),
-            source,
-            image,
-        })))
+        LIVE_IMAGES.fetch_add(1, Ordering::Relaxed);
+        LIVE_IMAGE_BYTES.fetch_add(image.byte_len() as u64, Ordering::Relaxed);
+        Ok(Self(
+            Arc::new(ImageResource {
+                id: next_image_id(),
+                source,
+                image,
+                #[cfg(debug_assertions)]
+                _allocation: incular_core::memory::allocations::ObjectLifetime::new_if_observed(
+                    "ui", "Image",
+                ),
+            }),
+            1.0,
+        ))
     }
     #[must_use]
     pub fn id(&self) -> ImageId {
@@ -444,9 +1009,68 @@ impl ImageHandle {
     pub fn source(&self) -> &ImageSource {
         &self.0.source
     }
+    /// Encoded source pixels per logical image pixel.
+    #[must_use]
+    pub fn scale(&self) -> f64 {
+        self.1
+    }
+
+    /// Changes logical density without modifying or reallocating decoded pixels.
+    #[must_use]
+    pub fn with_scale(mut self, scale: f64) -> Self {
+        self.set_decoded_scale(scale);
+        self
+    }
+
+    fn set_decoded_scale(&mut self, scale: f64) {
+        self.1 = finite_positive_or_one(scale);
+    }
+
+    /// Decoded RGBA8 pixel bytes, independent of the image's logical scale.
+    /// Does not count encoded input, allocator overhead, or GPU copies.
+    #[must_use]
+    pub fn size_bytes(&self) -> usize {
+        self.0.image.byte_len()
+    }
+
     #[must_use]
     pub fn decoded(&self) -> &DecodedImage {
         &self.0.image
+    }
+    /// A non-owning reference that tells when every handle to this image is
+    /// gone. GPU caches keep one to release a texture as soon as no handle
+    /// can draw its image again (each decode has its own [`ImageId`]).
+    #[must_use]
+    pub fn downgrade(&self) -> WeakImageHandle {
+        WeakImageHandle(Arc::downgrade(&self.0), self.1)
+    }
+}
+
+/// Non-owning reference to an [`ImageHandle`]'s pixels: it never keeps them
+/// alive. See [`ImageHandle::downgrade`].
+#[derive(Clone, Debug)]
+pub struct WeakImageHandle(std::sync::Weak<ImageResource>, f64);
+impl WeakImageHandle {
+    /// Whether every [`ImageHandle`] to the image has been dropped.
+    #[must_use]
+    pub fn is_dropped(&self) -> bool {
+        self.strong_handle_count() == 0
+    }
+
+    /// Number of owning handles to the currently decoded pixels, without
+    /// creating an owner. Useful to distinguish releasing a painter's
+    /// resource from the eventual retirement of all retained frames.
+    #[must_use]
+    pub fn strong_handle_count(&self) -> usize {
+        self.0.strong_count()
+    }
+
+    /// A strong handle, while any other handle still exists.
+    #[must_use]
+    pub fn upgrade(&self) -> Option<ImageHandle> {
+        self.0
+            .upgrade()
+            .map(|resource| ImageHandle(resource, self.1))
     }
 }
 impl fmt::Debug for ImageHandle {
@@ -456,12 +1080,13 @@ impl fmt::Debug for ImageHandle {
             .field("source", self.source())
             .field("width", &self.decoded().width())
             .field("height", &self.decoded().height())
+            .field("scale", &self.scale())
             .finish()
     }
 }
 impl PartialEq for ImageHandle {
     fn eq(&self, other: &Self) -> bool {
-        self.id() == other.id()
+        self.id() == other.id() && self.scale() == other.scale()
     }
 }
 impl Eq for ImageHandle {}
@@ -509,6 +1134,7 @@ impl ImageCacheLimits {
 /// pixels and keys are reference-counted.
 pub struct ImageCache {
     limits: ImageCacheLimits,
+    decoder: EncodedImageDecoder,
     images: LruCache<Arc<[u8]>, ImageHandle>,
     resident_bytes: usize,
     diagnostics: ImageCacheDiagnostics,
@@ -537,8 +1163,17 @@ impl ImageCache {
 
     #[must_use]
     pub fn with_limits(limits: ImageCacheLimits) -> Self {
+        Self::with_limits_and_decoder(limits, EncodedImageDecoder::default())
+    }
+
+    /// Uses the supplied decoder for cache misses only. A cache keeps its
+    /// own decoder for its lifetime, so cached pixels never cross decoder
+    /// contexts even if they originated from identical bytes.
+    #[must_use]
+    pub fn with_limits_and_decoder(limits: ImageCacheLimits, decoder: EncodedImageDecoder) -> Self {
         Self {
             limits,
+            decoder,
             // Explicit eviction keeps byte accounting and diagnostics in sync.
             images: LruCache::unbounded(),
             resident_bytes: 0,
@@ -584,18 +1219,36 @@ impl ImageCache {
         self.resident_bytes
     }
 
+    /// Removes one encoded key from this cache, leaving live handles valid.
+    pub fn evict_bytes(&mut self, bytes: impl AsRef<[u8]>) -> bool {
+        let Some((key, image)) = self.images.pop_entry(bytes.as_ref()) else {
+            return false;
+        };
+        self.resident_bytes -= key.len() + image.size_bytes();
+        self.diagnostics.evictions += 1;
+        true
+    }
+
     pub fn load_bytes(&mut self, bytes: impl AsRef<[u8]>) -> Result<ImageHandle, ImageError> {
-        self.diagnostics.loads_requested += 1;
         let bytes = bytes.as_ref();
+        self.load_with_key(bytes, || Arc::from(bytes))
+    }
+
+    fn load_with_key(
+        &mut self,
+        bytes: &[u8],
+        retained_key: impl FnOnce() -> Arc<[u8]>,
+    ) -> Result<ImageHandle, ImageError> {
+        self.diagnostics.loads_requested += 1;
         if let Some(image) = self.images.get(bytes) {
             let image = image.clone();
             self.diagnostics.load_cache_hits += 1;
             return Ok(image);
         }
-        match ImageHandle::from_bytes(bytes) {
+        match self.decoder.decode_image_from_list(bytes) {
             Ok(image) => {
                 self.diagnostics.image_decodes += 1;
-                self.admit(bytes, image.clone());
+                self.admit(bytes.len(), retained_key, image.clone());
                 Ok(image)
             }
             Err(error) => {
@@ -612,14 +1265,18 @@ impl ImageCache {
 
     /// Admits a freshly decoded image unless it cannot fit the budget, then
     /// evicts oldest-first back within the limits.
-    fn admit(&mut self, bytes: &[u8], image: ImageHandle) {
-        let entry_bytes = bytes.len().saturating_add(image.decoded().byte_len());
+    fn admit(
+        &mut self,
+        encoded_len: usize,
+        retained_key: impl FnOnce() -> Arc<[u8]>,
+        image: ImageHandle,
+    ) {
+        let entry_bytes = encoded_len.saturating_add(image.size_bytes());
         if self.limits.max_entries == 0 || entry_bytes > self.limits.max_bytes {
             return;
         }
-        let key: Arc<[u8]> = Arc::from(bytes);
         self.resident_bytes = self.resident_bytes.saturating_add(entry_bytes);
-        let previous = self.images.put(key, image);
+        let previous = self.images.put(retained_key(), image);
         debug_assert!(
             previous.is_none(),
             "a freshly decoded image must follow a cache miss"
@@ -636,7 +1293,7 @@ impl ImageCache {
             let Some((key, image)) = self.images.pop_lru() else {
                 break;
             };
-            let entry_bytes = key.len().saturating_add(image.decoded().byte_len());
+            let entry_bytes = key.len().saturating_add(image.size_bytes());
             self.resident_bytes = self.resident_bytes.saturating_sub(entry_bytes);
             self.diagnostics.evictions += 1;
         }

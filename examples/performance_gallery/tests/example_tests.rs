@@ -4,12 +4,12 @@
 mod example;
 #[test]
 fn scenario_contract_is_valid() {
-    crate::example::example_support::assert_scenario(crate::example::simulations::SCENARIO);
+    example::example_support::assert_scenario(example::simulations::SCENARIO);
 }
 
 #[test]
 fn gallery_sliver_list_receives_a_bounded_nonempty_viewport() {
-    use crate::example::{hundred_thousand_widgets, million_variable_list};
+    use example::{hundred_thousand_widgets, million_variable_list};
     use incular::prelude::*;
 
     let mut tree = incular_widgets::internal::WidgetTree::new();
@@ -46,7 +46,7 @@ fn multi_window_action_is_reachable_after_selecting_workload() {
     let mut application = Application::new(move |cx| {
         Directionality::new(
             TextDirection::Ltr,
-            crate::example::multi_window(
+            example::multi_window(
                 &shared_for_build,
                 cx.window_opener()
                     .expect("application owns a window opener"),
@@ -94,7 +94,7 @@ fn multi_window_action_is_reachable_after_selector_click() {
     use incular::widgets::internal::TranslationController;
     use std::time::Duration;
 
-    use crate::example::{navigation, scenario_view};
+    use example::{navigation, scenario_view};
 
     let selected = Signal::new(0_usize);
     let translation = TranslationController::new();
@@ -184,7 +184,7 @@ fn diagnostic_overlay_does_not_block_lower_navigation_tiles() {
                 Stack::new([
                     Widget::from(ConstrainedBox::new(
                         Constraints::tight(Size::new(350., 700.)),
-                        crate::example::navigation(0, &selection_for_build),
+                        example::navigation(0, &selection_for_build),
                     )),
                     Positioned::new(performance_overlay_placeholder())
                         .top(500.)

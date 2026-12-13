@@ -32,6 +32,15 @@ pub trait RuntimeWake: Send + Sync + 'static {
     fn wake(&self);
 }
 
+pub(crate) fn install_scheduled_task_wake(wake: &Arc<dyn RuntimeWake>) {
+    let wake = Arc::downgrade(wake);
+    incular_animation::scheduler::set_scheduled_task_wake(move || {
+        if let Some(wake) = wake.upgrade() {
+            wake.wake();
+        }
+    });
+}
+
 /// Failure of Tokio-backed work as observed by the UI owner.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskFailure {
@@ -192,11 +201,20 @@ impl TaskScope {
                 parent: Arc::downgrade(&self.state),
             }),
         };
-        self.state
+        let mut siblings = self
+            .state
             .child_scopes
             .lock()
-            .expect("task scope children mutex")
-            .push(Arc::downgrade(&child.state));
+            .expect("task scope children mutex");
+        if siblings.len() == siblings.capacity() {
+            // A weak reference still owns the child's Arc allocation after
+            // its last strong owner drops. Reclaim dead siblings at growth
+            // boundaries and leave room for another batch of registrations.
+            siblings.retain(|sibling| sibling.strong_count() != 0);
+            let live = siblings.len();
+            siblings.reserve(live.max(1));
+        }
+        siblings.push(Arc::downgrade(&child.state));
         child
     }
 
@@ -345,6 +363,10 @@ pub struct RuntimeSpawner {
 }
 
 impl RuntimeSpawner {
+    pub(crate) const fn application_scope(&self) -> &TaskScope {
+        &self.application_scope
+    }
+
     pub(crate) const fn window_id(&self) -> Option<WindowId> {
         self.window_id
     }
@@ -529,7 +551,7 @@ impl RuntimeBridge {
 
     fn set_wake(&self, wake: Arc<dyn RuntimeWake>) {
         *self.wake.lock().expect("runtime wake mutex") = Some(wake.clone());
-        if self.queued.load(Ordering::Acquire) > 0 {
+        if self.wake_pending.load(Ordering::Acquire) || self.queued.load(Ordering::Acquire) > 0 {
             self.wakes.fetch_add(1, Ordering::Relaxed);
             wake.wake();
         }
@@ -832,7 +854,8 @@ impl TaskScheduler {
         // Clearing before the drain prevents a producer racing with this turn
         // from being lost: it will enqueue one new native user event.
         self.bridge.wake_pending.store(false, Ordering::Release);
-        let mut work = Vec::new();
+        let queued = self.bridge.queued.load(Ordering::Acquire);
+        let mut work = Vec::with_capacity(queued.min(DEFAULT_UI_MESSAGE_BUDGET));
         let mut processed = 0;
         while processed < DEFAULT_UI_MESSAGE_BUDGET {
             let message = match self.receiver.try_recv() {
@@ -910,6 +933,19 @@ impl TaskScheduler {
                 None
             }
             None => None,
+        }
+    }
+
+    /// Wakes the native scheduler to inspect retained frame demand. The
+    /// render root already stores the work, so no UI message is necessary.
+    pub(crate) fn visual_update_notifier(&self) -> impl Fn() + 'static + use<> {
+        let bridge = Arc::downgrade(&self.bridge);
+        move || {
+            if let Some(bridge) = bridge.upgrade()
+                && bridge.accepting.load(Ordering::Acquire)
+            {
+                bridge.request_wake();
+            }
         }
     }
 

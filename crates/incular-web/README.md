@@ -23,11 +23,17 @@ for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
 `wasm-bindgen-cli` matching the locked `wasm-bindgen` version:
 
 ```text
-cargo build -p incular --example counter --release \
+cargo build -p incular --example counter --profile dist \
   --target wasm32-unknown-unknown --no-default-features --features web,controls,material
 wasm-bindgen --target web --out-dir dist \
-  target/wasm32-unknown-unknown/release/examples/counter.wasm
+  target/wasm32-unknown-unknown/dist/examples/counter.wasm
 ```
+
+Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
+`release`: the `counter` module is 6.0 MB (2.3 MB gzip) instead of 10.7 MB
+(3.2 MB gzip). Running `wasm-opt -Oz` over the generated module and serving
+it compressed shrink the download further. About 0.8 MB of the module is the
+bundled Inter font (see `default-font` below).
 
 Load the generated module from a page (`import init from "./counter.js";
 await init();`) served over HTTP. `incular::run` returns as soon as the host is
@@ -46,6 +52,12 @@ natively and in a page.
 - Do not block or spawn threads: the page has one thread, and a blocked UI
   thread never sees its reply.
 
+`HtmlElementView` can be constructed in shared source on native builds
+that include the web crate. A native mount reports that HTML embedding
+requires the web and displays an error in that widget's slot. Browser
+factory registration and raw DOM element callbacks are available only
+on the browser target.
+
 ## Page integration
 
 - `run_application` (and `incular::run`) draws the first window into a canvas
@@ -55,25 +67,80 @@ natively and in a page.
   first window ignores its `initial_logical_size` and size limits.
 - Later windows keep their logical size and float over the page in a
   cascade from the bottom-right corner, one canvas each. Users cannot move or
-  close them; the application does.
+  close them; the application does, and a closed window's canvas is removed.
+- Loading screens can listen for `flutter-first-frame` on `window` before
+  launch. The browser host emits it once on an animation frame after the
+  first primary-canvas render settles. Deferred initial renders and retriable
+  surface skips do not trigger it.
+- The first window's title is the document title, and it takes keyboard
+  focus at launch without scrolling the page that contains it. Canvases set `touch-action: none` so touches reach gesture
+  recognizers instead of panning or zooming the page, and file drops on them
+  are refused instead of navigating away.
+- Keyboard: browser shortcuts (F5, F11, F12, Ctrl/Cmd+R, Ctrl/Cmd+L, page zoom
+  and developer tools) stay with the browser. Text fields use the macOS
+  shortcut table when the browser runs on a Mac.
+- Text input: while a text field is focused, a transparent `<textarea>` sits
+  at its caret and holds the page focus, so input methods compose (preedit
+  and commit reach the field as IME events) and touch devices show their
+  on-screen keyboard, configured from the field's input type and action.
+  Ordinary key presses still reach the application as key events.
+- Screen readers: semantics are off until a screen reader activates the
+  visually hidden "Enable accessibility" button at the start of the page, as
+  in Flutter. From then on each window's semantic tree is mirrored as
+  transparent elements with ARIA roles and states over its canvas. A screen
+  reader's click activates a node (or focuses a text field), focusing a node
+  focuses it in the application, Enter and Space activate, and other keys
+  reach the application. The application's focused node takes the page
+  focus.
+- `incular::web::HtmlElementView::from_tag_name("div")` embeds an HTML
+  element above the WGPU canvas. Constrain it as you would a Flutter
+  HtmlElementView. `on_element_created` receives the DOM element while it
+  is detached, and it retains its identity on resize. Invisible tags stay
+  mounted without visible area; transparent input passes through to the
+  canvas. This is not inline compositing: WGPU content cannot paint over
+  the DOM slot.
+- For an application-defined element, register a browser factory with
+  `incular::web::register_view_factory` and use
+  `HtmlElementView::new("registered-type")`. The factory gets the view ID
+  and optional JSON creation parameters. Use a fresh, detached element
+  per mounted view; a duplicate registration keeps the prior factory.
+- Browser history: give a `Router` a `BrowserRouteInformationProvider`. The
+  router starts at the route in the URL, its navigations add history entries,
+  and the back and forward buttons deliver the entry they reach. Routes live in
+  the URL fragment (`UrlStrategy::Hash`, any static host) or the path
+  (`UrlStrategy::Path`, which needs the server to answer every route with the
+  page). Off the browser the provider is an in-memory one starting at `/`.
+- Clipboard: plain text, HTML and images. Copy and cut write the system
+  clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
 - Browsers expose no system fonts. The on-by-default `default-font` feature
   embeds Inter Regular and Bold (SIL OFL 1.1, about 830 KB) and registers them
-  at launch. Inter covers Latin, Greek and Cyrillic; register fonts for other
-  scripts and emoji with `incular::text::register_application_font(bytes)`.
-  Registered families also fill the empty generic families (`sans-serif`,
-  `monospace`, ...). Disable `default-font` to ship only your own fonts.
+  at launch; Inter covers Latin, Greek and Cyrillic. When text needs a
+  character no registered font has, the Noto font for its script (Arabic,
+  Hebrew, Indic and Southeast Asian scripts, Chinese, Japanese, Korean,
+  symbols, monochrome emoji, ...) is fetched once from the jsDelivr CDN and
+  the text is laid out again, as in Flutter. Shared ideographs follow the
+  page language. `set_font_fallback(FontFallback::Mirror(url))` fetches the
+  same files (`FALLBACK_FONT_FILES`) from your own host instead, and
+  `FontFallback::Disabled` turns fetching off. Fonts registered with
+  `incular::text::register_application_font(bytes)` fill the generic families
+  (`sans-serif`, `monospace`, ...) and act as fallback for each other. Disable
+  `default-font` to ship only your own fonts.
+- Word selection and word-wise caret movement use the browser's
+  `Intl.Segmenter`, which covers Chinese, Japanese and Thai; the text engine's
+  own dictionaries are left out of browser builds.
 - `RestorationConfig::file_backed` stores snapshots in the origin's
   `localStorage` (`BrowserRestorationStore`).
 - `navigator.languages`, `prefers-reduced-motion` and `prefers-contrast` /
   `forced-colors` feed the runtime environment and are observed for changes.
-  Winit reports the color scheme per window. Document visibility maps to
-  application `Active` / `Inactive` lifecycle.
+  Winit reports the color scheme per window. A hidden page is `Suspended`
+  (restoration is flushed, since the browser may discard it) and `Resumed`
+  when shown again.
 - Panics are routed to the browser console.
 
 ## Unsupported in browsers
 
 These capabilities are reported `Unsupported` rather than emulated:
-synchronous clipboard access, native file dialogs, global shortcuts, trays,
+URI-list, file and custom clipboard formats, external drag and drop, native file dialogs, global shortcuts, trays,
 notifications and taskbar state, single-instance ownership (launch fails with
 a typed error when a policy is set), native transient popups (they stay in the
 in-window overlay), window position, level, icon, decorations and display
@@ -82,3 +149,12 @@ capture is unavailable, and the blocking `Simulation` driver needs a second
 thread. Direct Tokio access (`TokioHandle`) does not exist on
 `wasm32`; application tasks run as page microtasks and `spawn_blocking` work
 runs on the page thread after the current UI turn.
+
+## Testing
+
+`python scripts/web-smoke.py` builds every example for the browser and loads
+each one in headless Chrome or Edge, with WebGPU and again with WebGL2,
+failing on console errors, a missing context, no presented frame or a blank
+screenshot. `--examples`, `--backends`, `--profile` and `--software`
+(SwiftShader, for machines without a GPU) narrow or adapt the run. The
+`Screenshots` workflow runs the WebGL2 pass on every push. Firefox and Safari are not covered by it.

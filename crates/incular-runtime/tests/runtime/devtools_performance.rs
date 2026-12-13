@@ -250,17 +250,23 @@ fn devtools_property_edit_routes_to_the_live_window_and_requests_a_frame() {
     let snapshot = application
         .devtools_widget_tree(protocol_window)
         .expect("widget tree");
-    let incular_devtools_protocol::TreeDelta::Snapshot { root, .. } = &snapshot[0] else {
+    let incular_devtools_protocol::TreeDelta::Snapshot { root, nodes, .. } = &snapshot[0] else {
         panic!("full tree snapshot");
     };
+    // The application root sits under the view's tight-size wrapper.
+    let opacity = std::iter::once(&**root)
+        .chain(nodes)
+        .find(|node| node.type_name == "Opacity")
+        .expect("opacity node")
+        .id;
     assert!(application.devtools_edit_property(
-        root.id,
+        opacity,
         "opacity",
         &incular_devtools_protocol::DebugValue::Float(0.3)
     ));
     assert!(application.frame_requested(window));
     let details = application
-        .devtools_node_details(root.id)
+        .devtools_node_details(opacity)
         .expect("edited details");
     assert!(details.properties.iter().any(|property| {
         property.name == "opacity"

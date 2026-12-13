@@ -32,6 +32,24 @@ pub trait TextGeometry {
     /// The visual insertion points of one line in left-to-right screen order.
     fn line_caret_positions(&self, line: usize) -> &[TextCaretPosition];
 
+    /// Finds the nearest stop on a visual line without changing logical
+    /// offsets at a bidi join. A pointer on a shared edge belongs to the
+    /// glyph on its right, as does a tie at a glyph midpoint.
+    fn closest_caret_for_line(&self, line: usize, x: f32) -> Option<TextCaretPosition> {
+        let stops = self.line_caret_positions(line);
+        // The last of coincident stops on the left belongs to the visual
+        // glyph to their right. Conversely the first stop ahead belongs
+        // to the glyph immediately to its left.
+        let next = stops.partition_point(|stop| stop.x <= x);
+        let left = next.checked_sub(1).and_then(|index| stops.get(index));
+        let right = stops.get(next);
+        match (left, right) {
+            (Some(left), Some(right)) if x - left.x < right.x - x => Some(*left),
+            (_, Some(right)) => Some(*right),
+            (left, None) => left.copied(),
+        }
+    }
+
     /// The line at `index`.
     ///
     /// # Panics
@@ -154,9 +172,35 @@ impl<'a> TextLineRef<'a> {
         self.line.caret_end + self.byte
     }
 
+    /// End of decorative ink on this line, excluding breakable whitespace
+    /// at the logical end. `text` is the complete laid-out text, not a
+    /// slice of this visual line. The caret still reaches the original end.
+    #[must_use]
+    pub fn decoration_end(&self, text: &str) -> usize {
+        let start = self.start();
+        let end = self.caret_end();
+        text.get(start..end).map_or(end, |line| {
+            start
+                + line
+                    .trim_end_matches(crate::engine::hangs_at_flutter_line_end)
+                    .len()
+        })
+    }
+
     #[must_use]
     pub const fn end(&self) -> usize {
         self.line.end + self.byte
+    }
+
+    #[must_use]
+    pub fn top(&self) -> f32 {
+        self.line.top + self.y
+    }
+
+    /// The measured height of this visual line, including its line spacing.
+    #[must_use]
+    pub fn height(&self) -> f32 {
+        self.line.height
     }
 
     #[must_use]
@@ -203,7 +247,9 @@ impl<'a> TextLineRef<'a> {
     }
 
     /// Shaped cluster coverage in visual order; see [`TextClusterSpan`].
-    pub fn clusters(&self) -> impl ExactSizeIterator<Item = TextClusterSpan> + 'a {
+    pub fn clusters(
+        &self,
+    ) -> impl ExactSizeIterator<Item = TextClusterSpan> + DoubleEndedIterator + 'a {
         let byte = self.byte as u32;
         self.line.clusters.iter().map(move |span| TextClusterSpan {
             start: span.start + byte,

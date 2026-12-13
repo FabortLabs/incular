@@ -7,8 +7,7 @@
 //! owning view's overlay.
 
 use incular_config::{EdgeInsets, TextDirection, TransientPresentation, TransientRole};
-use incular_core::{Offset, Rect, Size};
-use incular_core::{finite_non_negative, finite_or_zero};
+use incular_core::{Offset, Rect, Size, finite_non_negative, finite_or_zero};
 use incular_rendering::SurfacePartitionId;
 use smart_default::SmartDefault;
 use std::rc::Rc;
@@ -583,6 +582,64 @@ impl TransientSurfaceSnapshot {
     }
 }
 
+/// Flutter's `OverlayChildLayoutInfo`, as an
+/// [`OverlayPortal::overlay_child_layout_builder`](crate::OverlayPortal::overlay_child_layout_builder)
+/// receives it: where the portal's child is, in the overlay's coordinates,
+/// and the overlay's size. Without a manual Overlay, this is the owning view.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct OverlayChildLayoutInfo {
+    /// The portal child's bounds, or its anchor override.
+    pub anchor_rect: Rect,
+    /// The child's local size, before transforming it into the overlay.
+    pub child_size: Size,
+    /// Full paint transform from the child's local space into the overlay.
+    pub child_paint_transform: incular_core::Matrix4,
+    /// The target overlay's size.
+    pub overlay_size: Size,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct OverlayLayoutGeometry {
+    pub info: OverlayChildLayoutInfo,
+    pub anchor_center: Offset,
+    pub anchor_transform: incular_core::Transform,
+    pub view_to_overlay: Option<incular_core::Transform>,
+    pub anchor_projectable: bool,
+    /// The anchor has nonempty bounds in its current paint viewport.
+    pub anchor_in_paint_viewport: bool,
+}
+
+/// The geometry a layout-built overlay reads, written by the transient
+/// placement pass; bumping `revision` rebuilds the overlay.
+#[derive(Clone, Default)]
+pub(crate) struct OverlayLayoutSlot {
+    pub info: Rc<std::cell::Cell<Option<OverlayLayoutGeometry>>>,
+    pub revision: Rc<std::cell::Cell<u64>>,
+    pub suspend_outside_viewport: bool,
+    /// The public builder reads just layout info, including the full
+    /// child paint matrix. Private builders can read positioning state.
+    pub public_layout_info_only: bool,
+}
+
+impl OverlayLayoutSlot {
+    /// Store the current placement state and return whether the builder's
+    /// own input changed. A public builder cannot see view-space movement
+    /// when both the overlay and child moved together.
+    pub(crate) fn publish(&self, info: OverlayLayoutGeometry) -> bool {
+        if self.info.replace(Some(info)).is_some_and(|previous| {
+            if self.public_layout_info_only {
+                previous.info == info.info
+            } else {
+                previous == info
+            }
+        }) {
+            return false;
+        }
+        self.revision.set(self.revision.get().wrapping_add(1));
+        true
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct TransientPortalMarker {
     pub role: TransientRole,
@@ -592,9 +649,29 @@ pub(crate) struct TransientPortalMarker {
     pub dismiss_policy: TransientDismissPolicy,
     pub on_dismiss: Option<Rc<dyn Fn(TransientDismissReason) + 'static>>,
     pub root_overlay: bool,
+    pub tooltip_timer: Option<crate::RawTooltipController>,
     pub show: bool,
+    /// Chronological show order of controller-managed siblings.
+    pub show_order: Option<u64>,
+    /// Controller retained by the surrounding builder, even while hidden.
+    pub controller: Option<crate::navigation_scopes::PortalBinding>,
     pub anchor_child_index: usize,
     pub popup_child_index: usize,
+    /// Set for an overlay built from its layout info: it fills the overlay
+    /// and positions its own content, and only that content takes hits.
+    pub layout_slot: Option<OverlayLayoutSlot>,
+}
+
+impl TransientPortalMarker {
+    pub(crate) fn suspended_outside_viewport(&self) -> bool {
+        self.layout_slot.as_ref().is_some_and(|slot| {
+            slot.suspend_outside_viewport
+                && slot
+                    .info
+                    .get()
+                    .is_some_and(|info| !info.anchor_in_paint_viewport)
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

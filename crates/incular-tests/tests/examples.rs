@@ -1,0 +1,89 @@
+//! The examples' scenario tests. Each example's `tests/example_tests.rs`
+//! mounts the example itself as its `example` module.
+
+#[path = "../../../examples/animation/tests/example_tests.rs"]
+mod animation;
+#[path = "../../../examples/async_runtime/tests/example_tests.rs"]
+mod async_runtime;
+#[path = "../../../examples/base_ui_controls/tests/example_tests.rs"]
+mod base_ui_controls;
+#[path = "../../../examples/canvas_layers/tests/example_tests.rs"]
+mod canvas_layers;
+#[path = "../../../examples/color_effects/tests/example_tests.rs"]
+mod color_effects;
+#[path = "../../../examples/controls_gallery/tests/example_tests.rs"]
+mod controls_gallery;
+#[path = "../../../examples/core_defaults/tests/example_tests.rs"]
+mod core_defaults;
+#[path = "../../../examples/counter/tests/example_tests.rs"]
+mod counter;
+#[path = "../../../examples/custom/tests/example_tests.rs"]
+mod custom;
+#[path = "../../../examples/devtools_playground/tests/example_tests.rs"]
+mod devtools_playground;
+#[path = "../../../examples/effects/tests/example_tests.rs"]
+mod effects;
+#[path = "../../../examples/environment/tests/example_tests.rs"]
+mod environment;
+#[path = "../../../examples/flutter_widgets_gallery/tests/example_tests.rs"]
+mod flutter_widgets_gallery;
+#[path = "../../../examples/gesture_gallery/tests/example_tests.rs"]
+mod gesture_gallery;
+#[path = "../../../examples/images/tests/example_tests.rs"]
+mod images;
+#[path = "../../../examples/interaction_complete/tests/example_tests.rs"]
+mod interaction_complete;
+#[path = "../../../examples/layout_complete/tests/example_tests.rs"]
+mod layout_complete;
+#[path = "../../../examples/layout_gallery/tests/example_tests.rs"]
+mod layout_gallery;
+#[path = "../../../examples/localization/tests/example_tests.rs"]
+mod localization;
+#[path = "../../../examples/material_gallery/tests/example_tests.rs"]
+mod material_gallery;
+#[path = "../../../examples/material_workbench/tests/example_tests.rs"]
+mod material_workbench;
+#[path = "../../../examples/multi_window/tests/example_tests.rs"]
+mod multi_window;
+#[path = "../../../examples/navigation_showcase/tests/example_tests.rs"]
+mod navigation_showcase;
+#[path = "../../../examples/opacity/tests/example_tests.rs"]
+mod opacity;
+#[path = "../../../examples/painting/tests/example_tests.rs"]
+mod painting;
+#[path = "../../../examples/performance_gallery/tests/example_tests.rs"]
+mod performance_gallery;
+#[path = "../../../examples/reactive/tests/example_tests.rs"]
+mod reactive;
+#[path = "../../../examples/responsive_layout/tests/example_tests.rs"]
+mod responsive_layout;
+#[path = "../../../examples/restoration/tests/example_tests.rs"]
+mod restoration;
+#[path = "../../../examples/scroll/tests/example_tests.rs"]
+mod scroll;
+#[path = "../../../examples/scrolling_complete/tests/example_tests.rs"]
+mod scrolling_complete;
+#[path = "../../../examples/semantics_gallery/tests/example_tests.rs"]
+mod semantics_gallery;
+#[path = "../../../examples/simulation/tests/example_tests.rs"]
+mod simulation;
+#[path = "../../../examples/slivers/tests/example_tests.rs"]
+mod slivers;
+#[path = "../../../examples/snake/tests/example_tests.rs"]
+mod snake;
+#[path = "../../../examples/studio/tests/example_tests.rs"]
+mod studio;
+#[path = "../../../examples/text/tests/example_tests.rs"]
+mod text;
+#[path = "../../../examples/text_field/tests/example_tests.rs"]
+mod text_field;
+#[path = "../../../examples/text_quality/tests/example_tests.rs"]
+mod text_quality;
+#[path = "../../../examples/text_selection/tests/example_tests.rs"]
+mod text_selection;
+#[path = "../../../examples/undecorated_window/tests/example_tests.rs"]
+mod undecorated_window;
+#[path = "../../../examples/widget_basics/tests/example_tests.rs"]
+mod widget_basics;
+#[path = "../../../examples/workbench/tests/example_tests.rs"]
+mod workbench;

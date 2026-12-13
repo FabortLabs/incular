@@ -43,6 +43,40 @@ fn selected_surface_partitions_detach_by_deepest_identity_without_reordering_par
 }
 
 #[test]
+fn a_list_without_partitions_is_its_own_parent() {
+    let mut list = DisplayList::new();
+    for x in 0..4 {
+        list.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::new(x as f32, 0.0), Size::new(1.0, 1.0)),
+            color: Color::WHITE,
+        });
+    }
+    // A host splits every frame's list; one without a popup is handed back
+    // as it is rather than copied.
+    for selected in [
+        std::collections::HashSet::new(),
+        std::iter::once(SurfacePartitionId::from_parts(3, 1)).collect(),
+    ] {
+        let (parent, detached) = list.detach_surface_partitions(&selected);
+        assert!(parent.shares_buffer(&list));
+        assert!(detached.is_empty());
+    }
+    let (parent, detached) =
+        DisplayList::new().detach_surface_partitions(&std::collections::HashSet::new());
+    assert!(parent.is_empty() && detached.is_empty());
+
+    // An unselected partition still loses its markers, so that list is copied.
+    list.push(PaintCommand::PushSurfacePartition {
+        id: SurfacePartitionId::from_parts(3, 1),
+    });
+    list.push(PaintCommand::PopSurfacePartition);
+    let (parent, detached) = list.detach_surface_partitions(&std::collections::HashSet::new());
+    assert!(!parent.shares_buffer(&list));
+    assert_eq!(parent.len(), 4);
+    assert!(detached.is_empty());
+}
+
+#[test]
 fn unselected_outer_partition_stays_in_parent_while_selected_nested_partition_detaches() {
     let outer = SurfacePartitionId::from_parts(1, 1);
     let inner = SurfacePartitionId::from_parts(2, 1);
@@ -129,13 +163,15 @@ fn commands_keep_painter_order() {
 fn filter_quality_maps_to_sampler() {
     assert_eq!(FilterQuality::None.sampling(), ImageSampling::Nearest);
     assert_eq!(FilterQuality::Low.sampling(), ImageSampling::Linear);
+    // Flutter's engine samples medium with linear mipmaps and high with
+    // a cubic resampler.
     assert_eq!(
         ImageSampling::from(FilterQuality::Medium),
-        ImageSampling::Linear
+        ImageSampling::LinearMipmap
     );
     assert_eq!(
         ImageSampling::from(FilterQuality::High),
-        ImageSampling::Linear
+        ImageSampling::MatrixCubic
     );
 }
 
@@ -239,7 +275,10 @@ fn path_bounds_are_tight_bezier_geometry_not_control_boxes() {
         Offset::new(10., -2.),
         Offset::new(5., 6.),
     );
-    let bounds = path.build().bounds().expect("curve has bounds");
+    let path = path.build();
+    let control_box = Rect::from_origin_size(Offset::new(-4., -2.), Size::new(14., 10.));
+    assert_eq!(path.bounds(), Some(control_box));
+    let bounds = path.tight_bounds().expect("curve has tight bounds");
     assert!(bounds.origin.x > -4. && bounds.origin.y > -2.);
     assert!(bounds.size.width < 14. && bounds.size.height < 10.);
 }
@@ -252,8 +291,65 @@ fn path_identity_is_stable_for_clones_and_unique_for_new_geometry() {
     let mut replacement = Path::builder();
     replacement
         .move_to(Offset::ZERO)
-        .line_to(Offset::new(1., 1.));
+        .line_to(Offset::new(1., 2.));
     assert_ne!(path.id(), replacement.build().id());
+}
+#[test]
+fn rebuilding_live_geometry_keeps_its_path_identity() {
+    let build = |end: Offset| {
+        let mut builder = Path::builder();
+        builder
+            .move_to(Offset::new(7.25, -3.5))
+            .quadratic_to(Offset::new(9., 4.), end)
+            .close();
+        builder.build()
+    };
+    let path = build(Offset::new(31., 17.));
+    let rebuilt = build(Offset::new(31., 17.));
+    // A repaint that records the same shape keeps identity, equality and
+    // bounds, so caches keyed by the identity are not replaced.
+    assert_eq!(path.id(), rebuilt.id());
+    assert_eq!(path, rebuilt);
+    assert_eq!(path.bounds(), rebuilt.bounds());
+    assert!(std::ptr::eq(path.bez_path(), rebuilt.bez_path()));
+    assert_ne!(path, build(Offset::new(31., 17.5)));
+
+    // The same transform of the same geometry is the same geometry.
+    let shift = Transform::translation(Offset::new(3., 4.));
+    assert_eq!(
+        path.transformed(shift).id(),
+        rebuilt.transformed(shift).id()
+    );
+    assert_ne!(path.transformed(shift).id(), path.id());
+
+    // Signed zero is a different bit pattern, hence different geometry.
+    let zero = |y: f32| {
+        let mut builder = Path::builder();
+        builder
+            .move_to(Offset::new(41.5, y))
+            .line_to(Offset::new(43.5, 1.));
+        builder.build()
+    };
+    assert_ne!(zero(0.).id(), zero(-0.).id());
+}
+#[test]
+fn dead_path_geometry_is_swept_from_the_identity_table() {
+    // Thousands of short-lived shapes (an animated path) must not pin
+    // identities: each is rebuilt fresh once nothing owns it.
+    let build = |x: f32| {
+        let mut builder = Path::builder();
+        builder
+            .move_to(Offset::new(x, 1000.))
+            .line_to(Offset::new(x + 1., 1001.));
+        builder.build()
+    };
+    let kept = build(-1.);
+    let first = build(0.).id();
+    for step in 1..5_000 {
+        drop(build(step as f32));
+    }
+    assert_ne!(build(0.).id(), first);
+    assert_eq!(build(-1.).id(), kept.id());
 }
 #[test]
 fn retained_transform_reuses_picture_payload_and_accumulates_offsets() {
@@ -423,6 +519,21 @@ fn gaussian_kernel_is_normalized_and_symmetric() {
 }
 
 #[test]
+fn gaussian_kernel_is_bounded_for_huge_sigma() {
+    for sigma in [1e4, 1e9, f32::MAX] {
+        let weights = gaussian_kernel_weights(sigma);
+        assert!(weights.len() <= 2 * 3 * 512 + 2, "sigma={sigma}");
+        assert_eq!(weights.len() % 2, 1);
+        let sum: f32 = weights.iter().sum();
+        assert!((sum - 1.).abs() < 1e-4, "sigma={sigma} sum={sum}");
+    }
+    assert_eq!(
+        gaussian_kernel_weights(1e9).len(),
+        gaussian_kernel_weights(512.).len()
+    );
+}
+
+#[test]
 fn effect_bounds_expand_outward_for_asymmetric_sigma_and_offsets() {
     let source = Rect::from_origin_size(Offset::new(10., 20.), Size::new(30., 40.));
     let blur = blur_bounds(source, 2., 4.);
@@ -555,10 +666,9 @@ fn gradient_sampling_preserves_middle_stops_duplicate_edges_and_alpha() {
     assert_eq!(sample_gradient_stops(&stops, 0.), [1., 0., 0., 1.]);
     assert_eq!(sample_gradient_stops(&stops, 1.), [0., 0., 1., 1.]);
     let quarter = sample_gradient_stops(&stops, 0.25);
-    assert!(
-        quarter[0] > 0.4 && quarter[3] > 0.4,
-        "premultiplied transparent transition"
-    );
+    assert_eq!(quarter, [0.25, 0.25, 0., 0.5]);
+    assert_eq!(stops.sample_straight(0.25), [0.5, 0.5, 0., 0.5]);
+    assert_eq!(stops.sample_straight(0.5), [0., 1., 0., 0.]);
     let hard = GradientStops::new(vec![
         GradientStop {
             offset: 0.,
@@ -580,6 +690,30 @@ fn gradient_sampling_preserves_middle_stops_duplicate_edges_and_alpha() {
     assert_eq!(sample_gradient_stops(&hard, 0.5), [0., 0., 1., 1.]);
     assert_eq!(sample_gradient_stops(&hard, -1.), [1., 0., 0., 1.]);
     assert_eq!(sample_gradient_stops(&hard, 2.), [0., 0., 1., 1.]);
+}
+#[test]
+fn gradient_hard_stops_distinguish_the_exact_boundary_from_padding() {
+    for first in [0., 0.25] {
+        let hard = GradientStops::new(vec![
+            GradientStop {
+                offset: first,
+                color: Color::BLACK,
+            },
+            GradientStop {
+                offset: first,
+                color: Color::WHITE,
+            },
+            GradientStop {
+                offset: 1.,
+                color: Color::WHITE,
+            },
+        ]);
+        assert!(hard.has_repeated_offsets());
+        assert!(hard.with_opacity(0.5).has_repeated_offsets());
+        assert_eq!(hard.sample_straight(first - 0.1), [0., 0., 0., 1.]);
+        assert_eq!(hard.sample_straight(first), [1.; 4]);
+        assert_eq!(hard.sample_straight(first + 0.1), [1.; 4]);
+    }
 }
 #[test]
 fn gradient_local_geometry_handles_regular_and_degenerate_cases() {
@@ -863,9 +997,13 @@ fn kurbo_provides_tight_bezier_bounds_and_winding() {
         .line_to(Offset::new(0., 0.))
         .close();
     let path = builder.build();
-    let bounds = path.bounds().expect("non-empty path");
-    // The control point reaches y=20, while the actual quadratic maximum
-    // is y=10. This guards against restoring the old control-point box.
+    assert_eq!(
+        path.bounds(),
+        Some(Rect::from_origin_size(Offset::ZERO, Size::new(20., 20.)))
+    );
+    let bounds = path.tight_bounds().expect("non-empty path");
+    // Public bounds include the control point at y=20. Culling uses the
+    // actual quadratic maximum at y=10 instead.
     assert!((bounds.size.height - 10.).abs() < 0.0001, "{bounds:?}");
     assert!(path.contains(Offset::new(10., 5.), FillRule::NonZero));
     assert!(!path.contains(Offset::new(10., 12.), FillRule::NonZero));
@@ -1375,20 +1513,23 @@ fn rrect_under_rotation_emits_path_not_box() {
 }
 
 #[test]
-fn oval_under_rotation_emits_path() {
-    let command = flatten_clip_under(Transform::rotation(0.5), |tree| {
-        tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)))
-    });
-    let PaintCommand::PushClipPath { path, .. } = command else {
-        panic!("rotated oval must fall back to a path, got {command:?}");
+fn oval_under_rotation_keeps_the_conic_and_its_transform() {
+    // A rotated oval stays a conic primitive in its local space, carrying
+    // the world transform, so the renderer can scan-convert or apply
+    // analytic coverage exactly instead of meshing an approximation.
+    let rect = Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.));
+    let world = Transform::rotation(0.5);
+    let command = flatten_clip_under(world, |tree| tree.create_clip_oval(rect));
+    let PaintCommand::PushClipOval {
+        rect: local,
+        clip_transform,
+        ..
+    } = command
+    else {
+        panic!("rotated oval must keep its conic clip, got {command:?}");
     };
-    let bounds = path.bounds().expect("nonempty clip path");
-    let corner = Offset::new(bounds.origin.x + bounds.size.width, bounds.origin.y);
-    assert!(bounds.contains(corner), "sanity: corner in bounds");
-    assert!(
-        !path.contains(corner, FillRule::NonZero),
-        "rotated oval path must exclude its bounding-box corner"
-    );
+    assert_eq!(local, rect);
+    assert_eq!(clip_transform, Some(world));
 }
 
 #[test]
@@ -1432,7 +1573,7 @@ fn rrect_under_scale_selects_representation() {
             8.,
         ))
     });
-    let PaintCommand::PushClipRRect { rrect } = command else {
+    let PaintCommand::PushClipRRect { rrect, .. } = command else {
         panic!("uniformly scaled rounded rect stays analytic, got {command:?}");
     };
     assert_eq!(
@@ -1501,7 +1642,7 @@ fn fallback_path_under(world: Transform) -> Path {
 #[test]
 fn positive_uniform_scale_keeps_distinct_radii() {
     let command = flatten_clip_under(Transform::scale(3.), distinct_rrect_clip);
-    let PaintCommand::PushClipRRect { rrect } = command else {
+    let PaintCommand::PushClipRRect { rrect, .. } = command else {
         panic!("positive uniform scale stays analytic, got {command:?}");
     };
     assert_eq!(
@@ -1662,11 +1803,12 @@ fn curve_count(path: &Path) -> usize {
         .count()
 }
 
-fn fallback_oval_under(world: Transform) -> Path {
+fn fallback_rrect_under(world: Transform) -> Path {
     let mut tree = LayerTree::new();
-    // Radii (100,50): large enough that kurbo's tolerance subdivision
-    // (floored at 4 segments) visibly differs between tolerances.
-    let clip = tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(200., 100.)));
+    let clip = tree.create_clip_rrect(RRect::uniform(
+        Rect::from_origin_size(Offset::ZERO, Size::new(200., 100.)),
+        40.,
+    ));
     let picture = tree.create_picture(
         DisplayList::new(),
         Rect::from_origin_size(Offset::new(200., 200.), Size::new(10., 10.)),
@@ -1688,22 +1830,14 @@ fn fallback_oval_under(world: Transform) -> Path {
 }
 
 #[test]
-fn fallback_keeps_curves_with_tolerance_subdivision() {
-    // The fallback is an approximation by construction: kurbo subdivides
-    // arcs into cubic segments within tolerance, so curves survive but
-    // their count follows the tolerance. At 8x magnification the local
-    // tolerance tightens 8x for the same 0.1 world-space target, which
-    // must subdivide a full ellipse further than at 1x. (Quarter-arcs
-    // fit one cubic at any sane tolerance, so corners cannot show this.)
-    let near = fallback_oval_under(Transform::rotation(0.5).then(Transform::scale(1.)));
-    let far = fallback_oval_under(Transform::rotation(0.5).then(Transform::scale(8.)));
-    let near_curves = curve_count(&near);
-    let far_curves = curve_count(&far);
-    assert!(near_curves > 0, "arcs stay curves, not lines");
-    assert!(
-        far_curves > near_curves,
-        "tighter local tolerance must subdivide further: 1x has {near_curves} curves, 8x has {far_curves}"
-    );
+fn rotated_rrect_fallback_keeps_its_corners_as_curves() {
+    // Rounded rects are the remaining tolerance-driven fallback: rotated
+    // corners stay curve segments at every magnification instead of
+    // degrading to line strips.
+    for scale in [1., 8.] {
+        let path = fallback_rrect_under(Transform::rotation(0.5).then(Transform::scale(scale)));
+        assert!(curve_count(&path) >= 4, "{scale}x: {path:?}");
+    }
 }
 
 /// A clip layer under a rotation (forcing the path fallback for every
@@ -1750,7 +1884,7 @@ fn fallback_path_identity_stable_for_all_variants() {
     // Every variant that emits a path memoizes it: repeated unchanged
     // flattens keep one path identity (and one backend mesh).
     type Maker = fn(&mut LayerTree) -> LayerId;
-    let makers: [(&str, Maker); 3] = [
+    let makers: [(&str, Maker); 2] = [
         ("rect", |tree| {
             tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(60., 30.)))
         }),
@@ -1759,9 +1893,6 @@ fn fallback_path_identity_stable_for_all_variants() {
                 Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)),
                 8.,
             ))
-        }),
-        ("oval", |tree| {
-            tree.create_clip_oval(Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)))
         }),
     ];
     for (name, make) in makers {
@@ -1886,7 +2017,9 @@ fn analytic_cases_remain_analytic() {
 #[test]
 fn clip_path_identity_stable_across_flattens() {
     // Static clips reuse one path identity (and one backend mesh) no
-    // matter how many flattens observe them; moving re-resolves once.
+    // matter how many flattens observe them. A clip that is only translated
+    // keeps its own path under that translation, so moving it costs no new
+    // mesh; any other transform re-resolves the path once.
     let mut builder = Path::builder();
     builder
         .move_to(Offset::ZERO)
@@ -1916,17 +2049,19 @@ fn clip_path_identity_stable_across_flattens() {
     let second = id_of(&tree.flatten()).expect("path clip");
     assert_eq!(first, second, "static clip keeps one path identity");
     assert!(tree.update_transform(shift, Transform::translation(Offset::new(20., 0.))));
+    let moved = id_of(&tree.flatten()).expect("path clip");
+    assert_eq!(moved, first, "a translated clip keeps its own path");
+    assert!(tree.update_transform(shift, Transform::scale(2.)));
     let third = id_of(&tree.flatten()).expect("path clip");
-    assert_ne!(third, first, "moved clip re-resolves once");
+    assert_ne!(third, first, "a scaled clip re-resolves once");
     let fourth = id_of(&tree.flatten()).expect("path clip");
     assert_eq!(fourth, third, "re-resolved clip stays stable");
 }
 
 #[test]
-fn annotation_lookup_uses_conservative_clip_bounds() {
-    // Annotation traversal resolves the new clip variants through the
-    // same conservative bounds as culling: lookup follows paint order
-    // and bounding boxes, never the exact fallback shape.
+fn annotation_lookup_uses_the_exact_transformed_clip() {
+    // Culling accepts the conservative bounding box but annotation lookup
+    // must first invert the placed clip and respect its actual corners.
     let mut tree = LayerTree::new();
     let region = tree.create_annotated_region(Annotation::new(7u32), true, Size::new(10., 10.));
     let picture = tree.create_picture(
@@ -1948,6 +2083,7 @@ fn annotation_lookup_uses_conservative_clip_bounds() {
     // The 10x10 region at the clip-local origin lands near (0,7) after
     // the 45-degree rotation.
     assert_eq!(tree.find_annotation::<u32>(Offset::new(0., 7.)), Some(7));
+    assert_eq!(tree.find_annotation::<u32>(Offset::new(0., 1.)), None);
     assert_eq!(tree.find_annotation::<u32>(Offset::new(500., 500.)), None);
 }
 
@@ -1982,4 +2118,273 @@ fn follower_before_leader_resolves_like_leader_before_follower() {
         tree.flattened_pictures()[0].world_bounds,
         Rect::from_origin_size(Offset::new(70., 10.), Size::new(20., 10.))
     );
+}
+
+#[test]
+fn flutter_matrix_translations_are_unnormalized_0_to_255() {
+    // Flutter's `ColorFilter.matrix` documents the translation column in
+    // 0..255 units (painting.dart). Its invert example maps white to black
+    // and is the parity case for the pixel scene `color_filter_matrix_bias`.
+    let invert = incular_rendering::ColorFilter::flutter_matrix([
+        -1., 0., 0., 0., 255., 0., -1., 0., 0., 255., 0., 0., -1., 0., 255., 0., 0., 0., 1., 0.,
+    ]);
+    assert_eq!(invert.apply([1., 1., 1., 1.]), [0., 0., 0., 1.]);
+    assert_eq!(invert.apply([0., 0., 0., 1.]), [1., 1., 1., 1.]);
+
+    // The identity matrix is unchanged by the unit conversion.
+    let identity = incular_rendering::ColorFilter::flutter_matrix([
+        1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., 1., 0.,
+    ]);
+    assert!(identity.is_identity());
+
+    // The normalized constructor keeps its meaning: a bias of 1 saturates
+    // every channel, so the two spellings differ by the 255 factor.
+    let normalized = incular_rendering::ColorFilter::matrix([
+        -1., 0., 0., 0., 1., 0., -1., 0., 0., 1., 0., 0., -1., 0., 1., 0., 0., 0., 1., 0.,
+    ]);
+    assert_eq!(normalized, invert);
+}
+
+#[test]
+fn transparent_opacity_culls_retained_draws_and_visual_bounds_at_the_rounding_threshold() {
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::new(10., 20.), Size::new(30., 40.));
+    let mut picture = DisplayList::new();
+    picture.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::WHITE,
+    });
+    let content = tree.create_picture(picture, bounds);
+    let opacity = tree.create_opacity(1.0);
+    tree.set_children(opacity, vec![content]);
+    tree.set_root(opacity);
+
+    let first_visible = (0.5_f64 / 255.0) as f32;
+    let below = f32::from_bits(first_visible.to_bits() - 1);
+    for (alpha, visible) in [
+        (0.0, false),
+        (0.001, false),
+        (below, false),
+        (first_visible, true),
+        (1., true),
+    ] {
+        let _ = tree.update_opacity(opacity, alpha);
+        let flattened = tree.flatten();
+        assert_eq!(tree.scene_bounds(), visible.then_some(bounds));
+        assert_eq!(
+            flattened
+                .expanded()
+                .commands()
+                .iter()
+                .any(|cmd| matches!(cmd, PaintCommand::Rect { .. })),
+            visible
+        );
+        assert!(matches!(
+            flattened.commands().first(),
+            Some(PaintCommand::PushOpacity {layer, alpha: actual, ..})
+                if *layer == opacity && *actual == if visible {alpha} else {0.}
+        ));
+    }
+}
+
+#[test]
+fn offset_layer_image_recording_keeps_its_local_bounds_and_nested_effects() {
+    use std::{cell::Cell, rc::Rc};
+
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let boundary = tree.create_transform(Transform::translation(Offset::new(90., 120.)));
+    let opacity = tree.create_opacity(0.5);
+    let white_offset = tree.create_transform(Transform::translation(Offset::new(10., 0.)));
+    let picture = |tree: &mut LayerTree, side, color| {
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(side, side));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color,
+        });
+        tree.create_picture(list, bounds)
+    };
+    let sibling = picture(&mut tree, 300., Color::rgba(255, 0, 0, 255));
+    let black = picture(&mut tree, 20., Color::BLACK);
+    let white = picture(&mut tree, 10., Color::WHITE);
+    tree.set_children(opacity, vec![black]);
+    tree.set_children(white_offset, vec![white]);
+    tree.set_children(boundary, vec![opacity, white_offset]);
+    tree.set_children(root, vec![sibling, boundary]);
+    tree.set_root(root);
+    let activations = Rc::new(Cell::new(0));
+    let _observer = tree.add_composition_callback(boundary, {
+        let activations = activations.clone();
+        move |_| activations.set(activations.get() + 1)
+    });
+    let original = tree.flatten();
+    let positions = tree.flattened_pictures().to_vec();
+    let diagnostics = tree.diagnostics();
+    let bounds = Rect::from_origin_size(Offset::new(-10., -10.), Size::new(30., 30.));
+    let scene = tree
+        .record_offset_layer_for_image(boundary, bounds, 2.)
+        .unwrap();
+    assert_eq!(scene.physical_size(), (60, 60));
+    assert_eq!(scene.pixel_ratio(), 2.);
+    let expanded = scene.display_list().expanded();
+    let commands = expanded.commands();
+    assert!(commands.iter().any(|command| matches!(command,
+        PaintCommand::PushOpacity { layer, alpha, .. }
+            if *layer == opacity && *alpha > 0.49 && *alpha < 0.51
+    )));
+    assert_eq!(
+        commands
+            .iter()
+            .filter(|command| matches!(command, PaintCommand::Rect { .. }))
+            .count(),
+        2
+    );
+    assert!(commands.iter().any(|command| matches!(command,
+        PaintCommand::PushTransform { transform }
+            if transform.transform_point(Offset::ZERO) == Offset::new(10., 10.)
+    )));
+    assert!(commands.iter().any(|command| matches!(command,
+        PaintCommand::PushTransform { transform }
+            if transform.transform_point(Offset::ZERO) == Offset::new(20., 10.)
+    )));
+    assert_eq!(tree.flattened_pictures(), positions);
+    assert_eq!(tree.diagnostics(), diagnostics);
+    assert_eq!(activations.get(), 2);
+    assert_eq!(tree.flatten().commands(), original.commands());
+    assert_eq!(activations.get(), 3);
+
+    let rounded = Rect::from_origin_size(Offset::ZERO, Size::new(20.1, 40.6));
+    assert_eq!(
+        tree.record_offset_layer_for_image(boundary, rounded, 2.)
+            .unwrap()
+            .physical_size(),
+        (41, 82)
+    );
+    assert!(
+        tree.record_offset_layer_for_image(boundary, rounded, f64::NAN)
+            .is_none()
+    );
+    assert!(
+        tree.record_offset_layer_for_image(sibling, rounded, 1.)
+            .is_none()
+    );
+}
+
+#[test]
+fn blur_tile_mode_invalidates_downstream_pixels_without_repainting_the_source() {
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(8., 6.));
+    let child = tree.create_picture(DisplayList::new(), bounds);
+    let blur = tree.create_blur(GaussianBlur::new(1., 0.));
+    let outer = tree.create_color_filter(ColorFilter::identity());
+    tree.set_children(blur, vec![child]);
+    tree.set_children(outer, vec![blur]);
+    tree.set_root(outer);
+    let state = |tree: &mut LayerTree| {
+        let list = tree.flatten();
+        let mut pixels = None;
+        let mut edge = None;
+        for op in list.commands() {
+            match op {
+                PaintCommand::PushColorFilter { generation, .. } => pixels = Some(*generation),
+                PaintCommand::PushBlur {
+                    generation,
+                    tile_mode,
+                    ..
+                } => edge = Some((*generation, *tile_mode)),
+                _ => {}
+            }
+        }
+        (pixels.unwrap(), edge.unwrap())
+    };
+    let (old_effect, (old_source, old_mode)) = state(&mut tree);
+    assert_eq!(old_mode, TileMode::Decal);
+    assert!(tree.update_blur_tile_mode(blur, TileMode::Repeated));
+    assert!(!tree.update_blur_tile_mode(blur, TileMode::Repeated));
+    let (effect, (source, mode)) = state(&mut tree);
+    assert_eq!(mode, TileMode::Repeated);
+    assert_eq!(source, old_source);
+    assert_ne!(effect, old_effect);
+}
+
+#[test]
+fn changing_a_blur_kernel_reuses_its_source_but_invalidates_the_parent_texture() {
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(20., 20.));
+    let mut paint = DisplayList::new();
+    paint.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::BLACK,
+    });
+    let leaf = tree.create_picture(paint, bounds);
+    let blur = tree.create_blur(GaussianBlur::uniform(3.));
+    let parent = tree.create_opacity(0.5);
+    tree.set_children(blur, vec![leaf]);
+    tree.set_children(parent, vec![blur]);
+    tree.set_root(parent);
+
+    let snapshots = |list: &DisplayList| {
+        let [
+            PaintCommand::PushOpacity {
+                generation: outer, ..
+            },
+            PaintCommand::PushBlur {
+                generation: source,
+                profile,
+                ..
+            },
+            ..,
+        ] = list.commands()
+        else {
+            panic!("expected a blur inside the opacity layer");
+        };
+        (*outer, *source, *profile)
+    };
+    let (old_parent, old_source, old_profile) = snapshots(&tree.flatten());
+    assert_eq!(old_profile, BlurProfile::Gaussian);
+    assert!(tree.update_blur_profile(blur, BlurProfile::CoverageMask));
+    let (new_parent, new_source, new_profile) = snapshots(&tree.flatten());
+    assert_eq!(new_profile, BlurProfile::CoverageMask);
+    assert_eq!(old_source, new_source);
+    assert_ne!(old_parent, new_parent);
+    assert!(!tree.update_blur_profile(blur, BlurProfile::CoverageMask));
+    assert_eq!(
+        snapshots(&tree.flatten()),
+        (new_parent, new_source, new_profile)
+    );
+}
+
+#[test]
+fn rectangular_shadow_optimization_is_not_used_through_a_nontranslation() {
+    let mut tree = LayerTree::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.));
+    let mut paint = DisplayList::new();
+    paint.push(PaintCommand::Rect {
+        rect: bounds,
+        color: Color::BLACK,
+    });
+    let picture = tree.create_picture(paint, bounds);
+    let blur = tree.create_blur_with_profile(GaussianBlur::uniform(4.), BlurProfile::RectangleMask);
+    let transform = tree.create_transform(Transform::translation(Offset::new(3., 2.)));
+    tree.set_children(blur, vec![picture]);
+    tree.set_children(transform, vec![blur]);
+    tree.set_root(transform);
+
+    let profile = |list: &DisplayList| {
+        list.commands()
+            .iter()
+            .find_map(|command| match command {
+                PaintCommand::PushBlur { profile, .. } => Some(*profile),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert_eq!(profile(&tree.flatten()), BlurProfile::RectangleMask);
+    assert!(tree.update_transform(transform, Transform::scale(1.5)));
+    assert_eq!(profile(&tree.flatten()), BlurProfile::Gaussian);
+    assert!(tree.update_blur_profile(blur, BlurProfile::RectangleCoverageMask));
+    assert_eq!(profile(&tree.flatten()), BlurProfile::CoverageMask);
+    assert!(tree.update_transform(transform, Transform::translation(Offset::new(3., 2.))));
+    assert_eq!(profile(&tree.flatten()), BlurProfile::RectangleCoverageMask);
 }

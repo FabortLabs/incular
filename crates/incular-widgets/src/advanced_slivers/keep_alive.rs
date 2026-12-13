@@ -1,4 +1,11 @@
 use super::*;
+use crate::{
+    BuildContext,
+    notification::{ListenerState, NotificationHandler},
+    tree::RetainedState,
+};
+use incular_core::ConsumerId;
+use std::cell::{Cell, OnceCell};
 
 /// A disposable descendant keep-alive handle.
 ///
@@ -21,12 +28,10 @@ struct KeepAliveHandleState {
 impl KeepAliveHandle {
     #[must_use]
     pub fn new() -> Self {
-        static NEXT_HANDLE_ID: AtomicU64 = AtomicU64::new(1);
+        static NEXT_HANDLE_ID: IdGenerator = IdGenerator::new();
         Self {
             inner: Rc::new(RefCell::new(KeepAliveHandleState {
-                id: NEXT_HANDLE_ID
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                    .expect("keep-alive handle identity space exhausted"),
+                id: NEXT_HANDLE_ID.next(),
                 released: false,
                 next_listener: 1,
                 listeners: Vec::new(),
@@ -53,15 +58,17 @@ impl KeepAliveHandle {
                 return;
             }
             state.released = true;
-            state
-                .listeners
-                .iter()
-                .map(|(_, listener)| listener.clone())
-                .collect::<Vec<_>>()
+            std::mem::take(&mut state.listeners)
         };
-        for listener in listeners {
+        for (_, listener) in listeners {
             listener();
         }
+    }
+
+    /// Whether any keep-alive ancestor is currently listening to this handle.
+    #[must_use]
+    pub fn has_listeners(&self) -> bool {
+        !self.inner.borrow().listeners.is_empty()
     }
 
     fn add_listener(&self, listener: Rc<dyn Fn()>) -> Option<u64> {
@@ -108,11 +115,40 @@ impl KeepAliveNotification {
     pub fn handle(&self) -> KeepAliveHandle {
         self.handle.clone()
     }
+
+    /// Sends this request through the mounted descendant's ancestors. A
+    /// dispatcher captured from the context can also send it later.
+    pub fn dispatch(&self, context: &BuildContext<'_>) -> bool {
+        crate::NotificationDispatcher::of(context).dispatch(self)
+    }
 }
+
+type KeepAliveChange = Rc<dyn Fn(bool)>;
 
 struct KeepAliveRegistryState {
     clients: HashMap<u64, (KeepAliveHandle, u64)>,
     revision: u64,
+    watchers: HashMap<u64, KeepAliveChange>,
+}
+
+impl KeepAliveRegistryState {
+    fn active_changed(&mut self, previously_keeping_alive: bool) -> Vec<KeepAliveChange> {
+        self.revision = self.revision.checked_add(1).expect("revision exhausted");
+        let keeping_alive = !self.clients.is_empty();
+        if previously_keeping_alive != keeping_alive {
+            self.watchers.values().cloned().collect()
+        } else {
+            Vec::new()
+        }
+    }
+}
+
+impl Drop for KeepAliveRegistryState {
+    fn drop(&mut self) {
+        for (_, (handle, listener_id)) in self.clients.drain() {
+            handle.remove_listener(listener_id);
+        }
+    }
 }
 
 /// Ancestor-side registry implementing the notification semantics of
@@ -129,6 +165,7 @@ impl KeepAliveRegistry {
             state: Rc::new(RefCell::new(KeepAliveRegistryState {
                 clients: HashMap::new(),
                 revision: 0,
+                watchers: HashMap::new(),
             })),
         }
     }
@@ -149,41 +186,31 @@ impl KeepAliveRegistry {
             }
         }
         let weak_state: Weak<RefCell<KeepAliveRegistryState>> = Rc::downgrade(&self.state);
-        let weak_handle = Rc::downgrade(&handle.inner);
-        let listener_id_cell = Rc::new(RefCell::new(None::<u64>));
-        let listener_id_for_callback = listener_id_cell.clone();
-        let listener = Rc::new(move || {
-            let Some(state) = weak_state.upgrade() else {
-                return;
-            };
-            let removed = {
-                let mut state = state.borrow_mut();
-                let removed = state.clients.remove(&id).is_some();
-                if removed {
-                    state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        let Some(listener_id) = handle.add_listener(Rc::new(move || {
+            if let Some(state) = weak_state.upgrade() {
+                let listeners = {
+                    let mut state = state.borrow_mut();
+                    if state.clients.remove(&id).is_none() {
+                        return;
+                    }
+                    state.active_changed(true)
+                };
+                for listener in listeners {
+                    listener(false);
                 }
-                removed
-            };
-            if removed
-                && let (Some(handle), Some(listener_id)) =
-                    (weak_handle.upgrade(), *listener_id_for_callback.borrow())
-            {
-                handle
-                    .borrow_mut()
-                    .listeners
-                    .retain(|(id, _)| *id != listener_id);
             }
-        });
-        let Some(listener_id) = handle.add_listener(listener) else {
+        })) else {
             return false;
         };
-        *listener_id_cell.borrow_mut() = Some(listener_id);
-        self.state
-            .borrow_mut()
-            .clients
-            .insert(id, (handle, listener_id));
-        let mut state = self.state.borrow_mut();
-        state.revision = state.revision.checked_add(1).expect("revision exhausted");
+        let listeners = {
+            let mut state = self.state.borrow_mut();
+            let was_active = !state.clients.is_empty();
+            state.clients.insert(id, (handle, listener_id));
+            state.active_changed(was_active)
+        };
+        for listener in listeners {
+            listener(true);
+        }
         false
     }
 
@@ -209,18 +236,40 @@ impl KeepAliveRegistry {
     /// Detaches every registered listener. Existing handles remain valid and
     /// can be dispatched to a different automatic ancestor.
     pub fn clear(&self) {
-        let clients = {
+        let (clients, listeners) = {
             let mut state = self.state.borrow_mut();
-            let clients = state
-                .clients
-                .drain()
-                .map(|(_, value)| value)
-                .collect::<Vec<_>>();
-            state.revision = state.revision.checked_add(1).expect("revision exhausted");
-            clients
+            let was_active = !state.clients.is_empty();
+            let clients = std::mem::take(&mut state.clients);
+            (clients, state.active_changed(was_active))
         };
-        for (handle, listener_id) in clients {
+        for (_, (handle, listener_id)) in clients {
             handle.remove_listener(listener_id);
+        }
+        for listener in listeners {
+            listener(false);
+        }
+    }
+
+    fn watch(&self, listener: KeepAliveChange) -> KeepAliveWatch {
+        static NEXT_WATCH: IdGenerator = IdGenerator::new();
+        let id = NEXT_WATCH.next();
+        self.state.borrow_mut().watchers.insert(id, listener);
+        KeepAliveWatch {
+            registry: Rc::downgrade(&self.state),
+            id,
+        }
+    }
+}
+
+struct KeepAliveWatch {
+    registry: Weak<RefCell<KeepAliveRegistryState>>,
+    id: u64,
+}
+
+impl Drop for KeepAliveWatch {
+    fn drop(&mut self) {
+        if let Some(registry) = self.registry.upgrade() {
+            registry.borrow_mut().watchers.remove(&self.id);
         }
     }
 }
@@ -233,11 +282,10 @@ impl Default for KeepAliveRegistry {
 
 /// Parent-data intent equivalent to Flutter's `KeepAlive` widget.
 ///
-/// The retained tree currently has no public parent-data channel. Therefore
-/// conversion to a plain `Widget` is transparent, while the request remains
-/// available through `request()` for the sliver materializer integration
-/// patch. This keeps the state semantics real without smuggling retention
-/// through a user key or changing an existing widget kind.
+/// The request travels as parent data on the child descriptor. Conversion to
+/// a `Widget` stays transparent (no extra render object or widget kind): the
+/// flag is read by sliver materializers, which keep a requesting child
+/// retained outside the cache window so its state survives scrolling away.
 #[derive(Clone)]
 pub struct KeepAlive {
     keep_alive: bool,
@@ -263,6 +311,13 @@ impl KeepAlive {
         &self.child
     }
 
+    /// The ancestor types reported in parent-data diagnostics. Both sliver
+    /// lists and two-dimensional viewports can consume the same request.
+    #[must_use]
+    pub fn debug_typical_ancestor_widget_description(&self) -> &'static str {
+        "SliverWithKeepAliveWidget or TwoDimensionalViewport"
+    }
+
     #[must_use]
     pub fn request(&self) -> KeepAliveRequest {
         KeepAliveRequest {
@@ -272,7 +327,7 @@ impl KeepAlive {
 
     #[must_use]
     pub fn into_child(self) -> Widget {
-        self.child
+        self.child.with_keep_alive_request(self.keep_alive)
     }
 }
 
@@ -292,7 +347,7 @@ pub struct KeepAliveRequest {
 #[derive(Clone)]
 pub struct AutomaticKeepAlive {
     child: Widget,
-    registry: KeepAliveRegistry,
+    registry: Rc<OnceCell<KeepAliveRegistry>>,
 }
 
 impl AutomaticKeepAlive {
@@ -300,7 +355,7 @@ impl AutomaticKeepAlive {
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
             child: child.into(),
-            registry: KeepAliveRegistry::new(),
+            registry: Rc::new(OnceCell::new()),
         }
     }
 
@@ -308,18 +363,23 @@ impl AutomaticKeepAlive {
     pub fn with_registry(child: impl Into<Widget>, registry: KeepAliveRegistry) -> Self {
         Self {
             child: child.into(),
-            registry,
+            registry: Rc::new(OnceCell::from(registry)),
         }
     }
 
+    /// Exposes a registry that can receive requests directly. Obtain it
+    /// before converting this value to a Widget if the mounted scope should
+    /// use it. Ordinary descendants use KeepAliveNotification instead.
     #[must_use]
     pub fn registry(&self) -> KeepAliveRegistry {
-        self.registry.clone()
+        self.registry.get_or_init(KeepAliveRegistry::new).clone()
     }
 
     #[must_use]
     pub fn keeping_alive(&self) -> bool {
-        self.registry.keeping_alive()
+        self.registry
+            .get()
+            .is_some_and(KeepAliveRegistry::keeping_alive)
     }
 
     #[must_use]
@@ -330,12 +390,20 @@ impl AutomaticKeepAlive {
     /// Returns `false` so outer automatic ancestors can also observe the
     /// notification, matching Flutter's bubbling listener.
     pub fn on_notification(&self, notification: KeepAliveNotification) -> bool {
-        self.registry.dispatch(notification)
+        self.registry().dispatch(notification)
     }
 
     #[must_use]
     pub fn into_child(self) -> Widget {
-        self.child
+        let Self { child, registry } = self;
+        let shared_registry = registry.get().cloned();
+        let explicit = child.explicit_keep_alive_request();
+        Widget::mount_scoped_builder(
+            |_| MountedAutomaticKeepAlive::new(),
+            move |state, context| state.build(context, shared_registry.as_ref(), child.clone()),
+        )
+        .with_automatic_keep_alive_scope()
+        .with_keep_alive_request(explicit)
     }
 }
 
@@ -343,4 +411,175 @@ impl From<AutomaticKeepAlive> for Widget {
     fn from(automatic: AutomaticKeepAlive) -> Self {
         automatic.into_child()
     }
+}
+
+type PendingKeepAlives = RefCell<HashMap<ConsumerId, bool>>;
+
+/// One sparse queue per tree. Only a first acquisition or last release
+/// changes parent data; inactive rows do not participate in frame work.
+#[derive(Clone, Default)]
+pub(crate) struct AutomaticKeepAliveQueue(Rc<PendingKeepAlives>);
+
+impl AutomaticKeepAliveQueue {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
+    }
+
+    pub(crate) fn take(&self) -> HashMap<ConsumerId, bool> {
+        std::mem::take(&mut *self.0.borrow_mut())
+    }
+
+    fn listener(&self, id: ConsumerId) -> KeepAliveChange {
+        Self::listener_for(Rc::downgrade(&self.0), id)
+    }
+
+    fn listener_for(pending: Weak<PendingKeepAlives>, id: ConsumerId) -> KeepAliveChange {
+        Rc::new(move |keep_alive| {
+            if let Some(pending) = pending.upgrade() {
+                let was_empty = {
+                    let mut pending = pending.borrow_mut();
+                    let was_empty = pending.is_empty();
+                    pending.insert(id, keep_alive);
+                    was_empty
+                };
+                if was_empty {
+                    incular_animation::scheduler::schedule_frame();
+                }
+            }
+        })
+    }
+}
+
+/// An implied delegate wrapper uses the child's existing element and key.
+pub(crate) struct ImplicitAutomaticKeepAlive {
+    scope: ListenerState,
+    handlers: Rc<[NotificationHandler]>,
+    // Only rows that actually request retention create a registry and a
+    // watcher. A dispatcher retained past unmount holds just a weak pointer.
+    _registry: Rc<OnceCell<(KeepAliveRegistry, KeepAliveWatch)>>,
+}
+
+impl ImplicitAutomaticKeepAlive {
+    pub(crate) fn new(queue: &AutomaticKeepAliveQueue, id: ConsumerId) -> Self {
+        let registry = Rc::new(OnceCell::new());
+        let weak = Rc::downgrade(&registry);
+        let pending = Rc::downgrade(&queue.0);
+        let handler = NotificationHandler::new(move |notification: &KeepAliveNotification| {
+            if let Some(registration) = weak.upgrade() {
+                let (registry, _) = registration.get_or_init(|| {
+                    let registry = KeepAliveRegistry::new();
+                    let watch =
+                        registry.watch(AutomaticKeepAliveQueue::listener_for(pending.clone(), id));
+                    (registry, watch)
+                });
+                registry.dispatch(notification.clone());
+            }
+            false
+        });
+        Self {
+            scope: ListenerState::new(),
+            handlers: Rc::from([handler]),
+            _registry: registry,
+        }
+    }
+
+    pub(crate) fn inherit(
+        &self,
+        context: &incular_core::BuildContext,
+    ) -> incular_core::BuildContext {
+        self.scope.inherit(context, self.handlers.clone())
+    }
+}
+
+impl Drop for ImplicitAutomaticKeepAlive {
+    fn drop(&mut self) {
+        self.scope.detach();
+    }
+}
+
+struct MountedAutomaticKeepAlive {
+    scope: ListenerState,
+    registry: RefCell<Option<MountedRegistry>>,
+}
+
+struct MountedRegistry {
+    registry: KeepAliveRegistry,
+    shared: bool,
+    watch: Option<KeepAliveWatch>,
+    handlers: Rc<[NotificationHandler]>,
+}
+
+impl Drop for MountedRegistry {
+    fn drop(&mut self) {
+        self.watch.take();
+        if !self.shared {
+            self.registry.clear();
+        }
+    }
+}
+
+impl MountedAutomaticKeepAlive {
+    fn new() -> Self {
+        Self {
+            scope: ListenerState::new(),
+            registry: RefCell::new(None),
+        }
+    }
+
+    fn build(
+        &self,
+        context: &BuildContext<'_>,
+        shared: Option<&KeepAliveRegistry>,
+        child: Widget,
+    ) -> Widget {
+        let mut mounted = self.registry.borrow_mut();
+        if !mounted.as_ref().is_some_and(|old| {
+            shared.map_or(!old.shared, |shared| {
+                old.shared && Rc::ptr_eq(&old.registry.state, &shared.state)
+            })
+        }) {
+            let registry = shared.cloned().unwrap_or_default();
+            let listener = context
+                .find::<AutomaticKeepAliveQueue>()
+                .map(|queue| queue.listener(context.consumer_id()));
+            let watch = listener.map(|listener| {
+                if registry.keeping_alive() || mounted.is_some() {
+                    listener(registry.keeping_alive());
+                }
+                registry.watch(listener)
+            });
+            let weak = Rc::downgrade(&registry.state);
+            let handlers = Rc::from([NotificationHandler::new(
+                move |notification: &KeepAliveNotification| {
+                    weak.upgrade().is_some_and(|state| {
+                        KeepAliveRegistry { state }.dispatch(notification.clone())
+                    })
+                },
+            )]);
+            let _ = mounted.replace(MountedRegistry {
+                registry,
+                shared: shared.is_some(),
+                watch,
+                handlers,
+            });
+        }
+        let handlers = mounted
+            .as_ref()
+            .expect("automatic keep-alive registry")
+            .handlers
+            .clone();
+        drop(mounted);
+        self.scope.wrap(context, handlers, child)
+    }
+}
+
+impl RetainedState for MountedAutomaticKeepAlive {
+    const DISPOSE_ON_UNMOUNT: bool = true;
+
+    fn dispose(&self) {
+        self.scope.detach();
+        self.registry.borrow_mut().take();
+    }
+
+    fn rebind_revision(&self, _revision: Rc<Cell<u64>>) {}
 }

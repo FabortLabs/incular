@@ -5,46 +5,57 @@ icon: Rotate3d
 ---
 
 Applies after layout; only the compositor, hit-testing, and semantics observe
-it. Default pivot is the child center.
+it. Scale, rotation, and flip pivot at the child center by default. The plain
+affine constructor pivots at the top left unless configured otherwise.
 
 | Constructor | Transform |
 | --- | --- |
 | `new(t, child)` | Arbitrary affine + `origin` pivot |
 | `translation(offset, child)` | Shift |
 | `scale(s, child)` | Uniform scale |
+| `scale_non_uniform(x, y, child)` | Scale each axis around the center |
+| `try_scale(scale, x, y, child)` | Validate optional scale arguments; an omitted axis stays at 1 |
 | `rotation(radians, child)` | Clockwise rotation |
+| `flip(flip_x, flip_y, child)` | Mirror either or both axes about the center |
 | `skew(x, y, child)` | Shear |
+
+Transform itself does not clip hits at its layout rectangle. A nested
+transform can move a hit target beyond that rectangle; a surrounding clip
+or viewport can still bound interaction.
 
 ```rust
 use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Column::builder()
-                    .main_axis_size(MainAxisSize::Min)
-                    .spacing(8.0)
-                    .children(Vec::<Widget>::from([
-                        Transform::translation(
-                            Offset::new(8.0, 0.0),
-                            Text::new("Shifted"),
-                        ).into(),
-                        Transform::scale(
-                            1.25,
-                            Text::new("Scaled"),
-                        ).into(),
-                        Transform::rotation(
-                            0.2,
-                            Text::new("Tilted"),
-                        ).into(),
-                    ]))
-                    .build(),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Column::builder()
+                        .main_axis_size(MainAxisSize::Min)
+                        .spacing(8.0)
+                        .children(Vec::<Widget>::from([
+                            Transform::translation(
+                                Offset::new(8.0, 0.0),
+                                Text::new("Shifted"),
+                            ).into(),
+                            Transform::scale(
+                                1.25,
+                                Text::new("Scaled"),
+                            ).into(),
+                            Transform::rotation(
+                                0.2,
+                                Text::new("Tilted"),
+                            ).into(),
+                        ]))
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");

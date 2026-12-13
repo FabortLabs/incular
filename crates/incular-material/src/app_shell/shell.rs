@@ -5,7 +5,9 @@ use incular_controls::overlay::Side;
 use incular_controls::{ControlTheme, current_control_theme};
 use incular_core::Color;
 use incular_core::time::Instant;
-use incular_widgets::{BoxDecoration, Container, Icon, Row, Stack, Text, Widget};
+use incular_widgets::{
+    BorderRadius, BoxDecoration, Container, Icon, Radius, Row, Stack, Text, Widget,
+};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -86,15 +88,30 @@ pub struct DrawerHeader {
     }
 ))]
 pub struct Drawer {
-    #[builder(via_mutators = incular_controls::drawer::Root::new().side(Side::Left))]
+    #[builder(via_mutators = Drawer::material_root())]
     root: incular_controls::drawer::Root,
 }
 
 impl Drawer {
+    /// Flutter's Material 3 drawer: 304 wide (`_kWidth`), its child
+    /// unpadded, its end corners rounded by 16 (`_DrawerDefaultsM3.shape`).
+    fn material_root() -> incular_controls::drawer::Root {
+        incular_controls::drawer::Root::new()
+            .side(Side::Left)
+            .width(304.0)
+            .panel_padding(EdgeInsets::ZERO)
+            .panel_radius(BorderRadius::only(
+                Radius::ZERO,
+                Radius::circular(16.0),
+                Radius::circular(16.0),
+                Radius::ZERO,
+            ))
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self {
-            root: incular_controls::drawer::Root::new().side(Side::Left),
+            root: Self::material_root(),
         }
     }
 
@@ -256,24 +273,33 @@ impl BottomAppBar {
 
     #[must_use]
     pub fn build(&self, theme: &ControlTheme) -> Widget {
-        self.build_with_theme(theme, None)
+        self.build_with_theme(theme, None, 0.0)
     }
 
     fn build_with_theme(
         &self,
         theme: &ControlTheme,
         inherited: Option<&ComponentThemeData>,
+        bottom_inset: f32,
     ) -> Widget {
-        let inherited = inherited.cloned().unwrap_or_default();
+        let default = ComponentThemeData::default();
+        let inherited = inherited.unwrap_or(&default);
         let height = self
             .height
             .or_else(|| inherited.minimum_size.map(|size| size.height))
             .or_else(|| inherited.min_size.map(|size| size.height))
-            .unwrap_or(80.0);
+            .unwrap_or(80.0)
+            + bottom_inset;
         let padding = self
             .padding
             .or(inherited.padding)
             .unwrap_or_else(|| EdgeInsets::symmetric(16.0, 8.0));
+        // Flutter adds the bottom safe area to the bar's height and keeps the
+        // content above it.
+        let padding = EdgeInsets {
+            bottom: padding.bottom + bottom_inset,
+            ..padding
+        };
         let mut row_children = self.actions.clone();
         if let Some(child) = self.child.clone() {
             row_children.push(child);
@@ -327,6 +353,7 @@ impl From<BottomAppBar> for Widget {
                 navigation
                     .as_ref()
                     .map(|themes| &themes.bottom_app_bar_theme),
+                context.safe_insets().bottom,
             )
         }))
     }
@@ -504,8 +531,8 @@ impl ScaffoldMessenger {
 impl From<ScaffoldMessenger> for Widget {
     fn from(value: ScaffoldMessenger) -> Self {
         let revision = value.controller.revision();
-        let child = value.child.clone();
-        let controller = value.controller.clone();
+        let child = value.child;
+        let controller = value.controller;
         Widget::stateful_builder(revision, move |context| {
             let shell = ScaffoldMessenger {
                 child: child.clone(),

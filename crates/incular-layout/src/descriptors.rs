@@ -234,15 +234,153 @@ impl Wrap {
     }
 }
 
-/// Table layout policy: fixed column count with max-content column widths
-/// and max-content row heights. Cells always render top-left within their
-/// slot; there is no per-cell alignment because the widget API exposes
-/// none, and a stored-but-unread alignment field would be a no-op.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// How one table column's width is chosen, following Flutter's
+/// `TableColumnWidth` family.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableColumnWidth {
+    /// A fixed width in logical pixels (`FixedColumnWidth`).
+    Fixed(f32),
+    /// A fraction of the table's maximum width (`FractionColumnWidth`).
+    Fraction(f32),
+    /// The widest cell in the column (`IntrinsicColumnWidth`).
+    Intrinsic,
+    /// A share of the space left after the other columns, proportional to
+    /// the flex factor (`FlexColumnWidth`). Non-positive factors behave as
+    /// [`TableColumnWidth::Intrinsic`].
+    Flex(f32),
+    /// Measures each operand independently and uses the smaller result.
+    Min(std::sync::Arc<[TableColumnWidth; 2]>),
+    /// Measures each operand independently and uses the larger result.
+    Max(std::sync::Arc<[TableColumnWidth; 2]>),
+}
+
+impl TableColumnWidth {
+    /// Flutter's `MinColumnWidth` composition.
+    #[must_use]
+    pub fn minimum(a: Self, b: Self) -> Self {
+        Self::Min(std::sync::Arc::new([a, b]))
+    }
+
+    /// Flutter's `MaxColumnWidth` composition.
+    #[must_use]
+    pub fn maximum(a: Self, b: Self) -> Self {
+        Self::Max(std::sync::Arc::new([a, b]))
+    }
+
+    /// Whether cell content must be measured before solving the column's
+    /// intrinsic bounds.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn requires_intrinsic_measurement(&self) -> bool {
+        match self {
+            Self::Intrinsic => true,
+            Self::Flex(weight) => !weight.is_finite() || *weight <= 0.,
+            Self::Fixed(_) | Self::Fraction(_) => false,
+            Self::Min(pair) | Self::Max(pair) => {
+                pair.iter().any(Self::requires_intrinsic_measurement)
+            }
+        }
+    }
+
+    /// The column's flex weight, independently of its intrinsic width.
+    /// A composite with exactly one flexible operand carries that operand's
+    /// weight, no matter which operand supplies its intrinsic width.
+    #[must_use]
+    pub fn flex_factor(&self) -> Option<f32> {
+        match self {
+            Self::Flex(weight) if weight.is_finite() && *weight > 0. => Some(*weight),
+            Self::Min(pair) | Self::Max(pair) => {
+                match (pair[0].flex_factor(), pair[1].flex_factor()) {
+                    (None, value) | (value, None) => value,
+                    (Some(a), Some(b)) => Some(if matches!(self, Self::Min(_)) {
+                        a.min(b)
+                    } else {
+                        a.max(b)
+                    }),
+                }
+            }
+            _ => None,
+        }
+    }
+}
+
+impl Default for TableColumnWidth {
+    /// Flutter's default table column width: `FlexColumnWidth()`.
+    fn default() -> Self {
+        Self::Flex(1.0)
+    }
+}
+
+/// Vertical placement of a cell within its row (`TableCellVerticalAlignment`).
+///
+/// Baseline alignment requires an explicit text baseline on the widget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TableCellVerticalAlignment {
+    /// Cells sit at the top of the row (Flutter's default).
+    #[default]
+    Top,
+    /// Cells are centered vertically in the row.
+    Middle,
+    /// Cells sit at the bottom of the row.
+    Bottom,
+    /// Aligns with the common row baseline, using zero when a cell has none.
+    Baseline,
+    /// Fills the row, but does not contribute to its height.
+    Fill,
+    /// Contributes its natural height, then stretches to fill its row.
+    IntrinsicHeight,
+}
+
+impl TableCellVerticalAlignment {
+    /// Whether the cell is measured again at its row's tight height.
+    #[must_use]
+    pub const fn stretches(self) -> bool {
+        matches!(self, Self::Fill | Self::IntrinsicHeight)
+    }
+
+    pub(crate) const fn factor(self) -> f32 {
+        match self {
+            Self::Top | Self::Baseline | Self::Fill | Self::IntrinsicHeight => 0.0,
+            Self::Middle => 0.5,
+            Self::Bottom => 1.0,
+        }
+    }
+}
+
+/// Table layout policy: a fixed column count with per-column width specs,
+/// row heights from the tallest cell, and a table-wide vertical alignment.
+///
+/// Column widths follow Flutter's `Table._computeColumnWidths`: flex columns
+/// share the space left after the other columns when the table has a bounded
+/// width. Cells are laid out within their slot at the top, middle or bottom.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Table {
     pub columns: usize,
     pub column_spacing: f32,
     pub row_spacing: f32,
+    /// Per-column overrides as `(column, width)`. The last entry for a column wins.
+    pub column_widths: Vec<(usize, TableColumnWidth)>,
+    /// Width for columns without an override (Flutter default: flex 1.0).
+    pub default_column_width: TableColumnWidth,
+    pub default_vertical_alignment: TableCellVerticalAlignment,
+    /// Logical direction of the row-major columns.
+    pub text_direction: TextDirection,
+}
+
+impl Table {
+    /// The width spec in effect for one column.
+    #[must_use]
+    pub fn column_width(&self, column: usize) -> TableColumnWidth {
+        self.column_width_ref(column).clone()
+    }
+
+    pub(crate) fn column_width_ref(&self, column: usize) -> &TableColumnWidth {
+        self.column_widths
+            .iter()
+            .rev()
+            .find(|(index, _)| *index == column)
+            .map_or(&self.default_column_width, |(_, width)| width)
+    }
 }
 
 impl Default for Table {
@@ -258,6 +396,10 @@ impl Table {
             columns,
             column_spacing: 0.0,
             row_spacing: 0.0,
+            column_widths: Vec::new(),
+            default_column_width: TableColumnWidth::Flex(1.0),
+            default_vertical_alignment: TableCellVerticalAlignment::Top,
+            text_direction: TextDirection::Ltr,
         }
     }
 }
@@ -424,6 +566,30 @@ impl AspectRatio {
     pub const fn new(aspect_ratio: f32) -> Self {
         Self { aspect_ratio }
     }
+
+    pub(crate) fn effective_ratio(self) -> f32 {
+        if self.aspect_ratio.is_finite() && self.aspect_ratio > 0. {
+            self.aspect_ratio
+        } else {
+            1.
+        }
+    }
+
+    /// Aspect-derived intrinsic extent when the opposite axis is finite.
+    /// With an infinite opposite extent the caller must query its child's
+    /// corresponding min/max intrinsic, or use zero if there is no child.
+    #[must_use]
+    pub fn intrinsic_extent(self, axis: Axis, cross_extent: f32) -> Option<f32> {
+        if !cross_extent.is_finite() {
+            return None;
+        }
+        let ratio = self.effective_ratio();
+        Some(if axis.is_horizontal() {
+            cross_extent * ratio
+        } else {
+            cross_extent / ratio
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -506,6 +672,30 @@ impl Positioned {
             width: None,
             height: None,
         }
+    }
+
+    /// Flutter `StackParentData.positionedChildConstraints`: opposing edges
+    /// take precedence, an explicit negative extent tightens to zero, and
+    /// an unspecified axis remains unbounded.
+    #[must_use]
+    pub fn positioned_child_constraints(self, stack_size: incular_core::Size) -> Constraints {
+        let width =
+            crate::positioned_axis_size(stack_size.width, self.left, self.right, self.width);
+        let height =
+            crate::positioned_axis_size(stack_size.height, self.top, self.bottom, self.height);
+        Constraints::tight_for(width, height)
+    }
+
+    /// An empty set of insets and extents participates in non-positioned
+    /// Stack sizing, like Flutter's `StackParentData.isPositioned`.
+    #[must_use]
+    pub const fn is_positioned(self) -> bool {
+        self.left.is_some()
+            || self.top.is_some()
+            || self.right.is_some()
+            || self.bottom.is_some()
+            || self.width.is_some()
+            || self.height.is_some()
     }
 }
 

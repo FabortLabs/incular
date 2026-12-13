@@ -4,6 +4,7 @@ use global_hotkey::{
     GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState,
     hotkey::{Code as NativeCode, HotKey, Modifiers as NativeModifiers},
 };
+use incular_core::IdGenerator;
 use incular_platform::{
     CapabilitySupport, GlobalShortcutChord, GlobalShortcutError, GlobalShortcutId,
     NativeWindowSystem,
@@ -11,10 +12,7 @@ use incular_platform::{
 use std::{
     collections::HashMap,
     str::FromStr,
-    sync::{
-        Arc, Mutex, OnceLock,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex, OnceLock},
 };
 use winit::{event::KeyEvent, keyboard::PhysicalKey};
 
@@ -28,7 +26,7 @@ type InstalledSink = (u64, EventSink);
 
 static EVENT_HANDLER_INSTALLED: OnceLock<()> = OnceLock::new();
 static EVENT_SINK: OnceLock<Mutex<Option<InstalledSink>>> = OnceLock::new();
-static NEXT_SINK_GENERATION: AtomicU64 = AtomicU64::new(1);
+static NEXT_SINK_GENERATION: IdGenerator = IdGenerator::new();
 
 pub(crate) struct GlobalShortcutEventSinkGuard {
     generation: u64,
@@ -68,9 +66,7 @@ pub(crate) fn install_event_sink(sink: EventSink) -> GlobalShortcutEventSinkGuar
             }
         }));
     });
-    let generation = NEXT_SINK_GENERATION
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .expect("global shortcut sink generation exhausted");
+    let generation = NEXT_SINK_GENERATION.next();
     *EVENT_SINK
         .get_or_init(|| Mutex::new(None))
         .lock()
@@ -192,10 +188,19 @@ impl DesktopGlobalShortcuts {
         let PhysicalKey::Code(code) = event.physical_key else {
             return false;
         };
+        let native_modifiers = native_modifiers_from_winit(modifiers);
+        // Most key presses do not match any registration's modifiers, so skip
+        // the key-name formatting and parse for them.
+        if !self
+            .registrations
+            .values()
+            .any(|registration| registration.hotkey.mods == native_modifiers)
+        {
+            return false;
+        }
         let Ok(native_code) = NativeCode::from_str(&format!("{code:?}")) else {
             return false;
         };
-        let native_modifiers = native_modifiers_from_winit(modifiers);
         self.registrations.values().any(|registration| {
             registration.hotkey.key == native_code && registration.hotkey.mods == native_modifiers
         })

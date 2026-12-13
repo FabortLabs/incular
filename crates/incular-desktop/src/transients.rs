@@ -60,7 +60,7 @@ pub(super) struct NativeTransientState {
     key: TransientHostKey,
     snapshot: TransientSurfaceSnapshot,
     renderer: WgpuRenderer,
-    retry: crate::presentation::PresentationRetry,
+    retry: incular_host::PresentationRetry,
     metrics: WindowMetrics,
     input: WindowInputState,
     native_cursor: NativeCursorCoordinator,
@@ -126,7 +126,7 @@ impl TransientContext<'_> {
         }
         let native_id = self.native_ids.get(&owner)?;
         let parent = self.windows.get(native_id)?;
-        let scale = parent.metrics.scale_factor;
+        let scale = parent.surface.metrics().scale_factor;
         if !scale.is_finite() || scale <= 0.0 {
             return None;
         }
@@ -186,39 +186,47 @@ impl TransientContext<'_> {
             .application
             .window_capabilities(owner)
             .unwrap_or_default();
-        let desired = snapshots
-            .iter()
-            .copied()
-            .filter(|snapshot| {
-                snapshot.presentation == TransientPresentation::Auto
-                    && capabilities.transients.native_surface.is_supported()
-                    && capabilities
-                        .transients
-                        .support(snapshot.role)
-                        .is_supported()
-                    && valid_transient_size(snapshot.desired_size)
-            })
-            .map(|snapshot| (snapshot.id, snapshot))
-            .collect::<HashMap<_, _>>();
+        // Transient counts per owner are small, so scanning the snapshot slice
+        // beats building a map on every painted frame.
+        let wanted = |snapshot: &TransientSurfaceSnapshot| {
+            snapshot.presentation == TransientPresentation::Auto
+                && capabilities.transients.native_surface.is_supported()
+                && capabilities
+                    .transients
+                    .support(snapshot.role)
+                    .is_supported()
+                && valid_transient_size(snapshot.desired_size)
+        };
 
         self.transient_native_rejections.retain(|key, rejection| {
             key.owner != owner
-                || desired
-                    .get(&key.transient)
-                    .is_some_and(|snapshot| snapshot.role == rejection.role)
+                || snapshots.iter().any(|snapshot| {
+                    snapshot.id == key.transient
+                        && wanted(snapshot)
+                        && snapshot.role == rejection.role
+                })
         });
 
         let stale = self
             .transient_native_ids
             .keys()
             .copied()
-            .filter(|key| key.owner == owner && !desired.contains_key(&key.transient))
+            .filter(|key| {
+                key.owner == owner
+                    && !snapshots
+                        .iter()
+                        .any(|snapshot| snapshot.id == key.transient && wanted(snapshot))
+            })
             .collect::<Vec<_>>();
         for key in stale {
             self.destroy_transient_host(key);
         }
 
-        for snapshot in desired.values().copied() {
+        for snapshot in snapshots
+            .iter()
+            .copied()
+            .filter(|snapshot| wanted(snapshot))
+        {
             let key = TransientHostKey {
                 owner,
                 transient: snapshot.id,
@@ -251,14 +259,18 @@ impl TransientContext<'_> {
             }
         }
 
-        desired
-            .keys()
+        snapshots
+            .iter()
             .copied()
-            .filter_map(|transient| {
-                let key = TransientHostKey { owner, transient };
+            .filter(|snapshot| wanted(snapshot))
+            .filter_map(|snapshot| {
+                let key = TransientHostKey {
+                    owner,
+                    transient: snapshot.id,
+                };
                 self.transient_native_ids
                     .contains_key(&key)
-                    .then(|| transient.surface_partition())
+                    .then(|| snapshot.id.surface_partition())
             })
             .collect()
     }
@@ -353,8 +365,11 @@ impl TransientContext<'_> {
             return false;
         };
         let Some((position, attributes)) = self.windows.get(&parent_native_id).and_then(|parent| {
-            let position =
-                transient_screen_position(&parent.window, parent.metrics, native_rect.origin)?;
+            let position = transient_screen_position(
+                &parent.window,
+                parent.surface.metrics(),
+                native_rect.origin,
+            )?;
             let base = WindowAttributes::default()
                 .with_title("")
                 .with_inner_size(winit::dpi::LogicalSize::new(
@@ -445,7 +460,7 @@ impl TransientContext<'_> {
                 snapshot,
                 window,
                 renderer,
-                retry: crate::presentation::PresentationRetry::new(),
+                retry: incular_host::PresentationRetry::new(),
                 metrics,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
@@ -474,7 +489,7 @@ impl TransientContext<'_> {
             return;
         };
         let position = self.windows.get(&parent_native_id).and_then(|parent| {
-            transient_screen_position(&parent.window, parent.metrics, native_rect.origin)
+            transient_screen_position(&parent.window, parent.surface.metrics(), native_rect.origin)
         });
         let Some(state) = self.transient_windows.get_mut(&native_id) else {
             return;

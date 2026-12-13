@@ -13,16 +13,19 @@ use incular::prelude::*;
 fn main() {
     let _options = TextLayoutOptions::new(Some(300.0), TextAlign::Start);
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Text::new("Measured with options")
-                    .max_lines(Some(3))
-                    .overflow(TextOverflow::Ellipsis),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Text::new("Measured with options")
+                        .max_lines(Some(3))
+                        .overflow(TextOverflow::Ellipsis),
+                )
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -35,3 +38,7 @@ Selection painting is line-by-line from cached Parley caret stops; both
 
 Related: [`RichText`](/docs/api/content/rich-text),
 [`TextStyle`](/docs/api/content/text-style).
+
+For a renderer-level measurement, `TextEngine::intrinsic_widths` returns the
+natural width with every ordinary soft line break taken and with none taken.
+The measurement does not apply a viewport, padding, or caret reservation.

@@ -3,9 +3,10 @@ use accesskit::{
     TextSelection as AccessKitSelection, Toggled, TreeId, TreeUpdate,
 };
 use incular_accessibility::{
-    AccessKitProjection, AccessKitUpdateKind, MobileAccessibilityEventKind,
-    MobileAccessibilityProjection, SemanticAction, SemanticActionKind, SemanticActionRequest,
-    SemanticNode, SemanticNodeId, SemanticState, SemanticsTree,
+    AccessKitProjection, AccessKitUpdateKind, MobileAccessibilityEvent,
+    MobileAccessibilityEventKind, MobileAccessibilityProjection, SemanticAction,
+    SemanticActionKind, SemanticActionRequest, SemanticNode, SemanticNodeId, SemanticState,
+    SemanticsTree,
 };
 use incular_core::{ArenaId, Offset, Rect, Size};
 use incular_semantics::Role;
@@ -158,6 +159,7 @@ fn static_content_controls_and_modal_roles_have_documented_native_mappings() {
     let mut tree = SemanticsTree::new();
     let mut button = node(Role::Button);
     button.label = Some("Unavailable".into());
+    button.state.enabled = false;
     button.actions = vec![SemanticActionKind::Activate];
     let button = tree.insert(button);
     let mut text = node(Role::Text);
@@ -373,4 +375,202 @@ fn mobile_projection_is_incremental_and_rejects_unsupported_actions() {
     let removed = projection.sync(&tree).expect("removal update");
     assert_eq!(removed.removed, vec![native]);
     assert!(projection.semantic_node_id(native).is_none());
+}
+
+/// Flutter leaves `enabled` unspecified by default; only an explicit `false`
+/// may project a disabled control (semantics-002).
+#[test]
+fn unspecified_enabled_state_is_not_projected_as_disabled() {
+    let mut tree = SemanticsTree::new();
+    let mut button = node(Role::Button);
+    button.label = Some("Save".into());
+    button.actions = vec![SemanticActionKind::Activate];
+    let button = tree.insert(button);
+    tree.set_root(Some(button));
+
+    let mut projection = AccessKitProjection::new();
+    let update = full(&mut projection, &tree);
+    let native = projection.native_node_id(button).unwrap();
+    let (_, native_node) = update
+        .nodes
+        .iter()
+        .find(|(id, _)| id.0 == native)
+        .expect("button node");
+    assert!(!native_node.is_disabled());
+}
+
+/// semantics-009: `semantics/semantics.dart:2125`. The mobile projection
+/// carries the increased and decreased values of an adjustable node. AccessKit
+/// has no property for them, so the desktop tree does not carry them.
+#[test]
+fn increased_and_decreased_values_reach_the_mobile_projection() {
+    let mut tree = SemanticsTree::new();
+    let mut slider = node(Role::Slider);
+    slider.state.increased_value = Some("51%".to_owned());
+    slider.state.decreased_value = Some("49%".to_owned());
+    tree.insert(slider);
+    let mut mobile = MobileAccessibilityProjection::new();
+    mobile.activate();
+    let update = mobile.sync(&tree).expect("mobile update");
+    let carried = &update.nodes[0].semantic.state;
+    assert_eq!(carried.increased_value.as_deref(), Some("51%"));
+    assert_eq!(carried.decreased_value.as_deref(), Some("49%"));
+}
+
+/// semantics-009: Flutter's Android and iOS bridges set an adjusted node's
+/// value to its `increasedValue` or `decreasedValue` as soon as the screen
+/// reader increments or decrements it.
+#[test]
+fn adjusting_a_node_shows_its_adjusted_value_before_the_next_sync() {
+    let mut tree = SemanticsTree::new();
+    let mut slider = node(Role::Slider);
+    slider.value = Some("50%".to_owned());
+    slider.state.increased_value = Some("51%".to_owned());
+    slider.state.decreased_value = Some("49%".to_owned());
+    slider.actions = vec![SemanticActionKind::Increment, SemanticActionKind::Decrement];
+    let id = tree.insert(slider);
+    let mut mobile = MobileAccessibilityProjection::new();
+    mobile.activate();
+    let revision = mobile.sync(&tree).expect("first update").revision;
+    let native = mobile.native_node_id(id).expect("native id");
+    assert!(mobile.take_optimistic_update().is_none());
+
+    assert!(
+        mobile
+            .translate_action(native, SemanticAction::Increment)
+            .is_some()
+    );
+    let update = mobile.take_optimistic_update().expect("optimistic update");
+    assert_eq!(update.revision, revision);
+    assert_eq!(update.nodes.len(), 1);
+    assert_eq!(update.nodes[0].semantic.value.as_deref(), Some("51%"));
+    assert_eq!(
+        update.events,
+        [MobileAccessibilityEvent {
+            native_id: native,
+            kind: MobileAccessibilityEventKind::ValueChanged,
+        }]
+    );
+    assert!(mobile.take_optimistic_update().is_none(), "taken once");
+
+    // The app confirms the value: the next sync has nothing new to say.
+    let mut confirmed = tree.node(id).expect("slider").clone();
+    confirmed.value = Some("51%".to_owned());
+    confirmed.state.increased_value = Some("52%".to_owned());
+    confirmed.state.decreased_value = Some("50%".to_owned());
+    assert!(tree.update(id, confirmed));
+    let update = mobile.sync(&tree).expect("state changed");
+    assert!(
+        !update
+            .events
+            .iter()
+            .any(|event| event.kind == MobileAccessibilityEventKind::ValueChanged)
+    );
+
+    // A node without a decreased value keeps its value.
+    let mut bare = tree.node(id).expect("slider").clone();
+    bare.state.decreased_value = None;
+    assert!(tree.update(id, bare));
+    mobile.sync(&tree);
+    mobile.translate_action(native, SemanticAction::Decrement);
+    assert!(mobile.take_optimistic_update().is_none());
+}
+
+#[test]
+fn scoped_pronunciation_locale_updates_and_clears_on_same_native_node() {
+    let mut tree = SemanticsTree::new();
+    let mut label = node(Role::Text);
+    label.state.locale = Some("zh-Hant-TW".into());
+    let id = tree.insert(label);
+    tree.set_root(Some(id));
+    let mut projection = AccessKitProjection::new();
+    let initial = full(&mut projection, &tree);
+    let native = projection.native_node_id(id).unwrap();
+    let language = |update: TreeUpdate| {
+        update
+            .nodes
+            .into_iter()
+            .find(|(node_id, _)| node_id.0 == native)
+            .unwrap()
+            .1
+            .language()
+            .map(str::to_owned)
+    };
+    assert_eq!(language(initial).as_deref(), Some("zh-Hant-TW"));
+    for locale in [Some("es"), None] {
+        let mut changed = tree.node(id).unwrap().clone();
+        changed.state.locale = locale.map(Into::into);
+        tree.update(id, changed);
+        let update = projection.sync(&tree, 2.0).unwrap();
+        assert_eq!(update.kind(), AccessKitUpdateKind::Incremental);
+        assert_eq!(language(update.into_accesskit()).as_deref(), locale);
+    }
+}
+
+#[test]
+fn alert_dialog_alert_status_and_form_keep_distinct_native_roles() {
+    let mut tree = SemanticsTree::new();
+    let roles = [
+        (Role::AlertDialog, AccessKitRole::AlertDialog),
+        (Role::Alert, AccessKitRole::Alert),
+        (Role::Status, AccessKitRole::Status),
+        (Role::Form, AccessKitRole::Form),
+    ];
+    let ids = roles.map(|(role, _)| tree.insert(node(role)));
+    let mut root = node(Role::GenericContainer);
+    root.children = ids.to_vec();
+    let root = tree.insert(root);
+    tree.set_root(Some(root));
+
+    let mut projection = AccessKitProjection::new();
+    let update = full(&mut projection, &tree);
+    for (id, (_, expected)) in ids.into_iter().zip(roles) {
+        let native = projection.native_node_id(id).unwrap();
+        let (_, node) = update.nodes.iter().find(|(id, _)| id.0 == native).unwrap();
+        assert_eq!(node.role(), expected);
+    }
+}
+
+#[test]
+fn native_input_kind_keeps_specific_editable_fields_without_overriding_passwords() {
+    use incular_semantics::SemanticsInputType;
+    let mut tree = SemanticsTree::new();
+    let cases = [
+        (SemanticsInputType::Text, false, AccessKitRole::TextInput),
+        (
+            SemanticsInputType::Phone,
+            false,
+            AccessKitRole::PhoneNumberInput,
+        ),
+        (SemanticsInputType::Email, false, AccessKitRole::EmailInput),
+        (SemanticsInputType::Url, false, AccessKitRole::UrlInput),
+        (
+            SemanticsInputType::Search,
+            false,
+            AccessKitRole::SearchInput,
+        ),
+        (
+            SemanticsInputType::Phone,
+            true,
+            AccessKitRole::PasswordInput,
+        ),
+    ];
+    let ids = cases.map(|(input, obscured, _)| {
+        let mut field = node(Role::TextField);
+        field.state.input_type = input;
+        field.state.obscured = obscured;
+        tree.insert(field)
+    });
+    let mut root = node(Role::GenericContainer);
+    root.children = ids.to_vec();
+    let root = tree.insert(root);
+    tree.set_root(Some(root));
+
+    let mut projection = AccessKitProjection::new();
+    let update = full(&mut projection, &tree);
+    for (id, (_, _, expected)) in ids.into_iter().zip(cases) {
+        let native = projection.native_node_id(id).unwrap();
+        let (_, node) = update.nodes.iter().find(|(id, _)| id.0 == native).unwrap();
+        assert_eq!(node.role(), expected);
+    }
 }

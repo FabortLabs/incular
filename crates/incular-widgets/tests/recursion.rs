@@ -79,3 +79,31 @@ fn recursion_report_display_includes_public_diagnostics() {
 
     let _ = fs::remove_dir_all(directory);
 }
+
+/// Painting a retained repaint boundary needs no separate compositing-bits
+/// pass first: compositor updates afterwards leave the same picture.
+#[test]
+fn a_retained_boundary_paints_without_an_external_compositing_bits_step() {
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        incular_widgets::RepaintBoundary::new(Widget::box_(
+            incular_core::Size::new(80., 60.),
+            incular_core::Color::WHITE,
+        ))
+        .into(),
+    )
+    .unwrap();
+    tree.layout(Constraints::tight(incular_core::Size::new(80., 60.)))
+        .unwrap();
+    let before = tree.try_paint().unwrap();
+    assert!(before.expanded().commands().iter().any(|command| matches!(
+        command,
+        incular_rendering::PaintCommand::Rect { rect, color, .. }
+            if *color == incular_core::Color::WHITE
+                && rect.size == incular_core::Size::new(80., 60.)
+    )));
+    tree.update_compositor(incular_core::time::Instant::now())
+        .unwrap();
+    let after = tree.try_paint().unwrap();
+    assert_eq!(before.expanded().commands(), after.expanded().commands());
+}

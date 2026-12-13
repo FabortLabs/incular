@@ -240,7 +240,9 @@
       "incular-wgpu",
       "incular-linux",
       "incular-macos",
-      "incular-windows"
+      "incular-windows",
+      "incular-android",
+      "incular-ios"
     ],
     "wgpu": [
       "incular-wgpu"
@@ -273,6 +275,7 @@
       "support": "Re-exports inherit original API classes; platform features are target-specific.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-android",
         "incular-animation",
         "incular-assets",
         "incular-config",
@@ -280,6 +283,7 @@
         "incular-core",
         "incular-gestures",
         "incular-image",
+        "incular-ios",
         "incular-layout",
         "incular-linux",
         "incular-macos",
@@ -314,10 +318,16 @@
     {
       "name": "incular-android",
       "default_api_class": "backend",
-      "owner": "Android semantic adapter for a native host.",
-      "support": "Partial; activity, input, surface and system UI require host wiring.",
+      "owner": "Android embedder shell: JNI activity bridge, surfaces, touch, insets, lifecycle and semantics adapter.",
+      "support": "Partial; surfaces, touch, insets and lifecycle run on Android 8.0+ (API 26). Text input, the accessibility bridge and native services follow the mobile spec phases.",
       "allowed_dependencies": [
-        "incular-accessibility"
+        "incular-accessibility",
+        "incular-config",
+        "incular-core",
+        "incular-mobile",
+        "incular-platform",
+        "incular-runtime",
+        "incular-wgpu"
       ],
       "path": "crates/incular-android",
       "evidence": "crates/incular-android/README.md"
@@ -336,9 +346,11 @@
     {
       "name": "incular-assets",
       "default_api_class": "application",
-      "owner": "Font identities and shared font bytes.",
-      "support": "Partial resource foundation; no general image/font/shader loader.",
-      "allowed_dependencies": [],
+      "owner": "Font identities, shared font bytes, asset bundles and manifest metadata.",
+      "support": "Asset bundles and manifest metadata; raster decoding belongs to `incular-image`.",
+      "allowed_dependencies": [
+        "incular-core"
+      ],
       "path": "crates/incular-assets",
       "evidence": "crates/incular-assets/README.md"
     },
@@ -390,6 +402,7 @@
         "incular-core",
         "incular-devtools",
         "incular-devtools-protocol",
+        "incular-host",
         "incular-platform",
         "incular-rendering",
         "incular-runtime",
@@ -432,11 +445,29 @@
       "evidence": "crates/incular-gestures/README.md"
     },
     {
+      "name": "incular-host",
+      "default_api_class": "backend",
+      "owner": "Shell-independent window presentation, retry pacing and GPU diagnostics shared by every host shell.",
+      "support": "Used by the Winit shell (desktop, web) and the mobile embedder shell.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-platform",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-wgpu"
+      ],
+      "path": "crates/incular-host",
+      "evidence": "crates/incular-host/README.md"
+    },
+    {
       "name": "incular-image",
       "default_api_class": "application",
       "owner": "Raster image identities, decoding and CPU image caches.",
       "support": "Available; CPU cache budgets, eviction, and release are implemented. Shared GPU eviction stays in W2.",
       "allowed_dependencies": [
+        "incular-animation",
+        "incular-assets",
         "incular-config",
         "incular-core"
       ],
@@ -446,10 +477,16 @@
     {
       "name": "incular-ios",
       "default_api_class": "backend",
-      "owner": "iOS semantic adapter for a native host.",
-      "support": "Partial; UIKit lifecycle, input and surface require host wiring.",
+      "owner": "iOS embedder shell: UIKit scene, Metal view, touch, safe areas, lifecycle and semantics adapter.",
+      "support": "Partial; surfaces, touch, safe areas and lifecycle run on iOS 16+. Text input, the accessibility bridge and native services follow the mobile spec phases.",
       "allowed_dependencies": [
-        "incular-accessibility"
+        "incular-accessibility",
+        "incular-config",
+        "incular-core",
+        "incular-mobile",
+        "incular-platform",
+        "incular-runtime",
+        "incular-wgpu"
       ],
       "path": "crates/incular-ios",
       "evidence": "crates/incular-ios/README.md"
@@ -504,6 +541,7 @@
         "incular-config",
         "incular-controls",
         "incular-core",
+        "incular-navigation",
         "incular-rendering",
         "incular-scroll",
         "incular-semantics",
@@ -514,11 +552,29 @@
       "evidence": "crates/incular-material/README.md"
     },
     {
+      "name": "incular-mobile",
+      "default_api_class": "backend",
+      "owner": "Mobile embedder engine: view binding, surface lifecycle, touch, insets and frame pump shared by Android and iOS.",
+      "support": "Partial; touch, surfaces, lifecycle and insets. Text input, accessibility bridges and native services follow the mobile spec phases.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-host",
+        "incular-platform",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-wgpu"
+      ],
+      "path": "crates/incular-mobile",
+      "evidence": "crates/incular-mobile/README.md"
+    },
+    {
       "name": "incular-navigation",
       "default_api_class": "application",
       "owner": "Application route stacks, routing, restoration and route composition.",
       "support": "Available; duplicated widget navigation state consolidates in G.",
       "allowed_dependencies": [
+        "incular-animation",
         "incular-core",
         "incular-widgets"
       ],
@@ -544,6 +600,7 @@
       "support": "Available; backend resources belong to WGPU.",
       "allowed_dependencies": [
         "incular-assets",
+        "incular-config",
         "incular-core",
         "incular-image"
       ],
@@ -557,12 +614,17 @@
       "support": "Available; shared reactive engine and native request lifecycle infrastructure.",
       "allowed_dependencies": [
         "incular-accessibility",
+        "incular-animation",
+        "incular-assets",
         "incular-config",
         "incular-core",
         "incular-devtools-protocol",
+        "incular-gestures",
+        "incular-image",
         "incular-navigation",
         "incular-platform",
         "incular-rendering",
+        "incular-scroll",
         "incular-semantics",
         "incular-text",
         "incular-widgets"
@@ -576,6 +638,7 @@
       "owner": "Scroll controllers, physics, metrics, extent indexing and geometry.",
       "support": "Available; lifecycle and interruption contracts consolidate in G.",
       "allowed_dependencies": [
+        "incular-animation",
         "incular-config",
         "incular-core"
       ],
@@ -602,6 +665,7 @@
         "incular-assets",
         "incular-config",
         "incular-core",
+        "incular-gestures",
         "incular-rendering"
       ],
       "path": "crates/incular-text",
@@ -613,6 +677,8 @@
       "owner": "Browser entry and page services over the shared desktop host.",
       "support": "Experimental wasm32 canvas host; WebGPU validated in Chromium, WebGL2 is the fallback backend.",
       "allowed_dependencies": [
+        "incular-accessibility",
+        "incular-core",
         "incular-desktop",
         "incular-platform",
         "incular-runtime",
@@ -625,8 +691,8 @@
     {
       "name": "incular-wgpu",
       "default_api_class": "backend",
-      "owner": "Owned native surfaces, GPU resources and execution of rendering commands.",
-      "support": "Available WGPU backend; shared reclamation and device recovery improve in H.",
+      "owner": "Owned native surfaces, GPU resources and execution of rendering commands through WGPU or native Windows D3D11.",
+      "support": "Shared compositor with WGPU execution and native Direct3D 11 execution on Windows.",
       "allowed_dependencies": [
         "incular-assets",
         "incular-config",
@@ -645,6 +711,7 @@
       "support": "Curated behavior; internal bridge is not an application API.",
       "allowed_dependencies": [
         "incular-animation",
+        "incular-assets",
         "incular-config",
         "incular-core",
         "incular-devtools-protocol",
@@ -697,6 +764,44 @@
       "support": "Development example; live patching needs the Dioxus CLI and a debug build.",
       "allowed_dependencies": [
         "incular"
+      ]
+    },
+    {
+      "name": "incular-parity-harness",
+      "path": "harness/incular",
+      "evidence": "harness/incular/README.md",
+      "default_api_class": "application",
+      "owner": "Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.",
+      "support": "Development tool; opt-in runs need a Flutter SDK, and the pixel harness a GPU window.",
+      "allowed_dependencies": [
+        "incular-config",
+        "incular-core",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-text",
+        "incular-widgets"
+      ]
+    },
+    {
+      "name": "incular-cli",
+      "path": "tools/incular-cli",
+      "evidence": "tools/incular-cli/README.md",
+      "default_api_class": "application",
+      "owner": "Developer tool that builds, installs and screenshots Incular apps on Android and iOS.",
+      "support": "Android APKs and iOS simulator bundles; device signing and store packaging are not yet supported.",
+      "allowed_dependencies": []
+    },
+    {
+      "name": "incular-tests",
+      "path": "crates/incular-tests",
+      "evidence": "crates/incular-tests/README.md",
+      "default_api_class": "application",
+      "owner": "The workspace test binary: every crate's integration tests and the examples' tests, linked once.",
+      "support": "Development only; run with `cargo nextest run -p incular-tests` (or `cargo test -p incular-tests`).",
+      "allowed_dependencies": [
+        "incular-core",
+        "incular-devtools",
+        "incular-wgpu"
       ]
     }
   ]

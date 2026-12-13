@@ -100,8 +100,10 @@ impl ConnectionState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TreeRow {
-    pub(crate) id: DevWidgetId,
-    pub(crate) depth: u16,
+    /// The widget this row shows.
+    pub id: DevWidgetId,
+    /// Its nesting depth below the visible root.
+    pub depth: u16,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +121,38 @@ pub struct ConsoleEntry {
     pub level: String,
     pub target: String,
     pub message: String,
+    /// When DevTools received the entry, in Unix milliseconds.
+    pub time_ms: u64,
+}
+
+/// Live console entries per severity, for filter chips and navigation badges.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ConsoleCounts {
+    pub errors: usize,
+    pub warnings: usize,
+    pub info: usize,
+    pub debug: usize,
+}
+
+/// A memory snapshot and when DevTools received it.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct TimedSnapshot {
+    pub time_ms: u64,
+    pub snapshot: MemorySnapshot,
+}
+
+/// When this DevTools session started, the origin of session timestamps.
+/// The first call fixes it; the application calls it before connecting.
+pub fn session_start_ms() -> u64 {
+    static START: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *START.get_or_init(unix_millis)
+}
+
+/// Wall-clock Unix milliseconds (DevTools is a desktop tool).
+pub(crate) fn unix_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,10 +187,16 @@ impl ConsoleLevel {
     fn matches(self, level: &str) -> bool {
         match self {
             Self::All => true,
-            Self::Errors => matches!(level.to_ascii_lowercase().as_str(), "error" | "fatal"),
-            Self::Warnings => matches!(level.to_ascii_lowercase().as_str(), "warn" | "warning"),
+            Self::Errors => {
+                level.eq_ignore_ascii_case("error") || level.eq_ignore_ascii_case("fatal")
+            }
+            Self::Warnings => {
+                level.eq_ignore_ascii_case("warn") || level.eq_ignore_ascii_case("warning")
+            }
             Self::Info => level.eq_ignore_ascii_case("info"),
-            Self::Debug => matches!(level.to_ascii_lowercase().as_str(), "debug" | "trace"),
+            Self::Debug => {
+                level.eq_ignore_ascii_case("debug") || level.eq_ignore_ascii_case("trace")
+            }
         }
     }
 }
@@ -177,25 +217,27 @@ pub(crate) enum InspectorSection {
 pub struct InspectorModel {
     pub(crate) connection: ConnectionState,
     pub(crate) connected: bool,
-    pub(crate) error: Option<String>,
+    pub error: Option<String>,
     pub(crate) target: String,
     pub(crate) target_info: Option<TargetInfo>,
-    pub(crate) windows: Vec<WindowSummary>,
-    pub(crate) active_window: Option<DevWindowId>,
-    pub(crate) nodes: HashMap<DevWidgetId, WidgetNode>,
+    pub(crate) latest_target_info_response: u64,
+    pub windows: Vec<WindowSummary>,
+    pub active_window: Option<DevWindowId>,
+    pub nodes: HashMap<DevWidgetId, WidgetNode>,
     pub(crate) tree_payload_bytes: usize,
     pub(crate) roots: HashMap<DevWindowId, DevWidgetId>,
     pub(crate) expanded: HashSet<DevWidgetId>,
-    pub(crate) rows: Vec<TreeRow>,
-    pub(crate) selected: Option<DevWidgetId>,
-    pub(crate) selection_revision: u64,
+    pub rows: Vec<TreeRow>,
+    pub selected: Option<DevWidgetId>,
+    pub selection_revision: u64,
+    pub(crate) details_request: Option<(u64, u64, DevWidgetId)>,
     pub(crate) picked_revision: u64,
     pub(crate) selection_history: VecDeque<DevWidgetId>,
     pub(crate) history_cursor: Option<usize>,
-    pub(crate) focused_root: Option<DevWidgetId>,
+    pub focused_root: Option<DevWidgetId>,
     pub(crate) hovered: Option<DevWidgetId>,
     pub(crate) select_mode: bool,
-    pub(crate) details: Option<NodeDetails>,
+    pub details: Option<NodeDetails>,
     pub(crate) frames: VecDeque<FrameRecordEvent>,
     pub(crate) deep_traces: VecDeque<DeepFrameTrace>,
     pub(crate) deep_trace_events: usize,
@@ -210,6 +252,8 @@ pub struct InspectorModel {
     pub(crate) memory: Option<MemorySnapshot>,
     pub(crate) memory_a: Option<MemorySnapshot>,
     pub(crate) memory_b: Option<MemorySnapshot>,
+    /// Every snapshot this session, oldest first, bounded by `MEMORY_HISTORY`.
+    pub(crate) memory_history: VecDeque<TimedSnapshot>,
     pub(crate) console: VecDeque<ConsoleEntry>,
     pub(crate) console_payload_bytes: usize,
     pub(crate) console_filter: String,
@@ -224,8 +268,8 @@ pub struct InspectorModel {
     pub(crate) debug_options: HashSet<DebugOption>,
     pub(crate) animation_scale: Option<f32>,
     pub(crate) tree_retry_sent: bool,
-    pub(crate) tree_resync_pending: bool,
-    pub(crate) tree_revision: u64,
+    pub tree_resync_pending: bool,
+    pub tree_revision: u64,
     pub(crate) tree_truncated: bool,
     pub(crate) search: String,
     pub(crate) retry_at: Option<Instant>,
@@ -252,6 +296,20 @@ pub struct InspectorModel {
     pub(crate) hovered_row: Option<u64>,
     /// The target's rejection of the latest property edit: widget, property, message.
     pub(crate) property_error: Option<(DevWidgetId, String, String)>,
+    /// Change counters the transport bumps, so the UI can tell a frame
+    /// record from a change every view may show.
+    pub(crate) revisions: Revisions,
+}
+
+/// Monotonic counters of model changes by kind.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Revisions {
+    /// Tree, details, console, connection, requests: anything a view shows.
+    pub content: u64,
+    /// Streamed frame records and deep traces.
+    pub telemetry: u64,
+    /// The header's live FPS reading changed.
+    pub header: u64,
 }
 
 /// Overlay the target is currently drawing on behalf of the pointer.
@@ -285,6 +343,7 @@ impl InspectorModel {
     pub const MAX_CONSOLE_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
     pub const MAX_CONSOLE_ENTRY_BYTES: usize = 8 * 1024;
     pub(crate) const CONSOLE_HISTORY: usize = 500;
+    pub const MEMORY_HISTORY: usize = 32;
 
     /// Moves the connection to `next` in one place so the header, the offline
     /// workspace and the console always agree.
@@ -403,6 +462,11 @@ impl InspectorModel {
         self.selected
     }
 
+    pub(crate) fn owns_details_request(&self, request: u64, id: DevWidgetId) -> bool {
+        self.selected == Some(id)
+            && self.details_request == Some((request, self.selection_revision, id))
+    }
+
     /// Reports whether a widget's descendants are currently visible.
     pub fn is_expanded(&self, id: DevWidgetId) -> bool {
         self.expanded.contains(&id)
@@ -432,6 +496,46 @@ impl InspectorModel {
         self.memory_b = Some(second);
     }
 
+    /// Records a snapshot from the target: it becomes the current one, fills
+    /// baseline A or comparison B when labelled so, and joins the history.
+    pub fn push_memory_snapshot(&mut self, snapshot: MemorySnapshot) {
+        match snapshot.label.as_str() {
+            "A" => self.memory_a = Some(snapshot.clone()),
+            "B" => self.memory_b = Some(snapshot.clone()),
+            _ => {}
+        }
+        if self.memory_history.len() >= Self::MEMORY_HISTORY {
+            self.memory_history.pop_front();
+        }
+        self.memory_history.push_back(TimedSnapshot {
+            time_ms: unix_millis(),
+            snapshot: snapshot.clone(),
+        });
+        self.memory = Some(snapshot);
+    }
+
+    /// The retained snapshot history, oldest first.
+    pub fn memory_history(&self) -> impl DoubleEndedIterator<Item = &TimedSnapshot> {
+        self.memory_history.iter()
+    }
+
+    /// Severity counts over the live (not paused) console.
+    pub fn console_counts(&self) -> ConsoleCounts {
+        let mut counts = ConsoleCounts::default();
+        for entry in &self.console {
+            if ConsoleLevel::Errors.matches(&entry.level) {
+                counts.errors += 1;
+            } else if ConsoleLevel::Warnings.matches(&entry.level) {
+                counts.warnings += 1;
+            } else if ConsoleLevel::Debug.matches(&entry.level) {
+                counts.debug += 1;
+            } else {
+                counts.info += 1;
+            }
+        }
+        counts
+    }
+
     pub fn push_console(
         &mut self,
         level: impl Into<String>,
@@ -442,6 +546,7 @@ impl InspectorModel {
             level: level.into(),
             target: target.into(),
             message: message.into(),
+            time_ms: unix_millis(),
         };
         truncate_utf8(&mut entry.level, 64);
         truncate_utf8(&mut entry.target, 512);
@@ -468,7 +573,56 @@ impl InspectorModel {
 
     /// Makes `window` the window whose tree, overlays and picker are shown.
     pub fn activate_window(&mut self, window: DevWindowId) {
-        self.active_window = Some(window);
+        self.switch_window(Some(window));
+    }
+
+    /// Retires tree and selection state at a window boundary, independently
+    /// of whether the next window was chosen in the UI or by the picker.
+    pub(crate) fn switch_window(&mut self, window: Option<DevWindowId>) -> bool {
+        if self.active_window == window {
+            return false;
+        }
+        self.active_window = window;
+        self.nodes.clear();
+        self.tree_payload_bytes = 0;
+        self.rows.clear();
+        self.expanded.clear();
+        self.selected = None;
+        self.selection_revision = self.selection_revision.saturating_add(1);
+        self.details_request = None;
+        self.details = None;
+        self.selection_history.clear();
+        self.history_cursor = None;
+        self.focused_root = None;
+        self.hovered = None;
+        self.hovered_row = None;
+        self.highlight = None;
+        self.select_mode = false;
+        self.property_error = None;
+        self.tree_revision = 0;
+        self.tree_truncated = false;
+        self.tree_retry_sent = false;
+        self.tree_resync_pending = false;
+        self.selected_frame = None;
+        self.selected_range = None;
+        self.range_anchor = None;
+        self.timeline_offset = 0;
+        true
+    }
+
+    /// Orders the old window's picker teardown before fetching the new
+    /// window, so switching tabs cannot leave application input intercepted.
+    pub fn choose_window(&mut self, window: DevWindowId) -> Vec<RequestMethod> {
+        if self.active_window == Some(window) {
+            return Vec::new();
+        }
+        let stop = self.end_pick();
+        let clear = self.clear_highlight();
+        self.switch_window(Some(window));
+        stop.into_iter()
+            .chain(clear)
+            .chain([RequestMethod::GetWidgetTree { window }])
+            .collect()
     }
 
     /// The overlay the target is currently asked to draw.
@@ -765,7 +919,7 @@ impl InspectorModel {
             let delta = after as i128 - before as i128;
             format!("{delta:+}")
         };
-        vec![
+        let mut lines = vec![
             format!("Memory diff: {} → {}", a.label, b.label),
             format!(
                 "  RSS {} MB → {} MB ({})",
@@ -794,12 +948,112 @@ impl InspectorModel {
                 b.counts.tasks_active,
                 signed(a.counts.tasks_active, b.counts.tasks_active),
             ),
-        ]
+        ];
+        let bytes = |label: &str, before: u64, after: u64| -> String {
+            format!(
+                "  {label} {} → {} ({})",
+                crate::memory::format_bytes(before),
+                crate::memory::format_bytes(after),
+                crate::memory::format_byte_delta(i128::from(after) - i128::from(before)),
+            )
+        };
+        if a.process.private_bytes > 0 && b.process.private_bytes > 0 {
+            lines.push(bytes(
+                "private",
+                a.process.private_bytes,
+                b.process.private_bytes,
+            ));
+        }
+        for (label, before, after) in [
+            (
+                "Rust heap",
+                a.process.heap_live_bytes,
+                b.process.heap_live_bytes,
+            ),
+            (
+                "GPU reserved",
+                a.process.gpu_reserved_bytes,
+                b.process.gpu_reserved_bytes,
+            ),
+        ] {
+            if let (Some(before), Some(after)) = (before, after) {
+                lines.push(bytes(label, before, after));
+            }
+        }
+        for change in crate::memory::bucket_changes(a, b).into_iter().take(8) {
+            lines.push(bytes(
+                &format!("{} · {}", change.group, change.name),
+                change.before,
+                change.after,
+            ));
+        }
+        lines
+    }
+
+    /// Applies a live tree edit and names the selected node if its details
+    /// need refreshing. Unrelated deltas must not refetch the inspector pane.
+    pub(crate) fn apply_streamed_tree(
+        &mut self,
+        revision: u64,
+        deltas: Vec<TreeDelta>,
+    ) -> Option<DevWidgetId> {
+        if revision < self.tree_revision {
+            return None;
+        }
+        // The target repeats the selected descriptor when only its world
+        // bounds changed. Invalidate the detail pane without rebuilding rows.
+        if deltas.iter().all(|delta| {
+            matches!(delta, TreeDelta::Update { node }
+                if self.nodes.get(&node.id) == Some(node.as_ref()))
+        }) {
+            self.tree_revision = revision;
+            return self.selected.filter(|id| {
+                deltas
+                    .iter()
+                    .any(|delta| matches!(delta, TreeDelta::Update { node } if node.id == *id))
+            });
+        }
+        let previous = self.selected;
+        let old_path = previous.map(|id| self.ancestor_path(id));
+        let selected_updated = deltas.iter().any(|delta| match delta {
+            TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id) == previous,
+            _ => false,
+        });
+        self.apply_tree(revision, deltas);
+        let selected = self.selected.filter(|id| self.nodes.contains_key(id))?;
+        let new_path = self.ancestor_path(selected);
+        let moved = old_path.is_some_and(|path| path != new_path);
+        if moved {
+            if self
+                .focused_root
+                .is_some_and(|root| !new_path.contains(&root))
+            {
+                self.focused_root = None;
+            }
+            self.selection_revision = self.selection_revision.saturating_add(1);
+            self.reveal(selected);
+        }
+        (selected_updated || moved || previous != Some(selected)).then_some(selected)
     }
 
     pub fn apply_tree(&mut self, revision: u64, deltas: impl IntoIterator<Item = TreeDelta>) {
         if revision < self.tree_revision {
             return;
+        }
+        let deltas: Vec<_> = deltas.into_iter().collect();
+        // The target diffs two snapshots: it can remove an old ancestor
+        // before it sends the update for a child that moved out of it.
+        // That update certifies the child (and its unchanged subtree) survives.
+        let mut surviving_roots = HashSet::new();
+        if deltas
+            .iter()
+            .any(|delta| matches!(delta, TreeDelta::Remove { .. }))
+        {
+            surviving_roots.extend(deltas.iter().filter_map(|delta| match delta {
+                TreeDelta::Insert { node } | TreeDelta::Update { node } => Some(node.id),
+                TreeDelta::Move { id, .. } => Some(*id),
+                _ => None,
+            }));
         }
         self.tree_revision = revision;
         for delta in deltas {
@@ -818,9 +1072,9 @@ impl InspectorModel {
                         }
                         self.nodes.clear();
                         self.tree_payload_bytes = 0;
-                        self.roots.insert(window, root.id);
-                        self.expanded.insert(root.id);
-                        self.selected.get_or_insert(root.id);
+                        let root_id = root.id;
+                        self.roots.insert(window, root_id);
+                        self.expanded.insert(root_id);
                         let (root, root_trimmed) = normalize_widget_node(*root);
                         self.tree_payload_bytes = widget_node_bytes(&root);
                         self.nodes.insert(root.id, root);
@@ -845,6 +1099,20 @@ impl InspectorModel {
                             payload_truncated |= trimmed;
                         }
                         self.tree_truncated = truncated || oversized || payload_truncated;
+                        // Only a complete snapshot can prove that a widget
+                        // no longer exists. Keep live details across a
+                        // partial view, but never display an authoritatively
+                        // retired selection after a full resync.
+                        if self.selected.is_none()
+                            || (!self.tree_truncated
+                                && self
+                                    .selected
+                                    .is_some_and(|id| !self.nodes.contains_key(&id)))
+                        {
+                            self.selected = Some(root_id);
+                            self.details = None;
+                            self.selection_revision = self.selection_revision.saturating_add(1);
+                        }
                     }
                 }
                 TreeDelta::Insert { node } | TreeDelta::Update { node } => {
@@ -865,7 +1133,7 @@ impl InspectorModel {
                         self.tree_truncated = true;
                     }
                 }
-                TreeDelta::Remove { id } => self.remove_subtree(id),
+                TreeDelta::Remove { id } => self.remove_subtree_preserving(id, &surviving_roots),
                 TreeDelta::Move {
                     id,
                     parent,
@@ -877,10 +1145,18 @@ impl InspectorModel {
     }
 
     pub(crate) fn remove_subtree(&mut self, id: DevWidgetId) {
+        self.remove_subtree_preserving(id, &HashSet::new());
+    }
+
+    fn remove_subtree_preserving(
+        &mut self,
+        id: DevWidgetId,
+        surviving_roots: &HashSet<DevWidgetId>,
+    ) {
         let mut work = vec![id];
         let mut visited = HashSet::new();
         while let Some(current) = work.pop() {
-            if !visited.insert(current) {
+            if (current != id && surviving_roots.contains(&current)) || !visited.insert(current) {
                 continue;
             }
             if let Some(node) = self.nodes.remove(&current) {
@@ -1275,6 +1551,9 @@ impl InspectorModel {
                             "padding L{:.1} T{:.1} R{:.1} B{:.1}",
                             padding[0], padding[1], padding[2], padding[3]
                         ));
+                    }
+                    if let Some(parent) = layout.parent_flex {
+                        lines.push(format!("parent flex: {} · {:?}", parent.factor, parent.fit));
                     }
                     lines.extend(layout_detail_lines(&layout.details));
                 } else {

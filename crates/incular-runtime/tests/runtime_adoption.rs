@@ -42,6 +42,43 @@ fn adoption_preserves_tree_identity_and_already_queued_dispatch() {
     assert!(ran.load(Ordering::SeqCst));
     assert_eq!(app.into_runtime().tree().root(), Some(root));
 }
+
+#[test]
+fn an_existing_clean_render_tree_survives_adoption_and_extraction() {
+    let mut runtime = Runtime::new(Widget::box_(Size::new(20., 20.), Color::WHITE)).unwrap();
+    let defaults = WindowOptions::default();
+    let metrics = WindowMetrics::new(
+        PhysicalSize::new(
+            defaults.initial_logical_size.width.ceil() as u32,
+            defaults.initial_logical_size.height.ceil() as u32,
+        ),
+        incular_config::ApplicationDefaults::DEFAULT.scale_factor,
+    );
+    let bounds = Constraints::tight(metrics.logical_size());
+    runtime.update_window_metrics(metrics);
+    runtime.run_frame(bounds).unwrap();
+    let root = runtime.tree().root().unwrap();
+    let render = runtime.tree().render_id(root).unwrap();
+    let before = runtime.tree().diagnostics();
+    assert!(!runtime.frame_requested());
+
+    let mut app = Application::from_runtime(runtime, |_| {});
+    let window = app.primary_window();
+    assert_eq!(app.active_window_ids(), [window]);
+    assert!(
+        !app.frame_requested(window),
+        "same metrics and no dirty root"
+    );
+    app.run_window_frame_at(window, bounds, Instant::now())
+        .unwrap();
+    assert!(!app.frame_requested(window));
+    let runtime = app.into_runtime();
+    assert_eq!(runtime.tree().root(), Some(root));
+    assert_eq!(runtime.tree().render_id(root), Some(render));
+    assert_eq!(runtime.tree().diagnostics().mounts, before.mounts);
+    assert_eq!(runtime.tree().diagnostics().unmounts, before.unmounts);
+}
+
 #[test]
 fn adopted_legacy_actions_fire_once_and_cancelled_pointer_sequences_do_not_activate() {
     let runtime = Runtime::new(action(Size::new(200., 100.), Color::WHITE, ActionId(7))).unwrap();

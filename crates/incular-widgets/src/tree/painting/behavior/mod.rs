@@ -20,9 +20,13 @@ impl PaintFamily {
             RenderKind::Box { .. }
             | RenderKind::Shape { .. }
             | RenderKind::CustomPaint { .. }
+            | RenderKind::Colored { .. }
             | RenderKind::Decorated { .. }
             | RenderKind::Banner { .. }
-            | RenderKind::Button { .. } => Self::Visual,
+            | RenderKind::Button { .. }
+            | RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_),
+            } => Self::Visual,
 
             RenderKind::Text { .. }
             | RenderKind::SelectableText { .. }
@@ -34,28 +38,36 @@ impl PaintFamily {
             | RenderKind::Image { .. }
             | RenderKind::TextField(_) => Self::Content,
 
-            RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. } => Self::Scrolling,
+            RenderKind::Scroll { .. }
+            | RenderKind::SliverViewport { .. }
+            | RenderKind::TwoDimensionalScrollView { .. } => Self::Scrolling,
             RenderKind::ShaderMask { .. } => Self::ShaderMask,
 
             RenderKind::Padding { .. }
             | RenderKind::Constrained { .. }
             | RenderKind::Limited { .. }
             | RenderKind::Overflow { .. }
+            | RenderKind::SizedOverflow { .. }
             | RenderKind::Unconstrained { .. }
+            | RenderKind::ProxyLayout { .. }
             | RenderKind::Fractional { .. }
             | RenderKind::Baseline { .. }
             | RenderKind::RepaintBoundary
+            | RenderKind::ConditionalRepaintBoundary { .. }
             | RenderKind::AnimationTicker { .. }
             | RenderKind::Gesture
             | RenderKind::Align { .. }
             | RenderKind::Flex { .. }
             | RenderKind::Flexible { .. }
+            | RenderKind::ListBody { .. }
+            | RenderKind::OverflowBar { .. }
             | RenderKind::Wrap { .. }
             | RenderKind::Table { .. }
             | RenderKind::Stack { .. }
+            | RenderKind::CustomLayout { .. }
+            | RenderKind::LayoutId { .. }
             | RenderKind::Positioned { .. }
             | RenderKind::IndexedStack { .. }
-            | RenderKind::SafeArea { .. }
             | RenderKind::ClipRect { .. }
             | RenderKind::ClipRRect { .. }
             | RenderKind::ClipOval { .. }
@@ -63,22 +75,26 @@ impl PaintFamily {
             | RenderKind::LayoutBuilder
             | RenderKind::Visibility { .. }
             | RenderKind::AspectRatio { .. }
+            | RenderKind::SizeObserver { .. }
             | RenderKind::RawScrollbar { .. }
             | RenderKind::ListWheelScrollView { .. }
             | RenderKind::ListWheelViewport { .. }
             | RenderKind::DraggableScrollableSheet { .. }
             | RenderKind::DraggableScrollableActuator { .. }
-            | RenderKind::TwoDimensionalScrollView { .. }
             | RenderKind::TwoDimensionalViewport { .. }
             | RenderKind::PersistentHeader { .. }
             | RenderKind::Translate { .. }
             | RenderKind::Transform { .. }
+            | RenderKind::InlineScale { .. }
             | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
             | RenderKind::Rotation { .. }
             | RenderKind::FittedBox { .. }
             | RenderKind::Opacity { .. }
             | RenderKind::Blur { .. }
+            | RenderKind::ViewportStretch { .. }
             | RenderKind::DropShadow { .. }
+            | RenderKind::ImageFilterChain { .. }
             | RenderKind::ColorFiltered { .. }
             | RenderKind::Blend { .. }
             | RenderKind::BackdropFilter { .. }

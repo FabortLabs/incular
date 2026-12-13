@@ -1,6 +1,6 @@
 //! Pointer input must not format a diagnostic trigger string per event.
 
-use std::alloc::{GlobalAlloc, Layout, System};
+use incular_tests::alloc::ALLOCATIONS;
 use std::cell::Cell;
 
 use incular_core::{
@@ -8,36 +8,7 @@ use incular_core::{
     input::{InputEvent, PointerPhase},
 };
 use incular_runtime::Runtime;
-use incular_widgets::SizedBox;
-
-struct CountingAllocator;
-
-thread_local! {
-    static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
-}
-
-// SAFETY: forwards every request unchanged to the system allocator.
-unsafe impl GlobalAlloc for CountingAllocator {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
-        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract.
-        unsafe { System.alloc(layout) }
-    }
-
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        // SAFETY: `ptr` was allocated by `System` with this layout.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-
-    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
-        // SAFETY: the caller upholds `GlobalAlloc::realloc`'s contract.
-        unsafe { System.realloc(ptr, layout, new_size) }
-    }
-}
-
-#[global_allocator]
-static ALLOCATOR: CountingAllocator = CountingAllocator;
+use incular_widgets::{PointerDeviceKind, RawPointerEvent, SizedBox};
 
 fn allocations_during(f: impl FnOnce()) -> usize {
     let before = ALLOCATIONS.with(Cell::get);
@@ -86,4 +57,31 @@ fn pointer_moves_do_not_allocate_a_trigger_label() {
         "label formatting should add at least one allocation per event"
     );
     assert_eq!(after, 0, "pointer move allocated {after} times");
+}
+
+#[test]
+fn raw_moves_also_defer_diagnostic_labels() {
+    let mut runtime = Runtime::new(SizedBox::shrink().into()).expect("runtime");
+    let start = std::time::Instant::now();
+    let raw = |index| RawPointerEvent {
+        synthesized: index % 2 == 0,
+        ..RawPointerEvent::new(
+            1,
+            2,
+            PointerDeviceKind::Mouse,
+            0,
+            Offset::new(index as f32 * 0.5, 3.0),
+            PointerPhase::Move,
+            start + std::time::Duration::from_millis(index as u64),
+        )
+    };
+    for index in 0..8 {
+        let _ = runtime.handle_raw_pointer_event(raw(index));
+    }
+    let allocations = allocations_during(|| {
+        for index in 0..EVENTS {
+            let _ = runtime.handle_raw_pointer_event(raw(index));
+        }
+    });
+    assert_eq!(allocations, 0, "raw pointer move diagnostic allocated");
 }

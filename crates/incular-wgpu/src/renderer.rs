@@ -1,14 +1,36 @@
 use super::prelude::*;
 use super::*;
 
+mod backdrop;
+mod backdrop_cache;
 mod capture;
 mod effects;
 mod frame;
+mod frame_commands;
+mod glyph_prefetch;
+#[cfg(not(incular_d3d11))]
+mod image_mips;
+mod layer_images;
 mod lowering;
+mod matrix_filter;
+mod memory;
+mod morphology;
+mod picture_cache;
+use picture_cache::PictureBatches;
 mod rendering;
 mod resources;
+#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+mod shader_warm_up;
+mod slots;
+mod stencil_merge;
+use slots::{LoweredScene, SlotFrame, SlotReach, slot_holds_still};
 mod state;
+mod upload_belt;
+mod viewport_stretch;
+#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+pub use shader_warm_up::{ShaderWarmUp, ShaderWarmUpError};
 
+pub use capture::LayerGpuImage;
 pub use state::WgpuRenderer;
 
 /// One isolated effect layer being lowered: its child commands plus the
@@ -22,4 +44,34 @@ struct LayerGroup<'a> {
     bounds: Rect,
     parent_clip: ClipState,
     translation: Offset,
+}
+
+/// The mask a shader-mask group draws over its child: Flutter's
+/// `ShaderMaskLayer` paints the child into an isolated layer, then draws
+/// `mask_size` at `mask_transform` with `shader` and `blend_mode` into that
+/// same layer.
+struct ShaderMaskStage<'a> {
+    shader: &'a Brush,
+    blend_mode: BlendMode,
+    mask_size: Size,
+    mask_transform: Transform,
+}
+
+impl ShaderMaskStage<'_> {
+    fn placement_in_target(&self, translation: Offset) -> Transform {
+        Transform::translation(translation).then(self.mask_transform)
+    }
+}
+
+/// A matrix image filter over a subtree (Flutter `ImageFilter.matrix` in an
+/// `ImageFilterLayer`, which `Transform.filterQuality` produces): the child
+/// renders untransformed and is resampled through `matrix`, applied in the
+/// coordinates `stage` maps to the target, with `sampling`.
+#[derive(Clone, Copy)]
+struct MatrixFilterStage {
+    matrix: Transform,
+    stage: Transform,
+    sampling: incular_painting::ImageSampling,
+    /// What the result covers, in target logical coordinates.
+    filtered_bounds: Rect,
 }

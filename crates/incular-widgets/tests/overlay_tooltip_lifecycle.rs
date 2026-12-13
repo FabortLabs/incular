@@ -12,9 +12,9 @@ use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::PaintCommand;
 use incular_semantics::SemanticRole;
 use incular_widgets::{
-    FocusNode, LayerLink, OverlayPortal, Padding, RawTooltip, RawTooltipController, Semantics,
-    Text, TooltipTriggerMode, TransientDismissPolicy, TransientDismissReason, TransientPlacement,
-    TransientPresentation, TransientRole, Widget,
+    Align, FocusNode, LayerLink, OverlayPortal, Padding, RawTooltip, RawTooltipController,
+    Semantics, Text, TextStyle, TooltipTriggerMode, TransientDismissPolicy, TransientDismissReason,
+    TransientPlacement, TransientPresentation, TransientRole, Widget,
     internal::{ElementId, WidgetTree},
 };
 use std::{
@@ -37,6 +37,18 @@ fn open_portal() -> Widget {
 
 fn mount_tight(tree: &mut WidgetTree, widget: Widget) -> ElementId {
     mount_sized(tree, widget, 200., 200.)
+}
+
+// Flutter's `OverlayPortal` gives its child the constraints it receives, so
+// under a tight root the anchor fills the root. These tests measure anchors at
+// their content size, so they sit under a loose root, as an app places them
+// with `Align`.
+fn loose_root(widget: Widget) -> Widget {
+    Align::new(Alignment::TOP_LEFT, widget).into()
+}
+
+fn mount_loose(tree: &mut WidgetTree, widget: Widget) -> ElementId {
+    mount_tight(tree, loose_root(widget))
 }
 
 fn mount_sized(tree: &mut WidgetTree, widget: Widget, w: f32, h: f32) -> ElementId {
@@ -104,7 +116,7 @@ fn paint_rect_sizes(tree: &mut WidgetTree) -> Vec<Rect> {
     let list = tree.paint();
     let mut transforms = vec![Offset::ZERO];
     let mut rects = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -126,6 +138,7 @@ fn paint_rect_sizes(tree: &mut WidgetTree) -> Vec<Rect> {
 
 fn glyph_run_count(tree: &mut WidgetTree) -> usize {
     tree.paint()
+        .expanded()
         .commands()
         .iter()
         .filter(|command| matches!(command, PaintCommand::GlyphRun { .. }))
@@ -136,7 +149,7 @@ fn tooltip_glyphs(tree: &mut WidgetTree) -> Vec<Offset> {
     let list = tree.paint();
     let mut transforms = vec![Offset::ZERO];
     let mut origins = Vec::new();
-    for command in list.commands() {
+    for command in list.expanded().commands() {
         match command {
             PaintCommand::PushTransform { transform } => {
                 transforms.push(*transforms.last().unwrap() + transform.translation_offset());
@@ -157,7 +170,15 @@ fn descriptions(tree: &mut WidgetTree) -> Vec<String> {
     tree.update_semantics();
     tree.semantics()
         .iter()
-        .filter_map(|(_, node)| node.description.clone())
+        // Flutter 3.41.7 keeps a tooltip apart from the hint
+        // (`SemanticsProperties.tooltip`), so the message is read from the
+        // native tooltip property, falling back to an explicit description.
+        .filter_map(|(_, node)| {
+            node.state
+                .tooltip
+                .clone()
+                .or_else(|| node.description.clone())
+        })
         .collect()
 }
 
@@ -293,6 +314,7 @@ fn overlay_portal_owner_unmount_clears_state() {
     assert!(!tree.element_exists(popup_element));
     assert!(
         tree.paint()
+            .expanded()
             .commands()
             .iter()
             .all(|command| !matches!(command, PaintCommand::PushSurfacePartition { .. }))
@@ -364,7 +386,7 @@ fn overlay_portal_nested_z_order_inner_wins() {
         .show(true)
         .into();
     let mut tree = WidgetTree::new();
-    let root = mount_tight(&mut tree, outer);
+    let root = mount_loose(&mut tree, outer);
     let surfaces = tree.transient_surfaces();
     assert_eq!(surfaces.len(), 2);
     let outer_surface = surfaces
@@ -421,7 +443,7 @@ fn overlay_portal_outside_tap_dismisses_with_reason() {
         .show(true)
         .into();
     let mut tree = WidgetTree::new();
-    let root = tree.mount(portal).expect("mount");
+    let root = tree.mount(loose_root(portal)).expect("mount");
     tree.layout(Constraints::tight(Size::new(240., 240.)))
         .expect("layout");
     assert_eq!(tree.transient_surfaces().len(), 1);
@@ -443,7 +465,8 @@ fn overlay_portal_outside_tap_dismisses_with_reason() {
         .role(TransientRole::Menu)
         .show(false)
         .into();
-    tree.update(root, hidden).expect("hide after dismiss");
+    tree.update(root, loose_root(hidden))
+        .expect("hide after dismiss");
     tree.layout(Constraints::tight(Size::new(240., 240.)))
         .expect("layout");
     assert!(tree.transient_surfaces().is_empty());
@@ -460,7 +483,7 @@ fn overlay_portal_options_matrix() {
     // the retained surface snapshot.
     for presentation in [TransientPresentation::Auto, TransientPresentation::Overlay] {
         let mut tree = WidgetTree::new();
-        mount_tight(
+        mount_loose(
             &mut tree,
             OverlayPortal::new(Widget::box_(Size::new(20., 10.), Color::WHITE))
                 .overlay_child(popup_box(30., 40.))
@@ -478,7 +501,7 @@ fn overlay_portal_options_matrix() {
         TransientRole::Tooltip,
     ] {
         let mut tree = WidgetTree::new();
-        mount_tight(
+        mount_loose(
             &mut tree,
             OverlayPortal::new(Widget::box_(Size::new(20., 10.), Color::WHITE))
                 .overlay_child(popup_box(30., 40.))
@@ -490,7 +513,7 @@ fn overlay_portal_options_matrix() {
     }
     // Placement offsets and anchor overrides move the content rect.
     let mut tree = WidgetTree::new();
-    mount_tight(
+    mount_loose(
         &mut tree,
         OverlayPortal::new(Widget::box_(Size::new(20., 10.), Color::WHITE))
             .overlay_child(popup_box(30., 40.))
@@ -507,7 +530,7 @@ fn overlay_portal_options_matrix() {
         Offset::new(5., 12.)
     );
     let mut tree = WidgetTree::new();
-    mount_tight(
+    mount_loose(
         &mut tree,
         OverlayPortal::new(Widget::box_(Size::new(20., 10.), Color::WHITE))
             .overlay_child(popup_box(30., 40.))
@@ -851,6 +874,9 @@ fn tooltip_triggers_enabled_and_durations() {
     tree.layout(Constraints::tight(Size::new(120., 80.)))
         .expect("layout");
     assert_eq!(tree.transient_surfaces().len(), 1);
+    // The timed tap tooltip would otherwise stay live behind the later
+    // shadowed variable and waive the third fixture's cold hover wait.
+    drop((tree, controller));
 
     let disabled = RawTooltipController::new();
     let mut tree = WidgetTree::new();
@@ -868,6 +894,8 @@ fn tooltip_triggers_enabled_and_durations() {
         80.,
     );
     disabled.trigger_tap();
+    assert!(!disabled.is_visible());
+    assert!(disabled.pending_deadline().is_none());
     tree.layout(Constraints::tight(Size::new(120., 80.)))
         .expect("layout");
     assert!(tree.transient_surfaces().is_empty());
@@ -904,6 +932,38 @@ fn tooltip_triggers_enabled_and_durations() {
     assert!(hover.tick(start + Duration::from_millis(50)));
     tree.layout(Constraints::tight(Size::new(120., 80.)))
         .expect("layout");
+    assert_eq!(tree.transient_surfaces().len(), 1);
+}
+
+#[test]
+fn disabling_an_open_tooltip_clears_visibility_and_reenable_stays_cold() {
+    let controller = RawTooltipController::new();
+    let make = |enabled| {
+        RawTooltip::new(
+            "Help",
+            Text::new("Trigger").text_direction(incular_widgets::TextDirection::Ltr),
+        )
+        .controller(controller.clone())
+        .enabled(enabled)
+        .into()
+    };
+    let mut tree = WidgetTree::new();
+    let id = mount_message_tooltip(&mut tree, make(true), 120., 80.);
+    controller.show();
+    frame(&mut tree, 120., 80.);
+    assert_eq!(tree.transient_surfaces().len(), 1);
+
+    tree.update(id, make(false)).expect("disable tooltip");
+    frame(&mut tree, 120., 80.);
+    assert!(tree.transient_surfaces().is_empty());
+    assert!(!controller.is_visible());
+    assert!(!controller.ensure_visible());
+
+    tree.update(id, make(true)).expect("reenable tooltip");
+    frame(&mut tree, 120., 80.);
+    assert!(tree.transient_surfaces().is_empty());
+    assert!(controller.ensure_visible());
+    frame(&mut tree, 120., 80.);
     assert_eq!(tree.transient_surfaces().len(), 1);
 }
 
@@ -1024,7 +1084,7 @@ fn tooltip_builder_content_agrees_across_paint_hit_semantics() {
     // layout rather than the previous paint.
     let controller = RawTooltipController::new();
     let mut tree = WidgetTree::new();
-    tree.mount(padded_builder_tip(controller.clone(), 50.))
+    tree.mount(loose_root(padded_builder_tip(controller.clone(), 50.)))
         .expect("mount");
     frame(&mut tree, 120., 120.);
     let background = tree
@@ -1069,25 +1129,18 @@ fn tooltip_builder_content_agrees_across_paint_hit_semantics() {
 
 #[test]
 fn tooltip_builder_replacement_while_shown() {
+    const OLD_COLOR: Color = Color::rgba(201, 22, 57, 255);
+    const NEW_COLOR: Color = Color::rgba(12, 113, 82, 255);
     let controller = RawTooltipController::new();
-    let mut tree = WidgetTree::new();
-    let root = tree
-        .mount(padded_builder_tip(controller.clone(), 50.))
-        .expect("mount");
-    frame(&mut tree, 120., 120.);
-    controller.show();
-    frame(&mut tree, 120., 120.);
-    assert_eq!(tree.transient_surfaces().len(), 1);
-
-    tree.update(
-        root,
+    let make = |label: &'static str, color| {
         Padding::new(
             EdgeInsets::only(0., 50., 0., 0.),
             Widget::from(
                 RawTooltip::with_builder(
                     Text::new("Trigger").text_direction(incular_widgets::TextDirection::Ltr),
-                    incular_widgets::TooltipComponentBuilder::new(|| {
-                        Text::new("Replacement help")
+                    incular_widgets::TooltipComponentBuilder::new(move || {
+                        Text::new(label)
+                            .style(TextStyle::new().color(color))
                             .text_direction(incular_widgets::TextDirection::Ltr)
                             .into()
                     }),
@@ -1096,16 +1149,31 @@ fn tooltip_builder_replacement_while_shown() {
                 .trigger_mode(TooltipTriggerMode::Manual),
             ),
         )
-        .into(),
-    )
-    .expect("update");
+        .into()
+    };
+    let painted = |tree: &mut WidgetTree, color| {
+        tree.paint().expanded().commands().iter().any(
+            |command| matches!(command, PaintCommand::GlyphRun { color: actual, .. } if *actual == color),
+        )
+    };
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(make("Custom help", OLD_COLOR)).expect("mount");
     frame(&mut tree, 120., 120.);
-    // One surface, new content painted and exposed, old text in neither.
-    // Three runs: the trigger plus the longer replacement wrapping into
-    // two runs at the same origin.
+    controller.show();
+    frame(&mut tree, 120., 120.);
     assert_eq!(tree.transient_surfaces().len(), 1);
-    assert_eq!(glyph_run_count(&mut tree), 3);
-    tree.update_semantics();
+    assert!(painted(&mut tree, OLD_COLOR));
+    assert!(!painted(&mut tree, NEW_COLOR));
+    assert!(tree.semantics_debug_dump().contains("Custom help"));
+
+    tree.update(root, make("Replacement help", NEW_COLOR))
+        .expect("update");
+    frame(&mut tree, 120., 120.);
+    // Check the displayed glyphs by their explicit paint color, not by
+    // how many glyph runs a particular font wraps the text into.
+    assert_eq!(tree.transient_surfaces().len(), 1);
+    assert!(!painted(&mut tree, OLD_COLOR));
+    assert!(painted(&mut tree, NEW_COLOR));
     let dump = tree.semantics_debug_dump();
     assert!(dump.contains("Replacement help"), ":\n{dump}");
     assert!(!dump.contains("Custom help"));
@@ -1116,7 +1184,7 @@ fn tooltip_anchor_movement_keeps_content_exposed() {
     let controller = RawTooltipController::new();
     let mut tree = WidgetTree::new();
     let root = tree
-        .mount(padded_builder_tip(controller.clone(), 50.))
+        .mount(loose_root(padded_builder_tip(controller.clone(), 50.)))
         .expect("mount");
     frame(&mut tree, 120., 120.);
     controller.show();
@@ -1126,8 +1194,11 @@ fn tooltip_anchor_movement_keeps_content_exposed() {
     // Moving the anchor re-resolves publication from the current layout:
     // the content stays exposed and repaints at the new position with no
     // stale geometry.
-    tree.update(root, padded_builder_tip(controller.clone(), 70.))
-        .expect("update");
+    tree.update(
+        root,
+        loose_root(padded_builder_tip(controller.clone(), 70.)),
+    )
+    .expect("update");
     frame(&mut tree, 120., 120.);
     assert_eq!(tree.transient_surfaces().len(), 1);
     let after = tooltip_glyphs(&mut tree).into_iter().nth(1);
@@ -1202,14 +1273,13 @@ fn tooltip_content_beside_neighboring_roots_without_duplication() {
 
 #[test]
 fn tooltip_placement_options() {
-    // prefer_below flips the follower side, vertical_offset shifts it,
-    // and explicit anchors compose to the same transform. Placement
-    // resolves through the linked follower at paint time; the snapshot
-    // keeps reporting layout position.
+    // Flutter-style viewport placement measures offsets from the
+    // trigger center. Incular's explicitly linked anchors instead use
+    // the actual target and follower edges.
     let placed = |below: bool, offset: f32| {
         let mut tree = WidgetTree::new();
         let controller = RawTooltipController::new();
-        tree.mount(
+        tree.mount(loose_root(
             incular_widgets::Directionality::new(
                 incular_widgets::TextDirection::Ltr,
                 Padding::new(
@@ -1225,7 +1295,7 @@ fn tooltip_placement_options() {
                 ),
             )
             .into(),
-        )
+        ))
         .expect("mount");
         tree.layout(Constraints::tight(Size::new(120., 120.)))
             .expect("layout");
@@ -1254,20 +1324,21 @@ fn tooltip_placement_options() {
     };
     let trigger_height = text_height("Trigger");
     let tooltip_height = text_height("Hi");
+    let center = 50. + trigger_height / 2.;
     for (actual, expected) in [
-        (placed(true, 8.).y, 50. + trigger_height + 8.),
-        (placed(false, 8.).y, 50. - tooltip_height - 8.),
-        (placed(true, 16.).y, 50. + trigger_height + 16.),
+        (placed(true, 8.).y, center + 8.),
+        (placed(false, 8.).y, center - tooltip_height - 8.),
+        (placed(true, 16.).y, center + 16.),
     ] {
         assert!((actual - expected).abs() < 0.001, "{actual} != {expected}");
     }
 
-    // Explicit anchors compose: top/bottom pair with the same offset
-    // matches the prefer_below computation.
+    // Explicit bottom/top anchors are an edge-to-edge composition.
+    // Their margin is measured from the bottom, not from the center.
     let anchored = |target: Alignment, follower: Alignment, offset: Offset| {
         let mut tree = WidgetTree::new();
         let controller = RawTooltipController::new();
-        tree.mount(
+        tree.mount(loose_root(
             incular_widgets::Directionality::new(
                 incular_widgets::TextDirection::Ltr,
                 Padding::new(
@@ -1287,7 +1358,7 @@ fn tooltip_placement_options() {
                 ),
             )
             .into(),
-        )
+        ))
         .expect("mount");
         tree.layout(Constraints::tight(Size::new(120., 120.)))
             .expect("layout");
@@ -1299,19 +1370,17 @@ fn tooltip_placement_options() {
             .nth(1)
             .expect("tooltip glyph")
     };
-    assert_eq!(
-        anchored(
-            Alignment::BOTTOM_CENTER,
-            Alignment::TOP_CENTER,
-            Offset::new(0., 8.)
-        ),
-        placed(true, 8.)
+    let anchored_below = anchored(
+        Alignment::BOTTOM_CENTER,
+        Alignment::TOP_CENTER,
+        Offset::new(0., 8.),
     );
+    assert_eq!(anchored_below.y, 50. + trigger_height + 8.);
     // The combined setter composes to the same transform as the three
     // separate ones.
     let mut tree = WidgetTree::new();
     let controller = RawTooltipController::new();
-    tree.mount(
+    tree.mount(loose_root(
         incular_widgets::Directionality::new(
             incular_widgets::TextDirection::Ltr,
             Padding::new(
@@ -1332,7 +1401,7 @@ fn tooltip_placement_options() {
             ),
         )
         .into(),
-    )
+    ))
     .expect("mount");
     tree.layout(Constraints::tight(Size::new(120., 120.)))
         .expect("layout");
@@ -1341,13 +1410,13 @@ fn tooltip_placement_options() {
         .expect("layout");
     assert_eq!(
         tooltip_glyphs(&mut tree).into_iter().nth(1),
-        Some(placed(true, 8.))
+        Some(anchored_below)
     );
-    // A shared layer link resolves like the default one.
+    // An explicitly shared link uses the same edge-to-edge defaults.
     let link = LayerLink::new();
     let mut tree = WidgetTree::new();
     let controller = RawTooltipController::new();
-    tree.mount(
+    tree.mount(loose_root(
         incular_widgets::Directionality::new(
             incular_widgets::TextDirection::Ltr,
             Padding::new(
@@ -1364,7 +1433,7 @@ fn tooltip_placement_options() {
             ),
         )
         .into(),
-    )
+    ))
     .expect("mount");
     tree.layout(Constraints::tight(Size::new(120., 120.)))
         .expect("layout");
@@ -1373,6 +1442,10 @@ fn tooltip_placement_options() {
         .expect("layout");
     assert_eq!(
         tooltip_glyphs(&mut tree).into_iter().nth(1),
-        Some(placed(true, 0.))
+        Some(anchored(
+            Alignment::BOTTOM_CENTER,
+            Alignment::TOP_CENTER,
+            Offset::ZERO,
+        ))
     );
 }

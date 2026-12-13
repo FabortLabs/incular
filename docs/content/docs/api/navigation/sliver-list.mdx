@@ -7,16 +7,27 @@ icon: List
 Everything here implements the [`Sliver`](/docs/api/navigation/sliver-list) trait (`build`, `create_render_sliver`).
 The retained viewport materializes only the visible range plus a bounded cache.
 
+`SliverPadding::new(insets, sliver)` adds physical padding on the
+sliver's edges. For example, bottom padding is the leading padding
+when a vertical sliver grows upward. Use `SliverPadding::empty(insets)`
+for a scrollable gap with no mounted child.
+Use `Viewport::axis_direction(Axis::Horizontal).reverse(true)` for
+leftward growth. Negative sliver padding is rejected in debug builds.
+
 ```rust
 use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        CustomScrollView::new(vec![
-            Box::new(SliverList::builder(10, |i| {
-                Text::new(format!("row {i}"))
-            })) as Box<dyn Sliver>,
-        ]).into()
+        Directionality::new(
+            TextDirection::Ltr,
+            CustomScrollView::new(vec![
+                Box::new(SliverList::builder(10, |i| {
+                    Text::new(format!("row {i}"))
+                })) as Box<dyn Sliver>,
+            ]),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -34,6 +45,10 @@ fn main() {
 Fixed extents derive ranges by division; variable extents learn exact sizes
 from laid-out children and compensate the visible anchor when rows above
 change size.
+
+A `CustomScrollView` with no controller or PageStorage key keeps its
+scroll position when rebuilt in place. Supplying a new explicit
+`ScrollController` uses that controller's position instead.
 
 Related: [`SliverGrid`](/docs/api/navigation/sliver-grid),
 [`CustomScrollView`](/docs/api/navigation/custom-scroll-view),

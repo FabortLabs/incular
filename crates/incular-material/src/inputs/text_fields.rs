@@ -28,7 +28,7 @@ fn text_input_type_hint(input_type: TextInputType) -> TextInputTypeHint {
         | TextInputType::StreetAddress
         | TextInputType::None => TextInputTypeHint::Text,
         TextInputType::Multiline => TextInputTypeHint::Multiline,
-        TextInputType::Number => TextInputTypeHint::Number,
+        TextInputType::Number { signed, decimal } => TextInputTypeHint::Number { signed, decimal },
         TextInputType::Phone => TextInputTypeHint::Phone,
         TextInputType::EmailAddress => TextInputTypeHint::Email,
         TextInputType::Url => TextInputTypeHint::Url,
@@ -36,9 +36,12 @@ fn text_input_type_hint(input_type: TextInputType) -> TextInputTypeHint {
     }
 }
 
-fn text_input_action_hint(action: TextInputAction) -> TextInputActionHint {
+fn text_input_action_hint(action: TextInputAction, multiline: bool) -> TextInputActionHint {
     match action {
-        TextInputAction::Unspecified => TextInputActionHint::Unspecified,
+        // Keep the styled field's line-based fallback independent of the
+        // raw editor's keyboard-based automatic action.
+        TextInputAction::Unspecified if multiline => TextInputActionHint::Newline,
+        TextInputAction::Unspecified => TextInputActionHint::Done,
         TextInputAction::None => TextInputActionHint::None,
         TextInputAction::Done
         | TextInputAction::Continue
@@ -95,10 +98,33 @@ impl From<SelectableText> for Widget {
 }
 
 /// Material selection area coordinating selectable descendants.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone)]
 pub struct SelectionArea {
     controller: SelectionAreaController,
     child: Widget,
+    context_menu_builder: Option<incular_widgets::EditableTextContextMenuBuilder>,
+}
+
+impl std::fmt::Debug for SelectionArea {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SelectionArea")
+            .field("controller", &self.controller)
+            .field("child", &self.child)
+            .field("context_menu", &self.context_menu_builder.is_some())
+            .finish()
+    }
+}
+
+impl PartialEq for SelectionArea {
+    fn eq(&self, other: &Self) -> bool {
+        self.controller == other.controller
+            && self.child == other.child
+            && match (&self.context_menu_builder, &other.context_menu_builder) {
+                (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                (None, None) => true,
+                _ => false,
+            }
+    }
 }
 
 impl SelectionArea {
@@ -112,6 +138,7 @@ impl SelectionArea {
         Self {
             controller,
             child: child.into(),
+            context_menu_builder: Some(super::default_text_context_menu_builder()),
         }
     }
 
@@ -119,11 +146,56 @@ impl SelectionArea {
     pub fn controller(&self) -> SelectionAreaController {
         self.controller.clone()
     }
+
+    /// Observes the selected content (Flutter's
+    /// `SelectionArea.onSelectionChanged`). The callback runs when the
+    /// selected text changes, with the new content, or with `None` once
+    /// nothing is selected. It is stored on the controller, so setting it on
+    /// a rebuilt area replaces the previous callback.
+    #[must_use]
+    pub fn on_selection_changed(
+        self,
+        callback: impl Fn(Option<incular_widgets::SelectedContent>) + 'static,
+    ) -> Self {
+        self.controller.set_selection_changed_listener(callback);
+        self
+    }
+
+    /// Builds the menu a secondary click opens (Flutter's
+    /// `SelectionArea.contextMenuBuilder`). Defaults to the platform's
+    /// [`AdaptiveTextSelectionToolbar`](super::AdaptiveTextSelectionToolbar).
+    #[must_use]
+    pub fn context_menu_builder(
+        mut self,
+        builder: impl for<'a> Fn(
+            &incular_widgets::BuildContext<'a>,
+            &incular_widgets::TextContextMenu,
+        ) -> Widget
+        + 'static,
+    ) -> Self {
+        self.context_menu_builder = Some(Rc::new(builder));
+        self
+    }
+
+    /// Replaces the context menu builder; `None` disables the menu.
+    #[must_use]
+    pub fn context_menu_builder_rc(
+        mut self,
+        builder: Option<incular_widgets::EditableTextContextMenuBuilder>,
+    ) -> Self {
+        self.context_menu_builder = builder;
+        self
+    }
 }
 
 impl From<SelectionArea> for Widget {
     fn from(value: SelectionArea) -> Self {
-        Widget::selection_area(value.controller, value.child)
+        match value.context_menu_builder {
+            Some(builder) => {
+                Widget::selection_area_with_context_menu(value.controller, value.child, builder)
+            }
+            None => Widget::selection_area(value.controller, value.child),
+        }
     }
 }
 
@@ -239,6 +311,8 @@ pub struct TextField {
     helper_text: Option<String>,
     error_text: Option<String>,
     on_tap: Option<Rc<dyn Fn() + 'static>>,
+    context_menu_builder: Option<incular_widgets::EditableTextContextMenuBuilder>,
+    selection_handles_builder: Option<incular_widgets::TextSelectionHandlesBuilder>,
 }
 
 impl TextField {
@@ -283,6 +357,8 @@ impl TextField {
             helper_text: None,
             error_text: None,
             on_tap: None,
+            context_menu_builder: Some(super::default_text_context_menu_builder()),
+            selection_handles_builder: Some(super::default_text_selection_handles_builder()),
         }
     }
 
@@ -383,6 +459,44 @@ impl TextField {
     #[must_use]
     pub fn on_changed(mut self, on_changed: impl Fn(&str) + 'static) -> Self {
         self.on_changed = Some(Rc::new(on_changed));
+        self
+    }
+
+    /// Builds the menu a secondary click opens (Flutter's
+    /// `TextField.contextMenuBuilder`). Defaults to the platform's
+    /// [`AdaptiveTextSelectionToolbar`](super::AdaptiveTextSelectionToolbar).
+    #[must_use]
+    pub fn context_menu_builder(
+        mut self,
+        builder: impl for<'a> Fn(
+            &incular_widgets::BuildContext<'a>,
+            &incular_widgets::TextContextMenu,
+        ) -> Widget
+        + 'static,
+    ) -> Self {
+        self.context_menu_builder = Some(Rc::new(builder));
+        self
+    }
+
+    /// Replaces the context menu builder; `None` disables the menu, like
+    /// Flutter's `contextMenuBuilder: null`.
+    #[must_use]
+    pub fn context_menu_builder_rc(
+        mut self,
+        builder: Option<incular_widgets::EditableTextContextMenuBuilder>,
+    ) -> Self {
+        self.context_menu_builder = builder;
+        self
+    }
+
+    /// Replaces the touch selection handles builder; `None` removes the
+    /// handles. Flutter `TextSelectionControls.buildHandle` is the builder.
+    #[must_use]
+    pub fn selection_handles_builder_rc(
+        mut self,
+        builder: Option<incular_widgets::TextSelectionHandlesBuilder>,
+    ) -> Self {
+        self.selection_handles_builder = builder;
         self
     }
 
@@ -569,8 +683,13 @@ impl TextField {
             .unwrap_or_else(|| Border::new(theme.input.border_width, theme.colors.border));
         let multiline = self.max_lines.is_none_or(|lines| lines != 1);
 
+        // The editor has no inset of its own (Flutter's `EditableText`);
+        // the field keeps its 8 px text inset and 32 px minimum height.
         let mut raw = RawEditableText::new(self.controller.clone())
+            .center_single_line_vertically(true)
+            .platform_tap_selection(true)
             .size(self.size)
+            .content_padding(incular_config::EdgeInsets::all(8.))
             .multiline(multiline)
             .min_lines(self.min_lines)
             .max_lines(self.max_lines)
@@ -591,7 +710,9 @@ impl TextField {
             .placeholder(self.placeholder.clone())
             .style(self.style.clone().color(foreground))
             .input_type(text_input_type_hint(self.keyboard_type))
-            .input_action(text_input_action_hint(self.text_input_action));
+            .input_action(text_input_action_hint(self.text_input_action, multiline))
+            .context_menu_builder_rc(self.context_menu_builder.clone())
+            .selection_handles_builder_rc(self.selection_handles_builder.clone());
         if self.on_submit.is_some() || self.on_editing_complete.is_some() {
             let on_submit = self.on_submit.clone();
             let on_editing_complete = self.on_editing_complete.clone();
@@ -631,7 +752,10 @@ impl TextField {
                     ) -> incular_text::TextEditingValue,
                 >)
         };
-        let mut editor = Widget::from(raw).with_edit_callbacks(transform, self.on_changed.clone());
+        let mut editor = Widget::from(incular_widgets::ConstrainedBox::new(
+            incular_config::Constraints::new(0., f32::INFINITY, 32., f32::INFINITY),
+            raw.edit_callbacks(transform, self.on_changed.clone()),
+        ));
         if let Some(callback) = self.on_tap.clone() {
             editor = GestureDetector::new(editor)
                 .behavior(HitTestBehavior::DeferToChild)
@@ -646,7 +770,7 @@ impl TextField {
             editor = AbsorbPointer::new(editor).absorbing(true).into();
         }
 
-        let mut content: Widget = if let Some(decoration) = self.material_decoration.clone() {
+        let mut content: Widget = if let Some(decoration) = &self.material_decoration {
             let decoration_theme = context
                 .depend_on::<InputDecorationThemeData>()
                 .or_else(|| {
@@ -661,7 +785,7 @@ impl TextField {
             }
             InputDecorator::new(decoration, editor)
                 .focused(self.focus_node.as_ref().is_some_and(FocusNode::has_focus))
-                .empty(self.controller.text().is_empty())
+                .empty(self.controller.with_value(|value| value.text.is_empty()))
                 .enabled(self.enabled)
                 .into()
         } else {
@@ -734,8 +858,8 @@ impl TextField {
         semantics.into()
     }
 
-    fn label_text(&self) -> Option<String> {
-        self.semantic_label.clone()
+    fn label_text(&self) -> Option<&str> {
+        self.semantic_label.as_deref()
     }
 }
 
@@ -1122,9 +1246,7 @@ impl From<TextFormField> for Widget {
         if let Some(show_cursor) = value.show_cursor {
             field = field.show_cursor(show_cursor);
         }
-        for formatter in value.input_formatters {
-            field = field.input_formatters([formatter]);
-        }
+        field = field.input_formatters(value.input_formatters);
         if let Some(direction) = value.text_direction {
             field = field.text_direction(direction);
         }
@@ -1141,9 +1263,10 @@ impl From<TextFormField> for Widget {
             field = field.style(style);
         }
         if let Some(decoration) = value.input_decoration {
-            let decoration = validation_error
-                .as_ref()
-                .map_or(decoration.clone(), |error| decoration.error(error.clone()));
+            let decoration = match validation_error {
+                Some(error) => decoration.error(error),
+                None => decoration,
+            };
             field = field.input_decoration(decoration);
         } else if let Some(decoration) = value.decoration {
             field = field.decoration(decoration);

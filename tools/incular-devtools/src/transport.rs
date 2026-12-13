@@ -6,6 +6,7 @@ use incular_devtools_protocol::{
     ResponsePayload, TargetEvent,
 };
 use std::collections::{HashMap, HashSet};
+use std::io;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -28,6 +29,7 @@ pub(crate) enum ClientSendError {
     Full,
     Disconnected,
     Oversized,
+    Encoding,
     Exhausted,
 }
 
@@ -67,7 +69,7 @@ struct RequestBytePermit {
 
 impl RequestBytePermit {
     fn try_acquire(used: &Arc<AtomicUsize>, bytes: usize) -> Option<Self> {
-        used.fetch_update(Ordering::AcqRel, Ordering::Acquire, |current| {
+        used.try_update(Ordering::AcqRel, Ordering::Acquire, |current| {
             current
                 .checked_add(bytes)
                 .filter(|next| *next <= REQUEST_PAYLOAD_BUDGET)
@@ -120,15 +122,16 @@ impl ClientBridge {
         {
             return Err(ClientSendError::Disconnected);
         }
-        let bytes = serde_json::to_vec(&request).map_err(|_| ClientSendError::Oversized)?;
-        if bytes.len() > REQUEST_MESSAGE_LIMIT {
+        let mut counter = ByteCounter::default();
+        serde_json::to_writer(&mut counter, &request).map_err(|_| ClientSendError::Encoding)?;
+        if counter.0 > REQUEST_MESSAGE_LIMIT {
             return Err(ClientSendError::Oversized);
         }
-        let permit = RequestBytePermit::try_acquire(&self.request_payload_bytes, bytes.len())
+        let permit = RequestBytePermit::try_acquire(&self.request_payload_bytes, counter.0)
             .ok_or(ClientSendError::Full)?;
         let ticket = self
             .next_ticket
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
                 current.checked_add(1)
             })
             .map(RequestTicket)
@@ -274,7 +277,7 @@ fn scan_into_model(
             state.discovery_warnings = report.warnings.clone();
         }
     }
-    updates.notify_one();
+    notify(model, updates, Change::Content);
     report
 }
 
@@ -339,7 +342,7 @@ async fn acquire_target(
                     None => state.transition(ConnectionState::Discovering, None, None),
                 }
             }
-            updates.notify_one();
+            notify(model, updates, Change::Content);
             deadline = Some(tokio::time::Instant::now() + delay);
         }
         tokio::select! {
@@ -359,7 +362,7 @@ async fn acquire_target(
                             None,
                         );
                     }
-                    updates.notify_one();
+                    notify(model, updates, Change::Content);
                     deadline = None;
                 }
             },
@@ -371,7 +374,7 @@ async fn acquire_target(
             }
             () = tokio::time::sleep(Duration::from_secs(1)) => {
                 // Redraw once a second so the retry countdown stays current.
-                updates.notify_one();
+                notify(model, updates, Change::Content);
             }
         }
     }
@@ -447,7 +450,7 @@ fn run_client(
                     if let Ok(mut state) = model.lock() {
                         state.transition(ConnectionState::Disconnected, Some(reason), Some(delay));
                     }
-                    updates.notify_one();
+                    notify(&model, &updates, Change::Content);
                 }
                 Outcome::Blocked => wait = None,
             }
@@ -476,13 +479,14 @@ async fn run_connection(
                 None,
             );
         }
-        updates.notify_one();
+        notify(model, updates, Change::Content);
         return Outcome::Blocked;
     }
     if let Ok(mut state) = model.lock() {
         state.connect_pid = Some(record.pid);
         state.connect_app = Some(record.app_name.clone());
         state.target_protocol = Some(record.protocol_version);
+        state.details_request = None;
         state.diagnostics.clear();
         state.work_counts.clear();
         state.semantics = Default::default();
@@ -494,14 +498,15 @@ async fn run_connection(
         max_frame_size: Some(INCOMING_TARGET_MESSAGE_LIMIT),
         ..Default::default()
     };
-    let Ok((websocket, _)) = tokio_tungstenite::connect_async_with_config(
+    let (websocket, _) = match tokio_tungstenite::connect_async_with_config(
         format!("ws://127.0.0.1:{}/", record.port),
         Some(websocket_config),
         false,
     )
     .await
-    else {
-        return retry_outcome(model, "connection refused");
+    {
+        Ok(connected) => connected,
+        Err(error) => return retry_outcome(model, format!("connection failed: {error}")),
     };
     let (mut sink, mut source) = websocket.split();
     set_connection_state(model, updates, ConnectionState::Authenticating, None);
@@ -522,15 +527,14 @@ async fn run_connection(
     {
         return retry_outcome(model, "handshake failed");
     }
-    let mut next_request = 1_u64;
-    let mut pending = HashMap::<u64, PendingRequest>::new();
+    let mut session = ProtocolSession::new(model.clone(), updates.clone());
     let mut timeout_tick = tokio::time::interval(Duration::from_secs(1));
     let mut fps_tick = tokio::time::interval(Duration::from_millis(250));
     loop {
         tokio::select! {
             incoming = source.next() => {
                 let Some(Ok(message)) = incoming else {
-                    report_pending_disconnect(model, updates, &pending);
+                    report_pending_disconnect(model, updates, &session.pending);
                     return retry_outcome(model, "target disconnected");
                 };
                 let Ok(text) = message.into_text() else { continue };
@@ -541,7 +545,7 @@ async fn run_connection(
                         if let Ok(envelope) = serde_json::from_str::<IncomingEnvelope>(&text)
                             && envelope.kind == "response"
                             && let Some(id) = envelope.request_id
-                            && let Some(request) = pending.remove(&id)
+                            && let Some(request) = session.pending.remove(&id)
                         {
                             context = format!("{} response {id}", request_kind(&request.body));
                             finish_activity(model, &request, RequestStatus::Failed, text.len());
@@ -552,7 +556,7 @@ async fn run_connection(
                     }
                 };
                 if let Message::Rejection { code, message } = &message {
-                    report_pending_disconnect(model, updates, &pending);
+                    report_pending_disconnect(model, updates, &session.pending);
                     let was_connected = model.lock().is_ok_and(|state| state.connected);
                     if *code == ErrorCode::SessionBusy {
                         let taken = was_connected || message.contains("took over");
@@ -563,7 +567,7 @@ async fn run_connection(
                                 None,
                             );
                         }
-                        updates.notify_one();
+                        notify(model, updates, Change::Content);
                         return Outcome::Blocked;
                     }
                     return retry_outcome(
@@ -571,11 +575,11 @@ async fn run_connection(
                         format!("target rejected connection ({code:?}): {message}"),
                     );
                 }
-                apply_message(model, updates, message, text.len(), &mut sink, &mut next_request, &mut pending).await;
+                session.apply(message, text.len(), &mut sink).await;
             }
             request = requests.recv() => {
                 let Some(request) = request else { return Outcome::Stop };
-                if pending.len() >= MAX_IN_FLIGHT_REQUESTS {
+                if session.pending.len() >= MAX_IN_FLIGHT_REQUESTS {
                     note_request_error(
                         model,
                         updates,
@@ -585,33 +589,33 @@ async fn run_connection(
                 }
                 if send_request(model,
                     &mut sink,
-                    &mut next_request,
-                    &mut pending,
+                    &mut session.next,
+                    &mut session.pending,
                     request.ticket,
                     request.body,
                     Some(request.permit),
                 ).await.is_err() {
-                    report_pending_disconnect(model, updates, &pending);
+                    report_pending_disconnect(model, updates, &session.pending);
                     return retry_outcome(model, "request send failed");
                 }
-                updates.notify_one();
+                notify(model, updates, Change::Content);
             }
             _ = fps_tick.tick() => {
                 // The header FPS decays as frames age out of the 1 s window even
                 // when nothing arrives, so redraw when the reading changes.
                 if model.lock().is_ok_and(|mut state| state.live_fps_changed(Instant::now())) {
-                    updates.notify_one();
+                    notify(model, updates, Change::Header);
                 }
             }
             _ = timeout_tick.tick() => {
                 let now = Instant::now();
-                let timed_out = pending
+                let timed_out = session.pending
                     .iter()
                     .filter_map(|(id, request)|
                         (now.duration_since(request.sent_at) >= REQUEST_TIMEOUT).then_some(*id))
                     .collect::<Vec<_>>();
                 for id in timed_out {
-                    if let Some(request) = pending.remove(&id) {
+                    if let Some(request) = session.pending.remove(&id) {
                         finish_activity(model, &request, RequestStatus::TimedOut, 0);
                         let suffix = if request_is_mutation(&request.body) {
                             "; the target may have applied this mutation, so refresh state before retrying"
@@ -636,16 +640,16 @@ async fn run_connection(
                         .flatten()
                 });
                 if let Some(window) = poll_window
-                    && !pending.values().any(|request| {
+                    && !session.pending.values().any(|request| {
                         matches!(request.body, RequestMethod::GetRuntimeDiagnostics { .. })
                     })
                 {
                     let _ = send_internal_request(
-                        model, &mut sink, &mut next_request, &mut pending,
+                        model, &mut sink, &mut session.next, &mut session.pending,
                         RequestMethod::GetRuntimeDiagnostics { window },
                     ).await;
                     let _ = send_internal_request(
-                        model, &mut sink, &mut next_request, &mut pending,
+                        model, &mut sink, &mut session.next, &mut session.pending,
                         RequestMethod::GetWorkCounts { window, limit: 50 },
                     ).await;
                 }
@@ -654,10 +658,105 @@ async fn run_connection(
     }
 }
 
+/// What a model update touched, so the UI redraws only what shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    /// Anything a view may show: tree, details, console, connection, requests.
+    Content,
+    /// Streamed frame records and deep traces.
+    Telemetry,
+    /// The header's live FPS reading.
+    Header,
+}
+
+/// Records `change` in the model's revisions and wakes the UI.
+fn notify(model: &Shared, updates: &tokio::sync::Notify, change: Change) {
+    if let Ok(mut state) = model.lock() {
+        let revisions = &mut state.revisions;
+        let counter = match change {
+            Change::Content => &mut revisions.content,
+            Change::Telemetry => &mut revisions.telemetry,
+            Change::Header => &mut revisions.header,
+        };
+        *counter = counter.wrapping_add(1);
+    }
+    updates.notify_one();
+}
+
 fn retry_outcome(model: &Shared, reason: impl Into<String>) -> Outcome {
     Outcome::Retry {
         reason: reason.into(),
         was_connected: model.lock().is_ok_and(|state| state.connected),
+    }
+}
+
+/// One connection's protocol state: the shared inspector model, its redraw
+/// signal, and the requests sent and still awaiting a response. Applying a
+/// target message updates the model and may send follow-up requests.
+pub struct ProtocolSession {
+    model: Shared,
+    updates: Arc<tokio::sync::Notify>,
+    next: u64,
+    pending: HashMap<u64, PendingRequest>,
+}
+
+impl ProtocolSession {
+    /// A session with no requests in flight.
+    #[must_use]
+    pub fn new(model: Arc<crate::inspector::ModelCell>, updates: Arc<tokio::sync::Notify>) -> Self {
+        Self {
+            model,
+            updates,
+            next: 1,
+            pending: HashMap::new(),
+        }
+    }
+
+    /// Applies one target message of `response_bytes` encoded bytes,
+    /// sending any follow-up requests to `sink`.
+    pub async fn apply<S>(&mut self, message: Message, response_bytes: usize, sink: &mut S)
+    where
+        S: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+    {
+        apply_message(
+            &self.model,
+            &self.updates,
+            message,
+            response_bytes,
+            sink,
+            &mut self.next,
+            &mut self.pending,
+        )
+        .await;
+    }
+
+    /// Sends a request on the session's own behalf. Returns `false` when it
+    /// could not be sent.
+    pub async fn request<S>(&mut self, sink: &mut S, body: RequestMethod) -> bool
+    where
+        S: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
+    {
+        send_internal_request(&self.model, sink, &mut self.next, &mut self.pending, body)
+            .await
+            .is_ok()
+    }
+
+    /// The id the next request will use.
+    #[must_use]
+    pub fn next_request_id(&self) -> u64 {
+        self.next
+    }
+
+    /// How many requests await a response.
+    #[must_use]
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    /// The body of a request awaiting a response.
+    #[must_use]
+    pub fn pending_request(&self, id: u64) -> Option<&RequestMethod> {
+        self.pending.get(&id).map(|request| &request.body)
     }
 }
 
@@ -672,6 +771,12 @@ async fn apply_message<S>(
 ) where
     S: futures_util::Sink<tokio_tungstenite::tungstenite::Message> + Unpin,
 {
+    // Frame records and traces stream at the target's frame rate; only the
+    // views that chart them need to redraw for them.
+    let telemetry = matches!(
+        &message,
+        Message::Event(TargetEvent::FrameRecord(_) | TargetEvent::DeepTrace(_))
+    );
     let request = match &message {
         Message::Response { request_id: 0, .. } => None,
         Message::Response {
@@ -722,11 +827,22 @@ async fn apply_message<S>(
                 );
                 return;
             }
-            let window = if let Ok(mut state) = model.lock() {
-                state.transition(ConnectionState::Connected, None, None);
+            let (window, load_tree, starting) = if let Ok(mut state) = model.lock() {
+                // Requests are ordered within one connection; replies can
+                // arrive later. A new connection's id-zero ack resets the
+                // cursor before its request IDs start over.
+                if request_id != 0 && request_id < state.latest_target_info_response {
+                    drop(state);
+                    notify(model, updates, Change::Content);
+                    return;
+                }
+                state.latest_target_info_response = request_id;
+                let starting = request_id == 0 || state.active_window.is_none();
+                if starting {
+                    state.transition(ConnectionState::Connected, None, None);
+                }
                 state.target_protocol = Some(info.protocol_version);
                 state.target = format!("pid {} · {}", info.pid, info.platform);
-                state.target_info = Some(info.clone());
                 state.windows = info.windows.clone();
                 let live = state
                     .windows
@@ -737,39 +853,28 @@ async fn apply_message<S>(
                     .frame_arrivals
                     .retain(|window, _| live.contains(window));
                 state.roots.retain(|window, _| live.contains(window));
-                let previous_window = state.active_window;
-                if state
+                let window = state
                     .active_window
-                    .is_none_or(|active| !state.windows.iter().any(|window| window.id == active))
-                {
-                    state.active_window = state.windows.first().map(|window| window.id);
+                    .filter(|active| live.contains(active))
+                    .or_else(|| state.windows.first().map(|window| window.id));
+                let switched = state.switch_window(window);
+                if request_id == 0 {
+                    state.push_console(
+                        "info",
+                        "devtools",
+                        format!("connected to {} ({})", info.executable, info.platform),
+                    );
                 }
-                if state.active_window != previous_window {
-                    state.nodes.clear();
-                    state.tree_payload_bytes = 0;
-                    state.rows.clear();
-                    state.expanded.clear();
-                    state.selected = None;
-                    state.hovered = None;
-                    state.details = None;
-                    state.tree_revision = 0;
-                    state.tree_truncated = false;
-                }
-                state.tree_retry_sent = false;
-                state.push_console(
-                    "info",
-                    "devtools",
-                    format!("connected to {} ({})", info.executable, info.platform),
-                );
-                state.active_window
+                state.target_info = Some(info);
+                (window, switched || starting, starting)
             } else {
-                None
+                (None, false, false)
             };
             if request_id == 0 && window.is_none() {
                 let _ =
                     send_internal_request(model, sink, next, pending, RequestMethod::GetTargetInfo)
                         .await;
-            } else if let Some(window) = window {
+            } else if load_tree && let Some(window) = window {
                 let _ = send_internal_request(
                     model,
                     sink,
@@ -778,22 +883,29 @@ async fn apply_message<S>(
                     RequestMethod::GetWidgetTree { window },
                 )
                 .await;
-                let _ =
-                    send_internal_request(model, sink, next, pending, RequestMethod::ListSignals)
-                        .await;
-                send_request(
-                    model,
-                    sink,
-                    next,
-                    pending,
-                    RequestTicket(0),
-                    RequestMethod::TakeMemorySnapshot {
-                        label: "connected".into(),
-                    },
-                    None,
-                )
-                .await
-                .ok();
+                if starting {
+                    let _ = send_internal_request(
+                        model,
+                        sink,
+                        next,
+                        pending,
+                        RequestMethod::ListSignals,
+                    )
+                    .await;
+                    send_request(
+                        model,
+                        sink,
+                        next,
+                        pending,
+                        RequestTicket(0),
+                        RequestMethod::TakeMemorySnapshot {
+                            label: "connected".into(),
+                        },
+                        None,
+                    )
+                    .await
+                    .ok();
+                }
             }
         }
         Message::Response {
@@ -812,9 +924,17 @@ async fn apply_message<S>(
                 if requested_window.is_some() && requested_window != state.active_window {
                     return;
                 }
-                state.apply_tree(tree_revision, deltas);
                 state.tree_resync_pending = false;
-                state.selected
+                if tree_revision < state.tree_revision {
+                    None
+                } else {
+                    let deferred_pick = state.selected.filter(|id| !state.nodes.contains_key(id));
+                    state.apply_tree(tree_revision, deltas);
+                    if let Some(id) = deferred_pick.filter(|id| state.selected == Some(*id)) {
+                        state.select_node(id);
+                    }
+                    state.selected
+                }
             } else {
                 None
             };
@@ -830,9 +950,16 @@ async fn apply_message<S>(
             }
         }
         Message::Response {
+            request_id,
             payload: Ok(ResponsePayload::NodeDetails(details)),
-            ..
         } => {
+            if !model.lock().is_ok_and(|state| {
+                state.owns_details_request(request_id, details.id)
+                    && state.active_window == Some(details.window)
+            }) {
+                notify(model, updates, Change::Content);
+                return;
+            }
             if !payload_fits(&details, InspectorModel::MAX_DETAILS_PAYLOAD_BYTES) {
                 note_request_error(
                     model,
@@ -842,7 +969,7 @@ async fn apply_message<S>(
                 return;
             }
             if let Ok(mut state) = model.lock()
-                && state.selected == Some(details.id)
+                && state.owns_details_request(request_id, details.id)
                 && state.active_window == Some(details.window)
             {
                 state.details = Some(*details);
@@ -853,12 +980,7 @@ async fn apply_message<S>(
             ..
         } => {
             if let Ok(mut state) = model.lock() {
-                match snapshot.label.as_str() {
-                    "A" => state.memory_a = Some(snapshot.clone()),
-                    "B" => state.memory_b = Some(snapshot.clone()),
-                    _ => {}
-                }
-                state.memory = Some(snapshot);
+                state.push_memory_snapshot(*snapshot);
             }
         }
         Message::Response {
@@ -1071,9 +1193,10 @@ async fn apply_message<S>(
         Message::Event(TargetEvent::FrameRecord(frame)) => {
             let retry_window = if let Ok(mut state) = model.lock() {
                 state.note_frame_arrival(frame.window);
-                let retry_window = (!state.tree_retry_sent && state.rows.is_empty())
-                    .then_some(state.active_window)
-                    .flatten();
+                let retry_window =
+                    (!state.tree_retry_sent && !state.tree_resync_pending && state.rows.is_empty())
+                        .then_some(state.active_window)
+                        .flatten();
                 if retry_window.is_some() {
                     state.tree_retry_sent = true;
                 }
@@ -1106,31 +1229,68 @@ async fn apply_message<S>(
             deltas,
             tree_revision,
         }) => {
-            if let Ok(mut state) = model.lock()
+            let follow_up = if let Ok(mut state) = model.lock()
                 && state.active_window == Some(window)
             {
-                state.apply_tree(tree_revision, deltas);
+                let live_root = |state: &InspectorModel| {
+                    state
+                        .roots
+                        .get(&window)
+                        .is_some_and(|root| state.nodes.contains_key(root))
+                };
+                let had_root = live_root(&state);
+                let refresh = state.apply_streamed_tree(tree_revision, deltas);
+                if had_root && !live_root(&state) && !state.tree_resync_pending {
+                    // A structural delta can remove the old root but does
+                    // not nominate the next root. Ask the target once rather
+                    // than selecting an arbitrary inserted node.
+                    state.tree_resync_pending = true;
+                    Some(RequestMethod::GetWidgetTree { window })
+                } else {
+                    refresh.map(|id| RequestMethod::GetNodeDetails { id })
+                }
+            } else {
+                None
+            };
+            if let Some(request) = follow_up {
+                let repairing = matches!(request, RequestMethod::GetWidgetTree { .. });
+                if send_internal_request(model, sink, next, pending, request)
+                    .await
+                    .is_err()
+                    && repairing
+                    && let Ok(mut state) = model.lock()
+                    && state.active_window == Some(window)
+                {
+                    state.tree_resync_pending = false;
+                }
             }
         }
         Message::Event(TargetEvent::WidgetSelectedByUser { window, id }) => {
-            if let Ok(mut state) = model.lock() {
-                state.active_window = Some(window);
+            let inspection = if let Ok(mut state) = model.lock() {
+                // A live picker is armed for exactly one window. A late
+                // result from another window must not replace that pick.
+                if state.select_mode && state.active_window != Some(window) {
+                    return;
+                }
+                state.switch_window(Some(window));
                 state.hovered = None;
                 state.select_mode = false;
-                if !state.select_node(id) {
+                state.picked_revision = state.picked_revision.saturating_add(1);
+                if state.select_node(id) {
+                    RequestMethod::GetNodeDetails { id }
+                } else {
+                    // The picker can report a live target before the UI has
+                    // that window's tree or before its next streamed delta.
                     state.selected = Some(id);
                     state.selection_revision = state.selection_revision.saturating_add(1);
+                    state.details_request = None;
+                    state.details = None;
+                    RequestMethod::GetWidgetTree { window }
                 }
-                state.picked_revision = state.picked_revision.saturating_add(1);
-            }
-            let _ = send_internal_request(
-                model,
-                sink,
-                next,
-                pending,
-                RequestMethod::GetNodeDetails { id },
-            )
-            .await;
+            } else {
+                return;
+            };
+            let _ = send_internal_request(model, sink, next, pending, inspection).await;
             let _ = send_internal_request(
                 model,
                 sink,
@@ -1175,6 +1335,10 @@ async fn apply_message<S>(
             } else {
                 None
             };
+            // A dropped frame and a dropped window-close notification are
+            // indistinguishable here. Refresh membership as well as the tree.
+            let _ = send_internal_request(model, sink, next, pending, RequestMethod::GetTargetInfo)
+                .await;
             if let Some(window) = refresh
                 && send_internal_request(
                     model,
@@ -1190,8 +1354,10 @@ async fn apply_message<S>(
                 state.tree_resync_pending = false;
             }
         }
-        Message::Event(TargetEvent::InspectModeEnded { .. }) => {
-            if let Ok(mut state) = model.lock() {
+        Message::Event(TargetEvent::InspectModeEnded { window }) => {
+            if let Ok(mut state) = model.lock()
+                && state.active_window == Some(window)
+            {
                 state.select_mode = false;
             }
         }
@@ -1199,6 +1365,49 @@ async fn apply_message<S>(
             request_id,
             payload: Err(code),
         } => {
+            if code == ErrorCode::StaleId
+                && let Some(RequestMethod::GetWidgetTree { window }) = request.as_ref()
+            {
+                let active = model.lock().is_ok_and(|mut state| {
+                    if state.active_window != Some(*window) {
+                        return false;
+                    }
+                    state.tree_resync_pending = false;
+                    true
+                });
+                if active
+                    && !pending
+                        .values()
+                        .any(|request| matches!(request.body, RequestMethod::GetTargetInfo))
+                {
+                    let _ = send_internal_request(
+                        model,
+                        sink,
+                        next,
+                        pending,
+                        RequestMethod::GetTargetInfo,
+                    )
+                    .await;
+                }
+                notify(model, updates, Change::Content);
+                return;
+            }
+            if code == ErrorCode::StaleId
+                && let Some(RequestMethod::GetNodeDetails { id }) = request.as_ref()
+            {
+                let obsolete = model.lock().is_ok_and(|mut state| {
+                    if !state.owns_details_request(request_id, *id) {
+                        return true;
+                    }
+                    state.remove_subtree(*id);
+                    state.rebuild_rows();
+                    false
+                });
+                if obsolete {
+                    notify(model, updates, Change::Content);
+                    return;
+                }
+            }
             record_property_error(model, request.as_ref(), &format!("{code:?}"));
             let request = request
                 .as_ref()
@@ -1217,14 +1426,23 @@ async fn apply_message<S>(
         ),
         _ => {}
     }
-    let _ = request;
-    updates.notify_one();
+    notify(
+        model,
+        updates,
+        if telemetry {
+            Change::Telemetry
+        } else {
+            Change::Content
+        },
+    );
 }
 
 fn request_kind(request: &RequestMethod) -> &'static str {
     match request {
         RequestMethod::GetTargetInfo => "GetTargetInfo",
         RequestMethod::GetWidgetTree { .. } => "GetWidgetTree",
+        RequestMethod::GetParentChain { .. } => "GetParentChain",
+        RequestMethod::GetChildren { .. } => "GetChildren",
         RequestMethod::GetNodeDetails { .. } => "GetNodeDetails",
         RequestMethod::EditProperty { .. } => "EditProperty",
         RequestMethod::StartInspectMode { .. } => "StartInspectMode",
@@ -1276,11 +1494,11 @@ where
 {
     let request_id = *next;
     *next = next.checked_add(1).ok_or(())?;
-    let request = Message::Request {
+    let text = serde_json::to_string(&RequestFrame::Request {
         request_id,
-        body: body.clone(),
-    };
-    let text = serde_json::to_string(&request).map_err(|_| ())?;
+        body: &body,
+    })
+    .map_err(|_| ())?;
     if text.len() > REQUEST_MESSAGE_LIMIT {
         return Err(());
     }
@@ -1290,6 +1508,11 @@ where
     let activity_id = model
         .lock()
         .map(|mut state| {
+            if let RequestMethod::GetNodeDetails { id } = &body
+                && state.selected == Some(*id)
+            {
+                state.details_request = Some((request_id, state.selection_revision, *id));
+            }
             state
                 .activity
                 .begin(request_id, request_kind(&body), text.len())
@@ -1326,11 +1549,55 @@ pub(crate) fn note_connection_error(
     if let Ok(mut state) = model.lock() {
         state.transition(ConnectionState::Disconnected, Some(message), None);
     }
-    updates.notify_one();
+    notify(model, updates, Change::Content);
+}
+
+/// Counts encoded bytes without keeping them.
+#[derive(Default)]
+struct ByteCounter(usize);
+
+impl io::Write for ByteCounter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 += buf.len();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Accepts bytes until its budget runs out, so size checks never build the encoding.
+struct BudgetWriter {
+    remaining: usize,
+}
+
+impl io::Write for BudgetWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.remaining = self
+            .remaining
+            .checked_sub(buf.len())
+            .ok_or_else(|| io::Error::other("payload over budget"))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Borrowed mirror of `Message::Request`, so requests encode without cloning the body.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case", tag = "type")]
+enum RequestFrame<'a> {
+    Request {
+        request_id: u64,
+        body: &'a RequestMethod,
+    },
 }
 
 fn payload_fits(value: &impl serde::Serialize, limit: usize) -> bool {
-    serde_json::to_vec(value).is_ok_and(|payload| payload.len() <= limit)
+    serde_json::to_writer(BudgetWriter { remaining: limit }, value).is_ok()
 }
 
 fn response_matches_request(
@@ -1346,6 +1613,7 @@ fn response_matches_request(
     match (request, payload) {
         (RequestMethod::GetTargetInfo, ResponsePayload::TargetInfo(_))
         | (RequestMethod::GetWidgetTree { .. }, ResponsePayload::WidgetTree { .. })
+        | (RequestMethod::GetChildren { .. }, ResponsePayload::Children { .. })
         | (RequestMethod::EditProperty { .. }, ResponsePayload::Edited)
         | (RequestMethod::StartInspectMode { .. }, ResponsePayload::Ok)
         | (RequestMethod::StopInspectMode { .. }, ResponsePayload::Ok)
@@ -1358,6 +1626,9 @@ fn response_matches_request(
         | (RequestMethod::ListSignals, ResponsePayload::Signals { .. })
         | (RequestMethod::EditSignal { .. }, ResponsePayload::Edited)
         | (RequestMethod::ResetOverrides, ResponsePayload::OverridesReset) => true,
+        (RequestMethod::GetParentChain { id, .. }, ResponsePayload::ParentChain { path }) => {
+            path.last().is_some_and(|selected| selected.node.id == *id)
+        }
         (RequestMethod::GetNodeDetails { id }, ResponsePayload::NodeDetails(details)) => {
             details.id == *id
         }
@@ -1403,6 +1674,8 @@ fn request_is_mutation(request: &RequestMethod) -> bool {
         request,
         RequestMethod::GetTargetInfo
             | RequestMethod::GetWidgetTree { .. }
+            | RequestMethod::GetParentChain { .. }
+            | RequestMethod::GetChildren { .. }
             | RequestMethod::GetNodeDetails { .. }
             | RequestMethod::TakeMemorySnapshot { .. }
             | RequestMethod::ListSignals
@@ -1462,7 +1735,7 @@ fn set_connection_state(
     if let Ok(mut state) = model.lock() {
         state.transition(connection, error, None);
     }
-    updates.notify_one();
+    notify(model, updates, Change::Content);
 }
 
 /// Remembers why the target rejected a property edit, to show inline on its row.
@@ -1483,5 +1756,5 @@ pub(crate) fn note_request_error(
         state.push_console("error", "devtools", message.clone());
         state.error = Some(message);
     }
-    updates.notify_one();
+    notify(model, updates, Change::Content);
 }

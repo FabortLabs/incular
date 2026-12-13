@@ -1,8 +1,9 @@
 //! Specialized utility widgets built from the basic layout primitives.
 
+use incular_config::{Constraints, MainAxisAlignment, TextDirection, VerticalDirection};
+use incular_core::{Offset, Size};
 use typed_builder::TypedBuilder;
 
-use super::Center;
 use crate::Widget;
 
 /// Wraps a child subtree with an explicit retained key.
@@ -27,8 +28,13 @@ impl KeyedSubtree {
 impl From<KeyedSubtree> for Widget {
     fn from(value: KeyedSubtree) -> Self {
         let mut child = value.child;
-        child.set_key(Some(value.key));
-        child
+        if child.key().is_none() {
+            child.set_key(Some(value.key));
+            return child;
+        }
+        // Keep both keys without a dynamic builder: this child's descriptor
+        // is already known before layout.
+        Widget::with_separate_identity(child).with_key(value.key)
     }
 }
 
@@ -36,7 +42,7 @@ impl From<KeyedSubtree> for Widget {
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct TableCell {
     #[builder(default, setter(strip_option))]
-    vertical_alignment: Option<incular_config::CrossAxisAlignment>,
+    vertical_alignment: Option<incular_layout::TableCellVerticalAlignment>,
     #[builder(setter(into))]
     child: Widget,
 }
@@ -50,8 +56,12 @@ impl TableCell {
         }
     }
 
+    /// Replaces the table's vertical alignment for this cell.
     #[must_use]
-    pub fn vertical_alignment(mut self, alignment: incular_config::CrossAxisAlignment) -> Self {
+    pub fn vertical_alignment(
+        mut self,
+        alignment: incular_layout::TableCellVerticalAlignment,
+    ) -> Self {
         self.vertical_alignment = Some(alignment);
         self
     }
@@ -59,11 +69,34 @@ impl TableCell {
 
 impl From<TableCell> for Widget {
     fn from(value: TableCell) -> Self {
-        value.child
+        use crate::tree::{ChildLayoutMode, WidgetKind};
+
+        let explicit = crate::ExplicitSemantics::new(incular_semantics::Role::Cell);
+        let child = value.child;
+        let simple_text =
+            matches!(child.kind(), WidgetKind::Text { .. }) && !child.has_explicit_semantics();
+        let wrapper = Widget::from_kind(WidgetKind::ProxyLayout {
+            mode: ChildLayoutMode::TableCell(value.vertical_alignment),
+            child: Some(child),
+        })
+        .semantics(explicit);
+        // A plain Text supplies the cell's label, while interactive
+        // content and explicit descendant roles retain their own nodes.
+        if simple_text {
+            wrapper.merge_semantics()
+        } else {
+            wrapper
+        }
     }
 }
 
-/// Lays out children in a row with spacing; wraps or flows when width is constrained.
+/// Horizontal alignment of children when an [`OverflowBar`] forms a column.
+///
+/// This is the same logical Start, End, and Center set as Wrap, preserving
+/// compatibility with callers that used `WrapCrossAlignment`.
+pub use incular_config::WrapCrossAlignment as OverflowBarAlignment;
+
+/// Lays out children in one centered row, or one column if the row would not fit.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct OverflowBar {
     #[builder(default = 0.0)]
@@ -71,7 +104,13 @@ pub struct OverflowBar {
     #[builder(default = 0.0)]
     overflow_spacing: f32,
     #[builder(default = incular_config::WrapCrossAlignment::Start)]
-    overflow_alignment: incular_config::WrapCrossAlignment,
+    overflow_alignment: OverflowBarAlignment,
+    #[builder(default, setter(strip_option))]
+    alignment: Option<MainAxisAlignment>,
+    #[builder(default)]
+    overflow_direction: VerticalDirection,
+    #[builder(default, setter(strip_option))]
+    text_direction: Option<TextDirection>,
     #[builder(
         default = Vec::new(),
         setter(transform = |children: impl IntoIterator<Item = impl Into<Widget>>| {
@@ -93,7 +132,10 @@ impl OverflowBar {
         Self {
             spacing: 0.0,
             overflow_spacing: 0.0,
-            overflow_alignment: incular_config::WrapCrossAlignment::Start,
+            overflow_alignment: OverflowBarAlignment::Start,
+            alignment: None,
+            overflow_direction: VerticalDirection::Down,
+            text_direction: None,
             children: children.into_iter().map(Into::into).collect(),
         }
     }
@@ -111,19 +153,42 @@ impl OverflowBar {
     }
 
     #[must_use]
-    pub fn overflow_alignment(mut self, alignment: incular_config::WrapCrossAlignment) -> Self {
+    pub fn overflow_alignment(mut self, alignment: OverflowBarAlignment) -> Self {
         self.overflow_alignment = alignment;
+        self
+    }
+
+    /// Expands the horizontal layout to the available width and distributes its children.
+    #[must_use]
+    pub fn alignment(mut self, alignment: MainAxisAlignment) -> Self {
+        self.alignment = Some(alignment);
+        self
+    }
+
+    #[must_use]
+    pub fn overflow_direction(mut self, direction: VerticalDirection) -> Self {
+        self.overflow_direction = direction;
+        self
+    }
+
+    #[must_use]
+    pub fn text_direction(mut self, direction: TextDirection) -> Self {
+        self.text_direction = Some(direction);
         self
     }
 }
 
 impl From<OverflowBar> for Widget {
     fn from(value: OverflowBar) -> Self {
-        crate::layout::Wrap::new(value.children)
-            .spacing(value.spacing)
-            .run_spacing(value.overflow_spacing)
-            .cross_axis_alignment(value.overflow_alignment)
-            .into()
+        Widget::from_kind(crate::tree::WidgetKind::OverflowBar {
+            spacing: value.spacing,
+            overflow_spacing: value.overflow_spacing,
+            overflow_alignment: value.overflow_alignment,
+            alignment: value.alignment,
+            overflow_direction: value.overflow_direction,
+            text_direction: value.text_direction,
+            children: value.children,
+        })
     }
 }
 
@@ -187,83 +252,90 @@ impl NavigationToolbar {
 
 impl From<NavigationToolbar> for Widget {
     fn from(value: NavigationToolbar) -> Self {
-        let mut row_children = Vec::new();
-        if let Some(leading) = value.leading {
-            row_children.push(leading);
+        crate::Builder::new(move |context| {
+            let delegate = ToolbarLayout {
+                center_middle: value.center_middle,
+                middle_spacing: value.middle_spacing,
+                text_direction: context.text_direction().unwrap_or(TextDirection::Ltr),
+            };
+            let children = [
+                (ToolbarLayout::LEADING, &value.leading),
+                (ToolbarLayout::MIDDLE, &value.middle),
+                (ToolbarLayout::TRAILING, &value.trailing),
+            ]
+            .into_iter()
+            .filter_map(|(id, child)| Some(crate::LayoutId::new(id, child.clone()?)));
+            crate::CustomMultiChildLayout::new(delegate, children).into()
+        })
+        .into()
+    }
+}
+
+/// Flutter's `_ToolbarLayout`: leading fills the bar's height at the start
+/// edge, trailing is centered vertically at the end edge, and the middle is
+/// centered in the bar (or follows leading) without overlapping either.
+#[derive(PartialEq)]
+struct ToolbarLayout {
+    center_middle: bool,
+    middle_spacing: f32,
+    text_direction: TextDirection,
+}
+
+impl ToolbarLayout {
+    const LEADING: &str = "leading";
+    const MIDDLE: &str = "middle";
+    const TRAILING: &str = "trailing";
+}
+
+impl crate::MultiChildLayoutDelegate for ToolbarLayout {
+    fn perform_layout(&self, size: Size, children: &mut crate::MultiChildLayoutContext<'_>) {
+        let rtl = self.text_direction == TextDirection::Rtl;
+        let loose = Constraints::loose(size);
+        let mut leading_width = 0.0;
+        let mut trailing_width = 0.0;
+        if children.has_child(Self::LEADING) {
+            let constraints = Constraints::new(0.0, size.width, size.height, size.height);
+            leading_width = children.layout_child(Self::LEADING, constraints).width;
+            let x = if rtl { size.width - leading_width } else { 0.0 };
+            children.position_child(Self::LEADING, Offset::new(x, 0.0));
         }
-        if let Some(middle) = value.middle {
-            if value.center_middle {
-                row_children.push(crate::layout::Expanded::new(Center::new(middle)).into());
+        if children.has_child(Self::TRAILING) {
+            let trailing = children.layout_child(Self::TRAILING, loose);
+            trailing_width = trailing.width;
+            let x = if rtl {
+                0.0
             } else {
-                row_children.push(middle);
+                size.width - trailing_width
+            };
+            let y = (size.height - trailing.height) / 2.0;
+            children.position_child(Self::TRAILING, Offset::new(x, y));
+        }
+        if children.has_child(Self::MIDDLE) {
+            let spacing = self.middle_spacing;
+            let max_width = (size.width - leading_width - trailing_width - spacing * 2.0).max(0.0);
+            let constraints = Constraints::new(0.0, max_width, 0.0, size.height);
+            let middle = children.layout_child(Self::MIDDLE, constraints);
+            let start_margin = leading_width + spacing;
+            let mut start = start_margin;
+            if self.center_middle {
+                start = (size.width - middle.width) / 2.0;
+                if start + middle.width > size.width - trailing_width {
+                    start = size.width - trailing_width - middle.width - spacing;
+                } else if start < start_margin {
+                    start = start_margin;
+                }
             }
-        } else if value.center_middle {
-            row_children.push(crate::layout::Spacer::new().into());
-        }
-        if let Some(trailing) = value.trailing {
-            row_children.push(trailing);
-        }
-        crate::layout::Row::new(row_children)
-            .main_axis_alignment(incular_config::MainAxisAlignment::SpaceBetween)
-            .cross_axis_alignment(incular_config::CrossAxisAlignment::Center)
-            .into()
-    }
-}
-
-/// An interactive viewer enabling panning and zooming on a child widget.
-#[derive(Clone, Debug, PartialEq, TypedBuilder)]
-pub struct InteractiveViewer {
-    #[builder(default = 0.8)]
-    min_scale: f32,
-    #[builder(default = 2.5)]
-    max_scale: f32,
-    #[builder(default = true)]
-    pan_enabled: bool,
-    #[builder(default = true)]
-    scale_enabled: bool,
-    #[builder(setter(into))]
-    child: Widget,
-}
-
-impl InteractiveViewer {
-    #[must_use]
-    pub fn new(child: impl Into<Widget>) -> Self {
-        Self {
-            min_scale: 0.8,
-            max_scale: 2.5,
-            pan_enabled: true,
-            scale_enabled: true,
-            child: child.into(),
+            let x = if rtl {
+                size.width - middle.width - start
+            } else {
+                start
+            };
+            let y = (size.height - middle.height) / 2.0;
+            children.position_child(Self::MIDDLE, Offset::new(x, y));
         }
     }
 
-    #[must_use]
-    pub fn min_scale(mut self, scale: f32) -> Self {
-        self.min_scale = scale.max(0.1);
-        self
-    }
-
-    #[must_use]
-    pub fn max_scale(mut self, scale: f32) -> Self {
-        self.max_scale = scale.max(self.min_scale);
-        self
-    }
-
-    #[must_use]
-    pub fn pan_enabled(mut self, enabled: bool) -> Self {
-        self.pan_enabled = enabled;
-        self
-    }
-
-    #[must_use]
-    pub fn scale_enabled(mut self, enabled: bool) -> Self {
-        self.scale_enabled = enabled;
-        self
-    }
-}
-
-impl From<InteractiveViewer> for Widget {
-    fn from(value: InteractiveViewer) -> Self {
-        value.child
+    fn should_relayout(&self, old: &Self) -> bool {
+        self != old
     }
 }

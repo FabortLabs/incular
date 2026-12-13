@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-text"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -22,16 +24,28 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+smallvec = { workspace = true }
 incular-assets = { workspace = true }
 incular-config = { workspace = true }
 incular-core = { workspace = true }
+incular-gestures = { workspace = true }
 incular-rendering = { workspace = true }
 bitflags = { workspace = true }
 lru = { workspace = true }
 parley = { workspace = true }
+skrifa = { workspace = true }
 icu_properties = { workspace = true }
 icu_segmenter = { workspace = true }
 serde_json = { workspace = true }
+
+[features]
+bundled-dictionaries = ["parley/complex-scripts"]
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Globalization"] }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "windows")))'.dependencies]
+parley = { workspace = true, features = ["complex-scripts"] }
 
 [dev-dependencies]
 criterion = { workspace = true }
@@ -40,7 +54,15 @@ criterion = { workspace = true }
 name = "text_layout"
 harness = false
 
+[[bench]]
+name = "caret_editing"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"
 targets = []
+
+[[bench]]
+name = "message_allocations"
+harness = false

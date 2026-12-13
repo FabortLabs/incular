@@ -2,6 +2,7 @@ use crate::reactive;
 use crate::scheduler_counters;
 use crate::tasks;
 use incular_config::RuntimeEnvironment;
+use incular_core::IdGenerator;
 use incular_widgets::internal::ElementId;
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
@@ -12,9 +13,9 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     rc::{Rc, Weak},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::Ordering,
 };
 
 /// Truncates a Debug rendering to keep DevTools payloads bounded.
@@ -49,6 +50,9 @@ bitflags::bitflags! {
         const WINDOW_FOCUS = 1 << 11;
         const HIGH_CONTRAST = 1 << 12;
         const WINDOW_OCCLUSION = 1 << 13;
+        /// The remaining `MediaQueryData` accessibility and text values.
+        const ACCESSIBILITY = 1 << 14;
+        const SYSTEM_GESTURE_INSETS = 1 << 15;
     }
 }
 
@@ -57,9 +61,11 @@ pub(crate) fn environment_change_mask(
     next: &RuntimeEnvironment,
 ) -> EnvironmentFields {
     let mut mask = EnvironmentFields::empty();
+    // Display features are view geometry and change with it.
     if previous.viewport != next.viewport
         || previous.physical_width != next.physical_width
         || previous.physical_height != next.physical_height
+        || previous.display_features != next.display_features
     {
         mask |= EnvironmentFields::VIEWPORT;
     }
@@ -102,6 +108,25 @@ pub(crate) fn environment_change_mask(
     if previous.window_occluded != next.window_occluded {
         mask |= EnvironmentFields::WINDOW_OCCLUSION;
     }
+    if previous.always_use_24_hour_format != next.always_use_24_hour_format
+        || previous.accessible_navigation != next.accessible_navigation
+        || previous.invert_colors != next.invert_colors
+        || previous.on_off_switch_labels != next.on_off_switch_labels
+        || previous.bold_text != next.bold_text
+        || previous.supports_announce != next.supports_announce
+        || previous.navigation_mode != next.navigation_mode
+        || previous.supports_showing_system_context_menu
+            != next.supports_showing_system_context_menu
+        || previous.line_height_scale_factor_override != next.line_height_scale_factor_override
+        || previous.letter_spacing_override != next.letter_spacing_override
+        || previous.word_spacing_override != next.word_spacing_override
+        || previous.paragraph_spacing_override != next.paragraph_spacing_override
+    {
+        mask |= EnvironmentFields::ACCESSIBILITY;
+    }
+    if previous.system_gesture_insets != next.system_gesture_insets {
+        mask |= EnvironmentFields::SYSTEM_GESTURE_INSETS;
+    }
     mask
 }
 
@@ -114,8 +139,8 @@ pub(crate) struct TrackedDependency {
     pub(crate) _subscription: incular_core::reactivity::Subscription,
 }
 
-pub(crate) static NEXT_REACTIVE_ROOT: AtomicU64 = AtomicU64::new(1);
-pub(crate) static NEXT_REACTIVE_NODE: AtomicU64 = AtomicU64::new(1);
+pub(crate) static NEXT_REACTIVE_ROOT: IdGenerator = IdGenerator::new();
+pub(crate) static NEXT_REACTIVE_NODE: IdGenerator = IdGenerator::new();
 
 pub(crate) trait ReactiveNode {
     fn id(&self) -> ReactiveNodeId;
@@ -142,13 +167,29 @@ pub(crate) trait Dependency {
         None
     }
 }
+
+struct RegisteredNode {
+    node: Weak<dyn ReactiveNode>,
+    owner: Option<ElementId>,
+}
+
+/// A nonempty owner group. The first effect needs no separate allocation;
+/// owners with more effects store the remaining IDs in the Vec.
+struct OwnedNodes {
+    first: ReactiveNodeId,
+    additional: Vec<ReactiveNodeId>,
+}
+
 pub(crate) struct ReactiveQueue {
     pub(crate) root: ReactiveRootId,
     pub(crate) queued: HashSet<ElementId>,
     pub(crate) order: VecDeque<ElementId>,
     pub(crate) queued_nodes: HashSet<ReactiveNodeId>,
     pub(crate) node_order: VecDeque<ReactiveNodeId>,
-    pub(crate) nodes: HashMap<ReactiveNodeId, Weak<dyn ReactiveNode>>,
+    nodes: HashMap<ReactiveNodeId, RegisteredNode>,
+    /// Effects are disposed with their retained owner. Memos can be shared
+    /// across elements and do not participate in this index.
+    owned_nodes: HashMap<ElementId, OwnedNodes>,
     pub(crate) dependencies: HashMap<ElementId, Vec<TrackedDependency>>,
     /// Focus-scope subscriptions registered by builders. Keeping the token in
     /// the same lifetime bucket as signal dependencies makes unmount and
@@ -167,14 +208,13 @@ impl Drop for ReactiveQueue {
 impl ReactiveQueue {
     pub(crate) fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
-            root: NEXT_REACTIVE_ROOT
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                .expect("reactive root identity space exhausted"),
+            root: NEXT_REACTIVE_ROOT.next(),
             queued: HashSet::new(),
             order: VecDeque::new(),
             queued_nodes: HashSet::new(),
             node_order: VecDeque::new(),
             nodes: HashMap::new(),
+            owned_nodes: HashMap::new(),
             dependencies: HashMap::new(),
             focus_scopes: HashMap::new(),
             #[cfg(feature = "devtools")]
@@ -196,6 +236,9 @@ impl ReactiveQueue {
         node: Weak<dyn ReactiveNode>,
     ) -> bool {
         self.register_node(id, node);
+        self.enqueue_registered_node(id)
+    }
+    fn enqueue_registered_node(&mut self, id: ReactiveNodeId) -> bool {
         if self.queued_nodes.insert(id) {
             self.node_order.push_back(id);
             true
@@ -204,7 +247,63 @@ impl ReactiveQueue {
         }
     }
     pub(crate) fn register_node(&mut self, id: ReactiveNodeId, node: Weak<dyn ReactiveNode>) {
-        self.nodes.insert(id, node);
+        match self.nodes.entry(id) {
+            Entry::Occupied(mut entry) => {
+                // Dependency subscriptions and invalidations refresh the weak
+                // pointer without changing the effect's retained owner.
+                entry.get_mut().node = node;
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(RegisteredNode { node, owner: None });
+            }
+        }
+    }
+    pub(crate) fn enqueue_owned_node(
+        &mut self,
+        id: ReactiveNodeId,
+        node: Weak<dyn ReactiveNode>,
+        owner: Option<ElementId>,
+    ) -> bool {
+        let previous = match self.nodes.entry(id) {
+            Entry::Occupied(mut entry) => {
+                let entry = entry.get_mut();
+                entry.node = node;
+                std::mem::replace(&mut entry.owner, owner)
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(RegisteredNode { node, owner });
+                None
+            }
+        };
+        if previous != owner {
+            if let Some(previous) = previous
+                && let Entry::Occupied(mut entry) = self.owned_nodes.entry(previous)
+            {
+                let nodes = entry.get_mut();
+                if nodes.first == id {
+                    if let Some(first) = nodes.additional.pop() {
+                        nodes.first = first;
+                    } else {
+                        entry.remove();
+                    }
+                } else if let Some(index) = nodes.additional.iter().position(|node| *node == id) {
+                    nodes.additional.swap_remove(index);
+                }
+            }
+            if let Some(owner) = owner {
+                // The registry owner makes this insertion unique.
+                match self.owned_nodes.entry(owner) {
+                    Entry::Occupied(mut entry) => entry.get_mut().additional.push(id),
+                    Entry::Vacant(entry) => {
+                        entry.insert(OwnedNodes {
+                            first: id,
+                            additional: Vec::new(),
+                        });
+                    }
+                }
+            }
+        }
+        self.enqueue_registered_node(id)
     }
     #[cfg(feature = "devtools")]
     pub(crate) fn note_cause(&mut self, id: ElementId, cause: InvalidationCause) {
@@ -227,7 +326,9 @@ impl ReactiveQueue {
     pub(crate) fn take_node(&mut self) -> Option<(ReactiveRootId, Weak<dyn ReactiveNode>)> {
         let id = self.node_order.pop_front()?;
         self.queued_nodes.remove(&id);
-        self.nodes.get(&id).cloned().map(|node| (self.root, node))
+        self.nodes
+            .get(&id)
+            .map(|entry| (self.root, entry.node.clone()))
     }
     pub(crate) fn has_work(&self) -> bool {
         !self.queued.is_empty() || !self.queued_nodes.is_empty()
@@ -255,20 +356,29 @@ impl ReactiveQueue {
     }
     pub(crate) fn forget(&mut self, id: ElementId) {
         self.refresh(id);
-        let owned = self
-            .nodes
-            .iter()
-            .filter_map(|(node_id, node)| {
-                node.upgrade()
-                    .filter(|node| node.owns_element(self.root, id))
-                    .map(|node| (*node_id, node))
-            })
-            .collect::<Vec<_>>();
-        for (node_id, node) in owned {
-            node.dispose(self.root);
-            self.nodes.remove(&node_id);
-            self.queued_nodes.remove(&node_id);
-            self.node_order.retain(|queued| *queued != node_id);
+        if let Some(owned) = self.owned_nodes.remove(&id) {
+            for node_id in std::iter::once(owned.first).chain(owned.additional) {
+                let node = self.nodes.get_mut(&node_id).and_then(|entry| {
+                    // The owner group is gone even if the live effect moved
+                    // to another runtime or has already been dropped.
+                    if entry.owner == Some(id) {
+                        entry.owner = None;
+                    }
+                    entry.node.upgrade()
+                });
+                // An effect can move to another runtime or be explicitly
+                // disposed after registration. Revalidate its live binding
+                // before disposing it, as the previous full scan did.
+                if let Some(node) = node
+                    && node.owns_element(self.root, id)
+                {
+                    node.dispose(self.root);
+                    self.nodes.remove(&node_id);
+                    if self.queued_nodes.remove(&node_id) {
+                        self.node_order.retain(|queued| *queued != node_id);
+                    }
+                }
+            }
         }
         self.queued.remove(&id);
         #[cfg(feature = "devtools")]
@@ -276,20 +386,21 @@ impl ReactiveQueue {
     }
 
     pub(crate) fn clear(&mut self) {
-        // Focus-only builders do not appear in `dependencies`; include their
-        // owner IDs so closing a window drops every subscription token too.
-        let mut ids: HashSet<_> = self.dependencies.keys().copied().collect();
-        ids.extend(self.focus_scopes.keys().copied());
-        let ids: Vec<_> = ids.into_iter().collect();
-        for id in ids {
-            self.refresh(id);
-        }
+        // Clearing both maps wholesale drops every subscription token,
+        // including focus-only owners that have no dependency entry.
+        self.dependencies.clear();
+        self.focus_scopes.clear();
         self.queued.clear();
         self.order.clear();
-        let nodes: Vec<_> = self.nodes.values().filter_map(Weak::upgrade).collect();
+        let nodes: Vec<_> = self
+            .nodes
+            .values()
+            .filter_map(|entry| entry.node.upgrade())
+            .collect();
         self.queued_nodes.clear();
         self.node_order.clear();
         self.nodes.clear();
+        self.owned_nodes.clear();
         for node in nodes {
             node.dispose(self.root);
         }
@@ -363,21 +474,64 @@ impl Drop for BuildScopeGuard {
     }
 }
 
-fn assert_reactive_mutation_allowed() {
+thread_local! {
+    /// Invalidations of signals written while a builder ran, applied at
+    /// the start of the next frame.
+    static DEFERRED_INVALIDATIONS: RefCell<Vec<Box<dyn FnOnce()>>> = const { RefCell::new(Vec::new()) };
+    /// Build owners already reported for a write during their build.
+    static REPORTED_BUILD_WRITES: RefCell<std::collections::HashSet<Option<ElementId>>> =
+        RefCell::new(std::collections::HashSet::new());
+}
+
+/// Whether a reactive write happens while a builder runs. Builders must stay
+/// free of side effects, but like Flutter's `setState` during build, a
+/// stray write is reported (once per build owner) instead of closing the
+/// application: the value changes at once and its dependents rebuild in
+/// the next frame.
+fn reactive_mutation_in_build() -> bool {
     incular_core::reactivity::assert_mutation_allowed();
     BUILD_SCOPE.with(|scope| {
         let current = scope.borrow();
         let Some(scope) = current.as_ref() else {
-            return;
+            return false;
         };
-        let owner = scope.element.map_or_else(
-            || "the application root".to_owned(),
-            |id| format!("element {id:?}"),
-        );
-        panic!(
-            "Incular reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, or Action"
-        );
-    });
+        let first =
+            REPORTED_BUILD_WRITES.with(|reported| reported.borrow_mut().insert(scope.element));
+        if first {
+            let owner = scope.element.map_or_else(
+                || "the application root".to_owned(),
+                |id| format!("element {id:?}"),
+            );
+            tracing::error!(owner = %owner, "reactive state was mutated while building");
+            eprintln!(
+                "Incular error: reactive state was mutated while building {owner}; move the mutation to an event callback, Effect, Action or `scheduler::add_post_frame_callback`. The write applies and its dependents rebuild next frame."
+            );
+        }
+        true
+    })
+}
+
+/// Queues a deferred invalidation for the next frame.
+fn defer_invalidation(invalidate: impl FnOnce() + 'static) {
+    DEFERRED_INVALIDATIONS.with(|queue| queue.borrow_mut().push(Box::new(invalidate)));
+}
+
+/// Whether writes made during a build still wait to invalidate their
+/// dependents.
+pub(crate) fn has_deferred_invalidations() -> bool {
+    DEFERRED_INVALIDATIONS
+        .try_with(|queue| !queue.borrow().is_empty())
+        .unwrap_or(false)
+}
+
+/// Applies the invalidations deferred from writes made during a build.
+pub(crate) fn flush_deferred_invalidations() {
+    let pending = DEFERRED_INVALIDATIONS
+        .try_with(|queue| std::mem::take(&mut *queue.borrow_mut()))
+        .unwrap_or_default();
+    for invalidate in pending {
+        invalidate();
+    }
 }
 
 #[cfg(feature = "devtools")]
@@ -426,6 +580,16 @@ impl<T> Dependency for SignalInner<T> {
     }
 }
 /// Shared state. A read in a registered builder subscribes that Element.
+/// A writable signal cannot be aliased with a less restrictive value type.
+///
+/// ```compile_fail
+/// use incular_runtime::Signal;
+///
+/// fn shorten<'a>(original: Signal<&'static str>, short: &'a str) {
+///     let alias: Signal<&'a str> = original;
+///     alias.set(short);
+/// }
+/// ```
 #[derive(Clone)]
 pub struct Signal<T> {
     inner: Rc<SignalInner<T>>,
@@ -496,13 +660,12 @@ impl<T: 'static> Signal<T> {
     where
         T: std::fmt::Debug + 'static,
     {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-        let id = self.inner.dev_signal_id.get().unwrap_or_else(|| {
-            NEXT_ID
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-                .expect("DevTools signal identity space exhausted")
-        });
+        static NEXT_ID: IdGenerator = IdGenerator::new();
+        let id = self
+            .inner
+            .dev_signal_id
+            .get()
+            .unwrap_or_else(|| NEXT_ID.next());
         self.inner.dev_signal_id.set(Some(id));
         *self.inner.dev_name.borrow_mut() = Some(name.to_owned());
         *self.inner.dev_summarize.borrow_mut() = Some(Box::new(|value: &T| truncate_debug(value)));
@@ -608,7 +771,7 @@ impl<T: 'static> Signal<T> {
     where
         T: PartialEq,
     {
-        assert_reactive_mutation_allowed();
+        let in_build = reactive_mutation_in_build();
         if *self.inner.value.borrow() == value {
             return false;
         }
@@ -631,7 +794,7 @@ impl<T: 'static> Signal<T> {
         if old_summary.is_some() || new_summary.is_some() {
             *self.inner.dev_last_write.borrow_mut() = (old_summary, new_summary);
         }
-        self.enqueue_dependents();
+        self.invalidate_dependents(in_build);
         true
     }
     pub fn dependent_count(&self) -> usize {
@@ -644,11 +807,15 @@ impl<T: 'static> Signal<T> {
     {
         self.inner.value.borrow().clone()
     }
+    pub(crate) fn with_untracked<R>(&self, read: impl FnOnce(&T) -> R) -> R {
+        read(&self.inner.value.borrow())
+    }
+
     /// Mutates the value once and schedules only the Elements that read it.
     ///
     /// See [`Signal::set`] for the builder-side-effect rule.
     pub fn update(&self, update: impl FnOnce(&mut T)) {
-        assert_reactive_mutation_allowed();
+        let in_build = reactive_mutation_in_build();
         #[cfg(feature = "devtools")]
         let old_summary = self
             .inner
@@ -669,7 +836,7 @@ impl<T: 'static> Signal<T> {
                 *self.inner.dev_last_write.borrow_mut() = (old_summary, new_summary);
             }
         }
-        self.enqueue_dependents();
+        self.invalidate_dependents(in_build);
     }
 
     /// Mutates the value and invalidates dependents only when the value
@@ -679,7 +846,7 @@ impl<T: 'static> Signal<T> {
     where
         T: Clone + PartialEq,
     {
-        assert_reactive_mutation_allowed();
+        let in_build = reactive_mutation_in_build();
         let previous = self.inner.value.borrow().clone();
         #[cfg(feature = "devtools")]
         let old_summary = self
@@ -704,8 +871,21 @@ impl<T: 'static> Signal<T> {
                 *self.inner.dev_last_write.borrow_mut() = (old_summary, new_summary);
             }
         }
-        self.enqueue_dependents();
+        self.invalidate_dependents(in_build);
         true
+    }
+
+    /// Notifies dependents now, or at the next frame for a write made
+    /// while building.
+    fn invalidate_dependents(&self, in_build: bool) {
+        if in_build {
+            let signal = Self {
+                inner: self.inner.clone(),
+            };
+            defer_invalidation(move || signal.enqueue_dependents());
+        } else {
+            self.enqueue_dependents();
+        }
     }
 
     fn enqueue_dependents(&self) {
@@ -786,4 +966,38 @@ pub struct SignalRegistration {
     pub last_write: Rc<dyn Fn() -> (Option<String>, Option<String>)>,
     #[cfg(feature = "devtools")]
     pub apply_edit: Rc<dyn Fn(&incular_devtools_protocol::EditableValue) -> bool>,
+}
+
+/// A `Signal<bool>` as a motion condition: the motion node subscribes to the
+/// signal directly, so changes retarget poses without rebuilding.
+impl From<&Signal<bool>> for incular_widgets::motion::Cond {
+    fn from(signal: &Signal<bool>) -> Self {
+        let reader = signal.clone();
+        incular_widgets::motion::Cond::live(signal.inner.value.source().clone(), move || {
+            reader.get_untracked()
+        })
+    }
+}
+
+impl From<Signal<bool>> for incular_widgets::motion::Cond {
+    fn from(signal: Signal<bool>) -> Self {
+        Self::from(&signal)
+    }
+}
+
+/// A `Signal<f32>` as an `.animate()` playhead (0 to 1): the timeline follows
+/// the signal without rebuilding.
+impl From<&Signal<f32>> for incular_widgets::motion::Progress {
+    fn from(signal: &Signal<f32>) -> Self {
+        let reader = signal.clone();
+        incular_widgets::motion::Progress::live(signal.inner.value.source().clone(), move || {
+            reader.get_untracked()
+        })
+    }
+}
+
+impl From<Signal<f32>> for incular_widgets::motion::Progress {
+    fn from(signal: Signal<f32>) -> Self {
+        Self::from(&signal)
+    }
 }

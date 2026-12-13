@@ -181,7 +181,7 @@ impl From<MenuBar> for Widget {
         let value = Rc::new(value);
         Widget::from(incular_widgets::Builder::new(move |context| {
             let theme = current_control_theme(context);
-            let children = if let Some(style) = value.item_style.clone() {
+            let children = if let Some(style) = &value.item_style {
                 value
                     .children
                     .iter()
@@ -236,10 +236,8 @@ impl From<MenuBar> for Widget {
                     ..SemanticState::default()
                 }),
             );
-            if let Some(cursor) = style.mouse_cursor.as_deref() {
-                MouseRegion::new(material)
-                    .cursor(incular_controls::styles::mouse_cursor_from_name(cursor))
-                    .into()
+            if let Some(cursor) = style.mouse_cursor {
+                MouseRegion::new(material).cursor(cursor).into()
             } else {
                 material
             }
@@ -292,9 +290,20 @@ pub struct MenuItemButton {
         )
     )]
     on_hover: Option<Rc<dyn Fn(bool) + 'static>>,
+    #[builder(default, setter(strip_option))]
+    shortcut: Option<incular_widgets::SingleActivator>,
 }
 
 impl MenuItemButton {
+    /// Shows the shortcut that triggers this item (Flutter's
+    /// `MenuItemButton.shortcut`). Like Flutter, this only labels the item:
+    /// register the shortcut itself with `Shortcuts` or `CallbackShortcuts`.
+    #[must_use]
+    pub fn shortcut(mut self, shortcut: incular_widgets::SingleActivator) -> Self {
+        self.shortcut = Some(shortcut);
+        self
+    }
+
     #[must_use]
     pub fn new(child: impl Into<Widget>) -> Self {
         Self {
@@ -309,6 +318,7 @@ impl MenuItemButton {
             style: None,
             on_pressed: None,
             on_hover: None,
+            shortcut: None,
         }
     }
 
@@ -393,22 +403,47 @@ impl MenuItemButton {
         context: &incular_widgets::BuildContext<'_>,
         close: Option<Rc<dyn Fn(TransientDismissReason) + 'static>>,
     ) -> Widget {
-        let mut children = Vec::with_capacity(3);
-        if let Some(icon) = &self.leading_icon {
-            children.push(icon.clone());
-        }
-        children.push(self.child.clone());
-        if let Some(icon) = &self.trailing_icon {
-            children.push(icon.clone());
-        }
-        let content: Widget = if self.leading_icon.is_none() && self.trailing_icon.is_none() {
+        let mut content: Widget = if self.leading_icon.is_none() && self.trailing_icon.is_none() {
             self.child.clone()
         } else {
+            let mut children = Vec::with_capacity(3);
+            if let Some(icon) = &self.leading_icon {
+                children.push(icon.clone());
+            }
+            children.push(self.child.clone());
+            if let Some(icon) = &self.trailing_icon {
+                children.push(icon.clone());
+            }
             Row::new(children)
                 .spacing(8.0)
                 .cross_axis_alignment(CrossAxisAlignment::Center)
                 .into()
         };
+        if let Some(shortcut) = &self.shortcut {
+            // `_MenuItemLabel`: the shortcut's label trails the item,
+            // `max(4, 12 + 2 * density.horizontal)` after it.
+            let theme = crate::Theme::of(context);
+            let platform = theme
+                .as_ref()
+                .map_or_else(incular_config::TargetPlatform::host, |theme| {
+                    theme.core().platform
+                });
+            let density = theme
+                .as_ref()
+                .map_or(0.0, |theme| theme.core().visual_density.horizontal);
+            let padding = (12.0 + density * 2.0).max(4.0);
+            content = Row::new([
+                content,
+                incular_widgets::Padding::new(
+                    EdgeInsets::from_ltrb(padding, 0.0, 0.0, 0.0),
+                    Text::new(super::accelerators::shortcut_label(shortcut, platform)),
+                )
+                .into(),
+            ])
+            .main_axis_alignment(incular_widgets::MainAxisAlignment::SpaceBetween)
+            .cross_axis_alignment(CrossAxisAlignment::Center)
+            .into();
+        }
         let semantic_label = self
             .semantics_label
             .clone()
@@ -419,12 +454,12 @@ impl MenuItemButton {
         let menus = context.depend_on_shared::<MenuComponentThemes>();
         let inherited_button = menus
             .as_ref()
-            .and_then(|menus| menus.menu_button_theme.style.clone());
+            .and_then(|menus| menus.menu_button_theme.style.as_ref());
         let mut style = self
             .style
             .clone()
             .unwrap_or_else(|| ButtonStyle::new().variant(ButtonVariant::Ghost));
-        if let Some(inherited) = inherited_button.as_ref() {
+        if let Some(inherited) = inherited_button {
             style = style.merge(inherited);
         }
         if let Some(menus) = menus.as_ref()
@@ -439,21 +474,32 @@ impl MenuItemButton {
         if style.padding.is_none() {
             style = style.padding(EdgeInsets::symmetric(12.0, 6.0));
         }
-        let mut button = ControlButton::with_child(content)
-            .style(style)
-            .enabled(self.enabled);
-
         let on_pressed = self.on_pressed.clone();
         let close_on_activate = self.close_on_activate;
-        if on_pressed.is_some() || (close_on_activate && close.is_some()) {
-            button = button.on_click(move || {
-                if close_on_activate && let Some(close) = close.as_ref() {
-                    close(TransientDismissReason::ExplicitSelection);
-                }
-                if let Some(callback) = on_pressed.as_ref() {
-                    callback();
-                }
-            });
+        let activate: Option<Rc<dyn Fn()>> =
+            if on_pressed.is_some() || (close_on_activate && close.is_some()) {
+                Some(Rc::new(move || {
+                    if close_on_activate && let Some(close) = close.as_ref() {
+                        close(TransientDismissReason::ExplicitSelection);
+                    }
+                    if let Some(callback) = on_pressed.as_ref() {
+                        callback();
+                    }
+                }))
+            } else {
+                None
+            };
+        let mut button = ControlButton::with_child(
+            super::accelerators::MenuAcceleratorCallbackBinding {
+                on_invoke: activate.clone().filter(|_| self.enabled),
+                has_submenu: false,
+            }
+            .wrap(content.clone()),
+        )
+        .style(style)
+        .enabled(self.enabled);
+        if let Some(activate) = activate {
+            button = button.on_click(move || activate());
         }
 
         // Menu rows are materialized by an already-deferred menu builder. Build
@@ -639,10 +685,11 @@ impl SubmenuButton {
 
 impl From<SubmenuButton> for Widget {
     fn from(value: SubmenuButton) -> Self {
-        let mut row = Row::new([value.child.clone()]).spacing(8.0);
-        if let Some(icon) = value.leading_icon.clone() {
-            row = Row::new([icon, value.child.clone()]).spacing(8.0);
+        let mut row = match value.leading_icon {
+            Some(icon) => Row::new([icon, value.child]),
+            None => Row::new([value.child]),
         }
+        .spacing(8.0);
         if let Some(icon) = value.trailing_icon.clone().or(value.submenu_icon.clone()) {
             row = Row::new([row.into(), icon]).spacing(8.0);
         }
@@ -664,6 +711,14 @@ impl From<SubmenuButton> for Widget {
         if let Some(on_close) = value.on_close {
             anchor = anchor.on_close(move || on_close());
         }
-        anchor.into()
+        // A `MenuAcceleratorLabel` in the button opens the submenu.
+        let controller = value.controller.clone();
+        super::accelerators::MenuAcceleratorCallbackBinding {
+            on_invoke: value
+                .enabled
+                .then(|| Rc::new(move || controller.open()) as Rc<dyn Fn()>),
+            has_submenu: true,
+        }
+        .wrap(anchor)
     }
 }

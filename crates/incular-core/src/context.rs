@@ -4,24 +4,20 @@
 //! [`ConsumerId`] with an element and use [`BuildContext::take_dirty`] to
 //! enqueue it; core only records dependencies and reports invalidation.
 
+use crate::IdGenerator;
 use std::{
     any::{Any, TypeId},
-    cell::{Cell, RefCell},
-    collections::{HashMap, HashSet},
+    cell::{Cell, OnceCell, RefCell},
     fmt,
     rc::{Rc, Weak},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-static NEXT_CONSUMER: AtomicU64 = AtomicU64::new(1);
-static NEXT_ENVIRONMENT: AtomicU64 = AtomicU64::new(1);
-use crate::reactivity::{DependencySource, Subscription, TrackingGuard};
-
-fn next_identity(counter: &AtomicU64, label: &'static str) -> u64 {
-    counter
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-        .unwrap_or_else(|_| panic!("{label} identity space exhausted"))
-}
+static NEXT_CONSUMER: IdGenerator = IdGenerator::new();
+static NEXT_ENVIRONMENT: IdGenerator = IdGenerator::new();
+use crate::fast_hash::{FastHashMap, FastHashSet};
+use crate::reactivity::{
+    DependencySource, SourceRegistration, SubscriptionObserver, TrackingGuard,
+};
 
 fn next_revision(revision: u64) -> u64 {
     revision
@@ -34,15 +30,80 @@ enum DependencyKey {
     Environment { environment: u64, type_id: TypeId },
 }
 
+// These maps are keyed by process-local identities and are read and written
+// for every element a tree mounts, rebuilds or unmounts.
+struct ConsumerSubscriptions {
+    observer: SubscriptionObserver,
+    sources: ObservedSources,
+}
+
+type Projections = smallvec::SmallVec<[(TypeId, ConsumerSubscriptions); 1]>;
+
+type SourceEntry = (u64, SourceRegistration);
+
+enum ObservedSources {
+    Few(smallvec::SmallVec<[SourceEntry; 1]>),
+    Many(FastHashMap<u64, SourceRegistration>),
+}
+
+impl ObservedSources {
+    fn record(&mut self, source: &DependencySource, observer: &SubscriptionObserver) {
+        let id = source.id();
+        if let Self::Few(entries) = self {
+            if entries.iter().any(|(key, _)| *key == id) {
+                return;
+            }
+            if entries.len() < 8 {
+                entries.push((id, observer.register(source)));
+                return;
+            }
+            *self = Self::Many(entries.drain(..).collect());
+        }
+        if let Self::Many(entries) = self {
+            entries
+                .entry(id)
+                .or_insert_with(|| observer.register(source));
+        }
+    }
+
+    fn contains(&self, source: u64) -> bool {
+        match self {
+            Self::Few(entries) => entries.iter().any(|(id, _)| *id == source),
+            Self::Many(entries) => entries.contains_key(&source),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Few(entries) => entries.len(),
+            Self::Many(entries) => entries.len(),
+        }
+    }
+
+    fn into_each(self, mut remove: impl FnMut(SourceEntry)) {
+        match self {
+            Self::Few(entries) => entries.into_iter().for_each(&mut remove),
+            Self::Many(entries) => entries.into_iter().for_each(remove),
+        }
+    }
+}
+
 #[derive(Default)]
-struct TrackerInner {
-    dependencies: RefCell<HashMap<ConsumerId, HashMap<u64, Subscription>>>,
-    sources: RefCell<HashMap<DependencyKey, DependencySource>>,
+pub(crate) struct TrackerInner {
+    dependencies: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
+    // Pinned inherited subscriptions survive a rebuild of the same element,
+    // but are cleared on context rebind or unmount. Only opt-in readers pay
+    // storage for these edges.
+    retained_inherited: RefCell<FastHashMap<ConsumerId, smallvec::SmallVec<[DependencyKey; 1]>>>,
+    pinned_sources: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
+    inherited_projections: RefCell<FastHashMap<ConsumerId, Projections>>,
+    sources: RefCell<FastHashMap<DependencyKey, DependencySource>>,
     /// Environment source keys by source id, so clearing a consumer prunes
     /// only the sources it observed instead of scanning all of them.
-    source_keys: RefCell<HashMap<u64, DependencyKey>>,
-    dirty: RefCell<HashSet<ConsumerId>>,
-    owners: RefCell<HashMap<ConsumerId, Weak<ConsumerOwner>>>,
+    source_keys: RefCell<FastHashMap<u64, DependencyKey>>,
+    dirty: RefCell<FastHashSet<ConsumerId>>,
+    on_first_dirty: OnceCell<Box<dyn Fn()>>,
+    owners: RefCell<FastHashMap<ConsumerId, Weak<ConsumerOwner>>>,
 }
 impl TrackerInner {
     fn owner(self: &Rc<Self>, consumer: ConsumerId) -> Rc<ConsumerOwner> {
@@ -58,9 +119,8 @@ impl TrackerInner {
         owner
     }
 
-    fn record(self: &Rc<Self>, consumer: ConsumerId, dependency: DependencyKey) {
-        let source = self
-            .sources
+    fn environment_source(&self, dependency: DependencyKey) -> DependencySource {
+        self.sources
             .borrow_mut()
             .entry(dependency)
             .or_insert_with(|| {
@@ -70,36 +130,127 @@ impl TrackerInner {
                     .insert(source.id(), dependency);
                 source
             })
-            .clone();
-        self.record_source(consumer, source);
+            .clone()
     }
-    fn record_source(self: &Rc<Self>, consumer: ConsumerId, source: DependencySource) {
-        let mut dependencies = self.dependencies.borrow_mut();
-        dependencies
-            .entry(consumer)
-            .or_default()
-            .entry(source.id())
-            .or_insert_with(|| {
-                let weak = Rc::downgrade(self);
-                source.subscribe(consumer, move || {
-                    if let Some(tracker) = weak.upgrade() {
-                        tracker.dirty.borrow_mut().insert(consumer);
-                    }
-                })
-            });
+
+    fn record(self: &Rc<Self>, consumer: ConsumerId, dependency: DependencyKey) {
+        self.record_source(consumer, self.environment_source(dependency));
     }
-    fn clear(&self, consumer: ConsumerId) {
-        self.dirty.borrow_mut().remove(&consumer);
-        let Some(subscriptions) = self.dependencies.borrow_mut().remove(&consumer) else {
+
+    fn record_projection(
+        self: &Rc<Self>,
+        consumer: ConsumerId,
+        projection: TypeId,
+        keys: &[DependencyKey],
+        environment: &Rc<Environment>,
+        initial: bool,
+        project: impl Fn(&Environment) -> bool + 'static,
+    ) {
+        if keys.is_empty() {
             return;
-        };
-        let ids: Vec<u64> = subscriptions.keys().copied().collect();
-        // Dropping the subscriptions unsubscribes them; an environment
-        // source nobody observes any more is then released.
-        drop(subscriptions);
+        }
+        let mut groups = self.inherited_projections.borrow_mut();
+        let entries = groups.entry(consumer).or_default();
+        if entries.iter().any(|(id, _)| *id == projection) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let origin = Rc::downgrade(environment);
+        let current = Cell::new(initial);
+        let observer = SubscriptionObserver::new(consumer, move || {
+            let Some(environment) = origin.upgrade() else {
+                return;
+            };
+            let next = project(&environment);
+            if next != current.replace(next)
+                && let Some(tracker) = weak.upgrade()
+            {
+                tracker.mark_dirty(consumer);
+            }
+        });
+        let mut sources = ObservedSources::Few(smallvec::SmallVec::new());
+        for &key in keys {
+            sources.record(&self.environment_source(key), &observer);
+        }
+        entries.push((projection, ConsumerSubscriptions { observer, sources }));
+    }
+
+    pub(crate) fn record_source(self: &Rc<Self>, consumer: ConsumerId, source: DependencySource) {
+        self.record_source_in(&self.dependencies, consumer, &source);
+    }
+
+    fn record_source_in(
+        self: &Rc<Self>,
+        subscriptions: &RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
+        consumer: ConsumerId,
+        source: &DependencySource,
+    ) {
+        let mut subscriptions = subscriptions.borrow_mut();
+        let subscriptions = subscriptions.entry(consumer).or_insert_with(|| {
+            let weak = Rc::downgrade(self);
+            ConsumerSubscriptions {
+                observer: SubscriptionObserver::new(consumer, move || {
+                    if let Some(tracker) = weak.upgrade() {
+                        tracker.mark_dirty(consumer);
+                    }
+                }),
+                sources: ObservedSources::Few(smallvec::SmallVec::new()),
+            }
+        });
+        subscriptions
+            .sources
+            .record(source, &subscriptions.observer);
+    }
+    fn retain_inherited(self: &Rc<Self>, consumer: ConsumerId, dependency: DependencyKey) {
+        let mut retained = self.retained_inherited.borrow_mut();
+        let keys = retained.entry(consumer).or_default();
+        if !keys.contains(&dependency) {
+            keys.push(dependency);
+        }
+        drop(retained);
+        self.record(consumer, dependency);
+    }
+
+    fn recollect(self: &Rc<Self>, consumer: ConsumerId) {
+        self.clear_sources(consumer);
+        if !self.retained_inherited.borrow().is_empty() {
+            let retained = self.retained_inherited.borrow();
+            if let Some(keys) = retained.get(&consumer) {
+                for &key in keys {
+                    self.record(consumer, key);
+                }
+            }
+        }
+    }
+
+    fn clear(&self, consumer: ConsumerId) {
+        if !self.retained_inherited.borrow().is_empty() {
+            self.retained_inherited.borrow_mut().remove(&consumer);
+        }
+        if let Some(subscriptions) = self.pinned_sources.borrow_mut().remove(&consumer) {
+            self.release_sources(subscriptions);
+        }
+        self.clear_sources(consumer);
+    }
+
+    fn clear_sources(&self, consumer: ConsumerId) {
+        self.dirty.borrow_mut().remove(&consumer);
+        if let Some(subscriptions) = self.dependencies.borrow_mut().remove(&consumer) {
+            self.release_sources(subscriptions);
+        }
+        if let Some(groups) = self.inherited_projections.borrow_mut().remove(&consumer) {
+            for (_, subscriptions) in groups {
+                self.release_sources(subscriptions);
+            }
+        }
+    }
+
+    fn release_sources(&self, subscriptions: ConsumerSubscriptions) {
+        drop(subscriptions.observer);
         let mut sources = self.sources.borrow_mut();
         let mut keys = self.source_keys.borrow_mut();
-        for id in ids {
+        subscriptions.sources.into_each(|(id, registration)| {
+            drop(registration);
             if let Some(key) = keys.get(&id).copied()
                 && sources
                     .get(&key)
@@ -108,7 +259,7 @@ impl TrackerInner {
                 sources.remove(&key);
                 keys.remove(&id);
             }
-        }
+        });
     }
     fn invalidate(&self, dependency: DependencyKey) {
         let source = self.sources.borrow().get(&dependency).cloned();
@@ -116,12 +267,62 @@ impl TrackerInner {
             source.notify();
         }
     }
-    fn dependency_count(&self, consumer: ConsumerId) -> usize {
+    fn observes_environment(&self, consumer: ConsumerId, key: DependencyKey) -> bool {
+        let Some(source) = self.sources.borrow().get(&key).map(DependencySource::id) else {
+            return false;
+        };
         self.dependencies
             .borrow()
             .get(&consumer)
-            .map_or(0, HashMap::len)
+            .is_some_and(|group| group.sources.contains(source))
+            || self
+                .pinned_sources
+                .borrow()
+                .get(&consumer)
+                .is_some_and(|group| group.sources.contains(source))
+            || self
+                .inherited_projections
+                .borrow()
+                .get(&consumer)
+                .is_some_and(|groups| {
+                    groups
+                        .iter()
+                        .any(|(_, group)| group.sources.contains(source))
+                })
     }
+
+    fn dependency_count(&self, consumer: ConsumerId) -> usize {
+        let direct = self
+            .dependencies
+            .borrow()
+            .get(&consumer)
+            .map_or(0, |group| group.sources.len());
+        direct
+            + self
+                .pinned_sources
+                .borrow()
+                .get(&consumer)
+                .map_or(0, |group| group.sources.len())
+            + self
+                .inherited_projections
+                .borrow()
+                .get(&consumer)
+                .map_or(0, |groups| {
+                    groups.iter().map(|(_, group)| group.sources.len()).sum()
+                })
+    }
+    fn mark_dirty(&self, consumer: ConsumerId) {
+        let first = {
+            let mut dirty = self.dirty.borrow_mut();
+            let first = dirty.is_empty();
+            dirty.insert(consumer);
+            first
+        };
+        if first && let Some(notify) = self.on_first_dirty.get() {
+            notify();
+        }
+    }
+
     fn is_dirty(&self, consumer: ConsumerId) -> bool {
         self.dirty.borrow().contains(&consumer)
     }
@@ -149,25 +350,25 @@ impl Drop for ConsumerOwner {
 struct Environment {
     id: u64,
     parent: Option<Rc<Environment>>,
-    values: RefCell<HashMap<TypeId, Rc<dyn Any>>>,
+    values: RefCell<FastHashMap<TypeId, Rc<dyn Any>>>,
     revision: Cell<u64>,
 }
 
 impl Environment {
     fn root() -> Rc<Self> {
         Rc::new(Self {
-            id: next_identity(&NEXT_ENVIRONMENT, "environment"),
+            id: NEXT_ENVIRONMENT.next(),
             parent: None,
-            values: RefCell::new(HashMap::new()),
+            values: RefCell::default(),
             revision: Cell::new(0),
         })
     }
 
     fn child(parent: &Rc<Self>) -> Rc<Self> {
         Rc::new(Self {
-            id: next_identity(&NEXT_ENVIRONMENT, "environment"),
+            id: NEXT_ENVIRONMENT.next(),
             parent: Some(parent.clone()),
-            values: RefCell::new(HashMap::new()),
+            values: RefCell::default(),
             revision: Cell::new(0),
         })
     }
@@ -186,7 +387,7 @@ pub struct ConsumerId(u64);
 impl ConsumerId {
     #[must_use]
     pub fn new() -> Self {
-        Self(next_identity(&NEXT_CONSUMER, "context consumer"))
+        Self(NEXT_CONSUMER.next())
     }
 
     #[must_use]
@@ -296,6 +497,14 @@ impl BuildContext {
         }
     }
 
+    /// Whether both consumers resolve inherited values from the same scope.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn shares_environment_with(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.environment, &other.environment)
+            && Rc::ptr_eq(&self.tracker, &other.tracker)
+    }
+
     /// Creates an explicit inherited lookup boundary for another consumer.
     /// Values above this point are not visible, while dependency invalidation
     /// remains in the same retained-tree tracker.
@@ -350,14 +559,45 @@ impl BuildContext {
     /// subscribed to this exact retained environment/type key.
     #[doc(hidden)]
     pub fn set_erased(&self, type_id: TypeId, value: Rc<dyn Any>) {
+        self.replace_erased(type_id, value, true);
+    }
+
+    /// Replaces several local type-erased values at once, like
+    /// [`Self::set_erased`] for each, growing the environment only once.
+    #[doc(hidden)]
+    pub fn set_erased_all(&self, values: &[(TypeId, Rc<dyn Any>)]) {
+        {
+            let mut stored = self.environment.values.borrow_mut();
+            stored.reserve(values.len());
+            for (type_id, value) in values {
+                stored.insert(*type_id, value.clone());
+            }
+        }
+        self.environment
+            .revision
+            .set(next_revision(self.environment.revision.get()));
+        for &(type_id, _) in values {
+            self.tracker.invalidate(DependencyKey::Environment {
+                environment: self.environment.id,
+                type_id,
+            });
+        }
+    }
+
+    /// Replaces a provider's stored value and optionally invalidates its
+    /// existing consumers. Future reads always see the replacement.
+    #[doc(hidden)]
+    pub fn replace_erased(&self, type_id: TypeId, value: Rc<dyn Any>, notify: bool) {
         self.environment.values.borrow_mut().insert(type_id, value);
         self.environment
             .revision
             .set(next_revision(self.environment.revision.get()));
-        self.tracker.invalidate(DependencyKey::Environment {
-            environment: self.environment.id,
-            type_id,
-        });
+        if notify {
+            self.tracker.invalidate(DependencyKey::Environment {
+                environment: self.environment.id,
+                type_id,
+            });
+        }
     }
 
     /// Inserts or replaces a value in this environment. Existing consumers
@@ -449,28 +689,97 @@ impl BuildContext {
             .and_then(|(_, value)| value.downcast::<T>().ok())
     }
 
+    #[doc(hidden)]
+    pub fn inherited_provider<T: Any>(&self) -> Option<(u64, Rc<T>)> {
+        let (owner, value) = self.lookup_value(TypeId::of::<T>())?;
+        Some((owner, value.downcast().ok()?))
+    }
+
+    #[doc(hidden)]
+    pub fn inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+        self.bounded_inherited_provider::<T, Stop>(false)
+    }
+
+    #[doc(hidden)]
+    pub fn root_inherited_provider_before<T: Any, Stop: Any>(&self) -> Option<(u64, Rc<T>)> {
+        self.bounded_inherited_provider::<T, Stop>(true)
+    }
+
+    fn bounded_inherited_provider<T: Any, Stop: Any>(&self, root: bool) -> Option<(u64, Rc<T>)> {
+        let stop = TypeId::of::<Stop>();
+        let target = TypeId::of::<T>();
+        let mut current = Some(self.environment.as_ref());
+        let mut result = None;
+        while let Some(environment) = current {
+            let values = environment.values.borrow();
+            if values.contains_key(&stop) {
+                break;
+            }
+            if let Some(value) = values.get(&target)
+                && let Ok(value) = value.clone().downcast::<T>()
+            {
+                result = Some((environment.id, value));
+                if !root {
+                    break;
+                }
+            }
+            current = environment.parent.as_deref();
+        }
+        result
+    }
+
+    #[doc(hidden)]
+    pub fn depend_before<T: Any, Stop: Any>(&self) -> Option<Rc<T>> {
+        // Like Flutter, a bounded dependent observes the scope marker
+        // even when the actual value is missing or lies above it.
+        self.record_environment(TypeId::of::<Stop>());
+        let (environment, value) = self.inherited_provider_before::<T, Stop>()?;
+        self.record_environment_at(environment, TypeId::of::<T>());
+        Some(value)
+    }
+
     fn record_environment(&self, type_id: TypeId) {
         let environment = self
             .lookup_value(type_id)
             .map_or(self.environment.id, |(environment, _)| environment);
-        with_active_scope(|scope| {
-            scope.tracker.record(
-                scope.consumer,
-                DependencyKey::Environment {
-                    environment,
-                    type_id,
-                },
-            );
-        })
-        .unwrap_or_else(|| {
-            self.tracker.record(
+        self.record_environment_at(environment, type_id);
+    }
+
+    fn record_environment_at(&self, environment: u64, type_id: TypeId) {
+        let key = DependencyKey::Environment {
+            environment,
+            type_id,
+        };
+        with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
+            .unwrap_or_else(|| self.tracker.record(self.consumer, key));
+    }
+
+    /// Tests a subscription to one exact, typed environment provider without
+    /// creating a source or a registration.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observes_inherited_provider<T: Any>(&self, environment: u64) -> bool {
+        let key = DependencyKey::Environment {
+            environment,
+            type_id: TypeId::of::<T>(),
+        };
+        with_active_scope(|scope| scope.tracker.observes_environment(scope.consumer, key))
+            .unwrap_or_else(|| self.tracker.observes_environment(self.consumer, key))
+    }
+
+    /// Inspects one retained consumer's subscription to a provider's local
+    /// environment, without reading the value or introducing dependencies.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn observes_local_provider(&self, provider: &Self, type_id: TypeId) -> bool {
+        Rc::ptr_eq(&self.tracker, &provider.tracker)
+            && self.tracker.observes_environment(
                 self.consumer,
                 DependencyKey::Environment {
-                    environment,
+                    environment: provider.environment.id,
                     type_id,
                 },
             )
-        });
     }
 
     /// Reads a value and records the environment lookup as a dependency.
@@ -486,6 +795,169 @@ impl BuildContext {
     pub fn depend_shared<T: Any>(&self) -> Option<Rc<T>> {
         self.record_environment(TypeId::of::<T>());
         self.read_shared()
+    }
+
+    /// Visits matching ancestor providers from nearest to farthest and
+    /// observes only the one that supplies a projected value.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn depend_mapped<T: Any, R>(&self, mut project: impl FnMut(&T) -> Option<R>) -> Option<R> {
+        let mut result = None;
+        self.visit_inherited::<T>(|value, track| {
+            let Some(value) = project(value) else {
+                return true;
+            };
+            track();
+            result = Some(value);
+            false
+        });
+        result
+    }
+
+    /// Visits inherited providers nearest first. The callback can subscribe
+    /// to each exact provider independently and return false to stop.
+    #[doc(hidden)]
+    pub fn visit_inherited<T: Any>(&self, mut visit: impl FnMut(&T, &dyn Fn()) -> bool) {
+        let type_id = TypeId::of::<T>();
+        let mut current = Some(self.environment.as_ref());
+        while let Some(environment) = current {
+            let value = environment.values.borrow().get(&type_id).cloned();
+            if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
+                let track = || {
+                    let key = DependencyKey::Environment {
+                        environment: environment.id,
+                        type_id,
+                    };
+                    with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
+                        .unwrap_or_else(|| self.tracker.record(self.consumer, key));
+                };
+                if !visit(&value, &track) {
+                    return;
+                }
+            }
+            current = environment.parent.as_deref();
+        }
+    }
+
+    /// Identifies the consumer receiving inherited dependencies.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn inherited_dependency_consumer(&self) -> ConsumerId {
+        with_active_scope(|scope| scope.consumer).unwrap_or(self.consumer)
+    }
+
+    /// Observes a provider-owned dependency until this consumer leaves its
+    /// inherited scope, not just until its next build.
+    #[doc(hidden)]
+    pub fn retain_inherited_source(&self, source: &DependencySource) {
+        with_active_scope(|scope| {
+            scope
+                .tracker
+                .record_source_in(&scope.tracker.pinned_sources, scope.consumer, source);
+        })
+        .unwrap_or_else(|| {
+            self.tracker
+                .record_source_in(&self.tracker.pinned_sources, self.consumer, source);
+        });
+    }
+
+    /// Observes inherited values from nearest to farthest until the predicate
+    /// rejects one. The rejected provider is observed too. Unlike ordinary
+    /// build dependencies, the visited providers stay observed across
+    /// rebuilds until this context is cleared or rebound.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn all_retained_inherited<T: Any>(&self, mut accept: impl FnMut(&T) -> bool) -> bool {
+        let type_id = TypeId::of::<T>();
+        let mut current = Some(self.environment.as_ref());
+        let mut outermost = self.environment.as_ref();
+        let mut observed_provider = false;
+        let observe = |environment| {
+            let key = DependencyKey::Environment {
+                environment,
+                type_id,
+            };
+            with_active_scope(|scope| scope.tracker.retain_inherited(scope.consumer, key))
+                .unwrap_or_else(|| self.tracker.retain_inherited(self.consumer, key));
+        };
+        while let Some(environment) = current {
+            outermost = environment;
+            let value = environment.values.borrow().get(&type_id).cloned();
+            if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
+                observed_provider = true;
+                observe(environment.id);
+                if !accept(&value) {
+                    return false;
+                }
+            }
+            current = environment.parent.as_deref();
+        }
+        if !observed_provider {
+            // Reading the default is still an inherited dependency. A keyed
+            // consumer can move below a provider with the same initial value
+            // and must rebuild to subscribe to subsequent changes there.
+            observe(outermost.id);
+        }
+        true
+    }
+
+    /// Observes the conjunction of all flags of this inherited type. Only a
+    /// change of the combined value invalidates the consumer; changing a
+    /// gate hidden by another false gate does not rebuild it.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn all_inherited_filtered<T: Any, P: Fn(&T) -> bool + Copy + 'static>(
+        &self,
+        enabled: P,
+    ) -> bool {
+        let type_id = TypeId::of::<T>();
+        let mut keys = smallvec::SmallVec::<[DependencyKey; 2]>::new();
+        let mut current = Some(self.environment.as_ref());
+        let mut initial = true;
+        while let Some(environment) = current {
+            if let Some(value) = environment
+                .values
+                .borrow()
+                .get(&type_id)
+                .and_then(|value| value.downcast_ref::<T>())
+            {
+                keys.push(DependencyKey::Environment {
+                    environment: environment.id,
+                    type_id,
+                });
+                initial &= enabled(value);
+            }
+            current = environment.parent.as_deref();
+        }
+
+        let project = move |origin: &Environment| {
+            let mut current = Some(origin);
+            while let Some(environment) = current {
+                let values = environment.values.borrow();
+                if values
+                    .get(&type_id)
+                    .and_then(|value| value.downcast_ref::<T>())
+                    .is_some_and(|value| !enabled(value))
+                {
+                    return false;
+                }
+                current = environment.parent.as_deref();
+            }
+            true
+        };
+        let observe = |tracker: &Rc<TrackerInner>, consumer| {
+            tracker.record_projection(
+                consumer,
+                TypeId::of::<(T, P)>(),
+                &keys,
+                &self.environment,
+                initial,
+                project,
+            )
+        };
+        with_active_scope(|scope| observe(&scope.tracker, scope.consumer))
+            .unwrap_or_else(|| observe(&self.tracker, self.consumer));
+        initial
     }
 
     /// Alias for [`BuildContext::depend`], matching reactive UI terminology.
@@ -504,13 +976,11 @@ impl BuildContext {
                 consumer: self.consumer,
             });
         });
-        let tracker = self.tracker.clone();
-        let consumer = self.consumer;
         ContextGuard {
             active: true,
             _owner: self._owner.clone(),
             _read_only: crate::reactivity::ReadOnlyGuard::enter(),
-            _tracking: TrackingGuard::enter(move |source| tracker.record_source(consumer, source)),
+            _tracking: TrackingGuard::enter_context(self.tracker.clone(), self.consumer),
         }
     }
 
@@ -523,7 +993,7 @@ impl BuildContext {
     /// Clears old dependencies, enters the build scope, and invokes the
     /// callback. This is the normal runtime integration point.
     pub fn build<R>(&self, callback: impl FnOnce(&BuildContext) -> R) -> R {
-        self.clear_dependencies();
+        self.tracker.recollect(self.consumer);
         let _guard = self.enter();
         callback(self)
     }
@@ -531,7 +1001,7 @@ impl BuildContext {
     /// Runs a closure in a fresh dependency collection. Use [`BuildContext::build`]
     /// when the callback needs the context as an argument.
     pub fn run<R>(&self, callback: impl FnOnce() -> R) -> R {
-        self.clear_dependencies();
+        self.tracker.recollect(self.consumer);
         let _guard = self.enter();
         callback()
     }
@@ -560,12 +1030,37 @@ impl BuildContext {
         self.tracker.take_dirty(self.consumer)
     }
 
+    /// Registers the retained host's optional notification before mounting
+    /// consumers. Notifies on an empty-to-dirty transition, without draining
+    /// the pending identities or holding the dirty queue across the callback.
+    #[doc(hidden)]
+    pub fn install_dirty_notifier(&self, notify: impl Fn() + 'static) {
+        assert!(
+            self.tracker.on_first_dirty.set(Box::new(notify)).is_ok(),
+            "a retained tracker can only be installed in one host",
+        );
+    }
+
     /// Drains all dirty consumers that share this retained dependency tracker.
     /// Schedulers use this to translate precise inherited-value invalidations
     /// into their own element work queues.
     #[doc(hidden)]
     pub fn take_dirty_consumers(&self) -> Vec<ConsumerId> {
         self.tracker.take_all_dirty()
+    }
+
+    /// Drains only dirty consumers selected by the current build scope.
+    /// The selector must not access this tracker while the drain is active.
+    #[doc(hidden)]
+    pub fn take_dirty_consumers_where(
+        &self,
+        mut keep: impl FnMut(ConsumerId) -> bool,
+    ) -> Vec<ConsumerId> {
+        self.tracker
+            .dirty
+            .borrow_mut()
+            .extract_if(|consumer| keep(*consumer))
+            .collect()
     }
 
     /// Whether this retained dependency tracker currently has invalidated

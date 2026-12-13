@@ -1,6 +1,30 @@
 use incular_devtools_protocol::*;
 
 #[test]
+fn widget_token_preserves_the_full_tree_and_local_address_on_the_wire() {
+    let tree = u64::MAX - 23;
+    let slot = u32::MAX - 5;
+    let generation = u32::MAX - 11;
+    let id = DevWidgetId::from_retained_tree(tree, slot, generation);
+    let content = serde_json::to_value(id).unwrap();
+    let fields = content.as_object().unwrap();
+    assert_eq!(fields.len(), 2);
+    assert!(fields["index"].is_u64() && fields["generation"].is_u64());
+    let decoded: DevWidgetId = serde_json::from_value(content).unwrap();
+    assert_eq!(decoded.retained_tree_parts(), (tree, slot, generation));
+    assert_eq!(decoded.arena_slot(), slot);
+    assert_eq!(DevWidgetId::new(17, 3).arena_slot(), 17);
+    assert_ne!(
+        id,
+        DevWidgetId::from_retained_tree(tree - (1 << 32), slot, generation)
+    );
+    assert_ne!(
+        id,
+        DevWidgetId::from_retained_tree(tree, slot, generation - 1)
+    );
+}
+
+#[test]
 fn unbounded_constraints_round_trip_and_decode_existing_target_json() {
     let constraints = DebugValue::Constraints {
         min_width: 0.,
@@ -323,7 +347,6 @@ fn older_peers_decode_without_new_fields() {
 
 #[test]
 fn protocol_four_property_editor_metadata_round_trips() {
-    assert_eq!(PROTOCOL_VERSION, 4);
     let property = DebugProperty {
         name: "mainAxisAlignment".into(),
         value: DebugValue::Enum("Start".into()),
@@ -391,4 +414,210 @@ fn scalar_and_mode_responses_serialize_inside_the_tagged_envelope() {
     ))
     .unwrap();
     assert_eq!(encoded, r#"{"result":"profiler_mode_set","mode":"basic"}"#);
+}
+
+#[test]
+fn memory_snapshot_adds_process_totals_and_owners_compatibly() {
+    // What a target built before memory breakdowns sends.
+    let legacy: MemorySnapshot = serde_json::from_str(
+        &serde_json::json!({
+            "label": "manual",
+            "counts": ResourceCounts { elements: 3, ..ResourceCounts::default() },
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(legacy.counts.elements, 3);
+    assert_eq!(legacy.process, ProcessMemory::default());
+    assert!(legacy.buckets.is_empty());
+
+    // A snapshot with nothing to attribute stays the size it was.
+    let encoded = serde_json::to_value(&legacy).unwrap();
+    assert!(encoded.get("buckets").is_none(), "{encoded}");
+
+    let snapshot = MemorySnapshot {
+        label: "A".into(),
+        counts: ResourceCounts::default(),
+        process: ProcessMemory {
+            private_bytes: 400 << 20,
+            resident_bytes: 380 << 20,
+            peak_resident_bytes: 410 << 20,
+            heap_live_bytes: Some(50 << 20),
+            heap_peak_bytes: Some(70 << 20),
+            heap_live_allocations: Some(81_000),
+            gpu_allocated_bytes: Some(60 << 20),
+            gpu_reserved_bytes: None,
+            gpu_blocks: 17,
+        },
+        buckets: vec![MemoryBucket {
+            group: memory_groups::RENDERER.into(),
+            name: "Image textures".into(),
+            bytes: 22 << 20,
+            count: 15,
+        }],
+    };
+    let decoded: MemorySnapshot =
+        serde_json::from_str(&serde_json::to_string(&snapshot).unwrap()).unwrap();
+    assert_eq!(decoded, snapshot);
+
+    // A newer target may report process fields this build does not know.
+    let partial: ProcessMemory =
+        serde_json::from_str(r#"{"private_bytes": 7, "future_field": 1}"#).unwrap();
+    assert_eq!(partial.private_bytes, 7);
+    assert_eq!(partial.heap_live_bytes, None);
+}
+
+#[test]
+fn protocol_five_hierarchy_requests_and_payloads_round_trip() {
+    assert_eq!(PROTOCOL_VERSION, 5);
+    let window = DevWindowId::new(1, 1);
+    let node = InspectorNode {
+        id: DevWidgetId::new(4, 2),
+        type_name: "Text".into(),
+        key: None,
+        label: Some("b".into()),
+    };
+    for (body, result, method_name, result_name) in [
+        (
+            RequestMethod::GetParentChain {
+                window,
+                id: node.id,
+            },
+            ResponsePayload::ParentChain {
+                path: vec![InspectorPathNode {
+                    node: node.clone(),
+                    children: Vec::new(),
+                    child_index: None,
+                }],
+            },
+            "get_parent_chain",
+            "parent_chain",
+        ),
+        (
+            RequestMethod::GetChildren {
+                window,
+                id: node.id,
+            },
+            ResponsePayload::Children {
+                nodes: vec![node.clone()],
+            },
+            "get_children",
+            "children",
+        ),
+    ] {
+        for (message, wire_name) in [
+            (
+                Message::Request {
+                    request_id: 65,
+                    body,
+                },
+                method_name,
+            ),
+            (
+                Message::Response {
+                    request_id: 65,
+                    payload: Ok(result),
+                },
+                result_name,
+            ),
+        ] {
+            let json = serde_json::to_string(&message).unwrap();
+            assert!(json.contains(&format!("\"{wire_name}\"")), "{json}");
+            assert_eq!(serde_json::from_str::<Message>(&json).unwrap(), message);
+        }
+    }
+}
+
+#[test]
+fn layout_flex_parent_data_is_optional_and_round_trips() {
+    let mut layout = LayoutInspection {
+        node: DevWidgetId::new(7, 2),
+        parent: Some(DevWidgetId::new(3, 1)),
+        incoming_constraints: None,
+        resolved_size: [14., 14.],
+        local_offset: [12., 4.],
+        local_transform: [1., 0., 0., 1., 12., 4.],
+        world_transform: [1., 0., 0., 1., 12., 4.],
+        world_bounds: [12., 4., 14., 14.],
+        content_bounds: [0., 0., 14., 14.],
+        padding: None,
+        clip: None,
+        baseline: None,
+        parent_flex: None,
+        details: LayoutDetails::Box,
+    };
+    let ordinary = serde_json::to_value(&layout).unwrap();
+    assert!(ordinary.get("parent_flex").is_none());
+    assert_eq!(
+        serde_json::from_value::<LayoutInspection>(ordinary).unwrap(),
+        layout
+    );
+
+    layout.parent_flex = Some(FlexParentData {
+        factor: 1,
+        fit: FlexParentFit::Loose,
+    });
+    let flexible = serde_json::to_value(&layout).unwrap();
+    assert_eq!(
+        flexible["parent_flex"],
+        serde_json::json!({"factor": 1, "fit": "loose"})
+    );
+    assert_eq!(
+        serde_json::from_value::<LayoutInspection>(flexible).unwrap(),
+        layout
+    );
+}
+
+#[test]
+fn frame_records_without_a_draw_breakdown_decode_as_zero() {
+    let event = FrameRecordEvent {
+        window: DevWindowId::new(1, 0),
+        frame: 7,
+        timings: FrameTimingsWire {
+            event_processing: 0,
+            runtime_messages: 0,
+            build: 0,
+            layout: 0,
+            composite: 0,
+            semantics: 0,
+            paint: 0,
+            cpu_total: 0,
+            prepare: 0,
+            encode: 0,
+            submit: 0,
+            gpu_us: None,
+        },
+        budget_us: None,
+        over_budget: false,
+        draw_calls: 12,
+        instances: 40,
+        upload_bytes: 0,
+        pipelines_created: 0,
+        draw_breakdown: DrawBreakdownWire {
+            text: 3,
+            rounded_rects: 9,
+            glyph_instances: 30,
+            ..DrawBreakdownWire::default()
+        },
+        draw_sources: vec![
+            DrawSourceWire {
+                widget: Some(DevWidgetId::new(17, 3)),
+                draws: 5,
+            },
+            DrawSourceWire {
+                widget: None,
+                draws: 2,
+            },
+        ],
+    };
+    let mut json = serde_json::to_value(&event).unwrap();
+    let decoded: FrameRecordEvent = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(decoded, event);
+    assert_eq!(decoded.draw_breakdown.total(), 12);
+    // A target built before the breakdown existed sends none.
+    json.as_object_mut().unwrap().remove("draw_breakdown");
+    json.as_object_mut().unwrap().remove("draw_sources");
+    let older: FrameRecordEvent = serde_json::from_value(json).unwrap();
+    assert_eq!(older.draw_breakdown, DrawBreakdownWire::default());
+    assert!(older.draw_sources.is_empty());
 }

@@ -17,24 +17,27 @@ use incular::prelude::*;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(Text::new("Styled text").style(
-                TextStyle::new()
-                    .font_family("Inter")
-                    .font_size(18.0)
-                    .font_weight(FontWeight::BOLD)
-                    .font_style(FontStyle::Italic)
-                    .color(Color::rgba(30, 32, 40, 255))
-                    .line_height_multiplier(1.5)
-                    .letter_spacing(0.5)
-                    .decoration(TextDecoration::UNDERLINE)
-                    .decoration_style(TextDecorationStyle::Wavy)
-                    .overflow(TextOverflow::Ellipsis),
-            ))
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(Text::new("Styled text").style(
+                    TextStyle::new()
+                        .font_family("Inter")
+                        .font_size(18.0)
+                        .font_weight(FontWeight::BOLD)
+                        .font_style(FontStyle::Italic)
+                        .color(Color::rgba(30, 32, 40, 255))
+                        .line_height_multiplier(1.5)
+                        .letter_spacing(0.5)
+                        .decoration(TextDecoration::UNDERLINE)
+                        .decoration_style(TextDecorationStyle::Wavy)
+                        .overflow(TextOverflow::Ellipsis),
+                ))
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
@@ -87,6 +90,7 @@ fn main() {
 [`TextBaseline`](/docs/api/content/text-style): `Alphabetic` (default) / `Ideographic`.
 [`TextLeadingDistribution`](/docs/api/content/text-style): `Proportional` (default) / `Even`.
 [`TextScaler`](/docs/api/content/text-style): `TextScaler::linear(1.2)`, `TextScaler::no_scaling()`.
+Use `try_clamp(min, max)` to set validated limits on the linear factor.
 
 ## Supporting style types
 
@@ -103,3 +107,7 @@ value }` (`weight`, `italic`, `width`, `optical_size`, …), each with
 
 Related: [`Text`](/docs/api/content/text),
 [`EditableText`](/docs/api/content/editable-text).
+
+Use `background_color(color)` to paint behind the shaped text rather than
+behind the whole widget. `background(color)` selects a solid background
+paint, which takes precedence over a plain color in a merged style.

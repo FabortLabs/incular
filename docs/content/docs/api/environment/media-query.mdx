@@ -18,12 +18,17 @@ fn main() {
     println!("viewport: {:?}", query.data().viewport);
     println!("owned viewport: {:?}", query.into_data().viewport);
     let app = Application::new(move |_cx| {
-        MediaQuery::new(environment.clone(), Text::new("Hi")).into()
+        Directionality::new(TextDirection::Ltr, MediaQuery::new(environment.clone(), Text::new("Hi"))).into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
 }
 ```
+
+`MediaQuery::of(cx)` reads the nearest mounted scope. If there is no scope,
+it reports the requesting widget and its ancestors. Use `MediaQuery::try_of(cx)`
+to handle that diagnostic without a panic, or `MediaQuery::maybe_of(cx)` when the
+scope is optional. A host viewport value alone is not a MediaQuery ancestor.
 
 ## RuntimeEnvironment fields
 

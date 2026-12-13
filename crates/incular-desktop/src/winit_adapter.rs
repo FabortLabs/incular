@@ -5,8 +5,8 @@
 //! them. All window/IME operations run on the host event-loop thread.
 use incular_core::{
     Code, ImeEvent, InputEvent, KeyState, KeyboardEvent, KeyboardKey, Location, Modifiers,
-    NamedKey, NormalizedPressure, Offset, PointerPhase, PointerSampleMetadata, TrackpadGesture,
-    TrackpadGesturePhase,
+    NamedKey, NormalizedPressure, Offset, PointerContactMetadata, PointerPhase,
+    PointerSampleMetadata, TrackpadGesture, TrackpadGesturePhase,
 };
 use incular_platform::{
     NativePointerSample, NativeWindowSystem, PlatformEvent, PointerMetadata, TextInputCommand,
@@ -39,7 +39,7 @@ pub fn apply_text_input_command(window: &winit::window::Window, command: &TextIn
                 ),
             );
         }
-        TextInputCommand::Update { .. } => {}
+        TextInputCommand::Update { .. } | TextInputCommand::Show { .. } => {}
         TextInputCommand::SetCaretRect { rect, .. } => {
             window.set_ime_cursor_area(
                 winit::dpi::LogicalPosition::new(
@@ -52,6 +52,8 @@ pub fn apply_text_input_command(window: &winit::window::Window, command: &TextIn
                 ),
             );
         }
+        // Winit does not expose an autofill session lifecycle.
+        TextInputCommand::FinishAutofillContext { .. } => {}
         TextInputCommand::Hide { .. } | TextInputCommand::Clear { .. } => {
             window.set_ime_allowed(false);
         }
@@ -93,7 +95,7 @@ pub fn normalize_cursor(
     position: winit::dpi::PhysicalPosition<f64>,
     metrics: WindowMetrics,
 ) -> Offset {
-    metrics.physical_to_logical(Offset::new(position.x as f32, position.y as f32))
+    metrics.physical_coordinates_to_logical(position.x, position.y)
 }
 #[must_use]
 pub fn pointer_event(
@@ -228,6 +230,7 @@ pub fn touch_event_with_native_sample(
     {
         buttons |= incular_core::SECONDARY_POINTER_BUTTON;
     }
+    let fallback_contact = touch.force.as_ref().and_then(touch_force_contact);
     let fallback_pressure = normalize_touch_force(touch.force);
     let (device, kind, sample) = native.map_or_else(
         || {
@@ -237,12 +240,23 @@ pub fn touch_event_with_native_sample(
                 PointerSampleMetadata {
                     pressure: fallback_pressure,
                     stylus: None,
+                    contact: fallback_contact.unwrap_or_default(),
                 },
             )
         },
         |native| {
             let mut sample = native.sample;
             sample.pressure = sample.pressure.or(fallback_pressure);
+            if sample.contact.raw_pressure.is_none()
+                && sample.contact.pressure_min == PointerContactMetadata::DEFAULT.pressure_min
+                && sample.contact.pressure_max == PointerContactMetadata::DEFAULT.pressure_max
+                && let Some(contact) = fallback_contact
+            {
+                // Raw units and their range must describe the same source.
+                sample.contact.raw_pressure = contact.raw_pressure;
+                sample.contact.pressure_min = contact.pressure_min;
+                sample.contact.pressure_max = contact.pressure_max;
+            }
             (
                 native.device.unwrap_or(fallback_device),
                 native.kind,
@@ -263,6 +277,24 @@ pub fn touch_event_with_native_sample(
         touch.location,
         metrics,
     )
+}
+
+fn touch_force_contact(force: &winit::event::Force) -> Option<PointerContactMetadata> {
+    let (raw, max) = match *force {
+        winit::event::Force::Normalized(raw) => (raw, 1.),
+        winit::event::Force::Calibrated {
+            force,
+            max_possible_force,
+            ..
+        } => (force, max_possible_force),
+    };
+    let (raw, max) = (raw as f32, max as f32);
+    (raw.is_finite() && max.is_finite() && max > 0.).then_some(PointerContactMetadata {
+        raw_pressure: Some(raw),
+        pressure_min: 0.,
+        pressure_max: max,
+        ..PointerContactMetadata::DEFAULT
+    })
 }
 
 fn normalize_touch_force(force: Option<winit::event::Force>) -> Option<NormalizedPressure> {
@@ -368,8 +400,7 @@ pub fn wheel_event(delta: winit::event::MouseScrollDelta, metrics: WindowMetrics
     let delta = match delta {
         winit::event::MouseScrollDelta::LineDelta(x, y) => Offset::new(-x * 40.0, -y * 40.0),
         winit::event::MouseScrollDelta::PixelDelta(position) => {
-            let logical =
-                metrics.physical_to_logical(Offset::new(position.x as f32, position.y as f32));
+            let logical = normalize_cursor(position, metrics);
             Offset::new(-logical.x, -logical.y)
         }
     };
@@ -383,7 +414,10 @@ pub fn key_event(
     modifiers: winit::keyboard::ModifiersState,
 ) -> PlatformEvent {
     PlatformEvent::Input(InputEvent::Key(KeyboardEvent {
-        code: physical_code(event.physical_key),
+        code: match physical_code(event.physical_key) {
+            Code::Unidentified => character_code(&event.logical_key),
+            code => code,
+        },
         key: logical_key(&event.logical_key),
         state: if event.state.is_pressed() {
             KeyState::Down
@@ -410,6 +444,25 @@ fn physical_code(key: winit::keyboard::PhysicalKey) -> Code {
         winit::keyboard::PhysicalKey::Unidentified(_) => Code::Unidentified,
     }
 }
+/// Browser virtual keyboards and some input methods report no physical key.
+/// Shortcuts match physical codes, so a letter or digit stands in for the
+/// key that would type it on a US layout.
+fn character_code(key: &winit::keyboard::Key) -> Code {
+    let winit::keyboard::Key::Character(text) = key else {
+        return Code::Unidentified;
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(character), None) if character.is_ascii_alphabetic() => {
+            format!("Key{}", character.to_ascii_uppercase()).parse()
+        }
+        (Some(character), None) if character.is_ascii_digit() => {
+            format!("Digit{character}").parse()
+        }
+        _ => return Code::Unidentified,
+    }
+    .unwrap_or(Code::Unidentified)
+}
 fn logical_key(key: &winit::keyboard::Key) -> KeyboardKey {
     match key {
         winit::keyboard::Key::Named(named) => format!("{named:?}")
@@ -430,8 +483,11 @@ fn normalized_modifiers(state: winit::keyboard::ModifiersState) -> Modifiers {
     modifiers
 }
 #[must_use]
-pub fn text_event(event: &winit::event::KeyEvent) -> Option<PlatformEvent> {
-    (event.state.is_pressed())
+pub fn text_event(
+    event: &winit::event::KeyEvent,
+    modifiers: winit::keyboard::ModifiersState,
+) -> Option<PlatformEvent> {
+    (event.state.is_pressed() && !is_shortcut_chord(modifiers))
         .then_some(event.text.as_ref())
         .flatten()
         // Winit can supply a control character (notably U+0008) as the text
@@ -441,6 +497,13 @@ pub fn text_event(event: &winit::event::KeyEvent) -> Option<PlatformEvent> {
         // Unicode only. Newline remains a command and is handled by Runtime.
         .filter(|text| is_committed_text(text))
         .map(|text| PlatformEvent::Input(InputEvent::Text(text.to_string())))
+}
+/// Control or Command chords are shortcuts, not text. Native backends
+/// already report them as control characters (or nothing), but browsers
+/// report the plain character, so Ctrl+A would also insert "a". Ctrl+Alt is
+/// AltGr on Windows layouts and still types characters such as "@".
+fn is_shortcut_chord(modifiers: winit::keyboard::ModifiersState) -> bool {
+    modifiers.super_key() || (modifiers.control_key() && !modifiers.alt_key())
 }
 fn is_committed_text(text: &str) -> bool {
     !text.is_empty() && !text.chars().any(char::is_control)

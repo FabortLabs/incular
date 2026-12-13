@@ -8,7 +8,8 @@
 
 use crate::tree::WidgetKind;
 use incular_config::{
-    Alignment, Constraints, CrossAxisAlignment, EdgeInsets, MainAxisAlignment, MainAxisSize,
+    Alignment, Constraints, CrossAxisAlignment, EdgeInsets, FlexFit, MainAxisAlignment,
+    MainAxisSize,
 };
 use incular_core::Color;
 use incular_devtools_protocol::DebugValue;
@@ -36,6 +37,7 @@ pub(crate) const MAIN_AXIS_ALIGNMENTS: &[&str] = &[
 pub(crate) const CROSS_AXIS_ALIGNMENTS: &[&str] =
     &["Start", "End", "Center", "Stretch", "Baseline"];
 pub(crate) const MAIN_AXIS_SIZES: &[&str] = &["Min", "Max"];
+pub(crate) const FLEX_FITS: &[&str] = &["Loose", "Tight"];
 pub(crate) const ALIGNMENTS: &[&str] = &[
     "TopLeft",
     "TopCenter",
@@ -163,12 +165,14 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
         }
         (WidgetKind::Text { style, .. }, "fontSize") => {
             let size = finite(value)?.clamp(1., 512.);
+            let style = std::sync::Arc::make_mut(style);
             let changed = set(&mut style.size, size)?;
             style.has_explicit_size = true;
             Some(changed)
         }
         (WidgetKind::Text { style, .. }, "color") => {
             let next = color(value)?;
+            let style = std::sync::Arc::make_mut(style);
             let changed = set(&mut style.color, next)?;
             style.has_explicit_color = true;
             Some(changed)
@@ -206,10 +210,18 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             let border = border.as_mut()?;
             set(&mut border.color, next)
         }
-        (WidgetKind::Decorated { radius, .. }, "radius") => set(
-            radius,
-            CornerRadii::uniform(non_negative(value)?.min(4096.)),
-        ),
+        (
+            WidgetKind::Decorated {
+                radius,
+                resolve_paint_radius,
+                ..
+            },
+            "radius",
+        ) => {
+            let next = CornerRadii::uniform(non_negative(value)?.min(4096.));
+            let changed = std::mem::take(resolve_paint_radius);
+            set(radius, next).map(|updated| changed || updated)
+        }
         (WidgetKind::Padding { padding, .. }, "padding") => {
             let DebugValue::Insets([left, top, right, bottom]) = value else {
                 return None;
@@ -227,7 +239,8 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
                     top: *top,
                     right: *right,
                     bottom: *bottom,
-                },
+                }
+                .into(),
             )
         }
         (WidgetKind::Constrained { constraints, .. }, name)
@@ -273,6 +286,29 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             },
             "crossAxisAlignment",
         ) => set(cross_axis_alignment, parse_cross_axis(enum_name(value)?)?),
+        (
+            WidgetKind::Flexible {
+                fit,
+                is_expanded: false,
+                ..
+            },
+            "flexFit",
+        ) => {
+            let next = match enum_name(value)? {
+                "Loose" => FlexFit::Loose,
+                "Tight" => FlexFit::Tight,
+                _ => return None,
+            };
+            set(fit, next)
+        }
+        (WidgetKind::Flexible { flex, .. }, "flexFactor") => {
+            let next = match value {
+                DebugValue::Uint(value) => u32::try_from(*value).ok()?,
+                DebugValue::Int(value) => u32::try_from(*value).ok()?,
+                _ => return None,
+            };
+            set(flex, next)
+        }
         (WidgetKind::Flex { main_axis_size, .. }, "mainAxisSize") => {
             set(main_axis_size, parse_main_size(enum_name(value)?)?)
         }
@@ -285,9 +321,14 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
         (WidgetKind::Wrap { run_spacing, .. }, "runSpacing") => {
             set(run_spacing, non_negative(value)?.min(4096.))
         }
-        (WidgetKind::Align { alignment, .. }, "alignment") => {
-            set(alignment, parse_alignment(enum_name(value)?)?)
-        }
+        (
+            WidgetKind::Align {
+                alignment,
+                is_center: false,
+                ..
+            },
+            "alignment",
+        ) => set(alignment, parse_alignment(enum_name(value)?)?.into()),
         (
             WidgetKind::Opacity {
                 alpha,
@@ -296,10 +337,20 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
             },
             "opacity",
         ) => set(alpha, finite(value)?.clamp(0., 1.)),
-        (WidgetKind::Visibility { visible, .. }, "visible") => {
+        (
+            WidgetKind::Visibility {
+                visible,
+                reported_visible,
+                ..
+            },
+            "visible",
+        ) => {
             let DebugValue::Bool(next) = value else {
                 return None;
             };
+            if reported_visible.is_some() {
+                *reported_visible = Some(*next);
+            }
             set(visible, *next)
         }
         _ => None,

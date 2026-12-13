@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, 
 const INCOMING_REQUEST_LIMIT: usize = 64 * 1024;
 const SEND_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
-#[allow(
+#[expect(
     clippy::result_large_err,
     reason = "Tungstenite's handshake callback requires an unboxed HTTP error response"
 )]
@@ -559,6 +559,8 @@ fn request_kind(request: &incular_devtools_protocol::RequestMethod) -> &'static 
     match request {
         RequestMethod::GetTargetInfo => "GetTargetInfo",
         RequestMethod::GetWidgetTree { .. } => "GetWidgetTree",
+        RequestMethod::GetParentChain { .. } => "GetParentChain",
+        RequestMethod::GetChildren { .. } => "GetChildren",
         RequestMethod::GetNodeDetails { .. } => "GetNodeDetails",
         RequestMethod::EditProperty { .. } => "EditProperty",
         RequestMethod::StartInspectMode { .. } => "StartInspectMode",

@@ -130,6 +130,123 @@ fn modal_overlay_blocks_input_and_respects_dismissibility() {
     assert!(overlay.remove_top().is_some());
     assert!(!overlay.blocks_background_input());
 }
+/// Flutter `removeRoute`: a route is removed from anywhere in the stack, and
+/// the top route is unchanged when a route below it goes.
+#[test]
+fn remove_route_removes_a_route_below_the_top() {
+    let navigator = Navigator::new();
+    let below = navigator.push(Route::new("below", page()));
+    navigator.push(Route::new("top", page()));
+    let removed = navigator.remove_route(below).expect("below is removed");
+    assert_eq!(removed.name, "below");
+    assert_eq!(navigator.current().expect("top").name, "top");
+    assert_eq!(navigator.routes().len(), 1);
+    assert!(navigator.remove_route(below).is_none());
+}
+
+/// Flutter `removeRouteBelow`: removes the route under the anchor, and
+/// refuses when the anchor is the bottom route or is absent.
+#[test]
+fn remove_route_below_removes_only_the_route_under_the_anchor() {
+    let navigator = Navigator::new();
+    let root = navigator.push(Route::new("root", page()));
+    let middle = navigator.push(Route::new("middle", page()));
+    navigator.push(Route::new("top", page()));
+    assert_eq!(
+        navigator.remove_route_below(middle).expect("root goes").id,
+        root
+    );
+    let names: Vec<String> = navigator.routes().into_iter().map(|r| r.name).collect();
+    assert_eq!(names, ["middle", "top"]);
+    assert!(navigator.remove_route_below(root).is_none());
+}
+
+/// Removing the top reports didRemove before the active route change.
+#[test]
+fn imperative_removal_reports_removed_and_active_route_changes() {
+    let navigator = Navigator::new();
+    navigator.push(Route::new("root", page()));
+    let top = navigator.push(Route::new("top", page()));
+    let log = Rc::new(RefCell::new(Vec::<String>::new()));
+    let _observer = navigator.observe({
+        let log = log.clone();
+        move |event| {
+            let entry = match event {
+                NavigationEvent::Removed { route, previous } => {
+                    format!("removed {} after {}", route.name, previous.unwrap().name)
+                }
+                NavigationEvent::ActiveRouteChanged { current, .. } => {
+                    format!("active {}", current.map_or_else(String::new, |r| r.name))
+                }
+                _ => return,
+            };
+            log.borrow_mut().push(entry);
+        }
+    });
+    navigator.remove_route(top);
+    assert_eq!(*log.borrow(), ["removed top after root", "active root"]);
+}
+
+/// Flutter `popUntil`: pops while the predicate rejects the top route, and
+/// reports whether the predicate finally holds.
+#[test]
+fn pop_until_pops_to_the_first_matching_route() {
+    let navigator = Navigator::new();
+    navigator.push_page(Page::new("home", page()));
+    navigator.push_page(Page::new("list", page()));
+    navigator.push_page(Page::new("detail", page()));
+    assert!(navigator.pop_until(|route| route.name == "home"));
+    assert_eq!(navigator.routes().len(), 1);
+    assert!(!navigator.pop_until(|route| route.name == "missing"));
+    assert!(navigator.routes().is_empty());
+}
+
+/// Flutter `pushAndRemoveUntil`: pushes the route, then removes routes below
+/// it, top-down, until the predicate accepts one.
+#[test]
+fn push_and_remove_until_keeps_the_routes_down_to_the_match() {
+    let navigator = Navigator::new();
+    navigator.push(Route::new("splash", page()));
+    navigator.push(Route::new("login", page()));
+    navigator.push(Route::new("home", page()));
+    let pushed = navigator.push_and_remove_until(Route::new("dashboard", page()), |route| {
+        route.name == "splash"
+    });
+    let names: Vec<String> = navigator.routes().into_iter().map(|r| r.name).collect();
+    assert_eq!(names, ["splash", "dashboard"]);
+    assert_eq!(navigator.current().expect("top").id, pushed);
+}
+
+/// Flutter `OverlayEntry.remove` and `OverlayState.insert(above:/below:)`:
+/// entries are addressed by identity, and removing one keeps the others'
+/// order.
+#[test]
+fn overlay_entries_are_positioned_and_removed_by_identity() {
+    let overlay = Overlay::new();
+    let first = overlay.insert(OverlayEntry::new(page()));
+    let second = overlay.insert(OverlayEntry::new(page()));
+    let third = overlay.insert(OverlayEntry::new(page()));
+    let between = overlay
+        .insert_below(third, OverlayEntry::new(page()))
+        .expect("third is present");
+    let ids = |overlay: &Overlay| -> Vec<OverlayEntryId> {
+        overlay.entries().iter().map(OverlayEntry::id).collect()
+    };
+    assert_eq!(ids(&overlay), [first, second, between, third]);
+    let above_first = overlay
+        .insert_above(first, OverlayEntry::new(page()))
+        .expect("first is present");
+    assert_eq!(ids(&overlay), [first, above_first, second, between, third]);
+    assert!(overlay.remove(second).is_some());
+    assert!(overlay.remove(second).is_none());
+    assert_eq!(ids(&overlay), [first, above_first, between, third]);
+    assert!(
+        overlay
+            .insert_above(second, OverlayEntry::new(page()))
+            .is_none()
+    );
+}
+
 #[test]
 fn navigator_is_a_lifo_stack() {
     let navigator = Navigator::new();
@@ -145,12 +262,17 @@ fn observers_receive_stack_and_active_route_lifecycle() {
     let observer = navigator.observe({
         let events = Rc::clone(&events);
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
+            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(format!(
+                "remove:{}:{}",
+                route.name,
+                previous.map_or_else(String::new, |route| route.name)
+            )),
             NavigationEvent::Replaced { previous, route } => events
                 .borrow_mut()
                 .push(format!("replace:{}:{}", previous.name, route.name)),
@@ -365,17 +487,126 @@ fn declarative_pages_preserve_keyed_route_identity() {
 }
 
 #[test]
-fn unkeyed_pages_mount_anew_on_every_reconciliation() {
+fn flutter_350_pageless_route_stays_current_above_an_equivalent_keyed_page() {
+    // C25: Flutter 3.50.0 updates the retained Page in place without
+    // dismissing the imperatively pushed route attached to it.
+    let navigator = Navigator::new();
+    let editor_key = PageKey::new("editor").unwrap();
+    let editor_page = || Page::new("editor", page()).key(editor_key.clone());
+    navigator.set_pages([editor_page()]).unwrap();
+    let editor = navigator.current().unwrap().id;
+    let pushed = navigator.push(Route::new("imperative", page()));
+    assert_eq!(navigator.current().unwrap().id, pushed);
+
+    navigator.set_pages([editor_page()]).unwrap();
+    let stack: Vec<RouteId> = navigator.routes().iter().map(|route| route.id).collect();
+    assert_eq!(
+        (stack.as_slice(), navigator.current().map(|route| route.id)),
+        (&[editor, pushed][..], Some(pushed)),
+        "reconciling the same page must preserve (active stack, current route)"
+    );
+}
+
+#[test]
+fn pageless_routes_follow_their_page_on_reorder_and_retire_when_it_leaves() {
+    let navigator = Navigator::new();
+    let keyed = |name| Page::new(name, page()).key(PageKey::new(name).unwrap());
+    let stack = || {
+        navigator
+            .routes()
+            .into_iter()
+            .map(|route| route.id)
+            .collect::<Vec<_>>()
+    };
+    navigator.set_pages([keyed("a")]).unwrap();
+    let a = navigator.current().unwrap().id;
+    let a_dialog = navigator.push(Route::new("a dialog", page()));
+    navigator.set_pages([keyed("a"), keyed("b")]).unwrap();
+    let b = navigator.current().unwrap().id;
+    let b_dialog = navigator.push(Route::new("b dialog", page()));
+    let b_confirm = navigator.push(Route::new("b confirm", page()));
+    let a_dialog_lifetime = navigator.lifetime_of(a_dialog).unwrap();
+    let b_dialog_lifetime = navigator.lifetime_of(b_dialog).unwrap();
+    let b_confirm_lifetime = navigator.lifetime_of(b_confirm).unwrap();
+    assert_eq!(stack(), [a, a_dialog, b, b_dialog, b_confirm]);
+
+    navigator.set_pages([keyed("b"), keyed("a")]).unwrap();
+    assert_eq!(stack(), [b, b_dialog, b_confirm, a, a_dialog]);
+    assert_eq!(navigator.current().unwrap().id, a_dialog);
+    assert!(a_dialog_lifetime.is_live());
+    assert!(b_dialog_lifetime.is_live());
+    assert!(b_confirm_lifetime.is_live());
+
+    navigator.set_pages([keyed("a")]).unwrap();
+    assert_eq!(stack(), [a, a_dialog]);
+    assert!(a_dialog_lifetime.is_live());
+    assert!(!b_dialog_lifetime.is_live());
+    assert!(!b_confirm_lifetime.is_live());
+}
+
+#[test]
+fn compatible_unkeyed_pages_preserve_route_id_when_reconciled() {
     let navigator = Navigator::new();
     navigator
         .set_pages([Page::new("home", page()), Page::new("settings", page())])
         .unwrap();
     let ids: Vec<RouteId> = navigator.routes().iter().map(|route| route.id).collect();
     navigator
-        .set_pages([Page::new("home", page()), Page::new("settings", page())])
+        .set_pages([
+            Page::new("renamed home", page()),
+            Page::new("renamed settings", page()),
+        ])
         .unwrap();
-    let fresh: Vec<RouteId> = navigator.routes().iter().map(|route| route.id).collect();
-    assert_ne!(ids, fresh);
+    let routes = navigator.routes();
+    let retained: Vec<RouteId> = routes.iter().map(|route| route.id).collect();
+    assert_eq!(ids, retained);
+    assert_eq!(routes[0].settings.name(), "renamed home");
+    assert_eq!(routes[1].settings.name(), "renamed settings");
+}
+
+#[test]
+fn unkeyed_pages_match_at_list_edges_but_not_in_an_unmatched_middle() {
+    let navigator = Navigator::new();
+    let keyed = |name| Page::new(name, page()).key(PageKey::new(name).unwrap());
+    navigator
+        .set_pages([
+            Page::new("bottom", page()),
+            keyed("a"),
+            Page::new("middle", page()),
+            keyed("b"),
+            Page::new("top", page()),
+        ])
+        .unwrap();
+    let old = navigator.routes();
+    let middle_lifetime = navigator.lifetime_of(old[2].id).unwrap();
+    navigator
+        .set_pages([
+            Page::new("new bottom", page()),
+            keyed("b"),
+            Page::new("middle", page()),
+            keyed("a"),
+            Page::new("new top", page()),
+        ])
+        .unwrap();
+    let new = navigator.routes();
+    assert_eq!(
+        [new[0].id, new[1].id, new[3].id, new[4].id],
+        [old[0].id, old[3].id, old[1].id, old[4].id]
+    );
+    assert_ne!(new[2].id, old[2].id);
+    assert!(!middle_lifetime.is_live());
+    assert_eq!(new[0].settings.name(), "new bottom");
+    assert_eq!(new[4].settings.name(), "new top");
+}
+
+#[test]
+fn unkeyed_imperative_route_cannot_substitute_for_an_unkeyed_page() {
+    let navigator = Navigator::new();
+    let imperative = navigator.push(Route::new("same name", page()));
+    navigator
+        .set_pages([Page::new("same name", page())])
+        .unwrap();
+    assert_ne!(navigator.current().unwrap().id, imperative);
 }
 
 #[test]
@@ -1045,12 +1276,17 @@ fn event_log() -> (Rc<RefCell<Vec<String>>>, impl Fn(NavigationEvent) + Clone) {
     let sink = {
         let events = Rc::clone(&events);
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
+            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(format!(
+                "remove:{}:{}",
+                route.name,
+                previous.map_or_else(String::new, |route| route.name)
+            )),
             NavigationEvent::Replaced { previous, route } => events
                 .borrow_mut()
                 .push(format!("replace:{}:{}", previous.name, route.name)),
@@ -1259,6 +1495,7 @@ fn active_events_match_committed_transitions() {
             "active:details:settings",
             "pop:settings",
             "active:settings:home",
+            "pop:home",
             "active:home:none",
         ]
         .map(str::to_owned)
@@ -1501,13 +1738,7 @@ fn keyed_reorder_retires_only_the_replaced_child_outside_borrows() {
     navigator
         .set_pages([
             Page::new("placeholder", page()).key(PageKey::new("other").unwrap()),
-            Page {
-                name: "probed".to_owned(),
-                child: probed_child(&navigator, &log),
-                key: Some(key.clone()),
-                presentation: RoutePresentation::page(),
-                transition: RouteTransition::None,
-            },
+            Page::new("probed", probed_child(&navigator, &log)).key(key.clone()),
         ])
         .unwrap();
     assert!(log.borrow().is_empty());
@@ -1519,13 +1750,7 @@ fn keyed_reorder_retires_only_the_replaced_child_outside_borrows() {
     // so the drop lands after dispatch rather than during reconcile.)
     navigator
         .set_pages([
-            Page {
-                name: "probed".to_owned(),
-                child: page(),
-                key: Some(key),
-                presentation: RoutePresentation::page(),
-                transition: RouteTransition::None,
-            },
+            Page::new("probed", page()).key(key),
             Page::new("placeholder", page()).key(PageKey::new("other").unwrap()),
         ])
         .unwrap();
@@ -1598,12 +1823,17 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
     let second = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = |events: Rc<RefCell<Vec<String>>>| {
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
+            NavigationEvent::Removed { route, previous } => events.borrow_mut().push(format!(
+                "remove:{}:{}",
+                route.name,
+                previous.map_or_else(String::new, |route| route.name)
+            )),
             NavigationEvent::Replaced { previous, route } => events
                 .borrow_mut()
                 .push(format!("replace:{}:{}", previous.name, route.name)),
@@ -1625,7 +1855,7 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
     navigator.pop();
     // Declarative top change reports through the same shared path, while
     // same-top reconciliation emits nothing; emptying the stack reports
-    // the transition to none.
+    // its final pop before the transition to none.
     navigator
         .set_pages([Page::new("home", page()).key(PageKey::new("home").unwrap())])
         .unwrap();
@@ -1639,6 +1869,7 @@ fn commit_effects_deliver_identical_order_to_all_observers() {
         "active:details:settings",
         "pop:settings",
         "active:settings:home",
+        "pop:home",
         "active:home:none",
     ]
     .map(str::to_owned);
@@ -1707,10 +1938,10 @@ fn reentrant_cleanup_orders_before_observer_events_for_both() {
     let second = Rc::new(RefCell::new(Vec::<String>::new()));
     let sink = |events: Rc<RefCell<Vec<String>>>| {
         move |event| match event {
-            NavigationEvent::Pushed { route } => {
+            NavigationEvent::Pushed { route, .. } => {
                 events.borrow_mut().push(format!("push:{}", route.name));
             }
-            NavigationEvent::Popped { route } => {
+            NavigationEvent::Popped { route, .. } => {
                 events.borrow_mut().push(format!("pop:{}", route.name));
             }
             NavigationEvent::ActiveRouteChanged { previous, current } => {
@@ -1760,13 +1991,7 @@ fn non_top_child_replacement_retires_outside_borrows() {
     let ids: Vec<RouteId> = navigator.routes().iter().map(|route| route.id).collect();
     navigator
         .set_pages([
-            Page {
-                name: "lower".to_owned(),
-                child: page(),
-                key: Some(low),
-                presentation: RoutePresentation::page(),
-                transition: RouteTransition::None,
-            },
+            Page::new("lower", page()).key(low),
             Page::new("top", page()).key(top),
         ])
         .unwrap();
@@ -2283,4 +2508,103 @@ fn late_lifetime_subscription_runs_immediately() {
         *ended_for_callback.borrow_mut() += 1;
     });
     assert_eq!(*ended.borrow(), 1);
+}
+
+#[test]
+fn page_route_builder_defaults_and_options_match_flutter() {
+    // Flutter `PageRouteBuilder`: opaque true, maintainState true,
+    // fullscreenDialog false.
+    let route = PageRouteBuilder::new("details", page()).build();
+    assert!(matches!(
+        route.presentation,
+        RoutePresentation::Page {
+            opaque: true,
+            maintain_state: true,
+            fullscreen_dialog: false,
+        }
+    ));
+    let route = PageRouteBuilder::new("details", page())
+        .opaque(false)
+        .maintain_state(false)
+        .fullscreen_dialog(true)
+        .build();
+    assert!(matches!(
+        route.presentation,
+        RoutePresentation::Page {
+            opaque: false,
+            maintain_state: false,
+            fullscreen_dialog: true,
+        }
+    ));
+    assert!(!route.presentation.maintains_state());
+}
+
+#[test]
+fn a_restorable_bulk_replacement_keeps_its_recipe_and_never_mutates_on_bad_arguments() {
+    use std::cell::Cell;
+
+    let registry = RouteRegistry::new();
+    let root = registry
+        .register_restorable("/root", restorable_page)
+        .unwrap();
+    let replacement = registry
+        .register_restorable("/replacement", restorable_page)
+        .unwrap();
+    let navigator = Navigator::new();
+    let first = registry
+        .navigate_restorable(
+            &navigator,
+            RestorableRoute::new(root, json!({"name": "root"})),
+        )
+        .unwrap();
+    let lower = navigator.push_with_result::<String>(Route::new("first outgoing", page()));
+    let upper = navigator.push_with_result::<String>(Route::new("second outgoing", page()));
+    let predicates = Cell::new(0);
+    let invalid = RestorableRoute::new(replacement.clone(), json!({"unexpected": 1}));
+    assert!(
+        registry
+            .navigate_restorable_and_remove_until(&navigator, invalid, |_| {
+                predicates.set(predicates.get() + 1);
+                true
+            })
+            .is_err()
+    );
+    assert_eq!(predicates.get(), 0);
+    assert_eq!(navigator.current().unwrap().id, upper.id());
+    assert!(!lower.is_complete() && !upper.is_complete());
+
+    let recipe = RestorableRoute::new(replacement, json!({"name": "replacement"}))
+        .state(json!({"draft": 42}));
+    let new = registry
+        .navigate_restorable_and_remove_until(&navigator, recipe, |route| route.id == first)
+        .unwrap();
+    assert_eq!(navigator.current().unwrap().id, new);
+    assert!(lower.is_complete() && upper.is_complete());
+    let snapshot = navigator.restoration_snapshot();
+    assert_eq!(snapshot.active_route, Some(1));
+    assert_eq!(snapshot.routes.len(), 2);
+    assert_eq!(snapshot.routes[1].route_id.as_str(), "/replacement");
+    assert_eq!(snapshot.routes[1].state, json!({"draft": 42}));
+
+    let restored = Navigator::new();
+    let wire = serde_json::to_value(snapshot).unwrap();
+    let round_trip = serde_json::from_value(wire).unwrap();
+    assert_eq!(
+        registry
+            .restore_navigator(&restored, &round_trip)
+            .restored_routes,
+        2
+    );
+    assert_eq!(
+        restored
+            .routes()
+            .into_iter()
+            .map(|route| route.name)
+            .collect::<Vec<_>>(),
+        ["root", "replacement"],
+    );
+    assert_eq!(
+        restored.current_restorable_route().unwrap().state,
+        json!({"draft": 42})
+    );
 }

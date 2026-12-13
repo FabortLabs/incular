@@ -40,7 +40,31 @@ lowering rectangle and glyph operations.
 
 `PaintCommand::Image` carries an `ImageHandle`, a pixel-space source rectangle,
 and a local logical destination rectangle. It follows normal painter order,
-transforms, and clipping without exposing GPU resources.
+transforms, and clipping without exposing GPU resources. Use
+`Canvas::draw_image`, `draw_image_rect`, or `draw_image_nine` with
+`CanvasImagePaint` for source-over drawing with optional filtering.
+The rectangle API crops an out-of-image source proportionally;
+nine-slices keep a shared edge when the destination is smaller
+than their borders. `draw_atlas` accepts typed `AtlasSprite` regions
+and anchored `RSTransform` placements. `draw_raw_atlas` accepts packed
+Flutter-style transform, source and ARGB arrays and validates the entire
+input before recording any draw. `Canvas::save_clip_rect` can keep a
+rectangle with `ClipOp::Intersect` or cut a hole with `ClipOp::Difference`.
+The explicit antialias flag selects hard or fractional edges, and
+`restore` recovers the previous clip. `Canvas::save_opacity_layer` isolates
+source-over drawing and applies the requested opacity once on restore.
+An optional local bounds rectangle crops an unfiltered group, not later draws.
+`save_layer` also accepts a color filter and blend mode. Restore applies
+source opacity, filtering, and then blending. When transparent source pixels
+would change the output, compositing uses the full prior clip.
+`Vertices` records immutable indexed triangles, strips, or fans.
+`Canvas::draw_solid_vertices` paints them in input order with hard edges
+and a single source-over color. For a colored mesh, add one color per
+position with `Vertices::with_colors`, then call `draw_colored_vertices`
+with the source opacity. Interpolation is premultiplied per vertex.
+`draw_gradient_vertices` can mix linear, radial, and sweep shaders with
+those colors. `draw_linear_gradient_vertices` is the linear shortcut. Add per-vertex shader coordinates with `with_texture_coordinates`;
+otherwise the vertex positions are used.
 
 `LayerTree` stores stable generational `Picture`, `Transform`, and
 `ClipRect` layers. Pictures retain `Arc<DisplayList>` payloads, transforms and
@@ -56,6 +80,21 @@ that same world space before culling. `flattened_pictures()` provides the local
 bounds, world bounds, and active clip observed during the latest flattening for
 CPU regression tests; physical DPI conversion belongs exclusively to a backend.
 
+## Flattening only what changed
+
+`flatten` hands out the published list again while nothing changed. After a
+change it walks only the path from the root to the changed layers: a
+subtree that did not change and is drawn under the same world transform and
+clip is copied from the previous flatten, commands and picture placements
+alike (`CompositorDiagnostics::layers_reused` counts them). Every change
+marks its layer and the layer's ancestors, so a clean subtree is known
+without visiting it. Effect layers also keep their subtree generation and
+source bounds across flattens until something below them changes.
+
+Scenes holding slots, leaders or followers are walked whole, since their
+output depends on state outside the subtree being walked, as is content
+inside a projective transform or recorded in a rotated filter's raster axes.
+
 ## Retained opacity isolation
 
 `LayerTree` also retains an `Opacity` isolation layer. It owns only a
@@ -67,7 +106,37 @@ and composite that result once, while an alpha-only change remains a
 compositor update. A clip inside the layer is part of the cached child stream;
 a clip above it remains active when the group quad is composited.
 
+## Slots: moving and fading without recording
+
+A transform layer that keeps moving by translation alone (a scrolled list,
+a sliding panel), or an opacity layer that keeps fading strictly between 0
+and 1, becomes a *slot* after its second update. The next `flatten` brackets
+its content with `PushSlot`/`PopSlot`. From then on, updates change only the
+`SlotTable` the scene carries (`DisplayList::slot_table`): the commands and
+the scene's `SceneRevision` stay the same. A renderer can then redraw the
+draws it already prepared and move or fade them through the table, instead
+of lowering the scene again.
+
+The entries are world-space offsets and opacity products since the scene was
+recorded, including enclosing slots. Content of a translation slot is culled
+against its clip grown by half that clip's extent, so it can move that far
+before content outside the recording could show. Past that margin, or after
+any other change, the scene is recorded again with every slot at rest.
+Slots are not recorded inside layers that isolate their subtree into a
+texture, and a slot holding such a layer records every move.
+
+`LayerTree::animate_transform` and `LayerTree::animate_opacity` give a slot
+an animation instead: a start, a duration and a linear or cubic curve
+(`SlotTiming`). The layer takes its end value at once, and the table carries
+both ends, so a renderer can evaluate every frame of it on the GPU while the
+tree changes nothing. `SlotTable::entry_at` evaluates it on the CPU, and
+`LayerTree::slot_animations_end` says how long frames must keep coming.
+
 ## Gaussian effects
+
+`GaussianBlur::after_bounded_placement` projects the sigmas of a bounded
+foreground or backdrop blur into target space. The sampling rectangle
+keeps its local coordinates and is transformed separately by the renderer.
 
 `GaussianBlur` and `DropShadowEffect` are renderer-neutral descriptions. Their
 sigma values are logical pixels and are normalized (`< 0` and non-finite values

@@ -11,10 +11,11 @@ use incular_config::Constraints;
 use incular_controls::Button;
 use incular_core::{Code, KeyboardEvent, KeyboardKey, NamedKey, Size};
 use incular_runtime::Runtime;
+use incular_scroll::ScrollController;
 use incular_semantics::{SemanticAction, SemanticActionKind, SemanticRole};
 use incular_widgets::{
-    CallbackShortcuts, EditableText, KeyboardListener, Semantics, Stack, Text, Widget,
-    internal::TextEditingController,
+    CallbackShortcuts, Column, EditableText, KeyboardListener, Semantics, SingleChildScrollView,
+    SizedBox, Stack, Text, Widget, internal::TextEditingController,
 };
 
 fn arrow_listener(calls: Rc<Cell<u32>>) -> impl Fn(KeyboardEvent) -> bool {
@@ -336,7 +337,7 @@ fn semantic_activate_respects_button_enabled_gate() {
 }
 
 #[test]
-fn semantic_set_selection_disabled_field_applies_without_mutating() {
+fn disabled_field_hides_selection_action_but_accepts_direct_selection_without_editing() {
     let controller = TextEditingController::with_text("hello");
     let mut runtime = Runtime::new(
         Stack::new([
@@ -358,11 +359,12 @@ fn semantic_set_selection_disabled_field_applies_without_mutating() {
     let root = tree.root().expect("root");
     let field = tree.children(root).expect("children").to_vec()[0];
     let node = tree.semantic_node_for_element(field).expect("field node");
-    // SetSelection is advertised even for disabled fields, while SetText
-    // requires editability — matching pointer and keyboard behavior, where
-    // selection works but mutation is gated.
-    assert!(node_actions(&runtime, node).contains(&SemanticActionKind::SetSelection));
+    // Flutter only advertises SetSelection while focused. A disabled
+    // field cannot focus, but the native direct-dispatch API can still
+    // set a range without editing the buffer.
+    assert!(!node_actions(&runtime, node).contains(&SemanticActionKind::SetSelection));
     assert!(!node_actions(&runtime, node).contains(&SemanticActionKind::SetText));
+    assert!(!runtime.dispatch_semantic_action(node, SemanticAction::SetText("ignored".into())));
     assert!(
         runtime.dispatch_semantic_action(node, SemanticAction::SetSelection { base: 1, extent: 3 })
     );
@@ -619,4 +621,75 @@ fn mounted_callback_and_flag_replacement() {
     // The replacement also withdrew the semantic fallback.
     assert!(!runtime.dispatch_semantic_action(node, SemanticAction::Increment));
     assert_eq!(second.get(), 1, "no fallback delivery after opt-out");
+}
+
+/// semantics-011: `semantics/semantics.dart:2800`. ShowOnScreen scrolls the
+/// nearest viewport just far enough that the row's bounds are inside it: row
+/// 11 of 12 forty-pixel rows in a 100-pixel viewport ends at offset 380.
+#[test]
+fn show_on_screen_scrolls_the_nearest_viewport_to_the_node() {
+    let controller = ScrollController::new();
+    let rows: Vec<Widget> = (0..12)
+        .map(|index| {
+            Widget::from(
+                Semantics::new(SizedBox::new().width(120.0).height(40.0))
+                    .label(format!("row {index}"))
+                    .button(true),
+            )
+        })
+        .collect();
+    let mut runtime = Runtime::new(
+        SingleChildScrollView::new(Column::new(rows))
+            .controller(controller.clone())
+            .into(),
+    )
+    .expect("mount");
+    runtime
+        .run_frame(Constraints::tight(Size::new(200.0, 100.0)))
+        .expect("frame");
+    assert_eq!(controller.offset(), 0.0);
+
+    let node = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find(|(_, node)| node.label.as_deref() == Some("row 11"))
+        .map(|(id, _)| id)
+        .expect("row 11 node");
+    assert!(runtime.dispatch_semantic_action(node, SemanticAction::ShowOnScreen));
+    runtime
+        .run_frame(Constraints::tight(Size::new(200.0, 100.0)))
+        .expect("frame");
+    assert!(
+        (controller.offset() - 380.0).abs() < 0.5,
+        "offset {}",
+        controller.offset()
+    );
+}
+
+#[test]
+fn explicit_dismiss_is_advertised_and_invoked_without_aliasing_activate() {
+    let dismissed = Rc::new(Cell::new(0));
+    let child = Widget::box_(Size::new(60., 30.), incular_core::Color::WHITE);
+    let semantic = Semantics::new(child)
+        .role(SemanticRole::Group)
+        .label("dismissible panel")
+        .on_dismiss({
+            let dismissed = dismissed.clone();
+            move || dismissed.set(dismissed.get() + 1)
+        });
+    let mut runtime = Runtime::new(semantic.into()).unwrap();
+    runtime
+        .run_frame(Constraints::tight(Size::new(60., 30.)))
+        .unwrap();
+    let id = runtime
+        .tree()
+        .semantics()
+        .iter()
+        .find_map(|(id, node)| (node.label.as_deref() == Some("dismissible panel")).then_some(id))
+        .unwrap();
+    assert_eq!(node_actions(&runtime, id), [SemanticActionKind::Dismiss]);
+    assert!(!runtime.dispatch_semantic_action(id, SemanticAction::Activate));
+    assert!(runtime.dispatch_semantic_action(id, SemanticAction::Dismiss));
+    assert_eq!(dismissed.get(), 1);
 }

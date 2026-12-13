@@ -11,14 +11,17 @@ fn main() {
     let gray = ColorFilter::grayscale(1.0);
     println!("identity: {}", gray.is_identity());
     let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Opacity::new(0.85, Text::new("Filtered"))
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Opacity::new(0.85, Text::new("Filtered"))
+                )
+                .build(),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
@@ -35,6 +38,10 @@ fn main() {
 | [`DropShadowEffect`](/docs/api/painting/effects) | Offset shadow with blur and color |
 | [`ColorFilter`](/docs/api/painting/effects) | Grayscale, sepia, brightness, contrast, saturate, invert, opacity |
 | [`EffectChain`](/docs/api/painting/effects) | Ordered composition of filters and blurs |
+
+Bounded foreground and backdrop blurs use Flutter Impeller's target-axis
+projection. `GaussianBlur::after_bounded_placement` projects the sigmas,
+while the sampling rectangle stays in the filter's local coordinates.
 
 `ColorFiltered { filter, controller?, child }` is the declarative 4×5
 straight-RGBA stage (`new`, `controlled`, `matrix([f32; 20])`, `filter()`,

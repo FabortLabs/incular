@@ -12,7 +12,35 @@
 //! loop and the application keeps running in browser callbacks.
 
 #[cfg(target_arch = "wasm32")]
+mod clipboard;
+#[cfg(target_arch = "wasm32")]
+mod dom_view_placement;
+#[cfg(target_arch = "wasm32")]
+mod dom_views;
+#[cfg(target_arch = "wasm32")]
 mod environment;
+mod fonts;
+mod history;
+mod html_element_view;
+#[cfg(target_arch = "wasm32")]
+mod page_events;
+#[cfg(target_arch = "wasm32")]
+mod segmentation;
+#[cfg(target_arch = "wasm32")]
+mod semantics;
+#[cfg(target_arch = "wasm32")]
+mod text_input;
+
+pub use fonts::{FALLBACK_FONT_FILES, FontFallback, fallback_font_file, set_font_fallback};
+pub use history::{BrowserRouteInformationProvider, UrlStrategy};
+pub use html_element_view::HtmlElementView;
+#[cfg(target_arch = "wasm32")]
+pub use html_element_view::register_view_factory;
+
+/// DOM event dispatched on `window` on the animation frame after the
+/// first browser render settles. The name is compatible with Flutter
+/// web loading-screen listeners; native hosts do not dispatch it.
+pub const FIRST_FRAME_EVENT: &str = "flutter-first-frame";
 
 /// Where the first application window draws. Its `initial_logical_size`
 /// and size limits do not apply: the page decides how large it is, and the
@@ -53,7 +81,8 @@ pub fn run_application_in(
 ) -> Result<(), RunError> {
     #[cfg(target_arch = "wasm32")]
     {
-        let services = WebPlatformServices::new(resolve_canvas(canvas)?);
+        let page_owned = matches!(canvas, CanvasTarget::Element(_));
+        let services = WebPlatformServices::new(resolve_canvas(canvas)?, page_owned);
         incular_desktop::run_application_with_services(application, services)?;
         Ok(())
     }
@@ -71,7 +100,7 @@ pub fn run_window(
 ) -> Result<(), RunError> {
     #[cfg(target_arch = "wasm32")]
     {
-        let services = WebPlatformServices::new(resolve_canvas(CanvasTarget::Page)?);
+        let services = WebPlatformServices::new(resolve_canvas(CanvasTarget::Page)?, false);
         incular_desktop::run_window_with_services(runtime, on_action, services)?;
         Ok(())
     }
@@ -81,6 +110,12 @@ pub fn run_window(
         Err(RunError::UnsupportedTarget)
     }
 }
+
+/// Touches reach the application's gesture recognizers instead of panning
+/// or zooming the page, and long presses select nothing.
+#[cfg(target_arch = "wasm32")]
+const INTERACTIVE_CANVAS_STYLE: &str = "touch-action:none;user-select:none;\
+     -webkit-user-select:none;-webkit-tap-highlight-color:transparent;";
 
 /// Fills the viewport without affecting the page's flow or scrolling.
 #[cfg(target_arch = "wasm32")]
@@ -115,7 +150,9 @@ fn append_canvas(style: &str) -> Option<web_sys::HtmlCanvasElement> {
         .ok()?
         .dyn_into::<web_sys::HtmlCanvasElement>()
         .ok()?;
-    canvas.set_attribute("style", style).ok()?;
+    canvas
+        .set_attribute("style", &format!("{style}{INTERACTIVE_CANVAS_STYLE}"))
+        .ok()?;
     document.body()?.append_child(&canvas).ok()?;
     Some(canvas)
 }
@@ -132,10 +169,12 @@ fn resolve_canvas(target: CanvasTarget) -> Result<Option<web_sys::HtmlCanvasElem
     let element = document()
         .and_then(|document| document.get_element_by_id(&id))
         .ok_or_else(|| RunError::CanvasNotFound(id.clone()))?;
-    element
+    let canvas = element
         .dyn_into::<web_sys::HtmlCanvasElement>()
-        .map(Some)
-        .map_err(|_| RunError::NotACanvas(id))
+        .map_err(|_| RunError::NotACanvas(id))?;
+    // Page CSS owns layout, but touch panning would steal every gesture.
+    let _ = canvas.style().set_property("touch-action", "none");
+    Ok(Some(canvas))
 }
 
 /// Registers the bundled Inter faces with every text engine on this thread.
@@ -151,23 +190,44 @@ fn register_default_font() {
 struct WebPlatformServices {
     /// Taken by the first application window.
     canvas: std::cell::Cell<Option<web_sys::HtmlCanvasElement>>,
+    /// The first window's canvas; its title is the document title.
+    primary_canvas: Option<web_sys::HtmlCanvasElement>,
+    /// A canvas the page provided, which outlives its window.
+    page_canvas: Option<web_sys::HtmlCanvasElement>,
     /// Application windows created so far; the first one is page-sized.
     windows: std::cell::Cell<u32>,
+    first_frame_event_queued: std::cell::Cell<bool>,
+    dom_views: dom_views::DomViews,
     environment: environment::WebEnvironment,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl WebPlatformServices {
-    fn new(canvas: Option<web_sys::HtmlCanvasElement>) -> Self {
+    fn new(canvas: Option<web_sys::HtmlCanvasElement>, page_owned: bool) -> Self {
         // `eprintln!` and panics are otherwise invisible in a page.
         console_error_panic_hook::set_once();
         #[cfg(feature = "default-font")]
         register_default_font();
+        page_events::install();
+        fonts::install();
+        segmentation::install();
+        text_input::install();
+        clipboard::install();
         Self {
+            primary_canvas: canvas.clone(),
+            page_canvas: canvas.clone().filter(|_| page_owned),
             canvas: std::cell::Cell::new(canvas),
             windows: std::cell::Cell::new(0),
+            first_frame_event_queued: std::cell::Cell::new(false),
+            dom_views: dom_views::DomViews::default(),
             environment: environment::WebEnvironment::default(),
         }
+    }
+
+    fn is_primary(&self, window: &winit::window::Window) -> bool {
+        use winit::platform::web::WindowExtWebSys as _;
+
+        self.primary_canvas.is_some() && window.canvas() == self.primary_canvas
     }
 }
 
@@ -188,7 +248,13 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         if index == 0 {
             // The page sizes the first window; a requested size would pin
             // the canvas with inline CSS and stop it following its host.
-            let mut attributes = attributes;
+            // Winit's active flag calls focus() before window_created.
+            // Defer focus to our browser hook when we own the canvas.
+            let mut attributes = if self.primary_canvas.is_some() {
+                attributes.with_active(false)
+            } else {
+                attributes
+            };
             attributes.inner_size = None;
             attributes.min_inner_size = None;
             attributes.max_inner_size = None;
@@ -203,6 +269,124 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
         }
     }
 
+    fn keyboard_event_modifiers(&self) -> Option<winit::keyboard::ModifiersState> {
+        page_events::current_modifiers()
+    }
+
+    fn window_clipboard(&self) -> Option<Box<dyn incular_platform::Clipboard>> {
+        Some(Box::new(clipboard::PageClipboard))
+    }
+
+    fn window_browser_selection(
+        &self,
+        window: &std::sync::Arc<winit::window::Window>,
+    ) -> Option<Box<dyn incular_platform::BrowserSelection>> {
+        use winit::platform::web::WindowExtWebSys as _;
+
+        let canvas = window.canvas()?;
+        let read = std::sync::Arc::downgrade(window);
+        let write = read.clone();
+        let mut browser = incular_platform::DomBrowserSelection::new(canvas.into());
+        browser
+            .gate_host_context_menu(
+                move || read.upgrade().is_none_or(|window| window.prevent_default()),
+                move |value| {
+                    if let Some(window) = write.upgrade() {
+                        window.set_prevent_default(value);
+                    }
+                },
+            )
+            .ok()?;
+        Some(Box::new(browser))
+    }
+
+    fn install_keyboard_traversal(&self, window: &std::sync::Arc<winit::window::Window>) {
+        page_events::install_tab_gate(window);
+    }
+
+    fn release_keyboard_traversal(&self, window: &winit::window::Window) {
+        page_events::release_tab(window.id());
+    }
+
+    fn window_created(&self, window: &winit::window::Window, title: &str) {
+        use winit::platform::web::WindowExtWebSys as _;
+
+        let canvas = window.canvas();
+        if let Some(canvas) = &canvas {
+            semantics::register(window.id(), canvas.clone());
+        }
+        if self.is_primary(window) {
+            set_document_title(title);
+            // Keyboard input reaches the app without a first click, but
+            // focusing a canvas inside a page must not move that page.
+            let options = web_sys::FocusOptions::new();
+            options.set_prevent_scroll(true);
+            if canvas.is_none_or(|canvas| canvas.focus_with_options(&options).is_err()) {
+                window.focus_window();
+            }
+        }
+    }
+
+    fn window_render_settled(&self, window: &winit::window::Window) {
+        use wasm_bindgen::{JsCast as _, closure::Closure};
+
+        if self.first_frame_event_queued.get()
+            || (self.primary_canvas.is_some() && !self.is_primary(window))
+        {
+            return;
+        }
+        let Some(browser) = web_sys::window() else {
+            return;
+        };
+        let event_target = browser.clone();
+        let ready = Closure::once(move || {
+            if let Ok(event) = web_sys::Event::new(FIRST_FRAME_EVENT) {
+                let _ = event_target.dispatch_event(&event);
+            }
+        });
+        if browser
+            .request_animation_frame(ready.as_ref().unchecked_ref())
+            .is_ok()
+        {
+            self.first_frame_event_queued.set(true);
+            ready.forget();
+        }
+    }
+
+    fn window_title_changed(&self, window: &winit::window::Window, title: &str) {
+        if self.is_primary(window) {
+            set_document_title(title);
+        }
+    }
+
+    fn platform_view_compositing(&self) -> incular_platform::PlatformViewCompositing {
+        incular_platform::PlatformViewCompositing::AboveSurface
+    }
+
+    fn apply_platform_view_command_with_reply(
+        &self,
+        window: &winit::window::Window,
+        command: &incular_platform::PlatformViewCommand,
+    ) -> Option<incular_platform::PlatformViewHostEvent> {
+        self.dom_views.apply(window, command)
+    }
+
+    fn window_destroyed(&self, window: &winit::window::Window) {
+        use winit::platform::web::WindowExtWebSys as _;
+
+        self.dom_views.remove_window(window.id());
+        page_events::remove_tab_gate(window.id());
+        semantics::unregister(window.id());
+        // Winit leaves a closed window's canvas, and its last frame, in the
+        // document.
+        if let Some(canvas) = window
+            .canvas()
+            .filter(|canvas| Some(canvas) != self.page_canvas.as_ref())
+        {
+            canvas.remove();
+        }
+    }
+
     fn system_environment_preferences(&self) -> incular_platform::SystemEnvironmentPreferences {
         self.environment.preferences()
     }
@@ -212,7 +396,40 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
     }
 
     fn start_system_environment_watch(&self, wake: std::sync::Arc<dyn Fn() + Send + Sync>) {
+        HOST_WAKE.set(Some(wake.clone()));
         self.environment.start_watch(wake);
+    }
+
+    fn apply_text_input_command(
+        &self,
+        window: &winit::window::Window,
+        command: &incular_platform::TextInputCommand,
+    ) -> bool {
+        text_input::apply(window, command);
+        true
+    }
+
+    fn take_routed_text_input_events(
+        &self,
+    ) -> Vec<(winit::window::WindowId, incular_platform::PlatformEvent)> {
+        text_input::take_events()
+    }
+
+    fn publish_semantics(
+        &self,
+        window: &winit::window::Window,
+        update: incular_accessibility::MobileAccessibilityUpdate,
+    ) {
+        semantics::publish(window.id(), update);
+    }
+
+    fn take_semantics_events(
+        &self,
+    ) -> Vec<(
+        winit::window::WindowId,
+        incular_desktop::DesktopSemanticsEvent,
+    )> {
+        semantics::take_events()
     }
 
     fn take_system_environment_change(&self) -> bool {
@@ -221,6 +438,28 @@ impl incular_desktop::DesktopPlatformServices for WebPlatformServices {
 
     fn take_application_lifecycle_events(&self) -> Vec<incular_platform::PlatformLifecycle> {
         self.environment.take_lifecycle_events()
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static HOST_WAKE: std::cell::RefCell<Option<std::sync::Arc<dyn Fn() + Send + Sync>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Wakes the host after a page callback queued work for it outside Winit's
+/// own events.
+#[cfg(target_arch = "wasm32")]
+fn wake_host() {
+    if let Some(wake) = HOST_WAKE.with_borrow(Clone::clone) {
+        wake();
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn set_document_title(title: &str) {
+    if let Some(document) = document().filter(|_| !title.is_empty()) {
+        document.set_title(title);
     }
 }
 

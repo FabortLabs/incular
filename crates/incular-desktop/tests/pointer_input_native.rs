@@ -109,7 +109,8 @@ fn native_pointer_control_smoke() {
     run_result.expect("desktop event loop failed");
 }
 
-fn main() {
+#[test]
+fn live() {
     if std::env::var_os("INCULAR_DESKTOP_LIVE_TESTS").is_none() {
         eprintln!(
             "pointer_input_native: skipped live native regression; set INCULAR_DESKTOP_LIVE_TESTS=1 to run"

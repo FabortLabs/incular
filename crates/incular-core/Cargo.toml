@@ -9,12 +9,14 @@ readme = "README.md"
 publish = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 documentation = "https://docs.rs/incular-core"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
 include = ["src/**", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
 [lints]
 workspace = true
 
@@ -22,6 +24,9 @@ workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+smallvec = { workspace = true }
+foldhash = { workspace = true }
+indexmap = { workspace = true }
 bitflags = { workspace = true }
 kurbo = { workspace = true }
 keyboard-types = { workspace = true }
@@ -31,6 +36,11 @@ palette = { workspace = true }
 subsecond = { workspace = true, optional = true }
 thiserror = { workspace = true }
 web-time = { workspace = true }
+futures-core = { workspace = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+futures-channel = { workspace = true }
+wasm-bindgen-futures = { workspace = true }
 
 [features]
 default = []

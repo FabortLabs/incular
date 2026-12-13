@@ -60,30 +60,36 @@ use incular::prelude::*;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pixels = ImageHandle::from_rgba8(2, 2, vec![200u8; 16]).expect("image");
     let app = Application::new(move |_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(
-                Image::new(pixels.clone())
-                    .width(200.0)
-                    .height(120.0)
-                    .scale(2.0)
-                    .fit(BoxFit::Cover)
-                    .repeat(ImageRepeat::NoRepeat)
-                    .alignment(Alignment::CENTER)
-                    .sampling(ImageSampling::Linear)
-                    .filter_quality(FilterQuality::Low),
-            )
-            .build()
-            .into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .padding(EdgeInsets::all(24.0))
+                .alignment(Alignment::CENTER)
+                .child(
+                    Image::new(pixels.clone())
+                        .width(200.0)
+                        .height(120.0)
+                        .scale(2.0)
+                        .fit(BoxFit::Cover)
+                        .repeat(ImageRepeat::NoRepeat)
+                        .alignment(Alignment::CENTER)
+                        .sampling(ImageSampling::Linear)
+                        .filter_quality(FilterQuality::Low),
+                )
+                .build(),
+        )
+        .into()
     })?;
     incular::run(app)?;
     Ok(())
 }
 ```
 
-[`ImageFit`](/docs/api/values/box-fit): `Fill` / `Contain` (default) / `Cover` / `FitWidth` / `FitHeight` /
-`None` / `ScaleDown`. [`ImageRepeat`](/docs/api/content/image): `NoRepeat` (default) / `RepeatX` /
+[`ImageFit`](/docs/api/values/box-fit): `Fill` / `Contain` / `Cover` / `FitWidth` / `FitHeight` /
+`None` / `ScaleDown`. The default is `ScaleDown`, or `Fill` when a center slice is set.
+Image scale maps source pixels to logical units for both measurement and painting.
+For example, a 40 × 20 pixel image at scale 2 has a natural size of 20 × 10 logical units.
+[`ImageRepeat`](/docs/api/content/image): `NoRepeat` (default) / `RepeatX` /
 `RepeatY` / `Repeat`.
 
 [`RawImage`](/docs/api/content/image) adds `color` tint; `ImageIcon::new(image).size(24.0).color(c)`;
@@ -91,3 +97,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Related: [`Image Providers`](/docs/api/content/image-providers),
 [`Icon`](/docs/api/content/icon), [`BoxFit`](/docs/api/values/box-fit).
+
+Use `RawImage::from_image_info` to display decoded `ImageInfo` at
+its logical scale. The renderer shares the encoded pixel resource;
+the info's diagnostic label does not affect layout or paint.
+
+
+`RawImage::debug_image_label` names the decoded source in paint diagnostics.
+`RawImage::from_image_info` preserves an existing label and its scale.
+Use `opacity(f32)` for a fixed alpha or `opacity_animation(animation)`
+for a live paint-only alpha. An attached animation takes precedence.

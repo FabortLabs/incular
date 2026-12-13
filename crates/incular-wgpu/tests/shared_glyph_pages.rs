@@ -126,6 +126,22 @@ fn resolve(
         .expect("supported raster size")
 }
 
+/// Resolves in a fresh frame after several finished ones, so no page
+/// counts as drawn recently: eviction then follows the configured budget
+/// exactly instead of growing it.
+fn resolve_in_new_frame(
+    atlas: &mut GlyphAtlas,
+    text: &mut TextEngine,
+    value: &str,
+    size: f32,
+    protected: &HashSet<u16>,
+) -> RasterizedGlyph {
+    for _ in 0..5 {
+        atlas.release_frame_protection();
+    }
+    resolve(atlas, text, value, size, protected)
+}
+
 fn debug_present(atlas: &GlyphAtlas, text: &mut TextEngine, value: &str, size: f32) -> bool {
     let layout = styled_layout(text, value, size);
     let run: &GlyphRun = &layout.lines[0].runs[0];
@@ -145,7 +161,7 @@ fn churn_sizes() -> Vec<f32> {
 
 fn churn(atlas: &mut GlyphAtlas, text: &mut TextEngine, protected: &HashSet<u16>) {
     for size in churn_sizes() {
-        resolve(atlas, text, "A", size, protected);
+        resolve_in_new_frame(atlas, text, "A", size, protected);
     }
 }
 
@@ -158,7 +174,7 @@ fn fill_until_spill(
     first_page: u16,
 ) -> (RasterizedGlyph, f32) {
     for size in (310..=900).step_by(13).map(|s| s as f32) {
-        let raster = resolve(atlas, text, "A", size, &HashSet::new());
+        let raster = resolve_in_new_frame(atlas, text, "A", size, &HashSet::new());
         if raster.entry.page != first_page {
             assert_eq!(atlas.page_count(), 2);
             return (raster, size);
@@ -216,7 +232,7 @@ fn two_clients_reuse_glyphs_and_refresh_page_recency() {
             break;
         }
         top_size += 13.;
-        resolve(&mut shared.borrow_mut(), &mut text, "A", top_size, &guard);
+        resolve_in_new_frame(&mut shared.borrow_mut(), &mut text, "A", top_size, &guard);
     }
     assert!(
         allocated(&shared.borrow()) - page0_frozen >= 700_000,
@@ -226,10 +242,10 @@ fn two_clients_reuse_glyphs_and_refresh_page_recency() {
     // Client B touches A's glyph again, refreshing page 0 recency past
     // page 1. The near-page-size overflow then cannot fit either
     // remainder and must evict page 1, not A's glyph.
-    let touched = resolve(&mut shared.borrow_mut(), &mut text, "A", 200., &empty);
+    let touched = resolve_in_new_frame(&mut shared.borrow_mut(), &mut text, "A", 200., &empty);
     assert_eq!(touched.entry, first.entry);
     let evictions_before = shared.borrow().counters().glyph_page_evictions;
-    let overflow = resolve(&mut shared.borrow_mut(), &mut text, "A", 1000., &empty);
+    let overflow = resolve_in_new_frame(&mut shared.borrow_mut(), &mut text, "A", 1000., &empty);
     let atlas = shared.borrow();
     assert_eq!(atlas.counters().glyph_page_evictions, evictions_before + 1);
     assert_eq!(
@@ -407,10 +423,10 @@ fn idle_bindings_are_reclaimed_through_host_maintenance() {
 }
 
 /// Frame-pinned pages survive churn (active references stay valid), and
-/// a fully pinned budget degrades to one counted pressure skip — never
-/// a render/evict/re-upload loop.
+/// a fully pinned budget grows by a page instead of skipping the glyph —
+/// never a render/evict/re-upload loop.
 #[test]
-fn active_references_remain_valid_and_pinned_pressure_skips_cleanly() {
+fn active_references_remain_valid_and_a_pinned_budget_grows() {
     let mut atlas = GlyphAtlas::with_max_pages(1);
     let mut text = TextEngine::new();
     let empty = HashSet::new();
@@ -437,18 +453,16 @@ fn active_references_remain_valid_and_pinned_pressure_skips_cleanly() {
     assert_eq!(atlas.page_generation(0), Some(active.entry.generation));
 
     // A near-page-size glyph cannot fit any remainder of the occupied
-    // page; with every page pinned that is one counted skip and an
-    // immediate `None` — no loop and no eviction.
+    // page. With every page pinned by the frame, the budget grows by one
+    // page for it: no skip, no eviction.
     let skips = atlas.counters().glyph_pressure_skips;
-    let layout = styled_layout(&mut text, "A", 1000.);
-    let run: &GlyphRun = &layout.lines[0].runs[0];
-    assert!(
-        atlas
-            .lookup_or_rasterize(run, run.glyphs[0].id, 1.0, &pinned)
-            .is_none()
-    );
-    assert_eq!(atlas.counters().glyph_pressure_skips, skips + 1);
+    let large = resolve(&mut atlas, &mut text, "A", 1000., &pinned);
+    assert_eq!(large.entry.page, 1);
+    assert_eq!(atlas.max_pages(), 2);
+    assert_eq!(atlas.counters().glyph_budget_growths, 1);
+    assert_eq!(atlas.counters().glyph_pressure_skips, skips);
     assert_eq!(atlas.counters().glyph_page_evictions, 0);
+    assert_eq!(atlas.page_generation(0), Some(active.entry.generation));
 }
 
 /// Resolve mirroring the shared context's registry discipline: drain

@@ -1,8 +1,8 @@
 //! Row, Column, Flex, Expanded, and Flexible layout contracts.
 //!
 //! A flex factor of zero makes a child inflexible, as in Flutter; spacing is
-//! nonnegative and shared before flex allocation; unbounded main axes
-//! measure flex children intrinsically. Public Row/Column APIs stay
+//! nonnegative and shared before flex allocation; shrink-wrapped unbounded
+//! main axes measure loose flex children intrinsically. Row/Column APIs stay
 //! separate while sharing the retained Flex representation.
 
 use incular_config::{
@@ -68,15 +68,16 @@ fn finite_and_unbounded_main_axis_flex() {
     let kids = row_kids(&tree, root);
     assert_eq!(bounds_of(&tree, kids[1]).2, 170.);
 
-    // Unbounded: flex factors do not size children; everything measures
-    // intrinsically and the row wraps content.
+    // Unbounded: a min-size row with a loose flex child measures
+    // intrinsically and wraps its content.
     let mut tree = WidgetTree::new();
     let root = tree
         .mount(
             Row::new([
                 white_box(30., 20.),
-                Expanded::new(white_box(10., 10.)).into(),
+                Flexible::new(white_box(10., 10.)).into(),
             ])
+            .main_axis_size(MainAxisSize::Min)
             .text_direction(incular_widgets::TextDirection::Ltr)
             .into(),
         )
@@ -347,8 +348,11 @@ fn overflow_hit_and_semantics_follow_layout() {
     let root = tree.root().expect("root");
     let kids = row_kids(&tree, root);
     assert_eq!(bounds_of(&tree, kids[1]).0, 80.);
-    assert!(tree.hit_test(Offset::new(90., 10.)).is_some());
-    assert!(tree.hit_test(Offset::new(150., 10.)).is_none());
+    // The 40px boxes are centered on the cross axis (y 30..70); the row
+    // itself has no hit surface of its own.
+    assert!(tree.hit_test(Offset::new(90., 50.)).is_some());
+    assert!(tree.hit_test(Offset::new(90., 10.)).is_none());
+    assert!(tree.hit_test(Offset::new(150., 50.)).is_none());
 
     // Semantics follow laid-out bounds, which may exceed the parent:
     // an unwrapped overflowing label keeps a node past the edge.
@@ -396,15 +400,26 @@ fn main_axis_size_min_wraps_content() {
 }
 
 #[test]
-fn row_column_share_the_flex_representation() {
-    // Public Row/Column APIs stay separate, but both lower to the same
-    // retained kind with identical defaults: no divergent copies.
-    let row = Widget::from(Row::new([white_box(10., 10.)]));
-    let flex = Widget::from(Flex::horizontal([white_box(10., 10.)]));
-    assert_eq!(row, flex);
+fn row_and_column_lay_out_like_flex() {
+    // Row and Column keep their Flutter widget names but lay out exactly
+    // like the equivalent Flex.
+    let layout = |widget: Widget| {
+        let mut tree = WidgetTree::new();
+        let root = tree.mount(widget).expect("mount");
+        tree.layout(Constraints::loose(Size::new(200., 100.)))
+            .expect("layout");
+        let child = tree.children(root).expect("children")[0];
+        (bounds_of(&tree, root), bounds_of(&tree, child))
+    };
+    let ltr = incular_widgets::TextDirection::Ltr;
+    let row = Widget::from(Row::new([white_box(10., 10.)]).text_direction(ltr));
+    let flex = Widget::from(Flex::horizontal([white_box(10., 10.)]).text_direction(ltr));
+    assert_eq!(row.debug_type_name(), "Row");
+    assert_eq!(layout(row), layout(flex));
     let column = Widget::from(Column::new([white_box(10., 10.)]));
     let flex_vertical = Widget::from(Flex::vertical([white_box(10., 10.)]));
-    assert_eq!(column, flex_vertical);
+    assert_eq!(column.debug_type_name(), "Column");
+    assert_eq!(layout(column), layout(flex_vertical));
 }
 
 #[test]
@@ -475,4 +490,26 @@ fn flex_builder_matches_fluent_construction() {
         .spacing(8.)
         .build();
     assert_eq!(Widget::from(fluent), Widget::from(built));
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_tight_flex_child_requires_bounded_height_in_a_column() {
+    use incular_widgets::internal::TreeError;
+
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Column::new([Expanded::new(white_box(20., 30.))])
+            .main_axis_size(MainAxisSize::Min)
+            .into(),
+    )
+    .unwrap();
+    assert!(matches!(
+        tree.layout(Constraints::new(0., 100., 0., f32::INFINITY)),
+        Err(TreeError::UnboundedFlex {
+            dimension: "height",
+            child_index: 0,
+            ..
+        })
+    ));
 }

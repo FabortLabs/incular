@@ -1,0 +1,147 @@
+[package]
+name = "incular-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "The workspace test binary: every crate's integration tests linked once"
+readme = "README.md"
+publish = false
+license.workspace = true
+repository.workspace = true
+# The test files stay beside the crates they test (`crates/<crate>/tests/`).
+# `tests/main.rs` mounts each directory as a module, so the whole workspace
+# compiles and links one test binary instead of one per file.
+autotests = false
+autobenches = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+doctest = false
+test = false
+
+[[test]]
+name = "suite"
+path = "tests/main.rs"
+
+[features]
+# The feature set a workspace-wide `cargo test` used to resolve to. Turn
+# features off with `--no-default-features` to run the tests that check the
+# behavior without them (for example `cfg(not(feature = "devtools"))`).
+default = ["devtools", "hot-reload", "controls", "material", "desktop-host"]
+devtools = [
+    "dep:incular-devtools",
+    "incular/devtools",
+    "incular-desktop/devtools",
+    "incular-runtime/devtools",
+    "incular-widgets/devtools",
+]
+hot-reload = [
+    "incular/hot-reload",
+    "incular-core/hot-reload",
+    "incular-desktop/hot-reload",
+    "incular-runtime/hot-reload",
+]
+# Facade features that example code and facade tests check.
+controls = ["incular/controls"]
+material = ["controls", "incular/material"]
+desktop-host = ["incular/desktop"]
+# Linux GPU readback tests of the facade.
+vulkan = ["incular/vulkan", "incular-desktop/vulkan"]
+gl = ["incular/gl"]
+# DevTools preview tooling; `preview-discovery` also builds `incular-preview`.
+preview-watch = ["devtools", "incular-devtools/preview-watch"]
+preview-discovery = ["devtools", "incular-devtools/preview-discovery"]
+
+[dependencies]
+incular-core = { workspace = true }
+# Captures the HLSL wgpu-hal logs for the DX12 precompile check.
+log = "0.4"
+# Optional dependencies cannot be dev-dependencies; `devtools` turns this on.
+incular-devtools = { workspace = true, optional = true }
+# A normal dependency so `build.rs` receives its `links` metadata.
+incular-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gl"] }
+
+[build-dependencies]
+
+[dev-dependencies]
+incular = { workspace = true, features = ["runner"] }
+incular-accessibility = { workspace = true }
+incular-android = { workspace = true }
+incular-animation = { workspace = true }
+incular-assets = { workspace = true }
+incular-config = { workspace = true }
+incular-controls = { workspace = true }
+incular-desktop = { workspace = true }
+incular-devtools-protocol = { workspace = true }
+incular-gestures = { workspace = true }
+incular-host = { workspace = true }
+incular-image = { workspace = true }
+incular-ios = { workspace = true }
+incular-layout = { workspace = true }
+incular-linux = { workspace = true }
+incular-macos = { workspace = true }
+incular-material = { workspace = true }
+incular-mobile = { workspace = true }
+incular-navigation = { workspace = true }
+incular-platform = { workspace = true }
+incular-rendering = { workspace = true }
+incular-runtime = { workspace = true }
+incular-scroll = { workspace = true }
+incular-semantics = { workspace = true }
+incular-text = { workspace = true }
+incular-web = { workspace = true }
+incular-widgets = { workspace = true }
+incular-windows = { workspace = true }
+accesskit = { workspace = true }
+accesskit_consumer = { workspace = true }
+base64 = { workspace = true }
+bytemuck = { workspace = true }
+directories = { workspace = true }
+flate2 = { workspace = true }
+fontdue = { workspace = true }
+futures-channel = { workspace = true }
+futures-core = { workspace = true }
+futures-util = { workspace = true }
+gif = { version = "=0.14.0", default-features = false, features = ["std"] }
+icu_segmenter = { workspace = true }
+image = { workspace = true, features = ["gif"] }
+indexmap = { workspace = true }
+keyboard-types = { workspace = true }
+kurbo = { workspace = true }
+miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "glsl-out"] }
+notify = { version = "=8.2.1" }
+pollster = { workspace = true }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+proptest = { workspace = true }
+raw-window-handle = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "test-util"] }
+tokio-tungstenite = { workspace = true }
+toml = "1.1.5"
+tracing = { workspace = true }
+trybuild = { workspace = true }
+tungstenite = { workspace = true }
+url = { workspace = true }
+wgpu = { workspace = true, features = ["wgsl"] }
+winit = { workspace = true }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_Graphics_Direct3D_Fxc", "Win32_Graphics_Direct3D"] }
+windows-sys = { workspace = true }
+
+# `incular-wgpu`'s precompiled shader check mounts its lookup, which asks
+# objc2 0.6 whether the OS loads the Metal libraries.
+[target.'cfg(target_vendor = "apple")'.dev-dependencies]
+objc2 = "0.6"
+
+# `incular-desktop`'s clipboard test mounts its adapter source.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+arboard = { workspace = true }

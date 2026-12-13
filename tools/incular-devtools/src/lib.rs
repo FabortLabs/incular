@@ -6,11 +6,13 @@ pub mod activity;
 pub mod diagnostics;
 pub mod inspector;
 pub mod logo;
+pub mod memory;
 pub mod performance;
 pub mod property_edit;
 mod report;
 pub mod session;
 mod transport;
+pub use transport::ProtocolSession;
 pub mod views;
 
 /// Runs the standalone DevTools application against the selected target.
@@ -46,6 +48,7 @@ pub fn create_application_with_options(
     target_pid: Option<u32>,
     options: incular::prelude::WindowOptions,
 ) -> Result<incular::runtime::Application, incular::runtime::WindowError> {
+    let _ = inspector::session_start_ms();
     let report = session::scan_sessions();
     for warning in &report.warnings {
         eprintln!("DevTools discovery: {warning}");

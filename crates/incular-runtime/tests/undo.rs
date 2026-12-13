@@ -149,12 +149,8 @@ fn manual_reentrant_listeners_cannot_restore_older_history_current() {
 }
 
 #[test]
-fn panic_during_undo_does_not_suppress_subsequent_edits() {
-    use std::{
-        cell::Cell,
-        panic::{AssertUnwindSafe, catch_unwind},
-        rc::Rc,
-    };
+fn listener_panic_during_undo_does_not_suppress_subsequent_edits() {
+    use std::{cell::Cell, rc::Rc};
     let editor = TextEditingController::with_text("a");
     let panic_once = Rc::new(Cell::new(false));
     let observed = panic_once.clone();
@@ -164,7 +160,15 @@ fn panic_during_undo_does_not_suppress_subsequent_edits() {
     let history = UndoHistoryController::new(editor.clone());
     editor.set_text("b");
     panic_once.set(true);
-    assert!(catch_unwind(AssertUnwindSafe(|| history.undo())).is_err());
+    // Flutter's ChangeNotifier reports a listener exception and keeps
+    // notifying; the undo still applies.
+    let reports = Rc::new(Cell::new(0));
+    let counted = reports.clone();
+    assert!(incular_core::FlutterError::with_error_handler(
+        move |_| counted.set(counted.get() + 1),
+        || history.undo(),
+    ));
+    assert_eq!(reports.get(), 1);
     assert_eq!(editor.text(), "a");
     editor.set_text("c");
     assert!(!history.can_redo());

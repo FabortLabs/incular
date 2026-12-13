@@ -8,7 +8,7 @@ use crate::tree::WidgetTree;
 use crate::util::truncate;
 use incular_core::{Rect, Transform};
 use incular_devtools_protocol::{
-    CompositorCounters, DevWidgetId, LayerNodeWire, RuntimeDiagnosticsWire, SemanticsCounters,
+    CompositorCounters, LayerNodeWire, RuntimeDiagnosticsWire, SemanticsCounters,
     SemanticsNodeWire, TextCacheCounters, WidgetPipelineCounters, WorkCountEntry,
 };
 use incular_rendering::{LayerId, LayerKind};
@@ -53,8 +53,13 @@ fn semantics_node_wire(node: &SemanticNode, parent: Option<u64>) -> SemanticsNod
     flag(state.obscured, "obscured");
     flag(state.multiline, "multiline");
     flag(state.busy, "busy");
-    flag(state.invalid, "invalid");
+    flag(state.is_invalid(), "invalid");
     flag(state.required, "required");
+    flag(state.hidden, "hidden");
+    flag(state.live_region, "live_region");
+    if let Some(toggled) = state.toggled {
+        flags.push(if toggled { "toggled" } else { "untoggled" }.to_owned());
+    }
     if let Some(checked) = state.checked {
         flags.push(
             match checked {
@@ -107,7 +112,7 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
             format!("{} commands", display_list.len()),
             world_rect(*bounds),
         ),
-        LayerKind::Transform { transform } => {
+        LayerKind::Transform { transform, .. } => {
             let c = transform.to_kurbo().as_coeffs();
             (
                 "Transform",
@@ -118,18 +123,40 @@ fn layer_summary(kind: &LayerKind, world: Transform) -> (&'static str, String, O
                 None,
             )
         }
-        LayerKind::ClipRect { rect } => ("ClipRect", String::new(), world_rect(*rect)),
-        LayerKind::ClipRRect { rrect } => ("ClipRRect", String::new(), world_rect(rrect.rect)),
-        LayerKind::ClipOval { rect } => ("ClipOval", String::new(), world_rect(*rect)),
+        LayerKind::ProjectiveTransform { .. } => (
+            "ProjectiveTransform",
+            "isolated child plane".to_owned(),
+            None,
+        ),
+        LayerKind::ProjectiveBandGroup { alpha, .. } => {
+            ("ProjectiveBandGroup", format!("alpha {alpha:.2}"), None)
+        }
+        LayerKind::ClipRect { rect, .. } => ("ClipRect", String::new(), world_rect(*rect)),
+        LayerKind::ClipRRect { rrect, .. } => ("ClipRRect", String::new(), world_rect(rrect.rect)),
+        LayerKind::ClipOval { rect, .. } => ("ClipOval", String::new(), world_rect(*rect)),
+        LayerKind::ClipRSuperellipse { shape, .. } => {
+            ("ClipRSuperellipse", String::new(), world_rect(shape.rect))
+        }
         LayerKind::ClipPath { path, .. } => (
             "ClipPath",
             String::new(),
-            path.bounds().and_then(world_rect),
+            path.tight_bounds().and_then(world_rect),
         ),
         LayerKind::Opacity { alpha } => ("Opacity", format!("alpha {alpha:.2}"), None),
-        LayerKind::Blur { blur } => (
+        LayerKind::ImageOpacity { alpha } => ("ImageOpacity", format!("alpha {alpha:.2}"), None),
+        LayerKind::Blur { blur, .. } => (
             "Blur",
             format!("sigma ({:.1}, {:.1})", blur.sigma_x, blur.sigma_y),
+            None,
+        ),
+        LayerKind::Morphology { filter } => ("Morphology", format!("{filter:?}"), None),
+        LayerKind::ViewportStretch {
+            axis,
+            strength,
+            size,
+        } => (
+            "ViewportStretch",
+            format!("{axis:?}, strength={strength}, size={size:?}"),
             None,
         ),
         LayerKind::DropShadow { .. } => ("DropShadow", String::new(), None),
@@ -172,14 +199,12 @@ impl WidgetTree {
         let mut extra: Vec<SemanticNodeId> = semantics
             .iter()
             .map(|(id, _)| id)
-            .filter(|id| Some(*id) != semantics.root() && !parented.contains(id))
+            .filter(|id| !semantics.roots().contains(id) && !parented.contains(id))
             .collect();
         extra.sort_by_key(|id| id.0);
         let mut stack: Vec<(SemanticNodeId, Option<u64>)> =
             extra.into_iter().rev().map(|id| (id, None)).collect();
-        if let Some(root) = semantics.root() {
-            stack.push((root, None));
-        }
+        stack.extend(semantics.roots().iter().rev().map(|&root| (root, None)));
         let mut seen = HashSet::new();
         let mut nodes = Vec::new();
         let mut truncated = false;
@@ -212,11 +237,11 @@ impl WidgetTree {
         let tree = self.compositor_layers();
         let mut layers = Vec::new();
         let mut truncated = false;
-        let mut stack: Vec<(LayerId, Option<u64>, Transform)> = Vec::new();
+        let mut stack: Vec<(LayerId, Option<u64>, Transform, bool)> = Vec::new();
         if let Some(root) = tree.root() {
-            stack.push((root, None, Transform::IDENTITY));
+            stack.push((root, None, Transform::IDENTITY, false));
         }
-        while let Some((id, parent, world)) = stack.pop() {
+        while let Some((id, parent, world, in_projective_source)) = stack.pop() {
             let Some((kind, children)) = tree.layer(id) else {
                 continue;
             };
@@ -224,9 +249,20 @@ impl WidgetTree {
                 truncated = true;
                 break;
             }
-            let (name, summary, bounds) = layer_summary(kind, world);
+            let (name, summary, mut bounds) = layer_summary(kind, world);
+            if in_projective_source {
+                // Affine estimates inside a perspective layer describe the
+                // isolated raster source, not the output window.
+                bounds = tree
+                    .flattened_pictures()
+                    .iter()
+                    .find(|placement| placement.layer == id)
+                    .map(|placement| rect_array(placement.world_bounds));
+            }
+            let projective_children =
+                in_projective_source || matches!(kind, LayerKind::ProjectiveTransform { .. });
             let child_world = match kind {
-                LayerKind::Transform { transform } => world.then(*transform),
+                LayerKind::Transform { transform, .. } => world.then(*transform),
                 _ => world,
             };
             layers.push(LayerNodeWire {
@@ -238,7 +274,7 @@ impl WidgetTree {
                 bounds,
             });
             for child in children.iter().rev() {
-                stack.push((*child, Some(id.raw()), child_world));
+                stack.push((*child, Some(id.raw()), child_world, projective_children));
             }
         }
         (layers, truncated)
@@ -265,7 +301,7 @@ impl WidgetTree {
             .into_iter()
             .take(limit)
             .map(|(raw, element)| WorkCountEntry {
-                id: DevWidgetId::new(u64::from(raw.index()), u64::from(raw.generation())),
+                id: crate::devtools::dev_id(self.tree_id(), crate::tree::ElementId(raw)),
                 type_name: element.widget.kind().dev_type_name_widget(),
                 builds: element.dev.builds,
                 layouts: element.dev.layouts,

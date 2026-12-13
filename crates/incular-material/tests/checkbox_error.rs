@@ -13,6 +13,7 @@ fn indicator(checkbox: Checkbox, theme: ControlTheme) -> (Color, incular_renderi
         .expect("layout");
     let painted = tree.paint();
     let fill = painted
+        .expanded()
         .commands()
         .iter()
         .rev()
@@ -25,6 +26,7 @@ fn indicator(checkbox: Checkbox, theme: ControlTheme) -> (Color, incular_renderi
         })
         .expect("indicator fill");
     let border = painted
+        .expanded()
         .commands()
         .iter()
         .find_map(|command| match command {

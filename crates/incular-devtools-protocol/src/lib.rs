@@ -16,8 +16,11 @@ pub const MIN_SUPPORTED_PROTOCOL_VERSION: u32 = 1;
 /// layer and work-count inspection, rectangle highlighting, and session
 /// take-over. Protocol 4 adds editor metadata on [`DebugProperty`] (`options`,
 /// `min`, `max`, `step`) and [`DebugOption::PerformanceOverlay`]; all additions
-/// decode with defaults on older peers.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// decode with defaults on older peers. [`MemorySnapshot`] later gained process
+/// totals and per-owner buckets without a version change: they are optional
+/// fields an older peer omits or ignores. Protocol 5 adds on-demand widget
+/// ancestry and immediate-child inspection, without a tree subscription.
+pub const PROTOCOL_VERSION: u32 = 5;
 
 /// DevTools implementation version carried in the handshake for diagnostics.
 pub const DEVTOOLS_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -102,6 +105,34 @@ opaque_id!(DevRenderId);
 opaque_id!(DevLayerId);
 opaque_id!(DevSemanticsId);
 opaque_id!(DevSignalId);
+
+impl DevWidgetId {
+    /// Encodes a live tree and its arena address in the existing two-field
+    /// token. The low halves remain the local slot and generation.
+    #[must_use]
+    pub const fn from_retained_tree(tree: u64, slot: u32, generation: u32) -> Self {
+        let high_half = !(u32::MAX as u64);
+        Self::new(
+            (tree << 32) | slot as u64,
+            (tree & high_half) | generation as u64,
+        )
+    }
+
+    /// Recovers the owning tree, local slot and generation for the target.
+    #[must_use]
+    pub const fn retained_tree_parts(self) -> (u64, u32, u32) {
+        let high_half = !(u32::MAX as u64);
+        let tree = (self.index >> 32) | (self.generation & high_half);
+        (tree, self.arena_slot(), self.generation as u32)
+    }
+
+    /// Local display label only; use the whole token when identifying a
+    /// widget. This also displays an unscoped legacy token's slot correctly.
+    #[must_use]
+    pub const fn arena_slot(self) -> u32 {
+        self.index as u32
+    }
+}
 
 // ---------------------------------------------------------------------------
 // Structured diagnostic values (closed set; no arbitrary JSON).
@@ -281,6 +312,26 @@ pub struct WidgetNode {
     pub revision: u64,
 }
 
+/// Compact identity and display data for a live widget in a hierarchy query.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorNode {
+    pub id: DevWidgetId,
+    pub type_name: String,
+    pub key: Option<String>,
+    /// Short label for Text-like leaves (truncated; sensitive → redacted).
+    pub label: Option<String>,
+}
+
+/// One step on a root-to-selection path, including its direct siblings at
+/// the next depth so the client need not load their descendants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InspectorPathNode {
+    pub node: InspectorNode,
+    pub children: Vec<InspectorNode>,
+    /// Index of the next step in `children`; absent at the selected node.
+    pub child_index: Option<usize>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum TreeDelta {
@@ -350,7 +401,24 @@ pub struct LayoutInspection {
     pub padding: Option<[f32; 4]>,
     pub clip: Option<[f32; 4]>,
     pub baseline: Option<f32>,
+    /// The applied flex slot, if this node participates directly in a flex
+    /// parent's layout. Ordinary nested boxes do not inherit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_flex: Option<FlexParentData>,
     pub details: LayoutDetails,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FlexParentData {
+    pub factor: u32,
+    pub fit: FlexParentFit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlexParentFit {
+    Tight,
+    Loose,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -539,6 +607,63 @@ pub struct FrameRecordEvent {
     pub instances: u32,
     pub upload_bytes: u64,
     pub pipelines_created: u32,
+    /// The frame's draw calls by what they drew. Targets that predate it
+    /// send none, which reads as all zero.
+    #[serde(default)]
+    pub draw_breakdown: DrawBreakdownWire,
+    /// The pictures that started the most draws, most first. Targets that
+    /// predate it, or do not attribute draws, send none.
+    #[serde(default)]
+    pub draw_sources: Vec<DrawSourceWire>,
+}
+
+/// One retained picture's share of a frame's draws.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DrawSourceWire {
+    /// The widget that paints the picture, when one is mounted.
+    pub widget: Option<DevWidgetId>,
+    /// Draw batches the picture started: draws that joined a batch an
+    /// earlier picture started are not counted again.
+    pub draws: u32,
+}
+
+/// One frame's draw calls by what they drew, and the instances the
+/// instanced kinds drew with them: many instances per draw is batching at
+/// work, one per draw is a batch broken by what was painted in between.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DrawBreakdownWire {
+    pub rectangles: u32,
+    pub rounded_rects: u32,
+    pub text: u32,
+    pub images: u32,
+    pub paths: u32,
+    /// Stencil masks for rounded-rectangle and path clips.
+    pub clip_masks: u32,
+    /// Layers composited from textures of their own: opacity and effect
+    /// groups, retained layer images, shadows and blend modes.
+    pub layers: u32,
+    /// Blur and filter passes, backdrop captures and presentation.
+    pub effects: u32,
+    pub rectangle_instances: u32,
+    pub rounded_rect_instances: u32,
+    pub glyph_instances: u32,
+    pub image_instances: u32,
+}
+
+impl DrawBreakdownWire {
+    /// Every draw counted.
+    #[must_use]
+    pub const fn total(&self) -> u32 {
+        self.rectangles
+            + self.rounded_rects
+            + self.text
+            + self.images
+            + self.paths
+            + self.clip_masks
+            + self.layers
+            + self.effects
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -598,10 +723,69 @@ pub struct ResourceCounts {
     pub rss_mb: usize,
 }
 
+/// Process-level memory totals in a [`MemorySnapshot`]. Zero or `None` means
+/// the target could not measure that value on its platform.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProcessMemory {
+    /// Memory committed to this process alone (Windows private bytes, Linux
+    /// anonymous resident plus swap). On integrated GPUs this includes
+    /// textures, which live in system RAM.
+    pub private_bytes: u64,
+    /// Physical memory currently mapped (working set / RSS).
+    pub resident_bytes: u64,
+    pub peak_resident_bytes: u64,
+    /// Live Rust heap bytes, when the application installed
+    /// `incular::core::memory::CountingAllocator` as its global allocator.
+    pub heap_live_bytes: Option<u64>,
+    pub heap_peak_bytes: Option<u64>,
+    pub heap_live_allocations: Option<u64>,
+    /// Bytes in live GPU allocations, when the backend reports its
+    /// allocator (Direct3D 12 and Vulkan).
+    pub gpu_allocated_bytes: Option<u64>,
+    /// Bytes in the GPU memory blocks holding those allocations, including
+    /// unused and fragmented space.
+    pub gpu_reserved_bytes: Option<u64>,
+    pub gpu_blocks: u64,
+}
+
+/// One named consumer of memory in a [`MemorySnapshot`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MemoryBucket {
+    /// Which accounting the bucket belongs to; buckets of one group add up
+    /// to that group's total and never overlap each other. Buckets of
+    /// different groups can describe the same bytes from another angle.
+    pub group: String,
+    pub name: String,
+    pub bytes: u64,
+    /// Resources (textures, buffers, cache entries) behind `bytes`.
+    pub count: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MemorySnapshot {
     pub label: String,
     pub counts: ResourceCounts,
+    /// Process, heap and GPU allocator totals. Default from older targets.
+    #[serde(default)]
+    pub process: ProcessMemory,
+    /// What holds the memory, by group and owner, largest first within a
+    /// group. Empty from older targets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buckets: Vec<MemoryBucket>,
+}
+
+/// [`MemoryBucket::group`] values a target reports.
+pub mod memory_groups {
+    /// Live GPU allocations by resource label, from the backend allocator.
+    pub const GPU_ALLOCATIONS: &str = "GPU allocations";
+    /// What each renderer cache retains (nominal texel and buffer bytes).
+    pub const RENDERER: &str = "Renderer caches";
+    /// The largest retained layer textures, one bucket per layer.
+    pub const LAYERS: &str = "Largest layer textures";
+    /// Process heap owners the framework can attribute.
+    pub const CPU: &str = "CPU";
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -692,6 +876,16 @@ pub enum RequestMethod {
     GetTargetInfo,
     GetWidgetTree {
         window: DevWindowId,
+    },
+    /// Root-to-selection path over the actual retained element hierarchy.
+    GetParentChain {
+        window: DevWindowId,
+        id: DevWidgetId,
+    },
+    /// Immediate inspector-visible children in retained sibling order.
+    GetChildren {
+        window: DevWindowId,
+        id: DevWidgetId,
     },
     GetNodeDetails {
         id: DevWidgetId,
@@ -911,12 +1105,18 @@ pub enum ResponsePayload {
         deltas: Vec<TreeDelta>,
         tree_revision: u64,
     },
+    ParentChain {
+        path: Vec<InspectorPathNode>,
+    },
+    Children {
+        nodes: Vec<InspectorNode>,
+    },
     NodeDetails(Box<NodeDetails>),
     RecordingStarted,
     RecordingStopped {
         frames: u64,
     },
-    MemorySnapshot(MemorySnapshot),
+    MemorySnapshot(Box<MemorySnapshot>),
     Signals {
         signals: Vec<SignalSummary>,
     },

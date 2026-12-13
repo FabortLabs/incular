@@ -31,11 +31,16 @@ fn selectable_text_drag_uses_cached_parley_layout_and_copies_across_widgets() {
                     TextStyle::default(),
                     TextAlign::Start,
                 ),
-                Widget::selectable_text_styled(
-                    "עברית mixed 世界",
-                    TextStyle::default(),
-                    TextAlign::Start,
-                ),
+                Directionality::new(
+                    TextDirection::Rtl,
+                    Widget::selectable_text_styled(
+                        "עברית mixed 世界",
+                        TextStyle::default(),
+                        TextAlign::Start,
+                    )
+                    .with_key("rtl"),
+                )
+                .into(),
             ])
             .into(),
         ))
@@ -45,20 +50,24 @@ fn selectable_text_drag_uses_cached_parley_layout_and_copies_across_widgets() {
     let column = tree.children(area).unwrap()[0];
     let labels = tree.children(column).unwrap();
     let first = labels[0];
-    let second = labels[1];
+    let second = tree
+        .element_with_key(&"rtl".into())
+        .expect("mounted RTL label");
     let first_origin = tree.element_bounds(first).unwrap().origin;
     let second_origin = tree.element_bounds(second).unwrap().origin;
     assert!(tree.selectable_text_set_selection(first, first_origin, false));
-    // Overflow clicks resolve to the nearest caret. The second label is
-    // RTL-base, so its visual end is the far left and the nearest caret
-    // there is byte 11; the paragraph-final byte shares its only visual
-    // point with that boundary and stays reachable by keyboard motion.
-    assert!(tree.selectable_text_set_selection(
-        second,
-        second_origin + Offset::new(-10_000., 0.),
-        true,
-    ));
-    assert_eq!(controller.selected_text(), "Latin café\nעברית ");
+    // Use a shaped RTL caret within the first word. The outside-left edge
+    // of the mixed-bidi line is not a portable proxy for that caret.
+    let layout = tree.text_layout(tree.render_id(second).unwrap()).unwrap();
+    let line = &layout.lines[0];
+    let end = "עבר".len();
+    let [(left, _)] = line.selection_spans(0, end)[..] else {
+        panic!("the Hebrew prefix should be one shaped run");
+    };
+    let caret = second_origin + Offset::new(left, line.top + line.height / 2.);
+    assert_eq!(tree.selectable_text_position_at(second, caret), Some(end));
+    assert!(tree.selectable_text_set_selection(second, caret, true));
+    assert_eq!(controller.selected_text(), "Latin caféעבר");
     let before = tree.text_diagnostics().layouts_requested;
     let _ = tree.paint();
     assert_eq!(tree.text_diagnostics().layouts_requested, before);
@@ -147,7 +156,10 @@ fn text_editing_restoration_round_trips_committed_text_and_selection_only() {
         scope.get_json(&key),
         Some(json!({
             "text": "sβeed",
-            "selection": { "base": 3, "extent": 3 },
+            "selection": {
+                "base": 3, "extent": 3, "affinity": "downstream",
+                "isDirectional": false, "isSet": true
+            },
         }))
     );
 
@@ -240,14 +252,14 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
     tree.set_focused(root, true, Instant::now()).unwrap();
     let list = tree.paint();
 
-    assert!(list.commands().iter().any(|command| {
+    assert!(list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Border { border, .. }
                 if border.width == 2.0 && border.color == Color::rgba(85, 150, 255, 200)
         )
     }));
-    assert!(!list.commands().iter().any(|command| {
+    assert!(!list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::RRect {
@@ -257,6 +269,7 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
         )
     }));
     let content_index = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| {
@@ -267,6 +280,7 @@ fn transparent_button_focus_is_an_outline_not_a_surface_fill() {
         })
         .expect("focused button content should be painted");
     let ring_index = list
+        .expanded()
         .commands()
         .iter()
         .position(|command| {
@@ -301,11 +315,12 @@ fn focused_text_field_does_not_paint_framework_outline() {
 
     assert!(
         !list
+            .expanded()
             .commands()
             .iter()
             .any(|command| matches!(command, PaintCommand::Border { .. }))
     );
-    assert!(!list.commands().iter().any(|command| {
+    assert!(!list.expanded().commands().iter().any(|command| {
         matches!(
             command,
             PaintCommand::Rect { rect, color }
@@ -383,22 +398,36 @@ fn gesture_region_combines_identified_contacts_for_scale_updates() {
             Some(root)
         );
     }
-    assert_eq!(
+    // The scale is the only member of each pointer's arena, so it wins at the
+    // first press (Flutter 3.41.7 gestures/arena.dart _tryToResolveArena;
+    // gestures/scale.dart acceptGesture). The second press reconfigures it
+    // (scale.dart _reconfigure): the initial span becomes the mean contact
+    // distance from the focal point, 5 at (15, 10), and the next move starts
+    // and updates relative to it (_advanceStateMachine). The pinch harness
+    // scenario gestures__scale__two_pointer_pinch matches this arithmetic.
+    let mv = |tree: &mut WidgetTree, x: f32, ms: u64| {
         tree.dispatch_gesture(PointerEvent {
             pointer: 11,
-            position: Offset::new(30., 10.),
+            position: Offset::new(x, 10.),
             phase: incular_core::PointerPhase::Move,
-            time: now + Duration::from_millis(16),
-        }),
-        Some(root)
-    );
+            time: now + Duration::from_millis(ms),
+        })
+    };
+    // x = 30: span 10 = 2 x 5.
+    assert_eq!(mv(&mut tree, 30., 16), Some(root));
     assert_eq!(scale.get(), 2.);
+    // x = 58: span 24 = 4.8 x 5.
+    assert_eq!(mv(&mut tree, 58., 32), Some(root));
+    assert!((scale.get() - 4.8).abs() < 1e-5);
+    // x = 82: span 36 = 7.2 x 5.
+    assert_eq!(mv(&mut tree, 82., 48), Some(root));
+    assert!((scale.get() - 7.2).abs() < 1e-5);
     assert_eq!(
         tree.dispatch_gesture(PointerEvent {
             pointer: 10,
             position: Offset::new(10., 10.),
             phase: incular_core::PointerPhase::Up,
-            time: now + Duration::from_millis(32),
+            time: now + Duration::from_millis(64),
         }),
         Some(root)
     );
@@ -613,14 +642,32 @@ fn retained_arena_allows_scale_to_defeat_pan_and_share_two_contacts() {
             time: now,
         });
     }
+    // Spread both contacts 20 px apart from each other's side: each moves
+    // less than kPanSlop (36), so the pan stays pending, while the span grows
+    // from 5 to 25, past kScaleSlop (18).
+    let _ = tree.dispatch_gesture(PointerEvent {
+        pointer: 10,
+        position: Offset::new(-10., 10.),
+        phase: incular_core::PointerPhase::Move,
+        time: now + Duration::from_millis(16),
+    });
+    assert_eq!((pans.get(), scales.get()), (0, 0));
     let _ = tree.dispatch_gesture(PointerEvent {
         pointer: 11,
         position: Offset::new(40., 10.),
         phase: incular_core::PointerPhase::Move,
-        time: now + Duration::from_millis(16),
+        time: now + Duration::from_millis(32),
     });
     assert_eq!(pans.get(), 0);
     assert_eq!(scales.get(), 1);
+    // The pan lost both contacts' arenas; further movement only scales.
+    let _ = tree.dispatch_gesture(PointerEvent {
+        pointer: 11,
+        position: Offset::new(90., 10.),
+        phase: incular_core::PointerPhase::Move,
+        time: now + Duration::from_millis(48),
+    });
+    assert_eq!((pans.get(), scales.get()), (0, 2));
 }
 
 #[test]
@@ -904,46 +951,6 @@ fn typed_local_drag_drop_leaves_and_cancels_without_drop() {
     assert_eq!(left.get(), 1);
     assert_eq!(cancelled.get(), 1);
     assert_eq!(dropped.get(), 0);
-}
-
-#[test]
-fn dismissible_claims_its_directional_drag_before_callback() {
-    let dismissals = Rc::new(Cell::new(0));
-    let mut tree = WidgetTree::new();
-    tree.mount(
-        Dismissible::new(
-            DismissDirection::Horizontal,
-            Widget::box_(Size::new(120., 80.), Color::WHITE),
-            {
-                let dismissals = dismissals.clone();
-                move |_| dismissals.set(dismissals.get() + 1)
-            },
-        )
-        .threshold(40.)
-        .into(),
-    )
-    .unwrap();
-    tree.layout(Constraints::tight(Size::new(120., 80.)))
-        .expect("layout");
-    let now = Instant::now();
-    for (phase, position) in [
-        (incular_core::PointerPhase::Down, Offset::new(10., 20.)),
-        // Flutter 3.41.7 monodrag.dart: the move that crosses the hit slop only
-        // starts the drag (DragStartBehavior.start), so the dismissible's drag
-        // extent starts at zero there and the next 40px move reaches its 40px
-        // threshold.
-        (incular_core::PointerPhase::Move, Offset::new(70., 20.)),
-        (incular_core::PointerPhase::Move, Offset::new(110., 20.)),
-        (incular_core::PointerPhase::Up, Offset::new(110., 20.)),
-    ] {
-        let _ = tree.dispatch_gesture(PointerEvent {
-            pointer: 32,
-            position,
-            phase,
-            time: now,
-        });
-    }
-    assert_eq!(dismissals.get(), 1);
 }
 
 #[test]
