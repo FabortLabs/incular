@@ -739,3 +739,129 @@ fn backdrop_dependencies_propagate_and_unbounded_meshes_stay_conservative() {
         assert!(changed.rgba8 == cold.rgba8);
     }
 }
+
+fn glass(id: u32, key: Option<incular_rendering::BackdropKey>, sigma: f32) -> PaintCommand {
+    PaintCommand::PushBackdropFilter {
+        layer: LayerId::canvas_group(id),
+        blur: GaussianBlur::uniform(sigma),
+        blend_mode: BlendMode::SrcOver,
+        enabled: true,
+        stage: None,
+        matrix: None,
+        image_filter: None,
+        backdrop_key: key,
+        generation: 0,
+        bounds: rect(0., 0., 64., 32.),
+    }
+}
+
+#[test]
+fn independent_backdrops_share_scratch_not_results() {
+    let Some(mut gpu) = renderer(64, 32) else {
+        return;
+    };
+    let scene = |start| {
+        list((start..32).flat_map(|id| {
+            [
+                fill(rect(0., 0., 64., 32.), Color::BLACK),
+                fill(rect(id as f32, 0., 16., 32.), Color::WHITE),
+                glass(id, None, 2.),
+                PaintCommand::PopEffect,
+            ]
+        }))
+    };
+    let before = gpu.counters();
+    let result = frame(&mut gpu, &scene(0));
+    let after = gpu.counters();
+    let created = after.effect_texture_creations - before.effect_texture_creations;
+    // 32 retained outputs plus a single capture and a horizontal
+    // scratch surface. Holding every capture to frame end required 65.
+    assert!(created <= 34, "created {created} effect textures");
+    assert_eq!(
+        after.backdrop_results_rendered - before.backdrop_results_rendered,
+        32
+    );
+    assert_eq!(
+        after.backdrop_capture_texels - before.backdrop_capture_texels,
+        32 * 64 * 32
+    );
+    let replay = frame(&mut gpu, &scene(0));
+    assert_eq!(result.rgba8, replay.rgba8);
+    assert_eq!(
+        gpu.counters().backdrop_capture_texels,
+        after.backdrop_capture_texels
+    );
+    assert_eq!(result.rgba8, frame(&mut gpu, &scene(31)).rgba8);
+}
+
+#[test]
+fn shared_backdrops_keep_the_original_across_nested_and_cached_readers() {
+    use incular_rendering::BackdropKey;
+    let Some(mut gpu) = renderer(64, 32) else {
+        return;
+    };
+    let a = BackdropKey::new();
+    let b = BackdropKey::new();
+    let bounds = rect(0., 0., 64., 32.);
+    let scene = |producer, sigma| {
+        let mut isolated = glass(2, Some(b), 1.);
+        if let PaintCommand::PushBackdropFilter { blend_mode, .. } = &mut isolated {
+            *blend_mode = BlendMode::Src;
+        }
+        list([
+            fill(bounds, Color::WHITE),
+            glass(1, Some(a), producer),
+            PaintCommand::PopEffect,
+            fill(bounds, Color::BLACK),
+            isolated,
+            fill(bounds, Color::rgba(0, 0, 255, 255)),
+            glass(3, Some(a), 1.),
+            PaintCommand::PopEffect,
+            PaintCommand::PopEffect,
+            PaintCommand::PushClip {
+                rect: rect(16., 0., 16., 32.),
+            },
+            glass(4, Some(a), sigma),
+            PaintCommand::PopEffect,
+            PaintCommand::PopClip,
+            PaintCommand::PushClip {
+                rect: rect(32., 0., 16., 32.),
+            },
+            glass(5, Some(b), sigma),
+            PaintCommand::PopEffect,
+            PaintCommand::PopClip,
+        ])
+    };
+    // A and B overlap in lifetime. The nested A must see its blue
+    // group, not the outer white capture. Vary which readers are cached.
+    for (width, producer, sigma, copies, reused) in [
+        (64, 1., 1., 3, 0),
+        (64, 1., 2., 2, 3), // cached producers, fresh readers
+        (64, 1., 2., 0, 5),
+        (64, 2., 2., 3, 1), // cached trailing A, fresh producer
+        (56, 1., 3., 3, 0),
+    ] {
+        if width != 64 {
+            gpu.resize(PhysicalSize::new(width, 32));
+        }
+        let before = gpu.counters();
+        let result = frame(&mut gpu, &scene(producer, sigma));
+        let after = gpu.counters();
+        assert_eq!(
+            after.backdrop_capture_texels - before.backdrop_capture_texels,
+            copies * u64::from(width) * 32
+        );
+        assert_eq!(
+            after.backdrop_results_reused - before.backdrop_results_reused,
+            reused
+        );
+        assert!(
+            !gpu.memory_usage()
+                .iter()
+                .any(|entry| entry.name == "Backdrop captures")
+        );
+        assert_eq!(pixel(&result, 8, 16), BLUE);
+        assert_eq!(pixel(&result, 24, 16), WHITE);
+        assert_eq!(pixel(&result, 40, 16), [0, 0, 0, 255]);
+    }
+}

@@ -664,6 +664,14 @@ impl WgpuRenderer {
                 self.counters.backdrop_filter_chains += 1;
             }
         }
+        // Each branch above has recorded all reads in queue order. Only
+        // the independent result is sampled by the subsequent composite;
+        // later passes can now overwrite the capture, not the result.
+        if plan.release
+            && let Some((capture, _)) = self.backdrop_capture_targets.remove(&source_layer)
+        {
+            self.recycle_effect_temp(capture);
+        }
         self.counters.effect_chain_compilations += 1;
         self.counters.backdrop_results_rendered += 1;
         if let Some(entry) = self.effect_cache.get_mut(&layer) {
