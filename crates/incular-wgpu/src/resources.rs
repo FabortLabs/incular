@@ -1812,6 +1812,8 @@ impl SharedGpuContext {
             // A run's glyphs share one font, size and scale.
             request: GlyphRasterRequest::new(run.font_size, scale),
             pinned_page: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            masks: Default::default(),
         }
     }
 
@@ -1976,9 +1978,26 @@ pub(crate) struct GlyphRunResolver<'a> {
     /// The page the run pinned last. A run's glyphs nearly always share one
     /// atlas page, so this skips the protection set for all but the first.
     pinned_page: Option<u16>,
+    #[cfg(not(target_arch = "wasm32"))]
+    masks: crate::glyphs::VisibleMasks,
 }
 
 impl GlyphRunResolver<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_visible(
+        &mut self,
+        surface: crate::render_plan::GlyphSurface,
+        start: usize,
+    ) -> u64 {
+        self.masks.prepare(
+            &mut self.resources.glyph_atlas,
+            self.run,
+            self.request,
+            surface,
+            start,
+        )
+    }
+
     /// The placement of `glyph` rasterized at `phase`, and whether this call
     /// rasterized its mask; `None` for a glyph that has no mask.
     ///
@@ -1994,12 +2013,16 @@ impl GlyphRunResolver<'_> {
     ) -> Option<(AtlasEntry, bool)> {
         let resources = &mut *self.resources;
         let hits_before = resources.glyph_atlas.cache_hits();
-        let raster = resources.glyph_atlas.lookup_or_rasterize_request(
+        let raster = resources.glyph_atlas.lookup_prepared(
             self.run,
             self.request,
             glyph,
             phase,
             protected_pages,
+            #[cfg(not(target_arch = "wasm32"))]
+            self.masks.take(glyph, phase),
+            #[cfg(target_arch = "wasm32")]
+            None,
         );
         // A live placement was registered when it was rasterized and stays
         // registered until its page retires, so a hit has nothing to add.

@@ -14,6 +14,8 @@ a version and date when publishing.
   rasterization without multiplying away intermediate rounding.
 - Local edits under glass panels and inside filtered layers can now repaint
   only the affected pixels of cached Gaussian blurs and color filters.
+- Native rendering can prepare cold glyph masks, stencil paths and mesh
+  upload data alongside the renderer with at most two CPU helpers.
 
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
