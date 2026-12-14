@@ -136,7 +136,7 @@ impl WgpuRenderer {
                     (-(bottom - top) * ndc_y) as f32,
                 ],
                 uv: [u0, v0, u1, v1],
-                alpha: [self.content_opacity, 0., 0., 0.],
+                alpha: self.content_opacity,
                 color: [0.; 4],
                 options: [0.; 4],
                 clip_rect: [0.; 4],
@@ -156,7 +156,7 @@ impl WgpuRenderer {
                 incular_core::Matrix4::from_affine(place),
                 false,
             )?;
-            instance.alpha[0] = self.content_opacity;
+            instance.alpha = self.content_opacity;
             instance.uv = [0., 0., u, v];
             instance
         };

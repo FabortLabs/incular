@@ -692,7 +692,7 @@ pub(super) trait SlotPlaced {
 
 impl SlotPlaced for crate::pipelines::GpuGlyphInstance {
     fn slot(&self) -> u32 {
-        self.slot
+        self.draw_slot()
     }
 
     fn device_bounds(&self) -> Option<[f32; 4]> {
@@ -707,7 +707,7 @@ impl SlotPlaced for crate::pipelines::GpuGlyphInstance {
 
 impl SlotPlaced for crate::pipelines::GpuRRectInstance {
     fn slot(&self) -> u32 {
-        self.slot
+        self.draw_slot()
     }
 
     fn device_bounds(&self) -> Option<[f32; 4]> {
@@ -715,7 +715,7 @@ impl SlotPlaced for crate::pipelines::GpuRRectInstance {
         let [_, b, c, _] = self.affine;
         // The square-rect shader widens a sheared or shrunk exact-coverage
         // quad by the inverse image of a device pixel.
-        if self.surface[3] == 3. && (b != 0. || c != 0.) {
+        if self.flags & 255 == 3 && (b != 0. || c != 0.) {
             return None;
         }
         // Both shaders widen the quad by a device pixel's local size, the

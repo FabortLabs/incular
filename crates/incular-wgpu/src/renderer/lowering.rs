@@ -286,9 +286,9 @@ pub(super) fn shader_mask_fill_instance(
     // Mask rectangles use hard coverage. Gradient colors additionally
     // dither into the isolated mask texture, without moving the edge.
     let gradient = !matches!(shader, Brush::Solid(_));
-    instance.surface[2] = if gradient { 2. } else { 1. };
+    instance.set_coverage(if gradient { 2 } else { 1 });
     if gradient && placement.is_translation() {
-        instance.surface[3] = 2.;
+        instance.set_mode(2);
     }
     instance
 }
@@ -1267,9 +1267,12 @@ impl WgpuRenderer {
                         // A translated fill has exact physical edges. The
                         // square pipeline can calculate their coverage from
                         // fragment coordinates instead of interpolated UVs.
-                        instance.surface[3] = 1.;
-                        instance.slot =
-                            self.placed_draw(SlotReach::MOVES, transform, slots::Guards::default());
+                        instance.set_mode(1);
+                        instance.set_slot(self.placed_draw(
+                            SlotReach::MOVES,
+                            transform,
+                            slots::Guards::default(),
+                        ));
                         append_rrect(batches, clip, None, instance);
                     } else if transform.is_translation() {
                         append_rectangle(
@@ -1313,9 +1316,12 @@ impl WgpuRenderer {
                             self.target_width as f32,
                             self.target_height as f32,
                         );
-                        instance.surface[3] = 3.;
-                        instance.slot =
-                            self.placed_draw(SlotReach::MOVES, transform, slots::Guards::default());
+                        instance.set_mode(3);
+                        instance.set_slot(self.placed_draw(
+                            SlotReach::MOVES,
+                            transform,
+                            slots::Guards::default(),
+                        ));
                         append_rrect(batches, clip, None, instance);
                     } else {
                         // The fast rectangle instance shader is axis-aligned.
@@ -1434,7 +1440,7 @@ impl WgpuRenderer {
                         self.target_width as f32,
                         self.target_height as f32,
                     );
-                    instance.slot = self.placed_draw(
+                    instance.set_slot(self.placed_draw(
                         SlotReach::MOVES,
                         transform,
                         slots::Guards {
@@ -1442,7 +1448,7 @@ impl WgpuRenderer {
                                 && (instance.options[0] == 5. || brush_has_repeated_offsets(brush)),
                             ..Default::default()
                         },
-                    );
+                    ));
                     append_rrect(batches, clip, gradient, instance);
                 }
                 PaintCommand::Border { rrect, border } if border.width > 0. => {
@@ -1455,8 +1461,11 @@ impl WgpuRenderer {
                         self.target_width as f32,
                         self.target_height as f32,
                     );
-                    instance.slot =
-                        self.placed_draw(SlotReach::MOVES, transform, slots::Guards::default());
+                    instance.set_slot(self.placed_draw(
+                        SlotReach::MOVES,
+                        transform,
+                        slots::Guards::default(),
+                    ));
                     append_rrect(batches, clip, None, instance);
                 }
                 // The analytic shader reserves zero width for filled primitives.
@@ -1506,11 +1515,11 @@ impl WgpuRenderer {
                                 PathPlacement { transform, scale },
                                 [self.target_width as f32, self.target_height as f32],
                             );
-                            instance.surface[2] = f32::from(u8::from(colored));
+                            instance.edge[0] = f32::from(u8::from(colored));
                             let mut inline_stops = false;
                             if let Some((shader, mode)) = shader {
                                 instance.options[3] = mode.code() as f32;
-                                instance.color[3] = f32::from(color.alpha) / 255.;
+                                instance.edge[2] = f32::from(color.alpha) / 255.;
                                 let stops = match shader {
                                     Brush::LinearGradient(shader) => &shader.stops,
                                     Brush::RadialGradient(shader) => &shader.stops,
@@ -1527,9 +1536,9 @@ impl WgpuRenderer {
                                     let pair = |x: u8, y: u8| f32::from(u16::from_le_bytes([x, y]));
                                     instance.translation[2] = pair(a.color.red, a.color.green);
                                     instance.translation[3] = pair(a.color.blue, a.color.alpha);
-                                    instance.color[0] = pair(b.color.red, b.color.green);
-                                    instance.color[1] = pair(b.color.blue, b.color.alpha);
-                                    instance.surface[3] = 1.;
+                                    instance.color =
+                                        [b.color.red, b.color.green, b.color.blue, b.color.alpha];
+                                    instance.edge[1] = 1.;
                                     inline_stops = true;
                                 }
                             }
@@ -1596,7 +1605,7 @@ impl WgpuRenderer {
                                 self.target_width as f32,
                                 self.target_height as f32,
                             );
-                            instance.surface[3] = 1.;
+                            instance.set_mode(1);
                             append_rrect(batches, clip, None, instance);
                         }
                     } else if let Some(kind) = stroke_mesh_kind(*stroke, placement) {
@@ -1744,7 +1753,7 @@ impl WgpuRenderer {
                         }
                         let mut instance =
                             glyph_instance(run, glyph.offset, entry, &paint, glyph_surface, origin);
-                        instance.slot = glyph_slot;
+                        instance.set_slot(glyph_slot);
                         append_glyph(batches, clip, clear, entry.page, instance);
                     }
                     drop(resolver);
@@ -1881,7 +1890,7 @@ impl WgpuRenderer {
                         instance.translation[3] = row as f32;
                     }
                     // A filter carries the enclosing opacity in its parameters.
-                    instance.slot = self.placed_draw(
+                    instance.set_slot(self.placed_draw(
                         if filter_params.is_some()
                             || (self.slots.affine(self.lowering_slot)
                                 && *sampling == ImageSampling::LinearMipmap)
@@ -1892,7 +1901,7 @@ impl WgpuRenderer {
                         },
                         transform,
                         slots::Guards::default(),
-                    );
+                    ));
                     if !(self.table_pipeline.is_some()
                         && self.picture_batches.capture.is_none()
                         && filter_params.is_none()
@@ -3123,7 +3132,7 @@ impl WgpuRenderer {
             scale,
             mode,
         );
-        instance.alpha[0] = opacity;
+        instance.alpha = opacity;
         Ok(Some(DrawBatch::Blend {
             clip: parent_clip,
             layer,
@@ -3394,7 +3403,7 @@ impl WgpuRenderer {
             }))
         } else {
             let mut instance = blend_instance(target, parent, scale, paint.blend_mode);
-            instance.alpha[0] = composite_alpha;
+            instance.alpha = composite_alpha;
             Ok(Some(DrawBatch::Blend {
                 clip: parent_clip,
                 layer: group.layer,
@@ -3423,7 +3432,7 @@ impl WgpuRenderer {
         };
         // Fractional compositor commands that did not opt into Flutter's
         // byte layer boundary retain the ordinary floating-point blend.
-        let alpha = instance.alpha[0];
+        let alpha = instance.alpha;
         if incular_painting::flutter_layer_opacity(alpha) != alpha {
             return DrawBatch::Offscreen {
                 clip,

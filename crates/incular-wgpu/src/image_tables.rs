@@ -71,7 +71,7 @@ pub(crate) fn extend(
     instance.translation[3] = index as f32;
     bounds.add(
         quad_bounds(instance.rect, instance.affine, &instance.translation),
-        instance.slot,
+        instance.draw_slot(),
     );
     instances.push(instance);
     true

@@ -1,6 +1,12 @@
 //! Final shader source assembly, shared by the build and embedded-IR test.
 
 pub fn with_shared_functions(name: &str, base: String) -> String {
+    let base = match name {
+        "path_shader" | "filtered_path_shader" | "convex_path_shader" | "vertex_mesh_shader" => {
+            format!("{}\n{base}", include_str!("src/path_color.wgsl"))
+        }
+        _ => base,
+    };
     let shared = match name {
         "blend_shader" => include_str!("src/artistic_blend.wgsl"),
         "vertex_mesh_shader" => {

@@ -395,7 +395,8 @@ impl WgpuRenderer {
                         let mut draw = hasher.clone();
                         draw.write(bytemuck::bytes_of(instance));
                         if instance.slot != 0 {
-                            self.slots.hash_placement(instance.slot, &mut draw);
+                            self.slots
+                                .hash_placement(u32::from(instance.slot), &mut draw);
                         }
                         emit(&draw, *clip, (instance.slot == 0).then_some(bounds));
                     }
@@ -426,7 +427,8 @@ impl WgpuRenderer {
                         let mut draw = hasher.clone();
                         draw.write(bytemuck::bytes_of(instance));
                         if instance.slot != 0 {
-                            self.slots.hash_placement(instance.slot, &mut draw);
+                            self.slots
+                                .hash_placement(u32::from(instance.slot), &mut draw);
                         }
                         emit(&draw, *clip, (instance.slot == 0).then_some(bounds));
                     }
@@ -448,7 +450,8 @@ impl WgpuRenderer {
                         let mut draw = hasher.clone();
                         draw.write(bytemuck::bytes_of(instance));
                         if instance.slot != 0 {
-                            self.slots.hash_placement(instance.slot, &mut draw);
+                            self.slots
+                                .hash_placement(u32::from(instance.slot), &mut draw);
                         }
                         emit(&draw, *clip, (instance.slot == 0).then_some(bounds));
                     }
@@ -506,7 +509,7 @@ impl WgpuRenderer {
                     increment.hash(hasher);
                     hasher.write(bytemuck::bytes_of(instance));
                     if instance.slot != 0 {
-                        self.slots.hash_placement(instance.slot, hasher);
+                        self.slots.hash_placement(u32::from(instance.slot), hasher);
                     }
                     emit(hasher, *clip, None);
                 }
@@ -717,7 +720,7 @@ fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_
     let device_y = |ndc: f32| (1. - ndc) * 0.5 * source.height as f32;
     if instance.options[0] < 0. {
         let [ux, uy, uw, _] = instance.rect;
-        let [_, vx, vy, vw] = instance.alpha;
+        let [vx, vy, vw, _] = instance.clip_radii;
         let [x, y, w, _] = instance.color;
         let corners = [
             [x, y, w],

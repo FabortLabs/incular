@@ -89,7 +89,7 @@ fn blend(
     });
     let quad_attributes = wgpu::vertex_attr_array![0 => Float32x2];
     let instance_attributes = wgpu::vertex_attr_array![
-        1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4
+        1 => Float32x4, 2 => Float32x4, 3 => Float32, 4 => Float32x4, 5 => Float32x4
     ];
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("blend shader regression"),
@@ -105,7 +105,7 @@ fn blend(
                     attributes: &quad_attributes,
                 }),
                 Some(wgpu::VertexBufferLayout {
-                    array_stride: 80,
+                    array_stride: 68,
                     step_mode: wgpu::VertexStepMode::Instance,
                     attributes: &instance_attributes,
                 }),
@@ -154,7 +154,7 @@ fn blend(
         usage: wgpu::BufferUsages::VERTEX,
     });
     // rect (NDC), uv, alpha, color, options (mode, target width, height).
-    let instance: [f32; 20] = [
+    let instance: [f32; 17] = [
         -1.,
         -1.,
         2.,
@@ -164,9 +164,6 @@ fn blend(
         1.,
         1.,
         1.,
-        0.,
-        0.,
-        0.,
         1.,
         1.,
         1.,

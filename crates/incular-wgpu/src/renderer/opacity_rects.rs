@@ -156,7 +156,9 @@ impl WgpuRenderer {
         let DrawBatch::Blend { instance, .. } = &mut result else {
             unreachable!()
         };
-        for (lane, weight) in instance.alpha[1..]
+        // Blend restores have no local rounded clip. Reuse its first three
+        // lanes without widening every packed composite instance.
+        for (lane, weight) in instance.clip_rect[..3]
             .iter_mut()
             .zip(weights[..count].iter().rev())
         {

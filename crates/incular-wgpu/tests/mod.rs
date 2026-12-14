@@ -133,6 +133,7 @@ mod memory_report;
 #[path = "mesh_arenas.rs"]
 mod mesh_arenas;
 #[path = "parallel_paths.rs"]
+mod packed_streams;
 mod parallel_paths;
 #[path = "parallel_preparation.rs"]
 mod parallel_preparation;

@@ -9,6 +9,20 @@ use crate::d3d11 as wgpu;
 #[cfg(incular_d3d11)]
 use crate::d3d11::shaders::*;
 
+// Only positive integral *target texture* dimensions enter this encoding.
+// Unlike positions, UVs and baseline offsets these never carry fractions.
+// A bias of one includes 65536. Uint16x2 fetch preserves both lanes even on
+// WebGL2, without routing arbitrary bit patterns through a floating input.
+pub(crate) fn target_extent(width: f32, height: f32) -> [u16; 2] {
+    [width, height].map(|v| {
+        debug_assert!((1.0..=65536.).contains(&v) && v.fract() == 0.);
+        (v - 1.) as u16
+    })
+}
+// The slot and following flags form one Uint16x2 vertex attribute. No
+// assumptions about native byte order or the precision of a float slot.
+const _: () = assert!(SLOT_TABLE_SLOTS <= 65536);
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuInstance {
@@ -22,13 +36,16 @@ pub(crate) struct GpuGlyphInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
     pub(crate) translation: [f32; 2],
-    pub(crate) surface: [f32; 4],
+    pub(crate) extent: [u16; 2],
+    pub(crate) baseline: f32,
     pub(crate) uv: [f32; 4],
     /// sRGB channels as recorded; the vertex fetch normalizes them.
     pub(crate) color: [u8; 4],
     /// Slot of the scene's slot table that moves or fades this draw;
     /// zero outside every slot.
-    pub(crate) slot: u32,
+    pub(crate) slot: u16,
+    /// Whether baseline snapping applies.
+    pub(crate) flags: u16,
 }
 /// Snapped glyphs already occupy device pixels. The affine is identity,
 /// the translation zero and the snap flag one. Keep the baseline in full
@@ -37,21 +54,24 @@ pub(crate) struct GpuGlyphInstance {
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub(crate) struct GpuSnappedGlyph {
     rect: [f32; 4],
-    surface: [f32; 3],
+    extent: [u16; 2],
+    baseline: f32,
     uv: [f32; 4],
     color: [u8; 4],
-    slot: u32,
+    slot: u16,
+    flags: u16,
 }
 
 impl From<&GpuGlyphInstance> for GpuSnappedGlyph {
     fn from(glyph: &GpuGlyphInstance) -> Self {
         debug_assert_eq!(glyph.affine, [1., 0., 0., 1.]);
         debug_assert_eq!(glyph.translation, [0.; 2]);
-        let [width, height, baseline, snapped] = glyph.surface;
-        debug_assert_eq!(snapped, 1.);
+        debug_assert_eq!(glyph.flags & !AFFINE_FLAG, 1);
         Self {
             rect: glyph.rect,
-            surface: [width, height, baseline],
+            extent: glyph.extent,
+            baseline: glyph.baseline,
+            flags: glyph.flags,
             uv: glyph.uv,
             color: glyph.color,
             slot: glyph.slot,
@@ -65,11 +85,15 @@ pub(crate) struct GpuImageInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
     pub(crate) translation: [f32; 4],
-    pub(crate) surface: [f32; 4],
+    pub(crate) extent: [u16; 2],
+    /// One minus local opacity; the slot applies its fade separately.
+    pub(crate) fade: f32,
     pub(crate) uv: [f32; 4],
     /// Slot of the scene's slot table that moves or fades this draw;
     /// zero outside every slot.
-    pub(crate) slot: u32,
+    pub(crate) slot: u16,
+    /// Source clamp (bit 0) and edge antialiasing (bit 1).
+    pub(crate) flags: u16,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -77,13 +101,11 @@ pub(crate) struct GpuRRectInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
     pub(crate) translation: [f32; 2],
-    /// Target width/height, hard coverage (z), and device-space mode (w):
-    /// 1 for exact filled-rectangle coverage, 2 for a translated sweep sample.
-    pub(crate) surface: [f32; 4],
+    pub(crate) extent: [u16; 2],
     /// Radii in physical pixels, TL/TR/BR/BL.
     pub(crate) radii: [f32; 4],
-    /// Solid fill as recorded sRGB bytes; the vertex fetch normalizes them
-    /// to exactly the `byte / 255` working values. Gradients ignore it.
+    /// Solid fill as recorded sRGB bytes, normalized by the same UNORM
+    /// fetch as the rectangle pipeline. Gradients ignore it.
     pub(crate) color: [u8; 4],
     /// Gradient start/end in physical pixels, or radial center/radius.
     pub(crate) gradient: [f32; 4],
@@ -94,11 +116,12 @@ pub(crate) struct GpuRRectInstance {
     pub(crate) gradient_ext: [f32; 4],
     /// Slot of the scene's slot table that moves or fades this draw;
     /// zero outside every slot.
-    pub(crate) slot: u32,
+    pub(crate) slot: u16,
+    pub(crate) flags: u16,
 }
 /// A solid-filled rounded rectangle as the GPU reads it: a
 /// [`GpuRRectInstance`] without the gradient lanes, which a solid fill never
-/// reads. 96 instead of 128 bytes per instance; solid batches, the common
+/// reads. 80 instead of 116 bytes per instance; solid batches, the common
 /// case, upload this form and draw through the `vs_solid` entry points.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -106,11 +129,48 @@ pub(crate) struct GpuSolidRRectInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) affine: [f32; 4],
     pub(crate) translation: [f32; 2],
-    pub(crate) surface: [f32; 4],
+    pub(crate) extent: [u16; 2],
     pub(crate) radii: [f32; 4],
     pub(crate) color: [u8; 4],
-    pub(crate) options: [f32; 4],
-    pub(crate) slot: u32,
+    pub(crate) options: [f32; 3],
+    pub(crate) slot: u16,
+    pub(crate) flags: u16,
+}
+// Slot bit 16 is a CPU ordering and culling barrier, not a GPU index.
+// Retain it in the unused high flag bit so every u16 index remains usable.
+// Shaders mask the bit before interpreting the remaining paint flags.
+const AFFINE_FLAG: u16 = 1 << 15;
+
+macro_rules! packed_slot {
+    ($ty:ty) => {
+        impl $ty {
+            pub(crate) fn set_slot(&mut self, slot: u32) {
+                self.slot = slot as u16;
+                self.flags &= !AFFINE_FLAG;
+                if slot & crate::render_plan::AFFINE_SLOT != 0 {
+                    self.flags |= AFFINE_FLAG;
+                }
+            }
+
+            pub(crate) fn draw_slot(&self) -> u32 {
+                u32::from(self.slot) | (u32::from(self.flags & AFFINE_FLAG) << 1)
+            }
+        }
+    };
+}
+
+packed_slot!(GpuImageInstance);
+packed_slot!(GpuGlyphInstance);
+packed_slot!(GpuRRectInstance);
+
+impl GpuRRectInstance {
+    // Low byte is the device coordinate mode; high byte is hard coverage.
+    pub(crate) fn set_mode(&mut self, mode: u8) {
+        self.flags = self.flags & 0xff00 | u16::from(mode);
+    }
+    pub(crate) fn set_coverage(&mut self, coverage: u8) {
+        self.flags = self.flags & (255 | AFFINE_FLAG) | (u16::from(coverage) << 8);
+    }
 }
 impl From<&GpuRRectInstance> for GpuSolidRRectInstance {
     fn from(instance: &GpuRRectInstance) -> Self {
@@ -119,10 +179,15 @@ impl From<&GpuRRectInstance> for GpuSolidRRectInstance {
             rect: instance.rect,
             affine: instance.affine,
             translation: instance.translation,
-            surface: instance.surface,
+            extent: instance.extent,
+            flags: instance.flags,
             radii: instance.radii,
             color: instance.color,
-            options: instance.options,
+            options: [
+                instance.options[1],
+                instance.options[2],
+                instance.options[3],
+            ],
             slot: instance.slot,
         }
     }
@@ -134,9 +199,12 @@ pub(crate) struct GpuPathInstance {
     pub(crate) affine: [f32; 4],
     /// Physical-space translation `[e, f]`; `zw` hold homogeneous W coefficients for a projected stroke.
     pub(crate) translation: [f32; 4],
-    /// Target width/height; z is the hard-edge flag (or W's constant term on projected strokes), w is the sweep sample scale.
-    pub(crate) surface: [f32; 4],
-    pub(crate) color: [f32; 4],
+    pub(crate) extent: [u16; 2],
+    /// Hard-edge mode and sweep scale, or continuous projective / scan data.
+    /// z is a fractional neighbor terminal row for compound scans or Canvas paint alpha.
+    pub(crate) edge: [f32; 3],
+    /// Straight RGBA or the second inline stop on Canvas meshes.
+    pub(crate) color: [u8; 4],
     pub(crate) gradient: [f32; 4],
     pub(crate) options: [f32; 4],
     /// x=tile mode; yzw=focal center/radius or yz=sweep inverse rotation basis.
@@ -148,7 +216,7 @@ pub(crate) struct GpuPathInstance {
 impl GpuPathInstance {
     pub(crate) fn hard_edges(mut self, snap_device_coordinates: bool) -> Self {
         debug_assert!(self.options[1] >= 0.);
-        self.surface[2] = if snap_device_coordinates { 2. } else { 1. };
+        self.edge[0] = if snap_device_coordinates { 2. } else { 1. };
         self
     }
 }
@@ -158,13 +226,14 @@ impl GpuPathInstance {
 pub(crate) struct GpuCompositeInstance {
     pub(crate) rect: [f32; 4],
     pub(crate) uv: [f32; 4],
-    pub(crate) alpha: [f32; 4],
+    pub(crate) alpha: f32,
     /// Straight shadow color; the shader converts it to premultiplied output
     /// using the sampled blurred alpha. Zero means ordinary offscreen draw.
     pub(crate) color: [f32; 4],
     pub(crate) options: [f32; 4],
     /// Optional rounded clip in framebuffer pixels (x, y, width, height).
     pub(crate) clip_rect: [f32; 4],
+    /// Negative mode has no local rounded clip; xyz carry the second homogeneous column instead.
     pub(crate) clip_radii: [f32; 4],
     /// Slot of the scene's slot table that moves or fades this draw;
     /// zero outside every slot.
@@ -1835,43 +1904,16 @@ pub(crate) fn create_stencil_attachment(
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
     (texture, view)
 }
-/// One `vec4<f32>` attribute read from field `$field` of the actual
+/// One typed attribute read from field `$field` of the actual
 /// `#[repr(C)]` instance struct at shader location `$location`. Deriving the
 /// byte offset from the struct keeps WGSL locations, `bytemuck` uploads, and
 /// vertex-buffer strides in lockstep; hand-written offsets have already drifted
 /// once (Task 13 sweep-gradient `options`), so they are no longer used.
-macro_rules! f32x4_attr {
-    ($instance:ty, $field:ident, $location:expr) => {
+macro_rules! attr {
+    ($instance:ty, $field:ident, $location:expr, $format:ident) => {
         wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x4,
+            format: wgpu::VertexFormat::$format,
             offset: ::std::mem::offset_of!($instance, $field) as u64,
-            shader_location: $location,
-        }
-    };
-}
-macro_rules! f32x2_attr {
-    ($instance:ty, $field:ident, $location:expr) => {
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Float32x2,
-            offset: ::std::mem::offset_of!($instance, $field) as u64,
-            shader_location: $location,
-        }
-    };
-}
-macro_rules! unorm8x4_attr {
-    ($instance:ty, $field:ident, $location:expr) => {
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Unorm8x4,
-            offset: ::std::mem::offset_of!($instance, $field) as u64,
-            shader_location: $location,
-        }
-    };
-}
-macro_rules! slot_attr {
-    ($instance:ty, $location:expr) => {
-        wgpu::VertexAttribute {
-            format: wgpu::VertexFormat::Uint32,
-            offset: ::std::mem::offset_of!($instance, slot) as u64,
             shader_location: $location,
         }
     };
@@ -1936,8 +1978,8 @@ pub(crate) fn rectangle_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuInstance, rect, 1),
-            unorm8x4_attr!(GpuInstance, color, 2),
+            attr!(GpuInstance, rect, 1, Float32x4),
+            attr!(GpuInstance, color, 2, Unorm8x4),
         ],
     }
 }
@@ -1946,13 +1988,14 @@ pub(crate) fn glyph_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuGlyphInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuGlyphInstance, rect, 1),
-            f32x4_attr!(GpuGlyphInstance, affine, 2),
-            f32x2_attr!(GpuGlyphInstance, translation, 3),
-            f32x4_attr!(GpuGlyphInstance, surface, 4),
-            f32x4_attr!(GpuGlyphInstance, uv, 5),
-            unorm8x4_attr!(GpuGlyphInstance, color, 6),
-            slot_attr!(GpuGlyphInstance, 7),
+            attr!(GpuGlyphInstance, rect, 1, Float32x4),
+            attr!(GpuGlyphInstance, affine, 2, Float32x4),
+            attr!(GpuGlyphInstance, translation, 3, Float32x2),
+            attr!(GpuGlyphInstance, extent, 4, Uint16x2),
+            attr!(GpuGlyphInstance, baseline, 8, Float32),
+            attr!(GpuGlyphInstance, uv, 5, Float32x4),
+            attr!(GpuGlyphInstance, color, 6, Unorm8x4),
+            attr!(GpuGlyphInstance, slot, 7, Uint16x2),
         ],
     }
 }
@@ -1961,15 +2004,12 @@ fn snapped_glyph_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: size_of::<GpuSnappedGlyph>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuSnappedGlyph, rect, 1),
-            wgpu::VertexAttribute {
-                format: wgpu::VertexFormat::Float32x3,
-                offset: std::mem::offset_of!(GpuSnappedGlyph, surface) as u64,
-                shader_location: 4,
-            },
-            f32x4_attr!(GpuSnappedGlyph, uv, 5),
-            unorm8x4_attr!(GpuSnappedGlyph, color, 6),
-            slot_attr!(GpuSnappedGlyph, 7),
+            attr!(GpuSnappedGlyph, rect, 1, Float32x4),
+            attr!(GpuSnappedGlyph, extent, 4, Uint16x2),
+            attr!(GpuSnappedGlyph, baseline, 8, Float32),
+            attr!(GpuSnappedGlyph, uv, 5, Float32x4),
+            attr!(GpuSnappedGlyph, color, 6, Unorm8x4),
+            attr!(GpuSnappedGlyph, slot, 7, Uint16x2),
         ],
     }
 }
@@ -1978,12 +2018,13 @@ pub(crate) fn image_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuImageInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuImageInstance, rect, 1),
-            f32x4_attr!(GpuImageInstance, affine, 2),
-            f32x4_attr!(GpuImageInstance, translation, 3),
-            f32x4_attr!(GpuImageInstance, surface, 4),
-            f32x4_attr!(GpuImageInstance, uv, 5),
-            slot_attr!(GpuImageInstance, 6),
+            attr!(GpuImageInstance, rect, 1, Float32x4),
+            attr!(GpuImageInstance, affine, 2, Float32x4),
+            attr!(GpuImageInstance, translation, 3, Float32x4),
+            attr!(GpuImageInstance, extent, 4, Uint16x2),
+            attr!(GpuImageInstance, fade, 8, Float32),
+            attr!(GpuImageInstance, uv, 5, Float32x4),
+            attr!(GpuImageInstance, slot, 6, Uint16x2),
         ],
     }
 }
@@ -1992,16 +2033,16 @@ pub(crate) fn rrect_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuRRectInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuRRectInstance, rect, 1),
-            f32x4_attr!(GpuRRectInstance, affine, 2),
-            f32x2_attr!(GpuRRectInstance, translation, 3),
-            f32x4_attr!(GpuRRectInstance, surface, 4),
-            f32x4_attr!(GpuRRectInstance, radii, 5),
-            unorm8x4_attr!(GpuRRectInstance, color, 6),
-            f32x4_attr!(GpuRRectInstance, gradient, 8),
-            f32x4_attr!(GpuRRectInstance, options, 9),
-            f32x4_attr!(GpuRRectInstance, gradient_ext, 10),
-            slot_attr!(GpuRRectInstance, 11),
+            attr!(GpuRRectInstance, rect, 1, Float32x4),
+            attr!(GpuRRectInstance, affine, 2, Float32x4),
+            attr!(GpuRRectInstance, translation, 3, Float32x2),
+            attr!(GpuRRectInstance, extent, 4, Uint16x2),
+            attr!(GpuRRectInstance, radii, 5, Float32x4),
+            attr!(GpuRRectInstance, color, 6, Unorm8x4),
+            attr!(GpuRRectInstance, gradient, 8, Float32x4),
+            attr!(GpuRRectInstance, options, 9, Float32x4),
+            attr!(GpuRRectInstance, gradient_ext, 10, Float32x4),
+            attr!(GpuRRectInstance, slot, 11, Uint16x2),
         ],
     }
 }
@@ -2010,14 +2051,14 @@ pub(crate) fn solid_rrect_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuSolidRRectInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuSolidRRectInstance, rect, 1),
-            f32x4_attr!(GpuSolidRRectInstance, affine, 2),
-            f32x2_attr!(GpuSolidRRectInstance, translation, 3),
-            f32x4_attr!(GpuSolidRRectInstance, surface, 4),
-            f32x4_attr!(GpuSolidRRectInstance, radii, 5),
-            unorm8x4_attr!(GpuSolidRRectInstance, color, 6),
-            f32x4_attr!(GpuSolidRRectInstance, options, 9),
-            slot_attr!(GpuSolidRRectInstance, 11),
+            attr!(GpuSolidRRectInstance, rect, 1, Float32x4),
+            attr!(GpuSolidRRectInstance, affine, 2, Float32x4),
+            attr!(GpuSolidRRectInstance, translation, 3, Float32x2),
+            attr!(GpuSolidRRectInstance, extent, 4, Uint16x2),
+            attr!(GpuSolidRRectInstance, radii, 5, Float32x4),
+            attr!(GpuSolidRRectInstance, color, 6, Unorm8x4),
+            attr!(GpuSolidRRectInstance, options, 9, Float32x3),
+            attr!(GpuSolidRRectInstance, slot, 11, Uint16x2),
         ],
     }
 }
@@ -2030,14 +2071,15 @@ pub(crate) fn path_instance_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuPathInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuPathInstance, affine, 1),
-            f32x4_attr!(GpuPathInstance, translation, 2),
-            f32x4_attr!(GpuPathInstance, surface, 3),
-            f32x4_attr!(GpuPathInstance, color, 4),
-            f32x4_attr!(GpuPathInstance, gradient, 5),
-            f32x4_attr!(GpuPathInstance, options, 6),
-            f32x4_attr!(GpuPathInstance, gradient_ext, 7),
-            slot_attr!(GpuPathInstance, 10),
+            attr!(GpuPathInstance, affine, 1, Float32x4),
+            attr!(GpuPathInstance, translation, 2, Float32x4),
+            attr!(GpuPathInstance, extent, 3, Uint16x2),
+            attr!(GpuPathInstance, edge, 14, Float32x3),
+            attr!(GpuPathInstance, color, 4, Uint8x4),
+            attr!(GpuPathInstance, gradient, 5, Float32x4),
+            attr!(GpuPathInstance, options, 6, Float32x4),
+            attr!(GpuPathInstance, gradient_ext, 7, Float32x4),
+            attr!(GpuPathInstance, slot, 10, Uint32),
         ],
     }
 }
@@ -2049,13 +2091,14 @@ pub(crate) fn vertex_mesh_instance_layout() -> wgpu::VertexBufferLayout<'static>
         array_stride: std::mem::size_of::<GpuPathInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuPathInstance, affine, 1),
-            f32x4_attr!(GpuPathInstance, translation, 2),
-            f32x4_attr!(GpuPathInstance, surface, 3),
-            f32x4_attr!(GpuPathInstance, color, 4),
-            f32x4_attr!(GpuPathInstance, gradient, 5),
-            f32x4_attr!(GpuPathInstance, options, 6),
-            f32x4_attr!(GpuPathInstance, gradient_ext, 7),
+            attr!(GpuPathInstance, affine, 1, Float32x4),
+            attr!(GpuPathInstance, translation, 2, Float32x4),
+            attr!(GpuPathInstance, extent, 3, Uint16x2),
+            attr!(GpuPathInstance, edge, 14, Float32x3),
+            attr!(GpuPathInstance, color, 4, Uint8x4),
+            attr!(GpuPathInstance, gradient, 5, Float32x4),
+            attr!(GpuPathInstance, options, 6, Float32x4),
+            attr!(GpuPathInstance, gradient_ext, 7, Float32x4),
         ],
     }
 }
@@ -2064,14 +2107,14 @@ pub(crate) fn composite_layout() -> wgpu::VertexBufferLayout<'static> {
         array_stride: std::mem::size_of::<GpuCompositeInstance>() as u64,
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &[
-            f32x4_attr!(GpuCompositeInstance, rect, 1),
-            f32x4_attr!(GpuCompositeInstance, uv, 2),
-            f32x4_attr!(GpuCompositeInstance, alpha, 3),
-            f32x4_attr!(GpuCompositeInstance, color, 4),
-            f32x4_attr!(GpuCompositeInstance, options, 5),
-            f32x4_attr!(GpuCompositeInstance, clip_rect, 6),
-            f32x4_attr!(GpuCompositeInstance, clip_radii, 7),
-            slot_attr!(GpuCompositeInstance, 8),
+            attr!(GpuCompositeInstance, rect, 1, Float32x4),
+            attr!(GpuCompositeInstance, uv, 2, Float32x4),
+            attr!(GpuCompositeInstance, alpha, 3, Float32),
+            attr!(GpuCompositeInstance, color, 4, Float32x4),
+            attr!(GpuCompositeInstance, options, 5, Float32x4),
+            attr!(GpuCompositeInstance, clip_rect, 6, Float32x4),
+            attr!(GpuCompositeInstance, clip_radii, 7, Float32x4),
+            attr!(GpuCompositeInstance, slot, 8, Uint32),
         ],
     }
 }

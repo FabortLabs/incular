@@ -41,8 +41,8 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   @location(0) corner: vec2<f32>,
   @location(1) affine: vec4<f32>,
   @location(2) translation: vec4<f32>,
-  @location(3) surface: vec4<f32>,
-  @location(4) color: vec4<f32>,
+  @location(3) extent: vec2<u32>, @location(14) edge_data: vec3<f32>,
+  @location(4) channels: vec4<u32>,
   @location(5) gradient: vec4<f32>,
   @location(6) options: vec4<f32>,
   @location(7) gradient_ext: vec4<f32>,
@@ -53,6 +53,9 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   @location(12) texture_ab: vec4<f32>,
   @location(13) texture_c: vec2<f32>,
 ) -> Out {
+  let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), edge_data.xy);
+  var color = path_color(channels);
+  if (options.x > 0.) { color.a = edge_data.z; }
   let a = place(local_a, affine, translation.xy);
   let b = place(local_b, affine, translation.xy);
   let c = place(local_c, affine, translation.xy);
@@ -89,7 +92,7 @@ fn scan_edge(a: vec2<f32>, b: vec2<f32>) -> vec4<i32> {
   out.gradient = gradient;
   out.shading = vec4<f32>(options.x, options.w, gradient_ext.x, color.a);
   out.has_colors = u32(surface.z > 0.);
-  out.stop_pairs = vec4<f32>(translation.zw, color.xy);
+  out.stop_pairs = vec4<f32>(translation.zw, vec2<f32>(channels.xz + channels.yw * 256u));
   out.gradient_params = gradient_ext;
   out.inline_stops = u32(surface.w > 0.);
   let det = ab.x * ac.y - ab.y * ac.x;

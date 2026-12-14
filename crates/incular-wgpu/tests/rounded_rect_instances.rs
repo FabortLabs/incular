@@ -203,7 +203,7 @@ fn bytes_per_rrect(brush: impl Fn(usize) -> Brush + Copy) -> Option<u64> {
 fn a_solid_rounded_rect_uploads_no_gradient_lanes() {
     let solid = |index: usize| Brush::Solid(Color::rgba(20, 40, (index % 256) as u8, 255));
     if let Some(bytes) = bytes_per_rrect(solid) {
-        assert_eq!(bytes, 96, "bytes per solid rounded rect instance");
+        assert_eq!(bytes, 80, "bytes per solid rounded rect instance");
     }
 }
 
@@ -220,7 +220,7 @@ fn a_gradient_rounded_rect_uploads_its_compact_instance() {
         ))
     };
     if let Some(bytes) = bytes_per_rrect(gradient) {
-        assert_eq!(bytes, 128, "bytes per gradient rounded rect instance");
+        assert_eq!(bytes, 116, "bytes per gradient rounded rect instance");
     }
 }
 
@@ -258,7 +258,7 @@ fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
     let Some(mut reference) = renderer("full uploads") else {
         return;
     };
-    // 96-byte solid instances, one packed RGBA word at byte 72. Start
+    // 80-byte solid instances, one packed RGBA word at byte 60. Start
     // with a fresh buffer, then alternate staged patches and full writes.
     let mut check = |count, changes: &[usize], bytes| {
         let list = rounded_rects(count, |index| {
@@ -284,15 +284,15 @@ fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
         let expected = render(&mut reference, &list, 1.);
         assert!(pixels == expected, "count {count}, changes {changes:?}");
     };
-    check(128, &[], 128 * 96);
+    check(128, &[], 128 * 80);
     check(128, &[64], 4);
     check(128, &[64], 0);
-    check(128, &[5, 64, 125], 120 * 96 + 4);
+    check(128, &[5, 64, 125], 120 * 80 + 4);
     check(64, &[5], 0); // Unchanged shorter prefix keeps the known tail.
     check(128, &[5, 64, 125], 0);
     check(64, &[], 4); // A short patch leaves colors 64 and 125 in the tail.
-    check(128, &[], 61 * 96 + 4); // Restore just the span between them.
-    check(256, &[], 256 * 96); // Growth replaces the GPU buffer.
+    check(128, &[], 61 * 80 + 4); // Restore just the span between them.
+    check(256, &[], 256 * 80); // Growth replaces the GPU buffer.
     check(256, &[255], 4);
     check(256, &[0, 255], 4);
 }

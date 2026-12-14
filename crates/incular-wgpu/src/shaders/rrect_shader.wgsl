@@ -88,8 +88,14 @@ fn draw_color(i: Out) -> vec4<f32> {
 }
 
 // Gradient instances carry every brush lane.
-@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) slot: u32) -> Out { return vertex(quad, rect, affine, instance_translation, surface, radii, a, gradient, options, gradient_ext, slot); }
+@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) extent: vec2<u32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(8) gradient: vec4<f32>, @location(9) options: vec4<f32>, @location(10) gradient_ext: vec4<f32>, @location(11) tag: vec2<u32>) -> Out {
+    let slot = tag.x;
+    let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), f32((tag.y >> 8u) & 127u), f32(tag.y & 255u));
+    return vertex(quad, rect, affine, instance_translation, surface, radii, a, gradient, options, gradient_ext, slot); }
 // Solid instances (`GpuSolidRRectInstance`) omit the gradient lanes, which a
 // solid fill never reads; the fragment stage is shared.
-@vertex fn vs_solid(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) surface: vec4<f32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(9) options: vec4<f32>, @location(11) slot: u32) -> Out { return vertex(quad, rect, affine, instance_translation, surface, radii, a, vec4(0.), options, vec4(0.), slot); }
+@vertex fn vs_solid(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>, @location(4) extent: vec2<u32>, @location(5) radii: vec4<f32>, @location(6) a: vec4<f32>, @location(9) solid: vec3<f32>, @location(11) tag: vec2<u32>) -> Out {
+    let slot = tag.x;
+    let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), f32((tag.y >> 8u) & 127u), f32(tag.y & 255u));
+    return vertex(quad, rect, affine, instance_translation, surface, radii, a, vec4(0.), vec4(0., solid), vec4(0.), slot); }
 @fragment fn fs_main(input: Out) -> @location(0) vec4<f32> { return draw_color(input); }
