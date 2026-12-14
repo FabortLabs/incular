@@ -83,6 +83,8 @@ impl WgpuRenderer {
         );
         let (count, bytes) = self.clip_stacks.usage();
         push("Cached clip stacks", bytes, count);
+        #[cfg(not(incular_d3d11))]
+        push("Indirect glyph scratch", self.indirect_glyphs.bytes(), 3);
         let (stencil_count, stencil_texels) = self.offscreen_stencils.usage();
         push(
             "Offscreen clip stencils",
@@ -213,6 +215,10 @@ impl WgpuRenderer {
         let mut released =
             self.offscreen_target_pool.bytes() + (mesh_bytes - self.mesh_arena.reserved) as usize;
         released += self.trim_instance_staging(None);
+        #[cfg(not(incular_d3d11))]
+        {
+            released += self.indirect_glyphs.trim();
+        }
         self.offscreen_target_pool.clear();
         let (_, stencil_texels) = self.offscreen_stencils.usage();
         released += (stencil_texels * STENCIL_TEXEL_BYTES) as usize;
@@ -412,6 +418,8 @@ impl WgpuRenderer {
             .chain(&self.instance_staging)
             .map(|d| d.capacity() as u64)
             .sum::<u64>();
+        #[cfg(not(incular_d3d11))]
+        let buffers = buffers + self.indirect_glyphs.bytes();
         let bypass = self.gradient_cache.charged_bytes(|entry| {
             u64::from(entry.retention == LocalImageRetention::Bypassed)
                 * SHARED_GRADIENT_TEXEL_BYTES

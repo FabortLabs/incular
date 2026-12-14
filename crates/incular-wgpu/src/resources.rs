@@ -1003,6 +1003,8 @@ pub struct SharedGpuContext {
     pub(crate) inner: Arc<SharedGpuContextInner>,
 }
 pub(crate) struct SharedGpuContextInner {
+    #[cfg(not(incular_d3d11))]
+    pub(crate) glyph_compaction: std::sync::OnceLock<Option<wgpu::ComputePipeline>>,
     pub(crate) prediction: Arc<crate::deferred_pipeline::Prediction>,
     recording: std::sync::atomic::AtomicUsize,
     deferred_trim: std::sync::atomic::AtomicBool,
@@ -1258,14 +1260,6 @@ impl SharedGpuContext {
         // only help native GPU debuggers, which Android rarely attaches.
         #[cfg(target_os = "android")]
         descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
-        // wgpu compiles compute shaders at device creation to validate
-        // indirect draws and dispatches. Incular issues neither, so skip that
-        // work unless `WGPU_VALIDATION_INDIRECT_CALL` asks for it.
-        if std::env::var_os("WGPU_VALIDATION_INDIRECT_CALL").is_none() {
-            descriptor
-                .flags
-                .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
-        }
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         if let Some(backends) = backends {
@@ -1394,6 +1388,9 @@ impl SharedGpuContext {
         if indexed {
             required_features |= indexing;
         }
+        if crate::renderer::indirect_glyphs::supported(adapter) {
+            required_features |= crate::renderer::indirect_glyphs::features();
+        }
         if cfg!(feature = "gpu-profiling")
             && adapter_features.contains(wgpu::Features::TIMESTAMP_QUERY)
         {
@@ -1467,6 +1464,8 @@ impl SharedGpuContext {
     ) -> Self {
         Self {
             inner: Arc::new(SharedGpuContextInner {
+                #[cfg(not(incular_d3d11))]
+                glyph_compaction: Default::default(),
                 prediction: Arc::default(),
                 recording: Default::default(),
                 deferred_trim: Default::default(),

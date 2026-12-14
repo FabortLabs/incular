@@ -561,6 +561,11 @@ impl WgpuRenderer {
         }
         self.graph.write(color_view);
         let stenciled = stencil.is_some();
+        #[cfg(not(incular_d3d11))]
+        let mut glyph_start = self
+            .indirect_glyphs
+            .begin(&self.glyph_instances)
+            .then_some(bases[1]);
         // Fail before opening a profiler query/render pass. Successful lookups
         // below are then cache hits, and a failed contract leaves no open query.
         for batch in replay.iter().map(|m| m.batch).chain(batches.iter()) {
@@ -612,7 +617,30 @@ impl WgpuRenderer {
             }
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
-                DrawBatch::Glyphs { clear, snapped, .. } => self.glyph_pipeline(*clear, *snapped),
+                DrawBatch::Glyphs {
+                    clear,
+                    snapped,
+                    clip,
+                    instances,
+                    ..
+                } => {
+                    #[cfg(not(incular_d3d11))]
+                    if let Some(start) = &mut glyph_start
+                        && *clip != ClipState::Empty
+                    {
+                        if *snapped
+                            && instances.len() >= super::indirect_glyphs::MIN_BATCH
+                            && let Some(scissor) = scissor_rect(*clip, width, height, scale)
+                        {
+                            self.indirect_glyphs
+                                .plan(&self.slots, *start, instances, scissor);
+                        }
+                        *start += glyph_bytes(instances.len(), *snapped) as u64;
+                    }
+                    #[cfg(incular_d3d11)]
+                    let _ = (clip, instances);
+                    self.glyph_pipeline(*clear, *snapped)
+                }
                 DrawBatch::Images { filter, table, .. } => {
                     if table.is_some() {
                         &self
@@ -685,6 +713,10 @@ impl WgpuRenderer {
             };
             pipeline.get_for(stenciled)?;
         }
+        #[cfg(not(incular_d3d11))]
+        self.compact_glyphs(encoder);
+        #[cfg(not(incular_d3d11))]
+        let mut next_indirect = 0;
         let mut draw_calls = 0_u32;
         let mut text_draw_calls = 0_u32;
         let [
@@ -877,10 +909,21 @@ impl WgpuRenderer {
                 } if !instances.is_empty() => {
                     let start = glyph_offset;
                     glyph_offset += glyph_bytes(instances.len(), *snapped) as u64;
-                    let drawn = self.slots.reaching(instances, scissor);
-                    self.counters.slot_instances_skipped += (instances.len() - drawn.len()) as u64;
-                    if drawn.is_empty() {
-                        continue;
+                    #[cfg(not(incular_d3d11))]
+                    let indirect =
+                        self.indirect_glyphs
+                            .draw(&mut next_indirect, start, instances.len());
+                    #[cfg(not(incular_d3d11))]
+                    let direct = indirect.is_none();
+                    #[cfg(incular_d3d11)]
+                    let direct = true;
+                    let drawn = direct.then(|| self.slots.reaching(instances, scissor));
+                    if let Some(range) = &drawn {
+                        self.counters.slot_instances_skipped +=
+                            (instances.len() - range.len()) as u64;
+                        if range.is_empty() {
+                            continue;
+                        }
                     }
                     let Some(atlas_page) = self.atlas_pages.get(*page) else {
                         continue;
@@ -891,8 +934,14 @@ impl WgpuRenderer {
                         quad_bound = true;
                         pass.set_vertex_buffer(0, self.mesh.slice(..));
                     }
-                    pass.set_vertex_buffer(1, self.glyph_instances.slice(start..glyph_offset));
-                    pass.draw(0..6, drawn);
+                    if let Some(range) = drawn {
+                        pass.set_vertex_buffer(1, self.glyph_instances.slice(start..glyph_offset));
+                        pass.draw(0..6, range);
+                    }
+                    #[cfg(not(incular_d3d11))]
+                    if let Some(draw) = indirect {
+                        draw.encode(&mut pass);
+                    }
                     draw_calls += 1;
                     self.counters.draw_breakdown.text += 1;
                     text_draw_calls += 1;
@@ -1429,6 +1478,8 @@ impl WgpuRenderer {
     /// starting over here.
     pub(super) fn flush_commands(&mut self) -> Option<wgpu::SubmissionIndex> {
         self.instance_cursor = Default::default();
+        #[cfg(not(incular_d3d11))]
+        self.indirect_glyphs.submitted();
         self.effect_param_slot = 0;
         self.graph.submitted();
         self.counters.queue_buffer_writes += self.uploads.flush(&self.queue);

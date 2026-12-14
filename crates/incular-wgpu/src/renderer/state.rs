@@ -89,6 +89,8 @@ pub struct WgpuRenderer {
     pub(super) instances: wgpu::Buffer,
     pub(super) instance_capacity: usize,
     pub(super) glyph_instances: wgpu::Buffer,
+    #[cfg(not(incular_d3d11))]
+    pub(super) indirect_glyphs: super::indirect_glyphs::IndirectGlyphs,
     pub(super) image_instances: wgpu::Buffer,
     pub(super) image_instance_capacity: usize,
     pub(super) rounded_rect_instances: wgpu::Buffer,
@@ -526,6 +528,8 @@ impl WgpuRenderer {
             instances,
             instance_capacity: 1,
             glyph_instances,
+            #[cfg(not(incular_d3d11))]
+            indirect_glyphs: super::indirect_glyphs::IndirectGlyphs::new(&device),
             image_instances,
             image_instance_capacity: 1,
             rounded_rect_instances,

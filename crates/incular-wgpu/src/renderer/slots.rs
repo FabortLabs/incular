@@ -351,6 +351,20 @@ impl SlotFrame {
         }
     }
 
+    /// The indirect kernel uses the first uniform page and static
+    /// translation only. Slot zero is identity even without a scene table.
+    #[cfg(not(incular_d3d11))]
+    pub(super) fn static_glyph_offset(&self, slot: u32) -> Option<[f32; 2]> {
+        if slot == 0 {
+            return Some([0.; 2]);
+        }
+        if slot as usize >= SLOT_TABLE_SLOTS {
+            return None;
+        }
+        let [x, y, _, mode] = self.next.get(slot as usize)?.now;
+        (mode == 0. && x.is_finite() && y.is_finite()).then_some([x, y])
+    }
+
     /// The instances of a batch drawn under `scissor` that can cover any
     /// of its pixels with the table prepared for this frame.
     ///

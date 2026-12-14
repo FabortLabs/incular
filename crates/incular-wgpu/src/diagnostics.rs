@@ -275,6 +275,10 @@ pub struct GpuCounters {
     /// Instances left undrawn at either end of a batch because the slot
     /// table kept them outside the batch's clip this frame.
     pub slot_instances_skipped: u64,
+    /// Compute dispatches selecting snapped glyphs without a CPU scan.
+    pub glyph_compaction_dispatches: u64,
+    /// GPU-authored indirect commands (including zero-instance blocks).
+    pub glyph_indirect_commands: u64,
     /// Pictures drawn from the batches an earlier frame lowered them to:
     /// the scene changed, but not the picture or where it is drawn.
     pub pictures_reused: u64,

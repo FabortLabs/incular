@@ -76,9 +76,9 @@ not depend on vertex buffer layouts. macOS 11 and iOS 14 or newer load
 them; older systems, and builds made without Xcode, compile at runtime.
 This path has only been checked from Windows so far, not run on a Mac.
 
-wgpu's indirect-call validation is off, since the renderer never draws
-indirectly; it would compile two compute shaders at device creation. Set
-`WGPU_VALIDATION_INDIRECT_CALL=1` to turn it back on.
+Incular keeps wgpu's default indirect-call validation for both headless
+and window devices. Use `INCULAR_GPU_DISABLE_INDIRECT_GLYPHS=1` before
+device creation to force the original direct text path for comparisons.
 
 The WGPU device requests a manual memory allocator policy starting at 4 MiB
 blocks and growing to 64 MiB (the same upper bound as `MemoryUsage`):
@@ -485,6 +485,22 @@ last that the table places within the batch's scissor
 the content's layout, so the trimmed ends are nearly everything outside the
 clip, and finding them tests only the instances skipped. Instances of a
 slot that animates on the GPU are always drawn.
+
+On adapters with native multi-draw and nonzero indirect first instances,
+large sparse pixel-snapped text runs can also skip **interior** holes.
+Eight samples select batches of at least 1,024 glyphs with at least four
+sampled quads outside the scissor. A compute workgroup per 128 glyphs
+reads the packed vertex stream and static slot offsets, preserves paint
+order using a bitmask prefix count, and writes a compacted block plus
+its indirect draw arguments. The existing atlas, scissor, stencil, clear
+and text pipelines consume those blocks in order without CPU readback.
+The first eligible pass per submission uses up to 512 blocks (3 MiB of
+instance scratch plus 24 KiB of commands and parameters). These buffers
+are reused and released on idle or memory pressure. Dense, affine,
+animated, overflow-slot and over-budget batches retain the direct path.
+`GpuCounters::glyph_compaction_dispatches` counts compute passes and
+`glyph_indirect_commands` counts all generated blocks, including those
+with no visible glyphs. Neither counter claims hardware timing savings.
 
 A slot animation (`incular_rendering::SlotAnimation`) is written once: both
 ends, start, duration and curve. Each frame then only writes the frame time,

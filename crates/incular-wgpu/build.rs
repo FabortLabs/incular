@@ -76,8 +76,15 @@ fn main() {
     println!("cargo:rerun-if-changed=src/image_single.wgsl");
     let mut bindings = String::new();
     if !native {
-        for (name, indexed) in [("IMAGE_INDEXED", true), ("IMAGE_FIXED", false)] {
-            let source = shader_source::image_table(indexed, web);
+        println!("cargo:rerun-if-changed=src/renderer/indirect_glyphs.wgsl");
+        for (name, source) in [
+            ("IMAGE_INDEXED", shader_source::image_table(true, web)),
+            ("IMAGE_FIXED", shader_source::image_table(false, web)),
+            (
+                "INDIRECT_GLYPHS",
+                include_str!("src/renderer/indirect_glyphs.wgsl").to_owned(),
+            ),
+        ] {
             let module = naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
             naga::valid::Validator::new(
@@ -85,7 +92,7 @@ fn main() {
                 naga::valid::Capabilities::all(),
             )
             .validate(&module)
-            .expect("image table shader");
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
             fs::write(
                 output.join(format!("{name}.naga")),
                 postcard::to_allocvec(&module).unwrap(),
