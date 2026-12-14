@@ -1005,6 +1005,8 @@ pub struct SharedGpuContext {
     pub(crate) inner: Arc<SharedGpuContextInner>,
 }
 pub(crate) struct SharedGpuContextInner {
+    #[cfg(not(incular_d3d11))]
+    pub(crate) glyph_compaction: std::sync::OnceLock<Option<wgpu::ComputePipeline>>,
     pub(crate) prediction: Arc<crate::deferred_pipeline::Prediction>,
     recording: std::sync::atomic::AtomicUsize,
     deferred_trim: std::sync::atomic::AtomicBool,
@@ -1271,19 +1273,12 @@ impl SharedGpuContext {
         // only help native GPU debuggers, which Android rarely attaches.
         #[cfg(target_os = "android")]
         descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
-        // wgpu compiles compute shaders at device creation to validate
-        // indirect draws and dispatches. Incular issues neither, so skip that
-        // work unless `WGPU_VALIDATION_INDIRECT_CALL` asks for it.
-        if std::env::var_os("WGPU_VALIDATION_INDIRECT_CALL").is_none() {
-            descriptor
-                .flags
-                .remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
-        }
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
         if let Some(backends) = backends {
             descriptor.backends = backends;
         }
+        let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
         let instance = wgpu::Instance::new(descriptor);
         let surface = target
             .create_surface(&instance)
@@ -1340,7 +1335,7 @@ impl SharedGpuContext {
                 )?
             }
         };
-        let (device, queue) = Self::request_device(&adapter).await?;
+        let (device, queue) = Self::request_device(&adapter, indirect).await?;
         if cfg!(target_os = "windows")
             && crate::driver_workarounds::needs_present_bootstrap(&adapter.get_info())
         {
@@ -1368,13 +1363,10 @@ impl SharedGpuContext {
     /// A GPU context for offscreen recording without a native display surface.
     #[cfg(not(incular_d3d11))]
     pub(crate) async fn new_headless() -> Result<Self, RendererError> {
-        #[cfg_attr(
-            not(all(windows, feature = "dx12", not(feature = "static-dxc"))),
-            expect(unused_mut, reason = "only DX12 picks a shader compiler")
-        )]
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
+        let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
         let instance = wgpu::Instance::new(descriptor);
         let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
         let adapter = instance
@@ -1384,13 +1376,14 @@ impl SharedGpuContext {
             })
             .await
             .map_err(RendererError::Adapter)?;
-        let (device, queue) = Self::request_device(&adapter).await?;
+        let (device, queue) = Self::request_device(&adapter, indirect).await?;
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 
     #[cfg(not(incular_d3d11))]
     async fn request_device(
         adapter: &wgpu::Adapter,
+        indirect: bool,
     ) -> Result<(wgpu::Device, wgpu::Queue), RendererError> {
         // GPU timing is opt-in (enabled by desktop DevTools). Ordinary apps
         // do not allocate query pools or readback buffers just to paint.
@@ -1406,6 +1399,9 @@ impl SharedGpuContext {
             && std::env::var_os("INCULAR_GPU_DISABLE_BINDING_ARRAYS").is_none();
         if indexed {
             required_features |= indexing;
+        }
+        if indirect && crate::renderer::indirect_glyphs::supported(adapter) {
+            required_features |= crate::renderer::indirect_glyphs::features();
         }
         if cfg!(feature = "gpu-profiling")
             && adapter_features.contains(wgpu::Features::TIMESTAMP_QUERY)
@@ -1480,6 +1476,8 @@ impl SharedGpuContext {
     ) -> Self {
         Self {
             inner: Arc::new(SharedGpuContextInner {
+                #[cfg(not(incular_d3d11))]
+                glyph_compaction: Default::default(),
                 prediction: Arc::default(),
                 recording: Default::default(),
                 deferred_trim: Default::default(),

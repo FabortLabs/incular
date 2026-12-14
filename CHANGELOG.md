@@ -19,6 +19,10 @@ a version and date when publishing.
   rasterization without multiplying away intermediate rounding.
 - Local edits under glass panels and inside filtered layers can now repaint
   only the affected pixels of cached Gaussian blurs and color filters.
+- On native multi-draw GPUs, sparse snapped text can skip even interior
+  clipped glyphs. The GPU determines the visible count and compacts in
+  paint order. This restores wgpu's default indirect validation at device
+  creation; the compaction pipeline itself is lazy.
 - Native rendering can prepare cold glyph masks, stencil paths and mesh
   upload data alongside the renderer with at most two CPU helpers.
 - Pass signals to `Opacity::bound`, `Transform::bound_translation`,

@@ -18,6 +18,8 @@ mod glyph_prefetch;
 pub use frame_budget::PrefetchBudget;
 #[cfg(not(incular_d3d11))]
 mod image_mips;
+#[cfg(not(incular_d3d11))]
+pub(crate) mod indirect_glyphs;
 mod instance_stream;
 mod layer_images;
 mod lowering;

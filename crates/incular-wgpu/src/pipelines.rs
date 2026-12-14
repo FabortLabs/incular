@@ -62,6 +62,13 @@ pub(crate) struct GpuSnappedGlyph {
     flags: u16,
 }
 
+// indirect_glyphs.wgsl reads these fields as scalar words before
+// compacting whole records unchanged for the normal vertex fetch.
+const _: () = assert!(
+    std::mem::offset_of!(GpuSnappedGlyph, rect) == 0
+        && std::mem::offset_of!(GpuSnappedGlyph, baseline) == 5 * size_of::<u32>()
+);
+
 impl From<&GpuGlyphInstance> for GpuSnappedGlyph {
     fn from(glyph: &GpuGlyphInstance) -> Self {
         debug_assert_eq!(glyph.affine, [1., 0., 0., 1.]);
@@ -2127,10 +2134,20 @@ pub(crate) fn create_instance_buffer(device: &wgpu::Device, capacity: usize) -> 
     })
 }
 pub(crate) fn create_glyph_buffer(device: &wgpu::Device, bytes: usize) -> wgpu::Buffer {
+    let usage = wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST;
+    #[cfg(not(incular_d3d11))]
+    let usage = if device
+        .features()
+        .contains(crate::renderer::indirect_glyphs::features())
+    {
+        usage | wgpu::BufferUsages::STORAGE
+    } else {
+        usage
+    };
     device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("incular glyph instances"),
         size: bytes as u64,
-        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        usage,
         mapped_at_creation: false,
     })
 }
