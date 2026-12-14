@@ -39,7 +39,10 @@ pub(crate) struct ImageRun {
 
 impl ImageRun {
     /// Scan each group just once, including groups that cannot be packed.
-    /// This cursor belongs to one balanced command walk, not the renderer.
+    /// Only consecutive plain nearest Image commands count. A tint, clip,
+    /// filter or picture boundary ends the run, so neither the empty-clip
+    /// gate nor picture capture can change mid-run. Recursive lowering has
+    /// its own cursor. Keep this call before any per-image culling.
     pub(crate) fn next<'a>(
         &'a mut self,
         shared: &SharedGpuContext,

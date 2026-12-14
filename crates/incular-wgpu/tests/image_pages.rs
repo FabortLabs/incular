@@ -185,3 +185,101 @@ fn repeated_icons_and_non_nearest_sampling_keep_their_pixel_rules() {
         }
     }
 }
+
+#[test]
+fn tinted_sprites_and_hidden_runs_delimit_pages_between_pictures() {
+    use incular_core::Color;
+    use incular_rendering::{BlendMode, LayerTree};
+    let Some(mut gpu) = renderer() else { return };
+    let Some(mut independent) = renderer() else {
+        return;
+    };
+    let icons: Vec<_> = (0..34).map(icon).collect();
+    let build = |separate: bool| {
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let mut pictures = Vec::new();
+        for (picture, images) in icons.chunks_exact(17).enumerate() {
+            let mut list = DisplayList::new();
+            for (i, image) in images.iter().enumerate() {
+                if i == 9 {
+                    // The first picture is empty during lowering (disjoint
+                    // clips); the second is culled later by the GPU scissor.
+                    if picture == 0 {
+                        list.push(PaintCommand::PushClip {
+                            rect: Rect::from_origin_size(Offset::new(40., 40.), Size::new(8., 8.)),
+                        });
+                    }
+                    list.push(PaintCommand::PushClip {
+                        rect: Rect::from_origin_size(Offset::ZERO, Size::ZERO),
+                    });
+                }
+                if i == 13 {
+                    if picture == 0 {
+                        list.push(PaintCommand::PopClip);
+                    }
+                    list.push(PaintCommand::PopClip);
+                }
+                if separate {
+                    list.push(PaintCommand::PushTransform {
+                        transform: Transform::IDENTITY,
+                    });
+                }
+                let source = Rect::from_origin_size(Offset::ZERO, Size::new(8., 8.));
+                let destination = Rect::from_origin_size(
+                    Offset::new(i as f32 * 14., picture as f32 * 40.),
+                    Size::new(16., 30.),
+                );
+                let sampling = ImageSampling::Nearest;
+                list.push(if i == 4 {
+                    PaintCommand::TintedAtlasSprite {
+                        image: image.clone(),
+                        source,
+                        destination,
+                        sampling,
+                        opacity: 0.8,
+                        color: Color::rgba(120, 70, 250, 255),
+                        mode: BlendMode::SrcIn,
+                    }
+                } else {
+                    PaintCommand::Image {
+                        image: image.clone(),
+                        source,
+                        destination,
+                        sampling,
+                        is_anti_alias: false,
+                        opacity: 1.,
+                    }
+                });
+                if separate {
+                    list.push(PaintCommand::PopTransform);
+                }
+            }
+            pictures.push(tree.create_picture(
+                list,
+                Rect::from_origin_size(Offset::ZERO, Size::new(256., 128.)),
+            ));
+        }
+        tree.set_children(root, pictures);
+        tree.set_root(root);
+        tree.flatten()
+    };
+    let actual = build(false);
+    let expected = frame(&mut independent, &build(true)).0;
+    let (pixels, draws, uploads) = frame(&mut gpu, &actual);
+    assert!(pixels == expected);
+    // Three visible pages and one separate tinted sprite per picture;
+    // only the late scissor cull uploads its hidden page.
+    assert_eq!((draws, uploads), (8, 9));
+    let shared = gpu.shared_context();
+    for (index, images) in icons.chunks_exact(17).enumerate() {
+        assert!(
+            images[9..13]
+                .iter()
+                .all(|i| shared.image_resource_identity(i.id()).is_some() == (index == 1))
+        );
+    }
+    let (warm, _, uploads) = frame(&mut gpu, &actual);
+    assert!(warm == expected);
+    assert_eq!(uploads, 0);
+}
