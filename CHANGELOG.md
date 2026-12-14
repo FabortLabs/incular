@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Retained affine subtrees can rotate, scale, reflect and shear through GPU
+  transform tables without re-uploading geometry. Custom renderers reading
+  scene slots should use `SlotTable::placement` rather than just the offset.
+
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
 

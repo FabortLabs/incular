@@ -937,12 +937,17 @@ pub(crate) fn joined_batch(
     None
 }
 
+/// CPU ordering barrier for transform-table entries. The shader reads
+/// the low sixteen bits as the uniform index. A future downscale can close
+/// any gap between antialiased fringes, even within a single slot.
+pub(crate) const AFFINE_SLOT: u32 = 1 << 16;
+
 /// Whether a draw with device `bounds` and `fringe` moving with `slot` may
 /// be painted before `batch`: they share no pixel and stay where they are
 /// relative to each other. Only plain draws qualify; anything that
 /// changes state (clip masks, layers, effects) keeps its place.
 fn passable(batch: &DrawBatch, bounds: [f32; 4], fringe: f32, slot: u32) -> bool {
-    if !bounds.iter().all(|edge| edge.is_finite()) {
+    if slot & AFFINE_SLOT != 0 || !bounds.iter().all(|edge| edge.is_finite()) {
         return false;
     }
     match batch {
@@ -1243,7 +1248,7 @@ pub(crate) fn gradient_id(brush: &Brush) -> Option<GradientId> {
         Brush::SweepGradient(g) => Some(g.stops.id()),
     }
 }
-fn brush_has_repeated_offsets(brush: &Brush) -> bool {
+pub(crate) fn brush_has_repeated_offsets(brush: &Brush) -> bool {
     match brush {
         Brush::Solid(_) => false,
         Brush::LinearGradient(g) => g.stops.has_repeated_offsets(),

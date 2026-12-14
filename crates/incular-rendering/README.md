@@ -134,13 +134,21 @@ the scene's `SceneRevision` stay the same. A renderer can then redraw the
 draws it already prepared and move or fade them through the table, instead
 of lowering the scene again.
 
-The entries are world-space offsets and opacity products since the scene was
-recorded, including enclosing slots. Content of a translation slot is culled
-against its clip grown by half that clip's extent, so it can move that far
-before content outside the recording could show. Past that margin, or after
-any other change, the scene is recorded again with every slot at rest.
-Slots are not recorded inside layers that isolate their subtree into a
-texture, and a slot holding such a layer records every move.
+An unsampled transform's first change of linear axes (scale, rotation,
+reflection or shear) promotes it immediately. A translation-only recording
+is replaced once on that transition. `SlotTable::placement(slot, entry)`
+returns the world-space change since recording including enclosing slots;
+use `entry_at` to sample an animated offset. The existing `Translation`
+marker identifies both forms of placement. Opacity slots still multiply.
+
+Translation slots cull against their clip grown by half its extent, then
+record again if they move beyond that margin. No finite fixed margin works
+under arbitrary rotation and scale. General transform slots therefore keep
+all materialized pictures beneath them; this never asks a lazy list for
+additional rows. The outer clip still scissors draws. Reported visibility
+transforms original local bounds, not the old axis-aligned world box.
+Internal clip geometry and isolated texture passes are placement-dependent;
+these and singular placements require fresh recording.
 
 `LayerTree::animate_transform` and `LayerTree::animate_opacity` give a slot
 an animation instead: a start, a duration and a linear or cubic curve

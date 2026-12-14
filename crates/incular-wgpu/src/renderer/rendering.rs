@@ -540,6 +540,7 @@ impl WgpuRenderer {
                     &self.soft_clip_layout,
                     SoftClipTable::capacity_for(self.soft_clips.len()),
                     &self.slot_buffer,
+                    &self.slot_page,
                 )
             });
             if table.update(
