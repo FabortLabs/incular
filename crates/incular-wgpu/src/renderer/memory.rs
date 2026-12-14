@@ -318,6 +318,7 @@ impl WgpuRenderer {
         self.retained_layer_images = Default::default();
         self.counters.image_texture_evictions += self.image_cache.len() as u64;
         self.counters.gradient_resource_evictions += self.gradient_cache.len() as u64;
+        self.graph = Default::default();
         self.image_cache = Default::default();
         self.gradient_cache = Default::default();
         self.atlas_pages = Default::default();

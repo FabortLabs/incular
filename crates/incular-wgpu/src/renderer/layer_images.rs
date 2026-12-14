@@ -13,7 +13,7 @@ pub(super) struct RetainedLayerImage {
     scene: Weak<LayerImageScene>,
     pub(super) bind_group: wgpu::BindGroup,
     pub(super) revision: u64,
-    raster: LayerGpuImage,
+    pub(super) raster: LayerGpuImage,
 }
 
 impl RetainedLayerImage {

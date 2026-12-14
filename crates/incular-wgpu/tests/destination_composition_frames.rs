@@ -865,3 +865,106 @@ fn shared_backdrops_keep_the_original_across_nested_and_cached_readers() {
         assert_eq!(pixel(&result, 40, 16), [0, 0, 0, 255]);
     }
 }
+
+#[test]
+fn nested_blurs_destination_reads_and_surface_capture_share_the_frame() {
+    let Some(mut gpu) = renderer(192, 128) else {
+        return;
+    };
+    let area = rect(0., 0., 192., 128.);
+    let mut commands = vec![fill(area, Color::rgba(70, 100, 170, 255))];
+    for i in 0..6 {
+        let id = 10 * i;
+        let tile = rect(i as f32 * 26. + 6., 14., 40., 86.);
+        commands.extend([
+            PaintCommand::PushBlend {
+                layer: LayerId::canvas_group(id),
+                mode: BlendMode::Multiply,
+                generation: 0,
+                bounds: area,
+            },
+            PaintCommand::PushBlur {
+                layer: LayerId::canvas_group(id + 1),
+                blur: GaussianBlur::uniform(12.),
+                profile: incular_rendering::BlurProfile::Gaussian,
+                tile_mode: incular_rendering::TileMode::Decal,
+                sample_bounds: None,
+                placement: None,
+                generation: 0,
+                bounds: area,
+            },
+            fill(tile, Color::rgba(235, 10 + i as u8 * 20, 178, 255)),
+            fill(rect(tile.origin.x, 40., 34., 45.), Color::BLACK),
+            glass(id + 2, None, 2.),
+            PaintCommand::PopEffect,
+            PaintCommand::PopEffect,
+            PaintCommand::PopEffect,
+        ]);
+    }
+    let scene = list(commands);
+    let before = gpu.counters();
+    let result = frame(&mut gpu, &scene);
+    let after = gpu.counters();
+    eprintln!(
+        "mixed: queue={} effects={} passes={} downs={} offscreen={} captures={}",
+        after.queue_submissions - before.queue_submissions,
+        after.effect_texture_creations - before.effect_texture_creations,
+        after.offscreen_render_passes - before.offscreen_render_passes,
+        after.blur_downsample_passes - before.blur_downsample_passes,
+        after.offscreen_color_texture_creations - before.offscreen_color_texture_creations,
+        after.backdrop_capture_texels - before.backdrop_capture_texels
+    );
+    // A rendering pass per blend, not an empty load after each one.
+    // The scheduler may cut independent work early on a slow machine.
+    assert!(after.queue_submissions - before.queue_submissions <= 10);
+    assert!(after.offscreen_render_passes - before.offscreen_render_passes <= 67);
+    assert_eq!(
+        after.blur_downsample_passes - before.blur_downsample_passes,
+        6
+    );
+    assert_eq!(
+        after.backdrop_capture_texels - before.backdrop_capture_texels,
+        6 * 192 * 128
+    );
+    assert!(
+        after.offscreen_color_texture_creations - before.offscreen_color_texture_creations <= 28
+    );
+    assert_ne!(pixel(&result, 0, 0), pixel(&result, 24, 60));
+    assert_eq!(result.rgba8, frame(&mut gpu, &scene).rgba8);
+    let shared = gpu.shared_context();
+    assert!(shared.trim_memory_pressure([&mut gpu]));
+    assert_eq!(result.rgba8, frame(&mut gpu, &scene).rgba8);
+}
+
+#[test]
+fn an_empty_first_segment_clears_but_a_final_destination_read_needs_no_reload() {
+    let Some(mut gpu) = renderer(37, 23) else {
+        return;
+    };
+    let area = rect(0., 0., 37., 23.);
+    let blend = |generation| PaintCommand::PushBlend {
+        layer: LayerId::canvas_group(14),
+        mode: BlendMode::Multiply,
+        generation,
+        bounds: area,
+    };
+    let tile = fill(rect(5., 3., 8., 7.), Color::rgba(170, 40, 123, 255));
+    let bare = list([blend(0), tile.clone(), PaintCommand::PopEffect]);
+    let first = frame(&mut gpu, &bare);
+    // Repaint both physical targets. The next frame must not load these
+    // red pixels before the first destination sample.
+    let painted = list([
+        fill(area, Color::rgba(255, 0, 0, 255)),
+        blend(1),
+        tile,
+        PaintCommand::PopEffect,
+    ]);
+    assert_ne!(
+        pixel(&first, 32, 14),
+        pixel(&frame(&mut gpu, &painted), 32, 14)
+    );
+    let before = gpu.counters();
+    assert_eq!(first.rgba8, frame(&mut gpu, &bare).rgba8);
+    let after = gpu.counters();
+    assert_eq!(after.queue_submissions - before.queue_submissions, 1);
+}

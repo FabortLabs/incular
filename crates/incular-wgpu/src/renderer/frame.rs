@@ -224,6 +224,7 @@ impl WgpuRenderer {
         let bind_group = self
             .create_composite_bind_group(target, "incular straight-alpha presentation bind group");
         let mut encoder = self.command_encoder();
+        self.graph.transfer(&target.color_view, frame_view);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("incular straight-alpha presentation pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -332,6 +333,8 @@ impl WgpuRenderer {
         height: u32,
     ) {
         let mut encoder = self.command_encoder();
+        self.graph
+            .transfer(&source.color_view, &destination.color_view);
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &source._color,
@@ -453,33 +456,39 @@ impl WgpuRenderer {
             // The masks open at the previous boundary, then this segment's
             // own batches: borrowed in place, never copied.
             let painted = &batches[segment_start..index];
-            let segment = BatchSpan::new(&active_stencils, painted);
-            let current = targets.current(current_first);
-            self.prepare_batch_capacity(segment);
-            let bases = self.upload_instance_data(segment, scale, width, height);
-            self.prepare_image_bind_groups(segment);
-            let current_view = current.color_view.clone();
-            let current_stencil = self.offscreen_stencil(targets.width, targets.height, segment);
-            let mut encoder = self.command_encoder();
-            let (draws, text) = self.encode_batches(
-                &mut encoder,
-                &current_view,
-                current_stencil.as_ref(),
-                segment,
-                width,
-                height,
-                scale,
-                clear,
-                None,
-                !first_pass,
-                bases,
-            )?;
-            self.submit(encoder);
-            draw_calls += draws;
-            text_draw_calls += text;
-            passes += 1;
-            first_pass = false;
-            Self::advance_stencils(&mut active_stencils, painted);
+            // A load with no draws has no consumer-visible effect. Active
+            // stencils are replayed by the actual blend or next segment;
+            // the first clear, including before a snapshot, is mandatory.
+            if first_pass || !painted.is_empty() {
+                let segment = BatchSpan::new(&active_stencils, painted);
+                let current = targets.current(current_first);
+                self.prepare_batch_capacity(segment);
+                let bases = self.upload_instance_data(segment, scale, width, height);
+                self.prepare_image_bind_groups(segment);
+                let current_view = current.color_view.clone();
+                let current_stencil =
+                    self.offscreen_stencil(targets.width, targets.height, segment);
+                let mut encoder = self.command_encoder();
+                let (draws, text) = self.encode_batches(
+                    &mut encoder,
+                    &current_view,
+                    current_stencil.as_ref(),
+                    segment,
+                    width,
+                    height,
+                    scale,
+                    clear,
+                    None,
+                    !first_pass,
+                    bases,
+                )?;
+                self.submit(encoder);
+                draw_calls += draws;
+                text_draw_calls += text;
+                passes += 1;
+                first_pass = false;
+                Self::advance_stencils(&mut active_stencils, painted);
+            }
 
             if let (
                 DrawBatch::Backdrop {
@@ -570,6 +579,9 @@ impl WgpuRenderer {
             segment_start = index + 1;
         }
 
+        if !first_pass && segment_start == batches.len() {
+            return Ok((current_first, draw_calls, text_draw_calls, passes));
+        }
         let trailing = BatchSpan::new(&active_stencils, &batches[segment_start..]);
         let current = targets.current(current_first);
         self.prepare_batch_capacity(trailing);
@@ -641,6 +653,8 @@ impl WgpuRenderer {
         self.prepare_image_bind_groups(span);
         let stencil = self.offscreen_stencil(current.width, current.height, span);
         let mut encoder = self.command_encoder();
+        self.graph
+            .transfer(&current.color_view, &snapshot.color_view);
         encoder.copy_texture_to_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &current._color,
@@ -710,6 +724,7 @@ impl WgpuRenderer {
             "incular destination composition presentation bind group",
         );
         let mut encoder = self.command_encoder();
+        self.graph.transfer(&target.color_view, frame_view);
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("incular destination composition presentation pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1078,6 +1093,15 @@ impl WgpuRenderer {
         if let Some(target) = presentation_target.as_ref() {
             draw_calls += self.present_straight_alpha_target(target, &view)?;
         }
+        // External consumer: the presented surface is never an alias
+        // candidate. Native synchronous capture joins this final prefix.
+        self.graph.begin();
+        self.graph.read(&view);
+        if self.capture_requested {
+            self.last_capture = Some(self.capture_surface_texture(frame.texture()));
+            self.capture_requested = false;
+        }
+        // Also runs when capture is unsupported or recording failed.
         self.flush_commands();
         if let Some((mask, _)) = retained {
             self.window_gpu
@@ -1085,10 +1109,6 @@ impl WgpuRenderer {
                 .as_mut()
                 .expect("direct stencil pass")
                 .coverage = Some(mask);
-        }
-        if self.capture_requested {
-            self.last_capture = Some(self.capture_surface_texture(frame.texture()));
-            self.capture_requested = false;
         }
         let present_started = incular_core::time::Instant::now();
         match frame {

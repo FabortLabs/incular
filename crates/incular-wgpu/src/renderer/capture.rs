@@ -79,14 +79,27 @@ impl LayerGpuImage {
             )
             .map_err(|error| error.to_string());
         #[cfg(not(incular_d3d11))]
-        read_rgba8_texture(
-            &self.device,
-            &self.queue,
-            &self.target._color,
-            self.physical_size(),
-            self.target.format,
-            SurfaceAlphaRepresentation::Premultiplied,
-        )
+        {
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("incular owned layer readback"),
+                });
+            let copy = record_readback(
+                &self.device,
+                &mut encoder,
+                &self.target._color,
+                self.physical_size(),
+            )?;
+            let submission = self.queue.submit(Some(encoder.finish()));
+            resolve_readback(
+                &self.device,
+                copy,
+                submission,
+                self.target.format,
+                SurfaceAlphaRepresentation::Premultiplied,
+            )
+        }
     }
 }
 
@@ -362,9 +375,10 @@ impl WgpuRenderer {
 
     #[cfg(incular_d3d11)]
     pub(super) fn capture_surface_texture(
-        &self,
+        &mut self,
         texture: &wgpu::Texture,
     ) -> Result<CapturedFrame, String> {
+        self.flush_commands();
         self.device
             .capture(texture, self.alpha_plan.representation())
             .map_err(|error| error.to_string())
@@ -372,7 +386,7 @@ impl WgpuRenderer {
 
     #[cfg(not(incular_d3d11))]
     pub(super) fn capture_surface_texture(
-        &self,
+        &mut self,
         texture: &wgpu::Texture,
     ) -> Result<CapturedFrame, String> {
         if !self.capture_supported {
@@ -384,11 +398,22 @@ impl WgpuRenderer {
         if cfg!(target_arch = "wasm32") {
             return Err("synchronous GPU capture readback is unavailable in browsers".into());
         }
-        read_rgba8_texture(
+        // Record the terminal surface read on the frame encoder. The
+        // owned layer path above may run on another thread after the
+        // renderer is gone, so it still has its own queue submission.
+        let mut encoder = self.command_encoder();
+        let copy = record_readback(
             &self.device,
-            &self.queue,
+            &mut encoder,
             texture,
             (self.config.width, self.config.height),
+        )?;
+        drop(encoder);
+        let submission = self.flush_commands().expect("surface copy is recorded");
+        resolve_readback(
+            &self.device,
+            copy,
+            submission,
             self.config.format,
             self.alpha_plan.representation(),
         )
@@ -445,14 +470,21 @@ fn readback_worker() -> Result<&'static std::sync::mpsc::Sender<ReadbackJob>, St
 }
 
 #[cfg(not(incular_d3d11))]
-fn read_rgba8_texture(
+struct Readback {
+    buffer: wgpu::Buffer,
+    width: u32,
+    height: u32,
+    row_bytes: u32,
+    padded_row_bytes: u32,
+}
+
+#[cfg(not(incular_d3d11))]
+fn record_readback(
     device: &wgpu::Device,
-    queue: &wgpu::Queue,
+    encoder: &mut wgpu::CommandEncoder,
     texture: &wgpu::Texture,
     (width, height): (u32, u32),
-    format: wgpu::TextureFormat,
-    alpha_representation: crate::surface::SurfaceAlphaRepresentation,
-) -> Result<CapturedFrame, String> {
+) -> Result<Readback, String> {
     let row_bytes = width
         .checked_mul(4)
         .ok_or_else(|| "capture row size overflowed".to_owned())?;
@@ -469,9 +501,6 @@ fn read_rgba8_texture(
         size: buffer_size,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
-    });
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("incular RGBA8 readback copy"),
     });
     encoder.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
@@ -494,7 +523,30 @@ fn read_rgba8_texture(
             depth_or_array_layers: 1,
         },
     );
-    let submission = queue.submit(Some(encoder.finish()));
+    Ok(Readback {
+        buffer,
+        width,
+        height,
+        row_bytes,
+        padded_row_bytes,
+    })
+}
+
+#[cfg(not(incular_d3d11))]
+fn resolve_readback(
+    device: &wgpu::Device,
+    copy: Readback,
+    submission: wgpu::SubmissionIndex,
+    format: wgpu::TextureFormat,
+    alpha_representation: crate::surface::SurfaceAlphaRepresentation,
+) -> Result<CapturedFrame, String> {
+    let Readback {
+        buffer,
+        width,
+        height,
+        row_bytes,
+        padded_row_bytes,
+    } = copy;
     let (sender, receiver) = std::sync::mpsc::channel();
     buffer
         .slice(..)
