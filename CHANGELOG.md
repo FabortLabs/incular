@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Native rendering now prepares independent, uncached complex fills and
+  strokes on up to two helper threads. Cached paths and small draws stay
+  on the renderer, which still uploads and draws in the original order.
+
 - Backdrop blurs now reuse unchanged panels when paths or hard clip masks
   move outside their sampling regions. Changes inside the blur halo or to
   a sampled soft clip still refresh the affected panel.

@@ -176,6 +176,8 @@ pub struct GpuCounters {
     pub path_tessellation_cache_misses: u64,
     pub path_fill_tessellations: u64,
     pub path_stroke_tessellations: u64,
+    /// Cold path meshes prepared on helper threads (excludes the renderer).
+    pub path_worker_tessellations: u64,
     pub path_cpu_vertices: u64,
     pub path_cpu_indices: u64,
     pub path_gpu_cache_hits: u64,

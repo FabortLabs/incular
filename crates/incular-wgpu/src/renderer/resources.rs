@@ -216,17 +216,28 @@ impl WgpuRenderer {
                 return;
             }
         }
-        let kind = match kind {
-            PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
-            _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
-        };
-        let key = PathMeshKey {
-            path: path.id(),
-            kind,
-        };
-        if !self.ensure_path_mesh(key, path) {
-            return;
+        let key = mesh_key(path, kind, placement);
+        if self.ensure_path_mesh(key, path) {
+            self.push_mesh_path(batches, clip, path, key, brush, placement, is_anti_alias);
         }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "matches append_mesh_path with its resolved mesh key"
+    )]
+    pub(super) fn push_mesh_path(
+        &mut self,
+        batches: &mut Vec<DrawBatch>,
+        clip: ClipState,
+        path: &Path,
+        key: PathMeshKey,
+        brush: &Brush,
+        placement: PathPlacement,
+        is_anti_alias: bool,
+    ) {
+        let slot = self.lowering_slot;
+        let kind = key.kind;
         let gradient_id = self.ensure_gradient(brush);
         let surface = [self.target_width as f32, self.target_height as f32];
         let mut instance =
@@ -552,6 +563,14 @@ impl WgpuRenderer {
         entry.path.clone()
     }
     pub(super) fn ensure_path_mesh(&mut self, key: PathMeshKey, path: &Path) -> bool {
+        self.ensure_mesh_with(key, || build_mesh(key.kind, path))
+    }
+
+    pub(super) fn ensure_mesh_with(
+        &mut self,
+        key: PathMeshKey,
+        build: impl FnOnce() -> Option<PathMesh>,
+    ) -> bool {
         self.counters.path_tessellation_requests += 1;
         let mesh = match self.cpu_path_cache.entry(key) {
             Entry::Occupied(entry) => {
@@ -560,48 +579,14 @@ impl WgpuRenderer {
             }
             Entry::Vacant(entry) => {
                 self.counters.path_tessellation_cache_misses += 1;
-                let mesh = match key.kind {
-                    PathMeshKind::Fill(rule) => {
-                        self.counters.path_fill_tessellations += 1;
-                        tessellate_path(path, rule, None)
+                match key.kind {
+                    PathMeshKind::Fill(_) | PathMeshKind::DetailedFill(_) => {
+                        self.counters.path_fill_tessellations += 1
                     }
-                    PathMeshKind::DetailedFill(rule) => {
-                        self.counters.path_fill_tessellations += 1;
-                        crate::geometry::tessellate_detailed_fill(path, rule)
-                    }
-                    PathMeshKind::HardEdgeRect => path.tight_bounds().map(PathMesh::hard_edge_rect),
-                    PathMeshKind::VertexList => None,
-                    PathMeshKind::Stroke {
-                        width,
-                        cap,
-                        join,
-                        miter_limit,
-                        device_linear,
-                        extend_concave_fringe,
-                    } => {
-                        self.counters.path_stroke_tessellations += 1;
-                        let stroke = Stroke {
-                            width: f32::from_bits(width),
-                            cap,
-                            join,
-                            miter_limit: f32::from_bits(miter_limit),
-                        };
-                        if let Some(matrix) = device_linear {
-                            crate::geometry::tessellate_hairline(
-                                path,
-                                stroke,
-                                hairline_transform(matrix),
-                            )
-                        } else {
-                            crate::geometry::tessellate_path_with_fringe(
-                                path,
-                                FillRule::NonZero,
-                                Some(stroke),
-                                extend_concave_fringe,
-                            )
-                        }
-                    }
-                };
+                    PathMeshKind::Stroke { .. } => self.counters.path_stroke_tessellations += 1,
+                    _ => {}
+                }
+                let mesh = build();
                 let Some(mesh) = mesh else {
                     return false;
                 };
@@ -1198,4 +1183,49 @@ fn mesh_bounds(vertices: &[[f32; 2]]) -> [f32; 4] {
         bounds[2] - bounds[0],
         bounds[3] - bounds[1],
     ]
+}
+
+pub(super) fn mesh_key(path: &Path, kind: PathMeshKind, placement: PathPlacement) -> PathMeshKey {
+    let kind = match kind {
+        PathMeshKind::Fill(rule) => crate::render_plan::fill_mesh_kind(rule, placement),
+        _ => crate::render_plan::stroke_fringe_for_placement(path, kind, placement),
+    };
+    PathMeshKey {
+        path: path.id(),
+        kind,
+    }
+}
+
+pub(super) fn build_mesh(kind: PathMeshKind, path: &Path) -> Option<PathMesh> {
+    match kind {
+        PathMeshKind::Fill(rule) => tessellate_path(path, rule, None),
+        PathMeshKind::DetailedFill(rule) => crate::geometry::tessellate_detailed_fill(path, rule),
+        PathMeshKind::HardEdgeRect => path.tight_bounds().map(PathMesh::hard_edge_rect),
+        PathMeshKind::VertexList => None,
+        PathMeshKind::Stroke {
+            width,
+            cap,
+            join,
+            miter_limit,
+            device_linear,
+            extend_concave_fringe,
+        } => {
+            let stroke = Stroke {
+                width: f32::from_bits(width),
+                cap,
+                join,
+                miter_limit: f32::from_bits(miter_limit),
+            };
+            if let Some(matrix) = device_linear {
+                crate::geometry::tessellate_hairline(path, stroke, hairline_transform(matrix))
+            } else {
+                crate::geometry::tessellate_path_with_fringe(
+                    path,
+                    FillRule::NonZero,
+                    Some(stroke),
+                    extend_concave_fringe,
+                )
+            }
+        }
+    }
 }
