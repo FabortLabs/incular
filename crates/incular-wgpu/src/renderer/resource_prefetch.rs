@@ -2,6 +2,7 @@
 //! Paint already owns decoded, immutable ImageHandles. Never call a provider,
 //! start I/O, or synthesize an image from a dynamic layer here.
 
+use super::frame_budget::{Planner, Work};
 use super::*;
 
 const COMMANDS: usize = 512;
@@ -21,6 +22,16 @@ struct Cursor {
     command: usize,
 }
 
+impl Demand {
+    pub(super) fn pending(&self, count: usize) -> bool {
+        #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+        if self.pipelines.picture < count {
+            return true;
+        }
+        self.images.picture < count
+    }
+}
+
 impl Cursor {
     /// Separate bounded walks: a pipeline still compiling must not hold up
     /// image uploads, or a large upload hide the first cold pipeline.
@@ -34,7 +45,7 @@ impl Cursor {
         while let Some(next) = list.prefetch_pictures().get(self.picture) {
             let paints = next.picture().commands();
             while let Some(paint) = paints.get(self.command) {
-                if commands == 0 || schedule.exhausted() || !visit(paint) {
+                if commands == 0 || !schedule.admits(Duration::ZERO) || !visit(paint) {
                     return;
                 }
                 commands -= 1;
@@ -52,6 +63,7 @@ impl WgpuRenderer {
         list: &DisplayList,
         demand: &mut Demand,
         schedule: PrefetchBudget<'_>,
+        planner: &mut Planner,
     ) {
         #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
         demand.pipelines.walk(list, schedule, |paint| {
@@ -72,10 +84,15 @@ impl WgpuRenderer {
             if let Some(image) = predicted_image(paint) {
                 let size = image.decoded().pixels().len();
                 if size <= BYTES {
-                    if uploads == 0 || size > bytes {
+                    if uploads == 0 || size > bytes || !schedule.admits(planner.cost(Work::Image)) {
                         return false;
                     }
-                    if self.shared.prefetch_image(image) {
+                    let started = Instant::now();
+                    let Some(uploaded) = self.shared.prefetch_image(image) else {
+                        return false;
+                    };
+                    if uploaded {
+                        planner.record(Work::Image, started.elapsed());
                         uploads -= 1;
                         bytes -= size;
                         self.counters.image_texture_creations += 1;

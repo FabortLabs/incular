@@ -26,6 +26,9 @@ pub(crate) fn note_input(
     let Some(state) = windows.get_mut(&id) else {
         return;
     };
+    state
+        .surface
+        .note_input_at(incular_core::time::Instant::now());
     let changed = match kind {
         InputKind::Mouse => state.environment.note_mouse(),
         InputKind::Touch => state.environment.note_touch(),

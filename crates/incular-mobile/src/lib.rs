@@ -287,9 +287,6 @@ impl MobileEngine {
 
     /// Forwards one touch contact, or a mouse or stylus hover sample.
     pub fn touch(&mut self, sample: TouchSample) {
-        let Some(window) = self.window.as_ref() else {
-            return;
-        };
         let scale = self.metrics.scale_factor as f32;
         let event = InputEvent::PointerWithMetadata {
             pointer: sample.pointer,
@@ -305,36 +302,43 @@ impl MobileEngine {
             phase: sample.phase,
             position: Offset::new(sample.x as f32 / scale, sample.y as f32 / scale),
         };
-        let time = sample_time(sample.age);
-        self.application.handle_window_event(WindowEvent::platform(
-            window.id,
-            PlatformEvent::InputAt { input: event, time },
-        ));
+        self.platform_event(PlatformEvent::InputAt {
+            input: event,
+            time: sample_time(sample.age),
+        });
     }
 
     /// Forwards one scroll at the location reported by the shell.
     pub fn scroll(&mut self, sample: ScrollSample) {
-        let Some(window) = self.window.as_ref() else {
-            return;
-        };
         let scale = self.metrics.scale_factor as f32;
         let input = InputEvent::ScrollAt {
             position: Offset::new(sample.x as f32 / scale, sample.y as f32 / scale),
             delta: Offset::new(sample.delta_x as f32 / scale, sample.delta_y as f32 / scale),
         };
-        self.application.handle_window_event(WindowEvent::platform(
-            window.id,
-            PlatformEvent::InputAt {
-                input,
-                time: sample_time(sample.age),
-            },
-        ));
+        self.platform_event(PlatformEvent::InputAt {
+            input,
+            time: sample_time(sample.age),
+        });
     }
 
     /// Forwards a platform event, such as a key, a text input action or the
     /// input method's editing state, to the bound window.
     pub fn platform_event(&mut self, event: PlatformEvent) {
-        if let Some(window) = self.window.as_ref() {
+        if let Some(window) = self.window.as_mut() {
+            if let Some(surface) = &mut window.surface {
+                match &event {
+                    PlatformEvent::InputAt { time, .. } => surface.note_input_at(*time),
+                    PlatformEvent::Input(_)
+                    | PlatformEvent::KeyboardInput { .. }
+                    | PlatformEvent::TextInputAction(_)
+                    | PlatformEvent::TextInputActionForClient { .. }
+                    | PlatformEvent::TextEditingState(_)
+                    | PlatformEvent::TextEditingStateForClient { .. } => {
+                        surface.note_input_at(Instant::now())
+                    }
+                    _ => {}
+                }
+            }
             self.application
                 .handle_window_event(WindowEvent::platform(window.id, event));
         }

@@ -797,7 +797,7 @@ impl WgpuRenderer {
             }
         }
         if !matches!(outcome, FrameOutcome::Skipped(_)) {
-            self.prefetch_glyphs(list, normalized_scale(scale_factor), budget);
+            self.run_frame_tail(list, normalized_scale(scale_factor), budget);
         }
         if prior != self.counters.frames {
             self.settle_view_budget(true);
@@ -1196,7 +1196,7 @@ impl WgpuRenderer {
                 .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
             self.clip_stacks.expire(self.counters.frames);
             self.evict_unused_destination_targets();
-            self.trim_instance_staging();
+            self.plan_instance_trims();
             self.picture_batches.end_frame(self.counters.frames);
         }
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);

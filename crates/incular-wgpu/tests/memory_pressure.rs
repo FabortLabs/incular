@@ -319,3 +319,70 @@ fn one_device_grant_survives_two_views_pressure_and_recovery() {
     assert_eq!(disabled.view_bytes, 0);
     eprintln!("two views {warm:?} disabled {disabled:?}");
 }
+
+#[test]
+fn bounded_staging_cleanup_waits_for_slack_but_large_spikes_do_not() {
+    use incular_core::time::Instant;
+    use incular_wgpu::PrefetchBudget;
+    use std::sync::atomic::AtomicUsize;
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let generation = AtomicUsize::new(1);
+    let spare = PrefetchBudget::until(Instant::now() + std::time::Duration::from_secs(60));
+    let interrupted = spare.yield_on_change(&generation, 0);
+    let retained = |gpu: &WgpuRenderer| -> u64 {
+        gpu.memory_usage()
+            .iter()
+            .filter(|e| e.name == "Instance shadows (CPU)")
+            .map(|e| e.bytes)
+            .sum()
+    };
+    let scene = |count| {
+        let mut list = DisplayList::new();
+        for n in 0..count {
+            list.push(PaintCommand::Rect {
+                rect: Rect::from_origin_size(
+                    Offset::new((n % 256) as f32, ((n / 256) % 128) as f32),
+                    Size::new(1., 1.),
+                ),
+                color: if n % 2 == 0 {
+                    Color::BLACK
+                } else {
+                    Color::WHITE
+                },
+            });
+        }
+        list
+    };
+    let draw = |gpu: &mut WgpuRenderer, list: &DisplayList, budget| {
+        gpu.request_capture();
+        assert!(matches!(
+            gpu.render_with_budget(list, 1., budget).unwrap(),
+            FrameOutcome::Presented(_)
+        ));
+        gpu.take_capture().unwrap().unwrap().rgba8
+    };
+    let burst = scene(16384);
+    let small = scene(1);
+    let full = draw(&mut gpu, &burst, interrupted);
+    let peak = retained(&gpu);
+    let busy_pixels = draw(&mut gpu, &small, interrupted);
+    assert_eq!(retained(&gpu), peak);
+    assert_eq!(draw(&mut gpu, &small, spare), busy_pixels);
+    let trimmed = retained(&gpu);
+    assert!(trimmed < peak, "retained: {peak} -> {trimmed}");
+    assert_eq!(draw(&mut gpu, &burst, interrupted), full);
+    assert_eq!(draw(&mut gpu, &small, interrupted), busy_pixels);
+    assert!(retained(&gpu) > trimmed);
+    gpu.trim_idle();
+    assert_eq!(retained(&gpu), trimmed);
+    draw(&mut gpu, &scene(65536), interrupted);
+    let spike = retained(&gpu);
+    assert!(spike > 1024 * 1024);
+    assert_eq!(draw(&mut gpu, &small, interrupted), busy_pixels);
+    assert_eq!(retained(&gpu), trimmed);
+    eprintln!(
+        "instance shadow: busy {peak}, spare {trimmed}, forced {spike} -> {trimmed}; captures identical"
+    );
+}

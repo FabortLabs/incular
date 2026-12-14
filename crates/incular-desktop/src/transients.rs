@@ -604,10 +604,13 @@ impl TransientContext<'_> {
             // below requests the canonical work-area placement frame.
             return Ok(false);
         }
-        let presented = match state
-            .renderer
-            .render(&state.display_list, state.metrics.scale_factor)
-        {
+        // The owner frame and possibly more partitions are waiting on
+        // this inline draw. Never grant each partition a fresh frame budget.
+        let presented = match state.renderer.render_with_budget(
+            &state.display_list,
+            state.metrics.scale_factor,
+            incular_wgpu::PrefetchBudget::until(incular_core::time::Instant::now()),
+        ) {
             Ok(outcome) => {
                 // Same pacing as normal windows: skips arm the transient's
                 // own deadline instead of requesting an immediate redraw.

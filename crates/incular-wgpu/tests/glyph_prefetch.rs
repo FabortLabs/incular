@@ -267,6 +267,47 @@ mod renderer {
     }
 
     #[test]
+    fn a_full_lookup_lane_yields_the_next_turn_to_picture_text() {
+        let Some(mut gpu) = renderer() else {
+            return;
+        };
+        let mut text = TextEngine::new();
+        let (mut tree, scroll) = list(&mut text);
+        let mut scene = tree.flatten();
+        let nearby = scene.prefetch_pictures().len();
+        assert!(nearby >= 10);
+        // Even if all 2,048 lookups hit, this re-lowered direct run
+        // consumes the whole per-frame cap if always scheduled first.
+        let mut busy = first_run(&layout(&mut text, "Z", 14.)).clone();
+        busy.glyphs = vec![busy.glyphs[0]; 2048].into();
+        scene.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(0., 70.)),
+        });
+        scene.push(PaintCommand::GlyphRun {
+            run: Arc::new(busy),
+            color: Color::BLACK,
+        });
+        scene.push(PaintCommand::PopTransform);
+        let draw = |gpu: &mut WgpuRenderer, budget| {
+            gpu.request_capture();
+            gpu.render_with_budget(&scene, 1., budget).unwrap();
+            gpu.take_capture().unwrap().unwrap().rgba8
+        };
+        let visible = draw(&mut gpu, generous_budget());
+        assert_eq!(gpu.counters().glyphs_prefetched, 1);
+        let late = incular_wgpu::PrefetchBudget::until(incular_core::time::Instant::now());
+        assert_eq!(draw(&mut gpu, late), visible);
+        assert_eq!(gpu.counters().glyphs_prefetched, 1);
+        assert_eq!(draw(&mut gpu, generous_budget()), visible);
+        assert_eq!(gpu.counters().glyphs_prefetched as usize, nearby + 1);
+        let misses = frame(&mut gpu, &mut tree, scroll, 2.);
+        assert_eq!(misses, 0);
+        eprintln!(
+            "2,048 repeated lookups: {nearby} approaching masks on next spare turn, {misses} scroll misses"
+        );
+    }
+
+    #[test]
     fn re_lowering_a_long_culled_run_keeps_its_lookup_cursor() {
         let Some(mut gpu) = renderer() else { return };
         let mut text = TextEngine::new();
@@ -454,6 +495,11 @@ mod images {
         );
         let resident = |i: usize| shared.image_resource_identity(images[i].id()).is_some();
         assert!(resident(0) && resident(1) && !resident(4));
+        let input = AtomicUsize::new(1);
+        let interrupted = draw(&mut gpu, &scene, idle().yield_on_change(&input, 0));
+        assert_eq!(interrupted, draw(&mut reference, &scene, expired()));
+        assert_eq!(interrupted.1, 0);
+        assert!(!resident(4));
         let before = shared.image_eviction_revision();
         let (_, prep) = draw(&mut gpu, &scene, idle());
         assert_eq!(prep, 2 * 32 * 32 * 4);
@@ -465,6 +511,10 @@ mod images {
         let (expected, cold) = draw(&mut reference, &scene, expired());
         assert!(actual == expected && actual.iter().any(|&b| b != 0));
         assert_eq!((cold, warm), (prep, 0));
+        eprintln!(
+            "input: 0 speculative bytes, spare {prep}, scroll {cold} -> {warm}, {} bytes equal",
+            actual.len()
+        );
         assert_eq!(draw(&mut gpu, &scene, expired()).1, 0);
     }
 
@@ -664,7 +714,16 @@ mod images {
         gpu.render_with_budget(&scene, 1., idle()).unwrap();
         assert!(resident(6) && !resident(5) && !resident(11));
         assert_eq!(gpu.counters().texture_upload_bytes - before, 360000);
-        gpu.render_with_budget(&scene, 1., idle()).unwrap();
+        // A newer input generation interrupts the next large speculative
+        // upload, even without a queued frame. The cursor must resume at
+        // exactly that image once this view has a spare turn again.
+        let generation = std::sync::atomic::AtomicUsize::new(7);
+        gpu.render_with_budget(&scene, 1., idle().yield_on_change(&generation, 6))
+            .unwrap();
+        assert!(!resident(5));
+        assert_eq!(gpu.counters().texture_upload_bytes - before, 360000);
+        gpu.render_with_budget(&scene, 1., idle().yield_on_change(&generation, 7))
+            .unwrap();
         assert!(resident(5));
         assert_eq!(gpu.counters().texture_upload_bytes - before, 720000);
         assert_eq!(shared.image_eviction_revision(), revision);

@@ -1,6 +1,7 @@
 //! One presented window: renderer, layout metrics and retry pacing.
 
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -55,10 +56,44 @@ pub struct HostSurface {
     compositor: Option<CompositorLink>,
     animations_suspended: bool,
     requests: FrameRequests,
-    previous_start: Option<Instant>,
+    clock: FrameClock,
     /// Copied into every frame's requests: see `set_draw_attribution`.
     draw_attribution: bool,
     in_flight: u8,
+}
+
+const MAX_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+
+#[derive(Default)]
+struct FrameClock {
+    previous_start: Option<Instant>,
+    display_interval: Option<Duration>,
+    first_input: Option<Instant>,
+}
+
+impl FrameClock {
+    fn schedule(&mut self, started: Instant, now: Instant) -> (Option<Instant>, Duration) {
+        // A foreign/future clock must not grant an unbounded time slice.
+        let start = started.min(now);
+        let observed = self
+            .previous_start
+            .replace(start)
+            .map(|last| start.saturating_duration_since(last))
+            .unwrap_or(MAX_INTERVAL)
+            .clamp(Duration::from_millis(4), MAX_INTERVAL);
+        let cadence = observed.min(self.display_interval.unwrap_or(MAX_INTERVAL));
+        // Include dispatch, UI work and time in the compositor queue.
+        // Reserve an eighth for host bookkeeping and jitter.
+        let deadline = self
+            .first_input
+            .take()
+            .unwrap_or(start)
+            .min(start)
+            .checked_add(cadence - cadence / 8);
+        // Autonomous replay shares this clock, but never inherits an expired
+        // speculative deadline or runs faster than the minimum interval.
+        (deadline, cadence.max(Duration::from_millis(4)))
+    }
 }
 
 /// What [`HostSurface::resize`] changed.
@@ -140,7 +175,7 @@ pub(crate) fn render_frame(
     list: &DisplayList,
     scale_factor: f64,
     requests: FrameRequests,
-    queued: Option<&std::sync::atomic::AtomicUsize>,
+    pressure: Option<(&AtomicUsize, &AtomicUsize, usize)>,
 ) -> Rendered {
     if requests.capture {
         renderer.request_capture();
@@ -150,8 +185,10 @@ pub(crate) fn render_frame(
     }
     renderer.set_draw_attribution(requests.draw_attribution);
     let mut budget = PrefetchBudget::until(requests.deadline.unwrap_or_else(Instant::now));
-    if let Some(queued) = queued {
-        budget = budget.yield_to(queued);
+    if let Some((queued, generation, submitted)) = pressure {
+        budget = budget
+            .yield_to(queued)
+            .yield_on_change(generation, submitted);
     }
     let result = renderer.render_with_budget(list, scale_factor, budget);
     let presented = matches!(result, Ok(FrameOutcome::Presented(_)));
@@ -205,7 +242,7 @@ impl HostSurface {
             compositor: None,
             animations_suspended: false,
             requests: FrameRequests::default(),
-            previous_start: None,
+            clock: FrameClock::default(),
             draw_attribution: false,
             in_flight: 0,
         }
@@ -341,6 +378,30 @@ impl HostSurface {
         }
     }
 
+    /// Bounds even the first frame after idle by the current display rate.
+    /// Hosts without a monitor clock use observed starts only.
+    pub fn set_refresh_rate_millihertz(&mut self, rate: Option<u32>) {
+        self.clock.display_interval = rate
+            .filter(|v| *v != 0)
+            .map(|v| Duration::from_nanos(1_000_000_000_000 / u64::from(v)));
+    }
+
+    /// Yield an older speculative pass on the same worker before the UI
+    /// starts a redraw. No paired release is needed if it produces no scene.
+    pub fn begin_visible_work(&self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(link) = &self.compositor {
+            link.begin_visible_work();
+        }
+    }
+
+    /// Include the oldest input in this burst in the next frame's budget.
+    /// This hint never requests a frame or bypasses presentation backoff.
+    pub fn note_input_at(&mut self, now: Instant) {
+        self.begin_visible_work();
+        self.clock.first_input.get_or_insert(now);
+    }
+
     /// Presents `list`. An inline surface renders it now and settles pacing,
     /// presentation, render metrics and simulation captures with the
     /// runtime; a threaded surface queues it and answers
@@ -360,14 +421,15 @@ impl HostSurface {
         started: Instant,
     ) -> PresentOutcome {
         let mut requests = std::mem::take(&mut self.requests);
-        let cadence = self
-            .previous_start
-            .replace(started)
-            .map(|last| started.saturating_duration_since(last))
-            .unwrap_or(Duration::from_nanos(16_666_667))
-            .clamp(Duration::from_millis(4), Duration::from_nanos(16_666_667));
-        // Leave an eighth of the frame for the final upload and host work.
-        requests.deadline = started.checked_add(cadence - cadence / 8);
+        let now = Instant::now();
+        let (deadline, cadence) = self.clock.schedule(started, now);
+        #[cfg(target_arch = "wasm32")]
+        let _ = cadence;
+        requests.deadline = deadline;
+        if requests.capture {
+            // Host simulation waiters should receive the readback promptly.
+            requests.deadline = None;
+        }
         requests.draw_attribution = self.draw_attribution;
         #[cfg(not(target_arch = "wasm32"))]
         let list = match &mut self.compositor {
@@ -521,5 +583,44 @@ impl incular_wgpu::ReclaimStaleTextures for HostSurface {
     /// visits every surface still runs on the owning thread.
     fn reclaim_stale_textures(&mut self) -> usize {
         self.renderer().reclaim_stale_textures()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cadence_charges_input_and_queue_time_without_banking_idle() {
+        let mut clock = FrameClock::default();
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let us = Duration::from_micros;
+        let normal = MAX_INTERVAL - MAX_INTERVAL / 8;
+        assert_eq!(
+            clock.schedule(start, start),
+            (Some(start + normal), MAX_INTERVAL)
+        );
+        let next = start + ms(8);
+        assert_eq!(
+            clock.schedule(next, next + ms(5)),
+            (Some(next + ms(7)), ms(8))
+        );
+        let after_idle = start + ms(500);
+        clock.display_interval = Some(ms(5));
+        assert_eq!(
+            clock.schedule(after_idle, after_idle),
+            (Some(after_idle + us(4375)), ms(5))
+        );
+        clock.first_input = Some(after_idle);
+        let late = after_idle + ms(9);
+        assert!(clock.schedule(late, late).0.unwrap() < late);
+        assert_eq!(clock.schedule(late, late), (Some(late + us(3500)), ms(4)));
+        clock.display_interval = None;
+        let now = late + ms(400);
+        assert_eq!(
+            clock.schedule(now + ms(999), now),
+            (Some(now + normal), MAX_INTERVAL)
+        );
     }
 }

@@ -212,6 +212,7 @@ impl WgpuRenderer {
         self.trim_path_meshes(1);
         let mut released =
             self.offscreen_target_pool.bytes() + (mesh_bytes - self.mesh_arena.reserved) as usize;
+        released += self.trim_instance_staging(None);
         self.offscreen_target_pool.clear();
         let (_, stencil_texels) = self.offscreen_stencils.usage();
         released += (stencil_texels * STENCIL_TEXEL_BYTES) as usize;
@@ -353,6 +354,7 @@ impl WgpuRenderer {
         self.instance_uploaded = Default::default();
         self.instance_uploaded_to = Default::default();
         self.instance_cursor = Default::default();
+        self.pending_trim = [0; 12];
         self.instance_staging_peak = Default::default();
         self.instance_shadow_peak = Default::default();
         #[cfg(not(incular_d3d11))]

@@ -290,11 +290,10 @@ fn compositor_yields_to_queued_frames_and_resumes_when_the_queue_drains() {
     ));
     assert_eq!(surface.renderer().counters().glyphs_prefetched, 0);
 
-    // Synthetic future starts remove clock speed from the queue assertion.
-    let start = Instant::now() + TIMEOUT;
-    for letter in ["B", "C"] {
+    let last = ahead("C");
+    for list in [ahead("B"), last.clone()] {
         assert!(matches!(
-            surface.present_at(&mut app, ahead(letter), start),
+            surface.present(&mut app, list),
             PresentOutcome::Queued
         ));
     }
@@ -306,12 +305,13 @@ fn compositor_yields_to_queued_frames_and_resumes_when_the_queue_drains() {
             PresentOutcome::Presented { .. }
         ));
     }
-    let counts = surface.renderer().counters();
-    assert_eq!(counts.glyph_runs_culled, 3);
-    assert_eq!(
-        counts.glyphs_prefetched, 1,
-        "only the final frame had spare time"
-    );
+    let mut renderer = surface.renderer();
+    assert_eq!(renderer.counters().glyph_runs_culled, 3);
+    // Both frames may be late on a slow host. Give only C another,
+    // unpaced turn. If B speculated we would see two masks, not one.
+    renderer.render(&last, 1.).unwrap();
+    assert_eq!(renderer.counters().glyphs_prefetched, 1);
+    drop(renderer);
     drop(surface);
     finish(compositor, wakes);
 }
@@ -888,4 +888,118 @@ mod autonomous {
         drop(surface);
         finish(worker, wakes);
     }
+}
+
+#[test]
+fn input_in_another_window_yields_before_a_scene_is_submitted() {
+    use incular_core::time::Instant;
+    use incular_platform::WindowOptions;
+    let Some(mut gpu) = renderer("interrupted frame") else {
+        return;
+    };
+    let size = PhysicalSize::new(100, 40);
+    gpu.resize(size);
+    let shared = gpu.shared_context();
+    let other = pollster::block_on(WgpuRenderer::new_headless_with_shared(shared)).unwrap();
+    let mut app = application();
+    let id = app.primary_window();
+    let second = app
+        .open_window(
+            WindowOptions::default(),
+            Widget::box_(Size::new(4., 4.), Color::WHITE),
+        )
+        .unwrap()
+        .id();
+    let (entered, wakes) = mpsc::channel::<()>();
+    let (release, released) = mpsc::channel::<()>();
+    let paused = std::cell::Cell::new(true);
+    let mut compositor = Compositor::new(move || {
+        let _ = entered.send(());
+        if paused.replace(false) {
+            let _ = released.recv_timeout(TIMEOUT);
+        }
+    })
+    .unwrap();
+    let mut surface = HostSurface::threaded(id, gpu, WindowMetrics::new(size, 1.), &compositor);
+    let mut sibling = HostSurface::threaded(second, other, metrics(), &compositor);
+    let late = Instant::now() - Duration::from_secs(1);
+    let a = ahead("A");
+    let b = ahead("B");
+    let c = ahead("C");
+    assert!(matches!(
+        surface.present_at(&mut app, a, late),
+        PresentOutcome::Queued
+    ));
+    wakes.recv_timeout(TIMEOUT).unwrap();
+    let first = compositor.take_completion().unwrap();
+    assert!(matches!(
+        surface.settle(&mut app, first),
+        PresentOutcome::Presented { .. }
+    ));
+    assert!(matches!(
+        surface.present(&mut app, b),
+        PresentOutcome::Queued
+    ));
+    // No visible job follows B. Input alone invalidates its optional tail.
+    sibling.note_input_at(Instant::now());
+    release.send(()).unwrap();
+    wakes.recv_timeout(TIMEOUT).unwrap();
+    let second = compositor.take_completion().unwrap();
+    assert!(matches!(
+        surface.settle(&mut app, second),
+        PresentOutcome::Presented { .. }
+    ));
+    assert_eq!(surface.renderer().counters().glyphs_prefetched, 0);
+    assert_eq!(sibling.frames_in_flight(), 0);
+    assert!(compositor.take_completion().is_none());
+    assert!(wakes.try_recv().is_err());
+
+    // No end-input notification and no synthetic extra wake needed.
+    // Retry only on actual submissions if a slow test host missed a deadline.
+    for _ in 0..8 {
+        assert!(matches!(
+            surface.present(&mut app, c.clone()),
+            PresentOutcome::Queued
+        ));
+        let completion = next_completion(&mut compositor, &wakes);
+        let outcome = surface.settle(&mut app, completion);
+        assert!(matches!(
+            outcome,
+            PresentOutcome::Presented { .. } | PresentOutcome::Unchanged
+        ));
+        if surface.renderer().counters().glyphs_prefetched != 0 {
+            break;
+        }
+    }
+    let masks = surface.renderer().counters().glyphs_prefetched;
+    assert_eq!(masks, 1);
+    eprintln!("cross-window input: 0 speculative masks, next spare frame: {masks}");
+}
+
+#[test]
+fn inline_input_burst_and_capture_do_not_delay_visible_work() {
+    use incular_core::time::Instant;
+    let Some(mut gpu) = renderer("inline budget") else {
+        return;
+    };
+    let size = PhysicalSize::new(100, 40);
+    gpu.resize(size);
+    let mut app = application();
+    let mut surface = HostSurface::new(app.primary_window(), gpu, WindowMetrics::new(size, 1.));
+    surface.set_refresh_rate_millihertz(Some(120_000));
+    surface.note_input_at(Instant::now() - Duration::from_secs(1));
+    surface.note_input_at(Instant::now());
+    assert!(matches!(
+        surface.present(&mut app, ahead("A")),
+        PresentOutcome::Presented { .. }
+    ));
+    surface.request_capture();
+    assert!(matches!(
+        surface.present(&mut app, ahead("B")),
+        PresentOutcome::Presented { .. }
+    ));
+    let counts = surface.renderer().counters();
+    assert_eq!(counts.glyph_runs_culled, 2);
+    assert_eq!(counts.glyphs_prefetched, 0);
+    assert!(surface.ready_for_frame());
 }

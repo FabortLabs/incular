@@ -11,10 +11,11 @@ pub(crate) use clip_coverage::WindowStencil;
 mod effect_damage;
 mod effects;
 mod frame;
+mod frame_budget;
 mod frame_commands;
 mod frame_graph;
 mod glyph_prefetch;
-pub use glyph_prefetch::PrefetchBudget;
+pub use frame_budget::PrefetchBudget;
 #[cfg(not(incular_d3d11))]
 mod image_mips;
 mod instance_stream;

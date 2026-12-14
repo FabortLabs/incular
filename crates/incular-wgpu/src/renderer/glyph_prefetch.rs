@@ -4,7 +4,7 @@
 //! hides is culled before it reaches the GPU, so the frame that scrolls a
 //! row in has to rasterize all its new glyphs at once. After each frame,
 //! this pass rasterizes a bounded number of masks for text just outside
-//! the clip instead: runs lowering culled within [`PREFETCH_MARGIN`], then
+//! the clip instead: runs lowering culled within [`PREFETCH_MARGIN`] and
 //! the pictures the scene culled there ([`DisplayList::prefetch_pictures`]).
 //!
 //! Prefetching only takes free atlas space and never evicts a page, so it
@@ -12,64 +12,11 @@
 //! budget runs out resumes on the next frame while the scene's prefetch
 //! set is unchanged, and starts over when it changes.
 
+use super::frame_budget::{Lane, Planner, Work};
 use super::*;
 use incular_painting::{GlyphRun, PREFETCH_MARGIN};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicUsize, Ordering};
-
-/// Scheduling of speculative work **after** the visible frame. The deadline
-/// includes time spent in the UI and compositor queue. It never cancels or
-/// delays the visible draw. The renderer yields between units of work, not
-/// inside one rasterization or the upload of masks already admitted.
-#[derive(Clone, Copy, Debug)]
-pub struct PrefetchBudget<'a> {
-    deadline: Option<Instant>,
-    queued: Option<&'a AtomicUsize>,
-}
-
-impl PrefetchBudget<'_> {
-    /// Allow speculation only until this instant. An expired deadline
-    /// disables it for this frame, without losing the pending cursor.
-    #[must_use]
-    pub const fn until(deadline: Instant) -> Self {
-        Self {
-            deadline: Some(deadline),
-            queued: None,
-        }
-    }
-
-    /// Yield as soon as another visible frame is waiting on this compositor.
-    /// The count excludes the frame currently being rendered.
-    #[must_use]
-    pub const fn yield_to(self, queued: &AtomicUsize) -> PrefetchBudget<'_> {
-        PrefetchBudget {
-            deadline: self.deadline,
-            queued: Some(queued),
-        }
-    }
-
-    pub(super) fn for_surface(native: bool) -> Self {
-        // Direct native callers without a host clock assume 60 Hz.
-        // Offline headless rendering has no refresh deadline.
-        Self {
-            deadline: native.then(|| Instant::now() + Duration::from_millis(16)),
-            queued: None,
-        }
-    }
-
-    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
-    pub(super) const fn deadline(self) -> Option<Instant> {
-        self.deadline
-    }
-
-    pub(super) fn exhausted(self) -> bool {
-        self.queued
-            .is_some_and(|count| count.load(Ordering::Relaxed) != 0)
-            || self
-                .deadline
-                .is_some_and(|deadline| Instant::now() >= deadline)
-    }
-}
+use std::sync::atomic::Ordering;
 
 /// Masks one frame rasterizes ahead at most: about two rows of new text,
 /// a small fraction of a frame next to the rasterization it saves.
@@ -89,6 +36,7 @@ pub(super) struct GlyphPrefetch {
     /// Whether lowering notes the runs it culls: only while lowering a
     /// frame's scene, not effect or capture content.
     noting: bool,
+    planner: Planner,
     noted: usize,
     scale: u32,
     /// Runs the last lowering culled within the margin, as drawn.
@@ -161,6 +109,7 @@ const PREFETCH_LIMIT_RUNS: usize = 256;
 /// What is left of one frame's prefetch budget.
 struct Budget<'a> {
     schedule: PrefetchBudget<'a>,
+    planner: &'a mut Planner,
     commands: usize,
     masks: usize,
     lookups: usize,
@@ -170,51 +119,31 @@ struct Budget<'a> {
 
 impl Budget<'_> {
     fn spent(&self) -> bool {
-        self.full || self.masks == 0 || self.lookups == 0 || self.schedule.exhausted()
+        self.full
+            || self.masks == 0
+            || self.lookups == 0
+            || !self.schedule.admits(self.planner.glyph_cost())
     }
 }
 
 impl WgpuRenderer {
-    /// Rasterizes masks for text just outside the clips of the scene `list`
-    /// last presented, within a per-frame budget; see the module docs.
-    /// Returns how many masks it rasterized.
-    pub(super) fn prefetch_glyphs(
+    /// Rotate first choice between both sources of nearby text, decoded
+    /// images, and staging cleanup. All share the same absolute deadline.
+    pub(super) fn run_frame_tail(
         &mut self,
         list: &DisplayList,
         scale: f32,
         schedule: PrefetchBudget<'_>,
-    ) -> usize {
+    ) {
         let pause = &self.shared.inner.prediction.pause;
-        if pause.load(Ordering::Relaxed) != 0 {
-            let _ = pause.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
-            return 0;
-        }
-        let mut state = std::mem::take(&mut self.glyph_prefetch);
+        let paused = pause
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
+        let state = &mut self.glyph_prefetch;
         state.pinned.clear();
         if state.scale != scale.to_bits() {
             state.scale = scale.to_bits();
             state.culled_cursor = (0, 0);
-        }
-        let mut budget = Budget {
-            schedule,
-            commands: PREFETCH_COMMANDS_PER_FRAME,
-            masks: PREFETCH_MASKS_PER_FRAME,
-            lookups: PREFETCH_LOOKUPS_PER_FRAME,
-            full: false,
-        };
-        // Runs of the scene itself first: they are nearest to the clip.
-        while let Some((run, transform)) = state.culled.get(state.culled_cursor.0) {
-            if !self.prefetch_run(
-                run,
-                *transform,
-                scale,
-                &mut state.culled_cursor.1,
-                &mut budget,
-                &mut state.pinned,
-            ) {
-                break;
-            }
-            state.culled_cursor = (state.culled_cursor.0 + 1, 0);
         }
         let pictures = list.prefetch_pictures();
         let key = Some((pictures.as_ptr() as usize, pictures.len(), scale.to_bits()));
@@ -224,53 +153,107 @@ impl WgpuRenderer {
             state.resources = Default::default();
             state.transforms.clear();
         }
-        'pictures: while state.picture_cursor.0 < pictures.len() && !budget.spent() {
-            let (picture, command, glyph) = &mut state.picture_cursor;
-            let prefetch = &pictures[*picture];
-            if state.transforms.is_empty() {
-                state.transforms.push(prefetch.transform());
+        if (state.culled_cursor.0 >= state.culled.len()
+            && state.picture_cursor.0 >= pictures.len()
+            && !state.resources.pending(pictures.len())
+            && self.pending_trim == [0; 12])
+            || !schedule.admits(Duration::ZERO)
+        {
+            return;
+        }
+        let mut state = std::mem::take(state);
+        let lanes = state.planner.order();
+        let mut budget = Budget {
+            planner: &mut state.planner,
+            schedule,
+            commands: PREFETCH_COMMANDS_PER_FRAME,
+            masks: PREFETCH_MASKS_PER_FRAME,
+            lookups: PREFETCH_LOOKUPS_PER_FRAME,
+            full: false,
+        };
+        let mut flushed = budget.masks;
+        for lane in lanes {
+            if !schedule.admits(Duration::ZERO) {
+                break;
             }
-            let commands = prefetch.picture().commands();
-            while let Some(paint) = commands.get(*command) {
-                if budget.commands == 0 || budget.spent() {
-                    break 'pictures;
-                }
-                budget.commands -= 1;
-                let top = *state.transforms.last().expect("picture transform pushed");
-                match paint {
-                    PaintCommand::PushTransform { transform } => {
-                        state.transforms.push(top.then(*transform));
-                    }
-                    PaintCommand::PopTransform if state.transforms.len() > 1 => {
-                        state.transforms.pop();
-                    }
-                    PaintCommand::GlyphRun { run, .. } | PaintCommand::ClearGlyphRun { run } => {
+            if paused && lane != Lane::Staging {
+                continue;
+            }
+            match lane {
+                Lane::Culled => {
+                    while let Some((run, transform)) = state.culled.get(state.culled_cursor.0) {
                         if !self.prefetch_run(
                             run,
-                            top,
+                            *transform,
                             scale,
-                            glyph,
+                            &mut state.culled_cursor.1,
                             &mut budget,
                             &mut state.pinned,
                         ) {
-                            break 'pictures;
+                            break;
                         }
-                        *glyph = 0;
+                        state.culled_cursor = (state.culled_cursor.0 + 1, 0);
                     }
-                    _ => {}
                 }
-                *command += 1;
+                Lane::Pictures => {
+                    'pictures: while state.picture_cursor.0 < pictures.len() && !budget.spent() {
+                        let (picture, command, glyph) = &mut state.picture_cursor;
+                        let prefetch = &pictures[*picture];
+                        if state.transforms.is_empty() {
+                            state.transforms.push(prefetch.transform());
+                        }
+                        let commands = prefetch.picture().commands();
+                        while let Some(paint) = commands.get(*command) {
+                            if budget.commands == 0 || budget.spent() {
+                                break 'pictures;
+                            }
+                            budget.commands -= 1;
+                            let top = *state.transforms.last().expect("picture transform pushed");
+                            match paint {
+                                PaintCommand::PushTransform { transform } => {
+                                    state.transforms.push(top.then(*transform));
+                                }
+                                PaintCommand::PopTransform if state.transforms.len() > 1 => {
+                                    state.transforms.pop();
+                                }
+                                PaintCommand::GlyphRun { run, .. }
+                                | PaintCommand::ClearGlyphRun { run } => {
+                                    if !self.prefetch_run(
+                                        run,
+                                        top,
+                                        scale,
+                                        glyph,
+                                        &mut budget,
+                                        &mut state.pinned,
+                                    ) {
+                                        break 'pictures;
+                                    }
+                                    *glyph = 0;
+                                }
+                                _ => {}
+                            }
+                            *command += 1;
+                        }
+                        state.picture_cursor = (*picture + 1, 0, 0);
+                        state.transforms.clear();
+                    }
+                }
+                Lane::Images => {
+                    self.prefetch_resources(list, &mut state.resources, schedule, budget.planner);
+                }
+                Lane::Staging => {
+                    self.trim_instance_staging(Some((schedule, budget.planner)));
+                }
             }
-            state.picture_cursor = (*picture + 1, 0, 0);
-            state.transforms.clear();
+            // Don't carry an upload obligation across other classes.
+            if budget.masks != flushed {
+                let started = Instant::now();
+                self.shared.flush_glyph_uploads();
+                budget.planner.record(Work::Flush, started.elapsed());
+                flushed = budget.masks;
+            }
         }
-        let rasterized = PREFETCH_MASKS_PER_FRAME - budget.masks;
-        if rasterized > 0 {
-            self.shared.flush_glyph_uploads();
-        }
-        self.prefetch_resources(list, &mut state.resources, schedule);
         self.glyph_prefetch = state;
-        rasterized
     }
 
     /// Prefetches `run`'s glyphs from `*next` on, advancing it; false when
@@ -293,15 +276,21 @@ impl WgpuRenderer {
             height: self.target_height as f32,
             scale,
         };
-        let mut resolver = self.shared.resolve_glyph_run(run, f64::from(scale));
+        let Some(mut resolver) = self.shared.try_resolve_glyph_run(run, f64::from(scale)) else {
+            return false;
+        };
         while let Some(glyph) = run.glyphs.get(*next) {
             if budget.spent() {
                 return false;
             }
+            let started = Instant::now();
             budget.lookups -= 1;
             let origin = glyph_device_origin(run, glyph.offset, surface);
             match resolver.prefetch(glyph.id, glyph_phase(origin), pinned) {
-                crate::GlyphPrefetch::Rasterized(_) => budget.masks -= 1,
+                crate::GlyphPrefetch::Rasterized(_) => {
+                    budget.masks -= 1;
+                    budget.planner.record(Work::Raster, started.elapsed());
+                }
                 crate::GlyphPrefetch::Refused => {
                     budget.full = true;
                     return false;

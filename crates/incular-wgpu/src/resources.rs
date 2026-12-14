@@ -1698,11 +1698,11 @@ impl SharedGpuContext {
     /// budget. Never compete for a busy cache, refresh an existing entry,
     /// trigger adaptive growth, or evict a visible texture. Keep the check
     /// and admission under one lock, including across renderer windows.
-    pub(crate) fn prefetch_image(&self, image: &ImageHandle) -> bool {
+    /// `None` means a visible user holds the lock: retry this same image
+    /// on a subsequent frame rather than skipping it or blocking.
+    pub(crate) fn prefetch_image(&self, image: &ImageHandle) -> Option<bool> {
         let decoded = image.decoded();
-        let Ok(mut resources) = self.inner.resources.try_lock() else {
-            return false;
-        };
+        let mut resources = self.inner.resources.try_lock().ok()?;
         let cache = &resources.image_textures;
         let base = cache.base_limits();
         if cache.retained_entries() >= base.max_entries / 2
@@ -1717,10 +1717,12 @@ impl SharedGpuContext {
                 .iter()
                 .any(|page| page.texture_for(image.id()).is_some())
         {
-            return false;
+            return Some(false);
         }
-        self.acquire_image(image, &mut resources)
-            .is_ok_and(|entry| entry.uploaded)
+        Some(
+            self.acquire_image(image, &mut resources)
+                .is_ok_and(|entry| entry.uploaded),
+        )
     }
 
     fn acquire_image(
@@ -1854,9 +1856,22 @@ impl SharedGpuContext {
         run: &'a GlyphRun,
         scale: f64,
     ) -> GlyphRunResolver<'a> {
+        self.glyph_resolver(
+            run,
+            scale,
+            self.inner.resources.lock().expect("shared resource lock"),
+        )
+    }
+
+    fn glyph_resolver<'a>(
+        &'a self,
+        run: &'a GlyphRun,
+        scale: f64,
+        resources: std::sync::MutexGuard<'a, SharedGpuResources>,
+    ) -> GlyphRunResolver<'a> {
         GlyphRunResolver {
             context: self,
-            resources: self.inner.resources.lock().expect("shared resource lock"),
+            resources,
             run,
             // A run's glyphs share one font, size and scale.
             request: GlyphRasterRequest::new(run.font_size, scale),
@@ -1864,6 +1879,16 @@ impl SharedGpuContext {
             #[cfg(not(target_arch = "wasm32"))]
             masks: Default::default(),
         }
+    }
+
+    /// Speculation must not wait for another window to finish preparing
+    /// its visible run. The caller preserves its cursor on contention.
+    pub(crate) fn try_resolve_glyph_run<'a>(
+        &'a self,
+        run: &'a GlyphRun,
+        scale: f64,
+    ) -> Option<GlyphRunResolver<'a>> {
+        Some(self.glyph_resolver(run, scale, self.inner.resources.try_lock().ok()?))
     }
 
     pub(crate) fn set_glyph_page_budget(

@@ -39,6 +39,7 @@ struct Job {
     list: DisplayList,
     scale_factor: f64,
     requests: FrameRequests,
+    submitted: usize,
     replay: Option<Replay>,
 }
 
@@ -228,10 +229,16 @@ impl Compositor {
         let posted = pending.clone();
         let (jobs, queue) = mpsc::channel::<Option<Job>>();
         let (done, completions) = mpsc::channel();
-        let queue_count = Arc::new(AtomicUsize::new(0));
-        let queued = Arc::clone(&queue_count);
         let listening = Arc::new(AtomicBool::new(true));
         let owner = Arc::clone(&listening);
+        let jobs = CompositorLink {
+            sender: jobs,
+            lease: None,
+            queued: Arc::new(AtomicUsize::new(0)),
+            generation: Arc::new(AtomicUsize::new(0)),
+        };
+        let queued = Arc::clone(&jobs.queued);
+        let generation = Arc::clone(&jobs.generation);
         let worker = std::thread::Builder::new()
             .name("incular-compositor".into())
             .spawn(move || {
@@ -262,7 +269,7 @@ impl Compositor {
                             &job.list,
                             job.scale_factor,
                             job.requests,
-                            Some(&queued),
+                            Some((&queued, &generation, job.submitted)),
                         )
                     };
                     let success = matches!(
@@ -301,11 +308,7 @@ impl Compositor {
                 }
             })?;
         Ok(Self {
-            jobs: CompositorLink {
-                sender: jobs,
-                lease: None,
-                queued: queue_count,
-            },
+            jobs,
             completions,
             pending,
             listening,
@@ -405,6 +408,7 @@ pub(crate) struct CompositorLink {
     sender: Sender<Option<Job>>,
     lease: Option<Arc<AtomicBool>>,
     queued: Arc<AtomicUsize>,
+    generation: Arc<AtomicUsize>,
 }
 
 impl CompositorLink {
@@ -413,6 +417,10 @@ impl CompositorLink {
             lease.store(false, Ordering::Release);
             let _ = self.sender.send(None);
         }
+    }
+
+    pub(crate) fn begin_visible_work(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn submit(
@@ -451,6 +459,7 @@ impl CompositorLink {
                 replay,
                 window,
                 slot: Arc::clone(slot),
+                submitted: self.generation.load(Ordering::Relaxed),
                 list,
                 scale_factor,
                 requests,
