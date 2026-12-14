@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- The wgpu renderer reuses complex path coverage when the same clip or
+  merged grid of clips encloses a window pass. Content still repaints, and
+  moving a clip or replacing the stencil forces fresh coverage.
+
 - Backdrop filters now reuse capture textures within a frame after the
   last filter that needs each snapshot. Panels sharing a backdrop key
   still read the original pixels within their own rendering group.

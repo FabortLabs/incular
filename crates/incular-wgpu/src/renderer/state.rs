@@ -836,21 +836,6 @@ impl WgpuRenderer {
     pub fn physical_size(&self) -> PhysicalSize {
         self.window_gpu.presentation.physical_size
     }
-    /// The full-window clip stencil, allocated by the first frame that needs
-    /// it so stencil-free UIs never pay for a surface-sized attachment.
-    pub(super) fn window_stencil_view(&mut self) -> wgpu::TextureView {
-        let window = &mut self.window_gpu;
-        if window.stencil.is_none() {
-            self.counters.stencil_texture_creations += 1;
-        }
-        let (width, height) = (window.config.width, window.config.height);
-        let device = &self.device;
-        window
-            .stencil
-            .get_or_insert_with(|| create_stencil_attachment(device, width, height))
-            .1
-            .clone()
-    }
     pub fn resize(&mut self, size: PhysicalSize) {
         if !self.window_gpu.presentation.resize(size) {
             return;

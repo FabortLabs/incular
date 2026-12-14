@@ -923,7 +923,7 @@ pub struct WindowGpuState {
     pub(crate) alpha_plan: SurfaceAlphaPlan,
     /// Full-window clip stencil, allocated by the first frame that draws a
     /// stencil clip and released on resize. Most UIs never need it.
-    pub(crate) stencil: Option<(wgpu::Texture, wgpu::TextureView)>,
+    pub(crate) stencil: Option<crate::renderer::WindowStencil>,
     pub(crate) presentation: WindowGpuPresentation,
     /// The frame a renderer without a surface draws into once it has a size.
     pub(crate) headless_frame: Option<wgpu::Texture>,

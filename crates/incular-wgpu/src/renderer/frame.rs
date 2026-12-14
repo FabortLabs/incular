@@ -892,6 +892,22 @@ impl WgpuRenderer {
         self.counters.slot_table_upload_bytes +=
             self.slots
                 .write(&mut self.uploads, &self.queue, &self.slot_buffer);
+        let mut tally = FrameTally::of(&batches);
+        let retained = if tally.stencil_masks == 2 && !tally.has_destination_blend {
+            self.enclosing_mask(&batches, target_width, target_height, scale)
+        } else {
+            None
+        };
+        // Trim only this frame's borrowed span. The retained scene still
+        // needs the complete mask pair if its attachment is later evicted.
+        let draws = if let Some((mask, hit)) = &retained {
+            let omitted = 1 + usize::from(*hit);
+            tally.stencil_masks -= omitted;
+            tally.paths -= omitted * mask.instances();
+            &batches[usize::from(*hit)..batches.len() - 1]
+        } else {
+            batches.as_slice()
+        };
         let FrameTally {
             rectangles,
             glyphs,
@@ -903,7 +919,7 @@ impl WgpuRenderer {
             needs_stencil,
             has_destination_blend,
             reads_destination_in_blend,
-        } = FrameTally::of(&batches);
+        } = tally;
         let path_draws_this_frame = paths;
         let rectangle_reallocated = self.ensure_rectangle_capacity(rectangles);
         let glyph_allocations = self.counters.glyph_instance_buffer_reallocations;
@@ -919,7 +935,7 @@ impl WgpuRenderer {
             self.path_instances =
                 create_path_instance_buffer(&self.device, self.path_instance_capacity);
         }
-        let frame_batches = BatchSpan::from(batches.as_slice());
+        let frame_batches = BatchSpan::from(draws);
         let frame_bases =
             self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
         let glyph_reallocated =
@@ -957,8 +973,8 @@ impl WgpuRenderer {
         // stencil, allocated only when this frame draws clip masks straight
         // into the scene. A destination-promoted frame clips in its own
         // composition targets and never touches the window stencil.
-        let scene_stencil =
-            (needs_stencil && !has_destination_blend).then(|| self.window_stencil_view());
+        let scene_stencil = (needs_stencil && !has_destination_blend)
+            .then(|| self.window_stencil_pass(retained.as_ref()));
         // Backdrop filters copy what they read out of the target, and only
         // a blend that samples the destination needs a second texture to
         // write into. A frame with backdrops alone therefore composes in
@@ -1063,6 +1079,13 @@ impl WgpuRenderer {
             draw_calls += self.present_straight_alpha_target(target, &view)?;
         }
         self.flush_commands();
+        if let Some((mask, _)) = retained {
+            self.window_gpu
+                .stencil
+                .as_mut()
+                .expect("direct stencil pass")
+                .coverage = Some(mask);
+        }
         if self.capture_requested {
             self.last_capture = Some(self.capture_surface_texture(frame.texture()));
             self.capture_requested = false;

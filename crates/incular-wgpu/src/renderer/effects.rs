@@ -26,7 +26,7 @@ impl WgpuRenderer {
         width: u32,
         height: u32,
         batches: BatchSpan<'_>,
-    ) -> Option<wgpu::TextureView> {
+    ) -> Option<StencilPass> {
         if !span_needs_stencil(batches) {
             return None;
         }
@@ -36,7 +36,7 @@ impl WgpuRenderer {
         if created {
             self.counters.offscreen_stencil_texture_creations += 1;
         }
-        Some(view)
+        Some(StencilPass::transient(view))
     }
 
     pub(super) fn create_composite_bind_group(
