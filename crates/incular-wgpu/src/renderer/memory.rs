@@ -60,6 +60,8 @@ impl WgpuRenderer {
             .filter_map(|image| image.mips.as_ref())
             .fold((0, 0), |(bytes, count), mip| (bytes + mip.bytes, count + 1));
         push("Retained image mipmaps", mip_bytes, mip_count);
+        #[cfg(not(incular_d3d11))]
+        push("Compute tile masks", self.tiles.bytes, self.tiles.count());
         push(
             "Retained layer groups",
             self.offscreen_cache
@@ -212,6 +214,13 @@ impl WgpuRenderer {
         self.trim_path_meshes(1);
         let mut released =
             self.offscreen_target_pool.bytes() + (mesh_bytes - self.mesh_arena.reserved) as usize;
+        #[cfg(not(incular_d3d11))]
+        if self.tiles.bytes != 0 {
+            // Release any masks pinned by a slot replay before its cache.
+            self.slots.key = None;
+            self.slots.batches.clear();
+            released += self.tiles.clear();
+        }
         released += self.trim_instance_staging(None);
         self.offscreen_target_pool.clear();
         let (_, stencil_texels) = self.offscreen_stencils.usage();
@@ -400,6 +409,8 @@ impl WgpuRenderer {
             .values()
             .map(|entry| entry.raster.target.bytes() as u64)
             .sum::<u64>();
+        #[cfg(not(incular_d3d11))]
+        let layers = layers + self.tiles.bytes;
         let backdrop = self
             .backdrop_capture_targets
             .values()

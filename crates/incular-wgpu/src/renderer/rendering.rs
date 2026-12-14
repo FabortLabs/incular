@@ -567,7 +567,15 @@ impl WgpuRenderer {
             // Resolve the same physical inputs as the draw below. Even
             // clipped draws may conservatively keep their producer live.
             let source = match batch {
-                DrawBatch::RetainedLayerImage { key, .. } => self
+                #[cfg(not(incular_d3d11))]
+                DrawBatch::RetainedLayerImage {
+                    key: RasterKey::Tile(mask),
+                    ..
+                } => Some(&mask.view),
+                DrawBatch::RetainedLayerImage {
+                    key: RasterKey::Layer(key),
+                    ..
+                } => self
                     .retained_layer_images
                     .get(key)
                     .map(|entry| &entry.raster.target.color_view),
@@ -1148,7 +1156,15 @@ impl WgpuRenderer {
                     let start = composite_offset;
                     composite_offset += std::mem::size_of::<GpuCompositeInstance>() as u64;
                     let bind_group = match batch {
-                        DrawBatch::RetainedLayerImage { key, .. } => self
+                        #[cfg(not(incular_d3d11))]
+                        DrawBatch::RetainedLayerImage {
+                            key: RasterKey::Tile(mask),
+                            ..
+                        } => Some(&mask.bind_group),
+                        DrawBatch::RetainedLayerImage {
+                            key: RasterKey::Layer(key),
+                            ..
+                        } => self
                             .retained_layer_images
                             .get(key)
                             .map(|entry| &entry.bind_group),

@@ -54,6 +54,8 @@ pub struct WgpuRenderer {
     pub(super) clear_text_pipeline: DeferredPipeline,
     pub(super) snapped_text_pipeline: DeferredPipeline,
     pub(super) snapped_clear_text_pipeline: DeferredPipeline,
+    #[cfg(not(incular_d3d11))]
+    pub(super) tiles: super::tile_raster::TileRaster,
     pub(super) table_pipeline: Option<crate::image_tables::TablePipeline>,
     pub(super) image_tables: HashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
     pub(super) image_pipeline: DeferredPipeline,
@@ -450,6 +452,8 @@ impl WgpuRenderer {
         let gpu_profiler = create_gpu_profiler(&device)?;
         Ok(Self {
             preparing_nested: false,
+            #[cfg(not(incular_d3d11))]
+            tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
             view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
@@ -625,6 +629,22 @@ impl WgpuRenderer {
             draw_sources: None,
         })
     }
+    /// Opts into compute-tiled rasterization for eligible hard-edge fills.
+    /// Returns whether the active device supports this experiment. Existing
+    /// retained pixels remain valid; new lowerings use the selected path.
+    pub fn set_experimental_tile_raster(&mut self, enabled: bool) -> bool {
+        #[cfg(not(incular_d3d11))]
+        {
+            self.tiles
+                .select(&self.device, &self.shared.inner.adapter, enabled)
+        }
+        #[cfg(incular_d3d11)]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
     /// Records, per lowered frame, which retained picture started each
     /// draw batch, for [`Self::draw_sources`]. Off by default; diagnostics
     /// tools turn it on while they show draw calls.

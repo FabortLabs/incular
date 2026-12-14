@@ -188,6 +188,12 @@ pub struct GpuCounters {
     pub path_stroke_tessellations: u64,
     /// Cold path meshes prepared on helper threads (excludes the renderer).
     pub path_worker_tessellations: u64,
+    /// Compute coverage masks recorded, 8×8 workgroups and bin upload bytes.
+    pub tile_raster_dispatches: u64,
+    pub tile_raster_workgroups: u64,
+    pub tile_raster_upload_bytes: u64,
+    /// Reuses of immutable path coverage without a new dispatch.
+    pub tile_raster_hits: u64,
     pub path_cpu_vertices: u64,
     pub path_cpu_indices: u64,
     pub path_gpu_cache_hits: u64,
