@@ -255,3 +255,78 @@ fn lists_share_a_buffer_only_while_neither_records() {
     assert!(!DisplayList::new().shares_buffer(&DisplayList::new()));
     assert_eq!(DisplayList::new(), DisplayList::new());
 }
+
+#[test]
+fn picture_and_fade_frames_reuse_annotation_geometry_until_placement_changes() {
+    let mut scene = Scene::new();
+    let tree = &mut scene.tree;
+    let region = tree.create_annotated_region(Annotation::new(42_i32), true, row().size);
+    let clip = tree.create_clip_rect(row());
+    tree.set_children(clip, vec![region]);
+    tree.set_children(scene.placed[0], vec![clip, scene.pictures[0]]);
+    let mut last = tree.flatten();
+    let before = tree.diagnostics().annotation_passes;
+    let point = Offset::new(4., 4.);
+    let entries = tree.find_annotation_entries::<i32>(point);
+    assert_eq!(entries[0].annotation, 42);
+    for i in 0..16 {
+        let color = if i % 2 == 0 {
+            Color::BLACK
+        } else {
+            Color::WHITE
+        };
+        tree.update_picture(scene.pictures[0], picture(color), row());
+        let next = tree.flatten();
+        assert_ne!(last, next);
+        assert_eq!(entries, tree.find_annotation_entries::<i32>(point));
+        last = next;
+    }
+    for i in 1..10 {
+        assert!(tree.update_opacity(scene.opacity, i as f32 / 20.));
+        let _ = tree.flatten();
+        assert_eq!(entries, tree.find_annotation_entries::<i32>(point));
+    }
+    assert_eq!(tree.diagnostics().annotation_passes - before, 0);
+    // A pending geometry change must survive a later picture update.
+    let shift = Offset::new(30., 0.);
+    assert!(tree.update_transform(scene.placed[0], Transform::translation(shift)));
+    tree.update_picture(scene.pictures[0], picture(Color::BLACK), row());
+    assert_eq!(entries, tree.find_annotation_entries::<i32>(point));
+    let _ = tree.flatten();
+    assert_eq!(tree.find_annotation::<i32>(point), None);
+    assert_eq!(entries, tree.find_annotation_entries::<i32>(point + shift));
+    assert!(tree.update_clip(
+        clip,
+        Rect::from_origin_size(Offset::ZERO, Size::new(3., 4.))
+    ));
+    let _ = tree.flatten();
+    assert_eq!(tree.find_annotation::<i32>(point + shift), None);
+    assert_eq!(tree.find_annotation::<i32>(shift), Some(42));
+    tree.remove(region);
+    let _ = tree.flatten();
+    assert!(tree.flattened_annotations().is_empty());
+    assert_eq!(tree.find_annotation::<i32>(shift), None);
+}
+
+#[test]
+fn filter_only_frames_keep_annotation_order_but_reordering_invalidates_it() {
+    let mut tree = LayerTree::new();
+    let blur = tree.create_blur(GaussianBlur::uniform(1.));
+    let first = tree.create_annotated_region(Annotation::new(1_i32), false, Size::ZERO);
+    let second = tree.create_annotated_region(Annotation::new(2_i32), false, Size::ZERO);
+    let content = tree.create_picture(picture(Color::WHITE), row());
+    tree.set_children(first, vec![content]);
+    tree.set_children(blur, vec![first, second]);
+    tree.set_root(blur);
+    let before = tree.flatten();
+    let passes = tree.diagnostics().annotation_passes;
+    assert_eq!(tree.find_annotations::<i32>(Offset::ZERO), [2, 1]);
+    assert!(tree.update_blur(blur, GaussianBlur::uniform(4.)));
+    assert_ne!(before, tree.flatten());
+    assert_eq!(tree.diagnostics().annotation_passes, passes);
+    tree.set_children(blur, vec![second, first]);
+    assert!(tree.update_blur(blur, GaussianBlur::uniform(2.)));
+    let _ = tree.flatten();
+    assert_eq!(tree.find_annotations::<i32>(Offset::ZERO), [1, 2]);
+    assert_eq!(tree.diagnostics().annotation_passes, passes + 1);
+}

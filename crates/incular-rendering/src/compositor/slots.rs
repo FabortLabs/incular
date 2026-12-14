@@ -589,6 +589,7 @@ impl LayerTree {
         layer.generation = next_generation(&mut self.next_generation);
         // A slot carries the change to the scene, but the layer changed.
         self.note_change(id);
+        self.annotations_dirty = true;
         if !self.slot_changed(id, SlotKind::Translation, Some((from, timing))) {
             self.scene_dirty = true;
         }
@@ -975,14 +976,7 @@ impl LayerTree {
     /// placements and annotation regions.
     pub(super) fn publish_slot_moves(&mut self) {
         self.place_slot_pictures();
-        if self.annotation_layers > 0
-            && let Some(root) = self.root
-        {
-            let mut annotations = std::mem::take(&mut self.annotation_scene);
-            annotations.clear();
-            annotations.collect(self, root, Transform::IDENTITY);
-            self.annotation_scene = annotations;
-        }
+        self.publish_annotations();
     }
 }
 

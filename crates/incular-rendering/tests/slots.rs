@@ -570,3 +570,30 @@ fn an_expanded_list_takes_the_slot_alpha() {
         .collect();
     assert_eq!(alphas, [0.2]);
 }
+
+#[test]
+fn translation_slots_republish_annotations_even_without_new_commands() {
+    let mut tree = LayerTree::new();
+    let row = row_picture(&mut tree, 0);
+    let region = tree.create_annotated_region(Annotation::new(7_i32), true, Size::new(100., ROW));
+    tree.set_children(region, vec![row]);
+    let scroll = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(scroll, vec![region]);
+    tree.set_root(scroll);
+    let _ = tree.flatten();
+    let start = Instant::now() + Duration::from_secs(60);
+    assert!(tree.animate_transform(scroll, scrolled(5.), timing(start, 200)));
+    let first = tree.flatten();
+    assert_eq!(slot_markers(&first), 1);
+    let point = Offset::new(4., 11.);
+    assert_eq!(tree.find_annotation::<i32>(point), Some(7));
+    let count = tree.diagnostics().annotation_passes;
+    assert!(tree.animate_transform(scroll, scrolled(10.), timing(start, 200)));
+    let second = tree.flatten();
+    assert_eq!(first.revision(), second.revision());
+    assert_eq!(tree.find_annotation::<i32>(point), None);
+    assert!(tree.update_transform(scroll, scrolled(3.)));
+    assert_eq!(tree.flatten().revision(), first.revision());
+    assert_eq!(tree.find_annotation::<i32>(point), Some(7));
+    assert_eq!(tree.diagnostics().annotation_passes - count, 2);
+}

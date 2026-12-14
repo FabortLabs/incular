@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Picture repaints, fades and filter adjustments no longer rebuild unchanged
+  annotation geometry. Moving and clipping annotated content still updates
+  its hit regions, including translations driven by compositor slots.
+
 - Resizing a child no longer remeasures unrelated siblings in Flow,
   measured offstage content or fixed-size alignment and overflow layouts.
   Flow still updates paint and hit positions, and changes to a forwarded
