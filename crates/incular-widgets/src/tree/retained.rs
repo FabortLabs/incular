@@ -4105,7 +4105,7 @@ impl WidgetTree {
         let WidgetKind::Opacity { alpha: value, .. } = candidate.kind() else {
             return false;
         };
-        let value = *value;
+        let value = value.current();
         let render = {
             let Some(element) = self.elements.get_mut(id.0) else {
                 return false;

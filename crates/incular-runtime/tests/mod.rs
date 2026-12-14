@@ -4,6 +4,8 @@
 
 #[path = "accessibility_forest.rs"]
 mod accessibility_forest;
+#[path = "adaptive_cache.rs"]
+mod adaptive_cache;
 #[path = "advanced_input.rs"]
 mod advanced_input;
 #[path = "app_log.rs"]
@@ -24,6 +26,8 @@ mod caret_on_screen;
 mod child_scope_memory;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "direct_properties.rs"]
+mod direct_properties;
 #[path = "display_placement.rs"]
 mod display_placement;
 #[path = "effect_failure.rs"]
@@ -1668,6 +1672,8 @@ mod native_request_protocol;
 mod native_service_lifecycle;
 #[path = "performance_contracts.rs"]
 mod performance_contracts;
+#[path = "phase_scheduling.rs"]
+mod phase_scheduling;
 #[path = "platform_operations.rs"]
 mod platform_operations;
 #[path = "platform_text_input.rs"]

@@ -418,3 +418,32 @@ fn an_approaching_edge_can_use_the_entire_picture_budget() {
         assert_eq!(color.red, expected);
     }
 }
+
+#[test]
+fn clip_touching_row_has_priority_even_when_the_margin_fills_the_cap() {
+    let mut tree = LayerTree::new();
+    let scroll = tree.create_transform(Transform::translation(Offset::new(0., -200.)));
+    let rows = (0..240_u8)
+        .map(|i| {
+            let rect =
+                Rect::from_origin_size(Offset::new(0., 2. * f32::from(i)), Size::new(8., 2.));
+            let mut list = DisplayList::new();
+            list.push(PaintCommand::Rect {
+                rect,
+                color: Color::rgba(i, 0, 0, 255),
+            });
+            tree.create_picture(list, rect)
+        })
+        .collect();
+    tree.set_children(scroll, rows);
+    let clip = tree.create_clip_rect(viewport());
+    tree.set_children(clip, vec![scroll]);
+    tree.set_root(clip);
+    let first = tree.flatten();
+    assert_eq!(first.prefetch_pictures().len(), 64);
+    assert_eq!(first_color(&first), 120);
+    tree.update_transform(scroll, Transform::translation(Offset::new(0., -198.)));
+    let reverse = tree.flatten();
+    assert_eq!(reverse.prefetch_pictures().len(), 64);
+    assert_eq!(first_color(&reverse), 98);
+}

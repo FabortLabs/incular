@@ -373,6 +373,7 @@ impl WgpuRenderer {
                 downsample_factor: 1,
                 revision: next_texture_revision(),
                 backdrop_signature: None,
+                footprint: None,
             },
         );
         self.add_effect_cache_bytes(bytes);
@@ -506,6 +507,7 @@ impl WgpuRenderer {
             })
         };
         let mut previous = level_view(0);
+        self.graph.transfer(&source.color_view, &previous);
         let byte_levels = matches!(
             source.format,
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm

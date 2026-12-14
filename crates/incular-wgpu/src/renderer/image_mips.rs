@@ -147,6 +147,7 @@ impl WgpuRenderer {
                 mip_level_count: Some(1),
                 ..Default::default()
             });
+            self.graph.transfer(&previous, &next);
             mipper.record(&self.device, &mut encoder, &previous, &next, level == 0);
             previous = next;
             bytes += u64::from((width >> level).max(1)) * u64::from((height >> level).max(1)) * 4;

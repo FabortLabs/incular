@@ -60,6 +60,7 @@ pub(super) struct MeshArena {
     base_vertex: bool,
     limit: u32,
     pub(super) epoch: u64,
+    pub(super) cpu_bytes: u64,
     pub(super) reserved: u64,
     pub(super) occupied: u64,
     pub(super) allocations: u64,
@@ -90,6 +91,7 @@ impl MeshArena {
         self.pages = Vec::new();
         self.fits = Default::default();
         self.vacant = Vec::new();
+        self.cpu_bytes = 0;
         self.reserved = 0;
         self.occupied = 0;
     }

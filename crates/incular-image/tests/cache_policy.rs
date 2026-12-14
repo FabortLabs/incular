@@ -281,7 +281,7 @@ fn crc32(data: &[u8]) -> u32 {
 }
 
 /// Appends one checksummed chunk to a PNG under construction.
-fn push_chunk(png_bytes: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+pub(super) fn push_chunk(png_bytes: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     png_bytes.extend_from_slice(&(data.len() as u32).to_be_bytes());
     png_bytes.extend_from_slice(kind);
     png_bytes.extend_from_slice(data);

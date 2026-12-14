@@ -249,11 +249,15 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
                 "width" | "height" | "minWidth" | "maxWidth" | "minHeight" | "maxHeight"
             ) =>
         {
+            if constraints.source().is_some() {
+                return None;
+            }
+            let current = constraints.current();
             let (mut min_w, mut max_w, mut min_h, mut max_h) = (
-                constraints.min_width(),
-                constraints.max_width(),
-                constraints.min_height(),
-                constraints.max_height(),
+                current.min_width(),
+                current.max_width(),
+                current.min_height(),
+                current.max_height(),
             );
             match name {
                 "width" => {
@@ -270,7 +274,7 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
                 _ => max_h = maximum(value)?,
             }
             let next = Constraints::try_new(min_w, max_w, min_h, max_h).ok()?;
-            set(constraints, next)
+            set(constraints, next.into())
         }
         (
             WidgetKind::Flex {
@@ -336,7 +340,7 @@ pub(crate) fn apply_edit(kind: &mut WidgetKind, name: &str, value: &DebugValue) 
                 ..
             },
             "opacity",
-        ) => set(alpha, finite(value)?.clamp(0., 1.)),
+        ) if alpha.source().is_none() => set(alpha, finite(value)?.clamp(0., 1.).into()),
         (
             WidgetKind::Visibility {
                 visible,

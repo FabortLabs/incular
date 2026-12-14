@@ -61,7 +61,7 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             fill_axes,
             ..
         } => RenderKind::Constrained {
-            constraints: *constraints,
+            constraints: constraints.resolve(),
             fill_axes: *fill_axes,
         },
         WidgetKind::Limited {

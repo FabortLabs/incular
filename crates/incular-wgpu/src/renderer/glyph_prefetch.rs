@@ -57,7 +57,12 @@ impl PrefetchBudget<'_> {
         }
     }
 
-    fn exhausted(self) -> bool {
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    pub(super) const fn deadline(self) -> Option<Instant> {
+        self.deadline
+    }
+
+    pub(super) fn exhausted(self) -> bool {
         self.queued
             .is_some_and(|count| count.load(Ordering::Relaxed) != 0)
             || self
@@ -94,7 +99,7 @@ pub(super) struct GlyphPrefetch {
     pictures_key: Option<(usize, usize, u32)>,
     /// Next picture, command and glyph in the prefetch set.
     picture_cursor: (usize, usize, usize),
-    image_cursor: usize,
+    resources: super::resource_prefetch::Demand,
     /// Transforms pushed inside the current picture, its own first.
     transforms: Vec<Transform>,
     /// Pages fresh prefetches went to, pinned for the rest of the pass.
@@ -179,6 +184,11 @@ impl WgpuRenderer {
         scale: f32,
         schedule: PrefetchBudget<'_>,
     ) -> usize {
+        let pause = &self.shared.inner.prediction.pause;
+        if pause.load(Ordering::Relaxed) != 0 {
+            let _ = pause.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+            return 0;
+        }
         let mut state = std::mem::take(&mut self.glyph_prefetch);
         state.pinned.clear();
         if state.scale != scale.to_bits() {
@@ -211,7 +221,7 @@ impl WgpuRenderer {
         if state.pictures_key != key {
             state.pictures_key = key;
             state.picture_cursor = (0, 0, 0);
-            state.image_cursor = 0;
+            state.resources = Default::default();
             state.transforms.clear();
         }
         'pictures: while state.picture_cursor.0 < pictures.len() && !budget.spent() {
@@ -258,30 +268,7 @@ impl WgpuRenderer {
         if rasterized > 0 {
             self.shared.flush_glyph_uploads();
         }
-        // After visible work and glyphs, stage at most two small decoded
-        // thumbnails (32 KiB total). The scene gives us at most 64 nearby
-        // pictures. Restrict this to standalone linear draws so nearest
-        // icon pages and specialized filters keep their own admission path.
-        let mut uploads = 0;
-        while state.image_cursor < pictures.len() && uploads < 2 && !schedule.exhausted() {
-            let commands = pictures[state.image_cursor].picture().commands();
-            state.image_cursor += 1;
-            if let [
-                PaintCommand::Image {
-                    image,
-                    sampling: ImageSampling::Linear,
-                    opacity,
-                    ..
-                },
-            ] = commands
-                && *opacity > 0.
-                && self.shared.prefetch_image(image)
-            {
-                uploads += 1;
-                self.counters.image_texture_creations += 1;
-                self.counters.image_texture_uploads += 1;
-            }
-        }
+        self.prefetch_resources(list, &mut state.resources, schedule);
         self.glyph_prefetch = state;
         rasterized
     }

@@ -1008,15 +1008,15 @@ impl<T> AsRef<incular_core::reactivity::ReactiveCell<T>> for SignalInner<T> {
     }
 }
 
-/// Bind the existing cell, without registering a build dependency or copying its color.
-impl From<&Signal<incular_core::Color>> for incular_widgets::BoxColor {
-    fn from(signal: &Signal<incular_core::Color>) -> Self {
+/// Bind the existing cell. Only mounted render contexts subscribe.
+impl<T: Copy + 'static> From<&Signal<T>> for incular_widgets::Property<T> {
+    fn from(signal: &Signal<T>) -> Self {
         Self::live(signal.inner.clone())
     }
 }
 
-impl From<Signal<incular_core::Color>> for incular_widgets::BoxColor {
-    fn from(signal: Signal<incular_core::Color>) -> Self {
+impl<T: Copy + 'static> From<Signal<T>> for incular_widgets::Property<T> {
+    fn from(signal: Signal<T>) -> Self {
         Self::live(signal.inner)
     }
 }

@@ -174,6 +174,7 @@ pub(crate) mod password_echo;
 mod scroll_contacts;
 pub(crate) use painting::image_picture_bounds;
 mod custom_painter_repaints;
+mod property_updates;
 mod raw_input;
 mod reconciliation;
 mod rendering;

@@ -10,6 +10,8 @@ mod architecture_contract;
 mod control_behavior;
 #[path = "control_interaction.rs"]
 mod control_interaction;
+#[path = "direct_property_pixels.rs"]
+mod direct_property_pixels;
 #[path = "external_data_transfer.rs"]
 mod external_data_transfer;
 #[path = "facade_surface.rs"]

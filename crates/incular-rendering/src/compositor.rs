@@ -3585,18 +3585,21 @@ impl LayerTree {
             .get(id.0)
             .map_or(0, |layer| layer.children.len());
         self.diagnostics.layers_culled += (total - range.len()) as u64;
-        if let Some(clip) = clip
-            && range.len() < total
-        {
-            self.note_prefetch_children(id, world, clip, &range);
-        }
+        let predicted_start = self.prefetch.len();
+        let edge = clip
+            .filter(|_| range.len() < total)
+            .and_then(|clip| self.note_prefetch_children(id, world, clip, &range));
         let start = self.child_stack.len();
         if let Some(layer) = self.layers.get(id.0) {
             self.child_stack.extend_from_slice(&layer.children[range]);
         }
         for index in start..self.child_stack.len() {
             let child = self.child_stack[index];
-            self.flatten_layer(child, world, clip, out);
+            if edge == Some(index - start) {
+                self.flatten_predicted_edge(child, world, clip, out, predicted_start);
+            } else {
+                self.flatten_layer(child, world, clip, out);
+            }
         }
         self.child_stack.truncate(start);
     }
@@ -3751,7 +3754,7 @@ impl LayerTree {
                 None => true,
                 Some(_) => placed.is_some_and(|world| !active.intersects(world)),
             };
-            if cullable && outside {
+            if cullable && outside && !self.slots.affine_candidate(id) {
                 self.diagnostics.layers_culled += 1;
                 self.note_prefetch(id, world_transform, active, placed);
                 return;
@@ -3994,7 +3997,8 @@ impl LayerTree {
                     }),
                 });
                 if !self.slots.is_empty() {
-                    self.slots.note_picture(self.flattened_pictures.len() - 1);
+                    self.slots
+                        .note_picture(self.flattened_pictures.len() - 1, world_transform);
                 }
                 out.push(PaintCommand::PushTransform {
                     transform: world_transform,

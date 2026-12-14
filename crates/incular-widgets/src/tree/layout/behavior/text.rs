@@ -587,6 +587,18 @@ impl WidgetTree {
                             (layout.metrics, Some(layout), None)
                         });
                     }
+                    if paragraphs
+                        && mask.is_none()
+                        && handwriting_anchor.is_none()
+                        && controller.text_len() > 0
+                        && controller.preedit().is_none()
+                    {
+                        let document = tree
+                            .text_engine
+                            .get_mut()
+                            .layout_editor(controller, style, options);
+                        return (document.metrics, None, Some(document));
+                    }
                     with_text_field_display(controller, placeholder, mask, |display| {
                         let _external_call = tree
                             .recursion_diagnostics

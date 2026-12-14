@@ -154,7 +154,7 @@ impl From<SizedBox> for Widget {
         // that moves inside the proxy. A childless proxy sizes itself
         // without mounting an extra transparent drawable.
         Widget::from_kind(WidgetKind::Constrained {
-            constraints,
+            constraints: constraints.into(),
             fill_axes: (
                 value.width == Some(f32::INFINITY),
                 value.height == Some(f32::INFINITY),
@@ -184,6 +184,22 @@ impl ConstrainedBox {
             fill_axes: (false, false),
             child: Some(child.into()),
         }
+    }
+
+    /// Applies changing constraints directly to this render object. Unlike a
+    /// transform, this can resize the child and relayout dependent ancestors.
+    /// Returns the composed widget, ready for a key or semantics.
+    #[must_use]
+    pub fn bound(
+        constraints: impl Into<crate::Property<Constraints>>,
+        child: impl Into<Widget>,
+    ) -> Widget {
+        Widget::from_kind(WidgetKind::Constrained {
+            constraints: constraints.into(),
+            fill_axes: (false, false),
+            is_sized_box: false,
+            child: Some(child.into()),
+        })
     }
 
     /// An empty box whose size is the enforced minimum on each axis.
@@ -249,7 +265,7 @@ impl ConstrainedBox {
 impl From<ConstrainedBox> for Widget {
     fn from(value: ConstrainedBox) -> Self {
         Widget::from_kind(WidgetKind::Constrained {
-            constraints: value.constraints,
+            constraints: value.constraints.into(),
             fill_axes: value.fill_axes,
             is_sized_box: false,
             child: value.child,

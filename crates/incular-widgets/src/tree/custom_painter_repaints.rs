@@ -16,7 +16,6 @@ pub(super) struct CustomPainterRepaints {
 
 fn repaint_sources(kind: &RenderKind) -> [Option<DependencySource>; 2] {
     match kind {
-        RenderKind::Colored { color, .. } => [color.repaint_source(), None],
         RenderKind::CustomPaint {
             painter: Some(painter),
             ..
@@ -124,9 +123,7 @@ impl WidgetTree {
             if let Some(node) = self.renders.get_mut(render.0)
                 && (matches!(
                     node.object.kind(),
-                    RenderKind::Colored { .. }
-                        | RenderKind::CustomPaint { .. }
-                        | RenderKind::TextField(_)
+                    RenderKind::CustomPaint { .. } | RenderKind::TextField(_)
                 ) || self.snapshot_boundaries.contains(&render))
             {
                 if let Some(recording) = node

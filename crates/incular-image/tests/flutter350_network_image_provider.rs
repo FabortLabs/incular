@@ -481,3 +481,39 @@ fn network_thumbnail_decodes_on_worker_and_shares_its_own_cache_key() {
     assert!(!loader.contains_request(&request));
     assert_eq!(client.calls(), 2);
 }
+
+#[test]
+fn streamed_png_joins_pending_work_and_only_admits_the_finished_variant() {
+    let png = super::thumbnail::patterned_png(image::ExtendedColorType::Rgba8, 97, 63);
+    let raw = incular_image::ImageHandle::from_bytes(&png).unwrap();
+    let cfg = ImageConfiguration::empty();
+    let expected = incular_image::ImageResizeOptions {
+        width: Some(12),
+        ..Default::default()
+    }
+    .resize(raw, &cfg)
+    .unwrap();
+    let client = Client::new([Ok(NetworkImageResponse::new(
+        200,
+        Some(png.len() as u64),
+        png.chunks(73)
+            .map(|chunk| Ok(chunk.to_vec()))
+            .collect::<Vec<_>>()
+            .into_iter(),
+    ))]);
+    let executor = Executor::default();
+    let loader = executor.loader(client.clone());
+    let request = NetworkImageRequest::new(URL);
+    let variant = ResizeImage::new(loader.image(request.clone()), Some(12), None);
+    let stream = variant.resolve(&cfg);
+    assert_eq!(stream, variant.resolve(&cfg));
+    finish(&stream);
+    executor.join();
+    let ImageLoadState::Ready(image) = stream.state() else {
+        panic!("PNG variant not delivered")
+    };
+    assert_eq!(image.decoded(), expected.decoded());
+    assert_eq!(variant.resolve_cached(&cfg, None), Some(stream));
+    assert!(!loader.contains_request(&request));
+    assert_eq!(client.calls(), 1);
+}

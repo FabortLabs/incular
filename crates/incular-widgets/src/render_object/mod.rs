@@ -806,7 +806,6 @@ impl RenderObjectPayload {
         Rc::clone(&self.kind)
     }
 
-    #[cfg(feature = "devtools")]
     pub(crate) fn kind_mut(&mut self) -> &mut RenderKind {
         Rc::make_mut(&mut self.kind)
     }
