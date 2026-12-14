@@ -557,11 +557,22 @@ impl WgpuRenderer {
                 instance,
             } if visible(*clip) && composite_touches(instance, source) => {
                 batch_header(11, *clip).write(hasher);
-                key.hash(hasher);
-                self.retained_layer_images
-                    .get(key)
-                    .map(|entry| entry.revision)
-                    .hash(hasher);
+                // Revisions are globally unique for both raster sources.
+                match key {
+                    RasterKey::Layer(id) => {
+                        id.hash(hasher);
+                        self.retained_layer_images
+                            .get(id)
+                            .map(|entry| entry.revision)
+                            .hash(hasher);
+                    }
+                    #[cfg(not(incular_d3d11))]
+                    RasterKey::Tile(mask) => {
+                        // No scene pointer; zero cannot name a live layer.
+                        0usize.hash(hasher);
+                        Some(mask.revision).hash(hasher);
+                    }
+                }
                 composite(hasher, instance);
                 emit(hasher, *clip, None);
             }

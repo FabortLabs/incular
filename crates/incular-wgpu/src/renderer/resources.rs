@@ -207,6 +207,16 @@ impl WgpuRenderer {
         {
             return;
         }
+        #[cfg(not(incular_d3d11))]
+        if !is_anti_alias
+            && slot == 0
+            && self.tiles.enabled
+            && let (PathMeshKind::Fill(rule), Brush::Solid(color)) = (kind, brush)
+            && let Some(batch) = self.tile_fill(path, rule, *color, placement, clip)
+        {
+            batches.push(batch);
+            return;
+        }
         if !is_anti_alias && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush) {
             let surface = [self.target_width as f32, self.target_height as f32];
             if let Some(instance) = crate::render_plan::hard_convex_path_instance(

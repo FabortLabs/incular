@@ -692,6 +692,32 @@ owned readbacks. A zero grant still allows drawing; glyph pages can exceed
 their grant while recording. Submitted references and stale local bindings
 can outlive shared admission until completion or generation reclamation.
 
+### Experimental tile rasterization
+
+Set `INCULAR_EXPERIMENTAL_TILE_RASTER=1` before creating the renderer, or
+call `WgpuRenderer::set_experimental_tile_raster(true)` on a native wgpu
+renderer, to try GPU coverage for dense hard-edge paths. It is off by
+default. A useful workload is a single `Canvas::draw_path` containing many
+pixel-aligned contours, such as a barcode or a rectilinear diagram, with
+`Paint::anti_alias(false)` and an opaque solid fill.
+
+The CPU bins directed vertical edges and supplies each 8×8 tile's initial
+row windings. A compute workgroup tests only its local edges and writes
+binary coverage under the nonzero or even-odd rule. A nearest-sampled
+composite colors that mask in painter order. Recoloring reuses the mask.
+A window retains at most 16 masks (4 MiB of nominal texels); idle trimming
+and memory pressure release them. Compare `GpuCounters::tile_raster_dispatches`,
+`tile_raster_workgroups`, `tile_raster_upload_bytes` and `tile_raster_hits`
+with the path tessellation and upload counters. This trades CPU mesh work
+for binning, an additional compute pass and mask storage; it is not a
+general speedup.
+
+Small, sparse or over-budget shapes, nonintegral vertices, non-axis-aligned
+transforms, active transform slots, soft clips, gradients, curves, strokes
+and antialiased paths keep their existing renderer. Browsers, the native
+D3D11 backend and devices without the required compute or texture support
+also use the existing renderer.
+
 ### Native animation on Windows DX12
 
 `WindowSurfaceTarget::with_native_animation()` opts an owned, paint-only

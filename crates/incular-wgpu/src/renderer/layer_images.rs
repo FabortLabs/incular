@@ -162,7 +162,7 @@ impl WgpuRenderer {
         };
         Some(DrawBatch::RetainedLayerImage {
             clip,
-            key,
+            key: RasterKey::Layer(key),
             instance,
         })
     }
