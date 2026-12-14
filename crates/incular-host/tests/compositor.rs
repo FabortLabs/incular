@@ -175,6 +175,7 @@ fn the_environment_variable_keeps_presentation_inline() {
     // and no other test reads the variable.
     unsafe { std::env::set_var(COMPOSITOR_THREAD_ENV, "0") };
     assert!(Compositor::from_env(|| {}).is_none());
+    assert!(Compositor::from_env_coalesced(|| {}).is_none());
     // SAFETY: as above.
     unsafe { std::env::set_var(COMPOSITOR_THREAD_ENV, "1") };
     assert!(Compositor::from_env(|| {}).is_some());
@@ -263,5 +264,200 @@ fn compositor_yields_to_queued_frames_and_resumes_when_the_queue_drains() {
     assert_eq!(
         counts.glyphs_prefetched, 1,
         "only the final frame had spare time"
+    );
+}
+
+/// Hold the UI out of the drain until the worker has finished every job.
+/// A weak marker on the unconfigured last surface's display list acts as
+/// a fence: its job drops only after publishing the completion and wake.
+fn wake_bursts(coalesced: bool) -> Option<usize> {
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    use incular_platform::WindowOptions;
+    use incular_rendering::{ClipCoverage, FillRule, PaintCommand, Path};
+
+    let mut app = application();
+    let (send, events) = mpsc::channel();
+    let notify = move || {
+        let _ = send.send(());
+    };
+    let mut compositor = if coalesced {
+        Compositor::from_env_coalesced(notify)?
+    } else {
+        Compositor::new(notify).unwrap()
+    };
+    let gpu = renderer("completion bursts")?;
+    let shared = gpu.shared_context();
+    let mut surfaces = Vec::new();
+    for i in 0..4 {
+        let id = app
+            .open_window(
+                WindowOptions::default(),
+                Widget::box_(Size::new(4., 4.), Color::WHITE),
+            )
+            .unwrap()
+            .id();
+        let mut gpu =
+            pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+        if i != 3 {
+            gpu.resize(PhysicalSize::new(4, 4));
+        }
+        surfaces.push(HostSurface::threaded(id, gpu, metrics(), &compositor));
+    }
+
+    let mut posts = 0;
+    for _ in 0..8 {
+        let marker = Arc::new(Path::builder().build());
+        let retired = Arc::downgrade(&marker);
+        for round in 0..2 {
+            for (i, surface) in surfaces.iter_mut().enumerate() {
+                let mut list = DisplayList::default();
+                if i == 3 && round == 1 {
+                    list.push(PaintCommand::PushClipPath {
+                        path: marker.clone(),
+                        fill_rule: FillRule::NonZero,
+                        coverage: ClipCoverage::HardEdge,
+                        isolation: None,
+                    });
+                    list.push(PaintCommand::PopClip);
+                }
+                assert!(matches!(
+                    surface.present(&mut app, list),
+                    PresentOutcome::Queued
+                ));
+            }
+        }
+        drop(marker);
+        events.recv_timeout(TIMEOUT).unwrap();
+        let start = Instant::now();
+        while retired.upgrade().is_some() {
+            assert!(start.elapsed() < TIMEOUT, "worker did not finish the burst");
+            std::thread::yield_now();
+        }
+        posts += 1 + events.try_iter().count();
+        // Same drain-to-empty contract as the desktop event loop.
+        let mut settled = 0;
+        while let Some(completion) = compositor.take_completion() {
+            let surface = &mut surfaces[settled % 4];
+            assert_eq!(completion.window(), surface.id());
+            let outcome = surface.settle(&mut app, completion);
+            if settled % 4 != 3 {
+                assert!(matches!(
+                    outcome,
+                    PresentOutcome::Presented { .. } | PresentOutcome::Unchanged
+                ));
+            }
+            settled += 1;
+        }
+        assert_eq!(settled, 8);
+        assert!(surfaces.iter().all(|s| s.frames_in_flight() == 0));
+    }
+    Some(posts)
+}
+
+#[test]
+fn desktop_wakes_once_per_burst_and_rearms_after_each_ordered_drain() {
+    let Some(legacy) = wake_bursts(false) else {
+        return;
+    };
+    let Some(batched) = wake_bursts(true) else {
+        return;
+    };
+    eprintln!(
+        "64 ordered completions across four windows: {legacy} ordinary wakes, {batched} desktop wakes"
+    );
+    assert_eq!(legacy, 64);
+    assert_eq!(batched, 8);
+}
+
+#[test]
+fn draining_during_a_wake_and_refilling_the_pipeline_never_strands_a_frame() {
+    let Some(gpu) = renderer("wake handshake") else {
+        return;
+    };
+    let mut app = application();
+    let (post, events) = mpsc::channel();
+    let (release, paused) = mpsc::channel();
+    let first = std::cell::Cell::new(true);
+    let Some(mut compositor) = Compositor::from_env_coalesced(move || {
+        let _ = post.send(());
+        if first.replace(false) {
+            let _ = paused.recv_timeout(TIMEOUT);
+        }
+    }) else {
+        return;
+    };
+    let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &compositor);
+    let submit = |surface: &mut HostSurface, app: &mut Application| {
+        assert!(matches!(
+            surface.present(app, DisplayList::default()),
+            PresentOutcome::Queued
+        ));
+    };
+    submit(&mut surface, &mut app);
+    events.recv_timeout(TIMEOUT).unwrap();
+    // The notification callback is still running. No lock held across it
+    // may prevent us from settling or scheduling the very next frame.
+    let first = compositor.take_completion().unwrap();
+    surface.settle(&mut app, first);
+    assert!(compositor.take_completion().is_none());
+    submit(&mut surface, &mut app);
+    submit(&mut surface, &mut app);
+    release.send(()).unwrap();
+
+    // Refill while draining so the producer repeatedly races the empty
+    // read and rearm. The only way off a sleep is the actual wake channel.
+    let mut submitted = 2;
+    let mut settled = 0;
+    while settled < 1024 {
+        events
+            .recv_timeout(TIMEOUT)
+            .expect("completion left asleep");
+        while let Some(completion) = compositor.take_completion() {
+            surface.settle(&mut app, completion);
+            settled += 1;
+            if submitted < 1024 {
+                submit(&mut surface, &mut app);
+                submitted += 1;
+            }
+        }
+    }
+    assert_eq!(settled, submitted);
+    assert!(surface.idle_renderer().is_some());
+}
+
+#[test]
+fn a_dropped_completion_receiver_still_gets_the_workers_exit_wake() {
+    let Some(gpu) = renderer("shutdown") else {
+        return;
+    };
+    let mut app = application();
+    let (post, events) = mpsc::channel();
+    let Some(compositor) = Compositor::from_env_coalesced(move || {
+        let _ = post.send(());
+    }) else {
+        return;
+    };
+    let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &compositor);
+    assert!(matches!(
+        surface.present(&mut app, DisplayList::default()),
+        PresentOutcome::Queued
+    ));
+    events.recv_timeout(TIMEOUT).unwrap();
+    // Deliberately leave the first completion pending. The second job
+    // finds its receiver gone. Exit must wake independently of the gate,
+    // even though this surface still holds a live submission handle.
+    drop(compositor);
+    assert!(matches!(
+        surface.present(&mut app, DisplayList::default()),
+        PresentOutcome::Queued
+    ));
+    events
+        .recv_timeout(TIMEOUT)
+        .expect("missing worker exit wake");
+    assert_eq!(
+        events.recv_timeout(TIMEOUT),
+        Err(mpsc::RecvTimeoutError::Disconnected)
     );
 }

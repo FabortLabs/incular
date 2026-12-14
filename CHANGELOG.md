@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Native desktop presentation now shares one event-loop wake across a
+  burst of compositor results. Each window still settles every frame in order.
+
 - Adjacent small nearest-sampled icons can share one image upload and
   draw. Cropping and nearest-texel ties still use each icon's own bounds.
 

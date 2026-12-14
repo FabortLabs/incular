@@ -26,6 +26,11 @@ are queued or presenting (`HostSurface::ready_for_frame`), so presentation
 still paces the application. Set `INCULAR_COMPOSITOR_THREAD=0` to present on
 the UI thread instead; browsers and the mobile embedder always do.
 
+The native Winit shell uses `Compositor::from_env_coalesced`: one event
+covers all results waiting for the UI thread. Drain `take_completion` until
+it returns `None` to rearm notification. No frames are merged or discarded.
+`Compositor::new` and `Compositor::from_env` still notify per frame.
+
 This crate has no Winit, raw-window-handle or operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)

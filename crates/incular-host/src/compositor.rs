@@ -15,7 +15,7 @@
 //! surface empties its slot, and frames still queued for it are discarded.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
@@ -60,7 +60,8 @@ impl Completion {
 ///
 /// Create one per event loop and hand it to
 /// [`HostSurface::threaded`](crate::HostSurface::threaded). After each
-/// finished frame the worker calls the wake callback; the shell then drains
+/// finished frame the worker schedules a wake (shared by a burst with
+/// [`Self::from_env_coalesced`]); the shell then drains
 /// [`Self::take_completion`] on its UI thread and passes each completion to
 /// its window's surface.
 ///
@@ -69,6 +70,7 @@ impl Completion {
 pub struct Compositor {
     jobs: CompositorLink,
     completions: Receiver<Completion>,
+    pending: Option<Arc<AtomicBool>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -97,6 +99,12 @@ impl Compositor {
     ///
     /// Returns the operating system's error when the thread cannot start.
     pub fn new(wake: impl Fn() + Send + 'static) -> std::io::Result<Self> {
+        Self::start(wake, false)
+    }
+
+    fn start(wake: impl Fn() + Send + 'static, coalesce: bool) -> std::io::Result<Self> {
+        let pending = coalesce.then(|| Arc::new(AtomicBool::new(false)));
+        let posted = pending.clone();
         let (jobs, queue) = mpsc::channel::<Job>();
         let (done, completions) = mpsc::channel();
         let jobs = CompositorLink {
@@ -108,6 +116,9 @@ impl Compositor {
             .name("incular-compositor".into())
             .spawn(move || {
                 let wake = WakeOnExit(wake);
+                // Drop the sender before the exit wake, including on unwind:
+                // a shell that immediately drains must see disconnection.
+                let finished = done;
                 for job in queue {
                     // The active job no longer competes with itself. Count
                     // all windows and retire even jobs for closed surfaces.
@@ -130,15 +141,23 @@ impl Compositor {
                         window: job.window,
                         rendered,
                     };
-                    if done.send(completion).is_err() {
+                    if finished.send(completion).is_err() {
                         break;
                     }
-                    (wake.0)();
+                    // Publish first. Even a suppressed post releases this
+                    // send to the UI thread's drain-to-empty handshake.
+                    if posted
+                        .as_ref()
+                        .is_none_or(|flag| !flag.swap(true, Ordering::Release))
+                    {
+                        (wake.0)();
+                    }
                 }
             })?;
         Ok(Self {
             jobs,
             completions,
+            pending,
             worker: Some(worker),
         })
     }
@@ -150,6 +169,19 @@ impl Compositor {
     /// shell then presents inline, as it would without a compositor).
     #[must_use]
     pub fn from_env(wake: impl Fn() + Send + 'static) -> Option<Self> {
+        Self::configured(wake, false)
+    }
+
+    /// Like [`Self::from_env`], but one event can cover multiple completions.
+    /// The callback must schedule a UI drain that calls [`Self::take_completion`]
+    /// until it returns `None`, even when the first result is for a closed
+    /// window. A new burst then schedules its own event.
+    #[must_use]
+    pub fn from_env_coalesced(wake: impl Fn() + Send + 'static) -> Option<Self> {
+        Self::configured(wake, true)
+    }
+
+    fn configured(wake: impl Fn() + Send + 'static, coalesce: bool) -> Option<Self> {
         let disabled = std::env::var(COMPOSITOR_THREAD_ENV).is_ok_and(|value| {
             matches!(
                 value.trim().to_ascii_lowercase().as_str(),
@@ -159,7 +191,7 @@ impl Compositor {
         if disabled {
             return None;
         }
-        match Self::new(wake) {
+        match Self::start(wake, coalesce) {
             Ok(compositor) => Some(compositor),
             Err(error) => {
                 eprintln!(
@@ -176,7 +208,17 @@ impl Compositor {
     ///
     /// Re-raises a panic from the worker thread, which is a renderer bug.
     pub fn take_completion(&mut self) -> Option<Completion> {
-        match self.completions.try_recv() {
+        let mut next = self.completions.try_recv();
+        if matches!(next, Err(TryRecvError::Empty))
+            && let Some(pending) = &self.pending
+            && pending.swap(false, Ordering::Acquire)
+        {
+            // A send between the empty read and rearming could have
+            // suppressed its wake. Recheck after acquiring that send;
+            // a later publisher sees false and posts its own event.
+            next = self.completions.try_recv();
+        }
+        match next {
             Ok(completion) => Some(completion),
             Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
