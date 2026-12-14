@@ -1059,6 +1059,7 @@ impl WgpuRenderer {
         let mut resume: Option<(&[PaintCommand], usize)> = None;
         // The picture being walked and the batch count when it started.
         let mut picture_start: Option<(incular_painting::LayerId, usize)> = None;
+        let mut image_run = crate::image_pages::ImageRun::default();
         let mut command_index = 0_usize;
         loop {
             if command_index >= commands.len() {
@@ -1751,7 +1752,17 @@ impl WgpuRenderer {
                             ..
                         }
                     );
-                    self.ensure_gpu_image(image)?;
+                    let page = if *sampling == ImageSampling::Nearest
+                        && tint.is_none()
+                        && self.image_paint_filter.is_none()
+                        && self.picture_batches.capture.is_none()
+                    {
+                        image_run.next(&self.shared, &commands[command_index..])
+                    } else {
+                        None
+                    };
+                    let texture = page.map_or(image, |(page, _)| page);
+                    self.ensure_gpu_image(texture)?;
                     if let Some(capture) = &mut self.picture_batches.capture {
                         capture.note_image(image);
                     }
@@ -1821,6 +1832,11 @@ impl WgpuRenderer {
                         });
                     let mut instance = instance
                         .with_image_sampling(if precise { *sampling } else { sampler }, mip_lod);
+                    if let Some((_, row)) = page {
+                        // Negative values below -1 encode the original icon height.
+                        instance.translation[2] = -(image.decoded().height() as f32) - 1.;
+                        instance.translation[3] = row as f32;
+                    }
                     // A filter carries the enclosing opacity in its parameters.
                     instance.slot = self.slot_draw(if filter_params.is_some() {
                         SlotReach::FIXED
@@ -1830,7 +1846,7 @@ impl WgpuRenderer {
                     append_image(
                         batches,
                         clip,
-                        image.id(),
+                        texture.id(),
                         sampler,
                         instance,
                         filter_params,

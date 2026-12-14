@@ -116,6 +116,8 @@ mod glyph_uploads;
 mod hairline_destination_readback;
 #[path = "headless_window_frames.rs"]
 mod headless_window_frames;
+#[path = "image_pages.rs"]
+mod image_pages;
 #[path = "indirect_validation.rs"]
 mod indirect_validation;
 #[path = "instance_upload_reuse.rs"]

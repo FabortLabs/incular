@@ -280,8 +280,16 @@ per-frame use back to it in one batch while dropping locally superseded
 entries; idle windows release stale entries through host event-loop
 maintenance or on disposal.
 
-Image batches are only merged when adjacent commands use the same image,
-sampler, and rectangular clip, preserving rectangle/image/text painter order.
+Runs of four or more distinct, equal-sized nearest-sampled icons (up to
+64 × 64 pixels each) can use one vertical RGBA8 page. The device keeps at
+most eight immutable pages of up to 64 images and 1024 rows each, with a
+2 MiB ceiling on retained decoded page pixels. Their GPU textures use the
+same budget as standalone images. Pages keep weak references to sources;
+a new decode cannot overwrite an in-flight row. The shader picks and clamps
+the texel in the original image before adding its row offset. Filtered,
+tinted, oversized and non-nearest draws keep their original bindings.
+Image batches share a texture, sampler and clip without changing painter
+order for overlapping draws.
 The image shader maps source pixels to normalized UVs and samples a static
 unit-quad instance. `Rgba8Unorm` samples stay encoded, matching the non-sRGB
 surface format the scene composites in; image fragments
