@@ -3754,7 +3754,7 @@ impl LayerTree {
                 None => true,
                 Some(_) => placed.is_some_and(|world| !active.intersects(world)),
             };
-            if cullable && outside {
+            if cullable && outside && !self.slots.affine_candidate(id) {
                 self.diagnostics.layers_culled += 1;
                 self.note_prefetch(id, world_transform, active, placed);
                 return;
@@ -3997,7 +3997,8 @@ impl LayerTree {
                     }),
                 });
                 if !self.slots.is_empty() {
-                    self.slots.note_picture(self.flattened_pictures.len() - 1);
+                    self.slots
+                        .note_picture(self.flattened_pictures.len() - 1, world_transform);
                 }
                 out.push(PaintCommand::PushTransform {
                     transform: world_transform,

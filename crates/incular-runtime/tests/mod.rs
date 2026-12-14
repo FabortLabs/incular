@@ -1668,6 +1668,8 @@ mod native_request_protocol;
 mod native_service_lifecycle;
 #[path = "performance_contracts.rs"]
 mod performance_contracts;
+#[path = "phase_scheduling.rs"]
+mod phase_scheduling;
 #[path = "platform_operations.rs"]
 mod platform_operations;
 #[path = "platform_text_input.rs"]

@@ -738,7 +738,11 @@ mod images {
         let shared = gpu.shared_context();
         let prepared = shared.image_resource_identity(images[2].id()).unwrap();
         let start = std::time::Instant::now();
-        while gpu.counters().image_pipeline_creations != 2 {
+        // A table-capable renderer can already own both single-image and
+        // descriptor-array pipelines. Wait for the one additional filtered
+        // variant relative to the identical scene with speculation disabled.
+        let expected_pipelines = cold.counters().image_pipeline_creations + 1;
+        while gpu.counters().image_pipeline_creations != expected_pipelines {
             assert!(start.elapsed() < std::time::Duration::from_secs(10));
             std::thread::sleep(std::time::Duration::from_millis(1));
         }

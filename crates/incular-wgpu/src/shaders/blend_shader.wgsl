@@ -1,5 +1,5 @@
 
-struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) alpha: f32, @location(2) @interpolate(flat) options: vec4<f32>, @location(3) @interpolate(flat) destination_origin: vec2<f32> };
+struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>, @location(1) @interpolate(flat) alpha: f32, @location(2) @interpolate(flat) options: vec4<f32>, @location(3) @interpolate(flat) destination_origin: vec3<f32>, @location(4) @interpolate(flat) nested: vec3<f32> };
 @group(0) @binding(0) var source: texture_2d<f32>;
 @group(0) @binding(1) var destination: texture_2d<f32>;
 @group(0) @binding(2) var blend_sampler: sampler;
@@ -9,7 +9,8 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>,
   out.uv = uv.xy + quad * (uv.zw - uv.xy);
   out.alpha = alpha.x;
   out.options = options;
-  out.destination_origin = color.xy;
+  out.destination_origin = color.xyz;
+  out.nested = alpha.yzw;
   return out;
 }
 fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
@@ -18,7 +19,7 @@ fn straight_rgb(value: vec4<f32>) -> vec3<f32> {
   return select(vec3<f32>(0.), rgb, alpha > .000001);
 }
 fn read_blend_destination(input: Out) -> vec4<f32> {
-  let origin = select(vec2<f32>(0.), input.destination_origin, input.options.w != 0.);
+  let origin = select(vec2<f32>(0.), input.destination_origin.xy, input.options.w != 0.);
   let dst_uv = (input.position.xy - origin) / max(input.options.yz, vec2<f32>(1.));
   return textureSampleLevel(destination, blend_sampler, dst_uv, 0.);
 }
@@ -33,10 +34,18 @@ fn blend_draw(input: Out, dst_sample: vec4<f32>) -> vec4<f32> {
     // premultiplied weighted inputs, not after a floating-point SrcOver.
     var src_bytes = vec4<u32>(round(clamp(src_texel, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
     if (input.options.w == SOLID_RECT_RESTORE) {
-      // Opaque, non-overlapping hard rectangles: exact UNORM8 source
+      // Disjoint spans: exact premultiplied UNORM8 source
       // bytes packed in the otherwise unused flat blend-mode field.
       let rgb = u32(input.options.x);
-      src_bytes = vec4<u32>(rgb & 255u, (rgb >> 8u) & 255u, rgb >> 16u, 255u);
+      src_bytes = vec4<u32>(rgb & 255u, (rgb >> 8u) & 255u, rgb >> 16u, u32(input.destination_origin.z));
+    }
+    // Intermediate restores are against transparent black. Preserve each
+    // byte truncation separately, innermost first; multiplying alphas is wrong.
+    if (input.nested.x != 0.) {
+      for (var i = 0u; i < 3u; i++) {
+        if (input.nested[i] == 0.) { break; }
+        src_bytes = (src_bytes * u32(input.nested[i])) >> vec4<u32>(8u);
+      }
     }
     let dst_bytes = vec4<u32>(round(clamp(dst_sample, vec4<f32>(0.), vec4<f32>(1.)) * 255.));
     let w = u32(round(input.alpha * 255.)) + 1u;

@@ -1337,6 +1337,16 @@ impl SharedGpuContext {
         // Unsupported adapters still report unavailable instead of failing.
         let adapter_features = adapter.features();
         let mut required_features = wgpu::Features::default();
+        let views = crate::bind_layouts::IMAGE_VIEWS as u32;
+        let indexing = crate::image_tables::indexing_features();
+        let indexed = !cfg!(target_arch = "wasm32")
+            && adapter_features.contains(indexing)
+            && adapter.limits().max_binding_array_elements_per_shader_stage >= views
+            && adapter.limits().max_sampled_textures_per_shader_stage > views
+            && std::env::var_os("INCULAR_GPU_DISABLE_BINDING_ARRAYS").is_none();
+        if indexed {
+            required_features |= indexing;
+        }
         if cfg!(feature = "gpu-profiling")
             && adapter_features.contains(wgpu::Features::TIMESTAMP_QUERY)
         {
@@ -1376,6 +1386,11 @@ impl SharedGpuContext {
                     // not 16); never request more than the adapter has.
                     wgpu::Limits {
                         max_non_sampler_bindings,
+                        max_binding_array_elements_per_shader_stage: if indexed {
+                            views
+                        } else {
+                            0
+                        },
                         ..Default::default()
                     }
                     .or_worse_values_from(&adapter.limits())
@@ -1796,6 +1811,8 @@ impl SharedGpuContext {
             // A run's glyphs share one font, size and scale.
             request: GlyphRasterRequest::new(run.font_size, scale),
             pinned_page: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            masks: Default::default(),
         }
     }
 
@@ -1960,9 +1977,26 @@ pub(crate) struct GlyphRunResolver<'a> {
     /// The page the run pinned last. A run's glyphs nearly always share one
     /// atlas page, so this skips the protection set for all but the first.
     pinned_page: Option<u16>,
+    #[cfg(not(target_arch = "wasm32"))]
+    masks: crate::glyphs::VisibleMasks,
 }
 
 impl GlyphRunResolver<'_> {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_visible(
+        &mut self,
+        surface: crate::render_plan::GlyphSurface,
+        start: usize,
+    ) -> u64 {
+        self.masks.prepare(
+            &mut self.resources.glyph_atlas,
+            self.run,
+            self.request,
+            surface,
+            start,
+        )
+    }
+
     /// The placement of `glyph` rasterized at `phase`, and whether this call
     /// rasterized its mask; `None` for a glyph that has no mask.
     ///
@@ -1978,12 +2012,16 @@ impl GlyphRunResolver<'_> {
     ) -> Option<(AtlasEntry, bool)> {
         let resources = &mut *self.resources;
         let hits_before = resources.glyph_atlas.cache_hits();
-        let raster = resources.glyph_atlas.lookup_or_rasterize_request(
+        let raster = resources.glyph_atlas.lookup_prepared(
             self.run,
             self.request,
             glyph,
             phase,
             protected_pages,
+            #[cfg(not(target_arch = "wasm32"))]
+            self.masks.take(glyph, phase),
+            #[cfg(target_arch = "wasm32")]
+            None,
         );
         // A live placement was registered when it was rasterized and stays
         // registered until its page retires, so a hit has nothing to add.
