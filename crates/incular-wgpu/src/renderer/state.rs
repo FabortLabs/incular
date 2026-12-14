@@ -644,7 +644,8 @@ impl WgpuRenderer {
             + u64::from(self.clear_text_pipeline.is_created())
             + u64::from(self.snapped_text_pipeline.is_created())
             + u64::from(self.snapped_clear_text_pipeline.is_created());
-        counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
+        counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created())
+            + u64::from(self.filtered_image_pipeline.is_created());
         counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())
             + u64::from(self.convex_path_pipeline.is_created())
             + u64::from(self.vertex_mesh_pipeline.is_created());
