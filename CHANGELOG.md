@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Grids can batch backgrounds and repeated icons across rows without
+  reordering overlapping content or antialiased edges.
+
 - Focused editors reuse the native IME text buffer during unchanged frames
   and selection-only updates. Caret geometry, ranges and keyboard traits
   still refresh independently.

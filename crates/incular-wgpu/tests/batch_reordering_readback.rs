@@ -617,3 +617,97 @@ fn a_skewed_icon_keeps_source_order() {
     // A skew stretches the fringe unevenly: such paths get no bounds.
     assert_eq!(unmerged.path_draw_calls(), ROWS as u64);
 }
+
+/// A grid fills one cell at a time. On the second row the union of the
+/// first row's icons and the new row's first icon covers the blank cells.
+fn icon_grid(isolated: bool, reverse: bool) -> DisplayList {
+    let path = star();
+    let mut scene = DisplayList::new();
+    for y in 0..32 {
+        for x in 0..5 {
+            let left = if reverse { 4 - x } else { x };
+            let top = if reverse { 31 - y } else { y };
+            let origin = Offset::new(left as f32 * 32., top as f32 * 28.);
+            let cell = Rect::from_origin_size(origin, Size::new(32., 28.));
+            if isolated {
+                scene.push(PaintCommand::PushClip { rect: cell });
+            }
+            scene.push(PaintCommand::Rect {
+                rect: cell,
+                color: shade(x + y),
+            });
+            rotated_star(
+                &mut scene,
+                &path,
+                origin + Offset::new(16.25, 14.5),
+                0.06 * (x + y) as f32,
+                Color::rgba(35, 130, 50, 180),
+            );
+            if isolated {
+                scene.push(PaintCommand::PopClip);
+            }
+        }
+    }
+    scene
+}
+
+#[test]
+fn icon_grid_backgrounds_can_cross_empty_cells_in_the_current_row() {
+    let Some(mut gpu) = renderer("grid batches") else {
+        return;
+    };
+    for reverse in [false, true] {
+        let reference = capture(&mut gpu, icon_grid(true, reverse));
+        let actual = capture(&mut gpu, icon_grid(false, reverse));
+        assert_same_pixels("rotated star grid", &actual, &reference);
+        eprintln!(
+            "grid draws {}, path draws {}",
+            actual.draw_calls(),
+            actual.path_draw_calls()
+        );
+        assert_eq!(actual.draw_calls(), 2);
+        assert_eq!(actual.path_draw_calls(), 1);
+    }
+}
+
+#[test]
+fn a_grid_overlay_keeps_its_order_over_both_bands_and_their_fringes() {
+    let Some(mut gpu) = renderer("grid overlap") else {
+        return;
+    };
+    for y in [12., 48.] {
+        for x in [11., 24.] {
+            let scene = |isolate| {
+                let mut list = DisplayList::new();
+                list.push(PaintCommand::Rect {
+                    rect: frame(),
+                    color: Color::WHITE,
+                });
+                for top in [10.5, 46.5] {
+                    let card = Rect::from_origin_size(Offset::new(10.25, top), Size::new(12., 12.));
+                    list.push(PaintCommand::RRect {
+                        rrect: RRect::uniform(card, 2.),
+                        brush: Brush::Solid(Color::rgba(180, 20, 70, 200)),
+                    });
+                }
+                if isolate {
+                    list.push(PaintCommand::PushClip {
+                        rect: Rect::from_origin_size(Offset::ZERO, Size::new(80., 80.)),
+                    });
+                }
+                list.push(PaintCommand::Rect {
+                    rect: Rect::from_origin_size(Offset::new(x, y), Size::new(10., 8.)),
+                    color: Color::rgba(10, 100, 200, 160),
+                });
+                if isolate {
+                    list.push(PaintCommand::PopClip);
+                }
+                list
+            };
+            let reference = capture(&mut gpu, scene(true));
+            let actual = capture(&mut gpu, scene(false));
+            assert_same_pixels("grid overlay", &actual, &reference);
+            assert_eq!(actual.draw_calls(), 3, "overlay at ({x}, {y})");
+        }
+    }
+}
