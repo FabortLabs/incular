@@ -2256,7 +2256,7 @@ impl Widget {
     /// Applies an arbitrary affine transform after layout, with a center
     /// pivot unless the caller supplies an origin.
     pub(crate) fn transform_optional(
-        transform: CoreTransform,
+        transform: crate::Property<CoreTransform>,
         origin: Option<Offset>,
         child: Option<Self>,
     ) -> Self {
@@ -2288,7 +2288,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::Transform {
-                transform: CoreTransform::IDENTITY,
+                transform: CoreTransform::IDENTITY.into(),
                 source_matrix: None,
                 origin: None,
                 alignment: None,
@@ -2364,11 +2364,11 @@ impl Widget {
         })
     }
     #[must_use]
-    pub(crate) fn opacity(alpha: f32, child: Self) -> Self {
+    pub(crate) fn opacity(alpha: impl Into<crate::Property<f32>>, child: Self) -> Self {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::Opacity {
-                alpha: normalize_opacity(alpha),
+                alpha: alpha.into().project(normalize_opacity),
                 controller: None,
                 child,
             },
@@ -2380,7 +2380,7 @@ impl Widget {
         Self::from_node(WidgetNode {
             key: None,
             kind: WidgetKind::Opacity {
-                alpha: controller.opacity(),
+                alpha: controller.opacity().into(),
                 controller: Some(controller),
                 child,
             },

@@ -17,7 +17,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
             filter_quality,
             ..
         } => RenderKind::Transform {
-            transform: *transform,
+            transform: transform.resolve(),
             projection: source_matrix
                 .as_ref()
                 .filter(|matrix| crate::tree::has_planar_perspective(matrix))
@@ -94,7 +94,7 @@ pub(super) fn lower_effects(widget: &Widget, context: &DependencyContext) -> Ren
         WidgetKind::Opacity {
             alpha, controller, ..
         } => RenderKind::Opacity {
-            alpha: *alpha,
+            alpha: alpha.resolve(),
             controller: controller.clone(),
         },
         WidgetKind::Blur {

@@ -1085,6 +1085,7 @@ impl WidgetTree {
     fn paint_frame(&mut self) -> (DisplayList, Result<(), TreeError>) {
         let phase_guard = self.guard_phase_root(FramePhase::Paint);
         self.flush_sliver_reclips();
+        self.flush_visual_properties(false);
         self.flush_custom_painter_repaints();
         #[cfg(debug_assertions)]
         self.refresh_debug_overflow_phases();

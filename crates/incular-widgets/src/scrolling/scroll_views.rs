@@ -1329,6 +1329,11 @@ pub(super) fn exact_explicit_extent(item: &Widget, axis: Axis) -> Option<f32> {
     let value = match item.kind() {
         WidgetKind::Box { size, .. } => axis.main_extent(*size),
         WidgetKind::Constrained { constraints, .. } => {
+            // Live extents are measured, never frozen into a list hint.
+            if constraints.source().is_some() {
+                return None;
+            }
+            let constraints = constraints.current();
             let (min, max) = match axis {
                 Axis::Vertical => (constraints.min_height(), constraints.max_height()),
                 Axis::Horizontal => (constraints.min_width(), constraints.max_width()),

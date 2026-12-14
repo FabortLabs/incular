@@ -422,8 +422,8 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             controller,
             child,
         } => {
-            let mut opacity = number("opacity", *alpha, 0., 1., 0.05);
-            opacity.editable = controller.is_none();
+            let mut opacity = number("opacity", alpha.current(), 0., 1., 0.05);
+            opacity.editable = controller.is_none() && alpha.source().is_none();
             out.push(opacity);
             summarize_child(&mut out, child);
         }
@@ -591,6 +591,9 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
         WidgetKind::Constrained {
             constraints, child, ..
         } => {
+            let live = constraints.source().is_some();
+            let start = out.len();
+            let constraints = constraints.current();
             out.push(prop(
                 "constraints",
                 DebugValue::Constraints {
@@ -612,6 +615,11 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
                 constraints.min_height(),
                 constraints.max_height(),
             );
+            if live {
+                for property in &mut out[start..] {
+                    property.editable = false;
+                }
+            }
             if let Some(child) = child {
                 summarize_child(&mut out, child);
             }

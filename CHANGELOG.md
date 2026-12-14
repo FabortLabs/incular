@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Pass signals to `Opacity::bound`, `Transform::bound_translation`,
+  `Transform::bound`, `ConstrainedBox::bound` and `ColoredBox::bound`.
+  Mounted properties update without rebuilding widget descriptors. Position
+  is a visual offset in logical pixels; use constraints to change layout.
+
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
 

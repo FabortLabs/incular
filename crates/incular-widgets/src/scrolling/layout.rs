@@ -7220,6 +7220,11 @@ pub(super) fn widget_main_extent_hint(widget: &Widget, axis: Axis) -> Option<f32
             child,
             ..
         } => {
+            // Live extents are measured, never frozen into a list hint.
+            if constraints.source().is_some() {
+                return None;
+            }
+            let constraints = constraints.current();
             // An expanding axis needs its actual viewport maximum; a
             // descendant's natural extent is not a valid prelayout hint.
             if if axis.is_vertical() {

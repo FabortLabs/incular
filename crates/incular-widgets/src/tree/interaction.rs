@@ -5699,6 +5699,7 @@ impl WidgetTree {
             .root
             .and_then(|root| self.devtools_trace_begin_element(root, TracePhase::Composite));
         let now = self.animation_now(now);
+        self.flush_visual_properties(true);
         // Only compositor-dynamic nodes do work here; visit them in render
         // arena order.
         // The visit list is rebuilt every frame into one retained buffer.

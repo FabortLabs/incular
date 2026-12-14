@@ -879,7 +879,7 @@ impl WidgetTree {
                 let Some(widget) = self.elements.get(id.0) else {
                     break;
                 };
-                if semantics_hidden(widget) {
+                if semantics_hidden(self, widget) {
                     excluded = true;
                     break;
                 }
@@ -4487,7 +4487,7 @@ impl WidgetTree {
     }
 
     pub(super) fn semantics_hidden(&self, entry: &Element) -> bool {
-        semantics_hidden(entry)
+        semantics_hidden(self, entry)
             || self
                 .renders
                 .get(entry.render.0)
@@ -5885,18 +5885,19 @@ fn is_attached(attached: &[SemanticNodeId], id: SemanticNodeId) -> bool {
 }
 
 /// Whether `entry` and its subtree are excluded from semantics.
-fn semantics_hidden(entry: &Element) -> bool {
+fn semantics_hidden(tree: &WidgetTree, entry: &Element) -> bool {
     entry.widget.semantic_properties().hidden
         || matches!(
             entry.widget.kind(),
             WidgetKind::Visibility { visible: false, hidden, .. } if !hidden.semantics
         )
-        || matches!(
-            entry.widget.kind(),
-            WidgetKind::Opacity { alpha, controller, .. }
-                if !entry.widget.semantic_properties().always_include_semantics
-                    && incular_rendering::opacity_is_transparent(controller.as_ref().map_or(*alpha, OpacityController::opacity))
-        )
+        // Use this mount's snapshot: a late signal write can be waiting
+        // for the next frame, or already presented in a different view.
+        || (matches!(entry.widget.kind(), WidgetKind::Opacity { .. })
+            && !entry.widget.semantic_properties().always_include_semantics
+            && tree.renders.get(entry.render.0)
+                .and_then(|node| super::painting::effective_opacity(node.object.kind()))
+                .is_some_and(incular_rendering::opacity_is_transparent))
 }
 
 type TraversalSortKey<'a> = incular_semantics::SemanticsSortKeyRef<'a>;
