@@ -746,7 +746,7 @@ pub struct TextDiagnostics {
 
 /// Identity of a retained layout. Lookups borrow the text, so a hit copies
 /// nothing; only a pool insert takes an owned copy (`into_owned`).
-#[derive(Hash, PartialEq, Eq)]
+#[derive(Clone, Hash, PartialEq, Eq)]
 struct LayoutKey<'a> {
     text: Cow<'a, str>,
     family: FontFamily,
@@ -1599,13 +1599,13 @@ impl TextEngine {
         if document {
             return self.layout_document(text, style, options);
         }
-        let key = LayoutKey::new(text, style, options, self.generation);
+        let mut key = LayoutKey::new(text, style, options, self.generation);
         if let Some(layout) = self.cache.get(&key) {
             self.diagnostics.cache_hits += 1;
             return layout;
         }
         self.diagnostics.cache_misses += 1;
-        let (layout, reused) = self.shape_or_reuse(text, style, options);
+        let (layout, reused) = self.shape_or_reuse(text, style, options, &mut key);
         // `unwrapped` already serves a reused layout at every width it fits;
         // retaining it under this width too copied each label's text on
         // every resize.
@@ -1641,35 +1641,37 @@ impl TextEngine {
     /// Window resizes and flex measurement give labels new widths every
     /// frame; without this each such change reshaped every label.
     ///
+    /// `key` is the caller's key for `text` at this width, whose lookup just
+    /// missed. The width-free lookup reuses it with its width cleared rather
+    /// than building a second key, which cloned the style's shared font
+    /// names for every label on each resize; it is restored before returning.
+    ///
     /// Also returns whether the layout was reused from another width.
     fn shape_or_reuse(
         &mut self,
         text: &str,
         style: &TextStyle,
         options: TextLayoutOptions,
+        key: &mut LayoutKey<'_>,
     ) -> (Arc<TextLayout>, bool) {
-        let key = LayoutKey::new(
-            text,
-            style,
-            TextLayoutOptions {
-                max_width: None,
-                ..options
-            },
-            self.generation,
-        );
-        if let Some(layout) = self.unwrapped.get(&key)
-            && options
+        let width = key.width.take();
+        let reused = self.unwrapped.get(key).filter(|layout| {
+            options
                 .max_width
                 .is_none_or(|width| layout.metrics.size.width <= width)
-        {
+        });
+        let result = if let Some(layout) = reused {
             self.diagnostics.width_reuses += 1;
-            return (layout, true);
-        }
-        let layout = Arc::new(self.shape_and_wrap(text, style, options, &[]));
-        if width_independent(&layout, options) {
-            self.unwrapped.put(key, layout.clone());
-        }
-        (layout, false)
+            (layout, true)
+        } else {
+            let layout = Arc::new(self.shape_and_wrap(text, style, options, &[]));
+            if width_independent(&layout, options) {
+                self.unwrapped.put(key.clone(), layout.clone());
+            }
+            (layout, false)
+        };
+        key.width = width;
+        result
     }
 
     /// Grows the retained pool so `paragraphs` fit beside the base pool. A
@@ -1772,7 +1774,7 @@ impl TextEngine {
                 line_height,
                 overflowed,
             });
-            let key = LayoutKey::new(paragraph, style, paragraph_options, self.generation);
+            let mut key = LayoutKey::new(paragraph, style, paragraph_options, self.generation);
             let paragraph_layout = if let Some(existing) = self.cache.get(&key) {
                 self.diagnostics.parley_layouts_reused += 1;
                 self.diagnostics.cache_hits += 1;
@@ -1780,7 +1782,7 @@ impl TextEngine {
             } else {
                 self.diagnostics.paragraphs_reshaped += 1;
                 self.diagnostics.cache_misses += 1;
-                let (built, _) = self.shape_or_reuse(paragraph, style, paragraph_options);
+                let (built, _) = self.shape_or_reuse(paragraph, style, paragraph_options, &mut key);
                 self.cache.put(key, built.clone());
                 built
             };
