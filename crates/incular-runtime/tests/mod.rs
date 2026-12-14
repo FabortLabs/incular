@@ -4,6 +4,8 @@
 
 #[path = "accessibility_forest.rs"]
 mod accessibility_forest;
+#[path = "adaptive_cache.rs"]
+mod adaptive_cache;
 #[path = "advanced_input.rs"]
 mod advanced_input;
 #[path = "app_log.rs"]

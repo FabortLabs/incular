@@ -93,8 +93,7 @@ impl Application {
     /// still used by mounted widgets remain valid.
     pub fn handle_memory_pressure(&self) {
         root_asset_bundle().clear();
-        clear_shared_bundle_image_cache();
-        clear_shared_memory_image_cache();
+        self.pressure_ui_cache();
         self.memory_pressure_observers.notify();
     }
 
