@@ -277,6 +277,7 @@ impl WgpuRenderer {
                 }
             }
             DrawBatch::Images {
+                table,
                 image,
                 sampling,
                 clip,
@@ -290,6 +291,7 @@ impl WgpuRenderer {
                     if bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             image.hash(hasher);
+                            table.hash(hasher);
                             sampling.hash(hasher);
                             filter.is_some().hash(hasher);
                             if let Some(filter) = filter {

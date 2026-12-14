@@ -161,6 +161,14 @@ pub struct GpuCounters {
     /// validated against shared page generations on reclaim.
     pub local_glyph_page_bindings: u64,
     pub image_draw_calls: u64,
+    /// Image bind-group changes (including single-image and filtered draws).
+    pub image_binds: u64,
+    /// Draws indexing a native descriptor array and its static fallback.
+    pub indexed_image_draws: u64,
+    pub fixed_image_draws: u64,
+    /// Multi-image bindings built, and those currently retained.
+    pub image_table_creations: u64,
+    pub local_image_tables: u64,
     pub rounded_rect_instances: u64,
     pub gradient_instances: u64,
     pub gradient_draw_calls: u64,

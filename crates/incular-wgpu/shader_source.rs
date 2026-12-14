@@ -68,7 +68,10 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             return format!(
                 "const CONVEX_SCAN_POINTS = 8u;\n{base}\n{}\n{}\n{}",
                 include_str!("src/image_sampling.wgsl"),
-                include_str!("src/image_mitchell.wgsl"),
+                concat!(
+                    include_str!("src/image_single.wgsl"),
+                    include_str!("src/image_mitchell.wgsl")
+                ),
                 include_str!("src/convex_scan_coverage.wgsl")
             );
         }
@@ -76,7 +79,10 @@ pub fn with_shared_functions(name: &str, base: String) -> String {
             return format!(
                 "const CONVEX_SCAN_POINTS = 8u;\n{base}\n{}\n{}\n{}\n{}\n{}",
                 include_str!("src/image_sampling.wgsl"),
-                include_str!("src/image_mitchell.wgsl"),
+                concat!(
+                    include_str!("src/image_single.wgsl"),
+                    include_str!("src/image_mitchell.wgsl")
+                ),
                 include_str!("src/artistic_blend.wgsl"),
                 include_str!("src/color_filter_math.wgsl"),
                 include_str!("src/convex_scan_coverage.wgsl"),
@@ -211,4 +217,57 @@ pub fn with_slots(name: &str, base: String, native_d3d11: bool) -> String {
         "@group({group}) @binding({SLOT_TABLE_BINDING}) var<uniform> slot_table: array<vec4<f32>, 1024>;\n{}\n{base}",
         include_str!("src/slot_table.wgsl")
     )
+}
+
+/// Non-uniform descriptor indexing is optional. WebGL2 needs statically
+/// named resources instead, not a dynamically indexed sampler array.
+#[allow(
+    dead_code,
+    reason = "some shader checks only compile the single-image shaders"
+)]
+pub fn image_table(indexed: bool, web: bool) -> String {
+    use super::bind_layouts::IMAGE_VIEWS;
+    use std::fmt::Write;
+    let mut base = format!(
+        "const CONVEX_SCAN_POINTS = 8u;\n{}\n{}\n{}\n",
+        include_str!("src/shaders/image_shader.wgsl"),
+        include_str!("src/image_sampling.wgsl"),
+        include_str!("src/convex_scan_coverage.wgsl")
+    );
+    if indexed {
+        writeln!(
+            base,
+            "@group(0) @binding(0) var images: binding_array<texture_2d<f32>, {IMAGE_VIEWS}>;"
+        )
+        .unwrap();
+        base.push_str("fn read_image(input: Out, uv: vec2<f32>) -> vec4<f32> { return basic_image(input, uv, images[u32(input.sampling.y)]); }");
+    } else {
+        for i in 0..IMAGE_VIEWS {
+            writeln!(
+                base,
+                "@group(0) @binding({}) var image{i}: texture_2d<f32>;",
+                i + 2
+            )
+            .unwrap();
+        }
+        base.push_str("fn read_image(input: Out, uv: vec2<f32>) -> vec4<f32> { switch u32(input.sampling.y) {");
+        for i in 1..IMAGE_VIEWS {
+            writeln!(
+                base,
+                "case {i}u: {{ return basic_image(input, uv, image{i}); }}"
+            )
+            .unwrap();
+        }
+        base.push_str("default: { return basic_image(input, uv, image0); } } }");
+    }
+    let mut shader = with_soft_clip(
+        "image_shader",
+        with_slots("image_shader", base, false),
+        false,
+        web,
+    );
+    if indexed {
+        shader.insert_str(0, "enable wgpu_binding_array;\n");
+    }
+    shader
 }

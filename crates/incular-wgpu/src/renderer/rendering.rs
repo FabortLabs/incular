@@ -402,8 +402,14 @@ impl WgpuRenderer {
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
                 DrawBatch::Glyphs { clear, snapped, .. } => self.glyph_pipeline(*clear, *snapped),
-                DrawBatch::Images { filter, .. } => {
-                    if filter.is_some() {
+                DrawBatch::Images { filter, table, .. } => {
+                    if table.is_some() {
+                        &self
+                            .table_pipeline
+                            .as_ref()
+                            .expect("table supported")
+                            .pipeline
+                    } else if filter.is_some() {
                         &self.filtered_image_pipeline
                     } else {
                         &self.image_pipeline
@@ -698,6 +704,7 @@ impl WgpuRenderer {
                     text_draw_calls += 1;
                 }
                 DrawBatch::Images {
+                    table,
                     image,
                     sampling,
                     instances,
@@ -707,7 +714,39 @@ impl WgpuRenderer {
                     let start = image_offset;
                     image_offset +=
                         (instances.len() * std::mem::size_of::<GpuImageInstance>()) as u64;
-                    if let Some(filter) = filter {
+                    if let Some(key) = table {
+                        let table_pipeline = self.table_pipeline.as_ref().expect("table supported");
+                        pass.set_pipeline(table_pipeline.pipeline.get_for(stenciled)?);
+                        #[cfg(incular_d3d11)]
+                        let _ = key; // D3D11 never selects a table pipeline.
+                        #[cfg(not(incular_d3d11))]
+                        {
+                            // Create only visible bindings, never an unbounded
+                            // map of all combinations. Wgpu retains every group
+                            // already recorded, even if replaced mid-pass.
+                            const MAX_TABLES: usize = 64;
+                            if self.image_tables.len() >= MAX_TABLES
+                                && !self.image_tables.contains_key(key)
+                            {
+                                self.image_tables.clear();
+                            }
+                            let group = self.image_tables.entry(*key).or_insert_with(|| {
+                                self.counters.image_table_creations += 1;
+                                table_pipeline.bind(
+                                    &self.device,
+                                    &self.image_cache,
+                                    &self.image_samplers[&ImageSampling::Linear],
+                                    key,
+                                )
+                            });
+                            pass.set_bind_group(0, &*group, &[]);
+                        }
+                        if table_pipeline.indexed {
+                            self.counters.indexed_image_draws += 1;
+                        } else {
+                            self.counters.fixed_image_draws += 1;
+                        }
+                    } else if let Some(filter) = filter {
                         pass.set_pipeline(self.filtered_image_pipeline.get_for(stenciled)?);
                         pass.set_bind_group(0, &filter.binding, &[]);
                     } else {
@@ -725,6 +764,7 @@ impl WgpuRenderer {
                     pass.draw(0..6, 0..instances.len() as u32);
                     draw_calls += 1;
                     self.counters.draw_breakdown.images += 1;
+                    self.counters.image_binds += 1;
                     self.counters.image_draw_calls += 1;
                 }
                 DrawBatch::RoundedRects {
