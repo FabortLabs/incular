@@ -129,6 +129,24 @@ impl SlotTable {
             .max()
     }
 
+    /// Next useful presentation for an independently driven scene. Sleep
+    /// through gaps, but never skip an endpoint (including a delayed jump).
+    #[must_use]
+    pub fn next_animation_tick(&self, now: Instant, cadence: Duration) -> Option<Instant> {
+        self.animations
+            .iter()
+            .flatten()
+            .filter_map(|animation| {
+                let timing = animation.timing;
+                let end = timing.end();
+                (end > now).then(|| {
+                    let start = now.max(timing.start);
+                    start + cadence.min(end.saturating_duration_since(start))
+                })
+            })
+            .min()
+    }
+
     /// Whether some slot still changes after `now`, so a frame drawn at
     /// `now` does not show the table at rest.
     #[must_use]

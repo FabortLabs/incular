@@ -53,6 +53,7 @@ pub struct HostSurface {
     metrics: WindowMetrics,
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<CompositorLink>,
+    animations_suspended: bool,
     requests: FrameRequests,
     previous_start: Option<Instant>,
     /// Copied into every frame's requests: see `set_draw_attribution`.
@@ -117,7 +118,7 @@ impl DerefMut for RendererGuard<'_> {
 /// right after it (on whichever thread rendered it).
 #[derive(Debug)]
 pub(crate) struct Rendered {
-    result: Result<FrameOutcome, RendererError>,
+    pub(crate) result: Result<FrameOutcome, RendererError>,
     gpu: Option<GpuFrameTimings>,
     capture: Option<Result<CapturedFrame, String>>,
     sources: Vec<DrawSource>,
@@ -202,6 +203,7 @@ impl HostSurface {
             metrics,
             #[cfg(not(target_arch = "wasm32"))]
             compositor: None,
+            animations_suspended: false,
             requests: FrameRequests::default(),
             previous_start: None,
             draw_attribution: false,
@@ -249,7 +251,10 @@ impl HostSurface {
     /// a window with frames in flight is not idle.
     #[must_use]
     pub fn idle_renderer(&self) -> Option<RendererGuard<'_>> {
-        (self.in_flight == 0).then(|| self.renderer())
+        if self.in_flight != 0 {
+            return None;
+        }
+        self.renderer.try_lock().ok().map(RendererGuard)
     }
 
     /// Frames queued on the compositor thread or presenting there.
@@ -295,14 +300,29 @@ impl HostSurface {
         self.in_flight < PIPELINE_DEPTH
     }
 
+    /// Stop replaying timed scenes while a window cannot present. Resume
+    /// only authorizes a *new* submission; a hidden scene is never revived.
+    /// Ordinary UI frames (including explicit captures) remain available.
+    pub fn suspend_animations(&mut self, suspended: bool) {
+        self.animations_suspended = suspended;
+        #[cfg(not(target_arch = "wasm32"))]
+        if suspended && let Some(link) = &mut self.compositor {
+            link.cancel();
+        }
+    }
+
     /// Applies a new native surface size and scale factor.
     pub fn resize(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
         let metrics = WindowMetrics::new(size, scale_factor);
         let metrics_changed = self.metrics != metrics;
-        let mut renderer = self.renderer();
+        let mut renderer = RendererGuard(lock(&self.renderer));
         let surface_size_changed = renderer.physical_size() != size;
         if !metrics_changed && !surface_size_changed {
             return ResizeOutcome::default();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(link) = &mut self.compositor {
+            link.cancel();
         }
         if surface_size_changed {
             renderer.resize(size);
@@ -350,13 +370,14 @@ impl HostSurface {
         requests.deadline = started.checked_add(cadence - cadence / 8);
         requests.draw_attribution = self.draw_attribution;
         #[cfg(not(target_arch = "wasm32"))]
-        let list = match &self.compositor {
+        let list = match &mut self.compositor {
             Some(compositor) => match compositor.submit(
                 self.id,
                 &self.renderer,
                 list,
                 self.metrics.scale_factor,
                 requests,
+                (!self.animations_suspended).then_some(cadence),
             ) {
                 Ok(()) => {
                     self.in_flight += 1;
@@ -392,6 +413,20 @@ impl HostSurface {
             self.id,
             "completion for another window"
         );
+        if completion.is_replay_failure() {
+            // No UI frame, profiling record or simulation waiter belongs to
+            // a replay. Only pacing/error reporting belongs to the shell.
+            return match completion.into_rendered().result {
+                Ok(outcome) => {
+                    self.retry.note_outcome(&outcome, Instant::now());
+                    PresentOutcome::Skipped
+                }
+                Err(error) => {
+                    self.retry.note_failed();
+                    PresentOutcome::Failed(error)
+                }
+            };
+        }
         self.in_flight = self.in_flight.saturating_sub(1);
         self.settle_rendered(application, completion.into_rendered())
     }
@@ -469,6 +504,7 @@ impl HostSurface {
 
 impl Drop for HostSurface {
     fn drop(&mut self) {
+        self.suspend_animations(true);
         // Drop the renderer here, on the owning thread, after any frame the
         // compositor is rendering for it; frames still queued find the slot
         // empty and are discarded.

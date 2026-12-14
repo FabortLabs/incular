@@ -97,6 +97,8 @@ fn queued_frames_settle_in_order_and_fill_a_two_frame_pipeline() {
     }
     assert!(surface.idle_renderer().is_some());
     assert!(compositor.take_completion().is_none());
+    drop(surface);
+    finish(compositor, wakes);
 }
 
 #[test]
@@ -167,20 +169,65 @@ fn a_closed_surface_discards_its_queued_frames() {
         compositor.take_completion().is_none(),
         "the closed surface's frames were discarded, not rendered"
     );
+    drop(open);
+    finish(compositor, wake_entered);
 }
 
 #[test]
 fn the_environment_variable_keeps_presentation_inline() {
-    // SAFETY: this test binary runs tests on one thread (.cargo/config.toml),
-    // and no other test reads the variable.
-    unsafe { std::env::set_var(COMPOSITOR_THREAD_ENV, "0") };
-    assert!(Compositor::from_env(|| {}).is_none());
-    assert!(Compositor::from_env_coalesced(|| {}).is_none());
-    // SAFETY: as above.
-    unsafe { std::env::set_var(COMPOSITOR_THREAD_ENV, "1") };
-    assert!(Compositor::from_env(|| {}).is_some());
-    // SAFETY: as above.
-    unsafe { std::env::remove_var(COMPOSITOR_THREAD_ENV) };
+    // Never mutate process-wide environ while driver or compositor
+    // threads may still be reading it, even in a serial test harness.
+    const PROBE: &str = "INCULAR_TEST_COMPOSITOR_PROBE";
+    if let Ok(value) = std::env::var(PROBE) {
+        let enabled = value == "1";
+        for coalesced in [false, true] {
+            let (send, events) = mpsc::channel();
+            let wake = move || {
+                let _ = send.send(());
+            };
+            let worker = if coalesced {
+                Compositor::from_env_coalesced(wake)
+            } else {
+                Compositor::from_env(wake)
+            };
+            assert_eq!(worker.is_some(), enabled);
+            if let Some(worker) = worker {
+                finish(worker, events);
+            }
+        }
+        println!("compositor probe finished");
+        return;
+    }
+    for value in ["0", "1"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(PROBE, value)
+            .env(COMPOSITOR_THREAD_ENV, value)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("compositor probe finished"),
+            "{output:?}"
+        );
+    }
+}
+
+/// Wait for callback destruction, not just the exit notification. This is a
+/// test fence, never a UI-thread join in a production destructor.
+fn finish(worker: Compositor, events: Receiver<()>) {
+    drop(worker);
+    loop {
+        match events.recv_timeout(Duration::from_secs(2)) {
+            Ok(()) => continue,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return,
+            Err(mpsc::RecvTimeoutError::Timeout) => panic!("worker failed to exit"),
+        }
+    }
 }
 
 /// One glyph just below the target, produced by real text layout.
@@ -265,6 +312,8 @@ fn compositor_yields_to_queued_frames_and_resumes_when_the_queue_drains() {
         counts.glyphs_prefetched, 1,
         "only the final frame had spare time"
     );
+    drop(surface);
+    finish(compositor, wakes);
 }
 
 /// Hold the UI out of the drain until the worker has finished every job.
@@ -353,6 +402,8 @@ fn wake_bursts(coalesced: bool) -> Option<usize> {
         assert_eq!(settled, 8);
         assert!(surfaces.iter().all(|s| s.frames_in_flight() == 0));
     }
+    drop(surfaces);
+    finish(compositor, events);
     Some(posts)
 }
 
@@ -425,6 +476,8 @@ fn draining_during_a_wake_and_refilling_the_pipeline_never_strands_a_frame() {
     }
     assert_eq!(settled, submitted);
     assert!(surface.idle_renderer().is_some());
+    drop(surface);
+    finish(compositor, events);
 }
 
 #[test]
@@ -460,4 +513,379 @@ fn a_dropped_completion_receiver_still_gets_the_workers_exit_wake() {
         events.recv_timeout(TIMEOUT),
         Err(mpsc::RecvTimeoutError::Disconnected)
     );
+}
+
+mod autonomous {
+    use super::*;
+    use incular_core::{Offset, Rect, Transform, time::Instant};
+    use incular_rendering::{LayerTree, PaintCommand, SlotCurve, SlotTiming};
+    use incular_wgpu::FrameOutcome;
+
+    fn timed(fade: bool, timing: SlotTiming) -> DisplayList {
+        timed_scene(fade, timing, false)
+    }
+
+    fn timed_scene(fade: bool, timing: SlotTiming, layer_image: bool) -> DisplayList {
+        let mut tree = LayerTree::new();
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(2., 4.));
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color: Color::rgba(235, 20, 10, 255),
+        });
+        if layer_image {
+            let mut source = LayerTree::new();
+            let root = source.create_transform(Transform::IDENTITY);
+            let picture = source.create_picture(list, bounds);
+            source.set_children(root, vec![picture]);
+            source.set_root(root);
+            let image = source
+                .record_offset_layer_for_image(root, bounds, 1.)
+                .unwrap();
+            list = DisplayList::new();
+            list.push(PaintCommand::LayerImage {
+                image: std::sync::Arc::new(image),
+                destination: bounds,
+            });
+        }
+        let picture = tree.create_picture(list, bounds);
+        let layer = if fade {
+            tree.create_opacity(0.2)
+        } else {
+            tree.create_transform(Transform::IDENTITY)
+        };
+        tree.set_children(layer, vec![picture]);
+        tree.set_root(layer);
+        let _ = tree.flatten();
+        if fade {
+            assert!(tree.animate_opacity(layer, 0.8, timing));
+        } else {
+            assert!(tree.animate_transform(
+                layer,
+                Transform::translation(Offset::new(2., 0.)),
+                timing
+            ));
+        }
+        let scene = tree.flatten();
+        assert!(scene.revision().is_some());
+        assert_eq!(
+            scene.slot_table().unwrap().animations_end(),
+            Some(timing.end())
+        );
+        scene
+    }
+
+    fn frames(surface: &HostSurface) -> u64 {
+        surface
+            .renderer()
+            .window_gpu_state()
+            .presentation()
+            .presented_frames
+    }
+
+    fn wait_until(target: Instant) {
+        std::thread::sleep(target.saturating_duration_since(Instant::now()));
+    }
+
+    fn capture(gpu: &mut WgpuRenderer, scene: &DisplayList) -> Vec<u8> {
+        gpu.request_capture();
+        assert!(matches!(
+            gpu.render(scene, 1.),
+            Ok(FrameOutcome::Presented(_))
+        ));
+        gpu.take_capture().unwrap().unwrap().rgba8
+    }
+
+    #[test]
+    fn two_windows_keep_presenting_while_the_ui_does_not_drain() {
+        let Some(mut first) = renderer("independent animation clocks") else {
+            return;
+        };
+        let mut second = pollster::block_on(WgpuRenderer::new_headless_with_shared(
+            first.shared_context(),
+        ))
+        .unwrap();
+        let mut app = application();
+        let second_id = app
+            .open_window(
+                incular_platform::WindowOptions::default(),
+                Widget::box_(Size::new(4., 4.), Color::WHITE),
+            )
+            .unwrap()
+            .id();
+        let (send, events) = mpsc::channel();
+        let Some(mut worker) = Compositor::from_env_coalesced(move || {
+            let _ = send.send(());
+        }) else {
+            return;
+        };
+        // Warm pipelines before measuring the UI gap.
+        for (gpu, fade) in [(&mut first, false), (&mut second, true)] {
+            gpu.resize(metrics().physical_size);
+            let _ = capture(
+                gpu,
+                &timed(fade, SlotTiming::linear(Instant::now(), TIMEOUT)),
+            );
+        }
+        let mut surfaces = [
+            HostSurface::threaded(app.primary_window(), first, metrics(), &worker),
+            HostSurface::threaded(second_id, second, metrics(), &worker),
+        ];
+        let start = Instant::now() + Duration::from_millis(80);
+        let timing = SlotTiming {
+            start,
+            duration: Duration::from_millis(1250),
+            curve: SlotCurve::Cubic {
+                x1: 0.25,
+                y1: 0.1,
+                x2: 0.25,
+                y2: 1.,
+            },
+        };
+        let scenes = [timed(false, timing), timed(true, timing)];
+        for (surface, scene) in surfaces.iter_mut().zip(&scenes) {
+            surface.request_capture();
+            assert!(matches!(
+                surface.present(&mut app, scene.clone()),
+                PresentOutcome::Queued
+            ));
+        }
+        // No UI polling, redraw, submission or settlement through the end.
+        wait_until(timing.end() + Duration::from_millis(250));
+        let counts = surfaces.each_ref().map(|surface| frames(surface) - 1);
+        eprintln!(
+            "One submission/window, 1250 ms motion, UI drain blocked: {counts:?} presentations"
+        );
+        for (surface, scene) in surfaces.iter().zip(&scenes) {
+            assert_eq!(surface.frames_in_flight(), 1);
+            assert!(
+                surface.renderer().take_capture().is_none(),
+                "the submitted capture belongs to its completion"
+            );
+            assert!(
+                matches!(
+                    surface.renderer().render(scene, 1.),
+                    Ok(FrameOutcome::Unchanged)
+                ),
+                "endpoint already presented"
+            );
+        }
+        assert!(counts.iter().all(|count| (3..=76).contains(count)));
+        std::thread::sleep(Duration::from_millis(60));
+        assert_eq!(
+            counts,
+            surfaces.each_ref().map(|surface| frames(surface) - 1)
+        );
+        assert_eq!(events.try_iter().count(), 1);
+        for surface in &mut surfaces {
+            let completion = worker.take_completion().unwrap();
+            assert_eq!(completion.window(), surface.id());
+            assert!(matches!(
+                surface.settle(&mut app, completion),
+                PresentOutcome::Presented { .. }
+            ));
+            assert_eq!(surface.frames_in_flight(), 0);
+        }
+        assert!(worker.take_completion().is_none());
+        drop(surfaces);
+        finish(worker, events);
+    }
+
+    #[test]
+    fn delayed_endpoint_matches_inline_pixels_even_after_pressure() {
+        let Some(mut gpu) = renderer("delayed endpoint") else {
+            return;
+        };
+        gpu.resize(metrics().physical_size);
+        let mut app = application();
+        let (mut worker, wakes) = compositor();
+        let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &worker);
+        for fade in [false, true] {
+            // Compile the paths before starting the delayed jump.
+            let _ = capture(
+                &mut surface.renderer(),
+                &timed(fade, SlotTiming::linear(Instant::now(), TIMEOUT)),
+            );
+            let before = frames(&surface);
+            let start = Instant::now() + Duration::from_millis(650);
+            let timing = SlotTiming::linear(start, Duration::ZERO);
+            let scene = timed(fade, timing);
+            let slots = scene.slot_table().unwrap();
+            assert_eq!(
+                slots.next_animation_tick(Instant::now(), Duration::from_millis(10)),
+                Some(start)
+            );
+            assert_eq!(
+                slots.next_animation_tick(start, Duration::from_millis(10)),
+                None
+            );
+            let _ = surface.present(&mut app, scene.clone());
+            wakes.recv_timeout(TIMEOUT).unwrap();
+            // An application screenshot requested now must survive the
+            // intervening autonomous tick and force the next UI frame.
+            surface.request_capture();
+            {
+                let mut gpu = surface.renderer();
+                let shared = gpu.shared_context();
+                assert!(shared.trim_memory_pressure([&mut *gpu]));
+                // Tap the next actual worker draw, not a newly submitted UI
+                // capture. It must be the sole delayed endpoint.
+                gpu.request_capture();
+            }
+            wait_until(start + Duration::from_millis(80));
+            assert_eq!(frames(&surface) - before, 2);
+            let pixels = surface.renderer().take_capture().unwrap().unwrap().rgba8;
+            let expected = capture(&mut surface.renderer(), &scene);
+            assert_eq!(pixels, expected);
+            assert_ne!(&pixels[..4], &pixels[12..16], "a visible half-window");
+            assert!(matches!(
+                surface.settle(&mut app, worker.take_completion().unwrap()),
+                PresentOutcome::Presented { .. }
+            ));
+            assert!(worker.take_completion().is_none());
+            for capture_due in [true, false] {
+                let _ = surface.present(&mut app, scene.clone());
+                let outcome = surface.settle(&mut app, next_completion(&mut worker, &wakes));
+                if capture_due {
+                    assert!(matches!(outcome, PresentOutcome::Presented { .. }));
+                } else {
+                    assert!(matches!(outcome, PresentOutcome::Unchanged));
+                }
+            }
+        }
+        drop(surface);
+        finish(worker, wakes);
+    }
+
+    #[test]
+    fn replacement_suspension_resize_and_shutdown_revoke_old_deadlines() {
+        let Some(mut gpu) = renderer("cancel animation") else {
+            return;
+        };
+        gpu.resize(metrics().physical_size);
+        let mut app = application();
+        let (mut worker, wakes) = compositor();
+        let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &worker);
+        for case in 0..4 {
+            let timing = SlotTiming::linear(Instant::now(), TIMEOUT);
+            let _ = surface.present(&mut app, timed(false, timing));
+            let completion = next_completion(&mut worker, &wakes);
+            let _ = surface.settle(&mut app, completion);
+            match case {
+                0 => {
+                    let _ = surface.present(&mut app, DisplayList::new());
+                    let _ = surface.settle(&mut app, next_completion(&mut worker, &wakes));
+                }
+                1 => surface.suspend_animations(true),
+                2 => surface.suspend_animations(false), // submitted while hidden
+                _ => assert!(surface.resize(metrics().physical_size, 2.).metrics_changed),
+            }
+            let count = frames(&surface);
+            std::thread::sleep(Duration::from_millis(70));
+            assert_eq!(frames(&surface), count, "case {case}");
+            assert!(worker.take_completion().is_none());
+        }
+        let _ = surface.present(
+            &mut app,
+            timed(true, SlotTiming::linear(Instant::now() + TIMEOUT, TIMEOUT)),
+        );
+        let _ = surface.settle(&mut app, next_completion(&mut worker, &wakes));
+        let _ = wakes.try_iter().count();
+        drop(surface);
+        finish(worker, wakes);
+    }
+
+    #[test]
+    fn external_layer_images_and_inline_hosts_need_explicit_submissions() {
+        let Some(mut gpu) = renderer("UI-owned scene") else {
+            return;
+        };
+        gpu.resize(metrics().physical_size);
+        let mut app = application();
+        let (mut worker, events) = compositor();
+        let mut other =
+            pollster::block_on(WgpuRenderer::new_headless_with_shared(gpu.shared_context()))
+                .unwrap();
+        other.resize(metrics().physical_size);
+        let mut inline = HostSurface::new(app.primary_window(), other, metrics());
+        let mut threaded = HostSurface::threaded(app.primary_window(), gpu, metrics(), &worker);
+        let timing = SlotTiming::linear(Instant::now(), TIMEOUT);
+        let scene = timed_scene(false, timing, true);
+        assert!(scene.has_layer_images());
+        let _ = threaded.present(&mut app, scene);
+        let _ = threaded.settle(&mut app, next_completion(&mut worker, &events));
+        let _ = inline.present(&mut app, timed(false, timing));
+        std::thread::sleep(Duration::from_millis(70));
+        assert_eq!((frames(&threaded), frames(&inline)), (1, 1));
+        drop(threaded);
+        finish(worker, events);
+    }
+
+    #[test]
+    fn closing_during_a_blocked_wake_does_not_join_the_callback() {
+        let Some(mut gpu) = renderer("blocked callback") else {
+            return;
+        };
+        gpu.resize(metrics().physical_size);
+        let mut app = application();
+        let (post, events) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let first = std::cell::Cell::new(true);
+        let worker = Compositor::new(move || {
+            let _ = post.send(());
+            if first.replace(false) {
+                let _ = blocked.recv_timeout(TIMEOUT);
+            }
+        })
+        .unwrap();
+        let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &worker);
+        let _ = surface.present(
+            &mut app,
+            timed(false, SlotTiming::linear(Instant::now(), TIMEOUT)),
+        );
+        events.recv_timeout(TIMEOUT).unwrap();
+        // No draining, and no further UI activity until shutdown.
+        drop(surface);
+        drop(worker);
+        release
+            .send(())
+            .expect("drop did not wait for the callback");
+        events.recv_timeout(TIMEOUT).expect("worker exit wake");
+        assert_eq!(
+            events.recv_timeout(TIMEOUT),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        );
+    }
+
+    #[test]
+    fn unavailable_replay_parks_without_stealing_ui_bookkeeping() {
+        let Some(mut gpu) = renderer("unconfigured replay") else {
+            return;
+        };
+        gpu.resize(metrics().physical_size);
+        let mut app = application();
+        let (mut worker, wakes) = compositor();
+        let mut surface = HostSurface::threaded(app.primary_window(), gpu, metrics(), &worker);
+        let _ = surface.present(
+            &mut app,
+            timed(true, SlotTiming::linear(Instant::now(), TIMEOUT)),
+        );
+        let _ = surface.settle(&mut app, next_completion(&mut worker, &wakes));
+        // Simulate a surface becoming unavailable beneath the host.
+        surface.renderer().resize(PhysicalSize::new(0, 0));
+        let failure = next_completion(&mut worker, &wakes);
+        assert!(failure.is_replay_failure());
+        assert!(matches!(
+            surface.settle(&mut app, failure),
+            PresentOutcome::Skipped
+        ));
+        assert!(!surface.retry().attempt_due(Instant::now() + TIMEOUT));
+        assert_eq!(surface.frames_in_flight(), 0);
+        std::thread::sleep(Duration::from_millis(70));
+        assert!(worker.take_completion().is_none());
+        assert!(surface.resize(metrics().physical_size, 1.).redraw);
+        assert!(surface.retry().attempt_due(Instant::now()));
+        drop(surface);
+        finish(worker, wakes);
+    }
 }
