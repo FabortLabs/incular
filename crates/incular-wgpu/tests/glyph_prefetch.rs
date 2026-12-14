@@ -367,19 +367,25 @@ mod images {
     use incular_wgpu::{PrefetchBudget, WgpuRenderer};
 
     fn list() -> (LayerTree, LayerId, Vec<ImageHandle>) {
+        with_rows(|_, _, _| {})
+    }
+
+    fn with_rows(
+        mut change: impl FnMut(u8, &mut DisplayList, &mut ImageHandle),
+    ) -> (LayerTree, LayerId, Vec<ImageHandle>) {
         let mut tree = LayerTree::new();
         let mut images = Vec::new();
-        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.));
-        let rows = (0..18)
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 19.));
+        let rows = (0..80)
             .map(|i| {
-                let side = if i == 2 { 128 } else { 32 };
+                let side = if i == 2 { 384 } else { 32 };
                 let image = ImageHandle::from_rgba8(
                     side,
                     side,
-                    [i * 10, 23, 87, 255].repeat((side * side) as usize),
+                    [i * 3, 23, 87, 255].repeat((side * side) as usize),
                 )
                 .unwrap();
-                images.push(image.clone());
+                let mut handle = image.clone();
                 let mut list = DisplayList::new();
                 list.push(PaintCommand::Image {
                     image,
@@ -396,6 +402,8 @@ mod images {
                     is_anti_alias: false,
                     opacity: 1.,
                 });
+                change(i, &mut list, &mut handle);
+                images.push(handle);
                 let picture = tree.create_picture(list, bounds);
                 let row = tree
                     .create_transform(Transform::translation(Offset::new(0., 20. * f32::from(i))));
@@ -496,5 +504,272 @@ mod images {
                 .all(|img| shared.image_resource_identity(img.id()).is_none())
         );
         assert_eq!(shared.image_eviction_revision(), revision);
+    }
+
+    #[test]
+    fn approaching_mixed_picture_prepares_image_and_mesh_for_another_view() {
+        use incular_rendering::{VertexMode, Vertices};
+        let Some(mut gpu) = super::renderer::renderer() else {
+            return;
+        };
+        let shared = gpu.shared_context();
+        let mut other =
+            pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+        let Some(mut cold) = super::renderer::renderer() else {
+            return;
+        };
+        for r in [&mut gpu, &mut other, &mut cold] {
+            r.resize(PhysicalSize::new(40, 40));
+        }
+        let mut tree = LayerTree::new();
+        let mut text = TextEngine::new();
+        let glyphs = layout(&mut text, "Q", 14.);
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 19.));
+        let image =
+            ImageHandle::from_rgba8(256, 192, [16, 179, 37, 255].repeat(256 * 192)).unwrap();
+        let rows = (0..40)
+            .map(|i| {
+                let mut list = DisplayList::new();
+                list.push(PaintCommand::Rect {
+                    rect: bounds,
+                    color: Color::BLACK,
+                });
+                if i == 19 {
+                    list.push(PaintCommand::Image {
+                        image: image.clone(),
+                        source: Rect::from_origin_size(Offset::ZERO, Size::new(256., 192.)),
+                        destination: bounds,
+                        sampling: ImageSampling::LinearPrecise,
+                        is_anti_alias: true,
+                        opacity: 1.,
+                    });
+                    list.push(PaintCommand::SolidVertices {
+                        vertices: Vertices::new(
+                            VertexMode::Triangles,
+                            &[Offset::ZERO, Offset::new(12., 0.), Offset::new(0., 14.)],
+                            None,
+                        )
+                        .unwrap(),
+                        color: Color::rgba(190, 10, 20, 255),
+                    });
+                    list.push(PaintCommand::GlyphRun {
+                        run: Arc::new(first_run(&glyphs).clone()),
+                        color: Color::BLACK,
+                    });
+                }
+                let pic = tree.create_picture(list, bounds);
+                let row =
+                    tree.create_transform(Transform::translation(Offset::new(0., i as f32 * 20.)));
+                tree.set_children(row, vec![pic]);
+                row
+            })
+            .collect();
+        let offset = |row: f32| Transform::translation(Offset::new(0., -row * 20.));
+        let scroll = tree.create_transform(offset(21.));
+        tree.set_children(scroll, rows);
+        let clip = tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)));
+        tree.set_children(clip, vec![scroll]);
+        tree.set_root(clip);
+        let late = PrefetchBudget::until(incular_core::time::Instant::now());
+        let initial = tree.flatten();
+        for r in [&mut gpu, &mut cold] {
+            r.render_with_budget(&initial, 1., late).unwrap();
+        }
+        tree.update_transform(scroll, offset(20.));
+        let near = tree.flatten();
+        gpu.render_with_budget(&near, 1., super::renderer::generous_budget())
+            .unwrap();
+        cold.render_with_budget(&near, 1., late).unwrap();
+        // Wait here, never in production. Startup compiles path and convex,
+        // only this approaching picture requests the third (vertex) variant.
+        let wait = |r: &WgpuRenderer, count| {
+            let start = std::time::Instant::now();
+            while r.counters().path_pipeline_creations < count
+                && start.elapsed() < std::time::Duration::from_secs(3)
+            {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        wait(&other, 3);
+        wait(&cold, 2);
+        tree.update_transform(scroll, offset(19.));
+        let reveal = tree.flatten();
+        let draw = |r: &mut WgpuRenderer| {
+            let before = r.counters();
+            r.request_capture();
+            r.render_with_budget(&reveal, 1., late).unwrap();
+            let pixels = r.take_capture().unwrap().unwrap().rgba8;
+            let after = r.counters();
+            (
+                pixels,
+                (
+                    after.texture_upload_bytes - before.texture_upload_bytes,
+                    after.glyph_cache_misses - before.glyph_cache_misses,
+                    after.path_pipeline_creations - before.path_pipeline_creations,
+                ),
+            )
+        };
+        let (actual, warm) = draw(&mut other);
+        let (expected, baseline) = draw(&mut cold);
+        eprintln!("reveal bytes/masks/mesh compilations: idle={warm:?}, expired={baseline:?}");
+        assert!(
+            actual == expected
+                && actual.as_chunks::<4>().0.iter().any(|p| p[1] > 100)
+                && actual.as_chunks::<4>().0.iter().any(|p| p[0] > 100)
+        );
+        assert!(baseline.0 >= 256 * 192 * 4);
+        assert_eq!((baseline.1, baseline.2), (1, 1));
+        assert_eq!(warm, (0, 0, 0));
+    }
+
+    #[test]
+    fn large_uploads_resume_in_order_and_pressure_pauses_both_views() {
+        let Some(mut gpu) = super::renderer::renderer() else {
+            return;
+        };
+        let shared = gpu.shared_context();
+        let mut other =
+            pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+        gpu.resize(PhysicalSize::new(40, 40));
+        other.resize(PhysicalSize::new(40, 40));
+        let (mut tree, scroll, images) = with_rows(|i, list, handle| {
+            if !(5..=13).contains(&i) {
+                return;
+            }
+            *handle = ImageHandle::from_rgba8(300, 300, [i, 83, 192, 255].repeat(90000)).unwrap();
+            let command = PaintCommand::Image {
+                image: handle.clone(),
+                source: Rect::from_origin_size(Offset::ZERO, Size::new(300., 300.)),
+                destination: Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)),
+                sampling: ImageSampling::Nearest,
+                is_anti_alias: false,
+                opacity: 1.,
+            };
+            *list = DisplayList::new();
+            list.push(command.clone());
+            list.push(command);
+        });
+        let resident = |i: usize| shared.image_resource_identity(images[i].id()).is_some();
+        let position = |y| Transform::translation(Offset::new(0., y));
+        tree.update_transform(scroll, position(-180.));
+        let expired = PrefetchBudget::until(incular_core::time::Instant::now());
+        let idle = super::renderer::generous_budget;
+        gpu.render_with_budget(&tree.flatten(), 1., expired)
+            .unwrap();
+        tree.update_transform(scroll, position(-160.));
+        let scene = tree.flatten();
+        gpu.render_with_budget(&scene, 1., expired).unwrap();
+        let revision = shared.image_eviction_revision();
+        let before = gpu.counters().texture_upload_bytes;
+        gpu.render_with_budget(&scene, 1., idle()).unwrap();
+        assert!(resident(6) && !resident(5) && !resident(11));
+        assert_eq!(gpu.counters().texture_upload_bytes - before, 360000);
+        gpu.render_with_budget(&scene, 1., idle()).unwrap();
+        assert!(resident(5));
+        assert_eq!(gpu.counters().texture_upload_bytes - before, 720000);
+        assert_eq!(shared.image_eviction_revision(), revision);
+        assert!(shared.trim_memory_pressure([&mut gpu, &mut other]));
+        for _ in 0..2 {
+            // Force a visible draw: an unchanged frame can retain its
+            // old output without repopulating even the visible textures.
+            other.request_capture();
+            other.render_with_budget(&scene, 1., idle()).unwrap();
+            assert!(
+                other
+                    .take_capture()
+                    .unwrap()
+                    .unwrap()
+                    .rgba8
+                    .iter()
+                    .any(|&v| v != 0)
+            );
+            for _ in 1..30 {
+                other.render_with_budget(&scene, 1., idle()).unwrap();
+            }
+            assert!(resident(8));
+            assert!(!resident(6));
+            assert!(shared.trim_memory_pressure([&mut gpu, &mut other]));
+        }
+        for _ in 0..60 {
+            gpu.render_with_budget(&scene, 1., idle()).unwrap();
+        }
+        assert!(!resident(6));
+        other.render_with_budget(&scene, 1., idle()).unwrap();
+        assert!(resident(6));
+    }
+
+    #[test]
+    fn tinted_encoded_sprite_reuses_filter_pipeline_and_original_decode() {
+        use incular_rendering::BlendMode;
+        let Some(mut gpu) = super::renderer::renderer() else {
+            return;
+        };
+        let Some(mut cold) = super::renderer::renderer() else {
+            return;
+        };
+        let (mut tree, scroll, images) = with_rows(|i, list, handle| {
+            if i != 2 {
+                return;
+            }
+            *handle = ImageHandle::from_bytes(include_bytes!(
+                "../../incular-image/tests/fixtures/webp_still.webp"
+            ))
+            .unwrap();
+            let decoded = handle.decoded();
+            *list = DisplayList::new();
+            list.push(PaintCommand::TintedAtlasSprite {
+                image: handle.clone(),
+                source: Rect::from_origin_size(
+                    Offset::ZERO,
+                    Size::new(decoded.width() as f32, decoded.height() as f32),
+                ),
+                destination: Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.)),
+                opacity: 1.,
+                sampling: ImageSampling::LinearClamped,
+                color: Color::rgba(120, 77, 255, 255),
+                mode: BlendMode::SrcIn,
+            });
+        });
+        let scene = tree.flatten();
+        let late = PrefetchBudget::until(incular_core::time::Instant::now());
+        cold.render_with_budget(&scene, 1., late).unwrap();
+        gpu.render_with_budget(&scene, 1., super::renderer::generous_budget())
+            .unwrap();
+        let shared = gpu.shared_context();
+        let prepared = shared.image_resource_identity(images[2].id()).unwrap();
+        let start = std::time::Instant::now();
+        // A table-capable renderer can already own both single-image and
+        // descriptor-array pipelines. Wait for the one additional filtered
+        // variant relative to the identical scene with speculation disabled.
+        let expected_pipelines = cold.counters().image_pipeline_creations + 1;
+        while gpu.counters().image_pipeline_creations != expected_pipelines {
+            assert!(start.elapsed() < std::time::Duration::from_secs(10));
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        tree.update_transform(scroll, Transform::translation(Offset::new(0., -20.)));
+        let reveal = tree.flatten();
+        let draw = |r: &mut WgpuRenderer| {
+            let before = r.counters();
+            r.request_capture();
+            r.render_with_budget(&reveal, 1., late).unwrap();
+            let after = r.counters();
+            (
+                r.take_capture().unwrap().unwrap().rgba8,
+                after.image_pipeline_creations - before.image_pipeline_creations,
+                after.texture_upload_bytes - before.texture_upload_bytes,
+            )
+        };
+        let (actual, compiles, bytes) = draw(&mut gpu);
+        let (expected, cold_compiles, cold_bytes) = draw(&mut cold);
+        assert!(actual == expected);
+        assert_eq!((compiles, bytes), (0, 0));
+        assert_eq!(
+            (cold_compiles, cold_bytes),
+            (1, images[2].decoded().pixels().len() as u64)
+        );
+        assert_eq!(
+            shared.image_resource_identity(images[2].id()),
+            Some(prepared)
+        );
     }
 }

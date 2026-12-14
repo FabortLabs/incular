@@ -7943,9 +7943,6 @@ impl Runtime {
             .as_ref()
             .map(|host| host.enter_frame());
         let before = self.tree.diagnostics();
-        let build_guard =
-            tracing::info_span!("incular.build", elements_updated = tracing::field::Empty,)
-                .entered();
         let build_span = profiling::PhaseSpan::start();
         // Flutter settles queued requests for existing attachments before
         // build moves their contexts. A retained GlobalKey move can then
@@ -7953,38 +7950,50 @@ impl Runtime {
         self.settle_scope_autofocus(true);
         let focused_at_start = self.focused;
         let mut updated = 0;
-        while let Some(id) = self.order.pop_front() {
-            if let Some(widget) = self.pending.remove(&id)
-                && self.tree.element_exists(id)
-            {
-                self.tree.update(id, widget)?;
-                updated += 1;
+        // A phase decision lasts only until the next callback: toolbar
+        // synchronization may enqueue builders even with no widget updates.
+        let enter_build = || {
+            tracing::info_span!("incular.build", elements_updated = tracing::field::Empty).entered()
+        };
+        let mut build_guard = (!self.order.is_empty()).then(enter_build);
+        if build_guard.is_some() {
+            while let Some(id) = self.order.pop_front() {
+                if let Some(widget) = self.pending.remove(&id)
+                    && self.tree.element_exists(id)
+                {
+                    self.tree.update(id, widget)?;
+                    updated += 1;
+                }
             }
         }
         // A controller jump is already reflected in the laid-out editor's
         // scroll offset. Invalidate its portal before draining builders so
         // stale toolbar paint cannot flash in the first scrolled frame.
         let editor_toolbar_hidden_before_layout = self.sync_editable_toolbar_viewport();
-        loop {
-            while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
-                if let Some(node) = node.upgrade() {
-                    node.run(root);
-                }
-            }
-            while let Some(id) = { self.reactive.borrow_mut().take() } {
-                if self.tree.element_exists(id) && self.builders.contains_key(&id) {
-                    #[cfg(feature = "devtools")]
-                    for cause in self.reactive.borrow_mut().take_causes(id) {
-                        self.tree.note_invalidation(id, cause);
+        if self.reactive.borrow().has_work() {
+            build_guard.get_or_insert_with(enter_build);
+            loop {
+                while let Some((root, node)) = { self.reactive.borrow_mut().take_node() } {
+                    if let Some(node) = node.upgrade() {
+                        node.run(root);
                     }
-                    self.rebuild_from_builder(id)?;
-                    updated += 1;
                 }
-            }
-            if !self.reactive.borrow().has_work() {
-                break;
+                while let Some(id) = { self.reactive.borrow_mut().take() } {
+                    if self.tree.element_exists(id) && self.builders.contains_key(&id) {
+                        #[cfg(feature = "devtools")]
+                        for cause in self.reactive.borrow_mut().take_causes(id) {
+                            self.tree.note_invalidation(id, cause);
+                        }
+                        self.rebuild_from_builder(id)?;
+                        updated += 1;
+                    }
+                }
+                if !self.reactive.borrow().has_work() {
+                    break;
+                }
             }
         }
+        drop(build_guard);
         // An editor added under a LayoutBuilder is not mounted yet. Defer
         // retiring the old focus/client until this frame's layout can mount
         // the replacement, then resolve it normally or clear it that frame.
@@ -8015,9 +8024,7 @@ impl Runtime {
         }
         self.prune_handlers();
         let build = build_span.elapsed_us();
-        drop(build_guard);
         let text_long_press_live = self.pump_text_long_press(now);
-        let _layout_guard = tracing::info_span!("incular.layout").entered();
         let layout_span = profiling::PhaseSpan::start();
         let focus_attachments_before_layout = self.tree.pending_focus_attachment_revision();
         let active_password_echo = self
@@ -8034,12 +8041,11 @@ impl Runtime {
         // A handle released since the last frame must stop size-dependent
         // painter semantics before layout can rerun those callbacks.
         self.sync_semantics_activation();
-        self.tree.layout(constraints)?;
+        self.tree.layout_for_frame(constraints)?;
         if let Some((sample, actual)) = selection_scroll_move {
             self.refresh_scrolled_selection(sample, actual);
         }
         let layout = layout_span.elapsed_us();
-        drop(_layout_guard);
         // Use this frame's viewport metrics, including on the first attached
         // frame. Paint-only fade invalidation still precedes painting.
         let (scrollbar_live, scrollbar_fade_deadline) = self.tree.pump_scrollbar_fade_demand(now);
@@ -8100,11 +8106,9 @@ impl Runtime {
             self.set_focus_with_external_selection(Some(next), false);
         }
         self.settle_view_focus_entry();
-        let _composite_guard = tracing::info_span!("incular.composite").entered();
         let composite_span = profiling::PhaseSpan::start();
         let (composited, animations_active) = self.tree.update_compositor(now)?;
         let composite = composite_span.elapsed_us();
-        drop(_composite_guard);
         // Layout and the compositor's translations are final. Reuse this
         // hit route for the post-paint mouse tracker update.
         // Late autofocus or a newly mounted focus scope can retire the echo
@@ -8113,7 +8117,7 @@ impl Runtime {
         if active_password_echo
             .is_some_and(|old| self.focused != Some(old) && self.tree.element_exists(old))
         {
-            self.tree.layout(constraints)?;
+            self.tree.layout_for_frame(constraints)?;
         }
         let editor_toolbar_hidden =
             self.sync_editable_toolbar_viewport() | editor_toolbar_hidden_before_layout;
@@ -8149,7 +8153,6 @@ impl Runtime {
             self.tree
                 .sample_focused_cursor(editor, now, self.debug_deterministic_cursor)
         });
-        let _semantics_guard = tracing::info_span!("incular.semantics").entered();
         let semantics_span = profiling::PhaseSpan::start();
         self.sync_semantics_debugger_handle();
         self.sync_semantics_activation();
@@ -8157,8 +8160,6 @@ impl Runtime {
         self.sync_platform_view_semantics();
         self.tree.try_update_semantics()?;
         let semantics = semantics_span.elapsed_us();
-        drop(_semantics_guard);
-        let _paint_guard = tracing::info_span!("incular.paint").entered();
         let paint_span = profiling::PhaseSpan::start();
         let display_list = self.tree.try_paint()?;
         #[cfg(debug_assertions)]
@@ -8170,7 +8171,6 @@ impl Runtime {
             output
         };
         let paint = paint_span.elapsed_us();
-        drop(_paint_guard);
         // A paint-time delegate can commit geometry after the initial
         // semantics pass. Publish those bounds with this frame, without
         // another layout or an extra pass on ordinary clean frames.

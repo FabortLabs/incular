@@ -86,7 +86,7 @@ fn clip_run(
     None
 }
 
-fn batch_clip(batch: &DrawBatch) -> Option<ClipState> {
+pub(super) fn batch_clip(batch: &DrawBatch) -> Option<ClipState> {
     match batch {
         DrawBatch::Rectangles { clip, .. }
         | DrawBatch::Glyphs { clip, .. }

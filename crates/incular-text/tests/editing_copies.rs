@@ -275,3 +275,35 @@ fn segmented_utf16_ranges_ime_and_formatter_notification_order() {
         &["format", "format", "listen", "observe", "change"]
     );
 }
+
+#[test]
+fn caret_clamps_and_clears_composition_before_publishing_to_string_readers() {
+    for persistent in [false, true] {
+        let editor = TextEditingController::with_text("a😀bc");
+        let saved = persistent.then(|| editor.snapshot());
+        editor.set_selection(TextSelection::collapsed(5));
+        editor.set_composing(Some(TextRange::new(1, 5)));
+        // Exercise a materialized compatibility view alongside the root.
+        editor.with_value(|v| assert_eq!(v.composing, Some(TextRange::new(1, 5))));
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let log = seen.clone();
+        let _listener = editor.add_listener(move |v| {
+            log.borrow_mut().push((v.selection, v.composing));
+        });
+        editor.move_cursor(3, true);
+        editor.move_cursor(4, true);
+        editor.move_cursor(usize::MAX, false);
+        assert_eq!(
+            *seen.borrow(),
+            [
+                (TextSelection::new(5, 1), Some(TextRange::new(1, 5))),
+                (TextSelection::collapsed(7), None),
+            ]
+        );
+        assert_eq!(editor.value().selection, TextSelection::collapsed(7));
+        assert_eq!(editor.value().composing, None);
+        if let Some(saved) = saved {
+            assert_eq!(saved.value().text, "a😀bc");
+        }
+    }
+}

@@ -79,10 +79,13 @@ mod glyphs;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
 mod image_pages;
+mod image_tables;
 mod memory_report;
 mod pipelines;
 #[cfg(incular_precompiled)]
 mod precompiled_shaders;
+#[cfg(not(target_arch = "wasm32"))]
+mod preparation;
 mod render_passes;
 mod render_plan;
 mod renderer;
@@ -106,12 +109,12 @@ pub use renderer::{LayerGpuImage, PrefetchBudget, WgpuRenderer};
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 pub use renderer::{ShaderWarmUp, ShaderWarmUpError};
 pub use resources::{
-    CachedTexture, GradientResourceKey, LocalImageRetention, ReclaimStaleTextures,
-    RendererImageCache, RendererImageEntry, SHARED_GRADIENT_TEXEL_BYTES, SharedGpuContext,
-    SharedGpuDiagnostics, SharedGpuResourceId, SharedGpuResourceRegistry, SharedImageMaintenance,
-    SharedTextureAcquisition, SharedTextureBudget, SharedTextureCache, SharedTextureCounters,
-    SharedTextureEviction, WindowGpuPresentation, WindowGpuState, prune_vacant_glyph_page_slots,
-    retire_glyph_page_resources, shared_image_texture_bytes,
+    CachedTexture, DeviceCacheUsage, GradientResourceKey, LocalImageRetention,
+    ReclaimStaleTextures, RendererImageCache, RendererImageEntry, SHARED_GRADIENT_TEXEL_BYTES,
+    SharedGpuContext, SharedGpuDiagnostics, SharedGpuResourceId, SharedGpuResourceRegistry,
+    SharedImageMaintenance, SharedTextureAcquisition, SharedTextureBudget, SharedTextureCache,
+    SharedTextureCounters, SharedTextureEviction, WindowGpuPresentation, WindowGpuState,
+    prune_vacant_glyph_page_slots, retire_glyph_page_resources, shared_image_texture_bytes,
 };
 pub use surface::{
     SurfaceAlphaError, SurfaceAlphaPlan, SurfaceAlphaRepresentation, WindowSurfaceTarget,

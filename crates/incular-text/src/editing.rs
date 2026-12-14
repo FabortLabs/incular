@@ -29,6 +29,10 @@ pub enum TextAffinity {
 }
 
 fn notify_editing_observers(source: &DependencySource) {
+    // No subscriber snapshot or panic collection for unobserved controllers.
+    if source.subscriber_count() == 0 {
+        return;
+    }
     for failure in source.notify_collecting_panics() {
         report_editing_observer_failure(failure.as_ref());
     }
@@ -1249,7 +1253,7 @@ impl TextEditingController {
     #[doc(hidden)]
     pub fn set_snapshot(&self, value: EditingSnapshot) {
         let mut stored = Stored::from(value);
-        stored.sync();
+        stored.clamp_ranges();
         self.publish(
             stored,
             true,
@@ -1340,8 +1344,7 @@ impl TextEditingController {
                 text_byte_len: value.len(),
             });
         }
-        if value.root.get().is_none() || !self.transforms.subscribers::<EditTransform>().is_empty()
-        {
+        if value.root.get().is_none() || self.transforms.subscriber_count() != 0 {
             return Ok(None);
         }
         Ok(Some(value.snapshot()))
@@ -1362,7 +1365,7 @@ impl TextEditingController {
                 next.selection = selection;
             }
             next.composing = delta.composing;
-            next.sync();
+            next.clamp_ranges();
             self.publish(next, true, false, true, CommitSelection::Set, None);
             return Ok(());
         }
@@ -1533,7 +1536,7 @@ impl TextEditingController {
                     raw_utf16_selection: None,
                 }
             };
-            next.sync();
+            next.clamp_ranges();
             self.publish(next, changed, false, changed, selection, None);
             return Ok(changed);
         }
@@ -1587,8 +1590,7 @@ impl TextEditingController {
     // A formatter must see contiguous before/after strings. Otherwise
     // never build a String just to hand it back to paragraph layout.
     fn edit_document(&self, insert: &str, delete: Option<bool>, end_preedit: bool) -> bool {
-        if self.inner.borrow().value.root.get().is_none()
-            || !self.transforms.subscribers::<EditTransform>().is_empty()
+        if self.inner.borrow().value.root.get().is_none() || self.transforms.subscriber_count() != 0
         {
             return false;
         }
@@ -1951,20 +1953,21 @@ impl TextEditingController {
         preferred_x: Option<f32>,
         affinity: TextAffinity,
     ) {
-        let base = self.selection().base;
-        let target = self.inner.borrow().value.floor(target);
-        let selection = if extend {
-            TextSelection::new(base, target)
-        } else {
-            TextSelection::collapsed(target)
-        };
+        // update_ranges tracks the read and clamps the final selection.
+        // Avoid borrowing again or descending a rope for the same offset.
         self.update_ranges(
             RangeSelectionChange::Set {
                 affinity,
                 projection: None,
                 directional: None,
             },
-            |value| value.selection = selection,
+            |value| {
+                value.selection = if extend {
+                    TextSelection::new(value.selection.base, target)
+                } else {
+                    TextSelection::collapsed(target)
+                };
+            },
         );
         self.inner.borrow_mut().preferred_caret_x = preferred_x;
     }
@@ -2098,7 +2101,7 @@ impl TextEditingController {
             let value = Rc::make_mut(&mut state.value);
             let before = (value.selection, value.composing);
             apply(value);
-            value.sync();
+            value.clamp_ranges();
             if sets_selection
                 && value.composing.is_some_and(|range| {
                     value.selection.start() < range.start || value.selection.end() > range.end
@@ -2197,7 +2200,7 @@ impl TextEditingController {
             _ => None,
         };
         let value = {
-            let transforms = if user {
+            let transforms = if user && self.transforms.subscriber_count() != 0 {
                 self.transforms.subscribers::<EditTransform>()
             } else {
                 Vec::new()

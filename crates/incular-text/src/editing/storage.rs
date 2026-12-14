@@ -126,16 +126,18 @@ impl Stored {
     pub fn materialized(&self) -> bool {
         self.flat.get().is_some()
     }
-    pub fn sync(&mut self) {
-        self.selection = TextSelection::new(
-            self.floor(self.selection.base),
-            self.floor(self.selection.extent),
-        );
+    // Call sync_flat once after all range changes (including IME cleanup).
+    pub fn clamp_ranges(&mut self) {
+        let base = self.floor(self.selection.base);
+        self.selection = if self.selection.is_collapsed() {
+            TextSelection::collapsed(base)
+        } else {
+            TextSelection::new(base, self.floor(self.selection.extent))
+        };
         self.composing = self.composing.map(|r| {
             let start = self.floor(r.start);
             TextRange::new(start, self.floor(r.end).max(start))
         });
-        self.sync_flat();
     }
     pub fn sync_flat(&mut self) {
         if let Some(flat) = self.flat.get_mut() {

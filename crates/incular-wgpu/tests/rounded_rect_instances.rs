@@ -203,7 +203,7 @@ fn bytes_per_rrect(brush: impl Fn(usize) -> Brush + Copy) -> Option<u64> {
 fn a_solid_rounded_rect_uploads_no_gradient_lanes() {
     let solid = |index: usize| Brush::Solid(Color::rgba(20, 40, (index % 256) as u8, 255));
     if let Some(bytes) = bytes_per_rrect(solid) {
-        assert_eq!(bytes, 96, "bytes per solid rounded rect instance");
+        assert_eq!(bytes, 80, "bytes per solid rounded rect instance");
     }
 }
 
@@ -220,7 +220,7 @@ fn a_gradient_rounded_rect_uploads_its_compact_instance() {
         ))
     };
     if let Some(bytes) = bytes_per_rrect(gradient) {
-        assert_eq!(bytes, 128, "bytes per gradient rounded rect instance");
+        assert_eq!(bytes, 116, "bytes per gradient rounded rect instance");
     }
 }
 
@@ -258,7 +258,7 @@ fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
     let Some(mut reference) = renderer("full uploads") else {
         return;
     };
-    // 96-byte solid instances, one packed RGBA word at byte 72. Start
+    // 80-byte solid instances, one packed RGBA word at byte 60. Start
     // with a fresh buffer, then alternate staged patches and full writes.
     let mut check = |count, changes: &[usize], bytes| {
         let list = rounded_rects(count, |index| {
@@ -284,15 +284,15 @@ fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
         let expected = render(&mut reference, &list, 1.);
         assert!(pixels == expected, "count {count}, changes {changes:?}");
     };
-    check(128, &[], 128 * 96);
+    check(128, &[], 128 * 80);
     check(128, &[64], 4);
     check(128, &[64], 0);
-    check(128, &[5, 64, 125], 120 * 96 + 4);
+    check(128, &[5, 64, 125], 120 * 80 + 4);
     check(64, &[5], 0); // Unchanged shorter prefix keeps the known tail.
     check(128, &[5, 64, 125], 0);
     check(64, &[], 4); // A short patch leaves colors 64 and 125 in the tail.
-    check(128, &[], 61 * 96 + 4); // Restore just the span between them.
-    check(256, &[], 256 * 96); // Growth replaces the GPU buffer.
+    check(128, &[], 61 * 80 + 4); // Restore just the span between them.
+    check(256, &[], 256 * 80); // Growth replaces the GPU buffer.
     check(256, &[255], 4);
     check(256, &[0, 255], 4);
 }
@@ -471,4 +471,439 @@ fn moving_gradients_only_upload_the_slot_and_match_fresh_lowering() {
         assert!(render(&mut gpu, &tree.flatten(), 1.5) == render(&mut reference, &fresh, 1.5));
         assert_eq!(gpu.counters().slot_table_frames, held);
     }
+}
+
+fn affine_fixture() -> DisplayList {
+    use incular_rendering::{FillRule, FilterQuality, Path};
+    use incular_text::{TextAlign, TextEngine, TextStyle};
+    use std::sync::Arc;
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Rect {
+        rect: cell(0),
+        color: Color::rgba(230, 65, 0, 171),
+    });
+    let rrect = RRect::new(cell(1), radii(1., 2., 4., 5.));
+    list.push(PaintCommand::RRect {
+        rrect,
+        brush: Brush::Solid(Color::WHITE),
+    });
+    list.push(PaintCommand::Border {
+        rrect,
+        border: Border {
+            width: 2.,
+            color: Color::rgba(50, 120, 230, 200),
+        },
+    });
+    list.push(PaintCommand::Image {
+        image: incular_image::ImageHandle::from_rgba8(
+            2,
+            1,
+            Arc::<[u8]>::from([255, 0, 0, 255, 10, 20, 255, 170]),
+        )
+        .unwrap(),
+        source: Rect::from_origin_size(Offset::ZERO, Size::new(2., 1.)),
+        destination: cell(8),
+        sampling: FilterQuality::Low.sampling(),
+        is_anti_alias: true,
+        opacity: 0.85,
+    });
+    let mut path = Path::builder();
+    path.move_to(Offset::new(32., 32.))
+        .line_to(Offset::new(60., 35.))
+        .line_to(Offset::new(40., 60.))
+        .close();
+    list.push(PaintCommand::FillPath {
+        path: Arc::new(path.build()),
+        brush: Brush::Solid(Color::rgba(100, 25, 230, 190)),
+        fill_rule: FillRule::NonZero,
+    });
+    let layout = TextEngine::new().layout(
+        "TEST",
+        &TextStyle {
+            size: 11.,
+            ..Default::default()
+        },
+        None,
+        TextAlign::Start,
+    );
+    list.push(PaintCommand::GlyphRun {
+        run: layout.lines[0].runs[0].clone(),
+        color: Color::rgba(50, 220, 80, 255),
+    });
+    list
+}
+
+#[test]
+fn affine_tables_match_fresh_pixels_without_touching_geometry() {
+    use incular_rendering::LayerTree;
+    let Some(mut gpu) = renderer("affine") else {
+        return;
+    };
+    let Some(mut reference) = renderer("fresh affine") else {
+        return;
+    };
+    let clip = Rect::from_origin_size(Offset::new(5., 4.), Size::new(159., 161.));
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(135., 135.));
+    for (picture, matrices) in [(affine_fixture(), 1), (gradient_tiles(), 64)] {
+        let mut tree = LayerTree::new();
+        let tiles = tree.create_picture(picture.clone(), bounds);
+        let moving = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(moving, vec![tiles]);
+        let outer = tree.create_clip_rect(clip);
+        tree.set_children(outer, vec![moving]);
+        tree.set_root(outer);
+        let cold = tree.flatten();
+        render(&mut gpu, &cold, 1.5);
+        let seed = Transform::from_coefficients([1.125, 0., 0., 0.75, 400., 10.]);
+        tree.update_transform(moving, seed);
+        let promoted = tree.flatten();
+        assert_ne!(promoted.revision(), cold.revision());
+        assert!(tree.flattened_pictures().is_empty());
+        render(&mut gpu, &promoted, 1.5);
+        let before = gpu.counters();
+        for transform in [
+            Transform::scale(0.875),
+            Transform::translation(Offset::new(35., 8.)).then(Transform::rotation(0.27)),
+            Transform::from_coefficients([1., 0.125, 0.25, 0.75, 3., 4.]),
+            Transform::from_coefficients([-0.875, 0., 0., 1., 125., 9.]),
+            Transform::from_coefficients([0., 1., -1., 0., 132., 0.]),
+        ] {
+            tree.update_transform(moving, transform);
+            let scene = tree.flatten();
+            assert_eq!(scene.revision(), promoted.revision());
+            let actual = render(&mut gpu, &scene, 1.5);
+            let mut fresh = DisplayList::new();
+            fresh.push(PaintCommand::PushClip { rect: clip });
+            fresh.push(PaintCommand::PushTransform { transform });
+            fresh.extend_from(&picture);
+            fresh.push(PaintCommand::PopTransform);
+            fresh.push(PaintCommand::PopClip);
+            let expected = render(&mut reference, &fresh, 1.5);
+            assert!(expected.iter().any(|&c| c != 0));
+            let diff = actual.iter().zip(&expected).filter(|(a, b)| a != b).count();
+            assert_eq!(diff, 0, "{matrices} matrices, {transform:?}");
+        }
+        let after = gpu.counters();
+        assert_eq!(after.slot_table_frames - before.slot_table_frames, 5);
+        assert_eq!(after.buffer_upload_bytes, before.buffer_upload_bytes);
+        assert_eq!(after.texture_upload_bytes, before.texture_upload_bytes);
+        assert_eq!(after.path_gpu_uploads, before.path_gpu_uploads);
+        assert_eq!(
+            after.slot_table_upload_bytes - before.slot_table_upload_bytes,
+            5 * 64 * matrices
+        );
+    }
+}
+
+#[test]
+fn affine_tables_sparse_siblings_cross_and_invalidate_the_backdrop() {
+    use incular_rendering::{BlendMode, GaussianBlur, LayerTree};
+    let Some(mut gpu) = renderer("sparse affine slots") else {
+        return;
+    };
+    let Some(mut reference) = renderer("fresh sparse slots") else {
+        return;
+    };
+    for backdrop in [false, true] {
+        let build = |matrices: [Transform; 3]| {
+            let mut tree = LayerTree::new();
+            let slots = std::array::from_fn::<_, 3, _>(|i| {
+                let mut picture = DisplayList::new();
+                let rect = cell(0);
+                picture.push(PaintCommand::RRect {
+                    rrect: RRect::new(rect, radii(3., 3., 3., 3.)),
+                    brush: Brush::Solid(
+                        [
+                            Color::rgba(255, 30, 5, 204),
+                            Color::rgba(0, 220, 10, 242),
+                            Color::rgba(0, 55, 220, 184),
+                        ][i],
+                    ),
+                });
+                let tile = tree.create_picture(picture, rect);
+                let layer = tree.create_transform(matrices[i]);
+                tree.set_children(layer, vec![tile]);
+                layer
+            });
+            let mut layers = slots.to_vec();
+            let blur =
+                tree.create_backdrop_filter(GaussianBlur::new(1., 2.), BlendMode::SrcOver, true);
+            let clipped = tree.create_clip_rect(Rect::from_origin_size(
+                Offset::new(10., 12.),
+                Size::new(42., 45.),
+            ));
+            tree.set_children(clipped, vec![blur]);
+            if backdrop {
+                layers.push(clipped);
+            }
+            let root = tree.create_transform(Transform::IDENTITY);
+            tree.set_children(root, layers);
+            tree.set_root(root);
+            (tree, slots)
+        };
+        let (mut tree, slots) = build([Transform::IDENTITY; 3]);
+        let _ = render(&mut gpu, &tree.flatten(), 1.);
+        let mut matrices = [
+            Transform::scale(0.75),
+            Transform::scale(1.5),
+            Transform::scale(2.),
+        ];
+        for (slot, matrix) in slots.into_iter().zip(matrices) {
+            tree.update_transform(slot, matrix);
+        }
+        let _ = render(&mut gpu, &tree.flatten(), 1.);
+        for x in [70., 28., 12., 80.] {
+            let before = gpu.counters();
+            matrices[0] = Transform::from_coefficients([1., 0.25, 0., 1., x, 5.]);
+            matrices[2] = Transform::from_coefficients([-1., 0., 0.5, 1., 100. - x, 18.]);
+            for i in [0, 2] {
+                tree.update_transform(slots[i], matrices[i]);
+            }
+            let actual = render(&mut gpu, &tree.flatten(), 1.);
+            let expected = render(&mut reference, &build(matrices).0.flatten(), 1.);
+            assert!(actual == expected, "sibling overlap at {x}");
+            let after = gpu.counters();
+            if !backdrop {
+                assert_eq!(after.slot_table_frames - before.slot_table_frames, 1);
+                assert_eq!(after.buffer_upload_bytes, before.buffer_upload_bytes);
+                assert_eq!(
+                    after.slot_table_upload_bytes - before.slot_table_upload_bytes,
+                    128
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn affine_tables_rebake_device_scans_internal_clips_and_shadows() {
+    use incular_rendering::{DropShadowEffect, FillRule, LayerTree, Path};
+    use std::sync::Arc;
+    let Some(mut gpu) = renderer("device effects") else {
+        return;
+    };
+    let Some(mut reference) = renderer("fresh effects") else {
+        return;
+    };
+    let mut path = Path::builder();
+    path.move_to(Offset::new(8., 8.))
+        .line_to(Offset::new(40., 11.))
+        .line_to(Offset::new(20., 48.))
+        .close();
+    let mut picture = DisplayList::new();
+    picture.push(PaintCommand::FillPath {
+        path: Arc::new(path.build()),
+        brush: Brush::Solid(Color::WHITE),
+        fill_rule: FillRule::NonZero,
+    });
+    for kind in 0..3 {
+        let build = |matrix| {
+            let mut tree = LayerTree::new();
+            let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(50., 50.));
+            let tile = tree.create_picture(picture.clone(), bounds);
+            let child = match kind {
+                1 => tree.create_clip_rect(cell(0)),
+                2 => tree.create_drop_shadow(DropShadowEffect {
+                    sigma_y: 3.,
+                    ..DropShadowEffect::new(Offset::new(8., 4.), 1., Color::rgba(30, 200, 40, 220))
+                }),
+                _ => tile,
+            };
+            if child != tile {
+                tree.set_children(child, vec![tile]);
+            }
+            let moving = tree.create_transform(matrix);
+            tree.set_children(moving, vec![child]);
+            tree.set_root(moving);
+            (tree, moving)
+        };
+        let (mut tree, moving) = build(Transform::IDENTITY);
+        let _ = render(&mut gpu, &tree.flatten(), 1.);
+        for matrix in [
+            Transform::scale(1.25),
+            Transform::from_coefficients([1., 0.125, -0.5, 1.5, 30., 4.]),
+            Transform::scale(0.875),
+        ] {
+            let before = gpu.counters();
+            tree.update_transform(moving, matrix);
+            let actual = render(&mut gpu, &tree.flatten(), 1.);
+            let expected = render(&mut reference, &build(matrix).0.flatten(), 1.);
+            assert!(expected.iter().any(|&c| c != 0));
+            assert!(actual == expected, "device effect {kind}, {matrix:?}");
+            assert_eq!(gpu.counters().slot_table_frames, before.slot_table_frames);
+        }
+    }
+}
+
+#[test]
+fn affine_tables_capacity_never_wraps_indices() {
+    use incular_rendering::LayerTree;
+    let Some(mut gpu) = renderer("matrix capacity") else {
+        return;
+    };
+    let Some(mut reference) = renderer("capacity cold") else {
+        return;
+    };
+    let mut picture = DisplayList::new();
+    let rect = Rect::from_origin_size(Offset::ZERO, Size::new(4., 4.));
+    for i in 0..257 {
+        picture.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(
+                (i % 16) as f32 * 8.,
+                (i / 16) as f32 * 8.,
+            )),
+        });
+        picture.push(PaintCommand::Rect {
+            rect,
+            color: Color::WHITE,
+        });
+        picture.push(PaintCommand::PopTransform);
+    }
+    let mut tree = LayerTree::new();
+    let content = tree.create_picture(
+        picture.clone(),
+        Rect::from_origin_size(Offset::ZERO, Size::new(128., 136.)),
+    );
+    let moving = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(moving, vec![content]);
+    tree.set_root(moving);
+    tree.update_transform(moving, Transform::scale(1.5));
+    let _ = render(&mut gpu, &tree.flatten(), 1.);
+    let before = gpu.counters();
+    let transform = Transform::from_coefficients([1., 0.25, 0., 1., 40., 8.]);
+    tree.update_transform(moving, transform);
+    let actual = render(&mut gpu, &tree.flatten(), 1.);
+    let mut fresh = DisplayList::new();
+    fresh.push(PaintCommand::PushTransform { transform });
+    fresh.extend_from(&picture);
+    fresh.push(PaintCommand::PopTransform);
+    assert!(actual == render(&mut reference, &fresh, 1.));
+    assert_eq!(
+        gpu.counters().slot_table_frames,
+        before.slot_table_frames + 1
+    );
+    assert_eq!(
+        gpu.counters().slot_table_upload_bytes - before.slot_table_upload_bytes,
+        257 * 64
+    );
+    assert_eq!(
+        gpu.counters().buffer_upload_bytes,
+        before.buffer_upload_bytes
+    );
+    assert!(gpu.shared_context().trim_memory_pressure([&mut gpu]));
+    // A pressure trim releases the overflow page and invalidates the
+    // aliases, not the persistent first page's uniform mirror.
+    assert!(actual == render(&mut gpu, &tree.flatten(), 1.));
+    tree.update_transform(moving, Transform::scale(1.25));
+    let before = gpu.counters();
+    let _ = render(&mut gpu, &tree.flatten(), 1.);
+    assert_eq!(
+        gpu.counters().slot_table_frames,
+        before.slot_table_frames + 1
+    );
+    assert_eq!(
+        gpu.counters().slot_table_upload_bytes - before.slot_table_upload_bytes,
+        257 * 64
+    );
+}
+
+#[test]
+fn affine_tables_nested_child_moves_with_a_large_static_scene() {
+    use incular_rendering::LayerTree;
+    let Some(mut gpu) = renderer("nested affine") else {
+        return;
+    };
+    let Some(mut reference) = renderer("nested cold") else {
+        return;
+    };
+    let mut background = DisplayList::new();
+    for i in 0..1024 {
+        let position = Offset::new((i % 32) as f32 * 8., (i / 32) as f32 * 8.);
+        background.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(position, Size::new(4., 4.)),
+            color: Color::rgba(220, 50, 60, 192),
+        });
+    }
+    let fixture = affine_fixture();
+    let mut tree = LayerTree::new();
+    let backdrop = tree.create_picture(
+        background.clone(),
+        Rect::from_origin_size(Offset::ZERO, Size::new(256., 256.)),
+    );
+    let tile = tree.create_picture(
+        fixture.clone(),
+        Rect::from_origin_size(Offset::ZERO, Size::new(70., 70.)),
+    );
+    let outer = tree.create_transform(Transform::IDENTITY);
+    let inner = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(inner, vec![tile]);
+    tree.set_children(outer, vec![inner]);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![backdrop, outer]);
+    tree.set_root(root);
+    let _ = render(&mut gpu, &tree.flatten(), 1.);
+    tree.update_transform(outer, Transform::scale(1.25));
+    tree.update_transform(inner, Transform::scale(0.5));
+    let _ = render(&mut gpu, &tree.flatten(), 1.);
+    for (parent, child) in [
+        (
+            Transform::scale(1.25),
+            Transform::from_coefficients([0.5, 0., 0.25, 1., 8., 10.]),
+        ),
+        (
+            Transform::from_coefficients([0., -1., 1., 0., 8., 150.]),
+            Transform::scale(0.875),
+        ),
+        (
+            Transform::from_coefficients([1., 0.25, 0., 1., 10., 4.]),
+            Transform::from_coefficients([-1., 0., 0., 1., 128., 0.]),
+        ),
+    ] {
+        tree.update_transform(outer, parent);
+        tree.update_transform(inner, child);
+        let before = gpu.counters();
+        let actual = render(&mut gpu, &tree.flatten(), 1.);
+        let mut fresh = background.clone();
+        fresh.push(PaintCommand::PushTransform {
+            transform: parent.then(child),
+        });
+        fresh.extend_from(&fixture);
+        fresh.push(PaintCommand::PopTransform);
+        assert!(actual == render(&mut reference, &fresh, 1.));
+        let after = gpu.counters();
+        assert_eq!(after.slot_table_frames - before.slot_table_frames, 1);
+        assert_eq!(
+            after.slot_table_upload_bytes - before.slot_table_upload_bytes,
+            64
+        );
+        assert_eq!(after.buffer_upload_bytes, before.buffer_upload_bytes);
+    }
+    // Clock held before start: a changing parent still composes with the
+    // current child position, not the animation target.
+    let start = incular_core::time::Instant::now() + std::time::Duration::from_secs(60);
+    let child = Transform::from_coefficients([-1., 0., 0., 1., 128., 0.]);
+    assert!(tree.animate_transform(
+        inner,
+        Transform::translation(Offset::new(10., 12.)).then(child),
+        incular_rendering::SlotTiming::linear(start, std::time::Duration::from_secs(1))
+    ));
+    let before = gpu.counters();
+    let parent = Transform::from_coefficients([0.75, 0., 0.25, 0.75, 15., 25.]);
+    tree.update_transform(outer, parent);
+    let actual = render(&mut gpu, &tree.flatten(), 1.);
+    let mut fresh = background.clone();
+    fresh.push(PaintCommand::PushTransform {
+        transform: parent.then(child),
+    });
+    fresh.extend_from(&fixture);
+    fresh.push(PaintCommand::PopTransform);
+    assert!(actual == render(&mut reference, &fresh, 1.));
+    assert_eq!(
+        gpu.counters().slot_table_frames,
+        before.slot_table_frames + 1
+    );
+    assert_eq!(
+        gpu.counters().buffer_upload_bytes,
+        before.buffer_upload_bytes
+    );
 }
