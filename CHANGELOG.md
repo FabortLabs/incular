@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A solid rectangle or rounded card can change RGB without blurring its
+  drop shadow again. The face still repaints on every color change.
+
 - A single visible picture repaint can replace just its recording in a
   retained scene instead of copying every unchanged sibling. Readers
   holding a previous frame continue to see that frame unchanged.

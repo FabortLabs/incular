@@ -7,6 +7,69 @@ const EXACT_COVERAGE_MODE: u32 = 12;
 // effects keep their existing resolution selection and bilinear tap pairing.
 const MAX_EXACT_COVERAGE_SIGMA: f32 = 12.;
 
+/// A single solid card's alpha is independent of RGB. Keep the original
+/// source for the face, but reuse the blurred mask across recolors. Match
+/// the *rasterized* placement (including subpixels) and the blur's source
+/// rectangle. Scale, sigma, target extent, mode and device are still checked
+/// by the regular blur key. Reject clips, multiple paints and other effects.
+fn card_mask(
+    commands: &[PaintCommand],
+    local: Offset,
+    source: CachedSource,
+    source_origin: [f32; 2],
+) -> Option<[u32; 20]> {
+    let mut commands = incular_rendering::expand_pictures(commands);
+    let mut transform = Transform::translation(local);
+    let mut depth = 0;
+    let mut command = commands.next()?;
+    while let PaintCommand::PushTransform { transform: step } = command {
+        if depth == 4 || !step.is_translation() {
+            return None;
+        }
+        transform = transform.then(*step);
+        depth += 1;
+        command = commands.next()?;
+    }
+    let (kind, rect, radii, alpha) = match command {
+        PaintCommand::Rect { rect, color } | PaintCommand::CanvasRect { rect, color } => {
+            (1, *rect, incular_rendering::CornerRadii::ZERO, color.alpha)
+        }
+        PaintCommand::RRect {
+            rrect,
+            brush: Brush::Solid(color),
+        } => (2, rrect.rect, rrect.radii, color.alpha),
+        _ => return None,
+    };
+    for _ in 0..depth {
+        if !matches!(commands.next(), Some(PaintCommand::PopTransform)) {
+            return None;
+        }
+    }
+    if commands.next().is_some() {
+        return None;
+    }
+    let [_, _, _, _, x, y] = transform.coefficients();
+    let mut bits = [0; 20];
+    // A nonzero kind distinguishes these keys from ordinary coverage.
+    bits[..4].copy_from_slice(&[kind, u32::from(alpha), source.width, source.height]);
+    bits[4..8].copy_from_slice(&bytemuck::cast::<[f64; 2], [u32; 4]>([x, y]));
+    bits[8..10].copy_from_slice(&source_origin.map(f32::to_bits));
+    bits[10..18].copy_from_slice(
+        &[
+            rect.origin.x,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+            radii.top_left,
+            radii.top_right,
+            radii.bottom_right,
+            radii.bottom_left,
+        ]
+        .map(f32::to_bits),
+    );
+    Some(bits)
+}
+
 impl WgpuRenderer {
     pub(super) fn create_offscreen_target(
         &mut self,
@@ -282,7 +345,7 @@ impl WgpuRenderer {
             group.bounds,
             GaussianBlur::new(blur.sigma_x, blur.sigma_y),
             source,
-            false,
+            None,
             profile,
             tile_mode,
             sample_bounds,
@@ -584,7 +647,7 @@ impl WgpuRenderer {
                 bounds,
                 blur,
                 source,
-                true,
+                Some(shadow_group.commands),
                 BlurProfile::Gaussian,
                 incular_painting::TileMode::Decal,
                 None,
@@ -686,7 +749,7 @@ impl WgpuRenderer {
         source_bounds: Rect,
         blur: GaussianBlur,
         source: CachedSource,
-        for_shadow: bool,
+        shadow_commands: Option<&[PaintCommand]>,
         profile: BlurProfile,
         tile_mode: incular_painting::TileMode,
         sample_bounds: Option<&incular_painting::BlurSampleBounds>,
@@ -876,7 +939,7 @@ impl WgpuRenderer {
         // A shadow composite reads only alpha, so a plain shadow blur keeps
         // single-channel coverage. Directional, exact-window and bounded
         // blurs keep the colour chain.
-        let coverage = for_shadow
+        let coverage = shadow_commands.is_some()
             && axes.is_none()
             && exact_windows.is_none()
             && bounded.is_none()
@@ -892,8 +955,18 @@ impl WgpuRenderer {
         } else {
             generation
         };
+        // This stage has no matrix. Use its otherwise empty key space for
+        // the exact mask, not a hash. Do not let a source-generation hit
+        // bypass a change in device-pixel placement.
+        let card = shadow_commands.filter(|_| coverage).and_then(|commands| {
+            let local = self.offscreen_cache[&layer].source_translation?;
+            card_mask(commands, local, source, source_origin)
+        });
+        if let Some(bits) = card {
+            matrix_bits = bits;
+        }
         if let Some(entry) = self.effect_cache.get_mut(&layer)
-            && entry.source_generation == source_revision
+            && (card.is_some() || entry.source_generation == source_revision)
             && entry.width == width
             && entry.height == height
             && entry.scale_factor_bits == scale.to_bits()
@@ -908,7 +981,7 @@ impl WgpuRenderer {
             entry.last_used_frame = frame;
             self.counters.blur_cache_hits += 1;
             self.counters.effect_stage_cache_hits += 1;
-            if for_shadow {
+            if shadow_commands.is_some() {
                 self.counters.drop_shadow_blur_reuses += 1;
             }
             return Ok(Some(CachedEffect {

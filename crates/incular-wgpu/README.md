@@ -503,6 +503,13 @@ does not rerun the blur. Internal clips are already present in the source
 texture; ancestor clips are applied to each final quad. Nested effects retain
 their ordered boundaries rather than algebraically flattening them.
 
+For one solid rectangle or rounded rectangle, changing only the source RGB
+still repaints the face but reuses its blurred coverage. The key compares
+shape, radii, alpha, translation and source placement exactly, alongside
+the usual kernel, scale and device checks. Internal clips, multiple paints,
+non-translation transforms and other complex sources retain the ordinary
+source-generation check.
+
 Because the composite reads only alpha, a shadow's blur runs on
 single-channel `R8Unorm` targets. The pass that reads the colour source writes
 its alpha into red, and every later pass blurs that one channel through
