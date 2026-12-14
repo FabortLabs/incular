@@ -571,15 +571,89 @@ impl WidgetTree {
     }
 
     pub fn layout(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+        self.layout_pass(constraints, false)
+    }
+
+    /// The runtime may reuse geometry, unlike an explicit layout request
+    /// (which must still profile cached nodes). Poll externally owned sources
+    /// in their normal order and only once, including on a dirty frame.
+    #[doc(hidden)]
+    pub fn layout_for_frame(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+        let mut polled = false;
+        if self.can_retain_frame_layout(constraints) {
+            self.refresh_text_fields();
+            self.refresh_sliver_ranges();
+            self.refresh_advanced_scroll_ranges();
+            polled = true;
+            if self.root_layout_is_current(constraints) {
+                self.diagnostics.layout_cache_hits += 1;
+                self.refresh_focus_geometry(false);
+                return Ok(());
+            }
+        }
+        let _span = tracing::info_span!("incular.layout").entered();
+        self.layout_pass(constraints, polled)
+    }
+
+    fn root_layout_is_current(&self, constraints: Constraints) -> bool {
+        self.pending_layout_boundaries.is_empty()
+            && self
+                .root
+                .and_then(|id| self.render_id(id))
+                .and_then(|id| self.renders.get(id.0))
+                .is_some_and(|node| {
+                    node.constraints == Some(constraints)
+                        && !node.dirty.contains(DirtyFlags::LAYOUT)
+                })
+    }
+
+    fn can_retain_frame_layout(&self, constraints: Constraints) -> bool {
+        // Even an otherwise clean tree can owe a retirement, a portal
+        // placement, or a notification. Do not consume any of those queues
+        // speculatively. Revision cells belong to individual builders;
+        // another window may have consumed the thread-wide wakeup.
+        let tracked = &self.tracked;
+        self.root_layout_is_current(constraints)
+            && !self.debug_profile_layouts_enabled()
+            && self.departures.done.borrow().is_empty()
+            && !self.dependency_root.has_dirty_consumers()
+            && tracked.pending_static_scope_updates.is_empty()
+            && !self.has_pending_application_fonts()
+            && self.automatic_keep_alives.is_empty()
+            && !tracked.stateful_revisions_stale
+            && tracked.stateful_revisions_resets == super::layout_builder_resets()
+            && tracked
+                .stateful_revisions
+                .iter()
+                .all(|entry| entry.revision.get() == entry.seen)
+            && self.preview_layout_reports.is_empty()
+            && self.pending_preview_error_cards.is_empty()
+            && tracked.transient_portals.is_empty()
+            && self.overlay_portal_leases.is_empty()
+            && self.transient_placements.is_empty()
+            && self.native_transient_presentations.is_empty()
+            && self.view_space_overlay_roots.is_empty()
+            && self.projected_view_overlay_roots.is_empty()
+            && self.layout_overlay_popups.is_empty()
+            && self.rendered_overlay_spaces.is_empty()
+            && self.measured_overlay_slots.is_empty()
+            && self.global_keys.parked.is_empty()
+            && self.retiring_image_streams.is_empty()
+            && (!cfg!(debug_assertions) || tracked.raw_scrollbars.is_empty())
+            && tracked.selection_boundaries.is_empty()
+            && !tracked.notification_subscriptions_dirty
+    }
+
+    fn layout_pass(&mut self, constraints: Constraints, polled: bool) -> Result<(), TreeError> {
         let demand_before_layout = self.painter_semantics_revision();
-        let result = self.layout_transaction(constraints).and_then(|()| {
+        let result = self.layout_transaction(constraints, polled).and_then(|()| {
             // A LayoutBuilder can mount or remove a debugger after an
             // earlier painter sibling was laid out. Flush the demand-driven
             // invalidation before publishing or painting this frame.
             if demand_before_layout != self.painter_semantics_revision()
                 && self.has_dirty_dependencies()
             {
-                self.layout_transaction(constraints)?;
+                self.layout_transaction(constraints, false)?;
             }
             Ok(())
         });
@@ -590,7 +664,11 @@ impl WidgetTree {
         result
     }
 
-    fn layout_transaction(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+    fn layout_transaction(
+        &mut self,
+        constraints: Constraints,
+        polled: bool,
+    ) -> Result<(), TreeError> {
         let _phase_guard = self.guard_phase_root(FramePhase::Layout);
         // Exits that settled since the last frame leave the tree first.
         self.finish_departures();
@@ -601,11 +679,15 @@ impl WidgetTree {
         self.apply_inherited_invalidations();
         self.refresh_static_scope_updates()?;
         self.refresh_application_fonts();
-        self.refresh_text_fields();
+        if !polled {
+            self.refresh_text_fields();
+        }
         self.apply_automatic_keep_alive_changes();
         self.refresh_stateful_layout_builders(true)?;
-        self.refresh_sliver_ranges();
-        self.refresh_advanced_scroll_ranges();
+        if !polled {
+            self.refresh_sliver_ranges();
+            self.refresh_advanced_scroll_ranges();
+        }
         self.preview_layout_reports.clear();
         for element in std::mem::take(&mut self.pending_preview_error_cards) {
             if let Some(node) = self.elements.get_mut(element.0)

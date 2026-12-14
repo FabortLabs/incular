@@ -356,6 +356,7 @@ fn nested_and_independent_stacks_restore_in_order_on_window_and_blur_source() {
         let (count, bytes) = retained(&gpu);
         assert_eq!(count, 3);
         assert!(bytes >= count * u64::from(SIDE).pow(2));
+        assert!(gpu.view_cache_usage().1 >= bytes);
         assert!(gpu.shared_context().trim_memory_pressure([&mut gpu]));
         assert_eq!(retained(&gpu), (0, 0));
         let list = stack_scene(&path, 180, 5.5, effect, 1);

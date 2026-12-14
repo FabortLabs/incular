@@ -1,5 +1,5 @@
 use super::prelude::*;
-use super::{BatchSpan, DrawBatch, create_stencil_attachment};
+use super::{BatchSpan, DrawBatch, PixelRect, create_stencil_attachment};
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
@@ -186,7 +186,16 @@ impl OffscreenTargetPool {
         self.bytes
     }
 }
+/// Ordered contributions to a retained filter source. Shared between the
+/// source and its output so eviction of either is harmless.
+#[derive(Clone, Debug)]
+pub(crate) struct EffectFootprint {
+    pub(crate) space: u64,
+    pub(crate) draws: std::sync::Arc<[(u64, PixelRect)]>,
+}
+
 pub(crate) struct OffscreenCacheEntry {
+    pub(crate) footprint: Option<EffectFootprint>,
     pub(crate) target: OffscreenTarget,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) width: u32,
@@ -217,6 +226,7 @@ pub(crate) struct MatrixGlyphInkProof {
     pub(crate) candidate: incular_core::Rect,
 }
 pub(crate) struct EffectCacheEntry {
+    pub(crate) footprint: Option<EffectFootprint>,
     pub(crate) target: OffscreenTarget,
     pub(crate) bind_group: wgpu::BindGroup,
     pub(crate) width: u32,

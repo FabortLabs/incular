@@ -3,7 +3,7 @@
 //! TrueType outlines use Skrifa's smooth hinting at the device size with
 //! linear horizontal metrics. Coverage is sampled on a 4-by-4 grid per
 //! pixel, and the text shader applies Skia's mask gamma.
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
 use incular_assets::{FontBytes, FontLocation};
@@ -32,7 +32,7 @@ pub(crate) struct RasterFont {
 struct RetainedHinter {
     ppem_bits: u32,
     location: FontLocation,
-    instance: Option<HintingInstance>,
+    instance: Option<Arc<HintingInstance>>,
 }
 
 fn normalized_coords(location: &FontLocation) -> Vec<NormalizedCoord> {
@@ -185,7 +185,8 @@ impl RasterFont {
                     LocationRef::new(&coordinates),
                     options,
                 )
-                .ok();
+                .ok()
+                .map(Arc::new);
                 hinters.push(RetainedHinter {
                     ppem_bits,
                     location: location.clone(),
@@ -195,14 +196,17 @@ impl RasterFont {
             }
         };
         let entry = hinters.remove(index);
-        let drawn = match &entry.instance {
+        // The cache lock protects LRU order, not immutable hinting data.
+        // Holding it through the interpreter serializes every cold outline.
+        let instance = entry.instance.clone();
+        hinters.push(entry);
+        drop(hinters);
+        let drawn = match &instance {
             Some(instance) => outline
                 .draw(DrawSettings::hinted(instance, false), pen)
                 .is_ok(),
             None => false,
         };
-        hinters.push(entry);
-        drop(hinters);
         if !drawn {
             pen.segments.clear();
             let coordinates = normalized_coords(location);
@@ -222,6 +226,7 @@ impl RasterFont {
         ppem: f32,
         phase: [u8; 2],
         location: &FontLocation,
+        max_pixels: usize,
     ) -> Option<(RasterMetrics, Vec<u8>)> {
         let mut pen = SegmentPen {
             dx: f32::from(phase[0]) / 4.,
@@ -232,13 +237,16 @@ impl RasterFont {
         };
         let rasterized = self
             .outline(glyph, ppem, location, &mut pen)
-            .and_then(|()| Self::rasterize_segments(&pen.segments));
+            .and_then(|()| Self::rasterize_segments(&pen.segments, max_pixels));
         self.put_scratch(pen.segments);
         rasterized
     }
 
     /// Coverage bitmap for one glyph's device-pixel outline segments.
-    fn rasterize_segments(segments: &[Segment]) -> Option<(RasterMetrics, Vec<u8>)> {
+    fn rasterize_segments(
+        segments: &[Segment],
+        max_pixels: usize,
+    ) -> Option<(RasterMetrics, Vec<u8>)> {
         if segments.is_empty() {
             return Some((RasterMetrics::default(), Vec::new()));
         }
@@ -279,7 +287,7 @@ impl RasterFont {
         if len == 0 {
             return Some((RasterMetrics::default(), Vec::new()));
         }
-        if len > crate::MAX_GLYPH_BITMAP_BYTES {
+        if len > max_pixels {
             return None;
         }
         let fine = |p: Point| {

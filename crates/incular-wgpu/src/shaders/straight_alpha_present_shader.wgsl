@@ -6,7 +6,7 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32> 
   @location(0) quad: vec2<f32>,
   @location(1) rect: vec4<f32>,
   @location(2) uv: vec4<f32>,
-  @location(3) alpha: vec4<f32>,
+  @location(3) alpha: f32,
   @location(4) color: vec4<f32>,
   @location(5) options: vec4<f32>,
 ) -> Out {

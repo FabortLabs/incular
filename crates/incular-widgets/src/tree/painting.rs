@@ -1083,7 +1083,6 @@ impl WidgetTree {
     }
 
     fn paint_frame(&mut self) -> (DisplayList, Result<(), TreeError>) {
-        let phase_guard = self.guard_phase_root(FramePhase::Paint);
         self.flush_sliver_reclips();
         self.flush_custom_painter_repaints();
         #[cfg(debug_assertions)]
@@ -1091,6 +1090,34 @@ impl WidgetTree {
         self.flush_proxy_repaints();
         #[cfg(debug_assertions)]
         self.sync_debug_focus_boxes();
+        // A retained picture is not necessarily a retained scene: flatten
+        // still publishes moved slots, linked followers and composition
+        // callbacks. Never reuse a lifted/debugger/transition output here.
+        if self
+            .root
+            .and_then(|id| self.render_id(id))
+            .and_then(|id| self.renders.get(id.0))
+            .is_some_and(|node| !node.subtree_needs_paint)
+            && self.tracked.transient_portals.is_empty()
+            && self.detached_overlay_compositor.is_none()
+            && self.rendered_overlay_spaces.is_empty()
+            && self.measured_overlay_declarations.is_empty()
+            && !self.compositor.has_surface_partitions()
+            && self.lifted_scene.is_none()
+            && !self.has_semantics_debugger()
+            && self.view_transitions.is_empty()
+            && self.pending_editable_scroll_reveals.is_empty()
+        {
+            self.diagnostics.display_lists_reused += 1;
+            self.flush_composited_layer_updates();
+            return (self.compositor.flatten(), Ok(()));
+        }
+        self.record_frame_paint()
+    }
+
+    fn record_frame_paint(&mut self) -> (DisplayList, Result<(), TreeError>) {
+        let _span = tracing::info_span!("incular.paint").entered();
+        let phase_guard = self.guard_phase_root(FramePhase::Paint);
         let detached = self.detached_overlay_roots();
         self.release_closed_detached_overlay_layers(&detached);
         if let Some(root) = self.root.and_then(|id| self.render_id(id)) {

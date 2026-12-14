@@ -94,6 +94,8 @@ pub struct GpuCounters {
     pub glyph_cache_hits: u64,
     pub glyph_cache_misses: u64,
     pub glyphs_rasterized: u64,
+    /// Visible-run masks rasterized by CPU helpers, excluding the owner.
+    pub glyph_worker_rasters: u64,
     pub glyphs_skipped: u64,
     /// Glyph runs dropped before rasterization because they lie wholly
     /// outside the active clip rectangle.
@@ -121,7 +123,7 @@ pub struct GpuCounters {
     /// miss re-parses.
     pub font_parser_evictions: u64,
     pub rasterizer_errors: u64,
-    /// Aggregate cold raster time; cache hits do not contribute.
+    /// Cold raster wall time, counting concurrent masks once per batch.
     pub raster_time_total: Duration,
     pub oversize_cache_hits: u64,
     pub oversize_cache_misses: u64,
@@ -161,6 +163,14 @@ pub struct GpuCounters {
     /// validated against shared page generations on reclaim.
     pub local_glyph_page_bindings: u64,
     pub image_draw_calls: u64,
+    /// Image bind-group changes (including single-image and filtered draws).
+    pub image_binds: u64,
+    /// Draws indexing a native descriptor array and its static fallback.
+    pub indexed_image_draws: u64,
+    pub fixed_image_draws: u64,
+    /// Multi-image bindings built, and those currently retained.
+    pub image_table_creations: u64,
+    pub local_image_tables: u64,
     pub rounded_rect_instances: u64,
     pub gradient_instances: u64,
     pub gradient_draw_calls: u64,
@@ -253,8 +263,10 @@ pub struct GpuCounters {
     /// Opacity layers drawn by fading their single image directly instead of
     /// through an isolated group texture.
     pub opacity_content_folds: u64,
-    /// Multi-rectangle byte-opacity groups drawn without a source target.
+    /// Opacity groups restored from disjoint spans without a source target.
     pub opacity_disjoint_rect_folds: u64,
+    /// Nested byte-opacity targets eliminated while lowering a new scene.
+    pub opacity_nested_folds: u64,
     /// Frames drawn from the batches of an earlier frame: the scene only
     /// moved or faded slots, so only the slot table was rewritten.
     pub slot_table_frames: u64,
@@ -289,6 +301,13 @@ pub struct GpuCounters {
     pub backdrop_results_rendered: u64,
     /// Target pixels copied into backdrop captures.
     pub backdrop_capture_texels: u64,
+    /// Retained filter outputs patched in place rather than rebuilt.
+    pub partial_effect_updates: u64,
+    /// Rasterized filter pixels in the two separable convolution passes.
+    pub blur_horizontal_texels: u64,
+    pub blur_vertical_texels: u64,
+    /// Rasterized pixels in pointwise color filter passes.
+    pub color_filter_texels: u64,
     /// Pixels of blur results written (the blurred region, not the target).
     pub blur_output_texels: u64,
     /// Recordings of effect passes; a blur records all its passes in one.

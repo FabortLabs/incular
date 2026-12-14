@@ -282,7 +282,6 @@ impl WgpuRenderer {
         let LayerGroup {
             scale,
             layer,
-            generation,
             parent_clip,
             ..
         } = group;
@@ -341,7 +340,6 @@ impl WgpuRenderer {
         let Some(effect) = self.render_blur(
             scale,
             layer,
-            generation,
             group.bounds,
             GaussianBlur::new(blur.sigma_x, blur.sigma_y),
             source,
@@ -388,7 +386,6 @@ impl WgpuRenderer {
         let LayerGroup {
             scale,
             layer,
-            generation,
             parent_clip,
             ..
         } = group;
@@ -396,7 +393,7 @@ impl WgpuRenderer {
             return Ok(None);
         };
         let Some(effect) =
-            self.render_color_filter_from_source(scale, layer, generation, filter, source, 1.)?
+            self.render_color_filter_from_source(scale, layer, filter, source, 1.)?
         else {
             return Ok(None);
         };
@@ -479,24 +476,31 @@ impl WgpuRenderer {
         &mut self,
         scale: f32,
         layer: incular_painting::LayerId,
-        generation: u64,
         filter: ColorFilter,
         source: CachedSource,
         source_opacity: f32,
     ) -> Result<Option<CachedEffect>, RendererError> {
         let frame = self.counters.frames;
         let matrix_bits = filter.to_matrix().map(f32::to_bits);
-        if let Some(entry) = self.effect_cache.get_mut(&layer)
+        let footprint = self.offscreen_cache[&layer].footprint.clone();
+        // A cache eviction or a shifted raster origin can repaint the
+        // source without changing the scene's logical generation.
+        let generation = self.offscreen_cache[&layer].revision;
+        let compatible = self.effect_cache.get(&layer).is_some_and(|entry| {
+            entry.backdrop_signature.is_none()
+                && entry.width == source.width
+                && entry.height == source.height
+                && entry.scale_factor_bits == scale.to_bits()
+                && entry.matrix_bits == matrix_bits
+                && entry.stage_bits == stage_bits(filter, source_opacity)
+                && entry.sigma_x_bits == 0
+                && entry.sigma_y_bits == 0
+                && entry.target.format == self.window_gpu.config.format
+                && entry.device_generation == self.device_generation
+        });
+        if compatible
+            && let Some(entry) = self.effect_cache.get_mut(&layer)
             && entry.source_generation == generation
-            && entry.width == source.width
-            && entry.height == source.height
-            && entry.scale_factor_bits == scale.to_bits()
-            && entry.matrix_bits == matrix_bits
-            && entry.stage_bits == stage_bits(filter, source_opacity)
-            && entry.sigma_x_bits == 0
-            && entry.sigma_y_bits == 0
-            && entry.target.format == self.window_gpu.config.format
-            && entry.device_generation == self.device_generation
         {
             entry.last_used_frame = frame;
             self.counters.effect_stage_cache_hits += 1;
@@ -506,20 +510,31 @@ impl WgpuRenderer {
                 height: source.height,
             }));
         }
-        if let Some(previous) = self.effect_cache.remove(&layer) {
-            self.remove_effect_cache_bytes(previous.bytes);
-            self.offscreen_target_pool.recycle(previous.target);
-        }
-        let target = if let Some(target) =
-            self.offscreen_target_pool
-                .take(source.width, source.height, self.config.format)
-        {
-            self.counters.effect_texture_pool_hits += 1;
-            target
+        let update = self.effect_update(layer, footprint.as_ref()).filter(|u| {
+            compatible && u.damage.area() < u64::from(source.width) * u64::from(source.height)
+        });
+        let target = if let Some(u) = update {
+            self.take_update_target(u)
         } else {
-            self.counters.effect_texture_pool_misses += 1;
-            self.counters.effect_texture_creations += 1;
-            self.create_offscreen_target(source.width, source.height, "incular color matrix result")
+            if let Some(previous) = self.effect_cache.remove(&layer) {
+                self.remove_effect_cache_bytes(previous.bytes);
+                self.offscreen_target_pool.recycle(previous.target);
+            }
+            if let Some(target) =
+                self.offscreen_target_pool
+                    .take(source.width, source.height, self.config.format)
+            {
+                self.counters.effect_texture_pool_hits += 1;
+                target
+            } else {
+                self.counters.effect_texture_pool_misses += 1;
+                self.counters.effect_texture_creations += 1;
+                self.create_offscreen_target(
+                    source.width,
+                    source.height,
+                    "incular color matrix result",
+                )
+            }
         };
         let source_view = self
             .offscreen_cache
@@ -528,7 +543,13 @@ impl WgpuRenderer {
             .target
             .color_view
             .clone();
-        self.run_color_matrix_pass(&source_view, &target.color_view, filter, source_opacity)?;
+        self.run_color_matrix_pass(
+            &source_view,
+            &target,
+            filter,
+            source_opacity,
+            update.map(|u| u.damage),
+        )?;
         let bind_group =
             self.create_composite_bind_group(&target, "incular color matrix bind group");
         let bytes = target.bytes();
@@ -551,6 +572,7 @@ impl WgpuRenderer {
                 downsample_factor: 1,
                 revision: next_texture_revision(),
                 backdrop_signature: None,
+                footprint,
             },
         );
         self.add_effect_cache_bytes(bytes);
@@ -573,7 +595,6 @@ impl WgpuRenderer {
         let LayerGroup {
             scale,
             layer,
-            generation,
             bounds,
             parent_clip,
             ..
@@ -643,7 +664,6 @@ impl WgpuRenderer {
             let Some(effect) = self.render_blur(
                 scale,
                 layer,
-                generation,
                 bounds,
                 blur,
                 source,
@@ -745,7 +765,6 @@ impl WgpuRenderer {
         &mut self,
         scale: f32,
         layer: incular_painting::LayerId,
-        generation: u64,
         source_bounds: Rect,
         blur: GaussianBlur,
         source: CachedSource,
@@ -927,6 +946,14 @@ impl WgpuRenderer {
                 *bits = coordinate.to_bits();
             }
         }
+        if bounded.is_none() && axes.is_none() && exact_windows.is_none() {
+            matrix_bits[12..16].copy_from_slice(&[
+                source_origin[0].to_bits(),
+                source_origin[1].to_bits(),
+                source.width,
+                source.height,
+            ]);
+        }
         let stage_bits = [
             tile_mode as u32,
             u32::from(bounded.is_some()),
@@ -950,11 +977,8 @@ impl WgpuRenderer {
             self.window_gpu.config.format
         };
         let frame = self.counters.frames;
-        let source_revision = if exact_windows.is_some() || bounded_snapshot {
-            self.offscreen_cache[&layer].revision
-        } else {
-            generation
-        };
+        let footprint = self.offscreen_cache[&layer].footprint.clone();
+        let source_revision = self.offscreen_cache[&layer].revision;
         // This stage has no matrix. Use its otherwise empty key space for
         // the exact mask, not a hash. Do not let a source-generation hit
         // bypass a change in device-pixel placement.
@@ -965,18 +989,22 @@ impl WgpuRenderer {
         if let Some(bits) = card {
             matrix_bits = bits;
         }
-        if let Some(entry) = self.effect_cache.get_mut(&layer)
+        let compatible = self.effect_cache.get(&layer).is_some_and(|entry| {
+            entry.backdrop_signature.is_none()
+                && entry.width == width
+                && entry.height == height
+                && entry.scale_factor_bits == scale.to_bits()
+                && entry.sigma_x_bits == sigma_x_physical.to_bits()
+                && entry.sigma_y_bits == sigma_y_physical.to_bits()
+                && entry.downsample_factor == downsample_factor
+                && entry.stage_bits == stage_bits
+                && entry.matrix_bits == matrix_bits
+                && entry.target.format == format
+                && entry.device_generation == self.device_generation
+        });
+        if compatible
+            && let Some(entry) = self.effect_cache.get_mut(&layer)
             && (card.is_some() || entry.source_generation == source_revision)
-            && entry.width == width
-            && entry.height == height
-            && entry.scale_factor_bits == scale.to_bits()
-            && entry.sigma_x_bits == sigma_x_physical.to_bits()
-            && entry.sigma_y_bits == sigma_y_physical.to_bits()
-            && entry.downsample_factor == downsample_factor
-            && entry.stage_bits == stage_bits
-            && entry.matrix_bits == matrix_bits
-            && entry.target.format == format
-            && entry.device_generation == self.device_generation
         {
             entry.last_used_frame = frame;
             self.counters.blur_cache_hits += 1;
@@ -1040,10 +1068,10 @@ impl WgpuRenderer {
         } else {
             None
         };
+        let masked_view = masked.as_ref().map(|target| target.color_view.clone());
+        passes.last_input = masked;
         let job = BlurJob {
-            source: masked
-                .as_ref()
-                .map_or(&source_view, |target| &target.color_view),
+            source: masked_view.as_ref().unwrap_or(&source_view),
             source_origin: if bounded_snapshot {
                 [0.; 2]
             } else {
@@ -1065,7 +1093,7 @@ impl WgpuRenderer {
             }),
             profile,
             tile_mode,
-            opaque_normalization: masked.is_some(),
+            opaque_normalization: masked_view.is_some(),
             downsample_factor: if bounded_snapshot {
                 1
             } else {
@@ -1077,7 +1105,24 @@ impl WgpuRenderer {
         } else if let Some(windows) = exact_windows {
             self.encode_exact_coverage_blur(&mut passes, &job, windows)
         } else {
-            self.encode_blur(&mut passes, &job)
+            let update = if compatible
+                && bounded.is_none()
+                && profile == BlurProfile::Gaussian
+                && source_origin.iter().all(|&v| v >= 0. && v.is_finite())
+            {
+                self.effect_update(layer, footprint.as_ref()).map(|mut u| {
+                    // Source damage is local to the unpadded group; round
+                    // both edges outward into the effect's device frame.
+                    u.damage.x += source_origin[0].floor() as u32;
+                    u.damage.y += source_origin[1].floor() as u32;
+                    u.damage.width += u32::from(source_origin[0].fract() != 0.);
+                    u.damage.height += u32::from(source_origin[1].fract() != 0.);
+                    u
+                })
+            } else {
+                None
+            };
+            self.encode_blur(&mut passes, &job, update)
         };
         let blurred = blurred.and_then(|(target, mut temps)| {
             if bounded_factor == 1 {
@@ -1109,9 +1154,6 @@ impl WgpuRenderer {
             Ok((expanded, temps))
         });
         self.submit_effect_passes(passes);
-        if let Some(masked) = masked {
-            self.recycle_effect_temp(masked);
-        }
         let (final_target, temps) = blurred?;
         for temp in temps {
             self.recycle_effect_temp(temp);
@@ -1129,6 +1171,7 @@ impl WgpuRenderer {
         let entry = self.effect_cache.get_mut(&layer).expect("stored blur");
         entry.stage_bits = stage_bits;
         entry.matrix_bits = matrix_bits;
+        entry.footprint = footprint;
         Ok(Some(CachedEffect {
             origin: effect_origin,
             width,
@@ -1175,6 +1218,7 @@ impl WgpuRenderer {
                 downsample_factor,
                 revision: next_texture_revision(),
                 backdrop_signature: None,
+                footprint: None,
             },
         );
         self.add_effect_cache_bytes(bytes);
@@ -1304,6 +1348,7 @@ impl WgpuRenderer {
         &mut self,
         passes: &mut EffectPasses,
         job: &BlurJob<'_>,
+        update: Option<super::effect_damage::Update>,
     ) -> Result<(OffscreenTarget, Vec<OffscreenTarget>), RendererError> {
         let BlurJob {
             source,
@@ -1319,7 +1364,8 @@ impl WgpuRenderer {
             downsample_factor: factor,
         } = *job;
         let sampling_mode = sampling_code(tile_mode);
-        let final_target = self.take_pass_temp(passes, output.width, output.height);
+        let patch = update.and_then(|u| job.scissors(u));
+
         // The passes that read the colour source keep only its alpha when
         // the chain blurs coverage.
         let source_sampling = if passes.coverage {
@@ -1327,7 +1373,8 @@ impl WgpuRenderer {
         } else {
             sampling_mode
         };
-        self.counters.blur_output_texels += output.area();
+        self.counters.blur_output_texels +=
+            patch.as_ref().map_or(output.area(), |p| p.output.area());
         if profile.is_rectangle() {
             let mut params = rectangle_mask_params(
                 [
@@ -1340,6 +1387,7 @@ impl WgpuRenderer {
                 profile == BlurProfile::RectangleCoverageMask,
             );
             params.sampling_mode |= source_sampling & COVERAGE_OUTPUT;
+            let final_target = self.take_pass_temp(passes, output.width, output.height);
             self.record_effect_pass(passes, source, &final_target.color_view, &params, false)?;
             return Ok((final_target, Vec::new()));
         }
@@ -1349,6 +1397,11 @@ impl WgpuRenderer {
             let kernel_y =
                 self.blur_kernel(sigma[1], 1, profile, kernel_radii.map(|radii| radii[1]));
             let horizontal = self.take_pass_temp(passes, output.width, input.height);
+            passes.scissor = patch.as_ref().map(|p| p.horizontal);
+            self.counters.blur_horizontal_texels += passes.scissor.map_or(
+                u64::from(output.width) * u64::from(input.height),
+                PixelRect::area,
+            );
             self.record_effect_pass(
                 passes,
                 source,
@@ -1368,6 +1421,14 @@ impl WgpuRenderer {
                 true,
             )?;
             self.counters.blur_horizontal_passes += 1;
+            passes.scissor = patch.as_ref().map(|p| p.vertical);
+            self.counters.blur_vertical_texels +=
+                passes.scissor.map_or(output.area(), PixelRect::area);
+            let final_target = if let Some(patch) = &patch {
+                self.take_update_target(patch.update)
+            } else {
+                self.output_after_read(passes, output.width, output.height)
+            };
             self.record_effect_pass(
                 passes,
                 &horizontal.color_view,
@@ -1394,8 +1455,8 @@ impl WgpuRenderer {
         let low_height = input.height.div_ceil(factors[1]).max(1);
         let low_size = [low_width as f32, low_height as f32];
         let downsample = self.take_pass_temp(passes, low_width, low_height);
-        let horizontal = self.take_pass_temp(passes, low_width, low_height);
-        let vertical = self.take_pass_temp(passes, low_width, low_height);
+        passes.scissor = patch.as_ref().map(|p| p.downsample);
+
         self.record_effect_pass(
             passes,
             source,
@@ -1414,6 +1475,7 @@ impl WgpuRenderer {
             false,
         )?;
         self.counters.blur_downsample_passes += 1;
+        let horizontal = self.output_after_read(passes, low_width, low_height);
         // Downsampling one axis does not change the convolution selected
         // for the axis that still runs at full source resolution.
         let axis_profile = |factor| {
@@ -1435,6 +1497,11 @@ impl WgpuRenderer {
             axis_profile(factors[1]),
             None,
         );
+        passes.scissor = patch.as_ref().map(|p| p.horizontal);
+        self.counters.blur_horizontal_texels += passes.scissor.map_or(
+            u64::from(low_width) * u64::from(low_height),
+            PixelRect::area,
+        );
         self.record_effect_pass(
             passes,
             &downsample.color_view,
@@ -1451,6 +1518,22 @@ impl WgpuRenderer {
             true,
         )?;
         self.counters.blur_horizontal_passes += 1;
+        passes.scissor = patch.as_ref().map(|p| p.vertical);
+        self.counters.blur_vertical_texels += passes.scissor.map_or(
+            u64::from(low_width) * u64::from(low_height),
+            PixelRect::area,
+        );
+        // The downsample has exactly one reader. Its last use precedes
+        // the vertical write in this encoder, even if the pool is full.
+        let vertical = self
+            .graph
+            .alias_after_read(
+                &mut Some(downsample),
+                low_width,
+                low_height,
+                horizontal.format,
+            )
+            .unwrap_or_else(|| self.take_pass_temp(passes, low_width, low_height));
         self.record_effect_pass(
             passes,
             &horizontal.color_view,
@@ -1467,6 +1550,12 @@ impl WgpuRenderer {
             true,
         )?;
         self.counters.blur_vertical_passes += 1;
+        passes.scissor = patch.as_ref().map(|p| p.output);
+        let final_target = if let Some(patch) = &patch {
+            self.take_update_target(patch.update)
+        } else {
+            self.output_after_read(passes, output.width, output.height)
+        };
         self.record_effect_pass(
             passes,
             &vertical.color_view,
@@ -1485,7 +1574,7 @@ impl WgpuRenderer {
             false,
         )?;
         self.counters.blur_upsample_passes += 1;
-        Ok((final_target, vec![downsample, horizontal, vertical]))
+        Ok((final_target, vec![horizontal, vertical]))
     }
 
     fn encode_exact_coverage_blur(
@@ -1529,6 +1618,22 @@ impl WgpuRenderer {
 
     /// A temporary for a pass of `passes`: single-channel coverage when
     /// they blur a shadow, otherwise the window format.
+    fn output_after_read(
+        &mut self,
+        passes: &mut EffectPasses,
+        width: u32,
+        height: u32,
+    ) -> OffscreenTarget {
+        let format = if passes.coverage {
+            COVERAGE_FORMAT
+        } else {
+            self.config.format
+        };
+        self.graph
+            .alias_after_read(&mut passes.last_input, width, height, format)
+            .unwrap_or_else(|| self.take_effect_temp_in(format, width, height))
+    }
+
     pub(super) fn take_pass_temp(
         &mut self,
         passes: &EffectPasses,
@@ -1571,9 +1676,10 @@ impl WgpuRenderer {
     pub(super) fn run_color_matrix_pass(
         &mut self,
         source: &wgpu::TextureView,
-        destination: &wgpu::TextureView,
+        destination: &OffscreenTarget,
         filter: ColorFilter,
         source_opacity: f32,
+        scissor: Option<PixelRect>,
     ) -> Result<(), RendererError> {
         let ([stage, mode], color) = filter.stage().encoded();
         let params = GpuColorMatrixParams {
@@ -1585,15 +1691,20 @@ impl WgpuRenderer {
         // pass would change this one's before the frame is submitted.
         let bind_group = self.source_filter_bind_group(source, &self.color_matrix_sampler, params);
         let mut encoder = self.command_encoder();
+        self.graph.transfer(source, &destination.color_view);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("incular color matrix pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: destination,
+                    view: &destination.color_view,
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                        load: if scissor.is_some() {
+                            wgpu::LoadOp::Load
+                        } else {
+                            wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                        },
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -1603,6 +1714,12 @@ impl WgpuRenderer {
                 multiview_mask: None,
             });
             pass.set_pipeline(self.color_matrix_pipeline.get()?);
+            if let Some(r) = scissor {
+                pass.set_scissor_rect(r.x, r.y, r.width, r.height);
+            }
+            self.counters.color_filter_texels += scissor
+                .unwrap_or(PixelRect::full(destination.width, destination.height))
+                .area();
             pass.set_bind_group(0, &bind_group, &[]);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
             pass.draw(0..6, 0..1);
@@ -1685,13 +1802,18 @@ impl WgpuRenderer {
     pub(super) fn begin_effect_passes(&mut self) -> EffectPasses {
         EffectPasses {
             encoder: self.command_encoder(),
+            last_input: None,
             coverage: false,
+            scissor: None,
         }
     }
 
     /// Submits the recorded passes.
     pub(super) fn submit_effect_passes(&mut self, passes: EffectPasses) {
         self.submit(passes.encoder);
+        if let Some(input) = passes.last_input {
+            self.recycle_effect_temp(input);
+        }
         self.counters.effect_pass_submissions += 1;
     }
 
@@ -1707,6 +1829,7 @@ impl WgpuRenderer {
         params: &GpuBlurParams,
         blur: bool,
     ) -> Result<(), RendererError> {
+        self.graph.transfer(source, destination);
         if self.effect_param_slot == self.effect_param_slots {
             self.effect_param_slots *= 2;
             self.blur_params = super::state::create_effect_params(
@@ -1775,7 +1898,11 @@ impl WgpuRenderer {
                         resolve_target: None,
                         depth_slice: None,
                         ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                            load: if passes.scissor.is_some() {
+                                wgpu::LoadOp::Load
+                            } else {
+                                wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT)
+                            },
                             store: wgpu::StoreOp::Store,
                         },
                     })],
@@ -1785,6 +1912,9 @@ impl WgpuRenderer {
                     multiview_mask: None,
                 });
             pass.set_pipeline(pipeline);
+            if let Some(r) = passes.scissor.take() {
+                pass.set_scissor_rect(r.x, r.y, r.width, r.height);
+            }
             pass.set_bind_group(0, &bind_group, &[offset as u32]);
             pass.set_vertex_buffer(0, self.mesh.slice(..));
             pass.draw(0..6, 0..1);
@@ -1928,7 +2058,10 @@ fn pair_kernel_weights(full: &[f32]) -> BlurKernel {
 /// Effect passes being recorded into one encoder, and the next free slot of
 /// the parameter ring.
 pub(super) struct EffectPasses {
+    scissor: Option<PixelRect>,
     pub(super) encoder: super::frame_commands::CommandLease,
+    // Ownership moved out of the capture table only at its final consumer.
+    pub(super) last_input: Option<OffscreenTarget>,
     /// The passes blur a drop shadow's coverage: their temporaries are
     /// single-channel and the pass reading the colour source keeps alpha.
     coverage: bool,

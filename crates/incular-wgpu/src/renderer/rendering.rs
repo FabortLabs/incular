@@ -7,16 +7,6 @@ use super::frame_commands::CommandLease;
 /// Staging capacity a stream keeps however little the last upload used.
 pub(super) const STAGING_RETAIN_BYTES: usize = 256 * 1024;
 
-/// How long recorded passes may wait for the frame's submission, in
-/// microseconds. Each submission costs tens of microseconds of driver
-/// work, so twenty blurred groups submitted one by one spent more time
-/// submitting than recording; one submission at the end of the frame
-/// instead leaves the GPU idle until the CPU is done. Measured on DX12
-/// (`effect_frames`, `clipped_frames`): 150 µs and 250 µs keep the
-/// overlap, 500 µs loses part of it for an eight-group capture once the
-/// groups share one encoder, and 1 ms loses it.
-const SUBMIT_AFTER_US: u32 = 250;
-
 fn glyph_bytes(count: usize, snapped: bool) -> usize {
     count
         * if snapped {
@@ -314,10 +304,19 @@ impl WgpuRenderer {
                 } if *clip != ClipState::Empty => {
                     // Preserve the clipped snapshot origin and size from frame.rs.
                     let mut quad = *instance;
-                    quad.options[3] = SOLID_RECT_RESTORE;
-                    for &[x, y, w, h, rgb] in rects.iter() {
+                    let precise = instance.options[3] == PRECISE_OPACITY_RESTORE;
+                    for &[x, y, w, h, rgb, a] in rects.iter() {
                         quad.rect = [x, y, w, h];
-                        quad.options[0] = rgb;
+                        if precise {
+                            quad.options[3] = SOLID_RECT_RESTORE;
+                            quad.options[0] = rgb;
+                            quad.color[2] = a;
+                        } else {
+                            // Exact centers in the shared 256-texel UNORM8 ramp.
+                            quad.options = [3., 0., 0., 0.];
+                            let [r, g, b, _] = (rgb as u32).to_le_bytes();
+                            quad.color = [r, g, b, a as u8].map(|v| (f32::from(v) + 0.5) / 256.);
+                        }
                         streams[5].extend_from_slice(bytemuck::bytes_of(&quad));
                     }
                 }
@@ -511,15 +510,75 @@ impl WgpuRenderer {
         load_existing: bool,
         bases: [u64; 6],
     ) -> Result<(u32, u32), RendererError> {
+        self.graph.begin();
+        if let Some(snapshot) = destination_view {
+            self.graph.read(snapshot);
+        }
+        if let Some(mask) = stencil {
+            self.graph.write(&mask.view);
+        }
+        self.graph.write(color_view);
         let stenciled = stencil.is_some();
         // Fail before opening a profiler query/render pass. Successful lookups
         // below are then cache hits, and a failed contract leaves no open query.
         for batch in replay.iter().map(|m| m.batch).chain(batches.iter()) {
+            // Resolve the same physical inputs as the draw below. Even
+            // clipped draws may conservatively keep their producer live.
+            let source = match batch {
+                DrawBatch::RetainedLayerImage { key, .. } => self
+                    .retained_layer_images
+                    .get(key)
+                    .map(|entry| &entry.raster.target.color_view),
+                DrawBatch::Shadow {
+                    layer, instance, ..
+                } if instance.options[2] != 1. => self
+                    .offscreen_cache
+                    .get(layer)
+                    .map(|entry| &entry.target.color_view),
+                DrawBatch::Offscreen { layer, .. }
+                | DrawBatch::Blend {
+                    layer,
+                    source: BlendSource::Group,
+                    ..
+                } => self
+                    .offscreen_cache
+                    .get(layer)
+                    .map(|entry| &entry.target.color_view),
+                DrawBatch::Filtered { layer, .. }
+                | DrawBatch::Shadow { layer, .. }
+                | DrawBatch::Blend {
+                    layer,
+                    source: BlendSource::Effect,
+                    ..
+                } => self
+                    .effect_cache
+                    .get(layer)
+                    .map(|entry| &entry.target.color_view),
+                #[cfg(not(incular_d3d11))]
+                DrawBatch::Images {
+                    image,
+                    sampling: ImageSampling::LinearMipmap,
+                    ..
+                } => self
+                    .image_cache
+                    .get(image)
+                    .and_then(|entry| entry.resource.mips.as_ref().map(|mips| &mips.view)),
+                _ => None,
+            };
+            if let Some(view) = source {
+                self.graph.read(view);
+            }
             let pipeline = match batch {
                 DrawBatch::Rectangles { .. } => &self.rectangle_pipeline,
                 DrawBatch::Glyphs { clear, snapped, .. } => self.glyph_pipeline(*clear, *snapped),
-                DrawBatch::Images { filter, .. } => {
-                    if filter.is_some() {
+                DrawBatch::Images { filter, table, .. } => {
+                    if table.is_some() {
+                        &self
+                            .table_pipeline
+                            .as_ref()
+                            .expect("table supported")
+                            .pipeline
+                    } else if filter.is_some() {
                         &self.filtered_image_pipeline
                     } else {
                         &self.image_pipeline
@@ -566,6 +625,11 @@ impl WgpuRenderer {
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
                 DrawBatch::Blend { .. } if batch_reads_destination(batch) => &self.blend_pipeline,
+                #[cfg(not(incular_d3d11))]
+                DrawBatch::Blend {
+                    source: BlendSource::SolidRects(_),
+                    ..
+                } => &self.composite_pipeline,
                 DrawBatch::Blend { mode, .. } => {
                     let Some(pipeline) = self
                         .fixed_blend_pipelines
@@ -656,6 +720,7 @@ impl WgpuRenderer {
                     &self.soft_clip_layout,
                     SoftClipTable::capacity_for(self.soft_clips.len()),
                     &self.slot_buffer,
+                    &self.slot_page,
                 )
             });
             if table.update(
@@ -791,6 +856,7 @@ impl WgpuRenderer {
                     text_draw_calls += 1;
                 }
                 DrawBatch::Images {
+                    table,
                     image,
                     sampling,
                     instances,
@@ -800,7 +866,39 @@ impl WgpuRenderer {
                     let start = image_offset;
                     image_offset +=
                         (instances.len() * std::mem::size_of::<GpuImageInstance>()) as u64;
-                    if let Some(filter) = filter {
+                    if let Some(key) = table {
+                        let table_pipeline = self.table_pipeline.as_ref().expect("table supported");
+                        pass.set_pipeline(table_pipeline.pipeline.get_for(stenciled)?);
+                        #[cfg(incular_d3d11)]
+                        let _ = key; // D3D11 never selects a table pipeline.
+                        #[cfg(not(incular_d3d11))]
+                        {
+                            // Create only visible bindings, never an unbounded
+                            // map of all combinations. Wgpu retains every group
+                            // already recorded, even if replaced mid-pass.
+                            const MAX_TABLES: usize = 64;
+                            if self.image_tables.len() >= MAX_TABLES
+                                && !self.image_tables.contains_key(key)
+                            {
+                                self.image_tables.clear();
+                            }
+                            let group = self.image_tables.entry(*key).or_insert_with(|| {
+                                self.counters.image_table_creations += 1;
+                                table_pipeline.bind(
+                                    &self.device,
+                                    &self.image_cache,
+                                    &self.image_samplers[&ImageSampling::Linear],
+                                    key,
+                                )
+                            });
+                            pass.set_bind_group(0, &*group, &[]);
+                        }
+                        if table_pipeline.indexed {
+                            self.counters.indexed_image_draws += 1;
+                        } else {
+                            self.counters.fixed_image_draws += 1;
+                        }
+                    } else if let Some(filter) = filter {
                         pass.set_pipeline(self.filtered_image_pipeline.get_for(stenciled)?);
                         pass.set_bind_group(0, &filter.binding, &[]);
                     } else {
@@ -818,6 +916,7 @@ impl WgpuRenderer {
                     pass.draw(0..6, 0..instances.len() as u32);
                     draw_calls += 1;
                     self.counters.draw_breakdown.images += 1;
+                    self.counters.image_binds += 1;
                     self.counters.image_draw_calls += 1;
                 }
                 DrawBatch::RoundedRects {
@@ -1116,6 +1215,31 @@ impl WgpuRenderer {
                     let count = source.instance_count();
                     composite_offset +=
                         (count * std::mem::size_of::<GpuCompositeInstance>()) as u64;
+                    #[cfg(not(incular_d3d11))]
+                    if matches!(source, BlendSource::SolidRects(_))
+                        && !batch_reads_destination(batch)
+                    {
+                        pass.set_pipeline(self.composite_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, &self.opacity_ramp.bind_group, &[]);
+                        pass.set_bind_group(
+                            1,
+                            &clip_bindings.group,
+                            &[clip.soft_index() * clip_bindings.stride],
+                        );
+                        if !quad_bound {
+                            quad_bound = true;
+                            pass.set_vertex_buffer(0, self.mesh.slice(..));
+                        }
+                        pass.set_vertex_buffer(
+                            1,
+                            self.composite_instances.slice(start..composite_offset),
+                        );
+                        pass.draw(0..6, 0..count as u32);
+                        self.counters.opacity_disjoint_rect_folds += 1;
+                        self.counters.draw_breakdown.layers += 1;
+                        draw_calls += 1;
+                        continue;
+                    }
                     let frame = self.counters.frames;
                     let (source_bind_group, source_view) = match source {
                         #[cfg(not(incular_d3d11))]
@@ -1209,10 +1333,14 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..count as u32);
                     if instance.options[3] == PRECISE_OPACITY_RESTORE {
-                        if count == 1 {
-                            self.counters.offscreen_composite_draws += 1;
-                        } else {
+                        #[cfg(not(incular_d3d11))]
+                        let direct = matches!(source, BlendSource::SolidRects(_));
+                        #[cfg(incular_d3d11)]
+                        let direct = false;
+                        if direct {
                             self.counters.opacity_disjoint_rect_folds += 1;
+                        } else {
+                            self.counters.offscreen_composite_draws += 1;
                         }
                     } else {
                         self.counters.blend_destination_read_draws += 1;
@@ -1241,39 +1369,40 @@ impl WgpuRenderer {
         self.commands.lease(&self.device)
     }
 
-    /// Hands a recording back to the frame. The queue gets the frame's
-    /// passes in one submission at the end of the frame, or once the
-    /// first has waited [`SUBMIT_AFTER_US`], so the GPU starts on early
-    /// offscreen groups while later ones are still being recorded.
+    /// Scheduling a cut is only safe after every encoder has returned.
+    /// An outstanding lease could still reference pending upload slots.
     pub(super) fn submit(&mut self, encoder: CommandLease) {
         drop(encoder);
-        let since = *self
-            .pending_since
-            .get_or_insert_with(incular_core::time::Instant::now);
-        if us_since(since) >= SUBMIT_AFTER_US {
+        if !self.commands.has_lease() && self.graph.ready() {
             self.flush_commands();
         }
     }
 
     /// Submits every queued command buffer in one queue submission, counted
-    /// in [`GpuCounters::queue_submissions`]. A submission costs tens of
-    /// microseconds of driver work however little it holds, so a frame
-    /// with many effect passes submits once, before presenting or reading
-    /// back. Queue writes land before the submission that follows them, so
+    /// in [`GpuCounters::queue_submissions`]. The final prefix also
+    /// includes the surface readback when requested and supported.
+    /// Queue writes land before the submission that follows them, so
     /// until then each write needs bytes no queued pass reads: instance
     /// streams append and effect parameters take fresh ring slots, both
     /// starting over here.
-    pub(super) fn flush_commands(&mut self) {
+    pub(super) fn flush_commands(&mut self) -> Option<wgpu::SubmissionIndex> {
         self.instance_cursor = Default::default();
         self.effect_param_slot = 0;
-        self.pending_since = None;
+        self.graph.submitted();
         self.counters.queue_buffer_writes += self.uploads.flush(&self.queue);
         if self.commands.is_empty() {
-            return;
+            return None;
         }
         self.counters.queue_submissions += 1;
         let started = incular_core::time::Instant::now();
-        self.queue.submit(self.commands.take());
+        #[cfg(not(incular_d3d11))]
+        let submission = Some(self.queue.submit(self.commands.take()));
+        #[cfg(incular_d3d11)]
+        let submission = {
+            self.queue.submit(self.commands.take());
+            None
+        };
         self.submit_us = self.submit_us.saturating_add(us_since(started));
+        submission
     }
 }

@@ -67,6 +67,10 @@ impl CommandSlot {
         Arc::strong_count(&self.0) == 1 && self.is_empty()
     }
 
+    pub(super) fn has_lease(&self) -> bool {
+        Arc::strong_count(&self.0) != 1
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, FrameCommands> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
