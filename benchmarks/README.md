@@ -48,10 +48,10 @@ Each result file also records the environment it was measured in:
 
 `compare` flags a timing when its median moved by more than the threshold
 (10% by default) and the two confidence intervals don't overlap. With
-`--confirm-base <base checkout>` it then runs the targets of slower timings
-again, base first, and counts a slowdown only when this second pass shows
-it too. It flags an
-allocation or miss count whenever it grew. It exits with status 1 on any regression.
+`--confirm-base <base checkout>` it rechecks slower timings in both orders,
+as described below. Allocation and miss counts are gated directly: any
+growth fails. The comparison exits with status 1 on any regression or
+failed confirmation.
 
 On a laptop two runs of identical code differ by about ±10%, so one run of
 each side proves nothing smaller. To measure a local change, check the base
@@ -95,10 +95,27 @@ Measuring both commits on the same machine back to back matters. Hosted
 runners are shared virtual machines on varying CPUs, so numbers from
 different runs differ by 5–15% with no code change. Within one job the
 noise is much smaller, but not gone: the runner drifts over a long job, and
-a single pass has flagged identical code 35% slower. CI therefore confirms
-every slowdown with a second pass, run in the opposite order, before
-failing. A change under the threshold still can't be told apart from noise;
-confirm small wins locally.
+even two passes minutes apart have flagged the same workload as slower.
+For each target with a flagged timing, CI builds and copies both executables
+before running them back to back in **base → head → head → base** order. The
+copies matter because Cargo can overwrite the same artifact path. For
+targets in `INDEPENDENT_CASES`, only the exact flagged Criterion IDs are
+remeasured. Other targets run in full so earlier benchmarks still warm any
+shared state. Each pass uses a fresh Criterion directory and the usual
+warm-up and measurement times.
+
+The confirmation compares the geometric mean of each side's two medians.
+This puts both measurements at the same midpoint under steady multiplicative
+drift. The lower and upper bounds are combined the same way (not a new
+bootstrap interval). A slowdown must still exceed the configured threshold
+with separated bounds. If the aggregate is slow but one adjacent pair
+does not confirm it, one opposite-order block (head → base → base → head)
+settles the disagreement using **all eight** measurements. A failed run or
+missing measurement fails the check. The shard artifact includes
+`confirm/*.json` with executable SHA-256 hashes and every measurement.
+Matching executables are diagnostic only: external inputs can change.
+Run the comparison tests locally with
+`python -m unittest discover -s scripts -p test_bench.py`.
 
 Hosted runners have no GPU. The `incular-wgpu` benchmarks render with Mesa
 lavapipe there, so in CI they track the renderer's CPU work (recording,

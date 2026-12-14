@@ -40,12 +40,17 @@ noise; one run of each proves nothing below about 10% on a laptop.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
+import math
 import os
 import platform
 import re
+import shutil
+import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -65,11 +70,11 @@ MUST_NOT_GROW = ("allocations", "misses")
 SHARD_SECONDS = Path(__file__).resolve().parent.parent / "benchmarks" / "ci-target-seconds.json"
 
 
-def targets() -> list[dict]:
+def targets(root: Path | None = None) -> list[dict]:
     """Every bench target of the workspace, with its kind."""
     metadata = json.loads(
         subprocess.check_output(
-            ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT
+            ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=root or ROOT
         )
     )
     found = []
@@ -108,10 +113,15 @@ def shard(keys: list[str], spec: str) -> set[str]:
     return groups[index - 1]
 
 
-def cargo_bench(target: dict, extra: list[str], env: dict) -> subprocess.CompletedProcess:
+def bench_command(target: dict) -> list[str]:
     command = ["cargo", "bench", "--locked", "-p", target["package"], "--bench", target["name"]]
     if target["features"]:
         command += ["--features", ",".join(target["features"])]
+    return command
+
+
+def cargo_bench(target: dict, extra: list[str], env: dict) -> subprocess.CompletedProcess:
+    command = bench_command(target)
     if extra:
         command += ["--", *extra]
     print("+", " ".join(command), flush=True)
@@ -364,28 +374,123 @@ def slowdown(old: dict, new: dict) -> tuple[float, bool]:
     return new["ns"] / old["ns"] - 1, separated
 
 
+# Each case here builds a fresh layer tree, text engine or widget tree.
+# Other targets can share state across cases, such as clipped_frames' GPU
+# renderer. Run those targets (including new ones) in full on both sides.
+INDEPENDENT_CASES = {
+    "incular-rendering/flatten",
+    "incular-text/text_layout",
+    "incular-widgets/reconciliation",
+}
+
+
+def prepare_bench(root: Path, target: dict, directory: Path) -> tuple[Path, Path]:
+    """Snapshot Cargo's actual executable before the shared target dir is reused."""
+    command = [*bench_command(target), "--no-run", "--message-format=json-render-diagnostics"]
+    print("+", " ".join(command), flush=True)
+    output = subprocess.check_output(command, cwd=root, text=True)
+    artifacts = [
+        event for event in map(json.loads, output.splitlines())
+        if event.get("reason") == "compiler-artifact" and event.get("executable")
+        and "bench" in event["target"]["kind"] and event["target"]["name"] == target["name"]
+    ]
+    if len(artifacts) != 1:
+        raise RuntimeError(f"expected one executable for {target['name']}, got {len(artifacts)}")
+    artifact = artifacts[0]
+    directory.mkdir()
+    executable = Path(shutil.copy2(artifact["executable"], directory))
+    # Match cargo bench's working directory, even when invoked from the workspace.
+    return executable, Path(artifact["manifest_path"]).parent
+
+
+def measure_pass(program: tuple[Path, Path], home: Path, side: str, key: str, cases: list[str]) -> dict:
+    executable, cwd = program
+    command = [str(executable), "--bench", *CRITERION_ARGS, "--save-baseline", side]
+    if key in INDEPENDENT_CASES:
+        command.append("^(?:" + "|".join(map(re.escape, cases)) + ")$")
+    print(f"{side} +", " ".join(command), flush=True)
+    subprocess.run(command, cwd=cwd, env=dict(os.environ, CRITERION_HOME=str(home)), check=True)
+    values = criterion_results(home, side)
+    for case in cases:
+        if case not in values:
+            raise RuntimeError(f"{side} missing confirmation result: {key}/{case}")
+        value = values[case]
+        if not (0 < value["low"] <= value["ns"] <= value["high"] < math.inf):
+            raise RuntimeError(f"{side} invalid confirmation result: {key}/{case}")
+    return values
+
+
+def paired_estimate(values: list[dict]) -> dict:
+    """Combine medians and bounds; these are not new bootstrap intervals."""
+    return {k: statistics.geometric_mean(v[k] for v in values) for k in ("ns", "low", "high")}
+
+
+def slower(old: dict, new: dict, threshold: float) -> bool:
+    change, separated = slowdown(old, new)
+    return separated and change > threshold
+
+
 def confirm(args: argparse.Namespace, names: list[str], threshold: float) -> dict[str, tuple]:
-    """Re-runs the targets of timings flagged slower, base first this time,
-    and returns each name's (base, head, change, still slower) from the
-    second pass. Shared runners drift during a long job, so one pass alone
-    flags identical code; a slowdown counts only when both passes see it."""
-    targets = sorted({"/".join(name.split("/")[:2]) for name in names})
-    print(f"Confirming {len(names)} slower timing(s) in {', '.join(targets)}", flush=True)
-    out = Path(args.base).resolve().parent / "confirm"
-    for label, root in (("base", args.confirm_base), ("head", args.head_root)):
-        run(argparse.Namespace(label=label, out=str(out), filter=None, targets=targets, root=root))
-    reports = {
-        label: json.loads((out / f"{label}.json").read_text(encoding="utf-8"))["timing"]
-        for label in ("base", "head")
+    """Confirm flagged cases back to back, in both orders, without intervening builds."""
+    roots = {"base": Path(args.confirm_base).resolve(), "head": Path(args.head_root).resolve()}
+    available = {
+        side: {f"{t['package']}/{t['name']}": t for t in targets(root) if t["kind"] == "timing"}
+        for side, root in roots.items()
     }
-    results = {}
+    groups = {}
     for name in names:
-        old, new = reports["base"].get(name), reports["head"].get(name)
-        if old is None or new is None:
-            results[name] = (old, new, None, False)
-            continue
-        change, separated = slowdown(old, new)
-        results[name] = (old, new, change, separated and change > threshold)
+        package, target, case = name.split("/", 2)
+        groups.setdefault(f"{package}/{target}", []).append(case)
+
+    out = Path(args.base).resolve().parent / "confirm"
+    out.mkdir(exist_ok=True)
+    results = {}
+    for key, cases in groups.items():
+        print(f"Confirming {key}: {', '.join(cases)}", flush=True)
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            work = Path(tmp)
+            programs = {}
+            report = {"target": key, "cases": cases, "sha256": {}, "passes": []}
+            for side, root in roots.items():
+                if key not in available[side]:
+                    raise RuntimeError(f"{side} missing timing target {key}")
+                programs[side] = prepare_bench(root, available[side][key], work / side)
+                digest = hashlib.sha256()
+                with programs[side][0].open("rb") as binary:
+                    while block := binary.read(1024 * 1024):
+                        digest.update(block)
+                report["sha256"][side] = digest.hexdigest()
+            # Binary identity is diagnostic only: external inputs can still differ.
+            print(f"Executable SHA-256: {report['sha256']}", flush=True)
+            evidence = out / (key.replace("/", "--") + ".json")
+            samples = {case: {"base": [], "head": []} for case in cases}
+            pending = cases
+            for order in (("base", "head", "head", "base"), ("head", "base", "base", "head")):
+                for side in order:
+                    home = work / f"pass-{len(report['passes'])}"
+                    values = measure_pass(programs[side], home, side, key, pending)
+                    for case in pending:
+                        samples[case][side].append(values[case])
+                    report["passes"].append({"side": side, "timing": values})
+                    evidence.write_text(json.dumps(report, indent=1), encoding="utf-8")
+
+                # If one pair alone could have tipped the decision, take one
+                # opposite-order block. Keep *all* samples, not the best run.
+                disputed = []
+                for case in pending:
+                    base, head = samples[case]["base"], samples[case]["head"]
+                    old, new = paired_estimate(base), paired_estimate(head)
+                    change, separated = slowdown(old, new)
+                    repeated = separated and change > threshold
+                    results[f"{key}/{case}"] = (old, new, change, repeated)
+                    if len(base) == 2 and repeated and any(
+                        not slower(a, b, threshold) for a, b in zip(base, head)
+                    ):
+                        disputed.append(case)
+                if not disputed:
+                    break
+                pending = disputed
+                print(f"Rechecking split pairs in {key}: {', '.join(pending)}", flush=True)
     return results
 
 
@@ -415,8 +520,13 @@ def compare(args: argparse.Namespace) -> int:
 
     confirmed = {}
     slower = list(regressions)
+    confirmation_error = None
     if slower and args.confirm_base:
-        confirmed = confirm(args, slower, threshold)
+        try:
+            confirmed = confirm(args, slower, threshold)
+        except (OSError, RuntimeError, ValueError, subprocess.CalledProcessError) as error:
+            confirmation_error = str(error)
+    if confirmed:
         regressions = [name for name in slower if confirmed[name][3]]
         timing = [
             (name, "⚪ not repeated" if name in confirmed and not confirmed[name][3] else verdict, *rest)
@@ -445,12 +555,15 @@ def compare(args: argparse.Namespace) -> int:
     for label, report in (("base", base), ("head", head)):
         if report["failed"]:
             lines.append(f"**Failed in {label}:** {', '.join(report['failed'])}\n")
+    if confirmation_error:
+        lines.append(f"**Confirmation failed:** {confirmation_error}. No slowdown was cleared.\n")
     if confirmed:
         repeated = sum(result[3] for result in confirmed.values())
         lines.append(
             f"### Confirmation ({repeated} of {len(confirmed)} slowdowns repeated)\n\n"
-            "Each target with a slower timing ran again, base first. Only a slowdown "
-            "both passes show is a regression.\n"
+            "Confirmation ran base → head → head → base. Split pairs with an overall "
+            "slowdown get one opposite-order block. Values combine each side's medians "
+            "and bounds geometrically, not as a new bootstrap interval.\n"
         )
         lines += ["| Benchmark | Base | Head | Change | |", "|---|---:|---:|---:|---|"]
         for name, (old, new, change, repeated) in confirmed.items():
@@ -577,8 +690,7 @@ def main() -> int:
     comparer.add_argument("--summary", help="append the Markdown report to this file")
     comparer.add_argument(
         "--confirm-base",
-        help="base checkout: re-run the targets of slower timings there and in --head-root, "
-        "and fail only on slowdowns both passes show",
+        help="base checkout: confirm flagged timings in both orders against --head-root",
     )
     comparer.add_argument("--head-root", default=str(ROOT), help="head checkout for --confirm-base")
     paired = commands.add_parser(
