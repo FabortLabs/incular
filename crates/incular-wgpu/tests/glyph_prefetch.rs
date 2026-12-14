@@ -104,7 +104,7 @@ mod renderer {
     const ROW: f32 = 20.;
     const LETTERS: &str = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-    fn renderer() -> Option<WgpuRenderer> {
+    pub(super) fn renderer() -> Option<WgpuRenderer> {
         match pollster::block_on(WgpuRenderer::new_headless()) {
             Ok(mut renderer) => {
                 renderer.resize(PhysicalSize::new(200, 40));
@@ -180,7 +180,7 @@ mod renderer {
         assert!(far >= 2, "U and V at least: {far}");
     }
 
-    fn generous_budget() -> incular_wgpu::PrefetchBudget<'static> {
+    pub(super) fn generous_budget() -> incular_wgpu::PrefetchBudget<'static> {
         incular_wgpu::PrefetchBudget::until(
             incular_core::time::Instant::now() + std::time::Duration::from_secs(60),
         )
@@ -355,5 +355,146 @@ mod renderer {
         eprintln!("approaching row: prepared {prepared}, visible misses {misses}");
         assert!(prepared >= 10);
         assert_eq!(misses, 0);
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
+mod images {
+    use super::*;
+    use incular_image::ImageHandle;
+    use incular_platform::PhysicalSize;
+    use incular_rendering::ImageSampling;
+    use incular_wgpu::{PrefetchBudget, WgpuRenderer};
+
+    fn list() -> (LayerTree, LayerId, Vec<ImageHandle>) {
+        let mut tree = LayerTree::new();
+        let mut images = Vec::new();
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(40., 20.));
+        let rows = (0..18)
+            .map(|i| {
+                let side = if i == 2 { 128 } else { 32 };
+                let image = ImageHandle::from_rgba8(
+                    side,
+                    side,
+                    [i * 10, 23, 87, 255].repeat((side * side) as usize),
+                )
+                .unwrap();
+                images.push(image.clone());
+                let mut list = DisplayList::new();
+                list.push(PaintCommand::Image {
+                    image,
+                    source: Rect::from_origin_size(
+                        Offset::ZERO,
+                        Size::new(side as f32, side as f32),
+                    ),
+                    destination: bounds,
+                    sampling: if i == 3 {
+                        ImageSampling::Nearest
+                    } else {
+                        ImageSampling::Linear
+                    },
+                    is_anti_alias: false,
+                    opacity: 1.,
+                });
+                let picture = tree.create_picture(list, bounds);
+                let row = tree
+                    .create_transform(Transform::translation(Offset::new(0., 20. * f32::from(i))));
+                tree.set_children(row, vec![picture]);
+                row
+            })
+            .collect();
+        let scroll = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(scroll, rows);
+        let clip = tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)));
+        tree.set_children(clip, vec![scroll]);
+        tree.set_root(clip);
+        (tree, scroll, images)
+    }
+
+    #[test]
+    fn visible_uploads_move_to_idle_budget_without_changing_scroll_pixels() {
+        use std::sync::atomic::AtomicUsize;
+        let Some(mut gpu) = super::renderer::renderer() else {
+            return;
+        };
+        let Some(mut reference) = super::renderer::renderer() else {
+            return;
+        };
+        let (mut tree, scroll, images) = list();
+        let shared = gpu.shared_context();
+        let mut other =
+            pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+        for r in [&mut gpu, &mut reference, &mut other] {
+            r.resize(PhysicalSize::new(40, 40));
+        }
+        let draw = |r: &mut WgpuRenderer, scene: &DisplayList, budget: PrefetchBudget<'_>| {
+            r.request_capture();
+            let before = r.counters().texture_upload_bytes;
+            r.render_with_budget(scene, 1., budget).unwrap();
+            (
+                r.take_capture().unwrap().unwrap().rgba8,
+                r.counters().texture_upload_bytes - before,
+            )
+        };
+        let expired = || PrefetchBudget::until(incular_core::time::Instant::now());
+        let idle = super::renderer::generous_budget;
+        let scene = tree.flatten();
+        let queued = AtomicUsize::new(1);
+        assert_eq!(
+            draw(&mut gpu, &scene, idle().yield_to(&queued)),
+            draw(&mut reference, &scene, expired())
+        );
+        let resident = |i: usize| shared.image_resource_identity(images[i].id()).is_some();
+        assert!(resident(0) && resident(1) && !resident(4));
+        let before = shared.image_eviction_revision();
+        let (_, prep) = draw(&mut gpu, &scene, idle());
+        assert_eq!(prep, 2 * 32 * 32 * 4);
+        assert!(!resident(2) && !resident(3) && resident(4) && resident(5) && !resident(6));
+        assert_eq!(shared.image_eviction_revision(), before);
+        tree.update_transform(scroll, Transform::translation(Offset::new(0., -80.)));
+        let scene = tree.flatten();
+        let (actual, warm) = draw(&mut other, &scene, expired());
+        let (expected, cold) = draw(&mut reference, &scene, expired());
+        assert!(actual == expected && actual.iter().any(|&b| b != 0));
+        assert_eq!((cold, warm), (prep, 0));
+        assert_eq!(draw(&mut gpu, &scene, expired()).1, 0);
+    }
+
+    #[test]
+    fn a_busy_shared_cache_keeps_its_visible_working_set() {
+        let Some(mut gpu) = super::renderer::renderer() else {
+            return;
+        };
+        let shared = gpu.shared_context();
+        let mut working = DisplayList::new();
+        let rect = Rect::from_origin_size(Offset::ZERO, Size::new(1., 1.));
+        let mut held = Vec::new();
+        for i in 0..128 {
+            let image = ImageHandle::from_rgba8(1, 1, vec![i, 33, 17, 255]).unwrap();
+            held.push(image.clone());
+            working.push(PaintCommand::Image {
+                image,
+                source: rect,
+                destination: rect,
+                sampling: ImageSampling::Linear,
+                is_anti_alias: false,
+                opacity: 1.,
+            });
+        }
+        gpu.render(&working, 1.).unwrap();
+        let revision = shared.image_eviction_revision();
+        let (mut tree, _, images) = list();
+        gpu.render_with_budget(&tree.flatten(), 1., super::renderer::generous_budget())
+            .unwrap();
+        assert!(
+            held.iter()
+                .all(|img| shared.image_resource_identity(img.id()).is_some())
+        );
+        assert!(
+            images[2..]
+                .iter()
+                .all(|img| shared.image_resource_identity(img.id()).is_none())
+        );
+        assert_eq!(shared.image_eviction_revision(), revision);
     }
 }
