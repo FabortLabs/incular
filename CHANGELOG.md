@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `DocumentEditor` layout snapshots share unchanged UTF-8 chunks and
+  their line-break counts across edits. The controller, IME and callbacks
+  still see ordinary strings.
+
 - Moving a retained layer with gradient rectangles or gradient path fills
   and strokes can now update just its GPU translation slot instead of
   rebuilding draw batches and uploading the geometry again.

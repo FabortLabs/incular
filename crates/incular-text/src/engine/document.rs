@@ -1,6 +1,7 @@
 //! Documents laid out paragraph by paragraph, for editors of long text.
 
-use super::{LayoutKey, LineCaretStops, TextEngine, TextLayoutOptions, common_prefix_len};
+use super::{LayoutKey, LineCaretStops, TextEngine, TextLayoutOptions};
+mod snapshot;
 use crate::geometry::{ParagraphSlot, TextLineRef, TextLines};
 use crate::text_painter::SelectionBoxContext;
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     TextPainterBox, TextRange, TextStyle,
 };
 use incular_core::Size;
+use snapshot::{Edges, Snapshot};
 use std::sync::{Arc, OnceLock};
 
 /// Text laid out one hard-broken paragraph at a time.
@@ -212,7 +214,7 @@ impl TextGeometry for TextDocumentLayout {
 pub(super) struct RetainedDocument {
     /// Empty-text key carrying the style, paragraph options and generation.
     policy: LayoutKey<'static>,
-    text: String,
+    text: Snapshot,
     layout: Arc<TextDocumentLayout>,
 }
 
@@ -245,15 +247,27 @@ impl TextEngine {
             .enumerate()
             .filter(|(_, document)| document.policy == policy)
             .map(|(index, document)| {
+                let edges = document.text.edges(text);
                 let (prefix, suffix) =
-                    carried_paragraphs(&document.layout.paragraphs, &document.text, text);
+                    carried_paragraphs(&document.layout.paragraphs, document.text.len, text, edges);
                 let count = document.layout.paragraphs.len();
-                (index, prefix, suffix, prefix + count - suffix)
+                (index, prefix, suffix, edges, prefix + count - suffix)
             })
-            .filter(|(.., carried)| *carried > 0)
-            .max_by_key(|(.., carried)| *carried);
-        if let Some((index, ..)) = carried
-            && self.retained_documents[index].text == text
+            .max_by_key(|(index, _, _, edges, carried)| {
+                // Prefer an exact version and, for equal paragraph reuse,
+                // the one with the largest matching byte spans.
+                let exact = edges.prefix == text.len()
+                    && self.retained_documents[*index].text.len == text.len();
+                (
+                    exact,
+                    *carried,
+                    edges.prefix + edges.suffix,
+                    std::cmp::Reverse(*index),
+                )
+            });
+        if let Some((index, _, _, edges, _)) = carried
+            && edges.prefix == text.len()
+            && self.retained_documents[index].text.len == text.len()
         {
             self.diagnostics.cache_hits += 1;
             self.diagnostics.documents_reused += 1;
@@ -263,12 +277,18 @@ impl TextEngine {
             return layout;
         }
         self.diagnostics.documents_composed += 1;
-        let paragraph_count = text.bytes().filter(|byte| *byte == b'\n').count() + 1;
+        let (snapshot, stored) = if let Some((index, _, _, edges, _)) = carried {
+            self.retained_documents[index].text.splice(text, edges)
+        } else {
+            Snapshot::default().splice(text, Edges::default())
+        };
+        self.diagnostics.document_snapshot_bytes_copied += stored as u64;
+        let paragraph_count = snapshot.paragraph_count();
         self.reserve_document(paragraph_count);
         let mut slots: Vec<ParagraphSlot> = Vec::with_capacity(paragraph_count);
         let (mut byte_start, mut height, mut line_count) = (0usize, 0f32, 0usize);
         let mut suffix = None;
-        if let Some((index, prefix, first_suffix, _)) = carried {
+        if let Some((index, prefix, first_suffix, _, _)) = carried {
             let document = &self.retained_documents[index];
             let previous = document.layout.paragraphs.clone();
             slots.extend_from_slice(&previous[..prefix]);
@@ -276,7 +296,7 @@ impl TextEngine {
             (byte_start, height, line_count) = (next.byte, next.y, next.first_line);
             self.diagnostics.paragraphs_carried += prefix as u64;
             if first_suffix < previous.len() {
-                let start = previous[first_suffix].byte + text.len() - document.text.len();
+                let start = previous[first_suffix].byte + text.len() - document.text.len;
                 suffix = Some((previous, first_suffix, start));
             }
         }
@@ -333,7 +353,7 @@ impl TextEngine {
             0,
             RetainedDocument {
                 policy,
-                text: text.to_owned(),
+                text: snapshot,
                 layout: layout.clone(),
             },
         );
@@ -352,46 +372,34 @@ impl TextEngine {
 /// before it, or when the whole previous text follows a new hard break. The
 /// suffix starts at or after the first recomposed paragraph in both texts,
 /// so no paragraph is carried twice.
-fn carried_paragraphs(paragraphs: &[ParagraphSlot], previous: &str, text: &str) -> (usize, usize) {
-    let prefix = common_prefix_len(previous, text);
+fn carried_paragraphs(
+    paragraphs: &[ParagraphSlot],
+    previous_len: usize,
+    text: &str,
+    edges: Edges,
+) -> (usize, usize) {
+    let Edges {
+        prefix,
+        suffix: shared,
+    } = edges;
     let carried = paragraphs
         .partition_point(|slot| slot.byte <= prefix)
         .saturating_sub(1);
     let floor = paragraphs[carried].byte;
-    let shared = common_suffix_len(previous, text);
     if carried == 0
-        && shared == previous.len()
-        && text.len() > previous.len()
-        && text.as_bytes()[text.len() - previous.len() - 1] == b'\n'
+        && shared == previous_len
+        && text.len() > previous_len
+        && text.as_bytes()[text.len() - previous_len - 1] == b'\n'
     {
         return (0, 0);
     }
     // Lowest start whose preceding hard break is shared and which lands at
     // or after `floor` in the new text.
     let threshold = floor
-        .max((floor + previous.len()).saturating_sub(text.len()))
-        .max(previous.len() - shared + 1);
+        .max((floor + previous_len).saturating_sub(text.len()))
+        .max(previous_len - shared + 1);
     let suffix = paragraphs
         .partition_point(|slot| slot.byte < threshold)
         .max(carried);
     (carried, suffix)
-}
-
-/// Length in bytes of the longest common suffix of `left` and `right`.
-fn common_suffix_len(left: &str, right: &str) -> usize {
-    let (left, right) = (left.as_bytes(), right.as_bytes());
-    let mut suffix = 0;
-    for (a, b) in left.rchunks(64).zip(right.rchunks(64)) {
-        if a == b {
-            suffix += a.len();
-        } else {
-            return suffix
-                + a.iter()
-                    .rev()
-                    .zip(b.iter().rev())
-                    .take_while(|(x, y)| x == y)
-                    .count();
-        }
-    }
-    suffix
 }
