@@ -440,6 +440,8 @@ impl WgpuRenderer {
                     .copied()
                     .unwrap_or(region.input);
                 let capture = self.take_effect_temp(covered.width, covered.height);
+                self.graph
+                    .transfer(&current.color_view, &capture.color_view);
                 passes.encoder.copy_texture_to_texture(
                     wgpu::TexelCopyTextureInfo {
                         texture: &current._color,
@@ -518,6 +520,12 @@ impl WgpuRenderer {
                     opaque_normalization: false,
                     downsample_factor,
                 };
+                if plan.release {
+                    passes.last_input = self
+                        .backdrop_capture_targets
+                        .remove(&source_layer)
+                        .map(|(target, _)| target);
+                }
                 let blurred = match blur.axes {
                     Some(axes) => {
                         self.encode_directional_blur(&mut passes, &job, axes, [width, height])

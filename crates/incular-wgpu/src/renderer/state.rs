@@ -221,8 +221,7 @@ pub struct WgpuRenderer {
     /// Passes recorded since the last submission. See
     /// [`Self::flush_commands`].
     pub(super) commands: super::frame_commands::CommandSlot,
-    /// When the first of `commands` was recorded.
-    pub(super) pending_since: Option<incular_core::time::Instant>,
+    pub(super) graph: super::frame_graph::FrameGraph,
     /// Small buffer writes waiting for the next submission.
     pub(super) uploads: super::upload_belt::UploadBelt,
     /// Staging for single composite instances drawn outside a batch list.
@@ -612,7 +611,7 @@ impl WgpuRenderer {
             instance_uploaded_to: Default::default(),
             instance_cursor: Default::default(),
             commands: Default::default(),
-            pending_since: None,
+            graph: Default::default(),
             uploads: Default::default(),
             composite_upload: Vec::new(),
             idle_trim_at: None,

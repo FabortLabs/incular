@@ -23,6 +23,18 @@ pub struct Texture {
     pub(super) format: TextureFormat,
     usage: TextureUsages,
 }
+impl Eq for Texture {}
+impl std::hash::Hash for Texture {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use windows::core::Interface;
+        self.raw.as_raw().hash(state);
+    }
+}
+impl TextureView {
+    pub(crate) fn texture(&self) -> &Texture {
+        &self.texture
+    }
+}
 impl Texture {
     pub(super) fn surface(raw: ID3D11Texture2D, width: u32, height: u32) -> Self {
         Self {
