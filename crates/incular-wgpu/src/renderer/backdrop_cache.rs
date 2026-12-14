@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use super::*;
+use crate::render_passes::EffectFootprint;
 
 /// Device pixels added around a draw's computed bounds: the analytic edge
 /// ramp of a rounded rectangle and float rounding both stay inside it.
@@ -31,10 +32,11 @@ const BOUNDS_PAD: f32 = 3.;
 const _: () = assert!(BOUNDS_PAD >= PATH_FRINGE);
 
 /// What the destination path does at one `Backdrop` batch.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct BackdropPlan {
     /// Identity of everything the stage's result depends on.
     pub(super) signature: u64,
+    pub(super) footprint: Option<EffectFootprint>,
     /// The retained result was produced from this signature.
     pub(super) reuse: bool,
     /// The stage copies the target: it takes the capture and some stage
@@ -46,7 +48,7 @@ pub(super) struct BackdropPlan {
 
 impl BackdropPlan {
     /// The stage neither reads nor writes anything this frame.
-    pub(super) const fn is_idle(self) -> bool {
+    pub(super) const fn is_idle(&self) -> bool {
         self.reuse && !self.capture
     }
 }
@@ -132,6 +134,20 @@ impl WgpuRenderer {
             format!("{op:?}").hash(&mut hasher);
             hash_pixel_rect(&mut hasher, region.input);
             hash_pixel_rect(&mut hasher, region.output);
+            // A reader sharing a capture samples in the producer's coordinate
+            // system. A changed union can move its edges and thus its tile seam.
+            let producer = match sample {
+                incular_painting::BackdropSample::Capture => layer,
+                incular_painting::BackdropSample::Shared(first) => first,
+            };
+            producer.hash(&mut hasher);
+            hash_pixel_rect(
+                &mut hasher,
+                self.backdrop_capture_regions
+                    .get(producer)
+                    .copied()
+                    .unwrap_or(region.input),
+            );
             let source = BackdropSource {
                 region: region.input,
                 scale,
@@ -141,9 +157,7 @@ impl WgpuRenderer {
                 signatures: &signatures,
                 glyph_generations: &glyph_generations,
             };
-            for painted in &batches[..end] {
-                self.hash_backdrop_source(&mut hasher, painted, &source);
-            }
+            let footprint = self.collect_footprint(&mut hasher, &batches[..end], &source);
             let signature = hasher.finish();
             // Isolated backdrop groups repaint their texture during execution.
             // A later reader must not reuse a signature computed from its
@@ -160,6 +174,7 @@ impl WgpuRenderer {
             signatures.insert(*layer, signature);
             plans.push(BackdropPlan {
                 signature,
+                footprint: if reads_source_group { None } else { footprint },
                 reuse,
                 capture: false,
                 release: false,
@@ -203,14 +218,109 @@ impl WgpuRenderer {
         pages
     }
 
-    /// Adds to `hasher` what `batch` contributes to the pixels of
-    /// `source.region`: nothing when it cannot touch them.
+    pub(super) fn effect_footprint(
+        &self,
+        batches: &[DrawBatch],
+        scale: f32,
+        width: u32,
+        height: u32,
+        translation: Offset,
+    ) -> Option<EffectFootprint> {
+        // Nested captures write their backing texture during execution.
+        if batches
+            .iter()
+            .any(|b| matches!(b, DrawBatch::Backdrop { .. }))
+        {
+            return None;
+        }
+        let mut hash = DefaultHasher::new();
+        (
+            width,
+            height,
+            scale.to_bits(),
+            self.device_generation,
+            translation.x.to_bits(),
+            translation.y.to_bits(),
+        )
+            .hash(&mut hash);
+        let source = BackdropSource {
+            region: PixelRect::full(width, height),
+            scale,
+            width,
+            height,
+            #[cfg(not(incular_d3d11))]
+            soft_clips: {
+                let mut h = DefaultHasher::new();
+                h.write(bytemuck::cast_slice(&self.soft_clips));
+                h.finish()
+            },
+            #[cfg(incular_d3d11)]
+            soft_clips: 0,
+            signatures: &HashMap::new(),
+            glyph_generations: &self.glyph_page_generations(batches),
+        };
+        self.collect_footprint(&mut hash, batches, &source)
+    }
+
+    fn collect_footprint(
+        &self,
+        hash: &mut DefaultHasher,
+        batches: &[DrawBatch],
+        source: &BackdropSource<'_>,
+    ) -> Option<EffectFootprint> {
+        let space = hash.finish();
+        let mut draws = Some(Vec::new());
+        for batch in batches {
+            self.hash_backdrop_source(batch, source, |signature, bounds| {
+                signature.hash(hash);
+                // Stop retaining individual stamps for very large pictures.
+                // Their complete signature still drives whole-panel reuse.
+                if let Some(items) = &mut draws {
+                    if items.len() == 4096 {
+                        draws = None;
+                    } else {
+                        items.push((signature, bounds));
+                    }
+                }
+            });
+        }
+        draws.map(|items| EffectFootprint {
+            space,
+            draws: items.into(),
+        })
+    }
+
     fn hash_backdrop_source(
         &self,
-        hasher: &mut DefaultHasher,
         batch: &DrawBatch,
         source: &BackdropSource<'_>,
+        mut record: impl FnMut(u64, PixelRect),
     ) {
+        let hasher = &mut DefaultHasher::new();
+        let mut emit = |hash: &DefaultHasher, clip, bounds: Option<[f32; 4]>| {
+            let scissor = clip_device_region(clip, source.scale, source.width, source.height)
+                .unwrap_or(source.region);
+            let mut rect = intersect(scissor, source.region).unwrap_or(source.region);
+            if let Some([left, top, right, bottom]) =
+                bounds.filter(|b| b.iter().all(|x| x.is_finite()))
+            {
+                let x = (left - BOUNDS_PAD).floor() as u32;
+                let y = (top - BOUNDS_PAD).floor() as u32;
+                let width = ((right + BOUNDS_PAD).ceil() as u32).saturating_sub(x);
+                let height = ((bottom + BOUNDS_PAD).ceil() as u32).saturating_sub(y);
+                rect = intersect(
+                    rect,
+                    PixelRect {
+                        x,
+                        y,
+                        width,
+                        height,
+                    },
+                )
+                .unwrap_or(rect);
+            }
+            record(hash.finish(), rect);
+        };
         let region = source.region;
         let batch_header = |kind, clip| Header {
             kind,
@@ -232,6 +342,12 @@ impl WgpuRenderer {
                     !bounds.iter().all(|v| v.is_finite()) || bounds_touch(bounds, region)
                 })
         };
+        let composite = |hasher: &mut DefaultHasher, instance: &GpuCompositeInstance| {
+            hasher.write(bytemuck::bytes_of(instance));
+            if instance.slot != 0 {
+                self.slots.hash_placement(instance.slot, hasher);
+            }
+        };
         match batch {
             DrawBatch::Rectangles {
                 clip, instances, ..
@@ -247,17 +363,20 @@ impl WgpuRenderer {
                     ];
                     if bounds_touch(bounds, region) {
                         header.write(hasher);
-                        hasher.write(bytemuck::bytes_of(&logical_instance(
+                        let mut draw = hasher.clone();
+                        draw.write(bytemuck::bytes_of(&logical_instance(
                             *instance,
                             source.width as f32,
                             source.height as f32,
                             source.scale,
                         )));
+                        emit(&draw, *clip, Some(bounds));
                     }
                 }
             }
             DrawBatch::Glyphs {
                 page,
+                snapped,
                 clip,
                 clear,
                 instances,
@@ -269,13 +388,16 @@ impl WgpuRenderer {
                     if instance.slot != 0 || bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             page.hash(hasher);
+                            snapped.hash(hasher);
                             clear.hash(hasher);
                             source.glyph_generations.get(page).hash(hasher);
                         }
-                        hasher.write(bytemuck::bytes_of(instance));
+                        let mut draw = hasher.clone();
+                        draw.write(bytemuck::bytes_of(instance));
                         if instance.slot != 0 {
-                            self.slots.hash_placement(instance.slot, hasher);
+                            self.slots.hash_placement(instance.slot, &mut draw);
                         }
+                        emit(&draw, *clip, (instance.slot == 0).then_some(bounds));
                     }
                 }
             }
@@ -301,10 +423,12 @@ impl WgpuRenderer {
                                 hasher.write(bytemuck::bytes_of(&filter.params));
                             }
                         }
-                        hasher.write(bytemuck::bytes_of(instance));
+                        let mut draw = hasher.clone();
+                        draw.write(bytemuck::bytes_of(instance));
                         if instance.slot != 0 {
-                            self.slots.hash_placement(instance.slot, hasher);
+                            self.slots.hash_placement(instance.slot, &mut draw);
                         }
+                        emit(&draw, *clip, (instance.slot == 0).then_some(bounds));
                     }
                 }
             }
@@ -321,10 +445,12 @@ impl WgpuRenderer {
                         if header.write(hasher) {
                             gradient.hash(hasher);
                         }
-                        hasher.write(bytemuck::bytes_of(instance));
+                        let mut draw = hasher.clone();
+                        draw.write(bytemuck::bytes_of(instance));
                         if instance.slot != 0 {
-                            self.slots.hash_placement(instance.slot, hasher);
+                            self.slots.hash_placement(instance.slot, &mut draw);
                         }
+                        emit(&draw, *clip, (instance.slot == 0).then_some(bounds));
                     }
                 }
             }
@@ -353,10 +479,17 @@ impl WgpuRenderer {
                             hasher.write(bytemuck::bytes_of(&filter.params));
                         }
                     }
-                    hasher.write(bytemuck::bytes_of(item));
+                    let mut draw = hasher.clone();
+                    draw.write(bytemuck::bytes_of(item));
                     if item.slot != 0 {
-                        self.slots.hash_placement(item.slot, hasher);
+                        self.slots.hash_placement(item.slot, &mut draw);
                     }
+                    let bounds = if item.slot == 0 && filter.is_none() {
+                        self.path_paint_bounds(*key, item)
+                    } else {
+                        None
+                    };
+                    emit(&draw, *clip, bounds);
                 }
             }
             DrawBatch::StencilRRect {
@@ -372,6 +505,10 @@ impl WgpuRenderer {
                     batch_header(5, *clip).write(hasher);
                     increment.hash(hasher);
                     hasher.write(bytemuck::bytes_of(instance));
+                    if instance.slot != 0 {
+                        self.slots.hash_placement(instance.slot, hasher);
+                    }
+                    emit(hasher, *clip, None);
                 }
             }
             DrawBatch::StencilPath {
@@ -388,7 +525,12 @@ impl WgpuRenderer {
                             increment.hash(hasher);
                             key.hash(hasher);
                         }
-                        hasher.write(bytemuck::bytes_of(item));
+                        let mut draw = hasher.clone();
+                        draw.write(bytemuck::bytes_of(item));
+                        if item.slot != 0 {
+                            self.slots.hash_placement(item.slot, &mut draw);
+                        }
+                        emit(&draw, *clip, None);
                     }
                 }
             }
@@ -403,7 +545,8 @@ impl WgpuRenderer {
                     .get(layer)
                     .map(|entry| entry.revision)
                     .hash(hasher);
-                hasher.write(bytemuck::bytes_of(instance));
+                composite(hasher, instance);
+                emit(hasher, *clip, None);
             }
             DrawBatch::RetainedLayerImage {
                 clip,
@@ -416,7 +559,8 @@ impl WgpuRenderer {
                     .get(key)
                     .map(|entry| entry.revision)
                     .hash(hasher);
-                hasher.write(bytemuck::bytes_of(instance));
+                composite(hasher, instance);
+                emit(hasher, *clip, None);
             }
             DrawBatch::Filtered {
                 clip,
@@ -433,7 +577,8 @@ impl WgpuRenderer {
                     let revision = self.effect_cache.get(layer).map(|entry| entry.revision);
                     (false, revision).hash(hasher);
                 }
-                hasher.write(bytemuck::bytes_of(instance));
+                composite(hasher, instance);
+                emit(hasher, *clip, None);
             }
             DrawBatch::Shadow {
                 clip,
@@ -447,7 +592,8 @@ impl WgpuRenderer {
                     .map(|entry| entry.revision)
                     .or_else(|| self.offscreen_cache.get(layer).map(|entry| entry.revision))
                     .hash(hasher);
-                hasher.write(bytemuck::bytes_of(instance));
+                composite(hasher, instance);
+                emit(hasher, *clip, None);
             }
             DrawBatch::Blend {
                 clip,
@@ -478,7 +624,8 @@ impl WgpuRenderer {
                     },
                 }
                 .hash(hasher);
-                hasher.write(bytemuck::bytes_of(instance));
+                composite(hasher, instance);
+                emit(hasher, *clip, None);
             }
             // Clipped away, outside the region, or a stage (which paints
             // through its `Filtered` composite).
@@ -563,6 +710,9 @@ pub(crate) fn bounds_touch(bounds: [f32; 4], region: PixelRect) -> bool {
 
 /// Whether a composite's quad, placed in clip space, reaches the region.
 fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_>) -> bool {
+    if instance.slot != 0 {
+        return true;
+    }
     let device_x = |ndc: f32| (ndc + 1.) * 0.5 * source.width as f32;
     let device_y = |ndc: f32| (1. - ndc) * 0.5 * source.height as f32;
     if instance.options[0] < 0. {
@@ -608,4 +758,61 @@ fn composite_touches(instance: &GpuCompositeInstance, source: &BackdropSource<'_
         [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)],
         source.region,
     )
+}
+
+pub(super) fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
+    let x = a.x.max(b.x);
+    let y = a.y.max(b.y);
+    a.touches(b).then(|| PixelRect {
+        x,
+        y,
+        width: a.right().min(b.right()) - x,
+        height: a.bottom().min(b.bottom()) - y,
+    })
+}
+
+impl EffectFootprint {
+    /// Compare the last successfully filtered input, not the last scene
+    /// submitted by the UI. Include old pixels for moves and removals.
+    pub(super) fn damage(&self, previous: &Self) -> Option<PixelRect> {
+        if self.space != previous.space {
+            return None;
+        }
+        let (a, b) = (&self.draws[..], &previous.draws[..]);
+        if a.len() == b.len() {
+            // A permutation of old paints may change which layer wins.
+            // Avoid treating a reordered run as independent replacements.
+            let mut changed = a.iter().zip(b).filter(|(a, b)| a != b);
+            if changed.nth(1).is_some() {
+                let old: std::collections::HashSet<_> = a
+                    .iter()
+                    .zip(b)
+                    .filter(|(a, b)| a != b)
+                    .map(|(_, b)| b.0)
+                    .collect();
+                if a.iter().zip(b).any(|(a, b)| a != b && old.contains(&a.0)) {
+                    return None;
+                }
+            }
+            return a
+                .iter()
+                .zip(b)
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| a.1.union(b.1))
+                .reduce(PixelRect::union);
+        }
+        let prefix = a.iter().zip(b).take_while(|(a, b)| a == b).count();
+        let (a, b) = (&a[prefix..], &b[prefix..]);
+        let suffix = a
+            .iter()
+            .rev()
+            .zip(b.iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        a[..a.len() - suffix]
+            .iter()
+            .chain(&b[..b.len() - suffix])
+            .map(|item| item.1)
+            .reduce(PixelRect::union)
+    }
 }

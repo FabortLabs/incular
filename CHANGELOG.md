@@ -12,6 +12,8 @@ a version and date when publishing.
   spans, including translucent colors, hard clips and eligible antialiased
   edges. Nested byte-opacity groups with the same extent can share a single
   rasterization without multiplying away intermediate rounding.
+- Local edits under glass panels and inside filtered layers can now repaint
+  only the affected pixels of cached Gaussian blurs and color filters.
 
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.

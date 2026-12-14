@@ -511,6 +511,23 @@ Stages sharing a `BackdropKey` share one capture covering all of them. The
 capture and the blur go out in one submission. `GpuCounters` reports
 `backdrop_capture_texels`, `blur_output_texels` and `effect_pass_submissions`.
 
+Local edits can also patch the inside of a retained Gaussian or pointwise
+color-filter result. The renderer compares ordered draw stamps with the input
+of the last filtered texture, unions old and new device bounds and expands
+them for convolution, downsampling and interpolation. Scissors restrict work
+without shifting UVs. The ordered capture or foreground source is still
+produced normally; only the filter passes are incremental. Shared captures
+use the original producer's point in paint order, not the reader's.
+
+This path covers axis-aligned full- and reduced-resolution Gaussian jobs
+with a local footprint, including clipped backdrop panels. Repeated or
+nonlocal sampling, directional and bounded kernels, compound backdrop
+chains, incompatible inputs and histories above 4,096 draws fall back to a
+full filter on a miss. History ages out with its textures. Compare
+`partial_effect_updates`, `blur_horizontal_texels`, `blur_vertical_texels`,
+`blur_output_texels` and `color_filter_texels` against a cold render to see
+the change in raster work; these are not elapsed GPU times.
+
 `DropShadow` uses the same isolated source and blurred result, reads only its
 alpha, then colorizes at composite time with
 `a = color.a * mask` and `rgb_premultiplied = color.rgb * a`. The shadow quad is

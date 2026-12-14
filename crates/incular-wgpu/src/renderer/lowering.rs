@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum OffscreenPurpose {
+    FilterSource,
+    Group(&'static str),
+}
+
 #[cfg(not(incular_d3d11))]
 use crate::affine_oval::AffineOvalClip;
 #[cfg(not(incular_d3d11))]
@@ -3326,14 +3332,8 @@ impl WgpuRenderer {
             return Ok(None);
         };
         let (target, blend_source, composite_alpha) = if let Some(filter) = paint.color_filter {
-            let Some(effect) = self.render_color_filter_from_source(
-                scale,
-                group.layer,
-                group.generation,
-                filter,
-                source,
-                opacity,
-            )?
+            let Some(effect) =
+                self.render_color_filter_from_source(scale, group.layer, filter, source, opacity)?
             else {
                 return Ok(None);
             };
@@ -3556,6 +3556,7 @@ impl WgpuRenderer {
                 downsample_factor: 1,
                 revision: next_texture_revision(),
                 backdrop_signature: None,
+                footprint: None,
             },
         );
         self.add_effect_cache_bytes(bytes);
@@ -3700,7 +3701,7 @@ impl WgpuRenderer {
         let base_source = !commands_have_effects(group.commands);
         let Some((source, hit)) = self.render_offscreen_group_prepared(
             group,
-            "incular retained effect source",
+            OffscreenPurpose::FilterSource,
             None,
             false,
             scan,
@@ -3735,13 +3736,20 @@ impl WgpuRenderer {
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
-        self.render_offscreen_group_prepared(group, label, mask, keep_transparent, None, false)
+        self.render_offscreen_group_prepared(
+            group,
+            OffscreenPurpose::Group(label),
+            mask,
+            keep_transparent,
+            None,
+            false,
+        )
     }
 
     fn render_offscreen_group_prepared(
         &mut self,
         group: LayerGroup<'_>,
-        label: &'static str,
+        purpose: OffscreenPurpose,
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
@@ -3853,7 +3861,7 @@ impl WgpuRenderer {
             local_translation,
             layer,
             generation,
-            label,
+            purpose,
             placed_mask,
             keep_transparent,
             scan,
@@ -3881,7 +3889,7 @@ impl WgpuRenderer {
         translation: Offset,
         layer: incular_painting::LayerId,
         generation: u64,
-        label: &'static str,
+        purpose: OffscreenPurpose,
         mask: Option<(&ShaderMaskStage<'_>, Transform)>,
         keep_transparent: bool,
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
@@ -3918,6 +3926,14 @@ impl WgpuRenderer {
             self.lower_shader_mask_fill(mask, scale, placement, layer, &mut batches)?;
         }
         let (width, height) = (self.target_width, self.target_height);
+        // Only filter inputs need per-draw history, never ordinary opacity layers.
+        let (label, footprint) = match purpose {
+            OffscreenPurpose::FilterSource => (
+                "incular retained effect source",
+                self.effect_footprint(&batches, scale, width, height, translation),
+            ),
+            OffscreenPurpose::Group(label) => (label, None),
+        };
         let target = if let Some(target) =
             self.offscreen_target_pool
                 .take(width, height, self.config.format)
@@ -3941,6 +3957,7 @@ impl WgpuRenderer {
                 source_translation: Some(translation),
                 mask_placement: mask.map(|(_, placement)| placement),
                 matrix_glyph_ink: None,
+                footprint,
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,
