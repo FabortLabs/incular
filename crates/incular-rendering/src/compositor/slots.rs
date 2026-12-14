@@ -1,15 +1,15 @@
 //! Slot promotion, recording and publication for [`LayerTree`].
 //!
-//! A transform layer whose transform changes by translation alone, or an
+//! A transform layer whose transform changes, or an
 //! opacity layer whose alpha changes within (0, 1), is promoted to a slot.
 //! The next flatten records it: its content is bracketed by
-//! [`PaintCommand::PushSlot`] and culled against the active clip grown by
-//! [`SLOT_OVERSCAN`]. While nothing else changes, later updates only move
+//! [`PaintCommand::PushSlot`]. Translations use [`SLOT_OVERSCAN`]; general
+//! affines keep all materialized pictures. Later updates only move
 //! the slot's entry in the published [`SlotTable`], so [`LayerTree::flatten`]
 //! hands out the same commands and the same revision.
 //!
 //! An update falls back to a full flatten whenever the recorded scene could
-//! no longer describe the result: the layer's linear transform changed, an
+//! no longer describe the result: the placement became singular, an
 //! alpha reached zero or one, the content moved past the overscan, or the
 //! slot sits inside a layer that isolates its subtree into a texture (whose
 //! cached pixels would go stale).
@@ -41,6 +41,7 @@ enum Recorded {
 #[derive(Debug)]
 pub(super) struct SlotState {
     kind: SlotKind,
+    affine: bool,
     /// Index in the published table, or zero while the published scene does
     /// not record this slot.
     index: u32,
@@ -91,6 +92,7 @@ pub(super) struct Slots {
     records: Vec<SlotRecord>,
     /// Entries of the published table, parallel to `records`.
     entries: Vec<SlotEntry>,
+    affines: Vec<Option<Transform>>,
     /// Animations of the published table, parallel to `records`.
     animations: Vec<Option<SlotAnimation>>,
     /// Whether `entries` changed since the table was last published.
@@ -99,6 +101,10 @@ pub(super) struct Slots {
     table: Option<Arc<SlotTable>>,
     /// Flattened pictures inside a slot, as recorded.
     pictures: Vec<SlotPicture>,
+    /// Only affine pictures need their original axes. Keep ordinary
+    /// scrolling lists free of per-picture matrices.
+    worlds: Vec<Transform>,
+    previous_worlds: Vec<Transform>,
     /// `pictures` of the scene the structural flatten in progress replaces,
     /// which spans copied from it record again.
     previous_pictures: Vec<SlotPicture>,
@@ -147,6 +153,7 @@ struct Overscan {
 /// placements, its slot, and the slot its reported clip moves with.
 #[derive(Clone, Copy, Debug)]
 struct SlotPicture {
+    world: usize,
     index: usize,
     slot: u32,
     clip_slot: u32,
@@ -159,6 +166,7 @@ struct SlotPicture {
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SlotContext {
     in_slot: bool,
+    affine: bool,
     /// The reported clip moves with the innermost slot itself.
     own_clip: bool,
     overscan: Option<(Rect, Size)>,
@@ -169,6 +177,7 @@ impl SlotContext {
     /// The context outside every slot: context number zero.
     const NONE: Self = Self {
         in_slot: false,
+        affine: false,
         own_clip: true,
         overscan: None,
         blocked: None,
@@ -190,6 +199,10 @@ impl Slots {
     /// Whether the scene has any slot, recorded or promoted.
     pub(super) fn is_empty(&self) -> bool {
         self.states.is_empty()
+    }
+
+    pub(super) fn affine_candidate(&self, id: LayerId) -> bool {
+        self.states.get(&id).is_some_and(|s| s.affine && !s.pinned)
     }
 
     pub(super) fn is_slot(&self, id: LayerId) -> bool {
@@ -224,7 +237,20 @@ impl Slots {
 
     /// Notes a layer the walk is about to record inside the current slots.
     pub(super) fn note_layer(&mut self, kind: &LayerKind) {
-        if isolates(kind) {
+        if isolates(kind)
+            || (self
+                .affines
+                .get(self.current as usize)
+                .is_some_and(Option::is_some)
+                && matches!(
+                    kind,
+                    LayerKind::ClipRect { .. }
+                        | LayerKind::ClipRRect { .. }
+                        | LayerKind::ClipOval { .. }
+                        | LayerKind::ClipRSuperellipse { .. }
+                        | LayerKind::ClipPath { .. }
+                ))
+        {
             self.isolating = self.isolating.wrapping_add(1);
             if self.current != 0 {
                 self.isolated = true;
@@ -269,6 +295,10 @@ impl Slots {
     fn enter_context(&mut self) {
         let context = SlotContext {
             in_slot: self.current != 0,
+            affine: self
+                .affines
+                .get(self.current as usize)
+                .is_some_and(Option::is_some),
             own_clip: self.clip_slot_reported() == self.current,
             overscan: self.overscan.map(|overscan| (overscan.clip, overscan.grow)),
             blocked: self.blocked,
@@ -316,6 +346,12 @@ impl Slots {
             // already when the span began, or a clip inside narrowed it
             // and made it move with the slot.
             self.pictures.push(SlotPicture {
+                world: if self.affines[slot as usize].is_some() {
+                    self.worlds.push(self.previous_worlds[picture.world]);
+                    self.worlds.len() - 1
+                } else {
+                    0
+                },
                 index: start + (picture.index - previous.start),
                 slot,
                 clip_slot: if picture.clip_slot == picture.slot {
@@ -367,10 +403,16 @@ impl Slots {
 
     /// Notes a flattened picture so a table-only update can move its
     /// reported placement with its slot.
-    pub(super) fn note_picture(&mut self, index: usize) {
+    pub(super) fn note_picture(&mut self, index: usize, world: Transform) {
         if self.current != 0 {
             self.pictures.push(SlotPicture {
                 index,
+                world: if self.affines[self.current as usize].is_some() {
+                    self.worlds.push(world);
+                    self.worlds.len() - 1
+                } else {
+                    0
+                },
                 slot: self.current,
                 clip_slot: self.clip_slot_reported(),
             });
@@ -396,8 +438,17 @@ impl Slots {
             } else {
                 Vec::new()
             };
-            self.table = (self.entries.len() > 1)
-                .then(|| Arc::new(SlotTable::new(self.entries.clone(), animations)));
+            self.table = (self.entries.len() > 1).then(|| {
+                Arc::new(SlotTable::new(
+                    self.entries.clone(),
+                    if self.affines.iter().any(Option::is_some) {
+                        self.affines.clone()
+                    } else {
+                        Vec::new()
+                    },
+                    animations,
+                ))
+            });
         }
         self.table.clone()
     }
@@ -454,10 +505,20 @@ impl LayerTree {
         else {
             return false;
         };
-        if !same_linear(*transform, previous) || !movable(*transform) || !movable(previous) {
+        if !movable(*transform) || !movable(previous) {
             return false;
         }
-        self.slot_changed(id, SlotKind::Translation, None)
+        let changed = !same_linear(*transform, previous);
+        let promote = changed && !self.slots.states.get(&id).is_some_and(|state| state.affine);
+        let reused = self.slot_changed(id, SlotKind::Translation, None);
+        if promote {
+            // One new recording: affine slots must not inherit the visibility
+            // assumptions of a fixed-size, translation-only scroll window.
+            let state = self.slots.states.get_mut(&id).expect("candidate");
+            state.affine = true;
+            state.moves = state.moves.max(2);
+        }
+        reused && !promote
     }
 
     /// Called after an opacity layer's alpha changed from `previous`.
@@ -482,6 +543,7 @@ impl LayerTree {
     ) -> bool {
         let state = self.slots.states.entry(id).or_insert(SlotState {
             kind,
+            affine: false,
             index: 0,
             recorded: Recorded::Alpha(1.),
             parent_world: Transform::IDENTITY,
@@ -676,14 +738,40 @@ impl LayerTree {
                     break;
                 }
             };
-            let Some(end) = local_change(state, current) else {
+            let parent = record.parent as usize;
+            let parent_affine = self.slots.affines[parent]
+                .unwrap_or_else(|| Transform::translation(self.slots.entries[parent].offset));
+            let [a, b, c, d, ..] = parent_affine.coefficients();
+            let parent_linear = Transform::from_coefficients([a, b, c, d, 0., 0.]);
+            let change = |value| {
+                if self.slots.affines[index].is_some() {
+                    let (Recorded::Transform(recorded), Recorded::Transform(next)) =
+                        (state.recorded, value)
+                    else {
+                        return None;
+                    };
+                    let base = state.parent_world.then(recorded);
+                    let world = state.parent_world.then(next);
+                    let local = if base == world {
+                        Transform::IDENTITY
+                    } else {
+                        world.then(base.inverse()?)
+                    };
+                    let delta = parent_affine.then(local);
+                    let offset = parent_linear.then(local).translation_offset();
+                    movable(delta).then_some(((offset, 1.), Some(delta)))
+                } else {
+                    Some((local_change(state, value)?, None))
+                }
+            };
+            let Some((end, affine)) = change(current) else {
                 fits = false;
                 break;
             };
             let own = state
                 .animation
                 .filter(|(_, timing)| timing.end() > now)
-                .and_then(|(from, timing)| Some((local_change(state, from)?, timing)));
+                .and_then(|(from, timing)| Some((change(from)?.0, timing)));
             let parent = self.slots.entries[record.parent as usize];
             let inherited = self.slots.animations[record.parent as usize];
             let mut slot = compose(parent, inherited, end, own);
@@ -700,6 +788,20 @@ impl LayerTree {
             {
                 state.animation = None;
             }
+            self.slots.affines[index] = affine.map(|delta| {
+                if slot.1.is_none() {
+                    return delta;
+                }
+                let [a, b, c, d, ..] = delta.coefficients();
+                Transform::from_coefficients([
+                    a,
+                    b,
+                    c,
+                    d,
+                    f64::from(slot.0.offset.x),
+                    f64::from(slot.0.offset.y),
+                ])
+            });
             self.slots.entries[index] = slot.0;
             self.slots.animations[index] = slot.1;
         }
@@ -808,11 +910,24 @@ impl LayerTree {
             return None;
         }
         let index = u32::try_from(self.slots.records.len()).ok()?;
+        let affine = state.affine || self.slots.affines[self.slots.current as usize].is_some();
         let active = *clip;
         let margin = match (*clip, self.slots.overscan) {
             // Content of a translation slot is culled against a clip that
             // stays behind when it moves: grow the clip once, and remember
             // how far the content may travel relative to that clip.
+            (Some(active), _) if affine => {
+                // No fixed overscan covers arbitrary rotations and scale.
+                // Keep the materialized pictures, not an unbounded layout:
+                // the outer clip still scissors draws and filters placements.
+                self.slots.overscan.get_or_insert(Overscan {
+                    grow: Size::ZERO,
+                    relative: self.slots.clip_slot,
+                    clip: active,
+                });
+                *clip = None;
+                None
+            }
             (Some(active), None) if kind == SlotKind::Translation => {
                 let grow = Size::new(
                     active.size.width * SLOT_OVERSCAN,
@@ -845,6 +960,7 @@ impl LayerTree {
         };
         let state = self.slots.states.get(&id).expect("slot state");
         let kept = (kind == SlotKind::Translation
+            && !affine
             && state.published
             && state.animation.is_none()
             && state.clip == active
@@ -880,6 +996,9 @@ impl LayerTree {
         self.slots.records.push(record);
         self.slots.animations.push(None);
         self.slots.entries.push(entry);
+        self.slots
+            .affines
+            .push(affine.then(|| Transform::translation(entry.offset)));
         self.slots.current = index;
         self.slots.isolated = false;
         self.slots.begun = self.slots.begun.wrapping_add(1);
@@ -903,6 +1022,8 @@ impl LayerTree {
         });
         self.slots.records.clear();
         self.slots.entries.clear();
+        self.slots.affines.clear();
+        self.slots.affines.push(None);
         self.slots.animations.clear();
         self.slots.animations.push(None);
         self.slots.records.push(SlotRecord {
@@ -913,6 +1034,8 @@ impl LayerTree {
         self.slots.entries.push(SlotEntry::IDENTITY);
         std::mem::swap(&mut self.slots.pictures, &mut self.slots.previous_pictures);
         self.slots.pictures.clear();
+        std::mem::swap(&mut self.slots.worlds, &mut self.slots.previous_worlds);
+        self.slots.worlds.clear();
         std::mem::swap(&mut self.slots.contexts, &mut self.slots.previous_contexts);
         self.slots.contexts.clear();
         self.slots.contexts.push(SlotContext::NONE);
@@ -958,7 +1081,17 @@ impl LayerTree {
                 self.flattened_pictures.push(*recorded);
                 continue;
             };
-            let world_bounds = moved(recorded.world_bounds, slotted.slot);
+            let world_bounds = if let Some(placement) = slots.affines[slotted.slot as usize] {
+                let Some(bounds) = placement
+                    .then(slots.worlds[slotted.world])
+                    .try_transform_rect_bbox(recorded.local_bounds)
+                else {
+                    continue;
+                };
+                bounds
+            } else {
+                moved(recorded.world_bounds, slotted.slot)
+            };
             let active_clip = recorded
                 .active_clip
                 .map(|clip| moved(clip, slotted.clip_slot));

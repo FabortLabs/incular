@@ -161,6 +161,14 @@ pub struct GpuCounters {
     /// validated against shared page generations on reclaim.
     pub local_glyph_page_bindings: u64,
     pub image_draw_calls: u64,
+    /// Image bind-group changes (including single-image and filtered draws).
+    pub image_binds: u64,
+    /// Draws indexing a native descriptor array and its static fallback.
+    pub indexed_image_draws: u64,
+    pub fixed_image_draws: u64,
+    /// Multi-image bindings built, and those currently retained.
+    pub image_table_creations: u64,
+    pub local_image_tables: u64,
     pub rounded_rect_instances: u64,
     pub gradient_instances: u64,
     pub gradient_draw_calls: u64,
@@ -247,8 +255,10 @@ pub struct GpuCounters {
     /// Opacity layers drawn by fading their single image directly instead of
     /// through an isolated group texture.
     pub opacity_content_folds: u64,
-    /// Multi-rectangle byte-opacity groups drawn without a source target.
+    /// Opacity groups restored from disjoint spans without a source target.
     pub opacity_disjoint_rect_folds: u64,
+    /// Nested byte-opacity targets eliminated while lowering a new scene.
+    pub opacity_nested_folds: u64,
     /// Frames drawn from the batches of an earlier frame: the scene only
     /// moved or faded slots, so only the slot table was rewritten.
     pub slot_table_frames: u64,

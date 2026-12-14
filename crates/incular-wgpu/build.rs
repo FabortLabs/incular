@@ -72,7 +72,27 @@ fn main() {
         })
         .collect();
     paths.sort();
+    println!("cargo:rerun-if-changed=src/image_single.wgsl");
     let mut bindings = String::new();
+    if !native {
+        for (name, indexed) in [("IMAGE_INDEXED", true), ("IMAGE_FIXED", false)] {
+            let source = shader_source::image_table(indexed, web);
+            let module = naga::front::wgsl::parse_str(&source)
+                .unwrap_or_else(|e| panic!("{}", e.emit_to_string(&source)));
+            naga::valid::Validator::new(
+                naga::valid::ValidationFlags::all(),
+                naga::valid::Capabilities::all(),
+            )
+            .validate(&module)
+            .expect("image table shader");
+            fs::write(
+                output.join(format!("{name}.naga")),
+                postcard::to_allocvec(&module).unwrap(),
+            )
+            .unwrap();
+            writeln!(bindings, r#"pub(crate) const {name}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.naga"));"#).unwrap();
+        }
+    }
     #[cfg(feature = "d3d11")]
     let mut native_bindings = String::new();
     // Every entry point's FXC bytecode, so apps skip runtime compiles.
