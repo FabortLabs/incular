@@ -141,21 +141,21 @@ impl ImageResizeOptions {
         configuration: &ImageConfiguration,
     ) -> Result<ImageHandle, ImageError> {
         let source = (image.decoded().width(), image.decoded().height());
-        Self::resize_to(image, self.target_size(source, configuration)?)
-    }
-
-    pub(super) fn resize_to(
-        image: ImageHandle,
-        (width, height): (u32, u32),
-    ) -> Result<ImageHandle, ImageError> {
-        let source = (image.decoded().width(), image.decoded().height());
+        let (width, height) = self.target_size(source, configuration)?;
         if (width, height) == source {
             return Ok(image);
         }
         let pixel_bytes = (width as usize) * (height as usize) * 4;
         let mut rgba: Arc<[u8]> = std::iter::repeat_n(0, pixel_bytes).collect();
         let output = Arc::get_mut(&mut rgba).expect("resize output has one owner");
-        resample(image.decoded().pixels(), source, output, (width, height));
+        resample(
+            image.decoded().pixels(),
+            source,
+            output,
+            (width, height),
+            4,
+            |row, i| row.as_chunks::<4>().0[i],
+        );
         let mut resized = ImageHandle::ready(
             image.source().clone(),
             DecodedImage::from_rgba8(width, height, rgba)?,
@@ -377,47 +377,90 @@ fn sample(target_index: u32, source: u32, target: u32) -> Sample {
     }
 }
 
-fn resample(input: &[u8], source: (u32, u32), output: &mut [u8], target: (u32, u32)) {
+pub(super) fn resample(
+    input: &[u8],
+    source: (u32, u32),
+    output: &mut [u8],
+    target: (u32, u32),
+    channels: usize,
+    get: impl Fn(&[u8], usize) -> [u8; 4],
+) {
     let x: Vec<_> = (0..target.0)
         .map(|i| sample(i, source.0, target.0))
         .collect();
-    let stride = source.0 as usize * 4;
+    let stride = source.0 as usize * channels;
     for (row, output) in output.chunks_exact_mut(target.0 as usize * 4).enumerate() {
         let y = sample(row as u32, source.1, target.1);
-        let (y0, y1) = (y.low * stride, y.high * stride);
-        for (pixel, x) in output.as_chunks_mut::<4>().0.iter_mut().zip(&x) {
-            let x0 = x.low * 4;
-            let x1 = x.high * 4;
-            let inputs = [
-                (
-                    &input[y0 + x0..][..4],
-                    (1.0 - x.high_weight) * (1.0 - y.high_weight),
-                ),
-                (
-                    &input[y0 + x1..][..4],
-                    x.high_weight * (1.0 - y.high_weight),
-                ),
-                (
-                    &input[y1 + x0..][..4],
-                    (1.0 - x.high_weight) * y.high_weight,
-                ),
-                (&input[y1 + x1..][..4], x.high_weight * y.high_weight),
-            ];
-            // Linear filtering in associated-alpha space avoids pulling
-            // RGB from an invisible pixel into the edge of painted content.
-            let mut sum = [0.0; 4];
-            for (src, w) in inputs {
-                let alpha = f32::from(src[3]) * w;
-                for channel in 0..3 {
-                    sum[channel] += f32::from(src[channel]) * alpha;
-                }
-                sum[3] += alpha;
+        let top = &input[y.low * stride..];
+        let bottom = &input[y.high * stride..];
+        filter_row(output, &x, y, top, bottom, &get);
+    }
+}
+
+/// Decode one scanline at a time. Only two adjacent source rows can
+/// contribute to a bilinear sample. Decode even the unsampled tail so a
+/// truncated frame cannot get published just because its center was valid.
+pub(super) fn from_rows(
+    source: (u32, u32),
+    target: (u32, u32),
+    stride: usize,
+    mut read: impl FnMut(usize, &mut [u8]) -> Result<(), ImageError>,
+    pixel: impl Fn(&[u8], usize) -> [u8; 4],
+) -> Result<DecodedImage, ImageError> {
+    let x: Vec<_> = (0..target.0)
+        .map(|i| sample(i, source.0, target.0))
+        .collect();
+    let size = target.0 as usize * target.1 as usize * 4;
+    let mut rgba: Arc<[u8]> = std::iter::repeat_n(0, size).collect();
+    let output = Arc::get_mut(&mut rgba).expect("resize output has one owner");
+    let mut rows = [vec![0; stride], vec![0; stride]];
+    let mut next = 0;
+    for (row, dest) in output.chunks_exact_mut(target.0 as usize * 4).enumerate() {
+        let y = sample(row as u32, source.1, target.1);
+        while next <= y.high {
+            read(next, &mut rows[next % 2])?;
+            next += 1;
+        }
+        filter_row(dest, &x, y, &rows[y.low % 2], &rows[y.high % 2], &pixel);
+    }
+    for i in next..source.1 as usize {
+        read(i, &mut rows[0])?;
+    }
+    DecodedImage::from_rgba8(target.0, target.1, rgba)
+}
+
+fn filter_row(
+    output: &mut [u8],
+    xs: &[Sample],
+    y: Sample,
+    top: &[u8],
+    bottom: &[u8],
+    get: impl Fn(&[u8], usize) -> [u8; 4],
+) {
+    for (pixel, x) in output.as_chunks_mut::<4>().0.iter_mut().zip(xs) {
+        let inputs = [
+            (
+                get(top, x.low),
+                (1.0 - x.high_weight) * (1.0 - y.high_weight),
+            ),
+            (get(top, x.high), x.high_weight * (1.0 - y.high_weight)),
+            (get(bottom, x.low), (1.0 - x.high_weight) * y.high_weight),
+            (get(bottom, x.high), x.high_weight * y.high_weight),
+        ];
+        // Linear filtering in associated-alpha space avoids pulling
+        // RGB from an invisible pixel into the edge of painted content.
+        let mut sum = [0.0; 4];
+        for (src, w) in inputs {
+            let alpha = f32::from(src[3]) * w;
+            for channel in 0..3 {
+                sum[channel] += f32::from(src[channel]) * alpha;
             }
-            pixel[3] = sum[3].round() as u8;
-            if pixel[3] != 0 {
-                for channel in 0..3 {
-                    pixel[channel] = (sum[channel] / sum[3]).round() as u8;
-                }
+            sum[3] += alpha;
+        }
+        pixel[3] = sum[3].round() as u8;
+        if pixel[3] != 0 {
+            for channel in 0..3 {
+                pixel[channel] = (sum[channel] / sum[3]).round() as u8;
             }
         }
     }
