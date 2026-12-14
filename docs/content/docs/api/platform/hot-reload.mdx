@@ -17,9 +17,9 @@ every window in place. Signals, scroll offsets, focus, text input and open
 windows all keep their values, because only code is replaced.
 
 Builds are driven by the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/)
-(`dx`), which compiles each edit into a small patch library. Run it from your
-application crate and name the desktop platform you are on (`--windows`,
-`--macos` or `--linux`):
+(`dx`), which compiles each edit into a small patch library. Install it once
+with `cargo install dioxus-cli --locked`. Run it from your application crate
+and name the desktop platform you are on (`--windows`, `--macos` or `--linux`):
 
 ```bash
 dx serve --hot-patch --windows --features hot-reload
