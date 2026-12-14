@@ -202,6 +202,7 @@ impl WgpuRenderer {
     /// demand. Returns the nominal bytes released.
     pub fn trim_idle(&mut self) -> usize {
         self.idle_trim_at = None;
+        self.image_tables.clear();
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
         self.picture_batches.trim(last_frame);
@@ -282,6 +283,11 @@ impl SharedGpuContext {
         &self,
         renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
     ) -> bool {
+        // Do not immediately refill even when only some views can trim.
+        self.inner
+            .prediction
+            .pause
+            .store(60, std::sync::atomic::Ordering::Relaxed);
         let mut trimmed = 0;
         for renderer in renderers {
             if Arc::ptr_eq(&renderer.renderer_ticket, &self.inner.renderer_tickets)
@@ -306,19 +312,17 @@ impl SharedGpuContext {
 
 impl WgpuRenderer {
     fn trim_window_for_pressure(&mut self) {
+        self.trim_slot_tables();
         self.view_charge
             .bytes
             .store(0, std::sync::atomic::Ordering::Relaxed);
-        // Do not reset the GPU slot table's CPU mirror: an old nonzero
-        // transform must still be overwritten when the next scene is still.
-        self.slots.key = None;
-        self.slots.batches = Vec::new();
         self.picture_batches = Default::default();
         self.glyph_prefetch = Default::default();
         self.retained_layer_images = Default::default();
         self.counters.image_texture_evictions += self.image_cache.len() as u64;
         self.counters.gradient_resource_evictions += self.gradient_cache.len() as u64;
         self.image_cache = Default::default();
+        self.image_tables = Default::default();
         self.gradient_cache = Default::default();
         self.atlas_pages = Default::default();
         self.counters.path_gpu_evictions += self.gpu_path_cache.len() as u64;
@@ -445,6 +449,9 @@ impl WgpuRenderer {
                 if cost > limit { cost } else { 0 }
             });
             if removed != 0 {
+                // Descriptor sets own their views even after a private texture
+                // leaves the cache. Do not retain it outside the view grant.
+                self.image_tables.clear();
                 self.counters.image_texture_evictions += removed as u64;
                 self.slots.key = None;
                 self.slots.batches = Vec::new();

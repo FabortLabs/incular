@@ -79,10 +79,13 @@ mod glyphs;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
 mod image_pages;
+mod image_tables;
 mod memory_report;
 mod pipelines;
 #[cfg(incular_precompiled)]
 mod precompiled_shaders;
+#[cfg(not(target_arch = "wasm32"))]
+mod preparation;
 mod render_passes;
 mod render_plan;
 mod renderer;

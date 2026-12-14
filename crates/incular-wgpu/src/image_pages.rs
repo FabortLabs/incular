@@ -13,6 +13,10 @@ const MAX_IMAGES: usize = 64;
 const MAX_PAGES: usize = 8;
 const MAX_SIDE: u32 = 64;
 
+pub(crate) fn page_sized(image: &ImageHandle) -> bool {
+    image.decoded().width() <= MAX_SIDE && image.decoded().height() <= MAX_SIDE
+}
+
 /// No more than eight 64 x 1024 RGBA8 pages (2 MiB of decoded staging
 /// per device). GPU copies go through the ordinary shared texture budget.
 pub(crate) struct ImagePage {
@@ -57,7 +61,7 @@ impl ImageRun {
                 return None;
             }
             let (w, h) = (first.decoded().width(), first.decoded().height());
-            if w > MAX_SIDE || h > MAX_SIDE {
+            if !page_sized(first) {
                 return None;
             }
             // A renderer is only created if it supports ATLAS_PAGE_SIZE.

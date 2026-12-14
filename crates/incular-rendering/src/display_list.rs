@@ -2857,11 +2857,11 @@ fn apply_slots(
     table: &crate::SlotTable,
 ) -> Vec<PaintCommand> {
     // World transforms of the enclosing transforms, to express a slot's
-    // world-space offset in the local space it is pushed in.
+    // world-space change in the local space it is pushed in.
     let mut worlds = vec![Transform::IDENTITY];
-    // Each enclosing slot: the world offset applied around it, and whether
+    // Each enclosing slot: the placement applied around it, and whether
     // it pushed a transform.
-    let mut slots = vec![(incular_core::Offset::ZERO, false)];
+    let mut slots = vec![(Transform::IDENTITY, false)];
     let mut alpha = None;
     let mut output = Vec::new();
     for mut command in commands {
@@ -2873,14 +2873,13 @@ fn apply_slots(
             }
             PaintCommand::PushSlot { slot, kind } => {
                 let entry = table.entry(*slot);
-                let applied = slots
-                    .last()
-                    .map_or(incular_core::Offset::ZERO, |slot| slot.0);
+                let applied = slots.last().map_or(Transform::IDENTITY, |slot| slot.0);
                 let translates = *kind == crate::SlotKind::Translation;
-                slots.push((entry.offset, translates));
+                let placement = table.placement(*slot, entry);
+                slots.push((placement, translates));
                 if translates {
                     // The world moves by the offset: moved ∘ world = world ∘ local.
-                    let moved = Transform::translation(entry.offset - applied);
+                    let moved = placement.then(applied.inverse_translation());
                     let local = world
                         .inverse()
                         .map_or(moved, |inverse| inverse.then(moved).then(world));

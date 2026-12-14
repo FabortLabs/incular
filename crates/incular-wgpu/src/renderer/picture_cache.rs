@@ -183,7 +183,7 @@ fn clip_key(clip: ClipState) -> [u32; 5] {
 }
 
 /// Appends `cached` to `batches` as lowering appended its draws.
-fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
+fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32, tables: bool) {
     for batch in cached {
         match batch {
             DrawBatch::Rectangles {
@@ -242,6 +242,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                 },
             ),
             DrawBatch::Images {
+                table: None,
                 image,
                 sampling,
                 clip,
@@ -252,10 +253,13 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                 batches,
                 instances,
                 |batches, instance| {
-                    append_image(batches, *clip, *image, *sampling, instance, None, |_| None);
+                    if !tables || !crate::image_tables::extend(batches, *clip, *image, instance) {
+                        append_image(batches, *clip, *image, *sampling, instance, None, |_| None);
+                    }
                 },
                 |last, rest| match last {
                     DrawBatch::Images {
+                        table: None,
                         image: old_image,
                         sampling: old_sampling,
                         clip: old_clip,
@@ -330,7 +334,8 @@ impl WgpuRenderer {
         clip: ClipState,
         scale: f32,
     ) -> Option<PictureKey> {
-        if !plain_clip(clip)
+        if self.slots.affine(self.lowering_slot)
+            || !plain_clip(clip)
             || self.image_paint_filter.is_some()
             || self.slot_opacity.is_some()
             || self.picture_batches.capture.is_some()
@@ -386,7 +391,7 @@ impl WgpuRenderer {
             self.picture_batches.scratch = scratch;
             return Err(error);
         }
-        replay(batches, &scratch, scale);
+        replay(batches, &scratch, scale, self.table_pipeline.is_some());
         // A glyph the full atlas could not place is missing from these
         // batches; lowering again next frame may place it.
         let pages = (replayable(&scratch) && self.counters.glyphs_skipped == skipped)
@@ -483,7 +488,7 @@ impl WgpuRenderer {
         {
             self.slots.note(self.lowering_slot, reach);
         }
-        replay(batches, &kept.batches, scale);
+        replay(batches, &kept.batches, scale, self.table_pipeline.is_some());
         self.counters.pictures_reused += 1;
         Ok(true)
     }

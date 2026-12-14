@@ -5706,12 +5706,33 @@ impl WidgetTree {
         }
         let _transaction = EndTransaction;
         self.refresh_local_ballistics(now);
+        // Even a retained frame consumes the transition transaction and
+        // advances the scaled clock. A controller can be written without
+        // scheduling a ticker, so its presence alone requires sampling.
+        let now = self.animation_now(now);
+        if self.compositor_initialized
+            && self.tracked.compositor_nodes.is_empty()
+            && self
+                .sliver_reclips
+                .as_ref()
+                .is_none_or(|queue| queue.borrow().is_empty())
+            && self
+                .custom_painter_repaints
+                .as_ref()
+                .is_none_or(|state| !state.has_pending())
+        {
+            return Ok((false, false));
+        }
+        self.sample_compositor_layers(now)
+    }
+
+    fn sample_compositor_layers(&mut self, now: Instant) -> Result<(bool, bool), TreeError> {
+        let _span = tracing::info_span!("incular.composite").entered();
         let _phase_guard = self.guard_phase_root(FramePhase::Compositor);
         #[cfg(feature = "devtools")]
         let trace = self
             .root
             .and_then(|root| self.devtools_trace_begin_element(root, TracePhase::Composite));
-        let now = self.animation_now(now);
         // Only compositor-dynamic nodes do work here; visit them in render
         // arena order.
         // The visit list is rebuilt every frame into one retained buffer.
