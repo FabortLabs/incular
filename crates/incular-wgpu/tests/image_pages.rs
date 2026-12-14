@@ -1,4 +1,4 @@
-//! Nearest-sampled icon strips must match independent image bindings exactly.
+//! Image tables and nearest-sampled icon strips must match independent image bindings exactly.
 #![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 
 use incular_core::{Offset, Rect, Size, Transform};
@@ -50,8 +50,11 @@ fn scene(images: &[ImageHandle], separate: bool, sampling: ImageSampling) -> Dis
     });
     for (i, image) in images.iter().enumerate() {
         if separate {
-            list.push(PaintCommand::PushTransform {
-                transform: Transform::IDENTITY,
+            // Distinct clip states outside this quad block both page
+            // packing and table coalescing without changing its pixels.
+            let left = if i % 2 == 1 { 2. } else { 0. };
+            list.push(PaintCommand::PushClip {
+                rect: Rect::from_origin_size(Offset::new(left, 0.), Size::new(256., 128.)),
             });
         }
         let origin = Offset::new((i % 8) as f32 * 30. + 0.25, (i / 8) as f32 * 15.);
@@ -68,7 +71,7 @@ fn scene(images: &[ImageHandle], separate: bool, sampling: ImageSampling) -> Dis
             opacity: if i % 5 == 0 { 0.62 } else { 1. },
         });
         if separate {
-            list.push(PaintCommand::PopTransform);
+            list.push(PaintCommand::PopClip);
         }
     }
     list.push(PaintCommand::PopClip);
@@ -146,7 +149,7 @@ fn page_budget_falls_back_then_releases_dead_sources() {
     assert_eq!((pages.count, pages.bytes), (8, 2 * 1024 * 1024));
     let more: Vec<_> = (128..136).map(large).collect();
     let (actual, draws, uploads) = frame(&mut gpu, &scene(&more, false, sampling));
-    assert_eq!((draws, uploads), (8, 8));
+    assert_eq!((draws, uploads), (1, 8));
     assert!(actual == frame(&mut gpu, &scene(&more, true, sampling)).0);
     let first = icons[0].downgrade();
     drop(icons);
@@ -173,15 +176,19 @@ fn repeated_icons_and_non_nearest_sampling_keep_their_pixel_rules() {
         ImageSampling::Nearest,
         ImageSampling::Linear,
         ImageSampling::LinearClamped,
+        ImageSampling::LinearPrecise,
         ImageSampling::MatrixCubic,
     ] {
         let (pixels, draws, _) = frame(&mut gpu, &scene(&icons, false, sampling));
         let expected = frame(&mut reference, &scene(&icons, true, sampling)).0;
         assert!(pixels == expected, "{sampling:?}");
-        if sampling == ImageSampling::Nearest {
-            assert_eq!(draws, 1);
-        } else {
+        if matches!(
+            sampling,
+            ImageSampling::MatrixCubic | ImageSampling::LinearPrecise
+        ) {
             assert!(draws >= 8);
+        } else {
+            assert_eq!(draws, 1);
         }
     }
 }
@@ -282,4 +289,286 @@ fn tinted_sprites_and_hidden_runs_delimit_pages_between_pictures() {
     let (warm, _, uploads) = frame(&mut gpu, &actual);
     assert!(warm == expected);
     assert_eq!(uploads, 0);
+}
+
+fn mixed(images: &[ImageHandle], separate: bool) -> DisplayList {
+    let mut list = DisplayList::new();
+    for (i, image) in images.iter().enumerate() {
+        // Different scissors beyond all destinations force independent draws.
+        if separate {
+            list.push(PaintCommand::PushClip {
+                rect: Rect::from_origin_size(Offset::ZERO, Size::new(248. + (i % 2) as f32, 125.)),
+            });
+        }
+        let sampling = [
+            ImageSampling::Linear,
+            ImageSampling::Nearest,
+            ImageSampling::LinearClamped,
+        ][i % 3];
+        let origin = Offset::new(1.25 + (i % 8) as f32 * 28., 1.5 + (i / 8) as f32 * 13.);
+        list.push(PaintCommand::Image {
+            image: image.clone(),
+            sampling,
+            source: Rect::from_origin_size(Offset::new(0.5, 1.), Size::new(8., 7.)),
+            destination: Rect::from_origin_size(origin, Size::new(37., 19.)),
+            is_anti_alias: i % 2 == 0,
+            opacity: 0.72,
+        });
+        if separate {
+            list.push(PaintCommand::PopClip);
+        }
+    }
+    list
+}
+fn varied(i: u8) -> ImageHandle {
+    let w = 11 + u32::from(i);
+    let h = 9 + u32::from(i % 5);
+    ImageHandle::from_rgba8(
+        w,
+        h,
+        (0..w * h)
+            .flat_map(|n| {
+                [
+                    i.wrapping_mul(17),
+                    n as u8,
+                    (n as u8).wrapping_mul(7),
+                    255 - (n % 200) as u8,
+                ]
+            })
+            .collect::<Vec<_>>(),
+    )
+    .unwrap()
+}
+
+#[test]
+fn heterogeneous_images_share_descriptors_not_pixels() {
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let images: Vec<_> = (0..64).map(varied).collect();
+    let list = mixed(&images, false);
+    let (actual, draws, uploads) = frame(&mut gpu, &list);
+    let cold = gpu.counters();
+    assert_eq!((draws, cold.image_binds, uploads), (8, 8, 64));
+    assert_eq!(cold.image_table_creations, 8);
+    assert_eq!(cold.indexed_image_draws + cold.fixed_image_draws, 8);
+    if std::env::var_os("INCULAR_GPU_DISABLE_BINDING_ARRAYS").is_some() {
+        assert_eq!(cold.fixed_image_draws, 8);
+    }
+    eprintln!(
+        "64 textures: {} indexed draws, {} static draws",
+        cold.indexed_image_draws, cold.fixed_image_draws
+    );
+    let (warm, draws2, uploads2) = frame(&mut gpu, &list);
+    assert_eq!((draws2, uploads2), (8, 0));
+    assert_eq!(
+        gpu.counters().image_table_creations,
+        cold.image_table_creations
+    );
+    let (reference, reference_draws, _) = frame(&mut gpu, &mixed(&images, true));
+    assert_eq!(reference_draws, 64);
+    assert!(actual == reference && actual == warm && actual.iter().any(|&v| v != 0));
+}
+
+#[test]
+fn replacement_and_pressure_release_every_descriptor_generation() {
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let shared = gpu.shared_context();
+    let mut second =
+        pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+    second.resize(PhysicalSize::new(256, 128));
+    let mut images: Vec<_> = (0..7).map(varied).collect();
+    let first = frame(&mut gpu, &mixed(&images, false)).0;
+    let (other, draws, uploads) = frame(&mut second, &mixed(&images, false));
+    assert!(other == first);
+    assert_eq!((draws, uploads), (1, 0));
+    let old = images[3].downgrade();
+    images[3] = varied(89);
+    assert!(old.is_dropped());
+    let (changed, draws, uploads) = frame(&mut gpu, &mixed(&images, false));
+    assert_eq!((draws, uploads), (1, 1));
+    assert!(changed != first && changed == frame(&mut second, &mixed(&images, true)).0);
+    assert_eq!(second.counters().local_image_tables, 0);
+    assert_eq!(gpu.counters().local_image_tables, 1);
+    assert!(shared.trim_memory_pressure([&mut gpu, &mut second]));
+    assert_eq!(gpu.counters().local_image_tables, 0);
+    assert!(shared.shared_memory_usage().is_empty());
+    let (after, draws, uploads) = frame(&mut gpu, &mixed(&images, false));
+    assert!(changed == after);
+    assert_eq!((draws, uploads), (1, 7));
+    images.reverse();
+    let (reordered, draws, uploads) = frame(&mut gpu, &mixed(&images, false));
+    assert_eq!((draws, uploads), (1, 0));
+    assert!(reordered != changed && reordered == frame(&mut second, &mixed(&images, true)).0);
+    drop(images);
+    frame(&mut gpu, &DisplayList::new());
+    second.reclaim_stale_textures();
+    for renderer in [&gpu, &second] {
+        assert_eq!(renderer.counters().local_image_tables, 0);
+        assert_eq!(renderer.counters().local_image_entries, 0);
+    }
+}
+
+#[test]
+fn mixed_sampling_preserves_nearest_ties_and_rounded_clip_coverage() {
+    use incular_rendering::{ClipCoverage, RRect};
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let images: Vec<_> = (0..4)
+        .map(|_| ImageHandle::from_rgba8(2, 1, vec![255, 0, 0, 255, 0, 255, 0, 255]).unwrap())
+        .collect();
+    let make = |split: bool, coverage| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushClipRRect {
+            rrect: RRect::uniform(
+                Rect::from_origin_size(Offset::ZERO, Size::new(60., 15.)),
+                6.,
+            ),
+            coverage,
+            isolation: None,
+        });
+        for (i, img) in images.iter().enumerate() {
+            if split && i % 2 == 1 {
+                list.push(PaintCommand::PushClip {
+                    rect: Rect::from_origin_size(Offset::new(1., 0.), Size::new(60., 15.)),
+                });
+            }
+            list.push(PaintCommand::Image {
+                image: img.clone(),
+                source: Rect::from_origin_size(Offset::ZERO, Size::new(2., 1.)),
+                destination: Rect::from_origin_size(
+                    Offset::new((i * 15) as f32, 0.),
+                    Size::new(15., 15.),
+                ),
+                sampling: if i % 2 == 0 {
+                    ImageSampling::Nearest
+                } else {
+                    ImageSampling::Linear
+                },
+                is_anti_alias: false,
+                opacity: 1.,
+            });
+            if split && i % 2 == 1 {
+                list.push(PaintCommand::PopClip);
+            }
+        }
+        list.push(PaintCommand::PopClip);
+        list
+    };
+    for coverage in [ClipCoverage::AntiAlias, ClipCoverage::HardEdge] {
+        let (pixels, draws, _) = frame(&mut gpu, &make(false, coverage));
+        let (expected, separate, _) = frame(&mut gpu, &make(true, coverage));
+        assert_eq!((draws, separate), (1, 4));
+        assert!(pixels == expected);
+        let center = 4 * (7 * 256 + 7);
+        assert_eq!(&pixels[center..center + 4], &[255, 0, 0, 255]);
+        assert!(pixels[center + 60] > 0 && pixels[center + 61] > 0);
+    }
+}
+
+#[test]
+fn descriptor_churn_inside_a_pass_never_invalidates_earlier_draws() {
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let images: Vec<_> = (0..17).map(varied).collect();
+    let make = |split: bool| {
+        let mut list = DisplayList::new();
+        for i in 0..72 {
+            let origin = Offset::new((i % 12) as f32 * 20., (i / 12) as f32 * 20.);
+            let rect = Rect::from_origin_size(origin, Size::new(18., 18.));
+            list.push(PaintCommand::PushClip { rect });
+            for j in [i % 9, 9 + i / 9] {
+                if split && j >= 9 {
+                    list.push(PaintCommand::PushClip {
+                        rect: Rect::from_origin_size(origin, Size::new(17., 17.)),
+                    });
+                }
+                list.push(PaintCommand::Image {
+                    image: images[j].clone(),
+                    sampling: ImageSampling::Linear,
+                    source: Rect::from_origin_size(Offset::ZERO, Size::new(10., 8.)),
+                    destination: Rect::from_origin_size(origin, Size::new(16., 16.)),
+                    opacity: 0.6,
+                    is_anti_alias: false,
+                });
+                if split && j >= 9 {
+                    list.push(PaintCommand::PopClip);
+                }
+            }
+            list.push(PaintCommand::PopClip);
+        }
+        list
+    };
+    let (actual, draws, uploads) = frame(&mut gpu, &make(false));
+    assert_eq!((draws, uploads), (72, 17));
+    assert!(gpu.counters().local_image_tables <= 64);
+    assert_eq!(gpu.counters().image_table_creations, 72);
+    let (independent, count, _) = frame(&mut gpu, &make(true));
+    assert_eq!(count, 144);
+    assert!(actual == independent);
+    gpu.trim_idle();
+    assert_eq!(gpu.counters().local_image_tables, 0);
+    let (rebuilt, draws, uploads) = frame(&mut gpu, &make(false));
+    assert!(rebuilt == actual);
+    assert_eq!((draws, uploads), (72, 0));
+}
+
+#[test]
+fn color_filter_and_mip_barriers_keep_overlapping_images_in_painter_order() {
+    use incular_rendering::ColorFilter;
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    let images: Vec<_> = (15..23).map(varied).collect();
+    let make = |split: bool| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushImageOpacity { alpha: 0.8 });
+        for (i, image) in images.iter().enumerate() {
+            if split && i % 2 == 0 {
+                list.push(PaintCommand::PushClip {
+                    rect: Rect::from_origin_size(Offset::ZERO, Size::new(180., 100.)),
+                });
+            }
+            if i == 2 {
+                list.push(PaintCommand::PushImageColorFilter {
+                    filter: ColorFilter::linear_to_srgb_gamma(),
+                });
+            }
+            let size = if i == 5 { 5. } else { 26. };
+            list.push(PaintCommand::Image {
+                image: image.clone(),
+                sampling: if i == 5 {
+                    ImageSampling::LinearMipmap
+                } else {
+                    ImageSampling::Linear
+                },
+                source: Rect::from_origin_size(Offset::ZERO, Size::new(24., 8.)),
+                destination: Rect::from_origin_size(
+                    Offset::new(i as f32 * 3., 2.),
+                    Size::new(size, size),
+                ),
+                opacity: 0.91,
+                is_anti_alias: true,
+            });
+            if i == 2 {
+                list.push(PaintCommand::PopEffect);
+            }
+            if split && i % 2 == 0 {
+                list.push(PaintCommand::PopClip);
+            }
+        }
+        list.push(PaintCommand::PopEffect);
+        list
+    };
+    let (actual, draws, _) = frame(&mut gpu, &make(false));
+    let stats = gpu.counters();
+    assert_eq!(stats.indexed_image_draws + stats.fixed_image_draws, 3);
+    assert_eq!(draws, 5);
+    let (expected, independent, _) = frame(&mut gpu, &make(true));
+    assert_eq!(independent, 8);
+    assert!(actual == expected);
 }

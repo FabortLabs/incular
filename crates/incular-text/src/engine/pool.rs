@@ -207,6 +207,11 @@ impl<V: RetainedBytes> LayoutPool<V> {
         let key = key.into_owned();
         let bytes =
             key.text.len() + size_of::<Entry<V>>() + ENTRY_OVERHEAD + value.retained_bytes(&key);
+        // An unpinned outlier must not flush the whole hot set or leave
+        // an oversized last entry behind, including on a zero-byte grant.
+        if bytes > self.byte_budget && self.pinned == 0 {
+            return;
+        }
         self.bytes += bytes;
         let entry = Entry {
             key,
@@ -224,7 +229,7 @@ impl<V: RetainedBytes> LayoutPool<V> {
         }
         // Byte evictions are not remembered: missing such a key proves the
         // budget, not the capacity, is too small, and growing cannot help.
-        while self.bytes > self.byte_budget && self.entries.len() > self.pinned.max(1) {
+        while self.bytes > self.byte_budget && self.entries.len() > self.pinned {
             self.pop_lru();
         }
     }
@@ -318,7 +323,7 @@ impl<V: RetainedBytes> LayoutPool<V> {
 
     pub(super) fn set_byte_budget(&mut self, bytes: usize) {
         self.byte_budget = bytes;
-        while self.bytes > self.byte_budget && self.entries.len() > self.pinned.max(1) {
+        while self.bytes > self.byte_budget && self.entries.len() > self.pinned {
             self.pop_lru();
         }
     }

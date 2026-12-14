@@ -68,9 +68,9 @@ pub(crate) enum BlendSource {
     /// The layer's effect texture (`effect_cache`): a shader-mask fill,
     /// blended over the group being painted.
     Effect,
-    /// Non-overlapping hard quads with opaque RGB24 instead of a layer texture.
+    /// Disjoint physical spans: NDC rect, packed premultiplied RGB24 and alpha byte.
     #[cfg(not(incular_d3d11))]
-    SolidRects(std::sync::Arc<[[f32; 5]]>),
+    SolidRects(std::sync::Arc<[[f32; 6]]>),
 }
 
 impl BlendSource {
@@ -122,6 +122,7 @@ pub(crate) enum DrawBatch {
         bounds: GlyphCoverage,
     },
     Images {
+        table: Option<crate::image_tables::ImageTable>,
         image: ImageId,
         sampling: ImageSampling,
         clip: ClipState,
@@ -937,12 +938,17 @@ pub(crate) fn joined_batch(
     None
 }
 
+/// CPU ordering barrier for transform-table entries. The shader reads
+/// the low sixteen bits as the uniform index. A future downscale can close
+/// any gap between antialiased fringes, even within a single slot.
+pub(crate) const AFFINE_SLOT: u32 = 1 << 16;
+
 /// Whether a draw with device `bounds` and `fringe` moving with `slot` may
 /// be painted before `batch`: they share no pixel and stay where they are
 /// relative to each other. Only plain draws qualify; anything that
 /// changes state (clip masks, layers, effects) keeps its place.
 fn passable(batch: &DrawBatch, bounds: [f32; 4], fringe: f32, slot: u32) -> bool {
-    if !bounds.iter().all(|edge| edge.is_finite()) {
+    if slot & AFFINE_SLOT != 0 || !bounds.iter().all(|edge| edge.is_finite()) {
         return false;
     }
     match batch {
@@ -1088,7 +1094,7 @@ pub(crate) fn append_glyph(
                 && *old_clip == clip
                 && *old_clear == clear
                 // Each text batch moves with one slot.
-                && same_slot(instances, u32::from(instance.slot))
+                && same_slot(instances, instance.draw_slot())
         )
     };
     let device = glyph_bounds(&instance);
@@ -1097,15 +1103,9 @@ pub(crate) fn append_glyph(
     let joined = if batches.last().is_some_and(joins) {
         Some(batches.len() - 1)
     } else {
-        joined_batch(
-            batches,
-            device,
-            GLYPH_FRINGE,
-            u32::from(instance.slot),
-            joins,
-        )
+        joined_batch(batches, device, GLYPH_FRINGE, instance.draw_slot(), joins)
     };
-    let snapped = instance.flags == 1;
+    let snapped = instance.flags & 1 != 0;
     if let Some(DrawBatch::Glyphs {
         instances,
         bounds,
@@ -1141,11 +1141,12 @@ pub(crate) fn append_image(
         batches,
         device,
         IMAGE_FRINGE,
-        u32::from(instance.slot),
+        instance.draw_slot(),
         |batch| {
             matches!(
                 batch,
                 DrawBatch::Images {
+                    table: None,
                     image: old_image,
                     sampling: old_sampling,
                     clip: old_clip,
@@ -1162,7 +1163,7 @@ pub(crate) fn append_image(
         instances, bounds, ..
     }) = joined.map(|index| &mut batches[index])
     {
-        bounds.add(device, u32::from(instance.slot));
+        bounds.add(device, instance.draw_slot());
         instances.push(instance);
     } else {
         let filter = if let Some(params) = filter_params {
@@ -1174,12 +1175,13 @@ pub(crate) fn append_image(
             None
         };
         batches.push(DrawBatch::Images {
+            table: None,
             image,
             sampling,
             clip,
             instances: crate::batch_vecs::images(instance),
             filter,
-            bounds: BatchBounds::new(device, u32::from(instance.slot)),
+            bounds: BatchBounds::new(device, instance.draw_slot()),
         });
     }
 }
@@ -1205,7 +1207,7 @@ pub(crate) const fn rrect_batch_bytes(gradient: Option<GradientId>, len: usize) 
 pub(crate) fn same_slot(glyphs: &[GpuGlyphInstance], slot: u32) -> bool {
     glyphs
         .first()
-        .is_some_and(|glyph| u32::from(glyph.slot) == slot)
+        .is_some_and(|glyph| glyph.draw_slot() == slot)
 }
 
 /// Whether `instance` leaves its target unchanged: a solid fill whose colour
@@ -1228,7 +1230,7 @@ pub(crate) fn append_rrect(
         batches,
         device,
         RRECT_FRINGE,
-        u32::from(instance.slot),
+        instance.draw_slot(),
         |batch| {
             matches!(
                 batch,
@@ -1244,14 +1246,14 @@ pub(crate) fn append_rrect(
         instances, bounds, ..
     }) = joined.map(|index| &mut batches[index])
     {
-        bounds.add(device, u32::from(instance.slot));
+        bounds.add(device, instance.draw_slot());
         instances.push(instance);
     } else {
         batches.push(DrawBatch::RoundedRects {
             clip,
             gradient,
             instances: crate::batch_vecs::rrects(instance),
-            bounds: BatchBounds::new(device, u32::from(instance.slot)),
+            bounds: BatchBounds::new(device, instance.draw_slot()),
         });
     }
 }
@@ -1263,7 +1265,7 @@ pub(crate) fn gradient_id(brush: &Brush) -> Option<GradientId> {
         Brush::SweepGradient(g) => Some(g.stops.id()),
     }
 }
-fn brush_has_repeated_offsets(brush: &Brush) -> bool {
+pub(crate) fn brush_has_repeated_offsets(brush: &Brush) -> bool {
     match brush {
         Brush::Solid(_) => false,
         Brush::LinearGradient(g) => g.stops.has_repeated_offsets(),
@@ -3167,4 +3169,40 @@ pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: &[f32])
         bounds[3] = bounds[3].max(device_y);
     }
     if unordered { [f32::NAN; 4] } else { bounds }
+}
+
+#[test]
+fn packed_affine_slots_keep_the_ordering_barrier_at_the_last_index() {
+    use bytemuck::Zeroable;
+
+    // A translation preserves this gap. A future downscale can close it,
+    // so an affine draw cannot cross the differently clipped middle draw.
+    let count = |slot| {
+        let mut batches = Vec::new();
+        let mut rect = GpuRRectInstance::zeroed();
+        rect.affine = [1., 0., 0., 1.];
+        rect.color = [255; 4];
+        rect.set_mode(3);
+        rect.set_slot(slot);
+        rect.set_coverage(2);
+        assert_eq!(rect.draw_slot(), slot);
+        assert_eq!(rect.slot, u16::MAX);
+        assert_eq!(rect.flags & 0x7fff, 0x203);
+        for x in [0., 30., 60.] {
+            rect.rect = [x, 0., 10., 10.];
+            let clip = if x == 30. {
+                ClipState::Rect(ClipRect::hard(Rect::from_origin_size(
+                    Offset::ZERO,
+                    Size::new(100., 100.),
+                )))
+            } else {
+                ClipState::Unbounded
+            };
+            append_rrect(&mut batches, clip, None, rect);
+        }
+        batches.len()
+    };
+    let last = u32::from(u16::MAX);
+    assert_eq!(count(last), 2);
+    assert_eq!(count(last | AFFINE_SLOT), 3);
 }

@@ -297,3 +297,26 @@ call `Application::ensure_semantics(window)` and keep the returned handle to
 request the same tree. Dropping one handle does not override another handle or
 a native request. `on_semantics_enabled_changed` reports transitions of the
 combined state. The next accessibility frame publishes or releases nodes.
+
+## Adaptive UI cache budget
+
+`Application::set_ui_cache_budget(bytes)` sets one envelope on the calling
+UI thread (192 MiB by default), not one per window. It applies to decoded
+bundle/file images, memory providers (including encoded keys) and text
+layout pools of applications rendering on that thread. Use
+`Application::ui_cache_usage()` for a fresh sample. Provider amounts are
+ordered bundle then memory. Explicit provider limits remain upper bounds.
+The setting follows the shared providers and survives dropping an app;
+dead window registries are weak and stop participating.
+
+Every 32 completed frames, smoothed cache hits change the relative grants.
+A hot window has at most twice a cold sibling's weight. A warning first
+drops disposable entries without detaching active loads, then permits 25%
+of the configured limit. Another quarter returns every 128 completed frames.
+No timer or background frame is requested. Zero disables optional retention,
+not rendering, stream delivery, or the reuse of a live document's pinned
+paragraphs. Estimates charge layout pool references separately. They do not
+count mounted layouts, application-owned caches or codec workspaces.
+Root-bundle strings and opaque structured values have no reliable size;
+the host still clears them on a warning. Device caches have a separate
+budget owned by `SharedGpuContext`.

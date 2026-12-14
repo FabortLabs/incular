@@ -4,13 +4,14 @@
 struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec3<f32>, @location(1) @interpolate(flat) color: vec4<f32>, @location(2) @interpolate(flat) gradient: vec4<f32>, @location(3) @interpolate(flat) options: vec4<f32>, @location(4) @interpolate(flat) gradient_ext: vec4<f32>, @location(5) @interpolate(linear) coverage: f32, @location(6) @interpolate(flat) device_mapping: vec3<f32>, @location(7) @interpolate(flat) inverse_linear: vec4<f32> };
 @group(0) @binding(0) var gradient_lut: texture_2d<f32>;
 @group(0) @binding(1) var gradient_sampler: sampler;
-@vertex fn vs_main(@location(0) local: vec2<f32>, @location(1) affine: vec4<f32>, @location(2) instance_translation: vec4<f32>, @location(3) extent: vec2<u32>, @location(14) edge_data: vec3<f32>, @location(4) channels: vec4<u32>, @location(5) gradient: vec4<f32>, @location(6) options: vec4<f32>, @location(7) gradient_ext: vec4<f32>, @location(8) extrude: vec2<f32>, @location(9) coverage: f32, @location(10) slot: u32) -> Out {
+@vertex fn vs_main(@location(0) local: vec2<f32>, @location(1) recorded_axes: vec4<f32>, @location(2) instance_translation: vec4<f32>, @location(3) extent: vec2<u32>, @location(14) edge_data: vec3<f32>, @location(4) channels: vec4<u32>, @location(5) gradient: vec4<f32>, @location(6) options: vec4<f32>, @location(7) gradient_ext: vec4<f32>, @location(8) extrude: vec2<f32>, @location(9) coverage: f32, @location(10) slot: u32) -> Out {
   let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), edge_data.xy);
   let color = path_color(channels);
   var out: Out;
   // Projected strokes (options.y < 0) never sit in a moving slot.
-  let moved = select(vec2<f32>(0.), slot_motion(slot).offset, options.y >= 0.);
-  let translation = vec4<f32>(instance_translation.xy + moved, instance_translation.zw);
+  let motion = slot_motion(slot);
+  let affine = slot_axes(motion, recorded_axes);
+  let translation = vec4<f32>(slot_origin(motion, instance_translation.xy), instance_translation.zw);
   // Coverage antialiasing: outline vertices move half a physical pixel
   // along their miter (out for the fringe edge, in for the interior), so
   // the fringe is one device pixel wide at any scale or rotation.

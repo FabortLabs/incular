@@ -135,6 +135,8 @@ mod mesh_arenas;
 #[path = "parallel_paths.rs"]
 mod packed_streams;
 mod parallel_paths;
+#[path = "parallel_preparation.rs"]
+mod parallel_preparation;
 #[path = "parsed_font_retention.rs"]
 mod parsed_font_retention;
 #[path = "path_meshes.rs"]

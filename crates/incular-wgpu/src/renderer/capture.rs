@@ -175,6 +175,7 @@ impl WgpuRenderer {
         ) {
             return Err("layer image capture requires an RGBA8-compatible target".into());
         }
+        let _recording = self.shared.start_recording();
         // The image's passes go in a submission of their own: it swaps
         // the clip table and caches the frame's recorded passes may read.
         self.flush_commands();
@@ -244,6 +245,9 @@ impl WgpuRenderer {
 
         // A capture-only renderer also needs to age its mesh pages.
         self.evict_unused_path_meshes();
+        if !self.preparing_nested {
+            self.settle_view_budget(true);
+        }
         let target = rasterized.map_err(|error| error.to_string())?;
         Ok(self.owned_layer_image(target))
     }

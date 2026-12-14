@@ -383,6 +383,7 @@ impl WgpuRenderer {
                     source_translation: None,
                     mask_placement: None,
                     matrix_glyph_ink: None,
+                    footprint: None,
                     device_generation: self.device_generation,
                     last_used_frame: self.counters.frames,
                     bytes,
@@ -495,6 +496,9 @@ impl WgpuRenderer {
         // A backdrop result is reused through its signature, never through
         // the generation of a source layer.
         let generation = u64::MAX - self.counters.frames;
+        let update = self
+            .effect_update(layer, plan.footprint.as_ref())
+            .filter(|_| self.effect_cache[&layer].backdrop_signature.is_some());
         match op {
             BackdropOp::Blur(blur) => {
                 let sigma = blur.physical_sigma(scale);
@@ -518,7 +522,7 @@ impl WgpuRenderer {
                     Some(axes) => {
                         self.encode_directional_blur(&mut passes, &job, axes, [width, height])
                     }
-                    None => self.encode_blur(&mut passes, &job),
+                    None => self.encode_blur(&mut passes, &job, update),
                 };
                 self.submit_effect_passes(passes);
                 let (target, temps) = blurred?;
@@ -612,7 +616,11 @@ impl WgpuRenderer {
                                     axes,
                                     [width, height],
                                 ),
-                                None => self.encode_blur(&mut blur_passes, &job),
+                                None => self.encode_blur(
+                                    &mut blur_passes,
+                                    &job,
+                                    update.filter(|_| stages.len() == 1 && masked.is_none()),
+                                ),
                             };
                             self.submit_effect_passes(blur_passes);
                             if let Some(masked) = masked {
@@ -643,12 +651,20 @@ impl WgpuRenderer {
                             device_from_local,
                         )?,
                         BackdropStage::Color(filter) => {
-                            let target = self.take_effect_temp(width, height);
+                            let local = update.filter(|u| {
+                                stages.len() == 1 && u.damage.area() < region.output.area()
+                            });
+                            let target = if let Some(u) = local {
+                                self.take_update_target(u)
+                            } else {
+                                self.take_effect_temp(width, height)
+                            };
                             self.run_color_matrix_pass(
                                 &input.color_view,
-                                &target.color_view,
+                                &target,
                                 filter,
                                 1.,
+                                local.map(|u| u.damage),
                             )?;
                             self.counters.color_matrix_passes += 1;
                             target
@@ -676,6 +692,7 @@ impl WgpuRenderer {
         self.counters.backdrop_results_rendered += 1;
         if let Some(entry) = self.effect_cache.get_mut(&layer) {
             entry.backdrop_signature = Some(plan.signature);
+            entry.footprint = plan.footprint;
         }
         Ok(())
     }
@@ -725,6 +742,7 @@ impl WgpuRenderer {
                 downsample_factor: 1,
                 revision: next_texture_revision(),
                 backdrop_signature: None,
+                footprint: None,
             },
         );
         self.add_effect_cache_bytes(bytes);

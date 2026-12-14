@@ -597,3 +597,82 @@ fn translation_slots_republish_annotations_even_without_new_commands() {
     assert_eq!(tree.find_annotation::<i32>(point), Some(7));
     assert_eq!(tree.diagnostics().annotation_passes - count, 2);
 }
+
+#[test]
+fn affine_slots_recompute_exact_bounds_annotations_and_nested_offsets() {
+    let mut tree = LayerTree::new();
+    let row = row_picture(&mut tree, 1);
+    let region = tree.create_annotated_region(Annotation::new(42_i32), true, Size::new(100., 40.));
+    tree.set_children(region, vec![row]);
+    let child = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(child, vec![region]);
+    let parent = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(parent, vec![child]);
+    tree.set_root(parent);
+    let _ = tree.flatten();
+    tree.update_transform(parent, Transform::scale(2.));
+    tree.update_transform(child, Transform::scale(0.5));
+    let promoted = tree.flatten();
+    assert_eq!(slot_markers(&promoted), 2);
+    assert_eq!(tree.find_annotation::<i32>(Offset::new(4., 8.)), Some(42));
+    let outer = Transform::from_coefficients([0., 1., -1., 0., 110., 15.]);
+    let inner = Transform::from_coefficients([-1., 0.25, 0., 1., 110., 8.]);
+    tree.update_transform(parent, outer);
+    tree.update_transform(child, inner);
+    let scene = tree.flatten();
+    assert_eq!(scene.revision(), promoted.revision());
+    let world = outer.then(inner);
+    let local = rect(0., ROW, 100., ROW);
+    assert_eq!(
+        expanded_rects(&scene),
+        [world.transform_point(local.origin)]
+    );
+    assert_eq!(
+        tree.flattened_pictures()[0].world_bounds,
+        world.try_transform_rect_bbox(local).unwrap()
+    );
+    assert_eq!(tree.find_annotation::<i32>(Offset::new(4., 8.)), None);
+    assert_eq!(
+        tree.find_annotation::<i32>(world.transform_point(Offset::new(4., 8.))),
+        Some(42)
+    );
+
+    let start = Instant::now() + Duration::from_secs(60);
+    let target = Transform::translation(Offset::new(20., 0.)).then(inner);
+    assert!(tree.animate_transform(child, target, timing(start, 200)));
+    let animated = tree.flatten();
+    let table = animated.slot_table().unwrap();
+    let at = |ms| table.placement(2, table.entry_at(2, start + Duration::from_millis(ms)));
+    assert_eq!(at(0), world);
+    assert_eq!(
+        at(100),
+        Transform::translation(Offset::new(0., 10.)).then(world)
+    );
+    assert_eq!(at(200), outer.then(target));
+    // A singular placement is never replayed as an invertible matrix.
+    tree.update_transform(parent, Transform::scale(0.));
+    assert!(tree.flatten().is_empty());
+    assert!(tree.flattened_pictures().is_empty());
+}
+
+#[test]
+fn affine_visibility_uses_the_local_picture_not_its_old_world_box() {
+    let mut list = List::new();
+    let _ = list.tree.flatten();
+    list.tree.update_transform(
+        list.scroll,
+        Transform::from_coefficients([1., 1., 0., 1., 4., -500.]),
+    );
+    let shear = list.tree.flatten();
+    assert_eq!(slot_markers(&shear), 1);
+    list.tree
+        .update_transform(list.scroll, Transform::scale(0.5));
+    let scaled = list.tree.flatten();
+    assert_eq!(shear.revision(), scaled.revision());
+    let rows = list.tree.flattened_pictures();
+    assert_eq!(rows.len(), 10);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row.world_bounds, rect(0., i as f32 * 10., 50., 10.));
+        assert_eq!(row.active_clip, Some(rect(0., 0., 100., 100.)));
+    }
+}
