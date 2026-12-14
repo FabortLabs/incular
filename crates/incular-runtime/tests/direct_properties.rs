@@ -465,3 +465,53 @@ fn independent_windows_keep_their_last_published_values_until_their_own_frame() 
     assert_eq!(bounds(&second), bounds(&first));
     assert_ne!(second.tree().hit_test(key), Some(hit));
 }
+
+#[test]
+fn bound_width_stays_local_but_height_repositions_hit_and_semantics() {
+    use incular_widgets::{
+        RenderBox, RenderBoxChildren, RenderObjectWidget, SingleChildRenderObjectWidget,
+    };
+
+    #[derive(Clone)]
+    struct HeightReader(Rc<Cell<usize>>);
+    impl RenderObjectWidget for HeightReader {
+        type RenderObject = Self;
+        fn create_render_object(&self) -> Self {
+            self.clone()
+        }
+    }
+    impl RenderBox for HeightReader {
+        fn perform_layout(&mut self, c: Constraints, kids: &mut RenderBoxChildren<'_>) -> Size {
+            self.0.set(self.0.get() + 1);
+            kids.layout_child_only(0, c.loosen()).unwrap();
+            let shift = kids.child_height(0).unwrap();
+            kids.position_child(0, Offset::new(shift, 0.));
+            c.biggest()
+        }
+    }
+    let layouts = Rc::new(Cell::new(0));
+    let size = Signal::new(Constraints::tight(Size::new(10., 15.)));
+    let child = ConstrainedBox::bound(&size, patch());
+    let mut r = Runtime::new(
+        SingleChildRenderObjectWidget::new(HeightReader(layouts.clone()), Some(child)).into(),
+    )
+    .unwrap();
+    frame(&mut r);
+    let before = layouts.get();
+    let target = r.tree().hit_test(Offset::new(16., 2.)).unwrap();
+    for (w, h, expected) in [
+        (30., 15., before),
+        (30., 35., before + 1),
+        (20., 35., before + 1),
+    ] {
+        size.set(Constraints::tight(Size::new(w, h)));
+        frame(&mut r);
+        assert_eq!(layouts.get(), expected);
+        assert_eq!(
+            bounds(&r),
+            Some(Rect::from_origin_size(Offset::new(h, 0.), Size::new(w, h)))
+        );
+        assert_eq!(r.tree().hit_test(Offset::new(h + w - 1., 2.)), Some(target));
+        assert_ne!(r.tree().hit_test(Offset::new(h - 1., 2.)), Some(target));
+    }
+}

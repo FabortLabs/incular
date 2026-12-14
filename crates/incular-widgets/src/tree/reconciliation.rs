@@ -1426,6 +1426,7 @@ impl WidgetTree {
             object: RenderObjectPayload::new(kind, layers),
             hit_index: std::cell::OnceCell::new(),
             measured: std::cell::Cell::new(false),
+            parent_reads: crate::render_box::ChildReads::ALL,
         });
         if let Some(insets) = insets {
             self.semantic_bounds_insets
@@ -5654,6 +5655,7 @@ impl WidgetTree {
                     #[cfg(debug_assertions)]
                     self.forget_flex_overflow(render_id);
                     self.forget_explicit_scrollbar(render_id);
+                    self.layout_checks.remove(&render_id);
                     self.render_measurements.get_mut().remove(&render_id);
                     if !self.precise_sliver_placements.is_empty() {
                         self.precise_sliver_placements.remove(&render_id);
@@ -6046,6 +6048,7 @@ impl WidgetTree {
             changed
         };
         if children_changed {
+            self.layout_checks.remove(&render);
             self.invalidate_child_hit_index(Some(render));
             // Descendant insertions/removals change dry results even before
             // the next layout pass (including lazy and global-key moves).

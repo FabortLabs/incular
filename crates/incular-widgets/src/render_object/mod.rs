@@ -869,6 +869,8 @@ pub(crate) struct RenderNode {
     /// depend on more than its size, so it cannot bound a relayout
     /// (Flutter's `RenderBox.markNeedsLayout` with non-empty caches).
     pub(crate) measured: std::cell::Cell<bool>,
+    /// Last successful application RenderBox parent layout, including baseline queries.
+    pub(crate) parent_reads: crate::render_box::ChildReads,
 }
 
 /// How much of a render node's semantics may have changed, as a set of

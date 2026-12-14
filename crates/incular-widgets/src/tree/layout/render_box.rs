@@ -179,6 +179,15 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(Size, ChildOffsets), TreeError> {
         let name = cell.type_name();
+        // Do not allocate a dependency vector for the usual proxy/leaf.
+        let inline = [Cell::new(crate::render_box::ChildReads::default())];
+        let many;
+        let reads = if children.len() <= inline.len() {
+            &inline[..children.len()]
+        } else {
+            many = vec![Cell::new(crate::render_box::ChildReads::default()); children.len()];
+            &many
+        };
         let mut sizes = vec![None; children.len()];
         let mut offsets = vec![Offset::ZERO; children.len()];
         let preview = self.preview_layout_active;
@@ -191,7 +200,7 @@ impl WidgetTree {
             cell.write(|render| {
                 render.perform_layout(
                     constraints,
-                    &mut RenderBoxChildren::new(&mut host, &mut sizes, &mut offsets),
+                    &mut RenderBoxChildren::new(&mut host, &mut sizes, reads, &mut offsets),
                 )
             })
         })?
@@ -214,7 +223,7 @@ impl WidgetTree {
                 .get(children[index].0)?
                 .selected_baseline(baseline)
         };
-        let layout = RenderBoxLayout::new(size, &sizes, &offsets, &baseline_of);
+        let layout = RenderBoxLayout::new(size, &sizes, reads, &offsets, &baseline_of);
         let (alphabetic, ideographic) = cell
             .read(|render| {
                 (
@@ -226,6 +235,11 @@ impl WidgetTree {
         #[cfg(debug_assertions)]
         if self.debug_check_intrinsic_sizes {
             self.verify_dry_baselines(cell, children, constraints, [alphabetic, ideographic]);
+        }
+        // Commit only after both layout and baseline callbacks succeeded.
+        for (&child, read) in children.iter().zip(reads) {
+            self.render_live_mut(child, "laid out child remains live")
+                .parent_reads = read.get();
         }
         self.render_live_mut(id, "render box remains live")
             .set_baseline_metrics(alphabetic, ideographic);

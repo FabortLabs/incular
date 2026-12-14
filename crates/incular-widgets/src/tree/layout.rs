@@ -3,6 +3,7 @@
 use super::*;
 
 mod behavior;
+pub(super) mod dependencies;
 mod dry_baseline;
 pub(super) mod flex_measure;
 mod intrinsics;
@@ -798,7 +799,7 @@ impl WidgetTree {
             }
             let node = self.render_live(id, "relayout boundary must remain live");
             let after = parent_visible_layout(node);
-            if after != before
+            if crate::render_box::ChildReads::ALL.changed(before, after)
                 && let Some(parent) = node.parent
             {
                 match child_layout_use(self.render_live(parent, "boundary parent must remain live"))
@@ -811,6 +812,15 @@ impl WidgetTree {
                         continue;
                     }
                     ChildLayoutUse::Baselines if after.1 == before.1 => continue,
+                    ChildLayoutUse::Geometry
+                        if dependencies::reads(
+                            self.render_live(parent, "boundary parent"),
+                            node,
+                        )
+                        .is_some_and(|mask| !mask.changed(before, after)) =>
+                    {
+                        continue;
+                    }
                     _ => {}
                 }
                 self.mark_render_dirty(parent, DirtyFlags::LAYOUT, true);
@@ -832,24 +842,13 @@ impl WidgetTree {
         };
         let tight =
             bounds.min_width() == bounds.max_width() && bounds.min_height() == bounds.max_height();
-        if node.parked
-            || (!tight
-                && fixed_alignment(node).is_none()
-                && matches!(
+        !node.parked
+            && (tight
+                || fixed_alignment(node).is_some()
+                || !matches!(
                     child_layout_use(self.render_live(parent, "layout parent must remain live")),
                     ChildLayoutUse::Geometry
                 ))
-        {
-            return false;
-        }
-        let mut current = node.parent;
-        while let Some(ancestor) = current.and_then(|id| self.renders.get(id.0)) {
-            if ancestor.measured.get() {
-                return false;
-            }
-            current = ancestor.parent;
-        }
-        true
     }
 
     /// Records that a probe read `id`'s measurements, which its next
@@ -3262,18 +3261,27 @@ impl WidgetTree {
         let mut current = Some(id);
         // Whether a probe read a node on the path: its reader may sit above
         // any boundary, so the request then goes all the way up.
-        let mut path_measured = false;
+        // A check records a tentative layout mark, never a direct one.
+        // An opaque edge restores ordinary propagation above that point.
+        let mut check_child = None;
         // Which requests may stop at a relayout boundary
         // (`stops_at_relayout_boundary`).
-        let bounded = self
-            .renders
-            .get(id.0)
-            .is_some_and(stops_at_relayout_boundary);
+        let bounded = needs_layout
+            && propagate_layout
+            && self
+                .renders
+                .get(id.0)
+                .is_some_and(stops_at_relayout_boundary)
+            && !self.measurement_on_path(id);
         while let Some(render) = current {
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
                 if let Some(node) = self.renders.get(render.0) {
-                    path_measured |= node.measured.replace(false);
+                    node.measured.set(false);
+                }
+                let checked = self.record_check(render, check_child);
+                if render != id && !checked {
+                    check_child = None;
                 }
             }
             let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
@@ -3311,14 +3319,12 @@ impl WidgetTree {
                 self.pending_layout_boundaries.insert(render);
                 break;
             }
-            if bounded
-                && propagate_layout
-                && needs_layout
-                && !path_measured
-                && self.is_relayout_boundary(render)
-            {
+            if bounded && self.is_relayout_boundary(render) {
                 self.pending_layout_boundaries.insert(render);
                 break;
+            }
+            if bounded && (render == id || check_child.is_some()) {
+                check_child = Some(render);
             }
             let node = self.render_live(render, "dirty propagation render must remain live");
             current = if propagate_layout && needs_layout {
@@ -3557,6 +3563,9 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         let _node_guard = self.guard_render(FramePhase::Layout, id, Some(constraints));
+        if !self.layout_checks.is_empty() {
+            self.validate_layout_inputs(id, constraints)?;
+        }
         let node = self.render_live(id, "layout render must remain live");
         #[cfg(debug_assertions)]
         self.validate_parent_data_owner(id, node)?;
@@ -3681,6 +3690,9 @@ impl WidgetTree {
                 node.object.layers.has_box_semantic_clip(&kind),
             )
         };
+        if !self.layout_checks.is_empty() {
+            self.layout_checks.remove(&id);
+        }
         if !self.pending_layout_boundaries.is_empty() {
             self.pending_layout_boundaries.remove(&id);
         }
@@ -4011,7 +4023,14 @@ fn child_layout_use(parent: &RenderNode) -> ChildLayoutUse {
 
 /// What a parent reads from a laid-out child under unchanged constraints.
 fn parent_visible_layout(node: &RenderNode) -> (Size, (Option<f32>, Option<f32>)) {
-    (node.size, node.shifted_baseline_metrics(0.))
+    use incular_text::TextBaseline::{Alphabetic, Ideographic};
+    (
+        node.size,
+        (
+            node.selected_baseline(Alphabetic),
+            node.selected_baseline(Ideographic),
+        ),
+    )
 }
 
 /// Whether a layout request from `node` may stop at the nearest relayout
@@ -4041,7 +4060,9 @@ fn stops_at_relayout_boundary(node: &RenderNode) -> bool {
     }
     matches!(
         kind,
-        RenderKind::Flex { .. }
+        RenderKind::CustomLayout {
+            delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_)
+        } | RenderKind::Flex { .. }
             | RenderKind::Wrap { .. }
             | RenderKind::ListBody { .. }
             | RenderKind::AspectRatio { .. }
