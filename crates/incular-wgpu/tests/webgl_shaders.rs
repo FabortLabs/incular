@@ -29,6 +29,10 @@ fn built_in_shaders_translate_to_webgl2_glsl() {
     };
     let mut failures = Vec::new();
     let mut entry_points = 0;
+    let mut sources = vec![(
+        "image_fixed".to_owned(),
+        shader_source::image_table(false, true),
+    )];
     for entry in std::fs::read_dir(shaders).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|extension| extension != "wgsl") {
@@ -46,6 +50,9 @@ fn built_in_shaders_translate_to_webgl2_glsl() {
             false,
             true,
         );
+        sources.push((stem.to_owned(), source));
+    }
+    for (stem, source) in sources {
         let module = naga::front::wgsl::parse_str(&source).unwrap();
         let info = naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),

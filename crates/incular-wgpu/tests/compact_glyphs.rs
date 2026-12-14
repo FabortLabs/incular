@@ -65,9 +65,9 @@ fn compact_text_uploads_one_record_per_glyph_without_splitting_mixed_runs() {
     let mut engine = TextEngine::new();
     let label = run(&mut engine, 32);
     for (first, second, stride) in [
-        (Transform::IDENTITY, Transform::IDENTITY, 52),
-        (Transform::scale(1.1), Transform::rotation(0.1), 80),
-        (Transform::IDENTITY, Transform::rotation(0.1), 80),
+        (Transform::IDENTITY, Transform::IDENTITY, 48),
+        (Transform::scale(1.1), Transform::rotation(0.1), 72),
+        (Transform::IDENTITY, Transform::rotation(0.1), 72),
     ] {
         let Some(mut gpu) = renderer() else { return };
         let mut list = DisplayList::new();
@@ -90,9 +90,9 @@ fn compact_text_uploads_one_record_per_glyph_without_splitting_mixed_runs() {
         let rgba = render(&mut gpu, &list, 1.);
         assert!(rgba.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
         let cold = gpu.counters();
-        // A fresh renderer has room for one 80-byte affine glyph. Other
+        // A fresh renderer has room for one 72-byte affine glyph. Other
         // instance streams stay idle, so only the glyph buffer grows.
-        assert_eq!(instance_memory(&gpu) - initial, 64 * stride - 80);
+        assert_eq!(instance_memory(&gpu) - initial, 64 * stride - 72);
         assert_eq!(
             cold.glyph_instance_buffer_reallocations - before.glyph_instance_buffer_reallocations,
             1

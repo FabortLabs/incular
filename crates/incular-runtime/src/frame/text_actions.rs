@@ -100,43 +100,48 @@ fn expand_to(selection: TextSelection, position: usize, extent_at_index: bool) -
 
 /// The start of the code point before `offset` (`_CodePointBoundary`, which
 /// obscured fields use instead of grapheme clusters).
-fn code_point_before(text: &str, offset: usize) -> usize {
-    text[..offset.min(text.len())]
-        .char_indices()
-        .next_back()
-        .map_or(0, |(index, _)| index)
+fn code_point_before(controller: &TextEditingController, offset: usize) -> usize {
+    let mut at = offset.saturating_sub(1);
+    while at > 0 && !controller.is_char_boundary(at) {
+        at -= 1;
+    }
+    at
 }
 
 /// The end of the code point at `offset`.
-fn code_point_after(text: &str, offset: usize) -> usize {
-    let offset = offset.min(text.len());
-    text[offset..]
-        .chars()
-        .next()
-        .map_or(text.len(), |c| offset + c.len_utf8())
+fn code_point_after(controller: &TextEditingController, offset: usize) -> usize {
+    let len = controller.text_len();
+    let mut at = (offset + 1).min(len);
+    while at < len && !controller.is_char_boundary(at) {
+        at += 1;
+    }
+    at
 }
 
 /// The editor deletes whole graphemes, except in obscured fields where the
 /// atomic unit is a Unicode scalar. A word or line command may supply a
 /// farther endpoint, but the near edge still covers the entire atomic unit.
 fn deletion_range(
-    text: &str,
-    selection: TextSelection,
+    controller: &TextEditingController,
+    value: &incular_text::EditingSnapshot,
     obscured: bool,
     forward: bool,
     interior: Option<TextRange>,
     target: Option<usize>,
 ) -> TextRange {
+    let selection = value.selection;
     if !selection.is_collapsed() {
         if obscured {
             return selection.range();
         }
-        let start = TextBoundaryKind::Character
-            .leading_at(text, selection.start() as isize)
-            .unwrap_or(text.len());
-        let end = TextBoundaryKind::Character
-            .trailing_at(text, selection.end() as isize - 1)
-            .unwrap_or(text.len());
+        let start = value
+            .grapheme_at(selection.start() as isize)
+            .0
+            .unwrap_or(value.len());
+        let end = value
+            .grapheme_at(selection.end() as isize - 1)
+            .1
+            .unwrap_or(value.len());
         return TextRange::new(start, end);
     }
 
@@ -145,9 +150,9 @@ fn deletion_range(
         if let Some(range) = interior {
             (range.start, range.end)
         } else if forward {
-            (caret, code_point_after(text, caret))
+            (caret, code_point_after(controller, caret))
         } else {
-            (code_point_before(text, caret), caret)
+            (code_point_before(controller, caret), caret)
         }
     } else {
         // A forward edit includes the unit at the caret; a backward edit
@@ -163,8 +168,8 @@ fn deletion_range(
         } else {
             caret as isize - 1
         };
-        let (leading, trailing) = TextBoundaryKind::Character.at(text, position);
-        (leading.unwrap_or(0), trailing.unwrap_or(text.len()))
+        let (leading, trailing) = value.grapheme_at(position);
+        (leading.unwrap_or(0), trailing.unwrap_or(value.len()))
     };
     match target {
         None => TextRange::new(leading, trailing),
@@ -277,10 +282,10 @@ impl Runtime {
                 // to the logical trailing edge, not the active endpoint of
                 // a backward selection.
                 let before = self.observed_editor_selection(field);
-                let mut value = controller.value();
+                let mut value = controller.snapshot();
                 value.selection = TextSelection::collapsed(value.selection.end());
                 value.composing = None;
-                controller.set_value(value);
+                controller.set_snapshot(value);
                 self.report_editor_selection_delta(field, before, cause);
                 controller.reset_caret(self.input_now());
                 self.hide_text_field_handles(field);
@@ -780,7 +785,7 @@ impl Runtime {
         };
         let selection_enabled = self.tree.text_field_keyboard_selection_enabled(field);
         let extends_selection = |collapse: bool| selection_enabled && !collapse;
-        let value = controller.value();
+        let value = controller.snapshot();
         // Flutter Web leaves caret movement to the active composition.
         // This also covers committed composing ranges from an editing
         // client, whose key packets may not carry DOM isComposing.
@@ -805,7 +810,6 @@ impl Runtime {
         {
             return false;
         }
-        let text = value.text.as_str();
         let selection = value.selection;
         let obscured = self.text_field_obscured(field);
         // `_nextWordBoundary` and `_linebreak` treat obscured text as a single
@@ -815,13 +819,13 @@ impl Runtime {
         } else {
             TextBoundaryKind::Word
         };
-        let by_character = |offset: usize, forward: bool| {
-            if !obscured {
-                TextBoundaryKind::Character.move_beyond(text, offset, forward)
-            } else if forward {
-                code_point_after(text, offset)
+        // Only the contiguous word/paragraph segmenter needs a flat view.
+        // Drop the borrow before issuing any editing command or callback.
+        let boundary = |kind: TextBoundaryKind, offset: usize, forward: bool| {
+            if kind == TextBoundaryKind::Document {
+                if forward { value.len() } else { 0 }
             } else {
-                code_point_before(text, offset)
+                controller.with_value(|current| kind.move_beyond(&current.text, offset, forward))
             }
         };
         match intent {
@@ -874,6 +878,8 @@ impl Runtime {
                 .text_field_scroll_to_document_boundary(field, forward),
             ScrollPage { forward } => self.tree.text_field_scroll_page(field, forward),
             TransposeCharacters => {
+                let document = value.value();
+                let text = document.text.as_str();
                 if !editable
                     || !selection.is_collapsed()
                     || selection.base == 0
@@ -922,7 +928,7 @@ impl Runtime {
                 let target = if selection.is_collapsed() {
                     match intent {
                         DeleteToNextWordBoundary { .. } => {
-                            Some(word.move_beyond(text, selection.base, forward))
+                            Some(boundary(word, selection.base, forward))
                         }
                         DeleteToLineBreak { .. } => Some(
                             self.line_boundary(
@@ -941,7 +947,7 @@ impl Runtime {
                     None
                 };
                 let interior = controller.interior_flutter_caret().map(|(_, range)| range);
-                let range = deletion_range(text, selection, obscured, forward, interior, target);
+                let range = deletion_range(controller, &value, obscured, forward, interior, target);
                 if range.start != range.end {
                     // _DeleteTextAction hides only the toolbar, and only
                     // when the proposed replacement actually removes text.
@@ -962,7 +968,13 @@ impl Runtime {
                     }));
                 } else if obscured {
                     let target = controller.interior_flutter_caret().map_or_else(
-                        || by_character(selection.extent, forward),
+                        || {
+                            if forward {
+                                code_point_after(controller, selection.extent)
+                            } else {
+                                code_point_before(controller, selection.extent)
+                            }
+                        },
                         |(_, range)| if forward { range.end } else { range.start },
                     );
                     controller.move_cursor(target, extends_selection(collapse));
@@ -977,24 +989,22 @@ impl Runtime {
                 true
             }
             ExtendToNextWordBoundary { forward, collapse } => {
-                let target = word.move_beyond(text, selection.extent, forward);
+                let target = boundary(word, selection.extent, forward);
                 controller.move_cursor(target, extends_selection(collapse));
                 true
             }
             ExtendToNextParagraphBoundary { forward, collapse } => {
-                let target =
-                    TextBoundaryKind::Paragraph.move_beyond(text, selection.extent, forward);
+                let target = boundary(TextBoundaryKind::Paragraph, selection.extent, forward);
                 controller.move_cursor(target, extends_selection(collapse));
                 true
             }
             ExtendToDocumentBoundary { forward, collapse } => {
-                let target =
-                    TextBoundaryKind::Document.move_beyond(text, selection.extent, forward);
+                let target = boundary(TextBoundaryKind::Document, selection.extent, forward);
                 controller.move_cursor(target, extends_selection(collapse));
                 true
             }
             ExtendToNextWordBoundaryOrCaretLocation { forward } => {
-                let target = word.move_beyond(text, selection.extent, forward);
+                let target = boundary(word, selection.extent, forward);
                 Self::extend_or_collapse_at_reversal(
                     controller,
                     selection,
@@ -1004,8 +1014,7 @@ impl Runtime {
                 true
             }
             ExtendToNextParagraphBoundaryOrCaretLocation { forward } => {
-                let target =
-                    TextBoundaryKind::Paragraph.move_beyond(text, selection.extent, forward);
+                let target = boundary(TextBoundaryKind::Paragraph, selection.extent, forward);
                 Self::extend_or_collapse_at_reversal(
                     controller,
                     selection,
@@ -1055,7 +1064,7 @@ impl Runtime {
             ExpandToDocumentBoundary { forward } => {
                 // `_moveToTextBoundary` over the document: its trailing and
                 // leading boundaries are the text's ends.
-                let target = if forward { text.len() } else { 0 };
+                let target = if forward { value.len() } else { 0 };
                 let affinity = if forward {
                     TextAffinity::Upstream
                 } else {
@@ -1081,7 +1090,7 @@ impl Runtime {
                     // No adjacent line (a single-line field, or the first or
                     // last line): the caret goes to the document edge.
                     controller.move_cursor(
-                        if forward { text.len() } else { 0 },
+                        if forward { value.len() } else { 0 },
                         extends_selection(collapse),
                     );
                 }
@@ -1095,7 +1104,7 @@ impl Runtime {
                     extends_selection(collapse),
                 ) {
                     controller.move_cursor(
-                        if forward { text.len() } else { 0 },
+                        if forward { value.len() } else { 0 },
                         extends_selection(collapse),
                     );
                 }
@@ -1394,10 +1403,7 @@ impl Runtime {
             return boundary;
         }
         if forward {
-            (
-                controller.with_value(|value| value.text.len()),
-                TextAffinity::Upstream,
-            )
+            (controller.text_len(), TextAffinity::Upstream)
         } else {
             (0, TextAffinity::Downstream)
         }

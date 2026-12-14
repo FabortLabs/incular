@@ -246,6 +246,7 @@ impl WgpuRenderer {
                     downsample_factor: 1,
                     revision: next_texture_revision(),
                     backdrop_signature: None,
+                    footprint: None,
                 },
             );
             self.add_effect_cache_bytes(bytes);

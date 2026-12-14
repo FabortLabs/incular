@@ -711,6 +711,19 @@ impl WidgetTree {
         self.flush_sliver_reclips();
         self.flush_focus_semantics_changes();
         let stamp = self.geometry_stamp();
+        // External focus changes and scroll-only geometry bypass ordinary
+        // semantic dirty bits. Preserve a previous traversal error on retry.
+        if self.root.is_some()
+            && stamp == self.semantics_geometry_stamp
+            && !self.has_pending_semantics_update()
+        {
+            return self.semantic_traversal_result();
+        }
+        self.update_frame_semantics(stamp)
+    }
+
+    fn update_frame_semantics(&mut self, stamp: (u64, u64, u64)) -> Result<(), TreeError> {
+        let _span = tracing::info_span!("incular.semantics").entered();
         if stamp.2 != self.semantics_geometry_stamp.2 {
             // Scrolling moves the compositor only, so a scroll node's offset
             // value and edge actions would go stale. Re-collect the scroll

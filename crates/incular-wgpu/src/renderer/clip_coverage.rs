@@ -40,14 +40,16 @@ impl Coverage {
 }
 
 pub(super) struct StencilPass {
+    pub(super) size: [u32; 2],
     pub(super) view: wgpu::TextureView,
     pub(super) ops: wgpu::Operations<u32>,
 }
 
 impl StencilPass {
-    pub(super) fn transient(view: wgpu::TextureView) -> Self {
+    pub(super) fn transient(view: wgpu::TextureView, size: [u32; 2]) -> Self {
         Self {
             view,
+            size,
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(0),
                 store: wgpu::StoreOp::Discard,
@@ -133,7 +135,10 @@ impl WgpuRenderer {
         });
         // An aborted pass must never leave a usable key for overwritten data.
         stencil.coverage = None;
-        let mut pass = StencilPass::transient(stencil.view.clone());
+        let mut pass = StencilPass::transient(
+            stencil.view.clone(),
+            [window.config.width, window.config.height],
+        );
         if let Some((_, hit)) = retained {
             pass.ops.store = wgpu::StoreOp::Store;
             if *hit {

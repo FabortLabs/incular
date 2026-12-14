@@ -33,7 +33,7 @@ fn evaluate(table: &[[f32; 4]], count: u32) -> Option<Vec<[f32; 4]>> {
     let (device, queue) =
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let source = format!(
-        "@group(0) @binding(0) var<uniform> slot_table: array<vec4<f32>, 1024>;\n{}\n{}",
+        "@group(0) @binding(0) var<uniform> slot_table: array<vec4<f32>, 1024>;\nfn slot_read(i:u32) -> vec4<f32> {{return slot_table[i];}}\n{}\n{}",
         include_str!("../src/slot_table.wgsl"),
         r"
 @group(0) @binding(1) var<storage, read_write> motions: array<vec4<f32>>;
@@ -165,7 +165,15 @@ fn slot_motion_matches_the_cpu_evaluation() {
     }
     // A slot that holds still.
     table.extend([[5., -5., -0.25, 0.], [0.; 4], [0.; 4], [0.; 4]]);
-    let Some(motions) = evaluate(&table, 6) else {
+    for mode in [3., 4.] {
+        table.extend([
+            [10., 0., 3., mode],
+            [0., 1., -1., 0.],
+            [0.5, 2., 30., 20.],
+            [0.25, 0.1, 0.25, 1.],
+        ]);
+    }
+    let Some(motions) = evaluate(&table, 8) else {
         return;
     };
 
@@ -192,4 +200,10 @@ fn slot_motion_matches_the_cpu_evaluation() {
     close(motions[3], [9., 9., 1.], "after the end");
     close(motions[4], [9., 9., 1.], "zero duration");
     close(motions[5], [5., -5., 0.75], "still");
+    close(motions[6], [20., 10., 1.], "linear affine origin");
+    close(
+        motions[7],
+        [10. + 20. * eased, 20. * eased, 1.],
+        "eased affine origin",
+    );
 }

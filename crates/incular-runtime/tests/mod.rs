@@ -4,6 +4,8 @@
 
 #[path = "accessibility_forest.rs"]
 mod accessibility_forest;
+#[path = "adaptive_cache.rs"]
+mod adaptive_cache;
 #[path = "advanced_input.rs"]
 mod advanced_input;
 #[path = "app_log.rs"]
@@ -1670,6 +1672,8 @@ mod native_request_protocol;
 mod native_service_lifecycle;
 #[path = "performance_contracts.rs"]
 mod performance_contracts;
+#[path = "phase_scheduling.rs"]
+mod phase_scheduling;
 #[path = "platform_operations.rs"]
 mod platform_operations;
 #[path = "platform_text_input.rs"]

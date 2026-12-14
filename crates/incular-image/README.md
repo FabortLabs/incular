@@ -15,7 +15,7 @@ or widget state.
 
 `ImageHandle` is cheap to clone and identified by a stable `ImageId`; renderers
 use that identity to retain backend resources while widgets and display lists
-remain renderer independent. PNG, JPEG, and WebP decoding happens at load
+remain renderer independent. PNG, GIF, JPEG, and WebP decoding happens at load
 time, and generated RGBA8 pixels are validated before a handle is created.
 
 `AssetImage` resolves density from the packaged asset manifest, using the
@@ -47,15 +47,29 @@ For ordinary baseline YCbCr JPEGs, `ResizeImage` can decode directly at
 1/8, 1/4 or 1/2 resolution before resampling to the physical target.
 Both axes must fit. The original dimensions still have to pass the full
 decode limits. Reduced inverse DCT averages detail within blocks, so the
-pixels need not equal a bilinear resize of the full image. The normal
-decoder still handles progressive JPEGs, non-normal or ambiguous EXIF
-orientation, color profiles, other formats, upscales and full-size reads.
-Memory providers retain eligible variants and full frames separately under
-one bounded budget. Evicting the source evicts its variants.
+pixels need not equal a bilinear resize of the full image. Progressive
+JPEGs, non-normal or ambiguous EXIF orientation, and color profiles stay
+with the ordinary JPEG decoder.
+
+For smaller static requests, non-interlaced PNG and in-bounds,
+non-interlaced GIF first frames stream into the target using two source
+rows. The decoder still reads the whole frame, including rows past the last
+sample. Palette transparency, 16-bit rounding and straight-alpha output
+match the normal decode followed by the same associated-alpha bilinear
+filter. APNG, interlaced sources and clipped GIF frames retain their normal
+decoder. Animation playback keeps its original canvas and disposal rules.
+
+WebP and ordinary JPEG decoders require a full native buffer. Opaque RGB
+and grayscale variants can sample that buffer directly instead of building
+a full RGBA copy. Alpha WebP still requires a full RGBA frame. The same
+source limits apply even for a one-pixel target. Memory providers retain
+variants and full frames separately under one bounded budget. Evicting
+the source evicts its variants.
 
 To profile a photo, run the following from the workspace root. The example
 uses the JPEG dependency's benchmark input, resized and re-encoded with
-ImageMagick to exercise the 4:2:0 camera-photo path. Any local JPEG works.
+ImageMagick to exercise the 4:2:0 camera-photo path. The same profiler
+also accepts PNG, GIF and WebP inputs.
 
 ```sh
 cargo build --release -j1 -p incular-image --example thumbnail_profile

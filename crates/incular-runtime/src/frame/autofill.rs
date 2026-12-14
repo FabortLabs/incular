@@ -155,7 +155,7 @@ impl Runtime {
         let Some(controller) = self.tree.text_controller(field) else {
             return Ok(false);
         };
-        let composing = controller.with_value(|value| value.composing);
+        let composing = controller.composing();
         let (marked, caret) = self.flutter_input_rects(field, &controller, composing);
         let mut sent =
             self.publish_flutter_handwriting_rects(field, connection.client, controls)?;

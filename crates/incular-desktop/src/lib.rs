@@ -463,6 +463,7 @@ pub fn run_application_with_services(
         });
     }
     let mut app = DesktopHost {
+        suspended: false,
         application,
         windows: HashMap::new(),
         native_ids: HashMap::new(),
@@ -515,6 +516,7 @@ pub fn run_application_with_services(
 /// Winit 0.30 adapter for an [`Application`] with many retained roots. Native
 /// IDs stay in these two maps and are never exposed through Incular APIs.
 struct DesktopHost {
+    suspended: bool,
     application: Application,
     windows: HashMap<NativeWindowId, NativeWindowState>,
     native_ids: HashMap<IncularWindowId, NativeWindowId>,
@@ -1023,6 +1025,7 @@ impl DesktopHost {
         self.windows.insert(
             native_id,
             NativeWindowState {
+                presentation_visible: options.visible,
                 surface: self.host_surface(id, renderer, metrics),
                 window,
                 input: WindowInputState::default(),
@@ -1151,7 +1154,12 @@ impl DesktopHost {
                     WindowOperation::SetVisible(visible) => {
                         // An explicit request overrides a pending reveal.
                         state.reveal_deadline = None;
+                        state.presentation_visible = visible;
+                        state.surface.suspend_animations(true);
                         state.window.set_visible(visible);
+                        if visible {
+                            state.window.request_redraw();
+                        }
                     }
                     WindowOperation::SetLogicalSize(size) => {
                         synchronous_resize = state
@@ -1182,6 +1190,9 @@ impl DesktopHost {
                             .map_err(map_external_error);
                     }
                     WindowOperation::SetMinimized(minimized) => {
+                        if minimized {
+                            state.surface.suspend_animations(true);
+                        }
                         state.window.set_minimized(minimized);
                     }
                     WindowOperation::SetMaximized(maximized) => {
@@ -1450,18 +1461,22 @@ impl DesktopHost {
         let Some(native_id) = self.native_ids.get(&id).copied() else {
             return;
         };
-        if self.windows.get(&native_id).is_some_and(|state| {
-            state.environment.is_occluded()
+        if let Some(state) = self.windows.get_mut(&native_id) {
+            let suppressed = state.environment.is_occluded()
                 || state
                     .window
                     .is_minimized()
-                    .is_some_and(|minimized| minimized)
-        }) {
-            // Preserve Runtime::frame_requested while native presentation is
-            // suppressed. The first unoccluded/restored event-loop turn will
-            // request one frame containing every retained invalidation queued
-            // while the window could not contribute visible pixels.
-            return;
+                    .is_some_and(|minimized| minimized);
+            state
+                .surface
+                .suspend_animations(suppressed || self.suspended || !state.presentation_visible);
+            if suppressed {
+                // Preserve Runtime::frame_requested while native presentation is
+                // suppressed. The first unoccluded/restored event-loop turn will
+                // request one frame containing every retained invalidation queued
+                // while the window could not contribute visible pixels.
+                return;
+            }
         }
         if self.windows.get(&native_id).is_some_and(|state| {
             !state
@@ -2365,7 +2380,24 @@ impl Drop for DesktopHost {
 }
 
 impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        self.suspended = true;
+        for state in self.windows.values_mut() {
+            state.surface.suspend_animations(true);
+        }
+    }
+
     fn resumed(&mut self, target: &ActiveEventLoop) {
+        if std::mem::take(&mut self.suspended) {
+            for state in self
+                .windows
+                .values_mut()
+                .filter(|state| state.presentation_visible)
+            {
+                state.surface.forget_presented_scene();
+                state.window.request_redraw();
+            }
+        }
         self.apply_window_commands(target);
         self.refresh_displays(target);
         self.refresh_system_environment(true);
@@ -2514,6 +2546,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 }
             }
             WindowEvent::Occluded(occluded) => {
+                if occluded && let Some(state) = self.windows.get_mut(&native_id) {
+                    state.surface.suspend_animations(true);
+                }
                 if self
                     .windows
                     .get_mut(&native_id)
@@ -2646,6 +2681,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                     .window
                     .is_minimized()
                     .is_none_or(|minimized| !minimized);
+            if !runnable {
+                state.surface.suspend_animations(true);
+            }
             let (dispatch, wake) = state.surface.retry_mut().poll(now, runnable);
             take_wake(wake);
             if dispatch {

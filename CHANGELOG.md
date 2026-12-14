@@ -5,6 +5,17 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Retained affine subtrees can rotate, scale, reflect and shear through GPU
+  transform tables without re-uploading geometry. Custom renderers reading
+  scene slots should use `SlotTable::placement` rather than just the offset.
+- The wgpu compositor skips isolated opacity textures for disjoint solid
+  spans, including translucent colors, hard clips and eligible antialiased
+  edges. Nested byte-opacity groups with the same extent can share a single
+  rasterization without multiplying away intermediate rounding.
+- Local edits under glass panels and inside filtered layers can now repaint
+  only the affected pixels of cached Gaussian blurs and color filters.
+- Native rendering can prepare cold glyph masks, stencil paths and mesh
+  upload data alongside the renderer with at most two CPU helpers.
 - Pass signals to `Opacity::bound`, `Transform::bound_translation`,
   `Transform::bound`, `ConstrainedBox::bound` and `ColoredBox::bound`.
   Mounted properties update without rebuilding widget descriptors. Position
@@ -17,9 +28,10 @@ a version and date when publishing.
   and selection-only updates. Caret geometry, ranges and keyboard traits
   still refresh independently.
 
-- With time left after a frame, the renderer prepares up to two small
-  decoded linear thumbnails just outside the clip. It skips busy caches
-  and queued frames. This shifts upload timing, not total bytes.
+- With time left after a frame, the renderer prepares approaching glyphs,
+  decoded images (up to two uploads and 512 KiB per frame) and, on native
+  wgpu, deferred mesh and filtered-image pipelines. Memory warnings pause
+  prediction across windows. This shifts work earlier, not out of the app.
 
 - A solid rectangle or rounded card can change RGB without blurring its
   drop shadow again. The face still repaints on every color change.
@@ -33,6 +45,10 @@ a version and date when publishing.
 
 - Adjacent small nearest-sampled icons can share one image upload and
   draw. Cropping and nearest-texel ties still use each icon's own bounds.
+
+- The wgpu renderer can draw up to eight different image textures in one
+  batch, including mixed sizes and nearest, linear or source-clamped
+  sampling. It reuses the original uploads and preserves draw order.
 
 - `DocumentEditor` layout snapshots share unchanged UTF-8 chunks and
   their line-break counts across edits. The controller, IME and callbacks
