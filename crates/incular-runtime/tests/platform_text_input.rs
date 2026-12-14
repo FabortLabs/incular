@@ -400,3 +400,225 @@ fn reattach_reads_programmatic_edits_that_have_not_reached_the_host() {
         )
     }));
 }
+
+#[test]
+fn focused_document_skips_content_checks_and_shares_text_for_range_changes() {
+    let document = "abc தமிழ் 👩🏽‍💻\n".repeat(4096);
+    let controller = TextEditingController::with_text(&document);
+    controller.set_selection(TextSelection::collapsed(0));
+    let mut runtime = Runtime::new(
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .multiline(true)
+            .paragraph_layout(true)
+            .focus_node(FocusNode::new())
+            .autofocus(true)
+            .into(),
+    )
+    .unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let commands = runtime.take_text_input_commands();
+    let Some(TextInputCommand::SetClient { state: initial, .. }) = commands.first() else {
+        panic!("editor did not attach");
+    };
+    assert_eq!(&*initial.text, document);
+    let before = runtime.editing_diagnostics().ime_value_comparisons;
+    for _ in 0..32 {
+        runtime.run_frame(constraints()).unwrap();
+        assert!(runtime.take_text_input_commands().is_empty());
+    }
+    let comparisons = runtime.editing_diagnostics().ime_value_comparisons - before;
+    eprintln!(
+        "32 focused frames: {comparisons} value comparisons of {} bytes",
+        document.len()
+    );
+    let external = controller.clone();
+    let mut new_buffers = 0;
+    for i in 1..=16 {
+        let offset = 1 + i % 2;
+        external.set_selection(TextSelection::collapsed(offset));
+        runtime.run_frame(constraints()).unwrap();
+        let commands = runtime.take_text_input_commands();
+        let update = commands
+            .iter()
+            .find_map(|command| match command {
+                TextInputCommand::Update { state, .. } => Some(state),
+                _ => None,
+            })
+            .expect("selection update");
+        assert_eq!(
+            (update.selection_start, update.selection_end),
+            (offset, offset)
+        );
+        if !std::sync::Arc::ptr_eq(&initial.text, &update.text) {
+            new_buffers += 1;
+        }
+    }
+    eprintln!("16 selection updates: {new_buffers} replacements of the initial text buffer");
+    assert_eq!(comparisons, 0);
+    assert_eq!(new_buffers, 0);
+    external.set_composing(Some(TextRange::new(0, 3)));
+    runtime.run_frame(constraints()).unwrap();
+    assert!(
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(command,
+                TextInputCommand::Update { state, .. } if state.composing == Some((0, 3))
+                    && std::sync::Arc::ptr_eq(&initial.text, &state.text)
+            ))
+    );
+    assert_eq!(runtime.editing_diagnostics().ime_value_comparisons, before);
+}
+
+#[test]
+fn changing_controllers_with_the_same_revision_does_not_reuse_stale_text() {
+    let focus = FocusNode::new();
+    let field = |controller: &TextEditingController| {
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .focus_node(focus.clone())
+            .autofocus(true)
+            .into()
+    };
+    let first = TextEditingController::from_value(TextEditingValue::new("abc"));
+    let second = TextEditingController::from_value(TextEditingValue::new("xyz"));
+    let mut runtime = Runtime::new(field(&first)).unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let root = runtime.focused_element().unwrap();
+    let _ = runtime.take_text_input_commands();
+    assert_eq!(first.revisions().0, second.revisions().0);
+    runtime.tree_mut().update(root, field(&second)).unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    assert_eq!(runtime.focused_element(), Some(root));
+    assert!(
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(command,
+                TextInputCommand::Update { state, .. } | TextInputCommand::SetClient { state, .. }
+                    if &*state.text == "xyz"
+            ))
+    );
+    let restored = second.value();
+    let alias = second.clone();
+    alias.set_text("qqq");
+    alias.set_value(restored);
+    runtime.run_frame(constraints()).unwrap();
+    assert!(
+        !runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(
+                command,
+                TextInputCommand::Update { .. } | TextInputCommand::SetClient { .. }
+            ))
+    );
+    alias.set_text("q😄");
+    runtime.run_frame(constraints()).unwrap();
+    assert!(
+        runtime
+            .take_text_input_commands()
+            .iter()
+            .any(|command| matches!(command,
+                TextInputCommand::Update { state, .. } if &*state.text == "q😄"
+            ))
+    );
+}
+
+#[test]
+fn rejecting_a_platform_edit_corrects_the_host_even_with_an_unchanged_revision() {
+    struct Reject;
+    impl TextInputFormatter for Reject {
+        fn format_edit_update(
+            &self,
+            old: &TextEditingValue,
+            _: &TextEditingValue,
+        ) -> TextEditingValue {
+            old.clone()
+        }
+    }
+    let controller = TextEditingController::from_value(TextEditingValue::new("abc"));
+    let mut runtime = Runtime::new(
+        EditableText::new(controller.clone())
+            .text_direction(TextDirection::Ltr)
+            .focus_node(FocusNode::new())
+            .autofocus(true)
+            .input_formatter(Reject)
+            .into(),
+    )
+    .unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let _ = runtime.take_text_input_commands();
+    let before = controller.revisions().0;
+    let _ = runtime.handle_platform_event(PlatformEvent::TextEditingState(TextInputState {
+        text: "xyz".into(),
+        selection_start: 3,
+        selection_end: 3,
+        composing: None,
+    }));
+    runtime.run_frame(constraints()).unwrap();
+    assert_eq!(controller.revisions().0, before);
+    assert_eq!(controller.text(), "abc");
+    let commands = runtime.take_text_input_commands();
+    assert!(
+        commands.iter().any(|command| matches!(command,
+            TextInputCommand::Update { state, .. } if &*state.text == "abc"
+        )),
+        "{commands:?}"
+    );
+    runtime.run_frame(constraints()).unwrap();
+    assert!(runtime.take_text_input_commands().is_empty());
+}
+
+#[test]
+fn moving_a_focused_editor_refreshes_only_its_ime_geometry() {
+    use incular_config::EdgeInsets;
+    use incular_widgets::Padding;
+
+    let focus = FocusNode::new();
+    let controller = TextEditingController::from_value(TextEditingValue::new("abc"));
+    let padded = |left| {
+        Padding::new(
+            EdgeInsets::only(left, 0., 0., 0.),
+            EditableText::new(controller.clone())
+                .focus_node(focus.clone())
+                .text_direction(TextDirection::Ltr)
+                .autofocus(true),
+        )
+        .into()
+    };
+    let mut runtime = Runtime::new(padded(0.)).unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let initial = runtime.take_text_input_commands();
+    let Some(TextInputCommand::SetClient {
+        configuration,
+        caret_rect,
+        ..
+    }) = initial.first()
+    else {
+        panic!("expected initial attachment");
+    };
+    // Autofocus can attach before the first layout settles its caret.
+    let caret_rect = initial
+        .iter()
+        .rev()
+        .find_map(|command| match command {
+            TextInputCommand::SetCaretRect { client, rect } if *client == configuration.client => {
+                Some(rect)
+            }
+            _ => None,
+        })
+        .unwrap_or(caret_rect);
+    let root = runtime.tree().root().unwrap();
+    runtime.tree_mut().update(root, padded(24.)).unwrap();
+    runtime.run_frame(constraints()).unwrap();
+    let moved = runtime.take_text_input_commands();
+    assert!(
+        matches!(moved.as_slice(),
+            [TextInputCommand::SetCaretRect { client, rect }]
+                if *client == configuration.client && (rect.origin.x - caret_rect.origin.x - 24.).abs() < 0.01
+        ),
+        "{initial:?} -> {moved:?}"
+    );
+}

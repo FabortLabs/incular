@@ -8,6 +8,10 @@ a version and date when publishing.
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
 
+- Focused editors reuse the native IME text buffer during unchanged frames
+  and selection-only updates. Caret geometry, ranges and keyboard traits
+  still refresh independently.
+
 - With time left after a frame, the renderer prepares up to two small
   decoded linear thumbnails just outside the clip. It skips busy caches
   and queued frames. This shifts upload timing, not total bytes.
