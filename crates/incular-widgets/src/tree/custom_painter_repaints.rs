@@ -16,6 +16,7 @@ pub(super) struct CustomPainterRepaints {
 
 fn repaint_sources(kind: &RenderKind) -> [Option<DependencySource>; 2] {
     match kind {
+        RenderKind::Colored { color, .. } => [color.repaint_source(), None],
         RenderKind::CustomPaint {
             painter: Some(painter),
             ..
@@ -27,6 +28,12 @@ fn repaint_sources(kind: &RenderKind) -> [Option<DependencySource>; 2] {
             ]
         }),
         _ => [None, None],
+    }
+}
+
+impl CustomPainterRepaints {
+    pub(super) fn has_pending(&self) -> bool {
+        !self.pending.borrow().is_empty()
     }
 }
 
@@ -108,7 +115,7 @@ impl WidgetTree {
         let Some(state) = &self.custom_painter_repaints else {
             return false;
         };
-        if state.pending.borrow().is_empty() {
+        if !state.has_pending() {
             return false;
         }
         let pending = std::mem::take(&mut *state.pending.borrow_mut());
@@ -117,7 +124,9 @@ impl WidgetTree {
             if let Some(node) = self.renders.get_mut(render.0)
                 && (matches!(
                     node.object.kind(),
-                    RenderKind::CustomPaint { .. } | RenderKind::TextField(_)
+                    RenderKind::Colored { .. }
+                        | RenderKind::CustomPaint { .. }
+                        | RenderKind::TextField(_)
                 ) || self.snapshot_boundaries.contains(&render))
             {
                 if let Some(recording) = node

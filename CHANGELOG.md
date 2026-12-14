@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- `ColoredBox::bound(&fill).child(content)` accepts a `Signal<Color>` and
+  repaints the fill without rebuilding the widget or laying out its child.
+  Existing fixed-color constructors are unchanged. For low-level inspection
+  of `RenderKind::Colored`, use `color.current()` to read the color.
+
 - Native rendering now prepares independent, uncached complex fills and
   strokes on up to two helper threads. Cached paths and small draws stay
   on the renderer, which still uploads and draws in the original order.

@@ -1001,3 +1001,22 @@ impl From<Signal<f32>> for incular_widgets::motion::Progress {
         Self::from(&signal)
     }
 }
+
+impl<T> AsRef<incular_core::reactivity::ReactiveCell<T>> for SignalInner<T> {
+    fn as_ref(&self) -> &incular_core::reactivity::ReactiveCell<T> {
+        &self.value
+    }
+}
+
+/// Bind the existing cell, without registering a build dependency or copying its color.
+impl From<&Signal<incular_core::Color>> for incular_widgets::BoxColor {
+    fn from(signal: &Signal<incular_core::Color>) -> Self {
+        Self::live(signal.inner.clone())
+    }
+}
+
+impl From<Signal<incular_core::Color>> for incular_widgets::BoxColor {
+    fn from(signal: Signal<incular_core::Color>) -> Self {
+        Self::live(signal.inner)
+    }
+}

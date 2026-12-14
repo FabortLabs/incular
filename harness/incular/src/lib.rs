@@ -564,7 +564,8 @@ fn fill(tree: &WidgetTree, element: ElementId) -> Value {
             .render_id(id)
             .and_then(|render| tree.render_object_kind(render))
         {
-            Some(RenderKind::Box { color, .. } | RenderKind::Colored { color, .. }) => Some(*color),
+            Some(RenderKind::Box { color, .. }) => Some(*color),
+            Some(RenderKind::Colored { color, .. }) => Some(color.current()),
             Some(RenderKind::Decorated {
                 background: Some(Brush::Solid(color)),
                 ..

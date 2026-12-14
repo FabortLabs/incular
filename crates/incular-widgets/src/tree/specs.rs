@@ -862,7 +862,7 @@ pub(crate) enum WidgetKind {
         foreground: bool,
     },
     Colored {
-        color: Color,
+        color: crate::BoxColor,
         is_anti_alias: bool,
         child: Option<Widget>,
     },

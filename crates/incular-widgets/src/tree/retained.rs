@@ -319,11 +319,14 @@ impl WidgetTree {
 
     /// Whether a value a build read (an inherited value or another tracked
     /// dependency such as a `UiFuture`) changed since the last layout, a
-    /// local layout boundary is dirty, or automatic keep-alive parent data
+    /// paint subscription has pending work, a local layout boundary is
+    /// dirty, or automatic keep-alive parent data
     /// needs to be applied.
     #[must_use]
     pub fn has_dirty_dependencies(&self) -> bool {
         self.dependency_root.has_dirty_consumers()
+            // Another window can consume the thread-wide frame request first.
+            || self.custom_painter_repaints.as_ref().is_some_and(|state| state.has_pending())
             || !self.automatic_keep_alives.is_empty()
             || !self.pending_layout_boundaries.is_empty()
             || self.tracked.advanced_scrollers.iter().any(|id| {
@@ -2656,6 +2659,7 @@ impl WidgetTree {
                         Some("RenderFlex")
                     }
                     RenderKind::Colored { color, .. } => {
+                        let color = color.current();
                         properties.push(describe(
                             "color",
                             format!("Color(0x{:08x})", color.to_argb32()),
