@@ -1003,6 +1003,7 @@ pub(crate) struct SharedGpuContextInner {
 pub(crate) struct SharedGpuResources {
     pub(crate) registry: SharedGpuResourceRegistry,
     pub(crate) images: HashMap<ImageId, Arc<SharedGpuImage>>,
+    pub(crate) image_pages: Vec<crate::image_pages::ImagePage>,
     /// Device-owned admission/eviction/accounting for `images`. The map
     /// keys always equal the policy entries: every admission and eviction
     /// updates both together, and oversized uploads bypass both.
@@ -1414,6 +1415,7 @@ impl SharedGpuContext {
                     registry: SharedGpuResourceRegistry::default(),
                     images: HashMap::new(),
                     image_owners: HashMap::new(),
+                    image_pages: Vec::new(),
                     image_textures: SharedTextureCache::new(),
                     gradients: HashMap::new(),
                     gradient_textures: SharedTextureCache::new(),
@@ -1490,12 +1492,6 @@ impl SharedGpuContext {
             glyph_page_evictions: resources.glyph_atlas.counters().glyph_page_evictions,
         }
     }
-    /// Context-local identity of the currently retained texture for
-    /// `image`, if the budget admits one. Eviction drops the identity with
-    /// the texture (a re-upload allocates a fresh one), and oversized
-    /// uploads never register, so `None` means "not retained", never a
-    /// missing allocation.
-    ///
     /// Eviction revision of the device-owned image-texture cache: advances
     /// once per dropped entry. Host event loops service per-renderer
     /// reclamation only when this moves, so idle passes cost one integer
@@ -1549,16 +1545,20 @@ impl SharedGpuContext {
             .contains(key)
     }
 
+    /// Current shared texture for an image, or none after eviction. Icons
+    /// on one page share an identity. If another sampling mode also needed
+    /// a standalone texture, prefer its identity while it is resident.
     #[must_use]
     pub fn image_resource_identity(&self, image: ImageId) -> Option<SharedGpuResourceId> {
-        self.inner
-            .resources
-            .lock()
-            .expect("shared resource lock")
-            .registry
-            .images
-            .get(&image)
-            .copied()
+        let resources = self.inner.resources.lock().expect("shared resource lock");
+        let ids = &resources.registry.images;
+        ids.get(&image).copied().or_else(|| {
+            let page = resources
+                .image_pages
+                .iter()
+                .find_map(|p| p.texture_for(image))?;
+            ids.get(&page).copied()
+        })
     }
     #[must_use]
     pub fn glyph_resource_identity(&self, glyph: GlyphCacheKey) -> Option<SharedGpuResourceId> {
@@ -2045,6 +2045,7 @@ impl SharedGpuResources {
         self.gradient_textures.trim_for_pressure();
         self.images = HashMap::new();
         self.image_owners = HashMap::new();
+        self.image_pages = Vec::new();
         self.gradients = HashMap::new();
         self.registry.images = HashMap::new();
         self.registry.glyphs = GlyphInstanceMap::default();
@@ -2092,6 +2093,7 @@ impl SharedGpuResources {
     /// returning how many. Renderers release their local bindings on their
     /// next sync or reclaim, like any other shared eviction.
     pub(crate) fn release_dropped_images(&mut self) -> usize {
+        self.image_pages.retain(crate::image_pages::ImagePage::live);
         let before = self.image_owners.len();
         let (images, registry, image_textures) = (
             &mut self.images,

@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Adjacent small nearest-sampled icons can share one image upload and
+  draw. Cropping and nearest-texel ties still use each icon's own bounds.
+
 - `DocumentEditor` layout snapshots share unchanged UTF-8 chunks and
   their line-break counts across edits. The controller, IME and callbacks
   still see ordinary strings.

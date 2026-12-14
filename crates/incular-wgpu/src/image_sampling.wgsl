@@ -392,11 +392,17 @@ fn draw_color(input: Out) -> vec4<f32> {
     } else if input.sampling.x > 0.5 {
         color = cubic_image(uv);
     } else if input.sampling.x < 0. {
-        let size = textureDimensions(image, 0);
+        var size = textureDimensions(image, 0);
+        var row = 0i;
+        if input.sampling.x < -1. {
+            size.y = u32(-input.sampling.x - 1.);
+            row = i32(input.sampling.y);
+        }
         // At an exact texel midpoint the pinned sampler picks the lower
         // texel. Make the choice independent of the hardware tie rule.
         let nearest = vec2<i32>(ceil(uv * vec2<f32>(size))) - vec2<i32>(1);
-        color = textureLoad(image, clamp(nearest, vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1)), 0);
+        let local = clamp(nearest, vec2<i32>(0), vec2<i32>(size) - vec2<i32>(1));
+        color = textureLoad(image, local + vec2<i32>(0, row), 0);
     } else {
         color = textureSampleLevel(image, image_sampler, uv, 0.);
     }
