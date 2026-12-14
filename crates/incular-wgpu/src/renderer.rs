@@ -5,6 +5,7 @@ mod backdrop;
 mod backdrop_cache;
 mod capture;
 mod clip_coverage;
+mod clip_stacks;
 use clip_coverage::StencilPass;
 pub(crate) use clip_coverage::WindowStencil;
 mod effect_damage;

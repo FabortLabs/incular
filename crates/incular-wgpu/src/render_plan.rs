@@ -222,6 +222,12 @@ impl<'a> BatchSpan<'a> {
         Self { prefix, rest }
     }
 
+    /// The prefix consists entirely of masks inherited from the preceding
+    /// destination segment. Color draws always come from the body.
+    pub(crate) const fn body(self) -> &'a [DrawBatch] {
+        self.rest
+    }
+
     pub(crate) fn iter(self) -> impl Iterator<Item = &'a DrawBatch> {
         self.prefix.iter().chain(self.rest)
     }
