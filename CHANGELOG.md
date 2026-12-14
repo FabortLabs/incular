@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Local edits under glass panels and inside filtered layers can now repaint
+  only the affected pixels of cached Gaussian blurs and color filters.
+
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
 

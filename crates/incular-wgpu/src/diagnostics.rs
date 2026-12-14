@@ -283,6 +283,13 @@ pub struct GpuCounters {
     pub backdrop_results_rendered: u64,
     /// Target pixels copied into backdrop captures.
     pub backdrop_capture_texels: u64,
+    /// Retained filter outputs patched in place rather than rebuilt.
+    pub partial_effect_updates: u64,
+    /// Rasterized filter pixels in the two separable convolution passes.
+    pub blur_horizontal_texels: u64,
+    pub blur_vertical_texels: u64,
+    /// Rasterized pixels in pointwise color filter passes.
+    pub color_filter_texels: u64,
     /// Pixels of blur results written (the blurred region, not the target).
     pub blur_output_texels: u64,
     /// Recordings of effect passes; a blur records all its passes in one.
