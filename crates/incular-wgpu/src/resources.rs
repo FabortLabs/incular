@@ -953,6 +953,8 @@ impl WindowGpuPresentation {
 }
 
 pub(crate) struct NativeGpuSurface {
+    #[cfg(all(windows, feature = "dx12"))]
+    pub(crate) composition: Option<crate::renderer::native_animation::Composition>,
     pub(crate) target: WindowSurfaceTarget,
     pub(crate) surface: wgpu::Surface<'static>,
 }
@@ -1252,6 +1254,17 @@ impl SharedGpuContext {
         backends: Option<wgpu::Backends>,
     ) -> Result<Self, RendererError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        // Probe the same alpha contract the animation visual will use.
+        // wgpu defaults to opaque-only HWND swapchains. Keep an explicit
+        // presentation-system override and non-opted-in windows untouched.
+        #[cfg(all(windows, feature = "dx12"))]
+        if target.native_animation
+            && transparency_mode == TransparencyMode::Transparent
+            && wgpu::Dx12SwapchainKind::from_env().is_none()
+        {
+            descriptor.backend_options.dx12.presentation_system =
+                wgpu::Dx12SwapchainKind::DxgiFromVisual;
+        }
         // The Android emulator's host-GPU Vulkan driver (gfxstream,
         // `vulkan.ranchu.so`) segfaults in `vkSetDebugUtilsObjectNameEXT`,
         // which wgpu calls for every labelled object in debug builds. Labels

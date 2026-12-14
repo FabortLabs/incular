@@ -31,7 +31,7 @@ path = "src/lib.rs"
 # platforms that cannot use it; at least one must be enabled.
 default = ["dx12", "metal", "vulkan", "gl"]
 d3d11 = ["dep:windows", "dep:naga-d3d11"]
-dx12 = ["wgpu/dx12"]
+dx12 = ["wgpu/dx12", "dep:windows", "windows/Win32_System_Performance"]
 # Links DXC into the binary so DX12 compiles shaders fast on any machine,
 # without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC.
 static-dxc = ["dx12", "wgpu/static-dxc"]
