@@ -242,3 +242,163 @@ fn a_tinted_shadow_reuses_its_retained_blur() {
         "the shadow takes its tint, not the silhouette's black: {tinted:?}"
     );
 }
+
+fn card(color: Color, radius: f32, shift: f32, clip: bool) -> DisplayList {
+    let mut list = DisplayList::new();
+    if clip {
+        list.push(PaintCommand::PushClip {
+            rect: Rect::from_origin_size(Offset::ZERO, Size::new(48., 70.)),
+        });
+    }
+    if shift != 0. {
+        list.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(shift, 0.)),
+        });
+    }
+    let rect = Rect::from_origin_size(Offset::new(20.25, 28.5), Size::new(54., 42.));
+    if radius == 0. {
+        list.push(PaintCommand::Rect { rect, color });
+    } else {
+        list.push(PaintCommand::RRect {
+            rrect: RRect::uniform(rect, radius),
+            brush: Brush::Solid(color),
+        });
+    }
+    if shift != 0. {
+        list.push(PaintCommand::PopTransform);
+    }
+    if clip {
+        list.push(PaintCommand::PopClip);
+    }
+    list
+}
+
+fn draw_card(gpu: &mut WgpuRenderer, list: &DisplayList, scale: f64) -> Vec<u8> {
+    gpu.request_capture();
+    assert!(matches!(
+        gpu.render(list, scale).unwrap(),
+        FrameOutcome::Presented(_)
+    ));
+    gpu.take_capture().unwrap().unwrap().rgba8
+}
+
+#[test]
+fn recoloring_a_card_changes_its_face_without_blurring_its_shadow_again() {
+    let (Some(mut gpu), Some(mut reference)) =
+        (renderer("shadow reuse"), renderer("forced shadow"))
+    else {
+        return;
+    };
+    let mut tree = LayerTree::new();
+    let effect = tree.create_drop_shadow(DropShadowEffect::new(
+        Offset::new(5., 7.),
+        3.,
+        Color::rgba(30, 40, 50, 210),
+    ));
+    let leaf = tree.create_picture(card(Color::BLACK, 9., 0., false), frame());
+    tree.set_children(effect, vec![leaf]);
+    tree.set_root(effect);
+    let scale = 1.5;
+    let mut last = draw_card(&mut gpu, &tree.flatten(), scale);
+    let before = gpu.counters();
+    for i in 1..=16 {
+        let color = Color::rgba(12 * i, 240 - i * 10, 15, 255);
+        tree.update_picture(leaf, card(color, 9., 0., false), frame());
+        let list = tree.flatten();
+        let pixels = draw_card(&mut gpu, &list, scale);
+        reference
+            .shared_context()
+            .trim_memory_pressure([&mut reference]);
+        let fresh = draw_card(&mut reference, &list, scale);
+        assert_same_pixels("RGB-only source edit", &pixels, &fresh);
+        assert!(pixels != last);
+        last = pixels;
+    }
+    let after = gpu.counters();
+    let passes = after.blur_horizontal_passes - before.blur_horizontal_passes
+        + after.blur_vertical_passes
+        - before.blur_vertical_passes;
+    eprintln!(
+        "16 card recolors: {passes} Gaussian passes, {} source repaints",
+        after.effect_source_rerenders - before.effect_source_rerenders
+    );
+    assert_eq!(
+        after.effect_source_rerenders - before.effect_source_rerenders,
+        16
+    );
+    assert_eq!(passes, 0);
+    assert_eq!(
+        after.drop_shadow_blur_reuses - before.drop_shadow_blur_reuses,
+        16
+    );
+    for (alpha, radius, shift, clip) in [
+        (125, 9., 0., false),
+        (125, 1., 0., false),
+        (125, 0., 0., false),
+        (125, 0., 0.25, false),
+        (125, 0., 0.25, true),
+        (125, 9., 0., false),
+    ] {
+        tree.update_picture(
+            leaf,
+            card(Color::rgba(95, 111, 38, alpha), radius, shift, clip),
+            frame(),
+        );
+        let list = tree.flatten();
+        let misses = gpu.counters().blur_cache_misses;
+        let pixels = draw_card(&mut gpu, &list, scale);
+        reference
+            .shared_context()
+            .trim_memory_pressure([&mut reference]);
+        assert_same_pixels(
+            "different silhouette",
+            &pixels,
+            &draw_card(&mut reference, &list, scale),
+        );
+        assert_eq!(gpu.counters().blur_cache_misses, misses + 1);
+    }
+
+    // Repeating the exact silhouette still requires a cold blur after trim.
+    let current = tree.flatten();
+    let expected = draw_card(&mut gpu, &current, scale);
+    let misses = gpu.counters().blur_cache_misses;
+    assert!(gpu.shared_context().trim_memory_pressure([&mut gpu]));
+    assert_same_pixels(
+        "trimmed shadow",
+        &expected,
+        &draw_card(&mut gpu, &current, scale),
+    );
+    assert_eq!(gpu.counters().blur_cache_misses, misses + 1);
+
+    // Neither extra paints nor arbitrary rotations can take the single-card
+    // shortcut, even when the declared bounds and RGB-only edit look safe.
+    for rotate in [true, false] {
+        for color in [Color::BLACK, Color::WHITE] {
+            let mut content = DisplayList::new();
+            if rotate {
+                content.push(PaintCommand::PushTransform {
+                    transform: Transform::rotation(0.125),
+                });
+            }
+            content.extend_from(&card(color, 9., 0., false));
+            if rotate {
+                content.push(PaintCommand::PopTransform);
+            } else {
+                content.extend_from(&swatch(Color::WHITE));
+            }
+            tree.update_picture(leaf, content, frame());
+            let list = tree.flatten();
+            let misses = gpu.counters().blur_cache_misses;
+            let pixels = draw_card(&mut gpu, &list, scale);
+            reference
+                .shared_context()
+                .trim_memory_pressure([&mut reference]);
+            assert_same_pixels(
+                "complex source",
+                &pixels,
+                &draw_card(&mut reference, &list, scale),
+            );
+            assert_eq!(gpu.counters().blur_cache_misses, misses + 1);
+        }
+    }
+}
