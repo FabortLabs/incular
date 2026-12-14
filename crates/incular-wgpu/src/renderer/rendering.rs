@@ -26,6 +26,13 @@ fn glyph_bytes(count: usize, snapped: bool) -> usize {
         }
 }
 
+// Only the prefix of the upload shadow still present is considered
+// known by append_stream. Staging itself is cleared on every fill.
+fn shrink_stream(data: &mut Vec<u8>, target: usize) {
+    data.truncate(target);
+    data.shrink_to(target);
+}
+
 impl WgpuRenderer {
     /// The square and rounded pipelines for a rounded-rectangle batch: solid
     /// batches read compact instances.
@@ -313,31 +320,66 @@ impl WgpuRenderer {
     /// Staging needs the largest individual pass; the shadow must cover
     /// all passes up to a submission. Trim independently so many small
     /// passes cannot pin a large staging allocation from an earlier frame.
-    pub(super) fn trim_instance_staging(&mut self) {
-        for (data, peak) in self
+    pub(super) fn plan_instance_trims(&mut self) {
+        for ((data, peak), pending) in self
             .instance_staging
             .iter_mut()
-            .zip(&mut self.instance_staging_peak)
+            .chain(&mut self.instance_uploaded)
+            .zip(
+                self.instance_staging_peak
+                    .iter_mut()
+                    .chain(&mut self.instance_shadow_peak),
+            )
+            .zip(&mut self.pending_trim)
         {
-            if data.capacity() > STAGING_RETAIN_BYTES && data.capacity() / 4 > *peak {
-                data.clear();
-                data.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
+            let used = std::mem::take(peak);
+            *pending = 0;
+            if data.capacity() > STAGING_RETAIN_BYTES && data.capacity() / 4 > used {
+                let target = used.max(STAGING_RETAIN_BYTES);
+                // Even with no spare frames, never defer large spikes. At
+                // most twelve 1 MiB allocations can wait for idle/pressure.
+                if data.capacity() > 4 * STAGING_RETAIN_BYTES {
+                    shrink_stream(data, target);
+                } else {
+                    *pending = target;
+                }
             }
-            *peak = 0;
-        }
-        for (uploaded, peak) in self
-            .instance_uploaded
-            .iter_mut()
-            .zip(&mut self.instance_shadow_peak)
-        {
-            if uploaded.capacity() > STAGING_RETAIN_BYTES && uploaded.capacity() / 4 > *peak {
-                // A truncated record is still a known prefix.
-                uploaded.truncate(*peak);
-                uploaded.shrink_to((*peak).max(STAGING_RETAIN_BYTES));
-            }
-            *peak = 0;
         }
     }
+
+    /// A scheduled pass may stop between streams. An explicit idle trim
+    /// drains the bounded backlog without requesting a presentation.
+    pub(super) fn trim_instance_staging(
+        &mut self,
+        mut schedule: Option<(PrefetchBudget<'_>, &mut super::frame_budget::Planner)>,
+    ) -> usize {
+        use super::frame_budget::Work;
+        let mut released = 0;
+        for (data, pending) in self
+            .instance_staging
+            .iter_mut()
+            .chain(&mut self.instance_uploaded)
+            .zip(&mut self.pending_trim)
+        {
+            if *pending == 0 {
+                continue;
+            }
+            if let Some((budget, planner)) = &schedule
+                && !budget.admits(planner.cost(Work::Trim))
+            {
+                break;
+            }
+            let before = data.capacity();
+            let start = Instant::now();
+            shrink_stream(data, std::mem::take(pending));
+            released += before.saturating_sub(data.capacity());
+            if let Some((_, planner)) = &mut schedule {
+                planner.record(Work::Trim, start.elapsed());
+            }
+        }
+        released
+    }
+
     fn path_pipeline_for(&self, instance: &GpuPathInstance) -> &DeferredPipeline {
         if instance.options[2] != 0. {
             &self.convex_path_pipeline

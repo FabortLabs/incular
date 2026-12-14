@@ -16,7 +16,12 @@ presentation, render metrics and simulation captures with the runtime.
 Pass the UI frame start to `HostSurface::present_at` to include build time
 and queue latency in the preparation budget. The observed frame interval is
 clamped to 4–16.67 ms, reserving the last eighth for host and upload work.
-Waiting compositor jobs take priority over prefetch across windows.
+The Winit shell further caps this by the monitor interval at creation and
+on moves. `note_input_at` accounts for time since the first input in a burst.
+It and `begin_visible_work` invalidate older optional passes across the shared
+worker, even before a new frame is submitted. Neither signal creates a job,
+changes retry pacing or needs to be cleared if no frame follows. Capture
+waiters and queued presentations always take priority over speculative work.
 
 On native targets a `Compositor` renders and presents frames on its own
 thread. A surface made with `HostSurface::threaded` queues each display list

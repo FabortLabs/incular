@@ -1019,11 +1019,17 @@ impl DesktopHost {
         if reveal_after_first_frame {
             observed_state.visible = Some(true);
         }
+        let mut surface = self.host_surface(id, renderer, metrics);
+        surface.set_refresh_rate_millihertz(
+            window
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz()),
+        );
         self.native_ids.insert(id, native_id);
         self.windows.insert(
             native_id,
             NativeWindowState {
-                surface: self.host_surface(id, renderer, metrics),
+                surface,
                 window,
                 input: WindowInputState::default(),
                 native_cursor: NativeCursorCoordinator::default(),
@@ -1492,6 +1498,8 @@ impl DesktopHost {
         else {
             return;
         };
+        let started = Instant::now();
+        self.windows[&native_id].surface.begin_visible_work();
         if self.application.simulation_capture_pending(id)
             && let Some(state) = self.windows.get_mut(&native_id)
         {
@@ -1501,7 +1509,6 @@ impl DesktopHost {
         #[cfg(feature = "devtools")]
         self.devtools_state
             .begin_deep_frame(&mut self.application, id);
-        let started = Instant::now();
         let result = self.application.run_window_frame_at(
             id,
             Constraints::tight(metrics.logical_size()),
@@ -2454,6 +2461,14 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 self.reposition_native_auxiliary_children(id);
             }
             WindowEvent::Moved(_) => {
+                if let Some(state) = self.windows.get_mut(&native_id) {
+                    state.surface.set_refresh_rate_millihertz(
+                        state
+                            .window
+                            .current_monitor()
+                            .and_then(|m| m.refresh_rate_millihertz()),
+                    );
+                }
                 self.refresh_displays(target);
                 self.publish_window_state(id);
                 self.reposition_native_auxiliary_children(id);

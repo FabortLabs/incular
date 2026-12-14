@@ -34,6 +34,7 @@ struct Job {
     list: DisplayList,
     scale_factor: f64,
     requests: FrameRequests,
+    submitted: usize,
 }
 
 /// A frame the compositor thread finished, waiting to be settled by its
@@ -110,8 +111,10 @@ impl Compositor {
         let jobs = CompositorLink {
             sender: jobs,
             queued: Arc::new(AtomicUsize::new(0)),
+            generation: Arc::new(AtomicUsize::new(0)),
         };
         let queued = Arc::clone(&jobs.queued);
+        let generation = Arc::clone(&jobs.generation);
         let worker = std::thread::Builder::new()
             .name("incular-compositor".into())
             .spawn(move || {
@@ -134,7 +137,7 @@ impl Compositor {
                             &job.list,
                             job.scale_factor,
                             job.requests,
-                            Some(&queued),
+                            Some((&queued, &generation, job.submitted)),
                         )
                     };
                     let completion = Completion {
@@ -242,9 +245,14 @@ impl Compositor {
 pub(crate) struct CompositorLink {
     sender: Sender<Job>,
     queued: Arc<AtomicUsize>,
+    generation: Arc<AtomicUsize>,
 }
 
 impl CompositorLink {
+    pub(crate) fn begin_visible_work(&self) {
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
     pub(crate) fn submit(
         &self,
         window: WindowId,
@@ -260,6 +268,7 @@ impl CompositorLink {
             .send(Job {
                 window,
                 slot: Arc::clone(slot),
+                submitted: self.generation.load(Ordering::Relaxed),
                 list,
                 scale_factor,
                 requests,

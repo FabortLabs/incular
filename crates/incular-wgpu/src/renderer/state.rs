@@ -198,6 +198,8 @@ pub struct WgpuRenderer {
     /// CPU staging for the six per-frame instance streams, kept between
     /// uploads so packing a frame reuses last frame's storage.
     pub(super) instance_staging: [Vec<u8>; 6],
+    /// Deferred shrink targets for staging and shadow, zero when not due.
+    pub(super) pending_trim: [usize; 12],
     /// Largest individual packed pass and largest submission extent.
     pub(super) instance_staging_peak: [usize; 6],
     pub(super) instance_shadow_peak: [usize; 6],
@@ -582,6 +584,7 @@ impl WgpuRenderer {
             submit_us: 0,
             picture_batches: PictureBatches::default(),
             instance_staging: Default::default(),
+            pending_trim: [0; 12],
             instance_staging_peak: [0; 6],
             instance_shadow_peak: [0; 6],
             instance_uploaded: Default::default(),

@@ -17,10 +17,19 @@ multiple desktop windows share one GPU device without leaking Winit types
 through Incular's public API.
 
 `WgpuRenderer::render_with_budget` accepts a `PrefetchBudget` deadline and
-optional queue count. They limit only speculative glyph work after the
-visible frame, not presentation, and never interrupt an admitted raster or
-its upload. Plain `render` allows 16 ms from entry on native surfaces and
-uses only deterministic work limits for unpaced headless rendering.
+optional queue and input-generation signals. Visible drawing, capture,
+safety-critical eviction and submission take priority. After presentation
+or an unchanged scene, four lanes rotate first choice: nearby culled runs,
+offscreen pictures, small decoded linear images, and staging cleanup.
+Admission rechecks urgency and remaining time per unit, including an
+allowance for flushing admitted masks. Per-window costs rise immediately,
+smooth cheaper samples and age cold spikes on spare frames. Fixed work caps
+still apply even with a coarse clock. Interrupted passes resume on another
+real frame, never by scheduling one. Oversized staging spikes (over 1 MiB per
+stream) still shrink synchronously when unused. This is cooperative, not
+preemptive: an admitted raster, upload or shrink may overrun. Plain `render`
+allows 16 ms from entry on native surfaces and uses deterministic work
+limits for unpaced headless rendering.
 
 On a memory warning, call `SharedGpuContext::trim_memory_pressure` with
 exclusive access to all its renderers (including popups). It releases
