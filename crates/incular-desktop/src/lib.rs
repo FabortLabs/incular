@@ -473,7 +473,7 @@ pub fn run_application_with_services(
         #[cfg(not(target_arch = "wasm32"))]
         compositor: {
             let proxy = proxy.clone();
-            incular_host::Compositor::from_env(move || {
+            incular_host::Compositor::from_env_coalesced(move || {
                 let _ = proxy.send_event(RuntimeWakeEvent::CompositorFrame);
             })
         },
@@ -570,7 +570,8 @@ impl DesktopHost {
         incular_host::HostSurface::new(id, renderer, metrics)
     }
 
-    /// Settles every frame the compositor thread finished.
+    /// Drain through `None` to rearm the shared compositor wake, even
+    /// when a completion belongs to a closed window.
     #[cfg(not(target_arch = "wasm32"))]
     fn settle_compositor_frames(&mut self) {
         while let Some(completion) = self
