@@ -178,6 +178,13 @@ impl LayerTree {
     /// Records that `id` changed: the next flatten walks it and every
     /// ancestor again instead of copying them.
     pub(super) fn changed(&mut self, id: LayerId) {
+        self.invalidate_scene();
+        self.note_change(id);
+    }
+
+    /// Only for edits that cannot affect annotation placement, clipping,
+    /// order or values. Structural changes must use `changed`.
+    pub(super) fn visual_changed(&mut self, id: LayerId) {
         self.scene_dirty = true;
         self.note_change(id);
     }

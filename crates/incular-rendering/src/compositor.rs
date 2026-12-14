@@ -103,6 +103,8 @@ pub fn opacity_is_transparent(alpha: f32) -> bool {
 pub struct CompositorDiagnostics {
     pub layers: u64,
     pub picture_layers_repainted: u64,
+    /// Whole-tree passes rebuilding published annotation geometry.
+    pub annotation_passes: u64,
     pub transform_updates: u64,
     pub clip_updates: u64,
     pub layers_culled: u64,
@@ -897,6 +899,9 @@ pub struct LayerTree {
     /// Whether any layer changed since the last [`Self::flatten`]. An
     /// unchanged scene hands out the published list without walking it.
     scene_dirty: bool,
+    // Independent of draw commands: opacity and picture edits do not move
+    // annotations; a translation carried entirely by a slot still does.
+    annotations_dirty: bool,
     /// Sources that have been published at fractional opacity. Keep their
     /// cache during culling or a fade to zero, but retire it when the group
     /// becomes empty, is removed, or switches to direct painting at one.
@@ -983,6 +988,7 @@ impl LayerTree {
             #[cfg(debug_assertions)]
             duplicate_leader_link: false,
             scene_dirty: true,
+            annotations_dirty: true,
             opacity_sources: FastHashSet::default(),
             #[cfg(debug_assertions)]
             debug_disable_opacity_layers: false,
@@ -1017,12 +1023,35 @@ impl LayerTree {
         false
     }
 
+    fn invalidate_scene(&mut self) {
+        self.scene_dirty = true;
+        self.annotations_dirty = true;
+    }
+
+    fn publish_annotations(&mut self) {
+        // Linked geometry can change outside this tree. Always republish it
+        // after leader resolution, even if only a picture changed locally.
+        if !self.annotations_dirty && self.leader_layers == 0 && self.follower_layers == 0 {
+            return;
+        }
+        let mut annotations = std::mem::take(&mut self.annotation_scene);
+        annotations.clear();
+        if self.annotation_layers > 0
+            && let Some(root) = self.root
+        {
+            self.diagnostics.annotation_passes += 1;
+            annotations.collect(self, root, Transform::IDENTITY);
+        }
+        self.annotation_scene = annotations;
+        self.annotations_dirty = false;
+    }
+
     /// Makes the next flatten walk every layer instead of copying what the
     /// last flatten recorded, in debug and release builds alike: the full
     /// walk that tests compare copied scenes against.
     #[doc(hidden)]
     pub fn forget_flatten_reuse(&mut self) {
-        self.scene_dirty = true;
+        self.invalidate_scene();
         self.forget_flatten_spans();
     }
 
@@ -1280,7 +1309,7 @@ impl LayerTree {
         if self.root == Some(root) {
             return;
         }
-        self.scene_dirty = true;
+        self.invalidate_scene();
         if let Some(previous) = self.root.replace(root)
             && self.leader_layers != 0
         {
@@ -1294,7 +1323,7 @@ impl LayerTree {
     /// Attaching the root again does not notify until scene publication.
     pub fn detach_root(&mut self) -> Option<LayerId> {
         let root = self.root.take()?;
-        self.scene_dirty = true;
+        self.invalidate_scene();
         if self.leader_layers != 0 {
             self.clear_detached_leader_links(root);
         }
@@ -1720,7 +1749,7 @@ impl LayerTree {
         }
         *current = matrix.map(Arc::new);
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Sets the general filter (Flutter `ImageFilter`: a colour filter or a
@@ -1763,7 +1792,7 @@ impl LayerTree {
         }
         *current = filter.map(Into::into);
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Sets the backdrop a backdrop-filter stage shares with others
@@ -1784,7 +1813,7 @@ impl LayerTree {
         }
         *current = key;
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn create_annotated_region(
@@ -1850,7 +1879,7 @@ impl LayerTree {
         self.annotation_layers += usize::from(matches!(kind, LayerKind::AnnotatedRegion { .. }));
         self.leader_layers += usize::from(matches!(kind, LayerKind::Leader { .. }));
         self.follower_layers += usize::from(matches!(kind, LayerKind::Follower(_)));
-        self.scene_dirty = true;
+        self.invalidate_scene();
         let generation = next_generation(&mut self.next_generation);
         let id = LayerId(self.layers.insert(Layer {
             kind,
@@ -1892,7 +1921,7 @@ impl LayerTree {
             self.matrix_stages.remove(&id);
             self.annotation_options.remove(&id);
             self.slots.remove(id);
-            self.scene_dirty = true;
+            self.invalidate_scene();
             // The published scene must stop holding what the layer shared
             // with it now, not at the next flatten. Where the spans place
             // its commands, only those are blanked: the next flatten walks
@@ -2121,7 +2150,7 @@ impl LayerTree {
         if let Some(layer) = self.layers.get_mut(id.0) {
             layer.generation = next_generation(&mut self.next_generation);
         }
-        self.changed(id);
+        self.visual_changed(id);
         self.diagnostics.picture_layers_repainted += 1;
         if moved {
             self.reset_cull_bounds(id);
@@ -2240,6 +2269,7 @@ impl LayerTree {
         layer.generation = next_generation(&mut self.next_generation);
         // A slot carries the change to the scene, but the layer changed.
         self.note_change(id);
+        self.annotations_dirty = true;
         if !self.slot_transform_changed(id, previous) {
             self.scene_dirty = true;
         }
@@ -2274,7 +2304,7 @@ impl LayerTree {
             && transform.to_kurbo().is_finite();
         *current = sampling;
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         // A resampled subtree renders through a texture: start over as an
         // ordinary layer.
         self.slots.remove(id);
@@ -2557,7 +2587,7 @@ impl LayerTree {
             return false;
         }
         *current = blur;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Changes the kernel used to filter a retained source. Does not repaint it.
@@ -2575,7 +2605,7 @@ impl LayerTree {
             return false;
         }
         *current = profile;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
 
@@ -2594,7 +2624,7 @@ impl LayerTree {
             return false;
         }
         *current = tile_mode;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Changes a bounded blur's sampling rectangle, without changing layout.
@@ -2613,7 +2643,7 @@ impl LayerTree {
             return false;
         }
         *current = bounds;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Changes the morphology operator or radii without changing source pixels.
@@ -2629,7 +2659,7 @@ impl LayerTree {
             return false;
         }
         *current = filter;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Changes the viewport stretch presentation without invalidating its
@@ -2660,7 +2690,7 @@ impl LayerTree {
         *current_axis = axis;
         *current_strength = strength;
         *current_size = size;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
 
@@ -2686,7 +2716,7 @@ impl LayerTree {
             return false;
         }
         *current = shadow;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn update_color_filter(&mut self, id: LayerId, filter: ColorFilter) -> bool {
@@ -2700,7 +2730,7 @@ impl LayerTree {
             return false;
         }
         **current = filter;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     /// Switches between image-paint filtering and isolated filtering.
@@ -2714,7 +2744,7 @@ impl LayerTree {
         {
             return false;
         }
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn update_blend(&mut self, id: LayerId, mode: BlendMode) -> bool {
@@ -2728,7 +2758,7 @@ impl LayerTree {
             return false;
         }
         *current = mode;
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn update_shader_mask(
@@ -2763,7 +2793,7 @@ impl LayerTree {
         *current_size = mask_size;
         *current_transform = Arc::new(mask_transform);
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn update_shader_mask_blend(&mut self, id: LayerId, blend_mode: BlendMode) -> bool {
@@ -2782,7 +2812,7 @@ impl LayerTree {
         }
         *current = blend_mode;
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn update_backdrop_filter(
@@ -2812,7 +2842,7 @@ impl LayerTree {
         *current_mode = blend_mode;
         *current_enabled = enabled;
         layer.generation = next_generation(&mut self.next_generation);
-        self.changed(id);
+        self.visual_changed(id);
         true
     }
     pub fn update_annotated_region(
@@ -3193,8 +3223,6 @@ impl LayerTree {
         // subtree being walked, so their scenes are walked whole. Spans
         // inside slots are keyed by the slot walk state they start in.
         self.begin_flatten_spans(self.leader_layers == 0 && self.follower_layers == 0);
-        let mut annotations = std::mem::take(&mut self.annotation_scene);
-        annotations.clear();
         if let Some(root) = self.root {
             // Leader publication runs as its own pass before any follower
             // resolves, so flatten order cannot strand a follower behind
@@ -3211,11 +3239,8 @@ impl LayerTree {
                 self.reuse.slotted = true;
             }
             self.memo_pass = 0;
-            if self.annotation_layers > 0 {
-                annotations.collect(self, root, Transform::IDENTITY);
-            }
         }
-        self.annotation_scene = annotations;
+        self.publish_annotations();
         self.scene_dirty = false;
         self.flatten_len_hint = out.len();
         if out != self.flatten_published || self.flatten_published.revision().is_none() {
