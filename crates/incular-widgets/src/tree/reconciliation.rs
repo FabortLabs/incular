@@ -2216,7 +2216,7 @@ impl WidgetTree {
         // every sibling. Should the node appear or disappear after all, the
         // pass notices and collects the graph whole.
         let in_place = std::mem::discriminant(old.kind()) == std::mem::discriminant(widget.kind())
-            && old.semantic_properties() == widget.semantic_properties()
+            && old.same_semantic_properties(widget)
             && self.semantic_ids.contains_key(&id)
             && self
                 .element_live(id, "updated element must remain live")

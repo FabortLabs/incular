@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Rebuilds compare a child's semantics and focus metadata field by field
+  only when both descriptors carry different records. Widgets without any,
+  as most are, now skip that comparison: updating a keyed column of 1,000
+  text rows runs about 16% fewer instructions.
+
 - Custom Windows wgpu DX12 hosts can opt transparent paint-only surfaces
   into DirectComposition root translation and opacity with
   `WindowSurfaceTarget::with_native_animation()`. Native interpolation
