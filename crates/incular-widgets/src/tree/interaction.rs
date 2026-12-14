@@ -5141,6 +5141,19 @@ impl WidgetTree {
         self.renders.get(id.0)?.selected_baseline(policy)
     }
     #[must_use]
+    pub fn text_cache_bytes(&self) -> usize {
+        self.text_engine.borrow().cache_bytes()
+    }
+
+    /// Restrict the disposable layout pools, not live widget layouts.
+    pub fn set_text_cache_bytes(&self, bytes: usize) {
+        let mut engine = self.text_engine.borrow_mut();
+        if engine.cache_byte_budget() != bytes {
+            engine.set_cache_byte_budget(bytes);
+        }
+    }
+
+    #[must_use]
     pub fn text_diagnostics(&self) -> TextDiagnostics {
         self.text_engine.borrow().diagnostics()
     }

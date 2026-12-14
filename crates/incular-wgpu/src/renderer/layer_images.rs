@@ -13,7 +13,7 @@ pub(super) struct RetainedLayerImage {
     scene: Weak<LayerImageScene>,
     pub(super) bind_group: wgpu::BindGroup,
     pub(super) revision: u64,
-    raster: LayerGpuImage,
+    pub(super) raster: LayerGpuImage,
 }
 
 impl RetainedLayerImage {
@@ -69,9 +69,10 @@ impl WgpuRenderer {
             {
                 continue;
             }
-            let raster = self
-                .submit_layer_image(image)
-                .map_err(RendererError::RetainedLayerImage)?;
+            let outer = std::mem::replace(&mut self.preparing_nested, true);
+            let result = self.submit_layer_image(image);
+            self.preparing_nested = outer;
+            let raster = result.map_err(RendererError::RetainedLayerImage)?;
             let bind_group =
                 self.create_composite_bind_group(&raster.target, "incular retained layer image");
             self.retained_layer_images.insert(

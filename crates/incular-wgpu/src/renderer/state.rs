@@ -12,6 +12,8 @@ use std::collections::VecDeque;
 /// blending.
 pub struct WgpuRenderer {
     pub(super) shared: SharedGpuContext,
+    pub(super) preparing_nested: bool,
+    pub(crate) view_charge: Arc<crate::resources::ViewCharge>,
     pub(super) renderer_ticket: Arc<()>,
     pub(super) window_gpu: WindowGpuState,
     pub(super) device: wgpu::Device,
@@ -445,6 +447,8 @@ impl WgpuRenderer {
         #[cfg(feature = "gpu-profiling")]
         let gpu_profiler = create_gpu_profiler(&device)?;
         Ok(Self {
+            preparing_nested: false,
+            view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
             shared,

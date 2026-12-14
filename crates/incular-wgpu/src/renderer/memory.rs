@@ -102,15 +102,7 @@ impl WgpuRenderer {
         );
         push(
             "Path meshes (CPU)",
-            self.cpu_path_cache
-                .values()
-                .map(|mesh| {
-                    (mesh.vertices.capacity() * 8
-                        + mesh.extrusions.capacity() * 8
-                        + mesh.coverage.capacity() * 4
-                        + mesh.indices.capacity() * 4) as u64
-                })
-                .sum(),
+            self.mesh_arena.cpu_bytes,
             self.cpu_path_cache.len() as u64,
         );
         push(
@@ -268,6 +260,10 @@ impl WgpuRenderer {
                 self.counters.effect_texture_evictions += 1;
             }
         }
+        self.view_charge.bytes.fetch_min(
+            self.retained_view_bytes(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         released
     }
 }
@@ -309,6 +305,7 @@ impl SharedGpuContext {
             return false;
         }
         resources.trim_for_pressure();
+        resources.pressure_budget();
         true
     }
 }
@@ -316,6 +313,9 @@ impl SharedGpuContext {
 impl WgpuRenderer {
     fn trim_window_for_pressure(&mut self) {
         self.trim_slot_tables();
+        self.view_charge
+            .bytes
+            .store(0, std::sync::atomic::Ordering::Relaxed);
         self.picture_batches = Default::default();
         self.glyph_prefetch = Default::default();
         self.retained_layer_images = Default::default();
@@ -355,5 +355,157 @@ impl WgpuRenderer {
             self.soft_clip_table = None;
             self.soft_clips = Vec::new();
         }
+    }
+}
+
+fn image_charge(entry: &RendererImageEntry<GpuImage>) -> u64 {
+    let gpu = &entry.resource;
+    let local = if entry.retention == LocalImageRetention::Bypassed {
+        u64::from(gpu.resource.width) * u64::from(gpu.resource.height) * 4
+    } else {
+        0
+    };
+    local + gpu.mips.as_ref().map_or(0, |m| m.bytes)
+}
+
+impl WgpuRenderer {
+    /// This window's (target, last settled charge) in nominal bytes.
+    /// An idle sibling can retain its old charge; reservations never spend
+    /// those bytes twice. Shared resources appear only in device usage.
+    #[must_use]
+    pub fn view_cache_usage(&self) -> (u64, u64) {
+        use std::sync::atomic::Ordering::Relaxed;
+        (
+            self.view_charge.target.load(Relaxed),
+            self.view_charge.bytes.load(Relaxed),
+        )
+    }
+
+    pub(crate) fn can_resize_cache(&self, context: &SharedGpuContext) -> bool {
+        Arc::ptr_eq(&self.renderer_ticket, &context.inner.renderer_tickets)
+            && self.commands.fully_submitted()
+            && self.frame_pinned_glyph_pages.is_empty()
+    }
+
+    fn retained_view_bytes(&self) -> u64 {
+        let layers = self
+            .retained_layer_images
+            .values()
+            .map(|entry| entry.raster.target.bytes() as u64)
+            .sum::<u64>();
+        let backdrop = self
+            .backdrop_capture_targets
+            .values()
+            .map(|(target, _)| target.bytes() as u64)
+            .sum::<u64>();
+        let meshes = self.mesh_arena.cpu_bytes;
+        let buffers = self
+            .instance_uploaded
+            .iter()
+            .chain(&self.instance_staging)
+            .map(|d| d.capacity() as u64)
+            .sum::<u64>();
+        let bypass = self.gradient_cache.charged_bytes(|entry| {
+            u64::from(entry.retention == LocalImageRetention::Bypassed)
+                * SHARED_GRADIENT_TEXEL_BYTES
+        });
+        let (_, texels) = self.offscreen_stencils.usage();
+        layers
+            + backdrop
+            + meshes
+            + buffers
+            + bypass
+            + self.image_cache.charged_bytes(image_charge)
+            + self.mesh_arena.reserved
+            + self.picture_batches.bytes()
+            + self.counters.offscreen_cached_bytes as u64
+            + self.offscreen_target_pool.bytes() as u64
+            + texels * STENCIL_TEXEL_BYTES
+    }
+
+    /// Only run after submission, never between nested layer captures.
+    /// Reserve under the shared lock, then drop view resources without it.
+    pub(crate) fn settle_view_budget(&mut self, advance: bool) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if !self.commands.fully_submitted() || !self.frame_pinned_glyph_pages.is_empty() {
+            return;
+        }
+        let c = &self.counters;
+        self.view_charge.hits.store(
+            c.image_cache_hits
+                + c.path_gpu_cache_hits
+                + c.offscreen_group_cache_hits
+                + c.effect_stage_cache_hits
+                + c.effect_texture_pool_hits,
+            Relaxed,
+        );
+        let limit = self.shared.reserve(&self.view_charge, advance);
+        let mut bytes = self.retained_view_bytes();
+        if bytes > limit && !self.image_cache.is_empty() {
+            // Bypass an oversized private mip chain or unadmitted texture
+            // before it can flush smaller hot entries in unrelated families.
+            let removed = self.image_cache.trim_charged(0, |entry| {
+                let cost = image_charge(entry);
+                if cost > limit { cost } else { 0 }
+            });
+            if removed != 0 {
+                // Descriptor sets own their views even after a private texture
+                // leaves the cache. Do not retain it outside the view grant.
+                self.image_tables.clear();
+                self.counters.image_texture_evictions += removed as u64;
+                self.slots.key = None;
+                self.slots.batches = Vec::new();
+                bytes = self.retained_view_bytes();
+            }
+        }
+        if bytes > limit {
+            // Drop cold and recyclable scratch before disturbing useful entries.
+            self.trim_idle();
+            bytes = self.retained_view_bytes();
+        }
+        if bytes > limit {
+            self.instance_uploaded_to = Default::default();
+            self.instance_uploaded = Default::default();
+            self.instance_staging = Default::default();
+            self.picture_batches = Default::default();
+            bytes = self.retained_view_bytes();
+        }
+        if bytes > limit {
+            // Local evictions are invisible to the shared generation stamp.
+            // Invalidate retained batch references before releasing their data.
+            self.slots.key = None;
+            self.slots.batches = Vec::new();
+            let image_bytes = self.image_cache.charged_bytes(image_charge);
+            let allowance = image_bytes.saturating_sub(bytes - limit);
+            self.counters.image_texture_evictions +=
+                self.image_cache.trim_charged(allowance, image_charge) as u64;
+            self.counters.gradient_resource_evictions +=
+                self.gradient_cache.trim_charged(0, |entry| {
+                    u64::from(entry.retention == LocalImageRetention::Bypassed)
+                        * SHARED_GRADIENT_TEXEL_BYTES
+                }) as u64;
+            bytes = self.retained_view_bytes();
+        }
+        if bytes > limit {
+            self.trim_layers(
+                self.counters
+                    .offscreen_cached_bytes
+                    .saturating_sub((bytes - limit) as usize),
+            );
+            self.offscreen_target_pool.clear();
+            bytes = self.retained_view_bytes();
+        }
+        if bytes > limit {
+            self.retained_layer_images.clear();
+            bytes = self.retained_view_bytes();
+        }
+        if bytes > limit {
+            // Retire complete pages: returning ranges inside live pages
+            // would not release the charged GPU allocation.
+            self.trim_path_meshes(0);
+            bytes = self.retained_view_bytes();
+        }
+        debug_assert!(bytes <= limit);
+        self.view_charge.bytes.store(bytes, Relaxed);
     }
 }

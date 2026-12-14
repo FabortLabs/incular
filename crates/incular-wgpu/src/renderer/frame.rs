@@ -757,6 +757,8 @@ impl WgpuRenderer {
         scale_factor: f64,
         budget: PrefetchBudget<'_>,
     ) -> Result<FrameOutcome, RendererError> {
+        let _recording = self.shared.start_recording();
+        let prior = self.counters.frames;
         let result = self.render_composited(list, scale_factor);
         // Passes a failed frame recorded still run: caches may already
         // name the targets they fill.
@@ -781,6 +783,9 @@ impl WgpuRenderer {
         }
         if !matches!(outcome, FrameOutcome::Skipped(_)) {
             self.prefetch_glyphs(list, normalized_scale(scale_factor), budget);
+        }
+        if prior != self.counters.frames {
+            self.settle_view_budget(true);
         }
         Ok(outcome)
     }

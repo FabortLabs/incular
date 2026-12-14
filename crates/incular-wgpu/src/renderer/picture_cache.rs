@@ -61,9 +61,36 @@ pub(super) struct PictureBatches {
     scratch: Vec<DrawBatch>,
     pub(super) capture: Option<PictureCapture>,
     swept: u64,
+    bytes: u64,
+}
+
+impl KeptPicture {
+    fn bytes(&self) -> u64 {
+        fn storage<T>(v: &Vec<T>) -> usize {
+            v.capacity() * size_of::<T>()
+        }
+        (storage(&self.images)
+            + storage(&self.pages)
+            + storage(&self.batches)
+            + self
+                .batches
+                .iter()
+                .map(|b| match b {
+                    DrawBatch::Rectangles { instances, .. } => storage(instances),
+                    DrawBatch::RoundedRects { instances, .. } => storage(instances),
+                    DrawBatch::Images { instances, .. } => storage(instances),
+                    DrawBatch::Glyphs { instances, .. } => storage(instances),
+                    _ => 0,
+                })
+                .sum::<usize>()) as u64
+    }
 }
 
 impl PictureBatches {
+    pub(super) fn bytes(&self) -> u64 {
+        self.bytes
+    }
+
     /// Drops pictures no recent frame drew. `frame` counts lowered frames.
     pub(super) fn end_frame(&mut self, frame: u64) {
         if frame.saturating_sub(self.swept) < UNUSED_FRAMES {
@@ -72,12 +99,14 @@ impl PictureBatches {
         self.swept = frame;
         self.kept
             .retain(|_, kept| frame.saturating_sub(kept.used) < UNUSED_FRAMES);
+        self.bytes = self.kept.values().map(KeptPicture::bytes).sum();
     }
 
     /// Keeps only pictures the frame `last` drew, for a window that has
     /// stopped rendering.
     pub(super) fn trim(&mut self, last: u64) {
         self.kept.retain(|_, kept| kept.used >= last);
+        self.bytes = self.kept.values().map(KeptPicture::bytes).sum();
         self.scratch = Vec::new();
     }
 }
@@ -371,19 +400,21 @@ impl WgpuRenderer {
         if let Some(pages) = pages
             && self.picture_batches.kept.len() < MAX_PICTURES
         {
-            self.picture_batches.kept.insert(
-                key,
-                KeptPicture {
-                    _picture: picture.clone(),
-                    batches: scratch.clone(),
-                    pages,
-                    images: capture.images,
-                    reach: capture.reach,
-                    used: self.counters.frames,
-                },
-            );
+            let kept = KeptPicture {
+                _picture: picture.clone(),
+                batches: scratch.clone(),
+                pages,
+                images: capture.images,
+                reach: capture.reach,
+                used: self.counters.frames,
+            };
+            self.picture_batches.bytes += kept.bytes();
+            if let Some(old) = self.picture_batches.kept.insert(key, kept) {
+                self.picture_batches.bytes -= old.bytes();
+            }
         } else if self.picture_batches.kept.len() >= MAX_PICTURES {
             self.picture_batches.kept.clear();
+            self.picture_batches.bytes = 0;
         }
         self.picture_batches.scratch = scratch;
         Ok(true)
@@ -424,6 +455,7 @@ impl WgpuRenderer {
             .all(|&(page, generation)| self.atlas_pages.generation(page) == Some(generation));
         if !pages_current || (!kept.pages.is_empty() && !self.shared.touch_glyph_pages(&kept.pages))
         {
+            self.picture_batches.bytes -= kept.bytes();
             self.picture_batches.kept.remove(key);
             return Ok(false);
         }
