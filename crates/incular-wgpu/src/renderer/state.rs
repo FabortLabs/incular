@@ -310,6 +310,14 @@ impl WgpuRenderer {
         if capture_supported {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
+        #[cfg(all(windows, feature = "dx12"))]
+        let (surface, composition) = super::native_animation::Composition::attach(
+            &shared,
+            &target,
+            surface,
+            &config,
+            background_color,
+        );
         if !size.is_zero() {
             surface.configure(&device, &config);
             #[cfg(incular_d3d11)]
@@ -332,7 +340,12 @@ impl WgpuRenderer {
         };
         Self::from_shared_pipeline_resources(
             shared,
-            Some(NativeGpuSurface { target, surface }),
+            Some(NativeGpuSurface {
+                target,
+                surface,
+                #[cfg(all(windows, feature = "dx12"))]
+                composition,
+            }),
             config,
             alpha_plan,
             transparency_mode,
@@ -871,6 +884,21 @@ impl WgpuRenderer {
     pub fn physical_size(&self) -> PhysicalSize {
         self.window_gpu.presentation.physical_size
     }
+    /// True while a native visual owns the last timed scene. The host
+    /// compositor can sleep instead of scheduling intermediate redraws.
+    #[must_use]
+    pub fn native_animation_delegated(&self) -> bool {
+        #[cfg(all(windows, feature = "dx12"))]
+        return self
+            .window_gpu
+            .native
+            .as_ref()
+            .and_then(|n| n.composition.as_ref())
+            .is_some_and(super::native_animation::Composition::active);
+        #[cfg(not(all(windows, feature = "dx12")))]
+        false
+    }
+
     pub fn resize(&mut self, size: PhysicalSize) {
         if !self.window_gpu.presentation.resize(size) {
             return;

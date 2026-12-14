@@ -57,3 +57,40 @@ This crate has no Winit, raw-window-handle or operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
 ticks; see the [mobile spec](https://github.com/FabortLabs/incular/blob/master/system-design/MOBILE.md)
 for how the Winit and embedder shells share it.
+
+### Windows presentation-only windows
+
+A custom host can explicitly delegate movement or opacity of a paint-only
+root to DirectComposition. This is **not** enabled on ordinary interactive
+desktop windows. Use it for an HWND with no input, moving semantics, or child
+native views. The window itself does not move and the runtime does not
+interpolate hit targets. Create the window transparent with Winit's
+`WindowAttributesExtWindows::with_no_redirection_bitmap(true)` and enable
+`incular-wgpu/dx12`. Given its owned `Arc<Window>`, metrics and compositor:
+
+```rust,ignore
+let target = incular_wgpu::WindowSurfaceTarget::new(window).with_native_animation();
+let (renderer, shared) = incular_host::create_renderer(
+    None, target, metrics.physical_size,
+    incular_config::TransparencyMode::Transparent,
+    incular_core::Color::TRANSPARENT,
+).await?;
+let mut surface = incular_host::HostSurface::threaded(
+    application.primary_window(), renderer, metrics, &compositor,
+);
+let _ = surface.present(&mut application, tree.flatten());
+```
+
+Use `LayerTree::animate_transform` (translation) or `animate_opacity` with
+`SlotTiming::linear` on the root, submit its flattened scene and settle
+completions as usual. The host still owns replacement, resize and capture.
+While delegated the worker schedules only the end, not intermediate ticks.
+Inline hosts should resubmit at the end to reclaim the extra visual; DWM
+holds the final sample until another presentation. The existing compositor
+thread remains the fallback, not a dependency of DirectComposition.
+
+For the complete host example and regression test, on Windows with DWM and
+DX12 set `$env:WGPU_BACKEND = "dx12"` in PowerShell and run
+`cargo test -j1 -p incular-tests --test suite native_animation_host_delegates_and_restores_primary -- --ignored --test-threads=1`.
+The test requires actual native activation, a capture at the original
+translation, demotion and resize. It does not capture the desktop.
