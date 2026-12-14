@@ -749,7 +749,7 @@ impl WgpuRenderer {
         )
     }
 
-    /// Presents as in [`Self::render`], yielding optional glyph preparation
+    /// Presents as in [`Self::render`], yielding optional glyph and image preparation
     /// to the host's deadline and any queued frames.
     pub fn render_with_budget(
         &mut self,

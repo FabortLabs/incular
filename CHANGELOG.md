@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- With time left after a frame, the renderer prepares up to two small
+  decoded linear thumbnails just outside the clip. It skips busy caches
+  and queued frames. This shifts upload timing, not total bytes.
+
 - A solid rectangle or rounded card can change RGB without blurring its
   drop shadow again. The face still repaints on every color change.
 

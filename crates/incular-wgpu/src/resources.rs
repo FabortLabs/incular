@@ -1623,8 +1623,48 @@ impl SharedGpuContext {
         &self,
         image: &ImageHandle,
     ) -> Result<SharedImageAcquisition, RendererError> {
-        let id = image.id();
         let mut resources = self.inner.resources.lock().expect("shared resource lock");
+        self.acquire_image(image, &mut resources)
+    }
+
+    /// Optional uploads may use only the first half of the ordinary base
+    /// budget. Never compete for a busy cache, refresh an existing entry,
+    /// trigger adaptive growth, or evict a visible texture. Keep the check
+    /// and admission under one lock, including across renderer windows.
+    pub(crate) fn prefetch_image(&self, image: &ImageHandle) -> bool {
+        let decoded = image.decoded();
+        if decoded.width() > 64 || decoded.height() > 64 {
+            return false;
+        }
+        let Ok(mut resources) = self.inner.resources.try_lock() else {
+            return false;
+        };
+        let cache = &resources.image_textures;
+        let base = cache.base_limits();
+        if cache.retained_entries() >= base.max_entries / 2
+            || cache
+                .retained_bytes()
+                .saturating_add(decoded.pixels().len() as u64)
+                > base.max_bytes / 2
+            || cache.contains(&image.id())
+            || cache.recent.iter().any(|(id, _)| *id == Some(image.id()))
+            || resources
+                .image_pages
+                .iter()
+                .any(|page| page.texture_for(image.id()).is_some())
+        {
+            return false;
+        }
+        self.acquire_image(image, &mut resources)
+            .is_ok_and(|entry| entry.uploaded)
+    }
+
+    fn acquire_image(
+        &self,
+        image: &ImageHandle,
+        resources: &mut SharedGpuResources,
+    ) -> Result<SharedImageAcquisition, RendererError> {
+        let id = image.id();
         // Split field borrows up front: the liveness closure below observes
         // the texture map while admission mutates the policy.
         let SharedGpuResources {
@@ -1633,7 +1673,7 @@ impl SharedGpuContext {
             registry,
             image_owners,
             ..
-        } = &mut *resources;
+        } = resources;
         let hit = images.get(&id).cloned();
         if let Some(resource) = hit {
             // Cross-renderer reuse: one window's use refreshes the shared
