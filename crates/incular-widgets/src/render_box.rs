@@ -397,11 +397,52 @@ impl RenderBoxDryChildren<'_> {
     }
 }
 
+/// Actual inputs consumed by a layout, stored on the incoming child edge.
+/// Returning a raw Size necessarily records *both* axes, even if discarded.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct ChildReads(u8);
+impl ChildReads {
+    pub(crate) const WIDTH: Self = Self(1);
+    pub(crate) const HEIGHT: Self = Self(2);
+    pub(crate) const SIZE: Self = Self(3);
+    pub(crate) const BASELINES: Self = Self(12);
+    pub(crate) const ALL: Self = Self(15);
+
+    pub(crate) fn with(self, other: Self) -> Self {
+        Self(self.0 | other.0)
+    }
+
+    fn record(self, reads: &Cell<Self>) {
+        reads.set(reads.get().with(self));
+    }
+
+    fn baseline(baseline: TextBaseline) -> Self {
+        match baseline {
+            TextBaseline::Alphabetic => Self(4),
+            TextBaseline::Ideographic => Self(8),
+        }
+    }
+
+    pub(crate) fn changed(
+        self,
+        before: (Size, (Option<f32>, Option<f32>)),
+        after: (Size, (Option<f32>, Option<f32>)),
+    ) -> bool {
+        let (a, (alpha, ideo)) = before;
+        let (b, (new_alpha, new_ideo)) = after;
+        (self.0 & 1 != 0 && a.width.to_bits() != b.width.to_bits())
+            || (self.0 & 2 != 0 && a.height.to_bits() != b.height.to_bits())
+            || (self.0 & 4 != 0 && alpha.map(f32::to_bits) != new_alpha.map(f32::to_bits))
+            || (self.0 & 8 != 0 && ideo.map(f32::to_bits) != new_ideo.map(f32::to_bits))
+    }
+}
+
 /// The children of a render box during `perform_layout`: Flutter's
 /// `child.layout`, `child.size` and `BoxParentData.offset`.
 pub struct RenderBoxChildren<'a> {
     host: &'a mut dyn LayoutChildHost,
     sizes: &'a mut [Option<Size>],
+    reads: &'a [Cell<ChildReads>],
     offsets: &'a mut [Offset],
 }
 
@@ -409,10 +450,12 @@ impl<'a> RenderBoxChildren<'a> {
     pub(crate) fn new(
         host: &'a mut dyn LayoutChildHost,
         sizes: &'a mut [Option<Size>],
+        reads: &'a [Cell<ChildReads>],
         offsets: &'a mut [Offset],
     ) -> Self {
         Self {
             host,
+            reads,
             sizes,
             offsets,
         }
@@ -428,7 +471,9 @@ impl<'a> RenderBoxChildren<'a> {
         self.sizes.is_empty()
     }
 
-    /// Lays out the child at `index` and returns its size.
+    /// Lays out the child at `index` and returns its size. Returning a
+    /// `Size` records both axes; use [`Self::layout_child_only`] to read
+    /// just one axis or neither.
     ///
     /// # Panics
     ///
@@ -440,7 +485,9 @@ impl<'a> RenderBoxChildren<'a> {
             .expect("render box child layout; use try_layout_child to handle errors")
     }
 
-    /// Lays out the child at `index` and returns its size.
+    /// Lays out the child at `index` and returns its size. Returning a
+    /// `Size` records both axes; use [`Self::layout_child_only`] to read
+    /// just one axis or neither.
     ///
     /// # Errors
     ///
@@ -451,6 +498,25 @@ impl<'a> RenderBoxChildren<'a> {
         index: usize,
         constraints: Constraints,
     ) -> Result<Size, RenderBoxChildError> {
+        self.layout_child_only(index, constraints)?;
+        Ok(self.child_size(index).expect("child just laid out"))
+    }
+
+    /// Lays out a child without depending on its size. Use this for a
+    /// fixed placement, or read only what placement/sizing actually needs
+    /// via [`Self::child_width`], [`Self::child_height`] or
+    /// [`Self::child_baseline`]. A new constraint or direct invalidation
+    /// still runs the parent. Reads are collected afresh on each layout.
+    /// If layout also depends on external state, invalidate the parent
+    /// explicitly when that state changes.
+    ///
+    /// # Errors
+    /// Returns an error for a missing or already laid-out child.
+    pub fn layout_child_only(
+        &mut self,
+        index: usize,
+        constraints: Constraints,
+    ) -> Result<(), RenderBoxChildError> {
         let slot = self
             .sizes
             .get(index)
@@ -460,13 +526,31 @@ impl<'a> RenderBoxChildren<'a> {
         }
         let size = self.host.layout(index, constraints);
         self.sizes[index] = Some(size);
-        Ok(size)
+        Ok(())
     }
 
     /// The size from this pass's layout of the child, if it was laid out.
     #[must_use]
     pub fn child_size(&self, index: usize) -> Option<Size> {
-        self.sizes.get(index).copied().flatten()
+        let size = self.sizes.get(index).copied().flatten()?;
+        ChildReads::SIZE.record(&self.reads[index]);
+        Some(size)
+    }
+
+    /// Reads just this child's width, if laid out.
+    #[must_use]
+    pub fn child_width(&self, index: usize) -> Option<f32> {
+        let size = self.sizes.get(index).copied().flatten()?;
+        ChildReads::WIDTH.record(&self.reads[index]);
+        Some(size.width)
+    }
+
+    /// Reads just this child's height, if laid out.
+    #[must_use]
+    pub fn child_height(&self, index: usize) -> Option<f32> {
+        let size = self.sizes.get(index).copied().flatten()?;
+        ChildReads::HEIGHT.record(&self.reads[index]);
+        Some(size.height)
     }
 
     /// Places the child at `index`; children start at the origin. Returns
@@ -483,7 +567,8 @@ impl<'a> RenderBoxChildren<'a> {
     /// in this pass, in the child's coordinates.
     #[must_use]
     pub fn child_baseline(&self, index: usize, baseline: TextBaseline) -> Option<f32> {
-        self.child_size(index)?;
+        self.sizes.get(index).copied().flatten()?;
+        ChildReads::baseline(baseline).record(&self.reads[index]);
         self.host.baseline(index, baseline)
     }
 
@@ -497,6 +582,7 @@ impl<'a> RenderBoxChildren<'a> {
 pub struct RenderBoxLayout<'a> {
     size: Size,
     sizes: &'a [Size],
+    reads: &'a [Cell<ChildReads>],
     offsets: &'a [Offset],
     baseline: &'a dyn Fn(usize, TextBaseline) -> Option<f32>,
 }
@@ -505,11 +591,13 @@ impl<'a> RenderBoxLayout<'a> {
     pub(crate) fn new(
         size: Size,
         sizes: &'a [Size],
+        reads: &'a [Cell<ChildReads>],
         offsets: &'a [Offset],
         baseline: &'a dyn Fn(usize, TextBaseline) -> Option<f32>,
     ) -> Self {
         Self {
             size,
+            reads,
             sizes,
             offsets,
             baseline,
@@ -534,7 +622,25 @@ impl<'a> RenderBoxLayout<'a> {
 
     #[must_use]
     pub fn child_size(&self, index: usize) -> Option<Size> {
-        self.sizes.get(index).copied()
+        let size = self.sizes.get(index).copied()?;
+        ChildReads::SIZE.record(&self.reads[index]);
+        Some(size)
+    }
+
+    /// Reads just this child's width, if laid out.
+    #[must_use]
+    pub fn child_width(&self, index: usize) -> Option<f32> {
+        let size = self.sizes.get(index).copied()?;
+        ChildReads::WIDTH.record(&self.reads[index]);
+        Some(size.width)
+    }
+
+    /// Reads just this child's height, if laid out.
+    #[must_use]
+    pub fn child_height(&self, index: usize) -> Option<f32> {
+        let size = self.sizes.get(index).copied()?;
+        ChildReads::HEIGHT.record(&self.reads[index]);
+        Some(size.height)
     }
 
     #[must_use]
@@ -548,6 +654,7 @@ impl<'a> RenderBoxLayout<'a> {
         if index >= self.sizes.len() {
             return None;
         }
+        ChildReads::baseline(baseline).record(&self.reads[index]);
         (self.baseline)(index, baseline)
     }
 
