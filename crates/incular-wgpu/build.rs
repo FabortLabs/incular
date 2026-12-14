@@ -56,6 +56,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/artistic_blend.wgsl");
     println!("cargo:rerun-if-changed=src/image_mitchell.wgsl");
     println!("cargo:rerun-if-changed=src/image_sampling.wgsl");
+    println!("cargo:rerun-if-changed=src/path_color.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_sample.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_geometry.wgsl");
     println!("cargo:rerun-if-changed=src/gradient_dither.wgsl");

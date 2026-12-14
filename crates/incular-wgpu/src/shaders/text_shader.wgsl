@@ -43,19 +43,21 @@ fn glyph_vertex(quad: vec2<f32>, rect: vec4<f32>, affine: vec4<f32>,
 @vertex fn vs_main(
     @location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>,
     @location(2) affine: vec4<f32>, @location(3) instance_translation: vec2<f32>,
-    @location(4) surface: vec4<f32>, @location(5) uv: vec4<f32>,
-    @location(6) color: vec4<f32>, @location(7) slot: u32,
+    @location(4) extent: vec2<u32>, @location(8) baseline: f32, @location(5) uv: vec4<f32>,
+    @location(6) color: vec4<f32>, @location(7) tag: vec2<u32>,
 ) -> Out {
-    return glyph_vertex(quad, rect, affine, instance_translation, surface, uv, color, slot);
+    let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), baseline, f32(tag.y));
+    return glyph_vertex(quad, rect, affine, instance_translation, surface, uv, color, tag.x);
 }
 
 @vertex fn vs_snapped(
     @location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>,
-    @location(4) surface: vec3<f32>, @location(5) uv: vec4<f32>,
-    @location(6) color: vec4<f32>, @location(7) slot: u32,
+    @location(4) extent: vec2<u32>, @location(8) baseline: f32, @location(5) uv: vec4<f32>,
+    @location(6) color: vec4<f32>, @location(7) tag: vec2<u32>,
 ) -> Out {
+    let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), baseline, f32(tag.y));
     return glyph_vertex(quad, rect, vec4(1., 0., 0., 1.), vec2(0.),
-        vec4(surface, 1.), uv, color, slot);
+        surface, uv, color, tag.x);
 }
 fn draw_color(input: Out) -> vec4<f32> { let coverage = preblend(textureSample(atlas, atlas_sampler, input.uv).r, input.tone); return vec4<f32>(input.color.rgb, input.color.a * coverage); }
 

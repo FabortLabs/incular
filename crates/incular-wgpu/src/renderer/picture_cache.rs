@@ -202,7 +202,7 @@ fn replay(batches: &mut Vec<DrawBatch>, cached: &[DrawBatch], scale: f32) {
                         && old_clip == clip
                         && rest
                             .first()
-                            .is_none_or(|glyph| same_slot(instances, glyph.slot)) =>
+                            .is_none_or(|glyph| same_slot(instances, u32::from(glyph.slot))) =>
                     {
                         *all_snapped &= *snapped;
                         bounds.extend(coverage);

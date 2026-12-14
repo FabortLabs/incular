@@ -14,13 +14,14 @@ struct Out {
     @location(1) rect: vec4<f32>,
     @location(2) affine: vec4<f32>,
     @location(3) translation: vec2<f32>,
-    @location(4) surface: vec4<f32>,
+    @location(4) extent: vec2<u32>,
     @location(5) radii: vec4<f32>,
     @location(6) a: vec4<f32>,
     @location(8) gradient: vec4<f32>,
     @location(9) options: vec4<f32>,
     @location(10) gradient_ext: vec4<f32>,
 ) -> Out {
+    let surface = vec2<f32>(extent + vec2(1u));
     var o: Out;
     let axis_x = affine.xy;
     let axis_y = affine.zw;
