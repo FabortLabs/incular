@@ -382,7 +382,7 @@ impl WgpuRenderer {
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         color_view: &wgpu::TextureView,
-        stencil_view: Option<&wgpu::TextureView>,
+        stencil: Option<&StencilPass>,
         batches: BatchSpan<'_>,
         width: u32,
         height: u32,
@@ -395,7 +395,7 @@ impl WgpuRenderer {
         // All windows share this upload batch. Submit it before any draw (or
         // pipeline error), so cached masks cannot be observed before their copy.
         self.shared.flush_glyph_uploads();
-        let stenciled = stencil_view.is_some();
+        let stenciled = stencil.is_some();
         // Fail before opening a profiler query/render pass. Successful lookups
         // below are then cache hits, and a failed contract leaves no open query.
         for batch in batches.iter() {
@@ -507,16 +507,11 @@ impl WgpuRenderer {
                     store: wgpu::StoreOp::Store,
                 },
             })],
-            depth_stencil_attachment: stencil_view.map(|view| {
+            depth_stencil_attachment: stencil.map(|attachment| {
                 wgpu::RenderPassDepthStencilAttachment {
-                    view,
+                    view: &attachment.view,
                     depth_ops: None,
-                    // Every pass clears its clip stencil and no later pass
-                    // reads it: tiled GPUs need not write it back to memory.
-                    stencil_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(0),
-                        store: wgpu::StoreOp::Discard,
-                    }),
+                    stencil_ops: Some(attachment.ops),
                 }
             }),
             timestamp_writes,
