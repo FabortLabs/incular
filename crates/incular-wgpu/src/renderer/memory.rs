@@ -7,7 +7,7 @@ use crate::memory_report::{GpuMemoryEntry, sort_largest_first};
 
 /// Nominal bytes of one clip stencil texel: 1 for `Stencil8`, 4 for the
 /// combined depth-stencil format D3D11 uses (D3D12 also pads `Stencil8` to it).
-const STENCIL_TEXEL_BYTES: u64 = match crate::pipelines::STENCIL_FORMAT {
+pub(super) const STENCIL_TEXEL_BYTES: u64 = match crate::pipelines::STENCIL_FORMAT {
     wgpu::TextureFormat::Stencil8 => 1,
     _ => 4,
 };
@@ -81,6 +81,8 @@ impl WgpuRenderer {
             self.offscreen_target_pool.bytes() as u64,
             self.offscreen_target_pool.len() as u64,
         );
+        let (count, bytes) = self.clip_stacks.usage();
+        push("Cached clip stacks", bytes, count);
         let (stencil_count, stencil_texels) = self.offscreen_stencils.usage();
         push(
             "Offscreen clip stencils",
@@ -221,6 +223,8 @@ impl WgpuRenderer {
         let (_, stencil_texels) = self.offscreen_stencils.usage();
         released += (stencil_texels * STENCIL_TEXEL_BYTES) as usize;
         self.offscreen_stencils.clear();
+        released += self.clip_stacks.usage().1 as usize;
+        self.clip_stacks = Default::default();
         if self.window_gpu.stencil.take().is_some() {
             released += self.config.width as usize
                 * self.config.height as usize

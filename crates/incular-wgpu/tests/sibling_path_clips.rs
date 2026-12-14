@@ -202,6 +202,7 @@ fn unchanged_complex_mask_keeps_coverage_but_not_content() {
         warm += draws;
         // An opaque repaint inside the solid center forces the ordinary
         // increment/decrement path without changing a pixel.
+        oracle.trim_idle();
         let (expected, reference_draws) = render(&mut oracle, &clipped(&path, 0., i * 12, true));
         assert_eq!(reference_draws, 2);
         assert!(pixels != initial && pixels == expected);
@@ -258,4 +259,237 @@ fn coverage_follows_the_window_attachment_and_parent_scissor() {
     assert!(warm == whole && draws == 0);
     let (fresh, draws) = render(&mut a, &full);
     assert!(fresh == whole && draws == 1);
+}
+
+fn stack_scene(path: &Arc<Path>, value: u8, shift: f32, effect: bool, count: usize) -> DisplayList {
+    use incular_rendering::{GaussianBlur, LayerId, RRect, TileMode};
+    let mut list = DisplayList::new();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(128., 128.));
+    let paint = |r, g| PaintCommand::Rect {
+        rect: bounds,
+        color: Color::rgba(r, g, 91, 140),
+    };
+    if effect {
+        list.push(PaintCommand::PushBlur {
+            layer: LayerId::canvas_group(3),
+            blur: GaussianBlur::uniform(1.5),
+            profile: Default::default(),
+            tile_mode: TileMode::Decal,
+            sample_bounds: None,
+            placement: None,
+            generation: u64::from(value),
+            bounds,
+        });
+    }
+    let push = |fill_rule| PaintCommand::PushClipPath {
+        path: path.clone(),
+        fill_rule,
+        coverage: ClipCoverage::HardEdge,
+        isolation: None,
+    };
+    list.push(push(FillRule::NonZero));
+    list.push(paint(value, 10));
+    list.push(PaintCommand::PushClipRRect {
+        rrect: RRect::uniform(bounds, 58.),
+        coverage: ClipCoverage::HardEdge,
+        isolation: None,
+    });
+    list.push(PaintCommand::PushTransform {
+        transform: Transform::translation(Offset::new(shift, 4.)),
+    });
+    list.push(push(FillRule::EvenOdd));
+    list.push(PaintCommand::PushClipRRect {
+        rrect: RRect::uniform(
+            Rect::from_origin_size(Offset::new(21.3, 21.6), Size::new(84., 83.)),
+            33.,
+        ),
+        coverage: ClipCoverage::AntiAlias,
+        isolation: None,
+    });
+    list.push(paint(70, value));
+    list.push(PaintCommand::PopClip);
+    list.push(PaintCommand::PopClip);
+    list.push(PaintCommand::PopTransform);
+    list.push(PaintCommand::PopClip);
+    list.push(paint(value, 160));
+    list.push(PaintCommand::PopClip);
+    for i in 0..count {
+        list.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(-17.5 + i as f32, 1.)),
+        });
+        list.push(push(FillRule::NonZero));
+        list.push(paint(value, 250));
+        list.push(PaintCommand::PopClip);
+        list.push(PaintCommand::PopTransform);
+    }
+    if effect {
+        list.push(PaintCommand::PopEffect);
+    }
+    list
+}
+
+#[test]
+fn nested_and_independent_stacks_restore_in_order_on_window_and_blur_source() {
+    let (Some(mut gpu), Some(mut oracle)) = (renderer(), renderer()) else {
+        return;
+    };
+    let path = complex_path();
+    for effect in [false, true] {
+        gpu.trim_idle();
+        let mut last = None;
+        for (i, expected) in [8, 5, 0, 0, 3, 0].into_iter().enumerate() {
+            let list = stack_scene(
+                &path,
+                (i + 1) as u8 * 30,
+                if i == 4 { 12. } else { 5.5 },
+                effect,
+                1,
+            );
+            let (pixels, draws) = render(&mut gpu, &list);
+            oracle.trim_idle();
+            let (reference, cold) = render(&mut oracle, &list);
+            assert_eq!(cold, 8);
+            assert!(reference == pixels && last.as_ref() != Some(&pixels));
+            assert_eq!(draws, expected, "effect={effect}, frame={i}");
+            last = Some(pixels);
+        }
+        let (count, bytes) = retained(&gpu);
+        assert_eq!(count, 3);
+        assert!(bytes >= count * u64::from(SIDE).pow(2));
+        assert!(gpu.shared_context().trim_memory_pressure([&mut gpu]));
+        assert_eq!(retained(&gpu), (0, 0));
+        let list = stack_scene(&path, 180, 5.5, effect, 1);
+        let (fresh, draws) = render(&mut gpu, &list);
+        assert!(Some(fresh) == last && draws == 8);
+    }
+}
+
+fn retained(gpu: &WgpuRenderer) -> (u64, u64) {
+    gpu.memory_usage()
+        .into_iter()
+        .find(|e| e.name == "Cached clip stacks")
+        .map_or((0, 0), |e| (e.count, e.bytes))
+}
+
+#[test]
+fn cheap_and_highly_alternating_masks_keep_one_pass() {
+    let Some(mut gpu) = renderer() else {
+        return;
+    };
+    for (path, count, expected) in [
+        (Arc::new(star(Offset::new(50., 50.))), 1, 8),
+        (complex_path(), 16, 38),
+    ] {
+        for i in 1..=3 {
+            let (_, draws) = render(&mut gpu, &stack_scene(&path, i * 10, 5.5, false, count));
+            assert_eq!(draws, expected);
+        }
+    }
+    assert_eq!(gpu.counters().clip_stack_extra_passes, 0);
+    assert_eq!(gpu.counters().clip_stack_allocations, 0);
+}
+
+#[test]
+fn scissor_resize_and_eviction_never_restore_other_coverage() {
+    let (Some(mut gpu), Some(mut oracle)) = (renderer(), renderer()) else {
+        return;
+    };
+    let path = complex_path();
+    for x in 0..20 {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushClip {
+            rect: Rect::from_origin_size(Offset::ZERO, Size::new(64. + x as f32, 128.)),
+        });
+        list.extend_from(&clipped(&path, 0., 100, true));
+        list.push(PaintCommand::PopClip);
+        let (expected, _) = render(&mut oracle, &list);
+        for masks in [2, 1, 0] {
+            let (pixels, draws) = render(&mut gpu, &list);
+            assert!(pixels == expected);
+            assert_eq!(draws, masks);
+        }
+    }
+    assert_eq!(retained(&gpu).0, 16);
+    gpu.resize(PhysicalSize::new(115, 109));
+    assert_eq!(retained(&gpu), (0, 0));
+    oracle.resize(PhysicalSize::new(115, 109));
+    let list = clipped(&path, 0., 100, true);
+    let (expected, _) = render(&mut oracle, &list);
+    for masks in [2, 1, 0] {
+        let (pixels, draws) = render(&mut gpu, &list);
+        assert!(pixels == expected);
+        assert_eq!(draws, masks);
+    }
+}
+
+#[test]
+fn destination_segments_load_the_same_open_mask() {
+    use incular_rendering::{BlendMode, LayerId};
+    let (Some(mut gpu), Some(mut oracle)) = (renderer(), renderer()) else {
+        return;
+    };
+    let path = complex_path();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(128., 128.));
+    for i in 1..=4u8 {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::PushClipPath {
+            path: path.clone(),
+            fill_rule: FillRule::EvenOdd,
+            coverage: ClipCoverage::HardEdge,
+            isolation: None,
+        });
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color: Color::rgba(200, 180, i * 60, 255),
+        });
+        list.push(PaintCommand::PushBlend {
+            layer: LayerId::canvas_group(1),
+            mode: BlendMode::Multiply,
+            generation: u64::from(i),
+            bounds,
+        });
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color: Color::rgba(190, i * 50, 255, 200),
+        });
+        list.push(PaintCommand::PopEffect);
+        list.push(PaintCommand::Rect {
+            rect: bounds,
+            color: Color::rgba(90, 70, i * 40, 100),
+        });
+        list.push(PaintCommand::PopClip);
+        let (pixels, draws) = render(&mut gpu, &list);
+        oracle.trim_idle();
+        let (expected, cold) = render(&mut oracle, &list);
+        assert!(pixels == expected && cold > 0);
+        if i > 1 {
+            assert_eq!(draws, 0);
+        }
+    }
+    assert!(gpu.counters().clip_stack_hits >= 3);
+}
+
+#[test]
+fn capture_only_stacks_survive_another_tree_and_crop_without_sharing_color() {
+    let (Some(mut gpu), Some(mut oracle)) = (renderer(), renderer()) else {
+        return;
+    };
+    let path = complex_path();
+    for (i, left) in [0., 0., 0., 3.25, 0.].into_iter().enumerate() {
+        let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(128., 128.));
+        let crop = Rect::from_origin_size(Offset::new(left, 0.), Size::new(119., 119.));
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let picture = tree.create_picture(stack_scene(&path, i as u8 * 50, 5.5, false, 1), bounds);
+        tree.set_children(root, vec![picture]);
+        tree.set_root(root);
+        let scene = tree.record_offset_layer_for_image(root, crop, 1.).unwrap();
+        let before = gpu.counters().stencil_mask_draws;
+        let pixels = gpu.capture_layer_image(&scene).unwrap();
+        oracle.trim_idle();
+        let reference = oracle.capture_layer_image(&scene).unwrap();
+        assert!(reference.rgba8 == pixels.rgba8);
+        let warm = gpu.counters().stencil_mask_draws == before;
+        assert_eq!(warm, i == 2 || i == 4);
+    }
 }

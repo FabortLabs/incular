@@ -99,7 +99,7 @@ impl WgpuRenderer {
         if created {
             self.counters.offscreen_stencil_texture_creations += 1;
         }
-        Some(StencilPass::transient(view))
+        Some(StencilPass::transient(view, [width, height]))
     }
 
     pub(super) fn create_composite_bind_group(

@@ -1163,6 +1163,7 @@ impl WgpuRenderer {
                 .evict_unused(self.counters.frames, OFFSCREEN_POOL_MAX_UNUSED_FRAMES);
             self.offscreen_stencils
                 .evict_unused(self.counters.frames, OFFSCREEN_STENCIL_MAX_UNUSED_FRAMES);
+            self.clip_stacks.expire(self.counters.frames);
             self.evict_unused_destination_targets();
             self.trim_instance_staging();
             self.picture_batches.end_frame(self.counters.frames);
@@ -1189,6 +1190,7 @@ impl WgpuRenderer {
             rounded_rect_instances: rounded as u32 + stencil_masks as u32,
             path_draws: path_draws_this_frame as u32,
             render_passes: 1
+                + (after.clip_stack_extra_passes - before.clip_stack_extra_passes) as u32
                 + (after.offscreen_render_passes - before.offscreen_render_passes) as u32
                 + (after.surface_present_conversion_passes
                     - before.surface_present_conversion_passes) as u32,

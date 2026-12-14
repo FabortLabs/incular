@@ -224,6 +224,12 @@ pub struct GpuCounters {
     pub clip_path_pushes: u64,
     pub clip_pops: u64,
     pub stencil_mask_draws: u64,
+    /// Content runs that loaded a complete previously rasterized stencil stack.
+    pub clip_stack_hits: u64,
+    /// Additional color passes used to switch immutable stencil stacks.
+    pub clip_stack_extra_passes: u64,
+    /// Dedicated depth/stencil attachments allocated for complex clip stacks.
+    pub clip_stack_allocations: u64,
     pub stencil_depth_max: u64,
     pub clip_culled_draws: u64,
     pub offscreen_group_cache_hits: u64,
