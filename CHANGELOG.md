@@ -13,6 +13,10 @@ a version and date when publishing.
 - Retained affine subtrees can rotate, scale, reflect and shear through GPU
   transform tables without re-uploading geometry. Custom renderers reading
   scene slots should use `SlotTable::placement` rather than just the offset.
+- Text layout no longer formats a debug label for every call it records for
+  recursion reports; the label is built only when a report is written.
+  Relaying out 1,000 labels after a window resize runs about 9% fewer
+  instructions.
 - The wgpu compositor skips isolated opacity textures for disjoint solid
   spans, including translucent colors, hard clips and eligible antialiased
   edges. Nested byte-opacity groups with the same extent can share a single
