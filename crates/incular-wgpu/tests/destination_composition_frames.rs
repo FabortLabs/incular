@@ -549,3 +549,193 @@ fn disjoint_opacity_falls_back_for_unproven_coverage_and_non_byte_alpha() {
         assert_eq!(capture.rgba8, reference.rgba8, "case {case}");
     }
 }
+
+fn blur_panels(out: &mut DisplayList, base: u32, right: f32) {
+    for (id, left) in [(1, 0.), (2, right)] {
+        let bounds = rect(left, 0., 24., 36.);
+        out.push(PaintCommand::PushClip { rect: bounds });
+        out.push(PaintCommand::PushBackdropFilter {
+            layer: LayerId::canvas_group(base + id),
+            blur: GaussianBlur::uniform(3.),
+            blend_mode: BlendMode::SrcOver,
+            enabled: true,
+            stage: None,
+            matrix: None,
+            image_filter: None,
+            backdrop_key: None,
+            generation: 0,
+            bounds,
+        });
+        out.push(PaintCommand::PopEffect);
+        out.push(PaintCommand::PopClip);
+    }
+}
+
+#[test]
+fn blur_invalidates_only_inputs_touched_by_moving_icons_and_nested_masks() {
+    use incular_rendering::{Brush, FillRule, Path};
+
+    let Some(mut gpu) = renderer(148, 36) else {
+        return;
+    };
+    let mut icon = Path::builder();
+    icon.move_to(Offset::new(0., 0.))
+        .line_to(Offset::new(12., 0.))
+        .line_to(Offset::new(12., 16.))
+        .line_to(Offset::new(6., 9.))
+        .line_to(Offset::new(0., 16.))
+        .close();
+    let icon = Arc::new(icon.build());
+    let scene = |positions: &[f32], masked, soft_radius: Option<f32>, base: u32| {
+        let mut out = list([fill(rect(0., 0., 148., 36.), Color::BLACK)]);
+        for &at in positions {
+            out.push(PaintCommand::PushTransform {
+                transform: Transform::translation(Offset::new(at, 10.)),
+            });
+            if let Some(radius) = soft_radius {
+                out.push(PaintCommand::PushClipRRect {
+                    rrect: RRect::uniform(rect(0., 0., 12., 16.), radius),
+                    coverage: ClipCoverage::AntiAlias,
+                    isolation: None,
+                });
+            }
+            if masked {
+                out.push(PaintCommand::PushClipRRect {
+                    rrect: RRect::uniform(rect(0., 0., 12., 16.), 4.),
+                    coverage: ClipCoverage::HardEdge,
+                    isolation: None,
+                });
+                out.push(PaintCommand::PushClipPath {
+                    path: icon.clone(),
+                    coverage: ClipCoverage::HardEdge,
+                    fill_rule: FillRule::NonZero,
+                    isolation: None,
+                });
+                out.push(fill(rect(0., 0., 12., 16.), Color::WHITE));
+                out.push(PaintCommand::PopClip);
+                out.push(PaintCommand::PopClip);
+            } else {
+                out.push(PaintCommand::FillPath {
+                    path: icon.clone(),
+                    brush: Brush::Solid(Color::WHITE),
+                    fill_rule: FillRule::NonZero,
+                });
+            }
+            if soft_radius.is_some() {
+                out.push(PaintCommand::PopClip);
+            }
+            out.push(PaintCommand::PopTransform);
+        }
+        blur_panels(&mut out, base, 124.);
+        out
+    };
+    let mut reference = renderer(148, 36).unwrap();
+    let mut base = 0;
+    for masked in [false, true] {
+        let original = frame(&mut gpu, &scene(&[5., 60.], masked, None, 0));
+        assert!(pixel(&original, 5, 16)[0] > 0);
+        // Each 24px panel reads a 9px halo. At x=33 the icon
+        // just clears the left input but still falls within the 3px
+        // conservative mesh pad. Append, remove and reorder siblings too.
+        for (positions, misses) in [
+            (&[5., 80.][..], 0),
+            (&[5., 25.], 1),
+            (&[5., 130.], 2),
+            (&[5., 133.], 1),
+            (&[5., 60.], 1),
+            (&[5.], 0),
+            (&[80., 5.], 0),
+            (&[5., 80.], 0),
+            (&[5., 37.], 0),
+            (&[5., 36.], 1),
+            (&[5., 33.], 1),
+            (&[5., 32.], 1),
+            (&[5.], 1),
+        ] {
+            let current = scene(positions, masked, None, 0);
+            let before = gpu.counters();
+            let actual = frame(&mut gpu, &current);
+            let after = gpu.counters();
+            let rendered = after.backdrop_results_rendered - before.backdrop_results_rendered;
+            let reused = after.backdrop_results_reused - before.backdrop_results_reused;
+            let captures = after.backdrop_capture_texels - before.backdrop_capture_texels;
+            let h = after.blur_horizontal_passes - before.blur_horizontal_passes;
+            let v = after.blur_vertical_passes - before.blur_vertical_passes;
+            assert_eq!(
+                (rendered, reused, h, v, captures),
+                (misses, 2 - misses, misses, misses, misses * 33 * 36),
+                "{positions:?} masked={masked}"
+            );
+            if masked {
+                assert!(after.stencil_mask_draws - before.stencil_mask_draws >= 4);
+            } else if positions.len() == 2 {
+                assert!(after.path_instances_merged > before.path_instances_merged);
+            }
+            // Fresh layer IDs force both reference filters to run.
+            base += 2;
+            let cold = frame(&mut reference, &scene(positions, masked, None, base));
+            assert!(actual.rgba8 == cold.rgba8, "{positions:?} masked={masked}");
+            if positions == [5., 25.] {
+                assert_ne!(pixel(&original, 23, 15), pixel(&actual, 23, 15));
+            }
+        }
+    }
+    // The same scissor and soft index need not mean the same curve.
+    let shallow = frame(&mut gpu, &scene(&[5.], false, Some(1.), 0));
+    let before = gpu.counters();
+    let round = frame(&mut gpu, &scene(&[5.], false, Some(6.), 0));
+    assert_eq!(
+        gpu.counters().backdrop_results_rendered - before.backdrop_results_rendered,
+        1
+    );
+    assert!(shallow.rgba8 != round.rgba8);
+    assert!(round.rgba8 == frame(&mut reference, &scene(&[5.], false, Some(6.), base + 2)).rgba8);
+}
+
+#[test]
+fn backdrop_dependencies_propagate_and_unbounded_meshes_stay_conservative() {
+    use incular_rendering::{Brush, FillRule, Path};
+    let Some(mut gpu) = renderer(148, 36) else {
+        return;
+    };
+    let mut path = Path::builder();
+    path.move_to(Offset::new(0., 0.))
+        .line_to(Offset::new(12., 0.))
+        .line_to(Offset::new(6., 8.))
+        .line_to(Offset::new(12., 20.))
+        .line_to(Offset::new(0., 20.))
+        .close();
+    let path = Arc::new(path.build());
+    let scene = |x, skew, base| {
+        let mut out = list([
+            fill(rect(0., 0., 148., 36.), Color::BLACK),
+            PaintCommand::PushTransform {
+                transform: Transform::translation(Offset::new(x, 8.))
+                    .then(Transform::skew(skew, 0.)),
+            },
+            PaintCommand::FillPath {
+                path: path.clone(),
+                brush: Brush::Solid(Color::WHITE),
+                fill_rule: FillRule::NonZero,
+            },
+            PaintCommand::PopTransform,
+        ]);
+        blur_panels(&mut out, base, 30.);
+        out
+    };
+    // The second input starts at 21. Even with padding the icon at
+    // x=5 stops at 20. Only the first output can affect the second.
+    for (start, end, skew) in [(0., 5., 0.), (85., 95., 0.2)] {
+        frame(&mut gpu, &scene(start, skew, 0));
+        let before = gpu.counters();
+        let changed = frame(&mut gpu, &scene(end, skew, 0));
+        // A skew stretches the mesh AA fringe, so even a distant
+        // icon with that transform cannot be rejected by this proof.
+        assert_eq!(
+            gpu.counters().backdrop_results_rendered - before.backdrop_results_rendered,
+            2
+        );
+        let cold = frame(&mut gpu, &scene(end, skew, 10));
+        assert!(changed.rgba8 == cold.rgba8);
+    }
+}

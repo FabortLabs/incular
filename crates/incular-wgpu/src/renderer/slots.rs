@@ -241,6 +241,17 @@ impl SlotFrame {
         start as u32..end as u32
     }
 
+    /// A backdrop sees the shader's placement, not just the slot number
+    /// in a retained instance. Animations also read the clock in slot zero.
+    pub(super) fn hash_placement(&self, slot: u32, hash: &mut impl std::hash::Hasher) {
+        if let Some(entry) = self.next.get(slot as usize) {
+            hash.write(bytemuck::bytes_of(entry));
+            if entry.now[3] != 0. {
+                hash.write(bytemuck::bytes_of(&self.next[0]));
+            }
+        }
+    }
+
     /// Writes the frame time into slot zero while some slot animates.
     fn stamp_time(&mut self, now: Instant) {
         if let (Some(epoch), Some(scene)) = (self.epoch, self.next.first_mut()) {

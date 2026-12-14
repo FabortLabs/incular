@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Backdrop blurs now reuse unchanged panels when paths or hard clip masks
+  move outside their sampling regions. Changes inside the blur halo or to
+  a sampled soft clip still refresh the affected panel.
+
 - Picture repaints, fades and filter adjustments no longer rebuild unchanged
   annotation geometry. Moving and clipping annotated content still updates
   its hit regions, including translations driven by compositor slots.

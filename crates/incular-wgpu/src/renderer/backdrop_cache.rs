@@ -13,10 +13,10 @@
 //! the identity of every texture it samples. Images and gradients are
 //! immutable under their ids, glyph pages under their generation, and
 //! retained layer textures under the revision stamped when they were
-//! rendered. Clip masks are always included, since a mask anywhere changes
-//! what later draws cover. A draw entirely outside the pixels the stage
-//! reads cannot change them and is left out, which is what lets a small
-//! animation elsewhere in the window leave the glass above it alone.
+//! rendered. Stencil writes are pixel-local: each draw names its own
+//! stencil reference, so only writes reaching the input can affect it.
+//! A draw entirely outside the input cannot change it, which lets a
+//! small animation elsewhere leave the glass above it alone.
 
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
@@ -28,6 +28,7 @@ use super::*;
 /// Device pixels added around a draw's computed bounds: the analytic edge
 /// ramp of a rounded rectangle and float rounding both stay inside it.
 const BOUNDS_PAD: f32 = 3.;
+const _: () = assert!(BOUNDS_PAD >= PATH_FRINGE);
 
 /// What the destination path does at one `Backdrop` batch.
 #[derive(Clone, Copy, Debug)]
@@ -66,6 +67,17 @@ impl WgpuRenderer {
             return Vec::new();
         }
         let glyph_generations = self.glyph_page_generations(batches);
+        // Soft clip indices are local to this lowering. Include the table
+        // once by digest for draws using it: identical scissors can hide
+        // different clip curves, parents, or analytic scan data.
+        #[cfg(not(incular_d3d11))]
+        let soft_clips = {
+            let mut hash = DefaultHasher::new();
+            hash.write(bytemuck::cast_slice(&self.soft_clips));
+            hash.finish()
+        };
+        #[cfg(incular_d3d11)]
+        let soft_clips = 0;
         // Signatures of the stages planned so far: a later stage reading
         // an earlier one's composite depends on what that stage shows.
         let mut signatures = HashMap::new();
@@ -109,6 +121,7 @@ impl WgpuRenderer {
                 scale,
                 width,
                 height,
+                soft_clips,
                 signatures: &signatures,
                 glyph_generations: &glyph_generations,
             };
@@ -190,16 +203,31 @@ impl WgpuRenderer {
         source: &BackdropSource<'_>,
     ) {
         let region = source.region;
+        let batch_header = |kind, clip| Header {
+            kind,
+            clip,
+            soft_clips: source.soft_clips,
+            written: false,
+        };
         // A draw is confined to its clip's scissor.
         let visible = |clip: ClipState| {
             clip_device_region(clip, source.scale, source.width, source.height)
                 .is_some_and(|scissor| pixel_rects_touch(scissor, region))
         };
+        // Use the same device-space proof as draw reordering. A slot can
+        // move after lowering; absent bounds and non-finite placements
+        // must likewise remain in the signature.
+        let path_touches = |key, instance: &GpuPathInstance| {
+            instance.slot != 0
+                || self.path_paint_bounds(key, instance).is_none_or(|bounds| {
+                    !bounds.iter().all(|v| v.is_finite()) || bounds_touch(bounds, region)
+                })
+        };
         match batch {
             DrawBatch::Rectangles {
                 clip, instances, ..
             } if visible(*clip) => {
-                let mut header = Header::new(0, *clip);
+                let mut header = batch_header(0, *clip);
                 for instance in instances {
                     let rect = instance.rect;
                     let bounds = [
@@ -226,7 +254,7 @@ impl WgpuRenderer {
                 instances,
                 ..
             } if visible(*clip) => {
-                let mut header = Header::new(1, *clip);
+                let mut header = batch_header(1, *clip);
                 for instance in instances {
                     let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
@@ -247,7 +275,7 @@ impl WgpuRenderer {
                 filter,
                 ..
             } if visible(*clip) => {
-                let mut header = Header::new(2, *clip);
+                let mut header = batch_header(2, *clip);
                 for instance in instances {
                     let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
@@ -269,7 +297,7 @@ impl WgpuRenderer {
                 instances,
                 ..
             } if visible(*clip) => {
-                let mut header = Header::new(3, *clip);
+                let mut header = batch_header(3, *clip);
                 for instance in instances {
                     let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
                     if bounds_touch(bounds, region) {
@@ -280,7 +308,6 @@ impl WgpuRenderer {
                     }
                 }
             }
-            // A path's extent is not known here: it always counts.
             DrawBatch::Path {
                 clip,
                 key,
@@ -290,27 +317,42 @@ impl WgpuRenderer {
                 filter,
                 ..
             } if visible(*clip) => {
-                Header::new(4, *clip).write(hasher);
-                key.hash(hasher);
-                gradient.hash(hasher);
-                filter.is_some().hash(hasher);
-                if let Some(filter) = filter {
-                    filter.coverage_blend.hash(hasher);
-                    filter.alpha_only.hash(hasher);
-                    hasher.write(bytemuck::bytes_of(&filter.params));
+                // A single instanced draw can span several glass panels.
+                let mut header = batch_header(4, *clip);
+                for item in std::iter::once(instance).chain(more) {
+                    if filter.is_none() && !path_touches(*key, item) {
+                        continue;
+                    }
+                    if header.write(hasher) {
+                        key.hash(hasher);
+                        gradient.hash(hasher);
+                        filter.is_some().hash(hasher);
+                        if let Some(filter) = filter {
+                            filter.coverage_blend.hash(hasher);
+                            filter.alpha_only.hash(hasher);
+                            hasher.write(bytemuck::bytes_of(&filter.params));
+                        }
+                    }
+                    hasher.write(bytemuck::bytes_of(item));
+                    if item.slot != 0 {
+                        self.slots.hash_placement(item.slot, hasher);
+                    }
                 }
-                hasher.write(bytemuck::bytes_of(instance));
-                hasher.write(bytemuck::cast_slice(more));
             }
-            // A mask changes what every draw up to its pop covers.
             DrawBatch::StencilRRect {
                 clip,
                 instance,
                 increment,
-            } => {
-                Header::new(5, *clip).write(hasher);
-                increment.hash(hasher);
-                hasher.write(bytemuck::bytes_of(instance));
+            } if visible(*clip) => {
+                let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
+                if instance.slot != 0
+                    || !bounds.iter().all(|v| v.is_finite())
+                    || bounds_touch(bounds, region)
+                {
+                    batch_header(5, *clip).write(hasher);
+                    increment.hash(hasher);
+                    hasher.write(bytemuck::bytes_of(instance));
+                }
             }
             DrawBatch::StencilPath {
                 clip,
@@ -318,19 +360,24 @@ impl WgpuRenderer {
                 instance,
                 more,
                 increment,
-            } => {
-                Header::new(6, *clip).write(hasher);
-                increment.hash(hasher);
-                key.hash(hasher);
-                hasher.write(bytemuck::bytes_of(instance));
-                hasher.write(bytemuck::cast_slice(more));
+            } if visible(*clip) => {
+                let mut header = batch_header(6, *clip);
+                for item in std::iter::once(instance).chain(more) {
+                    if path_touches(*key, item) {
+                        if header.write(hasher) {
+                            increment.hash(hasher);
+                            key.hash(hasher);
+                        }
+                        hasher.write(bytemuck::bytes_of(item));
+                    }
+                }
             }
             DrawBatch::Offscreen {
                 clip,
                 layer,
                 instance,
             } if visible(*clip) && composite_touches(instance, source) => {
-                Header::new(7, *clip).write(hasher);
+                batch_header(7, *clip).write(hasher);
                 layer.hash(hasher);
                 self.offscreen_cache
                     .get(layer)
@@ -343,7 +390,7 @@ impl WgpuRenderer {
                 key,
                 instance,
             } if visible(*clip) && composite_touches(instance, source) => {
-                Header::new(11, *clip).write(hasher);
+                batch_header(11, *clip).write(hasher);
                 key.hash(hasher);
                 self.retained_layer_images
                     .get(key)
@@ -356,7 +403,7 @@ impl WgpuRenderer {
                 layer,
                 instance,
             } if visible(*clip) && composite_touches(instance, source) => {
-                Header::new(8, *clip).write(hasher);
+                batch_header(8, *clip).write(hasher);
                 layer.hash(hasher);
                 // A stage of this target shows what its signature names,
                 // whether or not it runs this frame.
@@ -373,7 +420,7 @@ impl WgpuRenderer {
                 layer,
                 instance,
             } if visible(*clip) && composite_touches(instance, source) => {
-                Header::new(9, *clip).write(hasher);
+                batch_header(9, *clip).write(hasher);
                 layer.hash(hasher);
                 self.effect_cache
                     .get(layer)
@@ -389,7 +436,7 @@ impl WgpuRenderer {
                 mode,
                 instance,
             } if visible(*clip) && composite_touches(instance, source) => {
-                Header::new(10, *clip).write(hasher);
+                batch_header(10, *clip).write(hasher);
                 layer.hash(hasher);
                 mode.code().hash(hasher);
                 match blend_source {
@@ -426,6 +473,7 @@ struct BackdropSource<'a> {
     scale: f32,
     width: u32,
     height: u32,
+    soft_clips: u64,
     signatures: &'a HashMap<incular_painting::LayerId, u64>,
     glyph_generations: &'a HashMap<u16, Option<u64>>,
 }
@@ -435,18 +483,11 @@ struct BackdropSource<'a> {
 struct Header {
     kind: u8,
     clip: ClipState,
+    soft_clips: u64,
     written: bool,
 }
 
 impl Header {
-    const fn new(kind: u8, clip: ClipState) -> Self {
-        Self {
-            kind,
-            clip,
-            written: false,
-        }
-    }
-
     /// Writes the header once; true the time it is written.
     fn write(&mut self, hasher: &mut DefaultHasher) -> bool {
         if self.written {
@@ -455,6 +496,11 @@ impl Header {
         self.written = true;
         self.kind.hash(hasher);
         hash_clip(hasher, self.clip);
+        let soft = self.clip.soft_index();
+        soft.hash(hasher);
+        if soft != 0 {
+            self.soft_clips.hash(hasher);
+        }
         true
     }
 }
