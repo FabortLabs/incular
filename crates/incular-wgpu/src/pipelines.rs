@@ -537,6 +537,8 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) gradient_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) gradient_sampler: wgpu::Sampler,
     pub(crate) solid_gradient: GpuGradient,
+    #[cfg(not(incular_d3d11))]
+    pub(crate) opacity_ramp: GpuGradient,
     pub(crate) atlas_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) atlas_sampler: wgpu::Sampler,
     pub(crate) image_bind_group_layout: wgpu::BindGroupLayout,
@@ -1726,6 +1728,15 @@ pub(crate) async fn create_shared_pipeline_resources(
         gradient_bind_group_layout,
         gradient_sampler,
         solid_gradient,
+        #[cfg(not(incular_d3d11))]
+        opacity_ramp: create_gradient_resource(
+            device,
+            queue,
+            &composite_bind_group_layout,
+            &composite_sampler,
+            &std::array::from_fn::<_, 256, _>(|i| [i as u8; 4]),
+            [256, 1],
+        ),
         atlas_bind_group_layout,
         atlas_sampler,
         image_bind_group_layout,

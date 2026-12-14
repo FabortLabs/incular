@@ -269,10 +269,19 @@ impl WgpuRenderer {
                 } if *clip != ClipState::Empty => {
                     // Preserve the clipped snapshot origin and size from frame.rs.
                     let mut quad = *instance;
-                    quad.options[3] = SOLID_RECT_RESTORE;
-                    for &[x, y, w, h, rgb] in rects.iter() {
+                    let precise = instance.options[3] == PRECISE_OPACITY_RESTORE;
+                    for &[x, y, w, h, rgb, a] in rects.iter() {
                         quad.rect = [x, y, w, h];
-                        quad.options[0] = rgb;
+                        if precise {
+                            quad.options[3] = SOLID_RECT_RESTORE;
+                            quad.options[0] = rgb;
+                            quad.color[2] = a;
+                        } else {
+                            // Exact centers in the shared 256-texel UNORM8 ramp.
+                            quad.options = [3., 0., 0., 0.];
+                            let [r, g, b, _] = (rgb as u32).to_le_bytes();
+                            quad.color = [r, g, b, a as u8].map(|v| (f32::from(v) + 0.5) / 256.);
+                        }
                         streams[5].extend_from_slice(bytemuck::bytes_of(&quad));
                     }
                 }
@@ -450,6 +459,11 @@ impl WgpuRenderer {
                 | DrawBatch::Filtered { .. }
                 | DrawBatch::Shadow { .. } => &self.composite_pipeline,
                 DrawBatch::Blend { .. } if batch_reads_destination(batch) => &self.blend_pipeline,
+                #[cfg(not(incular_d3d11))]
+                DrawBatch::Blend {
+                    source: BlendSource::SolidRects(_),
+                    ..
+                } => &self.composite_pipeline,
                 DrawBatch::Blend { mode, .. } => {
                     let Some(pipeline) = self
                         .fixed_blend_pipelines
@@ -1018,6 +1032,31 @@ impl WgpuRenderer {
                     let count = source.instance_count();
                     composite_offset +=
                         (count * std::mem::size_of::<GpuCompositeInstance>()) as u64;
+                    #[cfg(not(incular_d3d11))]
+                    if matches!(source, BlendSource::SolidRects(_))
+                        && !batch_reads_destination(batch)
+                    {
+                        pass.set_pipeline(self.composite_pipeline.get_for(stenciled)?);
+                        pass.set_bind_group(0, &self.opacity_ramp.bind_group, &[]);
+                        pass.set_bind_group(
+                            1,
+                            &clip_bindings.group,
+                            &[clip.soft_index() * clip_bindings.stride],
+                        );
+                        if !quad_bound {
+                            quad_bound = true;
+                            pass.set_vertex_buffer(0, self.mesh.slice(..));
+                        }
+                        pass.set_vertex_buffer(
+                            1,
+                            self.composite_instances.slice(start..composite_offset),
+                        );
+                        pass.draw(0..6, 0..count as u32);
+                        self.counters.opacity_disjoint_rect_folds += 1;
+                        self.counters.draw_breakdown.layers += 1;
+                        draw_calls += 1;
+                        continue;
+                    }
                     let frame = self.counters.frames;
                     let (source_bind_group, source_view) = match source {
                         #[cfg(not(incular_d3d11))]
@@ -1111,10 +1150,14 @@ impl WgpuRenderer {
                     );
                     pass.draw(0..6, 0..count as u32);
                     if instance.options[3] == PRECISE_OPACITY_RESTORE {
-                        if count == 1 {
-                            self.counters.offscreen_composite_draws += 1;
-                        } else {
+                        #[cfg(not(incular_d3d11))]
+                        let direct = matches!(source, BlendSource::SolidRects(_));
+                        #[cfg(incular_d3d11)]
+                        let direct = false;
+                        if direct {
                             self.counters.opacity_disjoint_rect_folds += 1;
+                        } else {
+                            self.counters.offscreen_composite_draws += 1;
                         }
                     } else {
                         self.counters.blend_destination_read_draws += 1;

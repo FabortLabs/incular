@@ -247,8 +247,10 @@ pub struct GpuCounters {
     /// Opacity layers drawn by fading their single image directly instead of
     /// through an isolated group texture.
     pub opacity_content_folds: u64,
-    /// Multi-rectangle byte-opacity groups drawn without a source target.
+    /// Opacity groups restored from disjoint spans without a source target.
     pub opacity_disjoint_rect_folds: u64,
+    /// Nested byte-opacity targets eliminated while lowering a new scene.
+    pub opacity_nested_folds: u64,
     /// Frames drawn from the batches of an earlier frame: the scene only
     /// moved or faded slots, so only the slot table was rewritten.
     pub slot_table_frames: u64,

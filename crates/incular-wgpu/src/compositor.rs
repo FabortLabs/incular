@@ -265,6 +265,14 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
 /// Whether a lowered batch must run on the destination-reading path.
 pub(crate) fn batch_reads_destination(batch: &DrawBatch) -> bool {
     match batch {
+        // Non-byte opacity uses the ordinary premultiplied composite
+        // pipeline, including its own analytic clip coverage.
+        #[cfg(not(incular_d3d11))]
+        DrawBatch::Blend {
+            source: BlendSource::SolidRects(_),
+            instance,
+            ..
+        } => instance.options[3] == PRECISE_OPACITY_RESTORE,
         // A fractional clip interpolates the blended result against the
         // old destination. Multiplying just the source cannot express that
         // for fixed-function modes such as Source or Clear.

@@ -68,9 +68,9 @@ pub(crate) enum BlendSource {
     /// The layer's effect texture (`effect_cache`): a shader-mask fill,
     /// blended over the group being painted.
     Effect,
-    /// Non-overlapping hard quads with opaque RGB24 instead of a layer texture.
+    /// Disjoint physical spans: NDC rect, packed premultiplied RGB24 and alpha byte.
     #[cfg(not(incular_d3d11))]
-    SolidRects(std::sync::Arc<[[f32; 5]]>),
+    SolidRects(std::sync::Arc<[[f32; 6]]>),
 }
 
 impl BlendSource {

@@ -1909,7 +1909,7 @@ impl WgpuRenderer {
                     if !needs_target_bounds
                         && slot_alpha.is_none()
                         && transform.is_translation()
-                        && let Some(batch) = self.fold_opacity_rects(
+                        && let Some(batch) = self.fold_opacity(
                             LayerGroup {
                                 commands: &commands[start..end],
                                 scale,
@@ -1920,7 +1920,7 @@ impl WgpuRenderer {
                                 translation,
                             },
                             normalized,
-                        )
+                        )?
                     {
                         batches.push(batch);
                         continue;
@@ -3365,7 +3365,7 @@ impl WgpuRenderer {
     }
 
     #[cfg(not(incular_d3d11))]
-    fn precise_opacity_restore(&self, batch: DrawBatch) -> DrawBatch {
+    pub(super) fn precise_opacity_restore(&self, batch: DrawBatch) -> DrawBatch {
         if !matches!(
             self.config.format,
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
