@@ -69,9 +69,10 @@ impl WgpuRenderer {
             {
                 continue;
             }
-            let raster = self
-                .submit_layer_image(image)
-                .map_err(RendererError::RetainedLayerImage)?;
+            let outer = std::mem::replace(&mut self.preparing_nested, true);
+            let result = self.submit_layer_image(image);
+            self.preparing_nested = outer;
+            let raster = result.map_err(RendererError::RetainedLayerImage)?;
             let bind_group =
                 self.create_composite_bind_group(&raster.target, "incular retained layer image");
             self.retained_layer_images.insert(
@@ -135,7 +136,7 @@ impl WgpuRenderer {
                     (-(bottom - top) * ndc_y) as f32,
                 ],
                 uv: [u0, v0, u1, v1],
-                alpha: [self.content_opacity, 0., 0., 0.],
+                alpha: self.content_opacity,
                 color: [0.; 4],
                 options: [0.; 4],
                 clip_rect: [0.; 4],
@@ -155,7 +156,7 @@ impl WgpuRenderer {
                 incular_core::Matrix4::from_affine(place),
                 false,
             )?;
-            instance.alpha[0] = self.content_opacity;
+            instance.alpha = self.content_opacity;
             instance.uv = [0., 0., u, v];
             instance
         };

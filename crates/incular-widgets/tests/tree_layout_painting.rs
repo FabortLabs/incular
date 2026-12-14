@@ -379,6 +379,55 @@ fn affine_transform_uses_inverse_hit_testing_and_transformed_semantics() {
 }
 
 #[test]
+fn affine_tables_follow_updated_hit_testing_and_semantics() {
+    let mut tree = WidgetTree::new();
+    let widget = |matrix| {
+        incular_widgets::Transform::new(
+            matrix,
+            action(Size::new(10., 10.), Color::WHITE, ActionId(1)),
+        )
+        .into()
+    };
+    let root = tree.mount(widget(CoreTransform::IDENTITY)).unwrap();
+    let child = tree.children(root).unwrap()[0];
+    let mut previous = None;
+    for matrix in [
+        CoreTransform::IDENTITY,
+        CoreTransform::scale(2.),
+        CoreTransform::from_coefficients([0., 1., -1., 0., 70., 30.]),
+        CoreTransform::from_coefficients([-2., 0., 0.5, 1., 45., 60.]),
+    ] {
+        tree.update(root, widget(matrix)).unwrap();
+        tree.layout(Constraints::loose(Size::new(100., 100.)))
+            .unwrap();
+        tree.update_compositor(Instant::now()).unwrap();
+        let _scene = tree.paint();
+        tree.update_semantics();
+        let center = matrix.transform_point(Offset::new(5., 5.));
+        assert_eq!(
+            tree.element_for_render(tree.hit_test(center).unwrap()),
+            Some(child)
+        );
+        if let Some(old) = previous
+            && old != Offset::new(5., 5.)
+        {
+            assert!(tree.hit_test(old).is_none());
+        }
+        let semantic = tree
+            .semantic_node_for_element(child)
+            .and_then(|id| tree.semantics().node(id))
+            .unwrap();
+        assert_eq!(
+            semantic.bounds,
+            matrix
+                .try_transform_rect_bbox(Rect::from_origin_size(Offset::ZERO, Size::new(10., 10.)))
+                .unwrap()
+        );
+        previous = Some(center);
+    }
+}
+
+#[test]
 fn fitted_box_scales_hits_into_the_child_coordinate_space() {
     let mut tree = WidgetTree::new();
     let root = tree

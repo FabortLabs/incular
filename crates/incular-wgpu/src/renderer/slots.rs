@@ -1,9 +1,9 @@
 //! Slots on the GPU: draws inside a slot carry its index, and the vertex
 //! shaders move or fade them by the slot table (`slot_table.wgsl`).
 //!
-//! Lowering bakes every draw where the scene's slot entries placed it at
-//! that time, so the table only ever holds the difference to then: zero
-//! after a full lowering. When a later frame brings the same commands with
+//! Lowering bakes the initial placement. Translation and opacity carry
+//! deltas; affine entries replace the whole device matrix. A zero entry
+//! always selects the baked placement. When a later frame brings the same commands with
 //! a different table, the renderer redraws the batches it kept, with only
 //! the table rewritten, as long as every moved slot's content allows that
 //! move ([`SlotReach`]). Otherwise it lowers the scene again.
@@ -14,6 +14,78 @@ use crate::d3d11 as wgpu;
 use crate::pipelines::{GpuSlot, SLOT_TABLE_SLOTS};
 use incular_core::time::{Duration, Instant};
 use incular_painting::{SceneRevision, SlotCurve, SlotEntry, SlotTable};
+
+#[cfg(incular_d3d11)]
+const MAX_PLACEMENTS: usize = SLOT_TABLE_SLOTS;
+#[cfg(not(incular_d3d11))]
+const MAX_PLACEMENTS: usize = 1 << 16;
+
+/// Only the first uniform page is allocated up front. A 1x1 placeholder
+/// keeps the bind group valid until the first overflow. Four integer
+/// texels preserve one matrix entry bit for bit, including on WebGL2.
+#[cfg(not(incular_d3d11))]
+pub(super) fn page(device: &wgpu::Device, rows: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("incular transform page"),
+        size: wgpu::Extent3d {
+            width: if rows == 0 { 1 } else { 1024 },
+            height: rows.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba32Uint,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+#[cfg(not(incular_d3d11))]
+impl WgpuRenderer {
+    pub(super) fn ensure_slot_page(&mut self) {
+        let rows = self
+            .slots
+            .next
+            .len()
+            .saturating_sub(SLOT_TABLE_SLOTS)
+            .div_ceil(256) as u32;
+        if rows == 0 || (self.slot_page.width() == 1024 && self.slot_page.height() >= rows) {
+            return;
+        }
+        self.replace_slot_page(rows.next_power_of_two());
+    }
+
+    fn replace_slot_page(&mut self, rows: u32) {
+        self.slot_page = page(&self.device, rows);
+        self.slots.uploaded.truncate(SLOT_TABLE_SLOTS);
+        self.no_soft_clip = SoftClipTable::new(
+            &self.device,
+            &self.soft_clip_layout,
+            1,
+            &self.slot_buffer,
+            &self.slot_page,
+        )
+        .bindings;
+        self.soft_clip_table = None;
+    }
+}
+
+impl WgpuRenderer {
+    pub(super) fn trim_slot_tables(&mut self) {
+        #[cfg(not(incular_d3d11))]
+        if self.slot_page.width() > 1 {
+            self.replace_slot_page(0);
+        }
+        // The uniform buffer survives pressure; keep its CPU mirror so a
+        // later identity placement clears an old nonzero transform.
+        let uploaded = self.slots.uploaded.to_vec();
+        self.slots = SlotFrame {
+            uploaded,
+            ..SlotFrame::default()
+        };
+    }
+}
 
 /// How far the table may move or fade one slot's draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,11 +139,33 @@ impl SlotReach {
     }
 }
 
+/// One final draw matrix. All instances sharing a local coordinate
+/// system use one entry. Keeping the product here (in f64) avoids both
+/// vertex-shader matrix multiplies and drift at hard gradient stops.
+#[derive(Clone, Copy)]
+struct Placement {
+    source: u32,
+    world: Transform,
+    guards: Guards,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Guards {
+    /// Glyph masks and sharp ramps differ under pure translation.
+    pub(super) pixel_phase: bool,
+    /// Path meshes change level of detail above 2x device scale.
+    pub(super) fill: Option<incular_painting::FillRule>,
+}
+
 /// The scene the renderer lowered last and what its slots allow.
 #[derive(Default)]
 pub(super) struct SlotFrame {
     /// Entries the last lowering placed draws with, by slot.
     pub(super) lowered: Vec<SlotEntry>,
+    affines: Vec<Option<Transform>>,
+    /// One entry per scene slot, then extra local coordinate systems.
+    placements: Vec<Option<Placement>>,
+    aliases: HashMap<(u32, [u64; 6]), usize>,
     /// What each slot's draws allow, by slot.
     pub(super) reach: Vec<SlotReach>,
     /// The table as the GPU holds it.
@@ -107,8 +201,17 @@ impl SlotFrame {
     /// narrows it.
     pub(super) fn begin_lowering(&mut self, table: Option<&SlotTable>, now: Instant) {
         self.lowered.clear();
+        self.affines.clear();
+        self.placements.clear();
+        self.aliases.clear();
         if let Some(table) = table {
             let slots = table.entries().len().min(SLOT_TABLE_SLOTS);
+            self.affines.extend((0..slots as u32).map(|slot| {
+                table
+                    .affine(slot)
+                    .map(|_| table.placement(slot, table.entry_at(slot, now)))
+            }));
+            self.placements.resize(slots, None);
             self.lowered
                 .extend((0..slots as u32).map(|slot| table.entry_at(slot, now)));
         }
@@ -136,6 +239,53 @@ impl SlotFrame {
             .unwrap_or(SlotEntry::IDENTITY)
     }
 
+    pub(super) fn affine(&self, slot: u32) -> bool {
+        self.affines.get(slot as usize).is_some_and(Option::is_some)
+    }
+
+    pub(super) fn placement(&self, slot: u32) -> Transform {
+        self.affines
+            .get(slot as usize)
+            .copied()
+            .flatten()
+            .unwrap_or_else(|| Transform::translation(self.entry(slot).offset))
+    }
+
+    /// Resolve a draw to a shared matrix. The scene slot itself holds
+    /// the first coordinate system; aliases consume otherwise idle entries.
+    pub(super) fn bind(&mut self, slot: u32, world: Transform, guards: Guards) -> u32 {
+        if !self.affine(slot) {
+            return slot;
+        }
+        let index = slot as usize;
+        let matching = |p: &Placement| p.source == slot && p.world == world;
+        let at = if self.placements[index].as_ref().is_none_or(matching) {
+            index
+        } else {
+            let key = (slot, world.coefficients().map(f64::to_bits));
+            if let Some(&at) = self.aliases.get(&key) {
+                at
+            } else if self.placements.len() < MAX_PLACEMENTS {
+                let at = self.placements.len();
+                self.aliases.insert(key, at);
+                self.placements.push(None);
+                at
+            } else {
+                // Never alias another draw when the physical table is full.
+                self.note(slot, SlotReach::FIXED);
+                return 0;
+            }
+        };
+        let p = self.placements[at].get_or_insert(Placement {
+            source: slot,
+            world,
+            guards,
+        });
+        p.guards.pixel_phase |= guards.pixel_phase;
+        p.guards.fill = guards.fill.or(p.guards.fill);
+        at as u32 | crate::render_plan::AFFINE_SLOT
+    }
+
     /// Whether lowering can give draws of `slot` to the GPU table.
     pub(super) fn is_tabled(&self, slot: u32) -> bool {
         !self.baking && slot != 0 && (slot as usize) < self.lowered.len()
@@ -153,11 +303,18 @@ impl SlotFrame {
     /// faded beyond what its draws allow.
     pub(super) fn prepare(&mut self, table: Option<&SlotTable>, scale: f32, now: Instant) -> bool {
         let entries = table.map_or(0, |table| table.entries().len());
-        if entries != self.lowered.len() {
+        if entries != self.lowered.len()
+            || table.is_some_and(|t| {
+                self.affines
+                    .iter()
+                    .enumerate()
+                    .any(|(i, a)| a.is_some() != t.affine(i as u32).is_some())
+            })
+        {
             return false;
         }
         self.begin_table(table, now);
-        for slot in 0..entries as u32 {
+        for slot in 0..self.placements.len() as u32 {
             let Some(gpu) = self.gpu_slot(table, slot, scale) else {
                 return false;
             };
@@ -172,7 +329,7 @@ impl SlotFrame {
     /// so the next frame lowers them again.
     pub(super) fn prepare_lowered(&mut self, table: Option<&SlotTable>, scale: f32, now: Instant) {
         self.begin_table(table, now);
-        for slot in 0..self.lowered.len() as u32 {
+        for slot in 0..self.placements.len() as u32 {
             let gpu = self.gpu_slot(table, slot, scale).unwrap_or_default();
             self.next.push(gpu);
         }
@@ -211,6 +368,11 @@ impl SlotFrame {
     ) -> std::ops::Range<u32> {
         let [x, y, width, height] = scissor.map(|value| value as f32);
         let reaches = |instance: &T| {
+            // Recorded bounds cannot reject an affine draw: scale can
+            // bring even a distant corner into the current scissor.
+            if instance.slot() & crate::render_plan::AFFINE_SLOT != 0 {
+                return true;
+            }
             let Some(slot) = self.next.get(instance.slot() as usize) else {
                 return true;
             };
@@ -244,7 +406,10 @@ impl SlotFrame {
     /// A backdrop sees the shader's placement, not just the slot number
     /// in a retained instance. Animations also read the clock in slot zero.
     pub(super) fn hash_placement(&self, slot: u32, hash: &mut impl std::hash::Hasher) {
-        if let Some(entry) = self.next.get(slot as usize) {
+        if let Some(entry) = self
+            .next
+            .get((slot & !crate::render_plan::AFFINE_SLOT) as usize)
+        {
             hash.write(bytemuck::bytes_of(entry));
             if entry.now[3] != 0. {
                 hash.write(bytemuck::bytes_of(&self.next[0]));
@@ -262,6 +427,8 @@ impl SlotFrame {
     /// The GPU form of `slot` relative to where lowering placed it, or
     /// `None` when its draws cannot be moved or faded that way.
     fn gpu_slot(&self, table: Option<&SlotTable>, slot: u32, scale: f32) -> Option<GpuSlot> {
+        let placement = self.placements[slot as usize];
+        let slot = placement.map_or(slot, |p| p.source);
         let index = slot as usize;
         let (then, reach) = (self.lowered[index], self.reach[index]);
         let animation = table.and_then(|table| table.animation(slot));
@@ -270,6 +437,64 @@ impl SlotFrame {
             (Some(animation), None) => animation.end,
             _ => table.map_or(SlotEntry::IDENTITY, |table| table.entry(slot)),
         };
+        if let Some(recorded) = self.affines[index]
+            && table?.placement(slot, entry) != recorded
+            && (animation.zip(self.epoch).is_none()
+                || table?.placement(slot, entry).coefficients()[..4]
+                    != recorded.coefficients()[..4])
+        {
+            if reach.moves != SlotMoves::Any {
+                return None;
+            }
+            let Some(p) = placement else {
+                return Some(GpuSlot::default());
+            };
+            let current = table?.placement(slot, entry);
+            let world = current.then(self.placement(slot).inverse()?).then(p.world);
+            if p.guards.pixel_phase && p.world.is_translation() != world.is_translation() {
+                return None;
+            }
+            if let Some(rule) = p.guards.fill {
+                let kind = |transform| {
+                    crate::render_plan::fill_mesh_kind(rule, PathPlacement { transform, scale })
+                };
+                if kind(world) != kind(p.world) {
+                    return None;
+                }
+            }
+            let (affine, translation) = physical_affine(world, scale);
+            let [a, b, c, d] = affine;
+            let det = a * d - b * c;
+            if !translation.iter().all(|v| v.is_finite()) || !det.is_finite() || det.abs() <= 1e-12
+            {
+                return None;
+            }
+            let mut matrix = GpuSlot {
+                now: [
+                    translation[0],
+                    translation[1],
+                    if world.is_translation() { 1. } else { 3. },
+                    2.,
+                ],
+                end: affine,
+                ..GpuSlot::default()
+            };
+            // Compose a nested translation animation without baking its
+            // current sample into a fresh instance stream every frame.
+            if let Some((animation, epoch)) = animation.zip(self.epoch) {
+                let (curve, control) = encode_curve(animation.timing.curve);
+                let delta = animation.end.offset - entry.offset;
+                matrix.now[3] = 3. + curve;
+                matrix.timing = [
+                    seconds_since(epoch, animation.timing.start),
+                    animation.timing.duration.as_secs_f32(),
+                    translation[0] + delta.x * scale,
+                    translation[1] + delta.y * scale,
+                ];
+                matrix.curve = control;
+            }
+            return Some(matrix);
+        }
         let now = slot_delta(then, entry, reach, scale)?;
         let mut gpu = GpuSlot {
             now: [now[0], now[1], now[2], 0.],
@@ -283,10 +508,7 @@ impl SlotFrame {
             // Snapped glyphs would pass through fractional pixels.
             return None;
         }
-        let (curve, control) = match animation.timing.curve {
-            SlotCurve::Linear => (0., [0.; 4]),
-            SlotCurve::Cubic { x1, y1, x2, y2 } => (1., [x1, y1, x2, y2]),
-        };
+        let (curve, control) = encode_curve(animation.timing.curve);
         gpu.now[3] = 1.;
         gpu.end = [end[0], end[1], end[2], curve];
         gpu.timing = [
@@ -306,6 +528,7 @@ impl SlotFrame {
         uploads: &mut super::upload_belt::UploadBelt,
         queue: &wgpu::Queue,
         buffer: &wgpu::Buffer,
+        #[cfg(not(incular_d3d11))] page: &wgpu::Texture,
     ) -> u64 {
         let (uploaded, table) = (&mut self.uploaded, &self.next[..]);
         if uploaded.len() < table.len() {
@@ -325,22 +548,63 @@ impl SlotFrame {
         }
         #[cfg(not(incular_d3d11))]
         {
-            let Some(first) = (0..table.len()).find(|&slot| uploaded[slot] != table[slot]) else {
-                return 0;
-            };
-            let last = (first..table.len())
-                .rev()
-                .find(|&slot| uploaded[slot] != table[slot])
-                .expect("a differing slot");
-            uploaded[first..=last].copy_from_slice(&table[first..=last]);
-            let bytes = bytemuck::cast_slice(&table[first..=last]);
-            uploads.write(queue, buffer, (first * size_of::<GpuSlot>()) as u64, bytes);
-            bytes.len() as u64
+            // Leave intervening unchanged matrices resident.
+            let mut written = 0;
+            let mut first = 0;
+            while first < table.len() {
+                if uploaded[first] == table[first] {
+                    first += 1;
+                    continue;
+                }
+                let mut end = first + 1;
+                let boundary = table.len().min((first / 256 + 1) * 256);
+                while end < boundary && uploaded[end] != table[end] {
+                    end += 1;
+                }
+                uploaded[first..end].copy_from_slice(&table[first..end]);
+                let bytes = bytemuck::cast_slice(&table[first..end]);
+                if first < SLOT_TABLE_SLOTS {
+                    uploads.write(queue, buffer, (first * size_of::<GpuSlot>()) as u64, bytes);
+                } else {
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: page,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d {
+                                x: ((first % 256) * 4) as u32,
+                                y: (first / 256 - 1) as u32,
+                                z: 0,
+                            },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        bytes,
+                        wgpu::TexelCopyBufferLayout::default(),
+                        wgpu::Extent3d {
+                            width: ((end - first) * 4) as u32,
+                            height: 1,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                written += bytes.len() as u64;
+                first = end;
+            }
+            written
         }
     }
 }
 
 impl WgpuRenderer {
+    pub(super) fn placed_draw(
+        &mut self,
+        reach: SlotReach,
+        world: Transform,
+        guards: Guards,
+    ) -> u32 {
+        let slot = self.slot_draw(reach);
+        self.slots.bind(slot, world, guards)
+    }
+
     /// The slot of the draw being lowered, noting what the draw allows the
     /// table to do with it.
     pub(super) fn slot_draw(&mut self, reach: SlotReach) -> u32 {
@@ -428,7 +692,7 @@ pub(super) trait SlotPlaced {
 
 impl SlotPlaced for crate::pipelines::GpuGlyphInstance {
     fn slot(&self) -> u32 {
-        self.slot
+        self.draw_slot()
     }
 
     fn device_bounds(&self) -> Option<[f32; 4]> {
@@ -443,7 +707,7 @@ impl SlotPlaced for crate::pipelines::GpuGlyphInstance {
 
 impl SlotPlaced for crate::pipelines::GpuRRectInstance {
     fn slot(&self) -> u32 {
-        self.slot
+        self.draw_slot()
     }
 
     fn device_bounds(&self) -> Option<[f32; 4]> {
@@ -451,7 +715,7 @@ impl SlotPlaced for crate::pipelines::GpuRRectInstance {
         let [_, b, c, _] = self.affine;
         // The square-rect shader widens a sheared or shrunk exact-coverage
         // quad by the inverse image of a device pixel.
-        if self.surface[3] == 3. && (b != 0. || c != 0.) {
+        if self.flags & 255 == 3 && (b != 0. || c != 0.) {
             return None;
         }
         // Both shaders widen the quad by a device pixel's local size, the
@@ -533,4 +797,11 @@ fn slot_delta(then: SlotEntry, now: SlotEntry, reach: SlotReach, scale: f32) -> 
         return None;
     };
     Some([moved[0], moved[1], fade])
+}
+
+fn encode_curve(curve: SlotCurve) -> (f32, [f32; 4]) {
+    match curve {
+        SlotCurve::Linear => (0., [0.; 4]),
+        SlotCurve::Cubic { x1, y1, x2, y2 } => (1., [x1, y1, x2, y2]),
+    }
 }

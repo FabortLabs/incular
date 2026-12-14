@@ -426,16 +426,16 @@ impl WgpuRenderer {
         let mut text_draw_calls = 0_u32;
         let mut passes = 0_u32;
         let mut active_stencils = Vec::new();
-        let plans = self.plan_backdrops(batches, scale, width, height, clear);
-        let mut next_plan = 0_usize;
+        let mut plans = self
+            .plan_backdrops(batches, scale, width, height, clear)
+            .into_iter();
 
         for (index, batch) in batches.iter().enumerate() {
             if !batch_reads_destination(batch) {
                 continue;
             }
             let plan = if let DrawBatch::Backdrop { layer, group, .. } = batch {
-                let plan = plans[next_plan];
-                next_plan += 1;
+                let plan = plans.next().expect("one plan per backdrop");
                 if plan.is_idle() {
                     // Nothing the stage reads changed: its retained result is
                     // drawn by the `Filtered` batch that follows, and the
@@ -772,6 +772,8 @@ impl WgpuRenderer {
         scale_factor: f64,
         budget: PrefetchBudget<'_>,
     ) -> Result<FrameOutcome, RendererError> {
+        let _recording = self.shared.start_recording();
+        let prior = self.counters.frames;
         let result = self.render_composited(list, scale_factor);
         // Passes a failed frame recorded still run: caches may already
         // name the targets they fill.
@@ -796,6 +798,9 @@ impl WgpuRenderer {
         }
         if !matches!(outcome, FrameOutcome::Skipped(_)) {
             self.prefetch_glyphs(list, normalized_scale(scale_factor), budget);
+        }
+        if prior != self.counters.frames {
+            self.settle_view_budget(true);
         }
         Ok(outcome)
     }
@@ -904,9 +909,15 @@ impl WgpuRenderer {
             self.slots.prepare_lowered(slots, scale, prepare_started);
             batches?
         };
-        self.counters.slot_table_upload_bytes +=
-            self.slots
-                .write(&mut self.uploads, &self.queue, &self.slot_buffer);
+        #[cfg(not(incular_d3d11))]
+        self.ensure_slot_page();
+        self.counters.slot_table_upload_bytes += self.slots.write(
+            &mut self.uploads,
+            &self.queue,
+            &self.slot_buffer,
+            #[cfg(not(incular_d3d11))]
+            &self.slot_page,
+        );
         let mut tally = FrameTally::of(&batches);
         let retained = if tally.stencil_masks == 2 && !tally.has_destination_blend {
             self.enclosing_mask(&batches, target_width, target_height, scale)

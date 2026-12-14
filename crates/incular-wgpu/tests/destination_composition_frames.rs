@@ -441,14 +441,14 @@ fn disjoint_opacity_real_pictures_at_double_scale_survive_resize_and_alpha_chang
 }
 
 #[test]
-fn disjoint_opacity_falls_back_for_unproven_coverage_and_non_byte_alpha() {
+fn opacity_proof_preserves_clipping_and_rejects_unproven_coverage() {
     let Some(mut gpu) = renderer(48, 32) else {
         return;
     };
     let area = rect(0., 0., 48., 32.);
     let second = rect(15., 3., 10., 10.);
     let first = fill(rect(2., 3., 10., 10.), Color::WHITE);
-    for case in 0..14 {
+    for case in 0..17 {
         let mut commands = vec![
             PaintCommand::PushOpacity {
                 layer: LayerId::canvas_group(2),
@@ -500,6 +500,15 @@ fn disjoint_opacity_falls_back_for_unproven_coverage_and_non_byte_alpha() {
                 PaintCommand::PopOpacity,
             ]),
             11 => commands.extend((0..32).map(|i| fill(rect(i as f32, 20., 1., 2.), Color::BLACK))),
+            14 => commands.push(fill(
+                rect(15.25, 3., 10., 10.),
+                Color::rgba(22, 73, 119, 127),
+            )),
+            15 => commands.extend([
+                fill(rect(15., 3., 4.4, 10.), Color::WHITE),
+                fill(rect(19.6, 3., 4., 10.), Color::BLACK),
+            ]),
+            16 => commands.push(fill(rect(15.5, 3., 0.25, 10.), Color::WHITE)),
             12 => commands.extend([
                 backdrop(true, Color::WHITE, second),
                 fill(second, Color::BLACK),
@@ -523,12 +532,20 @@ fn disjoint_opacity_falls_back_for_unproven_coverage_and_non_byte_alpha() {
         let before = gpu.counters();
         let capture = frame(&mut gpu, &list(commands.clone()));
         let after = gpu.counters();
+        let eligible = matches!(case, 0 | 1 | 5 | 6 | 11 | 13);
         assert_eq!(
-            after.opacity_disjoint_rect_folds, before.opacity_disjoint_rect_folds,
+            after.opacity_disjoint_rect_folds,
+            // In case 10 only the inner, disjoint group can fold.
+            before.opacity_disjoint_rect_folds + u64::from(eligible || case == 10),
             "case {case}"
         );
         if matches!(case, 2 | 3) {
             assert!(capture.rgba8.iter().all(|&b| b == 0));
+        } else if eligible {
+            assert_eq!(
+                after.offscreen_group_rerenders,
+                before.offscreen_group_rerenders
+            );
         } else {
             assert!(
                 after.offscreen_group_rerenders > before.offscreen_group_rerenders,
@@ -864,6 +881,591 @@ fn shared_backdrops_keep_the_original_across_nested_and_cached_readers() {
         assert_eq!(pixel(&result, 24, 16), WHITE);
         assert_eq!(pixel(&result, 40, 16), [0, 0, 0, 255]);
     }
+}
+
+#[test]
+fn opacity_spans_match_isolation_across_all_source_alphas_and_nested_clips() {
+    let Some(mut gpu) = renderer(520, 48) else {
+        return;
+    };
+    let Some(mut baseline) = renderer(520, 48) else {
+        return;
+    };
+    let area = rect(0., 0., 520., 48.);
+    for (generation, alpha) in [1., 51., 127., 128., 254., 127.5, 73.75]
+        .into_iter()
+        .enumerate()
+    {
+        for half in 0..2 {
+            let scene = |force| {
+                let mut commands = vec![
+                    fill(
+                        area,
+                        Color::rgba(73, 219, 128, if half == 0 { 118 } else { 255 }),
+                    ),
+                    PaintCommand::PushOpacity {
+                        layer: LayerId::canvas_group(1),
+                        bounds: area,
+                        generation: (generation * 2 + half) as u64,
+                        alpha: alpha / 255.,
+                    },
+                ];
+                let first = fill(
+                    rect(1.25, 1.75, 31.25, 8.625),
+                    Color::rgba(51, 193, 247, 255),
+                );
+                // A fully covered duplicate *hard* pixel block forces isolation.
+                let marker = fill(rect(500., 1., 1., 1.), Color::WHITE);
+                if force {
+                    commands.push(marker.clone());
+                }
+                commands.extend([
+                    marker,
+                    first,
+                    PaintCommand::PushClip {
+                        rect: rect(0., 15., 516., 31.),
+                    },
+                    PaintCommand::PushOpacity {
+                        layer: LayerId::canvas_group(2),
+                        bounds: area,
+                        generation: (generation * 2 + half) as u64,
+                        alpha: 173. / 255.,
+                    },
+                    PaintCommand::PushTransform {
+                        transform: Transform::scale(2.),
+                    },
+                ]);
+                if force {
+                    // Dst is a no-op, but deliberately outside the proof.
+                    // Force the native *inner* texture as well as the outer.
+                    commands.push(PaintCommand::CanvasColor {
+                        color: Color::TRANSPARENT,
+                        blend_mode: BlendMode::Dst,
+                    });
+                }
+                for i in 0..128 {
+                    let a = (i + half * 128) as u8;
+                    commands.push(PaintCommand::HardEdgeRect {
+                        rect: rect(i as f32 * 2., 6., 2., 18.),
+                        color: Color::rgba(77, a.wrapping_mul(59), 255 - a, a),
+                    });
+                }
+                commands.extend([
+                    PaintCommand::PopTransform,
+                    PaintCommand::PopOpacity,
+                    PaintCommand::PopClip,
+                    PaintCommand::PopOpacity,
+                ]);
+                list(commands)
+            };
+            let before = gpu.counters();
+            let actual = frame(&mut gpu, &scene(false));
+            let after = gpu.counters();
+            let old = baseline.counters();
+            let expected = frame(&mut baseline, &scene(true));
+            let isolated = baseline.counters();
+            assert_eq!(isolated.opacity_disjoint_rect_folds, 0);
+            assert_eq!(
+                after.opacity_disjoint_rect_folds,
+                before.opacity_disjoint_rect_folds + 1
+            );
+            // 0.5 at (2,1) tests a half-byte source conversion boundary.
+            assert_eq!(after.offscreen_cached_bytes, 0);
+            assert!(isolated.offscreen_cached_bytes >= 520 * 48 * 4);
+            let passes = after.offscreen_render_passes - before.offscreen_render_passes;
+            let old_passes = isolated.offscreen_render_passes - old.offscreen_render_passes;
+            assert!(passes < old_passes);
+            if (generation == 0 || alpha == 127.5) && half == 0 {
+                eprintln!(
+                    "opacity spans {alpha}/255: passes {old_passes} -> {passes}, cached bytes {} -> 0",
+                    isolated.offscreen_cached_bytes
+                );
+            }
+            for (i, (a, b)) in actual
+                .rgba8
+                .chunks_exact(4)
+                .zip(expected.rgba8.chunks_exact(4))
+                .enumerate()
+            {
+                assert_eq!(
+                    a,
+                    b,
+                    "alpha {alpha}, half {half}, pixel {},{}",
+                    i % 520,
+                    i / 520
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_opacity_keeps_native_overlapping_aa_content_and_each_byte_boundary() {
+    let Some(mut gpu) = renderer(63, 39) else {
+        return;
+    };
+    let Some(mut baseline) = renderer(63, 39) else {
+        return;
+    };
+    let area = rect(0., 0., 63., 39.);
+    for depth in 2..=4 {
+        let scene = |force| {
+            let mut commands = vec![fill(area, Color::rgba(45, 253, 89, 184))];
+            for i in 0..depth {
+                commands.push(PaintCommand::PushOpacity {
+                    layer: LayerId::canvas_group(depth - i),
+                    generation: depth.into(),
+                    bounds: area,
+                    alpha: [127., 215., 87., 238.][i as usize] / 255.,
+                });
+                if force {
+                    // Identity wrapper blocks the congruent-source proof.
+                    commands.push(PaintCommand::PushTransform {
+                        transform: Transform::IDENTITY,
+                    });
+                }
+            }
+            commands.extend([
+                fill(rect(1., 3., 31., 26.), Color::rgba(177, 201, 31, 214)),
+                PaintCommand::RRect {
+                    rrect: RRect::uniform(rect(11.25, 5.125, 46., 32.), 11.),
+                    brush: Color::rgba(11, 93, 253, 161).into(),
+                },
+            ]);
+            for _ in 0..depth {
+                if force {
+                    commands.push(PaintCommand::PopTransform);
+                }
+                commands.push(PaintCommand::PopOpacity);
+            }
+            list(commands)
+        };
+        let before = gpu.counters();
+        let actual = frame(&mut gpu, &scene(false));
+        let after = gpu.counters();
+        let old = baseline.counters();
+        let expected = frame(&mut baseline, &scene(true));
+        let isolated = baseline.counters();
+        assert_eq!(
+            after.opacity_nested_folds - before.opacity_nested_folds,
+            u64::from(depth - 1)
+        );
+        assert_eq!(isolated.opacity_nested_folds, 0);
+        assert_eq!(
+            after.offscreen_group_rerenders - before.offscreen_group_rerenders,
+            1
+        );
+        assert_eq!(
+            isolated.offscreen_group_rerenders - old.offscreen_group_rerenders,
+            u64::from(depth)
+        );
+        eprintln!(
+            "depth {depth}: passes {} -> {}, cached bytes {} -> {}",
+            isolated.offscreen_render_passes - old.offscreen_render_passes,
+            after.offscreen_render_passes - before.offscreen_render_passes,
+            isolated.offscreen_cached_bytes,
+            after.offscreen_cached_bytes
+        );
+        for (i, (a, b)) in actual
+            .rgba8
+            .chunks_exact(4)
+            .zip(expected.rgba8.chunks_exact(4))
+            .enumerate()
+        {
+            assert_eq!(a, b, "depth {depth}, pixel {},{}", i % 63, i / 63);
+        }
+    }
+}
+
+#[test]
+fn opacity_single_source_and_rounded_parent_match_at_fractional_display_scale() {
+    let Some(mut gpu) = renderer(80, 40) else {
+        return;
+    };
+    for (i, alpha) in [0.5, 0.25, 0.125, 0.9, 128. / 255.].into_iter().enumerate() {
+        let area = rect(4., 4., 48., 24.);
+        let scene = |force: bool| {
+            let mut commands = vec![
+                fill(rect(0., 0., 64., 32.), Color::rgba(71, 3, 123, 210)),
+                PaintCommand::PushClipOval {
+                    rect: area,
+                    coverage: ClipCoverage::AntiAlias,
+                    isolation: None,
+                    clip_transform: None,
+                },
+                PaintCommand::PushOpacity {
+                    layer: LayerId::canvas_group(4),
+                    bounds: area,
+                    generation: i as u64,
+                    alpha,
+                },
+            ];
+            if force {
+                commands.push(PaintCommand::CanvasColor {
+                    color: Color::WHITE,
+                    blend_mode: BlendMode::Dst,
+                });
+            }
+            commands.extend([
+                fill(area, Color::rgba(13, 53, 51, 175)),
+                PaintCommand::PopOpacity,
+                PaintCommand::PopClip,
+            ]);
+            list(commands)
+        };
+        let mut render = |force| {
+            gpu.request_capture();
+            gpu.render(&scene(force), 1.25).unwrap();
+            (gpu.take_capture().unwrap().unwrap(), gpu.counters())
+        };
+        let (actual, a) = render(false);
+        let (expected, b) = render(true);
+        assert_eq!(a.opacity_disjoint_rect_folds, i as u64 + 1);
+        assert_eq!(b.offscreen_group_rerenders, a.offscreen_group_rerenders + 1);
+        for (index, (a, b)) in actual
+            .rgba8
+            .chunks_exact(4)
+            .zip(expected.rgba8.chunks_exact(4))
+            .enumerate()
+        {
+            assert_eq!(a, b, "alpha {alpha}, pixel {},{}", index % 80, index / 80);
+        }
+    }
+}
+
+#[test]
+fn nested_opacity_snaps_the_parent_scissor_before_clipping_the_child() {
+    let Some(mut gpu) = renderer(12, 12) else {
+        return;
+    };
+    let area = rect(0., 0., 12., 12.);
+    let scene = |force| {
+        let mut cmds = vec![
+            PaintCommand::PushOpacity {
+                layer: LayerId::canvas_group(1),
+                bounds: area,
+                generation: 1,
+                alpha: 128. / 255.,
+            },
+            PaintCommand::PushClip {
+                rect: rect(2.1, 1., 0.2, 8.),
+            },
+            PaintCommand::PushOpacity {
+                layer: LayerId::canvas_group(2),
+                bounds: area,
+                generation: 1,
+                alpha: 213. / 255.,
+            },
+            PaintCommand::PushClip {
+                rect: rect(2.7, 1., 0.2, 8.),
+            },
+        ];
+        if force {
+            cmds.push(PaintCommand::CanvasColor {
+                color: Color::BLACK,
+                blend_mode: BlendMode::Dst,
+            });
+        }
+        cmds.extend([
+            PaintCommand::CanvasColor {
+                color: Color::WHITE,
+                blend_mode: BlendMode::SrcOver,
+            },
+            PaintCommand::PopClip,
+            PaintCommand::PopOpacity,
+            PaintCommand::PopClip,
+            PaintCommand::PopOpacity,
+        ]);
+        list(cmds)
+    };
+    let actual = frame(&mut gpu, &scene(false));
+    assert_eq!(gpu.counters().offscreen_group_rerenders, 0);
+    let expected = frame(&mut gpu, &scene(true));
+    assert_eq!(gpu.counters().offscreen_group_rerenders, 2);
+    assert_ne!(pixel(&expected, 2, 2)[3], 0);
+    assert_eq!(actual.rgba8, expected.rgba8);
+}
+
+fn assert_identical(a: CapturedFrame, b: CapturedFrame) {
+    assert_eq!((a.width, a.height), (b.width, b.height));
+    if let Some(index) = a.rgba8.iter().zip(&b.rgba8).position(|(a, b)| a != b) {
+        let x = (index / 4) as u32 % a.width;
+        let y = (index / 4) as u32 / a.width;
+        panic!(
+            "First mismatch at ({x},{y}): {:?} vs {:?}",
+            pixel(&a, x, y),
+            pixel(&b, x, y)
+        );
+    }
+}
+
+#[test]
+fn retained_blur_patches_both_passes_in_device_coordinates() {
+    let Some(mut gpu) = renderer(385, 257) else {
+        return;
+    };
+    let mut fresh = renderer(385, 257).unwrap();
+    let scene = |id, sigma, marks: &[(f32, f32)]| {
+        let mut out = list([fill(rect(0., 0., 385., 257.), Color::BLACK)]);
+        for &(x, y) in marks {
+            out.push(PaintCommand::PushTransform {
+                transform: Transform::translation(Offset::new(x, y)),
+            });
+            out.push(PaintCommand::PushClip {
+                rect: rect(1., 2., 9., 11.),
+            });
+            out.push(fill(rect(-20., -20., 50., 50.), Color::WHITE));
+            out.push(PaintCommand::PopClip);
+            out.push(PaintCommand::PopTransform);
+        }
+        out.push(PaintCommand::PushClip {
+            rect: rect(17., 13., 368., 244.),
+        });
+        out.push(glass(id, None, sigma));
+        out.push(PaintCommand::PopEffect);
+        out.push(PaintCommand::PopClip);
+        out
+    };
+    let mut id = 4;
+    for sigma in [3., 14.] {
+        frame(&mut gpu, &scene(1, sigma, &[(45., 38.), (112., 66.)]));
+        for marks in [
+            &[(37., 19.), (150., 99.)][..],
+            &[(37., 19.)],
+            &[],
+            &[(377., 248.)],
+            &[(362., 243.)],
+        ] {
+            let before = gpu.counters();
+            let actual = frame(&mut gpu, &scene(1, sigma, marks));
+            let after = gpu.counters();
+            id += 1;
+            let old = fresh.counters();
+            let expected = frame(&mut fresh, &scene(id, sigma, marks));
+            let new = fresh.counters();
+            assert_identical(actual, expected);
+            assert_eq!(
+                after.partial_effect_updates - before.partial_effect_updates,
+                1,
+                "sigma={sigma}, marks={marks:?}"
+            );
+            let h = after.blur_horizontal_texels - before.blur_horizontal_texels;
+            let v = after.blur_vertical_texels - before.blur_vertical_texels;
+            let full_h = new.blur_horizontal_texels - old.blur_horizontal_texels;
+            let full_v = new.blur_vertical_texels - old.blur_vertical_texels;
+            eprintln!("sigma={sigma}, marks={marks:?}: H {h}/{full_h}, V {v}/{full_v}");
+            assert!(h > 0 && h < full_h && v > 0 && v < full_v);
+            assert!(
+                after.blur_output_texels - before.blur_output_texels
+                    < new.blur_output_texels - old.blur_output_texels
+            );
+        }
+    }
+    // A changed kernel, resized surface and evicted cache each start cold.
+    for case in 0..3 {
+        if case == 1 {
+            gpu.resize(PhysicalSize::new(323, 215));
+            fresh.resize(PhysicalSize::new(323, 215));
+        }
+        if case == 2 {
+            let shared = gpu.shared_context();
+            assert!(shared.trim_memory_pressure([&mut gpu]));
+        }
+        let marks = [(50. + case as f32, 40.)];
+        let before = gpu.counters();
+        id += 1;
+        assert_identical(
+            frame(&mut gpu, &scene(1, 2., &marks)),
+            frame(&mut fresh, &scene(id, 2., &marks)),
+        );
+        assert_eq!(
+            gpu.counters().partial_effect_updates,
+            before.partial_effect_updates
+        );
+    }
+}
+
+#[test]
+fn foreground_filters_patch_only_compatible_sources() {
+    use incular_rendering::{BlurProfile, TileMode};
+    let Some(mut gpu) = renderer(256, 160) else {
+        return;
+    };
+    let mut fresh = renderer(256, 160).unwrap();
+    let scene = |id, generation, x, mode: Option<TileMode>, tint| {
+        let layer = LayerId::canvas_group(id);
+        let bounds = rect(12., 14., 222., 130.);
+        let effect = if let Some(tile_mode) = mode {
+            PaintCommand::PushBlur {
+                layer,
+                blur: GaussianBlur::new(2., 5.),
+                profile: BlurProfile::Gaussian,
+                tile_mode,
+                sample_bounds: None,
+                placement: None,
+                generation,
+                bounds,
+            }
+        } else {
+            PaintCommand::PushColorFilter {
+                layer,
+                filter: ColorFilter::mode(tint, BlendMode::SrcIn).unwrap(),
+                generation,
+                bounds,
+            }
+        };
+        list([
+            effect,
+            fill(rect(36., 42., 10., 18.), Color::WHITE),
+            fill(rect(x, 68., 17., 8.), Color::rgba(255, 0, 0, 212)),
+            PaintCommand::PopEffect,
+        ])
+    };
+    for (i, (mode, tint, partial)) in [
+        (Some(TileMode::Decal), Color::BLACK, false),
+        (Some(TileMode::Decal), Color::BLACK, true),
+        (Some(TileMode::Repeated), Color::BLACK, false),
+        (Some(TileMode::Repeated), Color::BLACK, false),
+        (None, Color::WHITE, false),
+        (None, Color::WHITE, true),
+        (None, Color::BLACK, false),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let generation = i as u64 + 1;
+        let x = 70. + i as f32 * 8.;
+        let before = gpu.counters();
+        assert_identical(
+            frame(&mut gpu, &scene(1, generation, x, mode, tint)),
+            frame(&mut fresh, &scene(i as u32 + 10, generation, x, mode, tint)),
+        );
+        let after = gpu.counters();
+        assert_eq!(
+            after.partial_effect_updates - before.partial_effect_updates,
+            u64::from(partial),
+            "case {i}"
+        );
+        if partial && mode.is_none() {
+            let cost = after.color_filter_texels - before.color_filter_texels;
+            assert!(cost > 0 && cost < 222 * 130);
+        }
+    }
+}
+
+#[test]
+fn partial_shared_reader_uses_producer_pixels_and_rejects_reordering() {
+    use incular_rendering::BackdropKey;
+    let Some(mut gpu) = renderer(240, 128) else {
+        return;
+    };
+    let mut fresh = renderer(240, 128).unwrap();
+    let key = BackdropKey::new();
+    let scene = |id, x, reversed| {
+        let a = fill(rect(x, 50., 30., 24.), Color::rgba(250, 30, 70, 255));
+        let b = fill(rect(140., 57., 26., 21.), Color::rgba(20, 90, 250, 255));
+        let (a, b) = if reversed { (b, a) } else { (a, b) };
+        list([
+            fill(rect(0., 0., 240., 128.), Color::BLACK),
+            a,
+            b,
+            PaintCommand::PushClip {
+                rect: rect(0., 0., 55., 128.),
+            },
+            glass(id, Some(key), 2.),
+            PaintCommand::PopEffect,
+            PaintCommand::PopClip,
+            // An intervening paint must never leak into the shared capture.
+            fill(rect(70., 0., 170., 128.), Color::rgba(20, 220, 20, 255)),
+            PaintCommand::PushClip {
+                rect: rect(80., 0., 160., 128.),
+            },
+            glass(id + 1, Some(key), 2.),
+            PaintCommand::PopEffect,
+            PaintCommand::PopClip,
+        ])
+    };
+    frame(&mut gpu, &scene(1, 122., false));
+    for (id, x, reverse, updates) in [
+        (11, 130., false, 1),
+        (21, 130., true, 0),
+        (31, 137., true, 1),
+    ] {
+        let before = gpu.counters();
+        let actual = frame(&mut gpu, &scene(1, x, reverse));
+        let after = gpu.counters();
+        assert_identical(actual, frame(&mut fresh, &scene(id, x, reverse)));
+        assert_eq!(
+            after.backdrop_results_reused - before.backdrop_results_reused,
+            1
+        );
+        assert_eq!(
+            after.partial_effect_updates - before.partial_effect_updates,
+            updates
+        );
+    }
+}
+
+#[test]
+fn filter_damage_tracks_image_identity_and_local_raster_origin() {
+    use incular_image::ImageHandle;
+    use incular_rendering::{BlurProfile, ImageSampling, TileMode};
+    let Some(mut gpu) = renderer(322, 196) else {
+        return;
+    };
+    let mut fresh = renderer(322, 196).unwrap();
+    let scene = |id, generation, left, channel| {
+        let image = ImageHandle::from_rgba8(8, 8, [channel, 130, 10, 255].repeat(64)).unwrap();
+        list([
+            PaintCommand::PushBlur {
+                layer: LayerId::canvas_group(id),
+                blur: GaussianBlur::new(12., 1.),
+                profile: BlurProfile::Gaussian,
+                tile_mode: TileMode::Decal,
+                sample_bounds: None,
+                placement: None,
+                generation,
+                bounds: rect(left, 10., 257., 151.),
+            },
+            fill(rect(50., 30., 35., 90.), Color::WHITE),
+            PaintCommand::Image {
+                image,
+                source: rect(0., 0., 8., 8.),
+                destination: rect(116., 67., 40., 30.),
+                sampling: ImageSampling::LinearMipmap,
+                is_anti_alias: false,
+                opacity: 1.,
+            },
+            PaintCommand::PopEffect,
+        ])
+    };
+    let a = frame(&mut gpu, &scene(1, 1, 12., 5));
+    let before = gpu.counters();
+    let b = frame(&mut gpu, &scene(1, 2, 12., 221));
+    assert_ne!(pixel(&a, 136, 80), pixel(&b, 136, 80));
+    assert_identical(b, frame(&mut fresh, &scene(10, 2, 12., 221)));
+    assert_eq!(
+        gpu.counters().partial_effect_updates - before.partial_effect_updates,
+        1
+    );
+    // Equal texture size and logical generation but different raster origin.
+    let before = gpu.counters();
+    assert_identical(
+        frame(&mut gpu, &scene(1, 2, 21., 52)),
+        frame(&mut fresh, &scene(11, 2, 21., 52)),
+    );
+    assert_eq!(
+        gpu.counters().partial_effect_updates,
+        before.partial_effect_updates
+    );
+    // A replacement device owns no texture or history from the old renderer.
+    drop(gpu);
+    let mut replacement = renderer(322, 196).unwrap();
+    assert_identical(
+        frame(&mut replacement, &scene(1, 3, 21., 122)),
+        frame(&mut fresh, &scene(12, 3, 21., 122)),
+    );
+    assert_eq!(replacement.counters().partial_effect_updates, 0);
 }
 
 #[test]

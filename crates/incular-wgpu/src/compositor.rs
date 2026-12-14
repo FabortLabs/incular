@@ -265,6 +265,14 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
 /// Whether a lowered batch must run on the destination-reading path.
 pub(crate) fn batch_reads_destination(batch: &DrawBatch) -> bool {
     match batch {
+        // Non-byte opacity uses the ordinary premultiplied composite
+        // pipeline, including its own analytic clip coverage.
+        #[cfg(not(incular_d3d11))]
+        DrawBatch::Blend {
+            source: BlendSource::SolidRects(_),
+            instance,
+            ..
+        } => instance.options[3] == PRECISE_OPACITY_RESTORE,
         // A fractional clip interpolates the blended result against the
         // old destination. Multiplying just the source cannot express that
         // for fixed-function modes such as Source or Clear.
@@ -670,7 +678,16 @@ pub(crate) fn destination_composition_scope(
         Offset::ZERO,
         Size::new(surface_width as f32 / scale, surface_height as f32 / scale),
     );
-    let commands = list.commands();
+    // Destination passes lower anew; size their scratch target using
+    // the current placement, never the stale recorded picture bounds.
+    if list
+        .slot_table()
+        .is_some_and(|table| table.animations_end().is_some())
+    {
+        return (Offset::ZERO, surface_width, surface_height);
+    }
+    let expanded = list.slot_table().map(|_| list.expanded());
+    let commands = expanded.as_ref().unwrap_or(list).commands();
     let track_backdrop_clips = commands
         .iter()
         .any(|op| matches!(op, PaintCommand::PushBackdropFilter { enabled: true, .. }));

@@ -13,6 +13,10 @@ const MAX_IMAGES: usize = 64;
 const MAX_PAGES: usize = 8;
 const MAX_SIDE: u32 = 64;
 
+pub(crate) fn page_sized(image: &ImageHandle) -> bool {
+    image.decoded().width() <= MAX_SIDE && image.decoded().height() <= MAX_SIDE
+}
+
 /// No more than eight 64 x 1024 RGBA8 pages (2 MiB of decoded staging
 /// per device). GPU copies go through the ordinary shared texture budget.
 pub(crate) struct ImagePage {
@@ -21,6 +25,9 @@ pub(crate) struct ImagePage {
 }
 
 impl ImagePage {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.texture.decoded().pixels().len() as u64
+    }
     pub(crate) fn texture_for(&self, image: ImageId) -> Option<ImageId> {
         self.sources.contains_key(&image).then(|| self.texture.id())
     }
@@ -54,7 +61,7 @@ impl ImageRun {
                 return None;
             }
             let (w, h) = (first.decoded().width(), first.decoded().height());
-            if w > MAX_SIDE || h > MAX_SIDE {
+            if !page_sized(first) {
                 return None;
             }
             // A renderer is only created if it supports ATLAS_PAGE_SIZE.
@@ -141,6 +148,9 @@ impl SharedGpuContext {
             if sources[&image.id()].0 as usize * w as usize * 4 == pixels.len() {
                 pixels.extend_from_slice(image.decoded().pixels());
             }
+        }
+        if !resources.icon_fits(pixels.len() as u64) {
+            return None;
         }
         let texture = ImageHandle::from_rgba8(w, height, pixels).ok()?;
         resources.image_pages.push(ImagePage {

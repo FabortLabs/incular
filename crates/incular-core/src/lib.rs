@@ -3,6 +3,7 @@
 mod app_build_version;
 mod arena;
 mod bit_field;
+pub mod cache_budget;
 mod caching_iterable;
 mod change_notifier;
 pub mod collections;
