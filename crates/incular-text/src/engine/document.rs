@@ -1,15 +1,15 @@
 //! Documents laid out paragraph by paragraph, for editors of long text.
 
 use super::{LayoutKey, LineCaretStops, TextEngine, TextLayoutOptions};
-mod snapshot;
+
 use crate::geometry::{ParagraphSlot, TextLineRef, TextLines};
+use crate::rope::{Rope, Source};
 use crate::text_painter::SelectionBoxContext;
 use crate::{
     BoxHeightStyle, BoxWidthStyle, TextCaretPosition, TextGeometry, TextMetrics, TextOverflow,
     TextPainterBox, TextRange, TextStyle,
 };
 use incular_core::Size;
-use snapshot::{Edges, Snapshot};
 use std::sync::{Arc, OnceLock};
 
 /// Text laid out one hard-broken paragraph at a time.
@@ -214,7 +214,7 @@ impl TextGeometry for TextDocumentLayout {
 pub(super) struct RetainedDocument {
     /// Empty-text key carrying the style, paragraph options and generation.
     policy: LayoutKey<'static>,
-    text: Snapshot,
+    text: Rope,
     layout: Arc<TextDocumentLayout>,
 }
 
@@ -233,6 +233,26 @@ impl TextEngine {
         style: &TextStyle,
         options: TextLayoutOptions,
     ) -> Arc<TextDocumentLayout> {
+        self.layout_source(Source::Flat(text), style, options, 0)
+    }
+    /// Lay out a committed editor without flattening it for shaping.
+    #[doc(hidden)]
+    pub fn layout_editor(
+        &mut self,
+        controller: &crate::TextEditingController,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+    ) -> Arc<TextDocumentLayout> {
+        let (root, copied) = controller.document_root();
+        self.layout_source(Source::Tree(&root), style, options, copied)
+    }
+    fn layout_source(
+        &mut self,
+        text: Source<'_>,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+        copied: usize,
+    ) -> Arc<TextDocumentLayout> {
         self.diagnostics.layouts_requested += 1;
         self.tick_pools();
         let paragraph_options = TextLayoutOptions {
@@ -247,27 +267,31 @@ impl TextEngine {
             .enumerate()
             .filter(|(_, document)| document.policy == policy)
             .map(|(index, document)| {
-                let edges = document.text.edges(text);
-                let (prefix, suffix) =
-                    carried_paragraphs(&document.layout.paragraphs, document.text.len, text, edges);
+                let edges = text.edges(&document.text);
+                let (prefix, suffix) = carried_paragraphs(
+                    &document.layout.paragraphs,
+                    document.text.len(),
+                    text,
+                    edges,
+                );
                 let count = document.layout.paragraphs.len();
                 (index, prefix, suffix, edges, prefix + count - suffix)
             })
             .max_by_key(|(index, _, _, edges, carried)| {
                 // Prefer an exact version and, for equal paragraph reuse,
                 // the one with the largest matching byte spans.
-                let exact = edges.prefix == text.len()
-                    && self.retained_documents[*index].text.len == text.len();
+                let exact = edges.0 == text.len()
+                    && self.retained_documents[*index].text.len() == text.len();
                 (
                     exact,
                     *carried,
-                    edges.prefix + edges.suffix,
+                    edges.0 + edges.1,
                     std::cmp::Reverse(*index),
                 )
             });
         if let Some((index, _, _, edges, _)) = carried
-            && edges.prefix == text.len()
-            && self.retained_documents[index].text.len == text.len()
+            && edges.0 == text.len()
+            && self.retained_documents[index].text.len() == text.len()
         {
             self.diagnostics.cache_hits += 1;
             self.diagnostics.documents_reused += 1;
@@ -277,13 +301,17 @@ impl TextEngine {
             return layout;
         }
         self.diagnostics.documents_composed += 1;
-        let (snapshot, stored) = if let Some((index, _, _, edges, _)) = carried {
-            self.retained_documents[index].text.splice(text, edges)
-        } else {
-            Snapshot::default().splice(text, Edges::default())
+        let (snapshot, stored) = match text {
+            Source::Tree(root) => (root.clone(), copied),
+            Source::Flat(s) => match carried {
+                Some((index, _, _, edges, _)) => {
+                    self.retained_documents[index].text.reconcile(s, edges)
+                }
+                None => (Rope::new(s), s.len()),
+            },
         };
         self.diagnostics.document_snapshot_bytes_copied += stored as u64;
-        let paragraph_count = snapshot.paragraph_count();
+        let paragraph_count = snapshot.breaks() + 1;
         self.reserve_document(paragraph_count);
         let mut slots: Vec<ParagraphSlot> = Vec::with_capacity(paragraph_count);
         let (mut byte_start, mut height, mut line_count) = (0usize, 0f32, 0usize);
@@ -296,7 +324,7 @@ impl TextEngine {
             (byte_start, height, line_count) = (next.byte, next.y, next.first_line);
             self.diagnostics.paragraphs_carried += prefix as u64;
             if first_suffix < previous.len() {
-                let start = previous[first_suffix].byte + text.len() - document.text.len;
+                let start = previous[first_suffix].byte + text.len() - document.text.len();
                 suffix = Some((previous, first_suffix, start));
             }
         }
@@ -316,10 +344,9 @@ impl TextEngine {
                 self.diagnostics.paragraphs_carried += (previous.len() - *first) as u64;
                 break;
             }
-            let paragraph_end = text[byte_start..]
-                .find('\n')
-                .map_or(text.len(), |end| byte_start + end);
-            let paragraph = &text[byte_start..paragraph_end];
+            let paragraph_end = snapshot.line_end(byte_start);
+            let fragment = snapshot.slice(byte_start..paragraph_end);
+            let paragraph = fragment.as_ref();
             self.diagnostics.paragraphs_considered += 1;
             let key = LayoutKey::new(paragraph, style, paragraph_options, self.generation);
             let layout = if let Some(existing) = self.cache.get(&key) {
@@ -375,13 +402,9 @@ impl TextEngine {
 fn carried_paragraphs(
     paragraphs: &[ParagraphSlot],
     previous_len: usize,
-    text: &str,
-    edges: Edges,
+    text: Source<'_>,
+    (prefix, shared): (usize, usize),
 ) -> (usize, usize) {
-    let Edges {
-        prefix,
-        suffix: shared,
-    } = edges;
     let carried = paragraphs
         .partition_point(|slot| slot.byte <= prefix)
         .saturating_sub(1);
@@ -389,7 +412,7 @@ fn carried_paragraphs(
     if carried == 0
         && shared == previous_len
         && text.len() > previous_len
-        && text.as_bytes()[text.len() - previous_len - 1] == b'\n'
+        && text.byte(text.len() - previous_len - 1) == b'\n'
     {
         return (0, 0);
     }

@@ -162,3 +162,116 @@ fn a_listener_may_edit_the_controller_it_observes() {
     controller.set_selection(TextSelection::collapsed(1));
     assert_eq!(controller.selection(), TextSelection::collapsed(3));
 }
+
+#[test]
+fn rope_edits_match_contiguous_controller_across_cluster_and_leaf_boundaries() {
+    use incular_text::{TextBoundaryKind, TextEditingDelta};
+    let initial = format!(
+        "{}\r\n👩🏽‍💻क्ष🇨🇦a\u{301}{}",
+        "a".repeat(4095),
+        "\r\nதமிழ்\n".repeat(220)
+    );
+    let tree = TextEditingController::with_text(initial.clone());
+    let flat = TextEditingController::with_text(initial.clone());
+    let saved = tree.snapshot();
+    for position in (-1..=1).chain(4090..4140).chain([initial.len() as isize]) {
+        assert_eq!(
+            saved.grapheme_at(position),
+            TextBoundaryKind::Character.at(&initial, position)
+        );
+    }
+    for i in 0..600 {
+        let index = (i * 7919) % (flat.text_len() + 1);
+        for editor in [&flat, &tree] {
+            editor.set_selection(TextSelection::collapsed(index));
+            match i % 8 {
+                0 => editor.delete_backward(),
+                1 => editor.delete_forward(),
+                2 => editor.insert_text("👩🏽‍💻"),
+                3 => editor.insert_text("\r\n"),
+                4 => editor.move_left(false),
+                5 => editor.move_right(true),
+                6 => {
+                    let at = editor.selection().extent;
+                    editor.apply_delta(&TextEditingDelta::replace(TextRange::new(at, at), "🪴"));
+                }
+                _ => {
+                    let at = editor.selection().extent;
+                    editor
+                        .replace_range_as_user_edit(TextRange::new(at, at), "é")
+                        .unwrap();
+                }
+            }
+        }
+        assert_eq!(tree.snapshot().value(), flat.value());
+        assert_eq!(tree.selected_text(), flat.selected_text());
+        if i > 2 {
+            assert!(!tree.has_flat_value());
+        }
+    }
+    assert_eq!(saved.value().text, initial);
+    tree.set_snapshot(saved);
+    assert_eq!(tree.text(), initial);
+}
+
+#[test]
+fn segmented_utf16_ranges_ime_and_formatter_notification_order() {
+    use incular_text::{FlutterTextSelection, TextAffinity};
+    let prefix = "😀\r\n".repeat(2048);
+    let text = format!("{prefix}👩‍💻xyz{prefix}");
+    let units = prefix.encode_utf16().count() as i64;
+    let editor = TextEditingController::with_text(text.clone());
+    let reference = TextEditingController::with_text(text);
+    let _initial = editor.snapshot();
+    editor.insert_text("x");
+    reference.insert_text("x");
+    for base in units - 4..units + 8 {
+        for extent in units - 4..units + 8 {
+            for affinity in [TextAffinity::Upstream, TextAffinity::Downstream] {
+                let selection = FlutterTextSelection {
+                    affinity,
+                    ..FlutterTextSelection::new(base, extent)
+                };
+                for c in [&editor, &reference] {
+                    assert!(c.set_flutter_selection_utf16(selection));
+                }
+                assert_eq!(editor.flutter_selection(), reference.flutter_selection());
+                assert_eq!(
+                    editor.selected_text_utf16(),
+                    reference.selected_text_utf16()
+                );
+                assert_eq!(editor.selection(), reference.selection());
+                assert!(!editor.has_flat_value());
+            }
+        }
+    }
+    editor.set_selection(TextSelection::collapsed(prefix.len()));
+    editor.set_preedit("え", None);
+    editor.commit_preedit("絵");
+    assert_eq!(editor.preedit(), None);
+    assert!(!editor.has_flat_value());
+    let calls = Rc::new(RefCell::new(vec![]));
+    let event = calls.clone();
+    let _formatter = editor.register_edit_transform(move |before, after| {
+        event.borrow_mut().push("format");
+        if after.text.contains('!') {
+            before.clone()
+        } else {
+            after.clone()
+        }
+    });
+    let event = calls.clone();
+    let _listener = editor.add_listener(move |_| event.borrow_mut().push("listen"));
+    let event = calls.clone();
+    let _observer = editor.observe(move |_| event.borrow_mut().push("observe"));
+    let event = calls.clone();
+    let _change = editor.observe_user_edits(move |_| event.borrow_mut().push("change"));
+    let baseline = editor.snapshot();
+    editor.insert_text("!");
+    assert_eq!(editor.snapshot(), baseline);
+    editor.insert_text("x");
+    assert_eq!(
+        &*calls.borrow(),
+        &["format", "format", "listen", "observe", "change"]
+    );
+}

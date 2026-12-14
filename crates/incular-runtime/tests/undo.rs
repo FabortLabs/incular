@@ -257,3 +257,30 @@ fn selection_changes_do_not_create_undo_steps_and_capacity_is_bounded() {
     assert_eq!(editor.text(), "two");
     assert!(!controller.undo());
 }
+
+#[test]
+fn rope_history_round_trips_unicode_without_flattening_the_document() {
+    let side = "ab😀c\n".repeat(4096);
+    let editor = TextEditingController::with_text(side.repeat(2));
+    editor.set_selection(TextSelection::collapsed(side.len()));
+    let history = UndoHistoryController::new(editor.clone());
+    let initial = editor.snapshot();
+    editor.insert("👩‍💻");
+    let first = editor.snapshot();
+    assert!(!editor.has_flat_value());
+    editor.insert("e\u{301}");
+    assert!(!editor.has_flat_value());
+    assert!(history.undo());
+    assert_eq!(editor.snapshot(), first);
+    assert!(!editor.has_flat_value());
+    assert!(history.undo());
+    assert_eq!(editor.snapshot(), initial);
+    assert!(!editor.has_flat_value());
+    assert!(history.redo());
+    assert_eq!(editor.snapshot(), first);
+    assert!(!editor.has_flat_value());
+    editor.insert("β");
+    assert!(!history.can_redo());
+    assert!(!editor.has_flat_value());
+    assert_eq!(editor.text(), format!("{side}👩‍💻β{side}"));
+}
