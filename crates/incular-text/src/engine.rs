@@ -724,6 +724,9 @@ pub struct TextDiagnostics {
     pub parley_layouts_reused: u64,
     /// Multi-paragraph documents assembled from retained paragraphs.
     pub documents_composed: u64,
+    /// New UTF-8 bytes copied into paragraph-editor layout snapshots.
+    /// Excludes shared leaves, controller strings and shaping data.
+    pub document_snapshot_bytes_copied: u64,
     /// Multi-paragraph documents returned whole from the cache.
     pub documents_reused: u64,
     /// Layouts served from a single-line layout shaped at another width.

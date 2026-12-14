@@ -74,3 +74,56 @@ fn document_editor_paints_its_text() {
         .count();
     assert!(runs >= 2, "both lines paint");
 }
+
+#[test]
+fn typing_in_a_long_editor_reuses_unchanged_snapshot_leaves() {
+    use incular_text::TextSelection;
+    let line = "fn example() { /* தமிழ் 👩🏽‍💻 */ }\n";
+    let source = line.repeat(4096);
+    let controller = TextEditingController::with_text(source.clone());
+    let mut tree = WidgetTree::new();
+    let size = Size::new(640., 480.);
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            DocumentEditor::new(controller.clone()).size(size),
+        )
+        .into(),
+    )
+    .unwrap();
+    let mut frame = || {
+        tree.layout(Constraints::tight(size)).unwrap();
+        let painted = tree.paint();
+        assert!(!painted.expanded().commands().is_empty());
+        tree.text_diagnostics()
+    };
+    let before = frame();
+    let mut expected = source;
+    let mut baseline = 0;
+    let started = std::time::Instant::now();
+    for i in 0..24 {
+        let byte = match i % 3 {
+            0 => 0,
+            1 => expected.floor_char_boundary(expected.len() / 2),
+            _ => expected.len(),
+        };
+        controller.set_selection(TextSelection::collapsed(byte));
+        controller.insert_text("é");
+        expected.insert_str(byte, "é");
+        baseline += expected.len();
+        frame();
+    }
+    let after = frame();
+    let copied = after.document_snapshot_bytes_copied - before.document_snapshot_bytes_copied;
+    eprintln!(
+        "24 edits: {:?}, retained {copied} of {baseline} snapshot bytes",
+        started.elapsed()
+    );
+    assert!(copied > 0 && copied < baseline as u64 / 10);
+    assert_eq!(controller.text(), expected);
+    assert_eq!(after.documents_composed - before.documents_composed, 24);
+    assert_eq!(
+        after.paragraphs_considered - before.paragraphs_considered,
+        24
+    );
+}

@@ -230,3 +230,43 @@ fn whole_text_edits_match_a_fresh_layout_and_share_runs_below_the_edit() {
         }
     }
 }
+
+#[test]
+fn shared_snapshot_edges_preserve_unicode_breaks_and_repeated_text() {
+    let style = TextStyle::default();
+    let mut engine = TextEngine::new();
+    // Every nominal 4 KiB boundary falls inside or adjacent to a scalar.
+    // Some replacements share the prefix bytes but not the entire scalar.
+    let mut text = "é🙂\nம\n".repeat(1250);
+    let fit = options(None);
+    let mut reference = TextEngine::new();
+    let initial = engine.layout_paragraphs(&text, &style, fit);
+    let initial_starts = initial.lines().map(|line| line.start()).collect::<Vec<_>>();
+    for (at, count, insert) in [
+        (4096, 1, "ê"),
+        (8192, 2000, "\n👩🏽‍💻\n"),
+        (0, 0, "é🙂\nம\n"),
+        (0, 10, ""),
+        (4094, 0, "\n\n"),
+        (4096, 2, "வரவேற்பு"),
+        (0, usize::MAX, ""),
+        (0, 0, "\n"),
+        (0, 0, "\n\n"),
+    ] {
+        let start = text.floor_char_boundary(at);
+        let end = text.ceil_char_boundary(start.saturating_add(count));
+        text.replace_range(start..end, insert);
+        let layout = engine.layout_paragraphs(&text, &style, fit);
+        let fresh = reference.layout_with_options(&text, &style, fit);
+        assert_eq!(layout.paragraph_count(), text.split('\n').count());
+        assert_same_geometry(&layout, &fresh);
+        assert!(std::sync::Arc::ptr_eq(
+            &layout,
+            &engine.layout_paragraphs(&text, &style, fit)
+        ));
+    }
+    assert_eq!(
+        initial.lines().map(|line| line.start()).collect::<Vec<_>>(),
+        initial_starts
+    );
+}
