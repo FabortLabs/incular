@@ -190,6 +190,8 @@ pub struct EditingDiagnostics {
     pub delete_commands: u64,
     pub text_commits: u64,
     pub ime_events: u64,
+    /// Native client syncs that fell back to comparing the editing value.
+    pub ime_value_comparisons: u64,
 }
 
 /// Open IME composition. Native IME events carry no session identity,
@@ -511,7 +513,10 @@ pub struct Runtime {
     pub(crate) flutter_text_input_view_id: Option<i64>,
     pub(crate) flutter_text_input_binding: Weak<()>,
     sent_flutter_text_input_view_id: Option<i64>,
-    pub(crate) text_input_state: Option<TextInputState>,
+    text_input_state: Option<TextInputState>,
+    // Only a verified local snapshot earns a content stamp. Native input
+    // may differ from the controller after formatters reject or alter it.
+    text_input_content_stamp: Option<(u64, u64)>,
     pub(crate) text_input_caret_rect: Option<Rect>,
     /// A tap on the focused field asked for the keyboard (Flutter's
     /// `requestKeyboard`); the next client sync sends `Show`.
@@ -961,6 +966,7 @@ impl Runtime {
             flutter_text_input_binding: Weak::new(),
             sent_flutter_text_input_view_id: None,
             text_input_state: None,
+            text_input_content_stamp: None,
             text_input_caret_rect: None,
             text_input_show_requested: false,
             clipboard: Box::new(MemoryClipboard::default()),
@@ -2334,6 +2340,7 @@ impl Runtime {
         self.last_text_input_client = None;
         self.text_input_configuration = None;
         self.text_input_state = None;
+        self.text_input_content_stamp = None;
         self.text_input_caret_rect = None;
         self.captured_text_field = None;
         self.captured_selectable_text = None;
@@ -5562,18 +5569,28 @@ impl Runtime {
         true
     }
 
+    fn record_remote_input(&mut self, state: TextInputState) {
+        self.text_input_content_stamp = None;
+        self.text_input_state = Some(state);
+    }
+
     fn sync_text_input_client(&mut self) {
         self.sync_text_input_client_for_host(false);
     }
 
     fn sync_text_input_client_for_host(&mut self, resend_client: bool) {
         self.collect_autofill_context_completions();
-        // This runs every frame. While the focused field still holds the
-        // value last sent to the input client, that state is reused instead
-        // of copying the field's text again, which matters for a long
-        // document: only the caret rectangle and configuration are read.
-        let unchanged = self.focused.is_some_and(|id| {
+        // A blink, caret move or unrelated repaint must not scan or copy
+        // the whole document. Always sample geometry, ranges and traits.
+        let target = self.focused.filter(|&id| self.can_attach_text_input(id));
+        let stamp = target.and_then(|id| self.tree.text_field_content_stamp(id));
+        let reuse_text = target.is_some_and(|id| {
             self.text_input_state.as_ref().is_some_and(|state| {
+                if stamp.is_some() && stamp == self.text_input_content_stamp {
+                    return true;
+                }
+                // Deduplicate host echoes and edits reverted before the frame.
+                self.editing_diagnostics.ime_value_comparisons += 1;
                 self.tree.text_field_value_matches(
                     id,
                     &state.text,
@@ -5584,11 +5601,8 @@ impl Runtime {
                 )
             })
         });
-        let snapshot = self
-            .focused
-            .filter(|&id| self.can_attach_text_input(id))
-            .and_then(|id| self.tree.text_field_ime_snapshot(id, !unchanged));
-        let Some((target, snapshot)) = self.focused.zip(snapshot) else {
+        let snapshot = target.and_then(|id| self.tree.text_field_ime_snapshot(id, !reuse_text));
+        let Some((target, snapshot)) = target.zip(snapshot) else {
             if let Some(MountedTextInputConnection { client, .. }) = self.text_input_client.take() {
                 self.text_input_commands
                     .push_back(TextInputCommand::Hide { client });
@@ -5597,6 +5611,7 @@ impl Runtime {
             }
             self.text_input_configuration = None;
             self.text_input_state = None;
+            self.text_input_content_stamp = None;
             self.text_input_show_requested = false;
             self.text_input_caret_rect = None;
             return;
@@ -5631,14 +5646,18 @@ impl Runtime {
             obscure_text: snapshot.obscure_text,
             traits: snapshot.traits,
         };
-        let state = match self.text_input_state.take() {
-            Some(previous) if unchanged => previous,
-            _ => TextInputState {
-                text: snapshot.text,
-                selection_start: snapshot.selection.base,
-                selection_end: snapshot.selection.extent,
-                composing: snapshot.composing.map(|range| (range.start, range.end)),
-            },
+        let composing = snapshot.composing.map(|range| (range.start, range.end));
+        let previous = self.text_input_state.take().filter(|_| reuse_text);
+        let unchanged = previous.as_ref().is_some_and(|old| {
+            old.selection_start == snapshot.selection.base
+                && old.selection_end == snapshot.selection.extent
+                && old.composing == composing
+        });
+        let state = TextInputState {
+            text: previous.map_or(snapshot.text, |old| old.text),
+            selection_start: snapshot.selection.base,
+            selection_end: snapshot.selection.extent,
+            composing,
         };
         let composing = state.composing.is_some() || self.ime_composition.is_some();
         let configuration_changed = self
@@ -5705,6 +5724,7 @@ impl Runtime {
         self.last_text_input_client = Some(connection);
         self.text_input_configuration = Some(configuration);
         self.text_input_state = Some(state);
+        self.text_input_content_stamp = stamp;
         self.text_input_caret_rect = Some(snapshot.caret_rect);
     }
     /// Moves to the next focus target in the window's Tab order.
@@ -7710,7 +7730,7 @@ impl Runtime {
             .text_input_client
             .is_some_and(|client| client.target == owner.field)
         {
-            self.text_input_state = Some(TextInputState {
+            self.record_remote_input(TextInputState {
                 selection_start: value.selection.base,
                 selection_end: value.selection.extent,
                 composing: value.composing.map(|range| (range.start, range.end)),

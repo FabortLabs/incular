@@ -4875,6 +4875,21 @@ impl WidgetTree {
         })
     }
 
+    /// Identity and committed content revision of the same model read by
+    /// `text_field_ime_snapshot`. Range changes can reuse the native text
+    /// buffer but must still read the current selection and composition.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn text_field_content_stamp(&self, id: ElementId) -> Option<(u64, u64)> {
+        let WidgetKind::TextField(spec) = self.elements.get(id.0)?.widget.kind() else {
+            return None;
+        };
+        Some((
+            spec.controller.editing_identity(),
+            spec.controller.revisions().0,
+        ))
+    }
+
     /// Whether the field's committed value is exactly this text, selection
     /// and composing range. A host that kept the last snapshot uses this to
     /// see that nothing changed without taking another copy of the text.
