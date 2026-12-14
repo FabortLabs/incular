@@ -90,6 +90,8 @@ fn character_queries_match_full_segmentation_at_every_byte() {
         "",
         "a",
         "hello\r\nworld\r\r\n\n",
+        "a\0b\t!#\u{fe0f}\u{20e3}1\u{20e3}2",
+        "ab\u{600}cde\u{301}fg\r\nhi",
         "中文前缀👩🏽‍💻क्ष\u{200d}ण각한글",
         "ab\u{600}x\u{301}y\u{200d}z\0a",
         &format!("ab🇨{flags}🇩尾"),

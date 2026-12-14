@@ -2,6 +2,13 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+fn mesh_bytes(mesh: &PathMesh) -> u64 {
+    (mesh.vertices.capacity() * 8
+        + mesh.extrusions.capacity() * 8
+        + mesh.coverage.capacity() * 4
+        + mesh.indices.capacity() * 4) as u64
+}
+
 fn paint_path_instance(
     path: &Path,
     brush: &Brush,
@@ -48,9 +55,41 @@ impl WgpuRenderer {
             return;
         }
         let surface = [self.target_width as f32, self.target_height as f32];
-        // The device-space fast paths below bake the current placement:
-        // slot content takes the mesh path, which the slot table moves.
-        if slot == 0
+        // Exact device scans encode quantized edges and clipped winding
+        // in the instance. Keep the cold path even when currently outside
+        // the scissor: eligibility itself can change with placement.
+        let elements = path.bez_path().elements();
+        let scan = self.slots.affine(slot)
+            && match (kind, brush) {
+                (PathMeshKind::Fill(_), Brush::Solid(color)) => {
+                    color.alpha == 255
+                        && (3..=9).contains(&elements.len())
+                        && elements.iter().all(|el| {
+                            matches!(
+                                el,
+                                kurbo::PathEl::MoveTo(_)
+                                    | kurbo::PathEl::LineTo(_)
+                                    | kurbo::PathEl::ClosePath
+                            )
+                        })
+                }
+                (PathMeshKind::Fill(_), Brush::LinearGradient(g)) => {
+                    elements.len() == 4 && g.stops.as_slice().len() == 2
+                }
+                (PathMeshKind::Stroke { .. }, Brush::Solid(color)) => {
+                    color.alpha == 255
+                        && matches!(elements.len(), 2 | 4 | 6 | 8)
+                        && elements.as_chunks::<2>().0.iter().all(|pair| {
+                            matches!(pair, [kurbo::PathEl::MoveTo(_), kurbo::PathEl::LineTo(_)])
+                        })
+                }
+                _ => false,
+            };
+        if scan {
+            self.note_slot(SlotReach::FIXED);
+        }
+        let device_scan = slot == 0 || scan;
+        if device_scan
             && let (
                 PathMeshKind::Stroke {
                     width,
@@ -74,7 +113,7 @@ impl WgpuRenderer {
             return;
         }
         let convex = match (kind, brush) {
-            _ if slot != 0 => None,
+            _ if !device_scan => None,
             (PathMeshKind::Fill(_), Brush::Solid(color)) => {
                 convex_path_instance(path, *color, placement, surface, clip)
             }
@@ -107,7 +146,7 @@ impl WgpuRenderer {
             return;
         }
         #[cfg(not(incular_d3d11))]
-        if slot == 0
+        if device_scan
             && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
             && color.alpha == 255
             && (5..=9).contains(&path.bez_path().elements().len())
@@ -243,12 +282,44 @@ impl WgpuRenderer {
         let mut instance =
             paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
         if slot != 0 {
-            instance.slot = slot;
+            let fill = match kind {
+                PathMeshKind::Fill(rule) | PathMeshKind::DetailedFill(rule) => Some(rule),
+                _ => None,
+            };
+            instance.slot = self.slots.bind(
+                slot,
+                placement.transform,
+                slots::Guards {
+                    fill,
+                    pixel_phase: self.slots.affine(slot)
+                        && (instance.options[0] == 5. || brush_has_repeated_offsets(brush)),
+                },
+            );
             // Mesh gradients recover local coordinates from the slot-adjusted
             // translation before sampling, even at hard stops and sweep seams.
             self.slots.note(
                 slot,
-                if instance.options[2] != 0. || key.kind == PathMeshKind::VertexList {
+                if instance.options[2] != 0.
+                    || key.kind == PathMeshKind::VertexList
+                    || (self.slots.affine(slot)
+                        && matches!(
+                            kind,
+                            PathMeshKind::Stroke {
+                                device_linear: Some(_),
+                                ..
+                            }
+                        ))
+                    || (self.slots.affine(slot)
+                        && matches!(kind, PathMeshKind::Stroke { .. })
+                        && path
+                            .bez_path()
+                            .elements()
+                            .iter()
+                            .filter(|el| matches!(el, kurbo::PathEl::MoveTo(_)))
+                            .take(2)
+                            .count()
+                            > 1)
+                {
                     SlotReach::FIXED
                 } else {
                     SlotReach::MOVES
@@ -567,9 +638,10 @@ impl WgpuRenderer {
     pub(super) fn ensure_mesh_with(
         &mut self,
         key: PathMeshKey,
-        build: impl FnOnce() -> Option<PathMesh>,
+        build: impl FnOnce() -> Option<PreparedMesh>,
     ) -> bool {
         self.counters.path_tessellation_requests += 1;
+        let mut packed = None;
         let mesh = match self.cpu_path_cache.entry(key) {
             Entry::Occupied(entry) => {
                 self.counters.path_tessellation_cache_hits += 1;
@@ -584,10 +656,10 @@ impl WgpuRenderer {
                     PathMeshKind::Stroke { .. } => self.counters.path_stroke_tessellations += 1,
                     _ => {}
                 }
-                let mesh = build();
-                let Some(mesh) = mesh else {
+                let Some(PreparedMesh { mesh, upload }) = build() else {
                     return false;
                 };
+                packed = upload;
                 self.counters.path_cpu_vertices += mesh.vertices.len() as u64;
                 self.counters.path_cpu_indices += mesh.indices.len() as u64;
                 if mesh.vertices.is_empty() || mesh.indices.is_empty() {
@@ -601,19 +673,21 @@ impl WgpuRenderer {
             self.counters.path_gpu_cache_hits += 1;
             return true;
         }
+        let upload = packed.unwrap_or_else(|| MeshUpload::new(mesh));
         let Some(gpu) = self.mesh_arena.upload(
             &self.device,
             &self.queue,
             &mut self.uploads,
-            super::mesh_arena::MeshVertices::Path(&mesh.gpu_vertices()),
+            super::mesh_arena::MeshVertices::Path(&upload.vertices),
             &mesh.indices,
-            mesh_bounds(&mesh.vertices),
+            upload.bounds,
         ) else {
             // A request beyond the device limit has no GPU cache entry
             // to retire its CPU copy later.
             self.cpu_path_cache.remove(&key);
             return false;
         };
+        self.mesh_arena.cpu_bytes += mesh_bytes(mesh);
         self.gpu_path_cache.insert(key, gpu);
         self.counters.path_gpu_cache_misses += 1;
         self.counters.path_gpu_uploads += 1;
@@ -826,8 +900,15 @@ impl WgpuRenderer {
         // below drops their local bindings in the same pass.
         shared.release_dropped_images();
         shared.end_texture_frame();
-        self.image_cache
+        let (_, pruned) = self
+            .image_cache
             .sync_with_shared(&mut shared.image_textures);
+        // No descriptor may outlive its locally resolved generation.
+        if !pruned.is_empty() {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
         self.gradient_cache
             .sync_with_shared(&mut shared.gradient_textures);
     }
@@ -854,7 +935,13 @@ impl WgpuRenderer {
             .resources
             .lock()
             .expect("shared resource lock");
-        self.image_cache.reclaim_stale(&shared.image_textures).len()
+        let removed = self.image_cache.reclaim_stale(&shared.image_textures).len();
+        if removed > 0 {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
+        removed
             + self
                 .gradient_cache
                 .reclaim_stale(&shared.gradient_textures)
@@ -868,6 +955,11 @@ impl WgpuRenderer {
         let dropped = self
             .image_cache
             .evict_unused(self.counters.frames, IMAGE_CACHE_MAX_UNUSED_FRAMES);
+        if dropped > 0 {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
         self.counters.image_texture_evictions += dropped as u64;
     }
 
@@ -902,7 +994,9 @@ impl WgpuRenderer {
             let keep = frame.saturating_sub(mesh.last_used_frame) <= age;
             if !keep {
                 self.mesh_arena.release(mesh);
-                cpu.remove(key);
+                if let Some(old) = cpu.remove(key) {
+                    self.mesh_arena.cpu_bytes -= mesh_bytes(&old);
+                }
             }
             keep
         });
@@ -948,6 +1042,11 @@ impl WgpuRenderer {
             self.counters.offscreen_budget_growths += 1;
         }
         self.counters.offscreen_cache_budget_bytes = self.offscreen_budget.bytes();
+        self.trim_layers(self.offscreen_budget.bytes());
+    }
+
+    pub(super) fn trim_layers(&mut self, bytes: usize) {
+        let frame = self.counters.frames;
         loop {
             // Oldest timestamp across both caches; the bool only identifies
             // ownership.
@@ -969,7 +1068,7 @@ impl WgpuRenderer {
                 break;
             };
             let stale = frame.saturating_sub(last_used) > OFFSCREEN_CACHE_MAX_UNUSED_FRAMES;
-            if self.counters.offscreen_cached_bytes <= self.offscreen_budget.bytes() && !stale {
+            if self.counters.offscreen_cached_bytes <= bytes && !stale {
                 break;
             }
             if !stale {
@@ -998,6 +1097,7 @@ impl WgpuRenderer {
     pub(super) fn prepare_image_bind_groups(&mut self, batches: BatchSpan<'_>) {
         for batch in batches.iter() {
             if let DrawBatch::Images {
+                table: None,
                 image,
                 sampling,
                 filter: None,
@@ -1194,7 +1294,36 @@ pub(super) fn mesh_key(path: &Path, kind: PathMeshKind, placement: PathPlacement
     }
 }
 
-pub(super) fn build_mesh(kind: PathMeshKind, path: &Path) -> Option<PathMesh> {
+/// Interleave vertices and reduce bounds alongside tessellation. This is
+/// transient staging, never part of the retained CPU mesh or GPU arena.
+struct MeshUpload {
+    vertices: Vec<[f32; 5]>,
+    bounds: [f32; 4],
+}
+
+impl MeshUpload {
+    fn new(mesh: &PathMesh) -> Self {
+        Self {
+            vertices: mesh.gpu_vertices(),
+            bounds: mesh_bounds(&mesh.vertices),
+        }
+    }
+}
+
+pub(super) struct PreparedMesh {
+    mesh: PathMesh,
+    upload: Option<MeshUpload>,
+}
+
+pub(super) fn build_mesh(kind: PathMeshKind, path: &Path) -> Option<PreparedMesh> {
+    let mesh = tessellate(kind, path)?;
+    // Limit lookahead staging to 80 KiB per job. Exceptional meshes
+    // are interleaved one at a time when the owner uploads them.
+    let upload = (mesh.vertices.len() <= 4096).then(|| MeshUpload::new(&mesh));
+    Some(PreparedMesh { mesh, upload })
+}
+
+fn tessellate(kind: PathMeshKind, path: &Path) -> Option<PathMesh> {
     match kind {
         PathMeshKind::Fill(rule) => tessellate_path(path, rule, None),
         PathMeshKind::DetailedFill(rule) => crate::geometry::tessellate_detailed_fill(path, rule),

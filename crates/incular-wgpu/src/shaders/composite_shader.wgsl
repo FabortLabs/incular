@@ -6,24 +6,24 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) uv: vec2<f32>,
 };
 @group(0) @binding(0) var group_texture: texture_2d<f32>;
 @group(0) @binding(1) var target_sampler: sampler;
-@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) uv: vec4<f32>, @location(3) alpha: vec4<f32>, @location(4) color: vec4<f32>, @location(5) options: vec4<f32>, @location(6) clip_rect: vec4<f32>, @location(7) clip_radii: vec4<f32>, @location(8) slot: u32) -> Out {
+@vertex fn vs_main(@location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>, @location(2) uv: vec4<f32>, @location(3) alpha: f32, @location(4) color: vec4<f32>, @location(5) options: vec4<f32>, @location(6) clip_rect: vec4<f32>, @location(7) clip_radii: vec4<f32>, @location(8) slot: u32) -> Out {
   var out: Out;
   if (options.x < 0.) {
-    let homogeneous = rect.xyz * quad.x + alpha.yzw * quad.y + color.xyz;
+    let homogeneous = rect.xyz * quad.x + clip_radii.xyz * quad.y + color.xyz;
     out.position = vec4<f32>(homogeneous.xy, 0., homogeneous.z);
   } else {
     out.position = vec4<f32>(rect.xy + quad * rect.zw, 0., 1.);
   }
   out.uv = uv.xy + quad * (uv.zw - uv.xy);
   // A composite in an opacity slot fades with the slot's alpha.
-  out.alpha = alpha.x * slot_motion(slot).opacity;
+  out.alpha = alpha * slot_motion(slot).opacity;
   out.color = color;
   out.mode = options.x;
   out.clip_rect = clip_rect;
   out.clip_radii = clip_radii;
   out.clip_shape = u32(options.y);
   out.project_u = vec4<f32>(rect.xyz, options.z);
-  out.project_v = vec4<f32>(alpha.yzw, options.w);
+  out.project_v = vec4<f32>(clip_radii.xyz, options.w);
   out.source_uv = uv;
   return out;
 }
@@ -59,6 +59,17 @@ fn sample_projective_decal(uv: vec2<f32>) -> vec4<f32> {
 // Offscreen color is premultiplied. Multiplying both stored RGB and alpha by
 // the group alpha exactly once preserves overlap semantics at the parent.
 fn draw_color(input: Out) -> vec4<f32> {
+  // Converting each premultiplied byte through the native sampler
+  // preserves the backend's UNORM expansion at half-byte blend ties.
+  // A CPU division by 255 and a GPU sample need not round identically.
+  if (input.mode == 3.) {
+    return vec4<f32>(
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.r, 0.5), 0.).r,
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.g, 0.5), 0.).g,
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.b, 0.5), 0.).b,
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.a, 0.5), 0.).a,
+    ) * input.alpha;
+  }
   var sample: vec4<f32>;
   if (input.mode < -1.5) {
     sample = sample_projective_decal(projective_decal_uv(input));

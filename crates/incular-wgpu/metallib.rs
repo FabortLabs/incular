@@ -158,7 +158,8 @@ fn options(groups: &[Option<Layout>], stage: naga::ShaderStage, entry: &str) -> 
             let target = match kind {
                 BindingKind::FloatTexture
                 | BindingKind::UnfilterableTexture
-                | BindingKind::UintTexture => msl::BindTarget {
+                | BindingKind::UintTexture
+                | BindingKind::SlotPage => msl::BindTarget {
                     texture: next(&mut textures),
                     ..Default::default()
                 },

@@ -172,8 +172,11 @@ fn withdrawn_opacity_sources_leave_the_live_window_cache_on_the_next_render() {
     let other = tree.create_opacity(128. / 255.);
     let first = picture(&mut tree, rect(0., 0., 4., 4.), Color::WHITE);
     let second = picture(&mut tree, rect(8., 0., 4., 4.), Color::WHITE);
-    tree.set_children(retiring, vec![first]);
-    tree.set_children(other, vec![second]);
+    // Overdraw forces actual source textures: single fills now bypass them.
+    let under_first = picture(&mut tree, rect(0., 0., 4., 4.), Color::BLACK);
+    let under_second = picture(&mut tree, rect(8., 0., 4., 4.), Color::BLACK);
+    tree.set_children(retiring, vec![under_first, first]);
+    tree.set_children(other, vec![under_second, second]);
     tree.set_children(root, vec![retiring, other]);
     tree.set_root(root);
 
