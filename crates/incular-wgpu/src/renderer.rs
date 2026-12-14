@@ -21,6 +21,8 @@ mod mesh_ranges;
 mod morphology;
 #[cfg(not(incular_d3d11))]
 mod opacity_rects;
+#[cfg(not(target_arch = "wasm32"))]
+mod path_run;
 mod picture_cache;
 use picture_cache::PictureBatches;
 mod rendering;

@@ -130,6 +130,8 @@ mod memory_pressure;
 mod memory_report;
 #[path = "mesh_arenas.rs"]
 mod mesh_arenas;
+#[path = "parallel_paths.rs"]
+mod parallel_paths;
 #[path = "parsed_font_retention.rs"]
 mod parsed_font_retention;
 #[path = "path_meshes.rs"]

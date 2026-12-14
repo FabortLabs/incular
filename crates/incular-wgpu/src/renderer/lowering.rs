@@ -1081,6 +1081,22 @@ impl WgpuRenderer {
             if self.lowering_slot != 0 && slot_holds_still(command) {
                 self.note_slot(SlotReach::FIXED);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.lowering_slot == 0
+                && matches!(
+                    command,
+                    PaintCommand::FillPath { .. } | PaintCommand::StrokePath { .. }
+                )
+                && let Some(count) = self.lower_mesh_run(
+                    &commands[command_index..],
+                    PathPlacement { transform, scale },
+                    clip,
+                    batches,
+                )
+            {
+                command_index += count;
+                continue;
+            }
             match command {
                 PaintCommand::Picture { picture } => {
                     let start = batches.len();
