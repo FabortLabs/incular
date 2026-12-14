@@ -40,6 +40,8 @@ pub(super) struct BackdropPlan {
     /// The stage copies the target: it takes the capture and some stage
     /// reading that capture has to run.
     pub(super) capture: bool,
+    /// This stage records the final read of its source capture.
+    pub(super) release: bool,
 }
 
 impl BackdropPlan {
@@ -47,6 +49,15 @@ impl BackdropPlan {
     pub(super) const fn is_idle(self) -> bool {
         self.reuse && !self.capture
     }
+}
+
+// Batch indices delimit the signature input, whereas plan indices
+// schedule the copy and release. Each isolated target plans its own
+// captures, even if a child and its parent use the same BackdropKey.
+struct CaptureLifetime {
+    end: usize,
+    producer: usize,
+    last_reader: Option<usize>,
 }
 
 impl WgpuRenderer {
@@ -81,8 +92,7 @@ impl WgpuRenderer {
         // Signatures of the stages planned so far: a later stage reading
         // an earlier one's composite depends on what that stage shows.
         let mut signatures = HashMap::new();
-        let mut capture_ends = HashMap::new();
-        let mut capturers = Vec::new();
+        let mut captures = HashMap::new();
         let mut plans = Vec::new();
         for (index, batch) in batches.iter().enumerate() {
             let DrawBatch::Backdrop {
@@ -97,15 +107,21 @@ impl WgpuRenderer {
             };
             // A shared capture holds the target as it was when the first
             // stage of its key ran, not as it is here.
-            let (capturer, end) = match sample {
-                incular_painting::BackdropSample::Capture => {
-                    capture_ends.insert(*layer, index);
-                    (*layer, index)
-                }
-                incular_painting::BackdropSample::Shared(first) => {
-                    (*first, capture_ends.get(first).copied().unwrap_or(index))
-                }
+            let stage = plans.len();
+            let capture = match sample {
+                incular_painting::BackdropSample::Capture => Some(
+                    captures
+                        .entry(*layer)
+                        .insert_entry(CaptureLifetime {
+                            end: index,
+                            producer: stage,
+                            last_reader: None,
+                        })
+                        .into_mut(),
+                ),
+                incular_painting::BackdropSample::Shared(first) => captures.get_mut(first),
             };
+            let end = capture.as_ref().map_or(index, |source| source.end);
             let mut hasher = DefaultHasher::new();
             (width, height, scale.to_bits(), self.device_generation).hash(&mut hasher);
             [clear.r, clear.g, clear.b, clear.a]
@@ -142,29 +158,22 @@ impl WgpuRenderer {
                         && entry.device_generation == self.device_generation
                 });
             signatures.insert(*layer, signature);
-            capturers.push(capturer);
             plans.push(BackdropPlan {
                 signature,
                 reuse,
                 capture: false,
+                release: false,
             });
-        }
-        let needed: Vec<_> = plans
-            .iter()
-            .zip(&capturers)
-            .filter(|(plan, _)| !plan.reuse)
-            .map(|(_, capturer)| *capturer)
-            .collect();
-        let mut stages = batches.iter().filter_map(|batch| match batch {
-            DrawBatch::Backdrop { layer, sample, .. } => Some((*layer, *sample)),
-            _ => None,
-        });
-        for plan in &mut plans {
-            let Some((layer, sample)) = stages.next() else {
-                break;
-            };
-            plan.capture =
-                sample == incular_painting::BackdropSample::Capture && needed.contains(&layer);
+            // A cached producer may still owe a copy to a later reader.
+            // Conversely a cached reader samples only its retained result;
+            // it must not extend the lifetime past the last actual filter.
+            if !reuse && let Some(source) = capture {
+                plans[source.producer].capture = true;
+                if let Some(previous) = source.last_reader.replace(stage) {
+                    plans[previous].release = false;
+                }
+                plans[stage].release = true;
+            }
         }
         plans
     }
