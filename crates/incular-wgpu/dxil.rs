@@ -121,7 +121,8 @@ fn options(groups: &[Option<Layout>]) -> hlsl::Options {
             let target = match kind {
                 BindingKind::FloatTexture
                 | BindingKind::UnfilterableTexture
-                | BindingKind::UintTexture => &mut srv,
+                | BindingKind::UintTexture
+                | BindingKind::SlotPage => &mut srv,
                 BindingKind::Uniform | BindingKind::SlotTable => &mut cbv,
                 BindingKind::Sampler | BindingKind::ClipState | BindingKind::EffectParams => {
                     continue;

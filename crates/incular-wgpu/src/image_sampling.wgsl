@@ -108,7 +108,7 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
 @vertex fn vs_main(
     @location(0) quad: vec2<f32>,
     @location(1) rect: vec4<f32>,
-    @location(2) affine: vec4<f32>,
+    @location(2) recorded_axes: vec4<f32>,
     @location(3) instance_translation: vec4<f32>,
     @location(4) surface: vec4<f32>,
     @location(5) uv: vec4<f32>,
@@ -116,7 +116,8 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
 ) -> Out {
     var out: Out;
     let motion = slot_motion(slot);
-    let translation = vec4<f32>(instance_translation.xy + motion.offset, instance_translation.zw);
+    let affine = slot_axes(motion, recorded_axes);
+    let translation = vec4<f32>(slot_origin(motion, instance_translation.xy), instance_translation.zw);
     var options = u32(surface.w);
     var destination_uv = quad;
     var inverse = vec4<f32>(0.);

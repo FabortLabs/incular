@@ -34,13 +34,19 @@ pub(crate) enum BindingKind {
     /// The vertex stage's motion slot table, a uniform buffer.
     #[cfg_attr(incular_d3d11, expect(dead_code, reason = "only soft clips bind it"))]
     SlotTable,
+    /// Non-filtering vertex reads for additional draw matrices.
+    #[cfg_attr(
+        incular_d3d11,
+        expect(dead_code, reason = "D3D11 uses the larger constant buffer")
+    )]
+    SlotPage,
 }
 
 impl BindingKind {
     /// Whether the vertex stage binds it; every other binding is visible to
     /// the fragment stage only. Metal numbers each stage's slots separately.
     pub(crate) const fn vertex_visible(self) -> bool {
-        matches!(self, Self::SlotTable)
+        matches!(self, Self::SlotTable | Self::SlotPage)
     }
 }
 
@@ -90,5 +96,6 @@ impl ResourceSet {
 pub(crate) const SOFT_CLIP: Layout = &[
     (0, UintTexture),
     (1, ClipState),
+    (12, SlotPage),
     (SLOT_TABLE_BINDING, SlotTable),
 ];

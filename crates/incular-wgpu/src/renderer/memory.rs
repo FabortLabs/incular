@@ -310,10 +310,7 @@ impl SharedGpuContext {
 
 impl WgpuRenderer {
     fn trim_window_for_pressure(&mut self) {
-        // Do not reset the GPU slot table's CPU mirror: an old nonzero
-        // transform must still be overwritten when the next scene is still.
-        self.slots.key = None;
-        self.slots.batches = Vec::new();
+        self.trim_slot_tables();
         self.picture_batches = Default::default();
         self.glyph_prefetch = Default::default();
         self.retained_layer_images = Default::default();

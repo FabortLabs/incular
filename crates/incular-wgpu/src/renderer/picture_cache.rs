@@ -305,7 +305,8 @@ impl WgpuRenderer {
         clip: ClipState,
         scale: f32,
     ) -> Option<PictureKey> {
-        if !plain_clip(clip)
+        if self.slots.affine(self.lowering_slot)
+            || !plain_clip(clip)
             || self.image_paint_filter.is_some()
             || self.slot_opacity.is_some()
             || self.picture_batches.capture.is_some()
