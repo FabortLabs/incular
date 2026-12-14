@@ -889,9 +889,15 @@ impl WgpuRenderer {
             self.slots.prepare_lowered(slots, scale, prepare_started);
             batches?
         };
-        self.counters.slot_table_upload_bytes +=
-            self.slots
-                .write(&mut self.uploads, &self.queue, &self.slot_buffer);
+        #[cfg(not(incular_d3d11))]
+        self.ensure_slot_page();
+        self.counters.slot_table_upload_bytes += self.slots.write(
+            &mut self.uploads,
+            &self.queue,
+            &self.slot_buffer,
+            #[cfg(not(incular_d3d11))]
+            &self.slot_page,
+        );
         let mut tally = FrameTally::of(&batches);
         let retained = if tally.stencil_masks == 2 && !tally.has_destination_blend {
             self.enclosing_mask(&batches, target_width, target_height, scale)

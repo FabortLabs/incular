@@ -3,6 +3,9 @@
 // entries at `4 * s`:
 //   0: device offset (xy) and opacity factor minus one (z) to apply now,
 //      and the motion mode (w): 0 holds still, 1 animates;
+//      2 supplies the absolute device matrix (xy = origin, entry 1 =
+//      linear part, entry 0.z = rectangle coverage mode);
+//      3/4 also animate the origin to entry 2.zw (linear/cubic).
 //   1: the animation's end values, laid out like entry 0, and its curve
 //      (w): 0 linear, 1 cubic Bézier;
 //   2: start time and duration in seconds, relative to `frame_time`;
@@ -14,6 +17,8 @@
 struct SlotMotion {
   offset: vec2<f32>,
   opacity: f32,
+  matrix: vec4<f32>,
+  rectangle_mode: f32,
 }
 
 fn slot_frame_time() -> f32 {
@@ -43,21 +48,38 @@ fn slot_cubic(x: f32, control: vec4<f32>) -> f32 {
 }
 
 fn slot_motion(slot: u32) -> SlotMotion {
-  let base = slot * 4u;
-  let still = slot_table[base];
+  let base = (slot & 65535u) * 4u;
+  // Bit 16 is a CPU-side paint ordering barrier.
+  let still = slot_read(base);
+  if (still.w == 2.) {
+    return SlotMotion(still.xy, 1., slot_read(base + 1u), still.z);
+  }
   var now = still.xyz;
-  if (still.w == 1.) {
-    let end = slot_table[base + 1u];
-    let timing = slot_table[base + 2u];
+  if (still.w != 0.) {
+    let end = slot_read(base + 1u);
+    let timing = slot_read(base + 2u);
     let elapsed = slot_frame_time() - timing.x;
     var progress = 1.;
     if (timing.y > 0.) {
       progress = clamp(elapsed / timing.y, 0., 1.);
     }
-    if (end.w == 1. && progress > 0. && progress < 1.) {
-      progress = slot_cubic(progress, slot_table[base + 3u]);
+    if (((still.w == 1. && end.w == 1.) || still.w == 4.) && progress > 0. && progress < 1.) {
+      progress = slot_cubic(progress, slot_read(base + 3u));
+    }
+    if (still.w >= 3.) {
+      return SlotMotion(mix(still.xy, timing.zw, progress), 1., end, still.z);
     }
     now = mix(still.xyz, end.xyz, progress);
   }
-  return SlotMotion(now.xy, 1. + now.z);
+  return SlotMotion(now.xy, 1. + now.z, vec4(0.), 0.);
+}
+
+// Absolute matrices are composed once per coordinate system, in f64 on
+// the CPU. Other entries keep the translation-only animation fast path.
+fn slot_axes(motion: SlotMotion, axes: vec4<f32>) -> vec4<f32> {
+  return select(axes, motion.matrix, motion.rectangle_mode != 0.);
+}
+
+fn slot_origin(motion: SlotMotion, origin: vec2<f32>) -> vec2<f32> {
+  return select(origin + motion.offset, motion.offset, motion.rectangle_mode != 0.);
 }

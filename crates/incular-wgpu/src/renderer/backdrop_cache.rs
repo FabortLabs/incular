@@ -266,13 +266,16 @@ impl WgpuRenderer {
                 let mut header = batch_header(1, *clip);
                 for instance in instances {
                     let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
-                    if bounds_touch(bounds, region) {
+                    if instance.slot != 0 || bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             page.hash(hasher);
                             clear.hash(hasher);
                             source.glyph_generations.get(page).hash(hasher);
                         }
                         hasher.write(bytemuck::bytes_of(instance));
+                        if instance.slot != 0 {
+                            self.slots.hash_placement(instance.slot, hasher);
+                        }
                     }
                 }
             }
@@ -287,7 +290,7 @@ impl WgpuRenderer {
                 let mut header = batch_header(2, *clip);
                 for instance in instances {
                     let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
-                    if bounds_touch(bounds, region) {
+                    if instance.slot != 0 || bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             image.hash(hasher);
                             sampling.hash(hasher);
@@ -297,6 +300,9 @@ impl WgpuRenderer {
                             }
                         }
                         hasher.write(bytemuck::bytes_of(instance));
+                        if instance.slot != 0 {
+                            self.slots.hash_placement(instance.slot, hasher);
+                        }
                     }
                 }
             }
@@ -309,11 +315,14 @@ impl WgpuRenderer {
                 let mut header = batch_header(3, *clip);
                 for instance in instances {
                     let bounds = quad_bounds(instance.rect, instance.affine, &instance.translation);
-                    if bounds_touch(bounds, region) {
+                    if instance.slot != 0 || bounds_touch(bounds, region) {
                         if header.write(hasher) {
                             gradient.hash(hasher);
                         }
                         hasher.write(bytemuck::bytes_of(instance));
+                        if instance.slot != 0 {
+                            self.slots.hash_placement(instance.slot, hasher);
+                        }
                     }
                 }
             }

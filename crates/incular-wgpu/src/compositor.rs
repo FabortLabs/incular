@@ -678,7 +678,16 @@ pub(crate) fn destination_composition_scope(
         Offset::ZERO,
         Size::new(surface_width as f32 / scale, surface_height as f32 / scale),
     );
-    let commands = list.commands();
+    // Destination passes lower anew; size their scratch target using
+    // the current placement, never the stale recorded picture bounds.
+    if list
+        .slot_table()
+        .is_some_and(|table| table.animations_end().is_some())
+    {
+        return (Offset::ZERO, surface_width, surface_height);
+    }
+    let expanded = list.slot_table().map(|_| list.expanded());
+    let commands = expanded.as_ref().unwrap_or(list).commands();
     let track_backdrop_clips = commands
         .iter()
         .any(|op| matches!(op, PaintCommand::PushBackdropFilter { enabled: true, .. }));

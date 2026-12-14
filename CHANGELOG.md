@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Retained affine subtrees can rotate, scale, reflect and shear through GPU
+  transform tables without re-uploading geometry. Custom renderers reading
+  scene slots should use `SlotTable::placement` rather than just the offset.
 - The wgpu compositor skips isolated opacity textures for disjoint solid
   spans, including translucent colors, hard clips and eligible antialiased
   edges. Nested byte-opacity groups with the same extent can share a single

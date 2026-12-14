@@ -37,6 +37,8 @@ pub struct WgpuRenderer {
     pub(super) lowering_slot: u32,
     /// The GPU slot table this window's draws read.
     pub(super) slot_buffer: wgpu::Buffer,
+    #[cfg(not(incular_d3d11))]
+    pub(super) slot_page: wgpu::Texture,
     /// Binds `slot_buffer` to register b13 for the scene pass.
     #[cfg(incular_d3d11)]
     pub(super) slot_bind_group: wgpu::BindGroup,
@@ -422,6 +424,8 @@ impl WgpuRenderer {
         let path_instances = create_path_instance_buffer(&device, 1);
         let composite_instances = create_composite_buffer(&device, 1);
         let slot_buffer = crate::pipelines::create_slot_buffer(&device);
+        #[cfg(not(incular_d3d11))]
+        let slot_page = super::slots::page(&device, 0);
         // Direct3D 11 binds a constant buffer only once it holds data.
         #[cfg(incular_d3d11)]
         queue.write_buffer(
@@ -466,6 +470,8 @@ impl WgpuRenderer {
             slots: super::slots::SlotFrame::default(),
             lowering_slot: 0,
             slot_buffer: slot_buffer.clone(),
+            #[cfg(not(incular_d3d11))]
+            slot_page: slot_page.clone(),
             #[cfg(incular_d3d11)]
             slot_bind_group: crate::pipelines::slot_bind_group(&device, &slot_buffer),
             slot_opacity: None,
@@ -538,8 +544,14 @@ impl WgpuRenderer {
             #[cfg(not(incular_d3d11))]
             soft_clip_layout: pipelines.soft_clip_layout.clone(),
             #[cfg(not(incular_d3d11))]
-            no_soft_clip: SoftClipTable::new(&device, &pipelines.soft_clip_layout, 1, &slot_buffer)
-                .bindings,
+            no_soft_clip: SoftClipTable::new(
+                &device,
+                &pipelines.soft_clip_layout,
+                1,
+                &slot_buffer,
+                &slot_page,
+            )
+            .bindings,
             #[cfg(not(incular_d3d11))]
             soft_clip_table: None,
             composite_sampler: pipelines.composite_sampler.clone(),
