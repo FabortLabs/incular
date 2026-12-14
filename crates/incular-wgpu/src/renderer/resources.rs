@@ -325,7 +325,11 @@ impl WgpuRenderer {
     /// so the antialiasing fringe reaches at most two device pixels past
     /// the mesh at any angle, as it does unrotated. A skew or non-uniform
     /// scale stretches the fringe in one direction, so those get no bounds.
-    fn path_paint_bounds(&self, key: PathMeshKey, instance: &GpuPathInstance) -> Option<[f32; 4]> {
+    pub(super) fn path_paint_bounds(
+        &self,
+        key: PathMeshKey,
+        instance: &GpuPathInstance,
+    ) -> Option<[f32; 4]> {
         let convex = instance.options[2] != 0.;
         if key.kind == PathMeshKind::VertexList || !(convex || plain_mesh(instance)) {
             return None;
