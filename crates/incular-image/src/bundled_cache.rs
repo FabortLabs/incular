@@ -236,6 +236,8 @@ pub(crate) fn status_or_report(
 }
 
 struct State {
+    grant: usize,
+    hits: u64,
     limits: ImageCacheLimits,
     pending: HashMap<BundleDecodeKey, Pending>,
     blocking: HashMap<BundleDecodeKey, BlockingReads>,
@@ -295,7 +297,9 @@ impl State {
     }
 
     fn evict_excess(&mut self, removed: &mut Vec<(BundleDecodeKey, ImageHandle)>) {
-        while self.ready.len() > self.limits.max_entries || self.bytes > self.limits.max_bytes {
+        while self.ready.len() > self.limits.max_entries
+            || self.bytes > self.limits.max_bytes.min(self.grant)
+        {
             let Some((key, image)) = self.ready.pop_lru() else {
                 break;
             };
@@ -316,7 +320,7 @@ impl State {
             return warm.clone();
         }
         let bytes = image.size_bytes();
-        if self.fits(bytes) {
+        if self.fits(bytes) && bytes <= self.grant {
             self.bytes += bytes;
             self.ready.put(key, image.clone());
             self.evict_excess(removed);
@@ -332,10 +336,26 @@ impl Default for BundleImageCache {
 }
 
 impl BundleImageCache {
+    pub(crate) fn sample(&self) -> (usize, u64, usize) {
+        let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        (state.bytes, state.hits, state.limits.max_bytes)
+    }
+
+    // Unlike set_limits(0), a temporary zero grant only affects admission.
+    // Keep in-flight decode tickets coalesced; drop evictees outside the lock.
+    pub(crate) fn grant(&self, bytes: usize) {
+        let mut removed = Vec::new();
+        let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        state.grant = bytes;
+        state.evict_excess(&mut removed);
+    }
+
     #[must_use]
     pub fn with_limits(limits: ImageCacheLimits) -> Self {
         Self(Arc::new(Mutex::new(State {
             limits,
+            grant: usize::MAX,
+            hits: 0,
             pending: HashMap::new(),
             blocking: HashMap::new(),
             ready: LruCache::unbounded(),
@@ -509,8 +529,9 @@ impl BundleImageCache {
         let key = BundleDecodeKey::bundle(asset, resize);
         let ticket = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(image) = state.ready.get(&key) {
-                return Ok(image.clone());
+            if let Some(image) = state.ready.get(&key).cloned() {
+                state.hits += 1;
+                return Ok(image);
             }
             // Like the async path, latch whether retention is enabled
             // before invoking the loader. A budget change during a cold
@@ -576,6 +597,7 @@ impl BundleImageCache {
         let (ready, pending) = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let ready = state.ready.get(key).cloned();
+            state.hits += u64::from(ready.is_some());
             let pending = state.pending.get(key).cloned();
             if let Some(pending) = &pending {
                 pending.retain_stream_error.store(true, Ordering::Release);
@@ -866,6 +888,7 @@ impl BundleImageCache {
         let pending = {
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(image) = state.ready.get(&key).cloned() {
+                state.hits += 1;
                 drop(state);
                 done(Ok(image));
                 return None;

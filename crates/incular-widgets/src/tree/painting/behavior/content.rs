@@ -240,7 +240,7 @@ impl WidgetTree {
                 });
                 let selection_color = alternate_selection_color.or(selection_color);
                 let (value_selection, value_empty) =
-                    controller.with_value(|value| (value.selection, value.text.is_empty()));
+                    (controller.selection(), controller.text_len() == 0);
                 let reveal_key = (controller.revisions().0, value_selection, focused, size);
                 // In a read-only field, mounting or simply gaining focus
                 // does not reveal the pre-existing selection. A subsequent

@@ -16,12 +16,15 @@ struct Out {
   @location(0) unit: vec2<f32>,
   @location(1) affine: vec4<f32>,
   @location(2) translation: vec4<f32>,
-  @location(3) surface: vec4<f32>,
-  @location(4) color: vec4<f32>,
+  @location(3) extent: vec2<u32>, @location(14) edge_data: vec3<f32>,
+  @location(4) channels: vec4<u32>,
   @location(5) first: vec4<f32>,
   @location(6) options: vec4<f32>,
   @location(7) last: vec4<f32>,
 ) -> Out {
+  let surface = vec4<f32>(vec2<f32>(extent + vec2(1u)), edge_data.xy);
+  var color = path_color(channels);
+  if ((u32(options.z) & (1u << 21u)) != 0u) { color.a = edge_data.z; }
   var physical = unit * affine.xw + translation.xy;
   if (affine.y != 0. || affine.z != 0.) {
     physical = unit.x * affine.xy + unit.y * affine.zw + translation.xy;

@@ -589,7 +589,9 @@ impl ImageProvider for MemoryImage {
                 self.bytes.clone(),
                 resize.map(|options| options.physical(config)),
             );
-            let image = slot.get()?.borrow_mut().images.get(&key)?.0.clone();
+            let mut store = slot.get()?.borrow_mut();
+            let image = store.images.get(&key)?.0.clone();
+            store.hits += 1;
             Some(
                 ImageStream::ready(image.with_scale(self.image_scale()))
                     .with_debug_label(self.source_label()),
@@ -1404,6 +1406,7 @@ impl ImageCache {
 // providers use one admission policy. Charge the encoded key on every
 // variant, even when several keys happen to share an allocation.
 struct DecodedLru<K> {
+    hits: u64,
     limits: ImageCacheLimits,
     images: LruCache<K, (ImageHandle, usize)>,
     resident_bytes: usize,
@@ -1413,6 +1416,7 @@ impl<K: Eq + std::hash::Hash> DecodedLru<K> {
     fn new(limits: ImageCacheLimits) -> Self {
         Self {
             limits,
+            hits: 0,
             images: LruCache::unbounded(),
             resident_bytes: 0,
         }
@@ -1459,4 +1463,30 @@ impl<K: Eq + std::hash::Hash> DecodedLru<K> {
         }
         evictions
     }
+}
+
+/// Current UI thread's decoded bundle/file and encoded-memory caches:
+/// (charged bytes, cumulative hits, configured maximum) for each owner.
+#[doc(hidden)]
+pub fn provider_samples() -> [(usize, u64, usize); 2] {
+    [
+        shared_bundle_image_cache().sample(),
+        with_memory_provider_cache(|cache| {
+            (
+                cache.resident_bytes,
+                cache.hits,
+                ImageCacheLimits::default().max_bytes,
+            )
+        }),
+    ]
+}
+
+/// Host admission grants; does not affect application-created ImageCaches.
+#[doc(hidden)]
+pub fn grant_provider_bytes(bundle: usize, memory: usize) {
+    shared_bundle_image_cache().grant(bundle);
+    with_memory_provider_cache(|cache| {
+        cache.limits.max_bytes = memory;
+        cache.evict_excess();
+    });
 }

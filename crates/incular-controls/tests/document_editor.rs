@@ -109,9 +109,11 @@ fn typing_in_a_long_editor_reuses_unchanged_snapshot_leaves() {
         };
         controller.set_selection(TextSelection::collapsed(byte));
         controller.insert_text("é");
+        assert!(!controller.has_flat_value(), "edit {i} flattened");
         expected.insert_str(byte, "é");
         baseline += expected.len();
         frame();
+        assert!(!controller.has_flat_value(), "frame {i} flattened");
     }
     let after = frame();
     let copied = after.document_snapshot_bytes_copied - before.document_snapshot_bytes_copied;
@@ -126,4 +128,62 @@ fn typing_in_a_long_editor_reuses_unchanged_snapshot_leaves() {
         after.paragraphs_considered - before.paragraphs_considered,
         24
     );
+}
+
+#[test]
+fn mounted_document_typing_caret_hit_and_delete_keep_the_root_segmented() {
+    use incular_core::{Offset, memory::heap_stats};
+    use incular_text::TextSelection;
+    let line = "abc 🪴\r\n";
+    let source = line.repeat(4096);
+    let editor = TextEditingController::with_text(source.clone());
+    let size = Size::new(640., 480.);
+    let mut tree = WidgetTree::new();
+    tree.mount(
+        Directionality::new(
+            TextDirection::Ltr,
+            DocumentEditor::new(editor.clone()).size(size),
+        )
+        .into(),
+    )
+    .unwrap();
+    let frame = |tree: &mut WidgetTree| {
+        tree.layout(Constraints::tight(size)).unwrap();
+        assert!(!tree.paint().expanded().commands().is_empty());
+    };
+    frame(&mut tree);
+    let point = Offset::new(24., 24.);
+    let field = tree.text_field_at(point).expect("mounted editor");
+    for at in [0, line.len() * 2048, source.len()] {
+        let before = tree.text_diagnostics();
+        editor.set_selection(TextSelection::collapsed(at));
+        let allocations = heap_stats();
+        editor.insert_text("é");
+        if let (Some(start), Some(end)) = (allocations, heap_stats()) {
+            eprintln!(
+                "insertion at {at}: {} allocations, {} live byte delta",
+                end.total_allocations - start.total_allocations,
+                i128::from(end.live_bytes) - i128::from(start.live_bytes)
+            );
+        }
+        frame(&mut tree);
+        let byte = editor.selection().extent;
+        assert_eq!(byte, at + 2);
+        let caret = tree
+            .editable_local_caret_rect(field, byte, editor.caret_affinity())
+            .unwrap();
+        assert!(caret.origin.x.is_finite() && caret.origin.y.is_finite());
+        let (hit, _) = tree.text_field_position_at(field, point).unwrap();
+        assert!(editor.is_char_boundary(hit));
+        editor.move_left(true);
+        assert_eq!(editor.selected_text(), "é");
+        assert!(!editor.has_flat_value());
+        editor.delete_forward();
+        frame(&mut tree);
+        assert!(!editor.has_flat_value());
+        assert_eq!(editor.selection(), TextSelection::collapsed(at));
+        assert_eq!(editor.snapshot().value().text, source);
+        let after = tree.text_diagnostics();
+        assert!(after.paragraphs_considered - before.paragraphs_considered <= 2);
+    }
 }

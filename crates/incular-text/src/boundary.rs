@@ -212,6 +212,17 @@ fn character_at(text: &str, position: isize) -> (Option<usize>, Option<usize>) {
     if position >= text.len() {
         return (Some(text.len()), None);
     }
+    // The only non-break between two ASCII scalars is CR × LF (GB3).
+    // Require both neighboring boundaries: a non-ASCII Prepend or Extend
+    // can make even an ASCII letter part of a larger cluster.
+    let bytes = text.as_bytes();
+    if bytes[position].is_ascii()
+        && !matches!(bytes[position], b'\r' | b'\n')
+        && (position == 0 || bytes[position - 1].is_ascii())
+        && bytes.get(position + 1).is_none_or(u8::is_ascii)
+    {
+        return (Some(position), Some(position + 1));
+    }
     let start = grapheme_scan_start(text, position);
     let mut leading = start;
     for relative in GraphemeClusterSegmenter::new().segment_str(&text[start..]) {

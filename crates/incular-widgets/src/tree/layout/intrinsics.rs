@@ -1289,6 +1289,18 @@ impl WidgetTree {
         let mut shape = |box_width: f32| {
             let options =
                 editable_paragraph_options(&mut engine, field, width_plan.text_width(box_width));
+            if field.paragraph_layout
+                && field.multiline
+                && field.max_lines.is_none()
+                && runs.is_none()
+                && !field.obscure_text
+                && field.controller.text_len() > 0
+                && field.controller.preedit().is_none()
+            {
+                return engine
+                    .layout_editor(&field.controller, &field.style, options)
+                    .metrics;
+            }
             with_text_field_display(
                 &field.controller,
                 &field.placeholder,
