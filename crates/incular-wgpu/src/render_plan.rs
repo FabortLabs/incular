@@ -939,9 +939,12 @@ pub(crate) fn joined_batch(
 
 /// Whether a draw with device `bounds` and `fringe` moving with `slot` may
 /// be painted before `batch`: they share no pixel and stay where they are
-/// relative to each other. Only plain quad batches qualify; anything that
+/// relative to each other. Only plain draws qualify; anything that
 /// changes state (clip masks, layers, effects) keeps its place.
 fn passable(batch: &DrawBatch, bounds: [f32; 4], fringe: f32, slot: u32) -> bool {
+    if !bounds.iter().all(|edge| edge.is_finite()) {
+        return false;
+    }
     match batch {
         DrawBatch::Glyphs {
             bounds: coverage,
@@ -962,12 +965,14 @@ fn passable(batch: &DrawBatch, bounds: [f32; 4], fringe: f32, slot: u32) -> bool
     }
 }
 
-/// Device bounds of the quads of a rectangle, rounded-rectangle or image
-/// batch, and the slot they move with, so later draws can test whether
-/// they may be painted ahead of it.
+/// Device coverage of a quad or mesh batch and the slot it moves with,
+/// so later draws can test whether they may be painted ahead of it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BatchBounds {
-    rect: [f32; 4],
+    // The current row and the union of everything preceding it. A single
+    // box would cover the still-empty cells as soon as row two begins.
+    row: [f32; 4],
+    prior: Option<[f32; 4]>,
     /// The slot every quad moves with; `None` when they differ.
     slot: Option<u32>,
 }
@@ -975,7 +980,8 @@ pub(crate) struct BatchBounds {
 impl BatchBounds {
     /// Bounds nothing may move past.
     pub(crate) const UNKNOWN: Self = Self {
-        rect: [
+        prior: None,
+        row: [
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
             f32::INFINITY,
@@ -985,8 +991,12 @@ impl BatchBounds {
     };
 
     pub(crate) fn new(rect: [f32; 4], slot: u32) -> Self {
+        if !rect.iter().all(|edge| edge.is_finite()) {
+            return Self::UNKNOWN;
+        }
         Self {
-            rect: covered(rect),
+            row: rect,
+            prior: None,
             slot: Some(slot),
         }
     }
@@ -996,14 +1006,33 @@ impl BatchBounds {
     }
 
     pub(crate) fn extend(&mut self, other: &Self) {
-        self.rect = union_bounds(self.rect, other.rect);
-        if self.slot != other.slot {
-            self.slot = None;
+        if self.slot.is_none() || self.slot != other.slot {
+            *self = Self::UNKNOWN;
+            return;
+        }
+        // Cached pictures can append multiple rows at once. Cover their
+        // earlier rows too, even if they intersect the current one.
+        if let Some(prior) = other.prior {
+            self.cover_prior(prior);
+        }
+        if other.row[1] >= self.row[3] || other.row[3] <= self.row[1] {
+            self.cover_prior(self.row);
+            self.row = other.row;
+        } else {
+            self.row = union_bounds(self.row, other.row);
         }
     }
 
+    fn cover_prior(&mut self, rect: [f32; 4]) {
+        self.prior = Some(self.prior.map_or(rect, |old| union_bounds(old, rect)));
+    }
+
     fn clear_of(&self, bounds: [f32; 4], pad: f32, slot: u32) -> bool {
-        self.slot == Some(slot) && !bounds_within(bounds, self.rect, pad)
+        self.slot == Some(slot)
+            && !bounds_within(bounds, self.row, pad)
+            && self
+                .prior
+                .is_none_or(|prior| !bounds_within(bounds, prior, pad))
     }
 }
 

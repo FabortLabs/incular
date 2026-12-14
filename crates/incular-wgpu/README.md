@@ -261,8 +261,13 @@ blending; coverage is never treated as sRGB color or thresholded.
 `coverage_histogram` is available for development checks against accidental
 binary masks.
 
-Rectangle and glyph batches are consecutive display-list segments, preserving
-painter order. Atlas page or rectangular scissor changes split text batches;
+A draw can join a compatible batch among the last four only if it can
+cross every intervening draw without affecting painter order. Rectangle,
+image and eligible mesh batches track the current row separately from
+earlier rows. This lets backgrounds cross icons in disjoint cells of a
+partially painted grid. Both bounds include the same fringe checks, and
+mixed motion slots, unknown geometry and stencil changes block movement.
+Atlas page or rectangular scissor changes split text batches;
 there is no one-draw-per-glyph path. Diagnostics expose atlas, cache, pipeline,
 and buffer-growth counters.
 
