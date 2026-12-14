@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Native rendering can prepare cold glyph masks, stencil paths and mesh
+  upload data alongside the renderer with at most two CPU helpers.
+
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.
 

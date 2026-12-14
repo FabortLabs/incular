@@ -567,9 +567,10 @@ impl WgpuRenderer {
     pub(super) fn ensure_mesh_with(
         &mut self,
         key: PathMeshKey,
-        build: impl FnOnce() -> Option<PathMesh>,
+        build: impl FnOnce() -> Option<PreparedMesh>,
     ) -> bool {
         self.counters.path_tessellation_requests += 1;
+        let mut packed = None;
         let mesh = match self.cpu_path_cache.entry(key) {
             Entry::Occupied(entry) => {
                 self.counters.path_tessellation_cache_hits += 1;
@@ -584,10 +585,10 @@ impl WgpuRenderer {
                     PathMeshKind::Stroke { .. } => self.counters.path_stroke_tessellations += 1,
                     _ => {}
                 }
-                let mesh = build();
-                let Some(mesh) = mesh else {
+                let Some(PreparedMesh { mesh, upload }) = build() else {
                     return false;
                 };
+                packed = upload;
                 self.counters.path_cpu_vertices += mesh.vertices.len() as u64;
                 self.counters.path_cpu_indices += mesh.indices.len() as u64;
                 if mesh.vertices.is_empty() || mesh.indices.is_empty() {
@@ -601,13 +602,14 @@ impl WgpuRenderer {
             self.counters.path_gpu_cache_hits += 1;
             return true;
         }
+        let upload = packed.unwrap_or_else(|| MeshUpload::new(mesh));
         let Some(gpu) = self.mesh_arena.upload(
             &self.device,
             &self.queue,
             &mut self.uploads,
-            super::mesh_arena::MeshVertices::Path(&mesh.gpu_vertices()),
+            super::mesh_arena::MeshVertices::Path(&upload.vertices),
             &mesh.indices,
-            mesh_bounds(&mesh.vertices),
+            upload.bounds,
         ) else {
             // A request beyond the device limit has no GPU cache entry
             // to retire its CPU copy later.
@@ -1194,7 +1196,36 @@ pub(super) fn mesh_key(path: &Path, kind: PathMeshKind, placement: PathPlacement
     }
 }
 
-pub(super) fn build_mesh(kind: PathMeshKind, path: &Path) -> Option<PathMesh> {
+/// Interleave vertices and reduce bounds alongside tessellation. This is
+/// transient staging, never part of the retained CPU mesh or GPU arena.
+struct MeshUpload {
+    vertices: Vec<[f32; 5]>,
+    bounds: [f32; 4],
+}
+
+impl MeshUpload {
+    fn new(mesh: &PathMesh) -> Self {
+        Self {
+            vertices: mesh.gpu_vertices(),
+            bounds: mesh_bounds(&mesh.vertices),
+        }
+    }
+}
+
+pub(super) struct PreparedMesh {
+    mesh: PathMesh,
+    upload: Option<MeshUpload>,
+}
+
+pub(super) fn build_mesh(kind: PathMeshKind, path: &Path) -> Option<PreparedMesh> {
+    let mesh = tessellate(kind, path)?;
+    // Limit lookahead staging to 80 KiB per job. Exceptional meshes
+    // are interleaved one at a time when the owner uploads them.
+    let upload = (mesh.vertices.len() <= 4096).then(|| MeshUpload::new(&mesh));
+    Some(PreparedMesh { mesh, upload })
+}
+
+fn tessellate(kind: PathMeshKind, path: &Path) -> Option<PathMesh> {
     match kind {
         PathMeshKind::Fill(rule) => tessellate_path(path, rule, None),
         PathMeshKind::DetailedFill(rule) => crate::geometry::tessellate_detailed_fill(path, rule),

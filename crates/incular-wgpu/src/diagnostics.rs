@@ -94,6 +94,8 @@ pub struct GpuCounters {
     pub glyph_cache_hits: u64,
     pub glyph_cache_misses: u64,
     pub glyphs_rasterized: u64,
+    /// Visible-run masks rasterized by CPU helpers, excluding the owner.
+    pub glyph_worker_rasters: u64,
     pub glyphs_skipped: u64,
     /// Glyph runs dropped before rasterization because they lie wholly
     /// outside the active clip rectangle.
@@ -121,7 +123,7 @@ pub struct GpuCounters {
     /// miss re-parses.
     pub font_parser_evictions: u64,
     pub rasterizer_errors: u64,
-    /// Aggregate cold raster time; cache hits do not contribute.
+    /// Cold raster wall time, counting concurrent masks once per batch.
     pub raster_time_total: Duration,
     pub oversize_cache_hits: u64,
     pub oversize_cache_misses: u64,

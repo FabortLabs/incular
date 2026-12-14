@@ -8,6 +8,34 @@ use incular_core::fast_hash::FastHashMap;
 const THRASH_WINDOW_FRAMES: usize = 4;
 use incular_assets::FontLocation;
 
+pub(crate) struct PreparedMask {
+    metrics: crate::glyph_rasterizer::RasterMetrics,
+    bitmap: Vec<u8>,
+}
+
+impl PreparedMask {
+    fn raster(
+        font: &Font,
+        key: &GlyphInstanceKey,
+        request: GlyphRasterRequest,
+        max_pixels: usize,
+    ) -> Option<Self> {
+        let (metrics, bitmap) = font.rasterize_indexed(
+            key.base.glyph,
+            request.ppem(),
+            key.base.phase,
+            key.location(),
+            max_pixels,
+        )?;
+        Some(Self { metrics, bitmap })
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+mod visible;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use visible::VisibleMasks;
+
 /// Raster key for a font face at its default axis location.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct GlyphCacheKey {
@@ -787,6 +815,18 @@ impl GlyphAtlas {
         phase: [u8; 2],
         protected: &std::collections::HashSet<u16>,
     ) -> Option<RasterizedGlyph> {
+        self.lookup_prepared(run, request, glyph, phase, protected, None)
+    }
+
+    pub(crate) fn lookup_prepared(
+        &mut self,
+        run: &GlyphRun,
+        request: GlyphRasterRequest,
+        glyph: u16,
+        phase: [u8; 2],
+        protected: &std::collections::HashSet<u16>,
+        prepared: Option<PreparedMask>,
+    ) -> Option<RasterizedGlyph> {
         // Pending tightening enforces against this resolve's protection
         // set first — even on a cache hit — so released protection sheds
         // excess residency without waiting for an unrelated allocation.
@@ -889,17 +929,20 @@ impl GlyphAtlas {
                 .expect("parsed font just ensured")
                 .font
         };
-        let started = Instant::now();
-        let (metrics, bitmap) = font.rasterize_indexed(
-            key.base.glyph,
-            request.ppem(),
-            key.base.phase,
-            key.location(),
-        )?;
-        self.counters.raster_time_total = self
-            .counters
-            .raster_time_total
-            .saturating_add(started.elapsed());
+        // Replace only the CPU raster. Generation checks, parser
+        // recency, page allocation and admission remain in request order.
+        let PreparedMask { metrics, bitmap } = match prepared {
+            Some(mask) => mask,
+            None => {
+                let started = Instant::now();
+                let mask = PreparedMask::raster(font, &key, request, MAX_GLYPH_BITMAP_BYTES)?;
+                self.counters.raster_time_total = self
+                    .counters
+                    .raster_time_total
+                    .saturating_add(started.elapsed());
+                mask
+            }
+        };
         let bitmap_bytes = metrics.width.checked_mul(metrics.height)?;
         if bitmap_bytes > MAX_GLYPH_BITMAP_BYTES || bitmap.len() != bitmap_bytes {
             self.counters.glyphs_skipped += 1;
