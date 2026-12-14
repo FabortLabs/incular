@@ -183,6 +183,8 @@ mod surface_api;
 mod surface_ownership;
 #[path = "sweep_sector_readback.rs"]
 mod sweep_sector_readback;
+#[path = "tile_raster.rs"]
+mod tile_raster;
 #[path = "unsupported_effects.rs"]
 mod unsupported_effects;
 #[path = "variable_glyphs.rs"]

@@ -22,12 +22,39 @@ pub(crate) fn features() -> wgpu::Features {
     wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::MULTI_DRAW_INDIRECT_COUNT
 }
 
+/// Indirect validation compiles internal shaders at device creation.
+/// Instance flags precede adapter selection: keep validation for *any*
+/// candidate capable of native multi-draw. Never dispatch if a user
+/// explicitly disabled it. Respect a force-on even on direct-only hosts.
+pub(crate) fn configure(descriptor: &mut wgpu::InstanceDescriptor) -> bool {
+    let candidates = descriptor.backends & wgpu::Instance::enabled_backend_features();
+    configure_validation(
+        &mut descriptor.flags,
+        candidates,
+        std::env::var_os("INCULAR_GPU_DISABLE_INDIRECT_GLYPHS").is_none(),
+        std::env::var_os("WGPU_VALIDATION_INDIRECT_CALL").is_some(),
+    )
+}
+
+fn configure_validation(
+    flags: &mut wgpu::InstanceFlags,
+    candidates: wgpu::Backends,
+    enabled: bool,
+    explicit: bool,
+) -> bool {
+    let possible = enabled
+        && !cfg!(target_arch = "wasm32")
+        && candidates.intersects(wgpu::Backends::DX12 | wgpu::Backends::VULKAN);
+    if !possible && !explicit {
+        flags.remove(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL);
+    }
+    possible && flags.contains(wgpu::InstanceFlags::VALIDATION_INDIRECT_CALL)
+}
+
 pub(crate) fn supported(adapter: &wgpu::Adapter) -> bool {
     let flags = wgpu::DownlevelFlags::INDIRECT_EXECUTION | wgpu::DownlevelFlags::COMPUTE_SHADERS;
-    !cfg!(target_arch = "wasm32")
-        && adapter.features().contains(features())
+    adapter.features().contains(features())
         && adapter.get_downlevel_capabilities().flags.contains(flags)
-        && std::env::var_os("INCULAR_GPU_DISABLE_INDIRECT_GLYPHS").is_none()
 }
 
 fn capacity(limits: &wgpu::Limits) -> u64 {

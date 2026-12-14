@@ -102,6 +102,25 @@ pub(crate) struct BackdropRestoreGroup {
     pub(crate) batches: Vec<DrawBatch>,
 }
 
+/// A retained layer is looked up by scene identity. Computed path masks
+/// are pinned by every batch using them, including slot-table replays.
+#[derive(Clone, Debug)]
+pub(crate) enum RasterKey {
+    Layer(usize),
+    #[cfg(not(incular_d3d11))]
+    Tile(Arc<TileMask>),
+}
+
+#[cfg(not(incular_d3d11))]
+#[derive(Debug)]
+pub(crate) struct TileMask {
+    pub(crate) view: wgpu::TextureView,
+    pub(crate) bind_group: wgpu::BindGroup,
+    pub(crate) revision: u64,
+    /// Device x, y, width and height.
+    pub(crate) rect: [u32; 4],
+}
+
 #[derive(Clone, Debug)]
 pub(crate) enum DrawBatch {
     Rectangles {
@@ -172,7 +191,7 @@ pub(crate) enum DrawBatch {
     },
     RetainedLayerImage {
         clip: ClipState,
-        key: usize,
+        key: RasterKey,
         instance: GpuCompositeInstance,
     },
     Filtered {

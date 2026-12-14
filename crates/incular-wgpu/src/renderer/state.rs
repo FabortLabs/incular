@@ -54,6 +54,8 @@ pub struct WgpuRenderer {
     pub(super) clear_text_pipeline: DeferredPipeline,
     pub(super) snapped_text_pipeline: DeferredPipeline,
     pub(super) snapped_clear_text_pipeline: DeferredPipeline,
+    #[cfg(not(incular_d3d11))]
+    pub(super) tiles: super::tile_raster::TileRaster,
     pub(super) table_pipeline: Option<crate::image_tables::TablePipeline>,
     pub(super) image_tables: HashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
     pub(super) image_pipeline: DeferredPipeline,
@@ -312,6 +314,14 @@ impl WgpuRenderer {
         if capture_supported {
             config.usage |= wgpu::TextureUsages::COPY_SRC;
         }
+        #[cfg(all(windows, feature = "dx12"))]
+        let (surface, composition) = super::native_animation::Composition::attach(
+            &shared,
+            &target,
+            surface,
+            &config,
+            background_color,
+        );
         if !size.is_zero() {
             surface.configure(&device, &config);
             #[cfg(incular_d3d11)]
@@ -334,7 +344,12 @@ impl WgpuRenderer {
         };
         Self::from_shared_pipeline_resources(
             shared,
-            Some(NativeGpuSurface { target, surface }),
+            Some(NativeGpuSurface {
+                target,
+                surface,
+                #[cfg(all(windows, feature = "dx12"))]
+                composition,
+            }),
             config,
             alpha_plan,
             transparency_mode,
@@ -452,6 +467,8 @@ impl WgpuRenderer {
         let gpu_profiler = create_gpu_profiler(&device)?;
         Ok(Self {
             preparing_nested: false,
+            #[cfg(not(incular_d3d11))]
+            tiles: super::tile_raster::TileRaster::new(&device, &shared.inner.adapter),
             view_charge: shared.register_view(),
             renderer_ticket: Arc::clone(&shared.inner.renderer_tickets),
             mesh_arena: super::mesh_arena::MeshArena::new(&device, &shared.inner.adapter),
@@ -629,6 +646,22 @@ impl WgpuRenderer {
             draw_sources: None,
         })
     }
+    /// Opts into compute-tiled rasterization for eligible hard-edge fills.
+    /// Returns whether the active device supports this experiment. Existing
+    /// retained pixels remain valid; new lowerings use the selected path.
+    pub fn set_experimental_tile_raster(&mut self, enabled: bool) -> bool {
+        #[cfg(not(incular_d3d11))]
+        {
+            self.tiles
+                .select(&self.device, &self.shared.inner.adapter, enabled)
+        }
+        #[cfg(incular_d3d11)]
+        {
+            let _ = enabled;
+            false
+        }
+    }
+
     /// Records, per lowered frame, which retained picture started each
     /// draw batch, for [`Self::draw_sources`]. Off by default; diagnostics
     /// tools turn it on while they show draw calls.
@@ -875,6 +908,21 @@ impl WgpuRenderer {
     pub fn physical_size(&self) -> PhysicalSize {
         self.window_gpu.presentation.physical_size
     }
+    /// True while a native visual owns the last timed scene. The host
+    /// compositor can sleep instead of scheduling intermediate redraws.
+    #[must_use]
+    pub fn native_animation_delegated(&self) -> bool {
+        #[cfg(all(windows, feature = "dx12"))]
+        return self
+            .window_gpu
+            .native
+            .as_ref()
+            .and_then(|n| n.composition.as_ref())
+            .is_some_and(super::native_animation::Composition::active);
+        #[cfg(not(all(windows, feature = "dx12")))]
+        false
+    }
+
     pub fn resize(&mut self, size: PhysicalSize) {
         if !self.window_gpu.presentation.resize(size) {
             return;

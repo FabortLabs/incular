@@ -77,12 +77,17 @@ fn main() {
     let mut bindings = String::new();
     if !native {
         println!("cargo:rerun-if-changed=src/renderer/indirect_glyphs.wgsl");
+        println!("cargo:rerun-if-changed=src/tile_raster.wgsl");
         for (name, source) in [
             ("IMAGE_INDEXED", shader_source::image_table(true, web)),
             ("IMAGE_FIXED", shader_source::image_table(false, web)),
             (
                 "INDIRECT_GLYPHS",
                 include_str!("src/renderer/indirect_glyphs.wgsl").to_owned(),
+            ),
+            (
+                "TILE_RASTER",
+                include_str!("src/tile_raster.wgsl").to_owned(),
             ),
         ] {
             let module = naga::front::wgsl::parse_str(&source)

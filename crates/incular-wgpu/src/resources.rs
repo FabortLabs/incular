@@ -953,6 +953,8 @@ impl WindowGpuPresentation {
 }
 
 pub(crate) struct NativeGpuSurface {
+    #[cfg(all(windows, feature = "dx12"))]
+    pub(crate) composition: Option<crate::renderer::native_animation::Composition>,
     pub(crate) target: WindowSurfaceTarget,
     pub(crate) surface: wgpu::Surface<'static>,
 }
@@ -1254,6 +1256,17 @@ impl SharedGpuContext {
         backends: Option<wgpu::Backends>,
     ) -> Result<Self, RendererError> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        // Probe the same alpha contract the animation visual will use.
+        // wgpu defaults to opaque-only HWND swapchains. Keep an explicit
+        // presentation-system override and non-opted-in windows untouched.
+        #[cfg(all(windows, feature = "dx12"))]
+        if target.native_animation
+            && transparency_mode == TransparencyMode::Transparent
+            && wgpu::Dx12SwapchainKind::from_env().is_none()
+        {
+            descriptor.backend_options.dx12.presentation_system =
+                wgpu::Dx12SwapchainKind::DxgiFromVisual;
+        }
         // The Android emulator's host-GPU Vulkan driver (gfxstream,
         // `vulkan.ranchu.so`) segfaults in `vkSetDebugUtilsObjectNameEXT`,
         // which wgpu calls for every labelled object in debug builds. Labels
@@ -1265,6 +1278,7 @@ impl SharedGpuContext {
         if let Some(backends) = backends {
             descriptor.backends = backends;
         }
+        let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
         let instance = wgpu::Instance::new(descriptor);
         let surface = target
             .create_surface(&instance)
@@ -1321,7 +1335,7 @@ impl SharedGpuContext {
                 )?
             }
         };
-        let (device, queue) = Self::request_device(&adapter).await?;
+        let (device, queue) = Self::request_device(&adapter, indirect).await?;
         if cfg!(target_os = "windows")
             && crate::driver_workarounds::needs_present_bootstrap(&adapter.get_info())
         {
@@ -1349,13 +1363,10 @@ impl SharedGpuContext {
     /// A GPU context for offscreen recording without a native display surface.
     #[cfg(not(incular_d3d11))]
     pub(crate) async fn new_headless() -> Result<Self, RendererError> {
-        #[cfg_attr(
-            not(all(windows, feature = "dx12", not(feature = "static-dxc"))),
-            expect(unused_mut, reason = "only DX12 picks a shader compiler")
-        )]
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
         #[cfg(all(windows, feature = "dx12", not(feature = "static-dxc")))]
         crate::dx12_compiler::prefer_dxc(&mut descriptor.backend_options.dx12.shader_compiler);
+        let indirect = crate::renderer::indirect_glyphs::configure(&mut descriptor);
         let instance = wgpu::Instance::new(descriptor);
         let power_preference = wgpu::PowerPreference::from_env().unwrap_or_default();
         let adapter = instance
@@ -1365,13 +1376,14 @@ impl SharedGpuContext {
             })
             .await
             .map_err(RendererError::Adapter)?;
-        let (device, queue) = Self::request_device(&adapter).await?;
+        let (device, queue) = Self::request_device(&adapter, indirect).await?;
         Ok(Self::from_device(instance, adapter, device, queue))
     }
 
     #[cfg(not(incular_d3d11))]
     async fn request_device(
         adapter: &wgpu::Adapter,
+        indirect: bool,
     ) -> Result<(wgpu::Device, wgpu::Queue), RendererError> {
         // GPU timing is opt-in (enabled by desktop DevTools). Ordinary apps
         // do not allocate query pools or readback buffers just to paint.
@@ -1388,7 +1400,7 @@ impl SharedGpuContext {
         if indexed {
             required_features |= indexing;
         }
-        if crate::renderer::indirect_glyphs::supported(adapter) {
+        if indirect && crate::renderer::indirect_glyphs::supported(adapter) {
             required_features |= crate::renderer::indirect_glyphs::features();
         }
         if cfg!(feature = "gpu-profiling")

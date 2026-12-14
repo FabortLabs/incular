@@ -76,9 +76,12 @@ not depend on vertex buffer layouts. macOS 11 and iOS 14 or newer load
 them; older systems, and builds made without Xcode, compile at runtime.
 This path has only been checked from Windows so far, not run on a Mac.
 
-Incular keeps wgpu's default indirect-call validation for both headless
-and window devices. Use `INCULAR_GPU_DISABLE_INDIRECT_GLYPHS=1` before
-device creation to force the original direct text path for comparisons.
+Incular keeps wgpu's default indirect-call validation when a Vulkan or
+DX12 backend is a candidate. The instance has to decide before adapter
+selection, so even a fallback adapter can pay the validation setup cost.
+Direct-only configurations skip that startup work unless explicitly
+requested. `INCULAR_GPU_DISABLE_INDIRECT_GLYPHS=1` before device creation
+forces the original direct path; disabling validation also forces it.
 
 The WGPU device requests a manual memory allocator policy starting at 4 MiB
 blocks and growing to 64 MiB (the same upper bound as `MemoryUsage`):
@@ -707,3 +710,67 @@ pipeline and command state, driver overhead, live application pixels and
 owned readbacks. A zero grant still allows drawing; glyph pages can exceed
 their grant while recording. Submitted references and stale local bindings
 can outlive shared admission until completion or generation reclamation.
+
+### Experimental tile rasterization
+
+Set `INCULAR_EXPERIMENTAL_TILE_RASTER=1` before creating the renderer, or
+call `WgpuRenderer::set_experimental_tile_raster(true)` on a native wgpu
+renderer, to try GPU coverage for dense hard-edge paths. It is off by
+default. A useful workload is a single `Canvas::draw_path` containing many
+pixel-aligned contours, such as a barcode or a rectilinear diagram, with
+`Paint::anti_alias(false)` and an opaque solid fill.
+
+The CPU bins directed vertical edges and supplies each 8×8 tile's initial
+row windings. A compute workgroup tests only its local edges and writes
+binary coverage under the nonzero or even-odd rule. A nearest-sampled
+composite colors that mask in painter order. Recoloring reuses the mask.
+A window retains at most 16 masks (4 MiB of nominal texels); idle trimming
+and memory pressure release them. Compare `GpuCounters::tile_raster_dispatches`,
+`tile_raster_workgroups`, `tile_raster_upload_bytes` and `tile_raster_hits`
+with the path tessellation and upload counters. This trades CPU mesh work
+for binning, an additional compute pass and mask storage; it is not a
+general speedup.
+
+Small, sparse or over-budget shapes, nonintegral vertices, non-axis-aligned
+transforms, active transform slots, soft clips, gradients, curves, strokes
+and antialiased paths keep their existing renderer. Browsers, the native
+D3D11 backend and devices without the required compute or texture support
+also use the existing renderer.
+
+### Native animation on Windows DX12
+
+`WindowSurfaceTarget::with_native_animation()` opts an owned, paint-only
+transparent surface into DirectComposition. The renderer still uses wgpu:
+it renders the immutable source once to a detached DX12 swapchain and
+commits that visual with X/Y offset curves or an isolated opacity effect.
+The normal visual remains available for the exact portable endpoint, a
+replacement or a readback. The renderer publishes the new root only after
+painting it; setup or animation rejection falls back to regular rendering.
+`WgpuRenderer::native_animation_delegated()` reports ownership of the last
+presentation, not a measurement of display refreshes.
+
+Start the shared device with the opted-in transparent window: this probes
+wgpu's Visual rather than HWND-only swapchain (explicit environment
+overrides are honored). Sharing a device created with opaque-only HWND
+presentation cannot grant it transparency. As usual an unavailable strict
+transparency contract is an initialization error. No backend is switched
+mid-frame. See the incular-host README for the public host entry and
+Windows smoke test.
+
+Eligible scenes are published, single-root linear translation or opacity
+slots with at least 80 ms of animation left, transparent clear, premultiplied
+8-bit non-sRGB surface and at most 4,194,304 pixels. The source may contain
+rectangles, rounded rectangles and immutable images. The source and its
+linear sweep must fit the client area, with a guard texel for translation.
+Mutable layer images, clipping, nested slots or effects, sibling content,
+non-translation transforms, text, nonlinear easing and capture requests
+use ordinary wgpu. The visual uses one additional flip chain (nominally
+two 4-byte images per pixel, reported by memory_usage); a replacement can
+briefly overlap the old chain. Prefer the regular path for rapidly replaced
+content, interactive or semantics-bearing scenes, and pixel-exact work.
+
+Fractional translation resamples a raster rather than re-rasterizing geometry;
+native opacity precision and desktop color processing can also affect edge
+pixels. The clock shares the original slot start and end, including delay and
+late submissions. Captures always evaluate a fresh portable slot sample and
+do not promise to reproduce interpolation in a desktop screenshot.

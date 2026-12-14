@@ -28,6 +28,8 @@ mod memory;
 mod mesh_arena;
 mod mesh_ranges;
 mod morphology;
+#[cfg(any(test, all(windows, feature = "dx12")))]
+pub(crate) mod native_animation;
 #[cfg(not(incular_d3d11))]
 mod opacity_rects;
 #[cfg(not(target_arch = "wasm32"))]
@@ -43,6 +45,8 @@ mod slots;
 mod stencil_merge;
 use slots::{LoweredScene, SlotFrame, SlotReach, slot_holds_still};
 mod state;
+#[cfg(not(incular_d3d11))]
+mod tile_raster;
 mod upload_belt;
 mod viewport_stretch;
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]

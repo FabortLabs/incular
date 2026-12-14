@@ -316,3 +316,67 @@ fn admission_rejects_overflow_and_keeps_whole_batches_inside_the_budget() {
         (MAX_BLOCKS - 1) * LANES * STRIDE
     );
 }
+
+#[test]
+fn validation_stays_on_for_indirect_but_skips_direct_only_startup() {
+    use wgpu::{Backends as B, InstanceFlags as F};
+    let check = |candidates, enabled, explicit, initially_on| {
+        let mut flags = F::DEBUG;
+        flags.set(F::VALIDATION_INDIRECT_CALL, initially_on);
+        let eligible = configure_validation(&mut flags, candidates, enabled, explicit);
+        assert!(flags.contains(F::DEBUG));
+        (eligible, flags.contains(F::VALIDATION_INDIRECT_CALL))
+    };
+    for backend in [B::VULKAN, B::DX12, B::VULKAN | B::GL] {
+        assert_eq!(check(backend, true, false, true), (true, true));
+        assert_eq!(check(backend, false, false, true), (false, false));
+        assert_eq!(check(backend, true, true, false), (false, false));
+    }
+    for backend in [B::GL, B::BROWSER_WEBGPU, B::METAL] {
+        assert_eq!(check(backend, true, false, true), (false, false));
+        assert_eq!(check(backend, true, true, true), (false, true));
+    }
+}
+
+#[test]
+fn tiled_mask_between_indirect_runs_preserves_ink_and_dispatches_together() {
+    let Some((mut gpu, mut direct)) = pair() else {
+        return;
+    };
+    if !gpu.set_experimental_tile_raster(true) {
+        assert!(std::env::var_os("INCULAR_REQUIRE_TILE_RASTER").is_none());
+        return;
+    }
+    let run = text(&letter(), 1025, true);
+    let mut stripes = Path::builder();
+    for x in 0..32 {
+        stripes.add_rect(Rect::from_origin_size(
+            Offset::new((x * 3 + 10) as f32, 0.),
+            Size::new(2., 64.),
+        ));
+    }
+    let mut scene = DisplayList::new();
+    scene.push(PaintCommand::GlyphRun {
+        run: run.clone(),
+        color: Color::WHITE,
+    });
+    scene.push(PaintCommand::HardEdgePath {
+        path: Arc::new(stripes.build()),
+        brush: Brush::Solid(Color::BLACK),
+        fill_rule: FillRule::NonZero,
+        stroke: None,
+    });
+    scene.push(PaintCommand::GlyphRun {
+        run,
+        color: Color::rgba(90, 180, 50, 127),
+    });
+    let expected = capture(&mut direct, &scene);
+    assert!(capture(&mut gpu, &scene) == expected);
+    let cold = gpu.counters();
+    assert_eq!(cold.tile_raster_dispatches, 1);
+    assert_eq!(cold.glyph_compaction_dispatches, 1);
+    assert_eq!(cold.glyph_indirect_commands, 18);
+    assert_eq!(cold.queue_submissions, 1);
+    assert!(capture(&mut gpu, &scene) == expected);
+    assert_eq!(gpu.counters().tile_raster_hits, 1);
+}

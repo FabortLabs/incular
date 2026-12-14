@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Custom Windows wgpu DX12 hosts can opt transparent paint-only surfaces
+  into DirectComposition root translation and opacity with
+  `WindowSurfaceTarget::with_native_animation()`. Native interpolation
+  may differ from per-frame rasterization; ordinary windows are unchanged.
+
 - Retained affine subtrees can rotate, scale, reflect and shear through GPU
   transform tables without re-uploading geometry. Custom renderers reading
   scene slots should use `SlotTable::placement` rather than just the offset.

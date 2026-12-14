@@ -37,6 +37,21 @@ impl WgpuRenderer {
                 images,
             );
         }
+        #[cfg(all(windows, feature = "dx12"))]
+        if let Some(size) = self
+            .window_gpu
+            .native
+            .as_ref()
+            .and_then(|window| window.composition.as_ref())
+            .and_then(super::native_animation::Composition::animated_size)
+        {
+            let images = u64::from(self.config.desired_maximum_frame_latency) + 1;
+            push(
+                "Native animation swapchain (estimate)",
+                u64::from(size.width) * u64::from(size.height) * 4 * images,
+                images,
+            );
+        }
         if self.window_gpu.stencil.is_some() {
             push(
                 "Window clip stencil",
@@ -60,6 +75,8 @@ impl WgpuRenderer {
             .filter_map(|image| image.mips.as_ref())
             .fold((0, 0), |(bytes, count), mip| (bytes + mip.bytes, count + 1));
         push("Retained image mipmaps", mip_bytes, mip_count);
+        #[cfg(not(incular_d3d11))]
+        push("Compute tile masks", self.tiles.bytes, self.tiles.count());
         push(
             "Retained layer groups",
             self.offscreen_cache
@@ -214,6 +231,13 @@ impl WgpuRenderer {
         self.trim_path_meshes(1);
         let mut released =
             self.offscreen_target_pool.bytes() + (mesh_bytes - self.mesh_arena.reserved) as usize;
+        #[cfg(not(incular_d3d11))]
+        if self.tiles.bytes != 0 {
+            // Release any masks pinned by a slot replay before its cache.
+            self.slots.key = None;
+            self.slots.batches.clear();
+            released += self.tiles.clear();
+        }
         released += self.trim_instance_staging(None);
         #[cfg(not(incular_d3d11))]
         {
@@ -406,6 +430,8 @@ impl WgpuRenderer {
             .values()
             .map(|entry| entry.raster.target.bytes() as u64)
             .sum::<u64>();
+        #[cfg(not(incular_d3d11))]
+        let layers = layers + self.tiles.bytes;
         let backdrop = self
             .backdrop_capture_targets
             .values()
