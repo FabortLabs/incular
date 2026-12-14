@@ -1150,13 +1150,21 @@ impl GlyphAtlas {
         None
     }
 
-    /// Retires resident unprotected pages while live residency exceeds the
-    /// budget, least-recently-used first. Retired slots go vacant in place
-    /// (see [`Self::retire_page`]); fully protected excess stays pending
-    /// for a later call with a narrower protection set.
+    /// Apply the post-submit grant without changing the rasterizer's own
+    /// working-set budget (a zero grant must still allow the next draw).
+    pub(crate) fn trim_resident_pages(&mut self, pages: usize) {
+        self.trim_pages(pages, &Default::default());
+    }
+
     fn enforce_budget(&mut self, protected: &std::collections::HashSet<u16>) {
+        self.trim_pages(self.max_pages(), protected);
+    }
+
+    /// Retire least-recently-used unprotected pages. Retired slots go
+    /// vacant in place; fully protected excess stays pending.
+    fn trim_pages(&mut self, limit: usize, protected: &std::collections::HashSet<u16>) {
         self.over_budget = false;
-        while self.live_page_count() > self.max_pages() {
+        while self.live_page_count() > limit {
             let victim = self
                 .pages
                 .iter()

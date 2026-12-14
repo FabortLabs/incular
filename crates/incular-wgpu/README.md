@@ -597,3 +597,33 @@ renderer owns its own target. Unsupported surface configuration returns
 `RendererError::SurfaceConfigurationUnsupported` instead of panicking.
 
 Built-in WGSL shaders are parsed at build time and embedded as Naga modules. Runtime validation and native backend compilation remain enabled. This workspace also patches WGPU 30 internal validation shaders to avoid shipping its source parser; see [shader precompilation](../../benchmarks/desktop/SHADER-PRECOMPILATION.md) for maintenance and downstream packaging requirements.
+
+## Device cache envelope
+
+`SharedGpuContext::set_cache_budget(bytes, renderers)` changes one budget
+(default 512 MiB) across all live windows, including idle ones. Pass all
+renderers with exclusive access as for a pressure trim; a missing, foreign
+or busy view returns false without changing the budget. Inspect
+`SharedGpuContext::cache_usage()` and `WgpuRenderer::view_cache_usage()`.
+Values describe nominal cache ownership after submission, **not** resident
+VRAM, heap usage, or a bound on the work needed to render one frame.
+
+* Half is shared: image backing once per device, gradient LUTs, whole
+  glyph pages, and decoded icon staging. Family-specific limits still
+  apply. Oversized images can render without shared admission.
+* Half covers view-owned image mipmaps and bypasses, CPU and GPU path
+  storage, instance staging/shadows, retained picture batches, layer
+  rasters and effects, offscreen stencils, backdrop and recycled targets.
+  An idle view keeps its previous charge until it settles, trims or drops.
+  Other views cannot spend those same bytes. First reclaim outliers and
+  cold resources, then disposable retained work if still over the grant.
+* Reuse is sampled every 32 lowered frames or independent captures, with
+  at most a 2:1 weight ratio among windows. A warning empties optional
+  caches, then permits 25% of the configured limit. Another quarter
+  returns every 128 frames of work. No recovery timer runs while idle.
+
+The budget excludes active surfaces and their presentation attachments,
+pipeline and command state, driver overhead, live application pixels and
+owned readbacks. A zero grant still allows drawing; glyph pages can exceed
+their grant while recording. Submitted references and stale local bindings
+can outlive shared admission until completion or generation reclamation.

@@ -21,6 +21,9 @@ pub(crate) struct ImagePage {
 }
 
 impl ImagePage {
+    pub(crate) fn bytes(&self) -> u64 {
+        self.texture.decoded().pixels().len() as u64
+    }
     pub(crate) fn texture_for(&self, image: ImageId) -> Option<ImageId> {
         self.sources.contains_key(&image).then(|| self.texture.id())
     }
@@ -141,6 +144,9 @@ impl SharedGpuContext {
             if sources[&image.id()].0 as usize * w as usize * 4 == pixels.len() {
                 pixels.extend_from_slice(image.decoded().pixels());
             }
+        }
+        if !resources.icon_fits(pixels.len() as u64) {
+            return None;
         }
         let texture = ImageHandle::from_rgba8(w, height, pixels).ok()?;
         resources.image_pages.push(ImagePage {

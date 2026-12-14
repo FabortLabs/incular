@@ -2,6 +2,13 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 
+fn mesh_bytes(mesh: &PathMesh) -> u64 {
+    (mesh.vertices.capacity() * 8
+        + mesh.extrusions.capacity() * 8
+        + mesh.coverage.capacity() * 4
+        + mesh.indices.capacity() * 4) as u64
+}
+
 fn paint_path_instance(
     path: &Path,
     brush: &Brush,
@@ -614,6 +621,7 @@ impl WgpuRenderer {
             self.cpu_path_cache.remove(&key);
             return false;
         };
+        self.mesh_arena.cpu_bytes += mesh_bytes(mesh);
         self.gpu_path_cache.insert(key, gpu);
         self.counters.path_gpu_cache_misses += 1;
         self.counters.path_gpu_uploads += 1;
@@ -902,7 +910,9 @@ impl WgpuRenderer {
             let keep = frame.saturating_sub(mesh.last_used_frame) <= age;
             if !keep {
                 self.mesh_arena.release(mesh);
-                cpu.remove(key);
+                if let Some(old) = cpu.remove(key) {
+                    self.mesh_arena.cpu_bytes -= mesh_bytes(&old);
+                }
             }
             keep
         });
@@ -948,6 +958,11 @@ impl WgpuRenderer {
             self.counters.offscreen_budget_growths += 1;
         }
         self.counters.offscreen_cache_budget_bytes = self.offscreen_budget.bytes();
+        self.trim_layers(self.offscreen_budget.bytes());
+    }
+
+    pub(super) fn trim_layers(&mut self, bytes: usize) {
+        let frame = self.counters.frames;
         loop {
             // Oldest timestamp across both caches; the bool only identifies
             // ownership.
@@ -969,7 +984,7 @@ impl WgpuRenderer {
                 break;
             };
             let stale = frame.saturating_sub(last_used) > OFFSCREEN_CACHE_MAX_UNUSED_FRAMES;
-            if self.counters.offscreen_cached_bytes <= self.offscreen_budget.bytes() && !stale {
+            if self.counters.offscreen_cached_bytes <= bytes && !stale {
                 break;
             }
             if !stale {
