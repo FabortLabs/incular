@@ -59,7 +59,7 @@ pub(super) struct GlobalKeyRegistry {
     /// The element that currently owns each global key.
     elements: FastHashMap<GlobalKey, ElementId>,
     /// Detached global-keyed subtrees waiting to be taken over.
-    parked: Vec<ElementId>,
+    pub(super) parked: Vec<ElementId>,
     /// Keys an element was updated, moved or mounted for in the running
     /// reconciliation; a second claim is a duplicate.
     claimed: FastHashSet<GlobalKey>,
