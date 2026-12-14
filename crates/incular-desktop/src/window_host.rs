@@ -47,6 +47,8 @@ impl ServiceAccessibility {
     }
 }
 pub(crate) struct NativeWindowState {
+    /// Requested visibility, even on platforms without a visibility query.
+    pub(crate) presentation_visible: bool,
     pub(crate) surface: HostSurface,
     pub(crate) input: WindowInputState,
     pub(crate) native_cursor: NativeCursorCoordinator,

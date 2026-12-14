@@ -7,6 +7,9 @@
 //! frame's build could run instead. A [`Compositor`] owns one worker thread
 //! that renders queued frames in submission order, so the UI thread only
 //! hands over a finished [`DisplayList`] and later settles the result.
+//! The latest retained list can keep moving while the UI is busy. Only
+//! explicit, self-contained timed slots participate; wgpu samples their
+//! original clocks and curves. The worker never runs application callbacks.
 //!
 //! Each [`HostSurface`](crate::HostSurface) keeps its renderer in a shared
 //! slot. The worker locks a window's slot only while rendering one of its
@@ -19,8 +22,10 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread::JoinHandle;
 
+use incular_core::time::{Duration, Instant};
 use incular_platform::WindowId;
 use incular_rendering::DisplayList;
+use incular_wgpu::FrameOutcome;
 
 use crate::surface::{FrameRequests, Rendered, RendererSlot, lock, render_frame};
 
@@ -34,6 +39,101 @@ struct Job {
     list: DisplayList,
     scale_factor: f64,
     requests: FrameRequests,
+    replay: Option<Replay>,
+}
+
+/// One revocable lease for a surface's latest submitted timed scene. A
+/// replacement revokes it at enqueue, not when the worker gets to the job.
+struct Replay {
+    current: Arc<AtomicBool>,
+    cadence: Duration,
+    due: Instant,
+}
+
+impl Job {
+    fn current(&self) -> bool {
+        self.replay
+            .as_ref()
+            .is_some_and(|r| r.current.load(Ordering::Acquire))
+    }
+
+    fn reschedule(&mut self, sample_lower_bound: Instant, first: bool) -> bool {
+        let Some(replay) = &mut self.replay else {
+            return false;
+        };
+        let Some(table) = self.list.slot_table() else {
+            return false;
+        };
+        // Use a lower bound on the render sample. A slow acquire may
+        // straddle the end: wgpu then recognizes the at-rest revision as
+        // Unchanged. Never replay missed intermediate frames in a burst.
+        // Give a healthy UI a small submission margin before taking over;
+        // ordinary frame jitter should not double the presentation rate.
+        let interval = if first {
+            replay.cadence + replay.cadence / 4
+        } else {
+            replay.cadence
+        };
+        let Some(next) = table.next_animation_tick(sample_lower_bound, interval) else {
+            return false;
+        };
+        // The deadline is measured from the last draw start. A render
+        // taking the whole interval already provided the pacing.
+        replay.due = next;
+        true
+    }
+}
+
+/// Ordinary submissions remain FIFO. Alternate a due replay and a waiting
+/// submission under sustained load; oldest deadline first across surfaces.
+/// The channel wakes a sleeping worker on replacement, suspension or close.
+#[derive(Default)]
+struct Schedule {
+    timed: Vec<Job>,
+    prefer_submission: bool,
+}
+
+impl Schedule {
+    fn next(
+        &mut self,
+        queue: &Receiver<Option<Job>>,
+        listening: &AtomicBool,
+    ) -> Option<(Job, bool)> {
+        loop {
+            if listening.load(Ordering::Acquire) {
+                self.timed.retain(Job::current);
+            } else {
+                self.timed.clear();
+            }
+            let earliest = self
+                .timed
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, job)| job.replay.as_ref().unwrap().due);
+            let message = if let Some((index, job)) = earliest {
+                let due = job.replay.as_ref().unwrap().due;
+                let wait = due.saturating_duration_since(Instant::now());
+                if wait.is_zero() && !self.prefer_submission {
+                    self.prefer_submission = true;
+                    return Some((self.timed.remove(index), true));
+                }
+                match queue.recv_timeout(wait) {
+                    Ok(message) => message,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return None,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        self.prefer_submission = false;
+                        continue;
+                    }
+                }
+            } else {
+                queue.recv().ok()?
+            };
+            self.prefer_submission = false;
+            if let Some(job) = message {
+                return Some((job, false));
+            }
+        }
+    }
 }
 
 /// A frame the compositor thread finished, waiting to be settled by its
@@ -42,6 +142,7 @@ struct Job {
 pub struct Completion {
     window: WindowId,
     rendered: Rendered,
+    replay_failure: Option<Arc<AtomicBool>>,
 }
 
 impl Completion {
@@ -49,6 +150,13 @@ impl Completion {
     #[must_use]
     pub const fn window(&self) -> WindowId {
         self.window
+    }
+
+    /// A failed autonomous presentation has no corresponding UI frame.
+    /// Successful autonomous presentations do not enqueue completions.
+    #[must_use]
+    pub fn is_replay_failure(&self) -> bool {
+        self.replay_failure.is_some()
     }
 
     pub(crate) fn into_rendered(self) -> Rendered {
@@ -60,8 +168,8 @@ impl Completion {
 ///
 /// Create one per event loop and hand it to
 /// [`HostSurface::threaded`](crate::HostSurface::threaded). After each
-/// finished frame the worker schedules a wake (shared by a burst with
-/// [`Self::from_env_coalesced`]); the shell then drains
+/// finished UI frame or replay failure the worker schedules a wake (shared
+/// by a burst with [`Self::from_env_coalesced`]); the shell then drains
 /// [`Self::take_completion`] on its UI thread and passes each completion to
 /// its window's surface.
 ///
@@ -71,7 +179,20 @@ pub struct Compositor {
     jobs: CompositorLink,
     completions: Receiver<Completion>,
     pending: Option<Arc<AtomicBool>>,
+    listening: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
+}
+
+// Do not join in Drop. The compositor can be released from a wake callback,
+// or the UI may be shutting down while the callback is posting to that UI.
+// Dropping the last sender disconnects the worker even during a long delay.
+impl Drop for Compositor {
+    fn drop(&mut self) {
+        // Existing surfaces may still hold links. Disarm autonomous
+        // deadlines even when no further submission will arrive.
+        self.listening.store(false, Ordering::Release);
+        let _ = self.jobs.sender.send(None);
+    }
 }
 
 impl std::fmt::Debug for Compositor {
@@ -92,8 +213,8 @@ impl<W: Fn()> Drop for WakeOnExit<W> {
 
 impl Compositor {
     /// Starts the worker thread. `wake` runs on the worker after every
-    /// finished frame and must only schedule work on the UI thread, such as
-    /// posting an event-loop event.
+    /// finished UI frame or replay failure and must only schedule work on
+    /// the UI thread, such as posting an event-loop event.
     ///
     /// # Errors
     ///
@@ -105,13 +226,12 @@ impl Compositor {
     fn start(wake: impl Fn() + Send + 'static, coalesce: bool) -> std::io::Result<Self> {
         let pending = coalesce.then(|| Arc::new(AtomicBool::new(false)));
         let posted = pending.clone();
-        let (jobs, queue) = mpsc::channel::<Job>();
+        let (jobs, queue) = mpsc::channel::<Option<Job>>();
         let (done, completions) = mpsc::channel();
-        let jobs = CompositorLink {
-            sender: jobs,
-            queued: Arc::new(AtomicUsize::new(0)),
-        };
-        let queued = Arc::clone(&jobs.queued);
+        let queue_count = Arc::new(AtomicUsize::new(0));
+        let queued = Arc::clone(&queue_count);
+        let listening = Arc::new(AtomicBool::new(true));
+        let owner = Arc::clone(&listening);
         let worker = std::thread::Builder::new()
             .name("incular-compositor".into())
             .spawn(move || {
@@ -119,16 +239,24 @@ impl Compositor {
                 // Drop the sender before the exit wake, including on unwind:
                 // a shell that immediately drains must see disconnection.
                 let finished = done;
-                for job in queue {
+                let mut schedule = Schedule::default();
+                while let Some((mut job, replay)) = schedule.next(&queue, &owner) {
                     // The active job no longer competes with itself. Count
                     // all windows and retire even jobs for closed surfaces.
-                    queued.fetch_sub(1, Ordering::Relaxed);
+                    if !replay {
+                        queued.fetch_sub(1, Ordering::Relaxed);
+                    }
+                    let sample_lower_bound;
                     let rendered = {
                         let mut slot = lock(&job.slot);
                         let Some(renderer) = slot.as_mut() else {
                             // The surface closed after queueing this frame.
                             continue;
                         };
+                        if replay && (!job.current() || !owner.load(Ordering::Acquire)) {
+                            continue;
+                        }
+                        sample_lower_bound = Instant::now();
                         render_frame(
                             renderer,
                             &job.list,
@@ -137,10 +265,28 @@ impl Compositor {
                             Some(&queued),
                         )
                     };
+                    let success = matches!(
+                        &rendered.result,
+                        Ok(FrameOutcome::Presented(_) | FrameOutcome::Unchanged)
+                    );
                     let completion = Completion {
                         window: job.window,
                         rendered,
+                        replay_failure: if replay && !success {
+                            job.replay.as_ref().map(|r| r.current.clone())
+                        } else {
+                            None
+                        },
                     };
+                    if success && job.current() && job.reschedule(sample_lower_bound, !replay) {
+                        // Never repeat UI captures, exposure requests, or
+                        // speculative preparation on autonomous ticks.
+                        job.requests = FrameRequests::default();
+                        schedule.timed.push(job);
+                    }
+                    if replay && success {
+                        continue;
+                    }
                     if finished.send(completion).is_err() {
                         break;
                     }
@@ -155,9 +301,14 @@ impl Compositor {
                 }
             })?;
         Ok(Self {
-            jobs,
+            jobs: CompositorLink {
+                sender: jobs,
+                lease: None,
+                queued: queue_count,
+            },
             completions,
             pending,
+            listening,
             worker: Some(worker),
         })
     }
@@ -208,27 +359,38 @@ impl Compositor {
     ///
     /// Re-raises a panic from the worker thread, which is a renderer bug.
     pub fn take_completion(&mut self) -> Option<Completion> {
-        let mut next = self.completions.try_recv();
-        if matches!(next, Err(TryRecvError::Empty))
-            && let Some(pending) = &self.pending
-            && pending.swap(false, Ordering::Acquire)
-        {
-            // A send between the empty read and rearming could have
-            // suppressed its wake. Recheck after acquiring that send;
-            // a later publisher sees false and posts its own event.
-            next = self.completions.try_recv();
-        }
-        match next {
-            Ok(completion) => Some(completion),
-            Err(TryRecvError::Empty) => None,
-            Err(TryRecvError::Disconnected) => {
-                if let Some(worker) = self.worker.take()
-                    && let Err(panic) = worker.join()
-                {
-                    std::panic::resume_unwind(panic);
-                }
-                None
+        loop {
+            let mut next = self.completions.try_recv();
+            if matches!(next, Err(TryRecvError::Empty))
+                && let Some(pending) = &self.pending
+                && pending.swap(false, Ordering::Acquire)
+            {
+                // A send between the empty read and rearming could have
+                // suppressed its wake. Recheck after acquiring that send;
+                // a later publisher sees false and posts its own event.
+                next = self.completions.try_recv();
             }
+            if let Ok(completion) = &next
+                && completion
+                    .replay_failure
+                    .as_ref()
+                    .is_some_and(|lease| !lease.load(Ordering::Acquire))
+            {
+                continue;
+            }
+            return match next {
+                Ok(completion) => Some(completion),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => {
+                    if let Some(worker) = self.worker.take()
+                        && worker.thread().id() != std::thread::current().id()
+                        && let Err(panic) = worker.join()
+                    {
+                        std::panic::resume_unwind(panic);
+                    }
+                    None
+                }
+            };
         }
     }
 
@@ -240,33 +402,62 @@ impl Compositor {
 /// A surface's handle for queueing frames on a [`Compositor`].
 #[derive(Clone)]
 pub(crate) struct CompositorLink {
-    sender: Sender<Job>,
+    sender: Sender<Option<Job>>,
+    lease: Option<Arc<AtomicBool>>,
     queued: Arc<AtomicUsize>,
 }
 
 impl CompositorLink {
+    pub(crate) fn cancel(&mut self) {
+        if let Some(lease) = self.lease.take() {
+            lease.store(false, Ordering::Release);
+            let _ = self.sender.send(None);
+        }
+    }
+
     pub(crate) fn submit(
-        &self,
+        &mut self,
         window: WindowId,
         slot: &RendererSlot,
         list: DisplayList,
         scale_factor: f64,
         requests: FrameRequests,
+        cadence: Option<Duration>,
     ) -> Result<(), DisplayList> {
+        if let Some(previous) = self.lease.take() {
+            previous.store(false, Ordering::Release);
+        }
+        let replay = cadence.and_then(|cadence| {
+            let table = list.slot_table()?;
+            let now = Instant::now();
+            // A layer image may change underneath a stable list. Require
+            // a self-contained retained revision and explicit timing.
+            if list.revision().is_none() || list.has_layer_images() || !table.is_animating(now) {
+                return None;
+            }
+            let current = Arc::new(AtomicBool::new(true));
+            self.lease = Some(current.clone());
+            Some(Replay {
+                current,
+                cadence,
+                due: now,
+            })
+        });
         // Publish the hint before send so a fast receiver cannot decrement
         // first. The channel synchronizes the jobs, not this advisory count.
         self.queued.fetch_add(1, Ordering::Relaxed);
         self.sender
-            .send(Job {
+            .send(Some(Job {
+                replay,
                 window,
                 slot: Arc::clone(slot),
                 list,
                 scale_factor,
                 requests,
-            })
+            }))
             .map_err(|error| {
                 self.queued.fetch_sub(1, Ordering::Relaxed);
-                error.0.list
+                error.0.expect("submitted a frame").list
             })
     }
 }

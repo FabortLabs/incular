@@ -26,10 +26,27 @@ are queued or presenting (`HostSurface::ready_for_frame`), so presentation
 still paces the application. Set `INCULAR_COMPOSITOR_THREAD=0` to present on
 the UI thread instead; browsers and the mobile embedder always do.
 
+A threaded surface also keeps its last self-contained retained scene moving
+when the UI thread is busy. Only explicitly timed translation and opacity
+slots qualify. The worker waits for the next useful deadline, then draws with
+the original slot clock and curve until the final value. No widget callbacks,
+input, hit tests, semantics, or new UI frames run on that thread. This is a
+fallback for gaps in submission, not an OS compositor or a guarantee of vsync.
+Scenes without timed slots, unpublished lists, and scenes referencing layer
+images remain submission-driven.
+
+A new submission, resize, or close revokes the previous schedule. Call
+`HostSurface::suspend_animations(true)` when the surface is hidden; after
+passing `false`, submit a fresh scene to resume. A draw already in progress
+can finish. Successful replays consume no UI pipeline slots, notifications,
+or screenshot requests. A skipped or failed replay stops its schedule and
+posts a completion for the host's existing retry/error path. Check
+`Completion::is_replay_failure` before consuming per-UI-frame bookkeeping.
+
 The native Winit shell uses `Compositor::from_env_coalesced`: one event
 covers all results waiting for the UI thread. Drain `take_completion` until
 it returns `None` to rearm notification. No frames are merged or discarded.
-`Compositor::new` and `Compositor::from_env` still notify per frame.
+`Compositor::new` and `Compositor::from_env` still notify per submitted frame and replay failure.
 
 This crate has no Winit, raw-window-handle or operating-system dependency.
 Shells supply an `incular_wgpu::WindowSurfaceTarget`, native events and frame
