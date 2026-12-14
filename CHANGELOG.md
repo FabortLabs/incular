@@ -37,6 +37,10 @@ a version and date when publishing.
 - Adjacent small nearest-sampled icons can share one image upload and
   draw. Cropping and nearest-texel ties still use each icon's own bounds.
 
+- The wgpu renderer can draw up to eight different image textures in one
+  batch, including mixed sizes and nearest, linear or source-clamped
+  sampling. It reuses the original uploads and preserves draw order.
+
 - `DocumentEditor` layout snapshots share unchanged UTF-8 chunks and
   their line-break counts across edits. The controller, IME and callbacks
   still see ordinary strings.

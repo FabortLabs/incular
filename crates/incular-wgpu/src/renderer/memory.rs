@@ -210,6 +210,7 @@ impl WgpuRenderer {
     /// demand. Returns the nominal bytes released.
     pub fn trim_idle(&mut self) -> usize {
         self.idle_trim_at = None;
+        self.image_tables.clear();
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
         self.picture_batches.trim(last_frame);
@@ -316,6 +317,7 @@ impl WgpuRenderer {
         self.counters.image_texture_evictions += self.image_cache.len() as u64;
         self.counters.gradient_resource_evictions += self.gradient_cache.len() as u64;
         self.image_cache = Default::default();
+        self.image_tables = Default::default();
         self.gradient_cache = Default::default();
         self.atlas_pages = Default::default();
         self.counters.path_gpu_evictions += self.gpu_path_cache.len() as u64;

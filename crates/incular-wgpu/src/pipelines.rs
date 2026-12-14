@@ -504,6 +504,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) clear_text_pipeline: DeferredPipeline,
     pub(crate) snapped_text_pipeline: DeferredPipeline,
     pub(crate) snapped_clear_text_pipeline: DeferredPipeline,
+    pub(crate) table_pipeline: Option<crate::image_tables::TablePipeline>,
     pub(crate) image_pipeline: DeferredPipeline,
     pub(crate) filtered_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
@@ -593,6 +594,7 @@ impl SharedPipelineResources {
             &self.stencil_path_decrement_pipeline,
         ]
         .into_iter()
+        .chain(self.table_pipeline.iter().map(|t| &t.pipeline))
         .chain(self.fixed_blend_pipelines.iter())
         .chain(self.covered_path_blend_pipelines.iter())
         .filter(|pipeline| pipeline.is_created())
@@ -1617,6 +1619,11 @@ pub(crate) async fn create_shared_pipeline_resources(
             }),
         );
     }
+    #[cfg(not(incular_d3d11))]
+    let table_pipeline =
+        crate::image_tables::TablePipeline::new(device, format, owned_bind_group_layouts.clone());
+    #[cfg(incular_d3d11)]
+    let table_pipeline = None;
     let layouts = Arc::new(owned_bind_group_layouts);
     let mut created_pipelines: HashMap<_, _> = pipeline_contracts()
         .into_iter()
@@ -1695,6 +1702,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         clear_text_pipeline,
         snapped_text_pipeline,
         snapped_clear_text_pipeline,
+        table_pipeline,
         image_pipeline,
         filtered_image_pipeline,
         rounded_rect_pipeline,
@@ -2354,8 +2362,12 @@ pub(crate) fn shader_modules(
     fragment: &str,
 ) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
     #[cfg(incular_precompiled)]
-    if let Some(modules) =
-        crate::precompiled_shaders::modules(device, shader, resources, vertex, fragment)
+    // The optional table layout is negotiated at device creation, unlike
+    // the fixed register layouts in the precompiled pipeline manifest.
+    if shader != crate::built_in_shaders::IMAGE_FIXED
+        && shader != crate::built_in_shaders::IMAGE_INDEXED
+        && let Some(modules) =
+            crate::precompiled_shaders::modules(device, shader, resources, vertex, fragment)
     {
         return modules;
     }

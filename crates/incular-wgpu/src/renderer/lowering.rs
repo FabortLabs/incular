@@ -1868,15 +1868,21 @@ impl WgpuRenderer {
                         transform,
                         slots::Guards::default(),
                     );
-                    append_image(
-                        batches,
-                        clip,
-                        texture.id(),
-                        sampler,
-                        instance,
-                        filter_params,
-                        |params| self.filtered_image_bind_group(image.id(), sampler, params),
-                    );
+                    if !(self.table_pipeline.is_some()
+                        && self.picture_batches.capture.is_none()
+                        && filter_params.is_none()
+                        && crate::image_tables::extend(batches, clip, texture.id(), instance))
+                    {
+                        append_image(
+                            batches,
+                            clip,
+                            texture.id(),
+                            sampler,
+                            instance,
+                            filter_params,
+                            |params| self.filtered_image_bind_group(image.id(), sampler, params),
+                        );
+                    }
                 }
                 PaintCommand::PushOpacity {
                     layer,

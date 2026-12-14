@@ -52,6 +52,8 @@ pub struct WgpuRenderer {
     pub(super) clear_text_pipeline: DeferredPipeline,
     pub(super) snapped_text_pipeline: DeferredPipeline,
     pub(super) snapped_clear_text_pipeline: DeferredPipeline,
+    pub(super) table_pipeline: Option<crate::image_tables::TablePipeline>,
+    pub(super) image_tables: HashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
     pub(super) image_pipeline: DeferredPipeline,
     pub(super) filtered_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
@@ -483,6 +485,8 @@ impl WgpuRenderer {
             clear_text_pipeline: pipelines.clear_text_pipeline.clone(),
             snapped_text_pipeline: pipelines.snapped_text_pipeline.clone(),
             snapped_clear_text_pipeline: pipelines.snapped_clear_text_pipeline.clone(),
+            table_pipeline: pipelines.table_pipeline.clone(),
+            image_tables: HashMap::new(),
             image_pipeline: pipelines.image_pipeline.clone(),
             filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),
@@ -660,7 +664,13 @@ impl WgpuRenderer {
             + u64::from(self.clear_text_pipeline.is_created())
             + u64::from(self.snapped_text_pipeline.is_created())
             + u64::from(self.snapped_clear_text_pipeline.is_created());
-        counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created());
+        counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created())
+            + u64::from(
+                self.table_pipeline
+                    .as_ref()
+                    .is_some_and(|p| p.pipeline.is_created()),
+            );
+        counters.local_image_tables = self.image_tables.len() as u64;
         counters.path_pipeline_creations = u64::from(self.path_pipeline.is_created())
             + u64::from(self.convex_path_pipeline.is_created())
             + u64::from(self.vertex_mesh_pipeline.is_created());

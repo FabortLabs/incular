@@ -890,8 +890,15 @@ impl WgpuRenderer {
         // below drops their local bindings in the same pass.
         shared.release_dropped_images();
         shared.end_texture_frame();
-        self.image_cache
+        let (_, pruned) = self
+            .image_cache
             .sync_with_shared(&mut shared.image_textures);
+        // No descriptor may outlive its locally resolved generation.
+        if !pruned.is_empty() {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
         self.gradient_cache
             .sync_with_shared(&mut shared.gradient_textures);
     }
@@ -918,7 +925,13 @@ impl WgpuRenderer {
             .resources
             .lock()
             .expect("shared resource lock");
-        self.image_cache.reclaim_stale(&shared.image_textures).len()
+        let removed = self.image_cache.reclaim_stale(&shared.image_textures).len();
+        if removed > 0 {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
+        removed
             + self
                 .gradient_cache
                 .reclaim_stale(&shared.gradient_textures)
@@ -932,6 +945,11 @@ impl WgpuRenderer {
         let dropped = self
             .image_cache
             .evict_unused(self.counters.frames, IMAGE_CACHE_MAX_UNUSED_FRAMES);
+        if dropped > 0 {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
         self.counters.image_texture_evictions += dropped as u64;
     }
 
@@ -1062,6 +1080,7 @@ impl WgpuRenderer {
     pub(super) fn prepare_image_bind_groups(&mut self, batches: BatchSpan<'_>) {
         for batch in batches.iter() {
             if let DrawBatch::Images {
+                table: None,
                 image,
                 sampling,
                 filter: None,

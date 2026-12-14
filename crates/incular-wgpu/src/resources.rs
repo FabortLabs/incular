@@ -1336,6 +1336,16 @@ impl SharedGpuContext {
         // Unsupported adapters still report unavailable instead of failing.
         let adapter_features = adapter.features();
         let mut required_features = wgpu::Features::default();
+        let views = crate::bind_layouts::IMAGE_VIEWS as u32;
+        let indexing = crate::image_tables::indexing_features();
+        let indexed = !cfg!(target_arch = "wasm32")
+            && adapter_features.contains(indexing)
+            && adapter.limits().max_binding_array_elements_per_shader_stage >= views
+            && adapter.limits().max_sampled_textures_per_shader_stage > views
+            && std::env::var_os("INCULAR_GPU_DISABLE_BINDING_ARRAYS").is_none();
+        if indexed {
+            required_features |= indexing;
+        }
         if cfg!(feature = "gpu-profiling")
             && adapter_features.contains(wgpu::Features::TIMESTAMP_QUERY)
         {
@@ -1375,6 +1385,11 @@ impl SharedGpuContext {
                     // not 16); never request more than the adapter has.
                     wgpu::Limits {
                         max_non_sampler_bindings,
+                        max_binding_array_elements_per_shader_stage: if indexed {
+                            views
+                        } else {
+                            0
+                        },
                         ..Default::default()
                     }
                     .or_worse_values_from(&adapter.limits())

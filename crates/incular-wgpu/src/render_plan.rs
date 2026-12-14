@@ -122,6 +122,7 @@ pub(crate) enum DrawBatch {
         bounds: GlyphCoverage,
     },
     Images {
+        table: Option<crate::image_tables::ImageTable>,
         image: ImageId,
         sampling: ImageSampling,
         clip: ClipState,
@@ -1140,6 +1141,7 @@ pub(crate) fn append_image(
         matches!(
             batch,
             DrawBatch::Images {
+                table: None,
                 image: old_image,
                 sampling: old_sampling,
                 clip: old_clip,
@@ -1167,6 +1169,7 @@ pub(crate) fn append_image(
             None
         };
         batches.push(DrawBatch::Images {
+            table: None,
             image,
             sampling,
             clip,

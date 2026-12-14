@@ -3,6 +3,9 @@
 //! reads them to precompile DX12 shaders for exactly the registers wgpu
 //! assigns them.
 
+/// Fixed descriptor count, also used by the shader generator.
+pub(crate) const IMAGE_VIEWS: usize = 8;
+
 /// Binding of the slot table: the clip group on WGPU, and a register of its
 /// own on Direct3D 11, which binds no second group and whose Shader Model 5
 /// has no register spaces.
