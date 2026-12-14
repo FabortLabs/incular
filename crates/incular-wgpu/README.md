@@ -411,22 +411,33 @@ nested depth.
 
 ## Slot tables and GPU-driven animation
 
-Draws inside a scene slot (`PaintCommand::PushSlot`) carry the slot's index
-in their instance data. The content vertex shaders read a 16 KiB uniform
-table of up to 256 slots (`slot_table.wgsl`: group 1 binding 13 on WGPU,
-register `b13` on Direct3D 11) and offset or fade each draw by it. Lowering
-bakes every draw where the scene's table placed it, so the GPU table holds
-only the difference to that: zero after a full lowering.
+Draws inside a scene slot (`PaintCommand::PushSlot`) carry a table
+index. Translation and opacity use offsets from the last lowering.
+General affine motion uses an absolute device matrix per distinct draw
+coordinate system within the slot. CPU composition in f64 followed by a
+single conversion to device f32 avoids rounding the world origin before
+combining it with the recorded geometry. The vertex stage uses the new
+axes for position, edge coverage, inverse gradient coordinates, image
+sampling and glyph placement. Only changed entries are written. Changed
+matrices do not reorder across intervening batches, since a downscale
+can close even a large gap between antialiased edges.
 
-When the next frame brings the same scene revision with a different table,
-the renderer keeps the batches of the last lowering and rewrites only the
-table entries that changed, provided each moved slot's draws allow it.
-Gradient-filled rectangles and rounded rectangles, and gradient fills and
-strokes of ordinary path meshes, sample in local space and translate with
-their slot. Clips pushed inside a slot, effects, filtered images and layer
-images hold still, so moving their slot lowers the scene again; pixel-snapped
-glyphs move only by whole device pixels horizontally, and opacity group
-composites only fade. Batch reordering and glyph merging never cross slots.
+The scene admits 255 independently moving layers. The first 256 entries
+(including identity) occupy a 16 KiB uniform at group 1 binding 13. Extra
+local coordinate systems share an on-demand integer texture at binding
+12 (four exact texels per entry; up to 65,536 total entries including
+identity). Memory pressure drops that page and invalidates the aliases.
+Direct3D 11 instead rewrites its 64 KiB constant buffer at b13 as a unit,
+with space for 1,024 entries. Excess draws bake; their slot cannot replay a
+changed placement.
+
+A fresh lowering is required for internal clips and isolated or
+destination-reading effects, filtered and mip-selected images, a change
+of glyph snapping or exact ramp sampling, path detail-level transitions,
+device-scanned convex polygons, device-dependent stroke fringes, and
+matrices whose physical determinant is non-finite or at most 1e-12 in
+magnitude. Pixel-snapped glyphs in translation-only slots keep their
+whole-horizontal-pixel fast path. Opacity group composites only fade.
 
 A translation slot's content is recorded half a clip past its clip, so most
 of it lies outside the clip at any moment. Every instance drawn still runs

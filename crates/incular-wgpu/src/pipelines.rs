@@ -214,6 +214,7 @@ pub(crate) struct SoftClipTable {
     texture: wgpu::Texture,
     /// The renderer's slot table, bound alongside the clips.
     slots: wgpu::Buffer,
+    page: wgpu::Texture,
     /// Nodes the texture holds, including the empty stack at index zero.
     capacity: usize,
     /// Nodes `1..` as last written to the texture.
@@ -229,6 +230,7 @@ impl SoftClipTable {
         layout: &wgpu::BindGroupLayout,
         capacity: usize,
         slots: &wgpu::Buffer,
+        page: &wgpu::Texture,
     ) -> Self {
         let row = capacity.min(SOFT_CLIPS_PER_ROW);
         let rows = capacity.div_ceil(SOFT_CLIPS_PER_ROW);
@@ -247,11 +249,12 @@ impl SoftClipTable {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let bindings = SoftClipBindings::create(device, layout, &texture, capacity, slots);
+        let bindings = SoftClipBindings::create(device, layout, &texture, capacity, slots, page);
         Self {
             bindings,
             texture,
             slots: slots.clone(),
+            page: page.clone(),
             capacity,
             uploaded: Vec::new(),
         }
@@ -276,7 +279,13 @@ impl SoftClipTable {
         let grown = nodes.len() + 1 > self.capacity;
         if grown {
             let slots = self.slots.clone();
-            *self = Self::new(device, layout, Self::capacity_for(nodes.len()), &slots);
+            *self = Self::new(
+                device,
+                layout,
+                Self::capacity_for(nodes.len()),
+                &slots,
+                &self.page,
+            );
         }
         let unchanged = self
             .uploaded
@@ -331,6 +340,7 @@ impl SoftClipBindings {
         texture: &wgpu::Texture,
         count: usize,
         slots: &wgpu::Buffer,
+        page: &wgpu::Texture,
     ) -> Self {
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
         let masks = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -358,6 +368,12 @@ impl SoftClipBindings {
                         offset: 0,
                         size: wgpu::BufferSize::new(16),
                     }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(
+                        &page.create_view(&Default::default()),
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: SLOT_TABLE_BINDING,
@@ -2218,7 +2234,11 @@ pub(crate) fn gradient_texture_upload(
 
 /// Slots the table holds, slot zero included: four entries each in a
 /// 16 KiB uniform, the smallest uniform block WebGL2 guarantees.
+#[cfg(not(incular_d3d11))]
 pub(crate) const SLOT_TABLE_SLOTS: usize = 256;
+/// D3D11 exposes 4096 constant vectors per buffer.
+#[cfg(incular_d3d11)]
+pub(crate) const SLOT_TABLE_SLOTS: usize = 1024;
 pub(crate) const SLOT_TABLE_BYTES: u64 = (SLOT_TABLE_SLOTS * size_of::<GpuSlot>()) as u64;
 
 /// One slot of the slot table, laid out as `slot_table.wgsl` reads it.
@@ -2291,7 +2311,7 @@ pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLa
         BindingKind::UnfilterableTexture => {
             texture(wgpu::TextureSampleType::Float { filterable: false })
         }
-        BindingKind::UintTexture => texture(wgpu::TextureSampleType::Uint),
+        BindingKind::UintTexture | BindingKind::SlotPage => texture(wgpu::TextureSampleType::Uint),
         BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         BindingKind::Uniform => uniform(false, 0),
         BindingKind::ClipState => uniform(true, 16),

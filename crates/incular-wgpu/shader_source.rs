@@ -207,8 +207,24 @@ pub fn with_slots(name: &str, base: String, native_d3d11: bool) -> String {
         return base;
     }
     let group = if native_d3d11 { 0 } else { 1 };
+    let (vectors, read) = if native_d3d11 {
+        (
+            4096,
+            "fn slot_read(i: u32) -> vec4<f32> { return slot_table[i]; }",
+        )
+    } else {
+        (
+            1024,
+            r"@group(1) @binding(12) var slot_page: texture_2d<u32>;
+        fn slot_read(i: u32) -> vec4<f32> {
+            if i < 1024u { return slot_table[i]; }
+            let pixel = vec2<i32>(i32(i % 1024u), i32(i / 1024u - 1u));
+            return bitcast<vec4<f32>>(textureLoad(slot_page, pixel, 0));
+        }",
+        )
+    };
     format!(
-        "@group({group}) @binding({SLOT_TABLE_BINDING}) var<uniform> slot_table: array<vec4<f32>, 1024>;\n{}\n{base}",
+        "@group({group}) @binding({SLOT_TABLE_BINDING}) var<uniform> slot_table: array<vec4<f32>, {vectors}>;\n{read}\n{}\n{base}",
         include_str!("src/slot_table.wgsl")
     )
 }

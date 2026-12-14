@@ -30,15 +30,17 @@ fn preblend(raw: f32, tone: vec4<f32>) -> f32 {
     let out = linear_to_srgb(lin_out);
     return clamp(round(255. * (out - dst) / (src - dst)) / 255., 0., 1.);
 }
-fn glyph_vertex(quad: vec2<f32>, rect: vec4<f32>, affine: vec4<f32>,
+fn glyph_vertex(quad: vec2<f32>, rect: vec4<f32>, recorded_axes: vec4<f32>,
     instance_translation: vec2<f32>, surface: vec4<f32>, uv: vec4<f32>,
     color: vec4<f32>, slot: u32) -> Out { var out: Out;
   // A pixel-snapped glyph (surface.w == 1) keeps its mask phase: the slot
   // moves it by whole pixels horizontally (lowering checks that) and
   // rounds its unrounded baseline (surface.z) again vertically.
-  var moved = slot_motion(slot).offset;
-  if (surface.w == 1.) { moved.y = floor(surface.z + moved.y + 0.5) - floor(surface.z + 0.5); }
-  let translation = instance_translation + moved; let local=rect.xy+quad*rect.zw; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); out.position=vec4<f32>(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); out.uv=uv.xy+quad*(uv.zw-uv.xy); out.color=color; out.tone=preblend_tone(color.rgb); return out; }
+  let motion = slot_motion(slot);
+  let affine = slot_axes(motion, recorded_axes);
+  var translation = slot_origin(motion, instance_translation);
+  if (surface.w == 1.) { translation.y = floor(surface.z + motion.offset.y + 0.5) - floor(surface.z + 0.5); }
+  let local=rect.xy+quad*rect.zw; let p=vec2<f32>(affine.x*local.x+affine.z*local.y+translation.x,affine.y*local.x+affine.w*local.y+translation.y); out.position=vec4<f32>(p.x/surface.x*2.-1.,1.-p.y/surface.y*2.,0.,1.); out.uv=uv.xy+quad*(uv.zw-uv.xy); out.color=color; out.tone=preblend_tone(color.rgb); return out; }
 
 @vertex fn vs_main(
     @location(0) quad: vec2<f32>, @location(1) rect: vec4<f32>,
