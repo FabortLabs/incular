@@ -40,7 +40,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             is_anti_alias,
             ..
         } => RenderKind::Colored {
-            color: *color,
+            color: color.clone(),
             is_anti_alias: *is_anti_alias,
         },
         WidgetKind::Decorated {

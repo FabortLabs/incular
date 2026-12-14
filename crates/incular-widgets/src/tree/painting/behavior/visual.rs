@@ -63,11 +63,12 @@ impl WidgetTree {
                 cache.set_picture_cache_hints(display_list.picture_cache_hints());
             }
             RenderKind::Colored {
-                color,
+                ref color,
                 is_anti_alias,
             } => {
                 if size.width > 0. && size.height > 0. {
                     let rect = Rect::from_origin_size(Offset::ZERO, size);
+                    let color = color.current();
                     cache.push(if is_anti_alias {
                         PaintCommand::Rect { rect, color }
                     } else {

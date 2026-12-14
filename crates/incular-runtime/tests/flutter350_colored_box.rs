@@ -162,3 +162,143 @@ fn an_empty_transparent_color_box_claims_only_its_half_open_bounds() {
         assert!(tree.hit_test(miss).is_none());
     }
 }
+
+#[test]
+fn bound_fill_paints_the_same_frames_as_a_builder_without_rebuilding_or_relaying_out() {
+    use incular_runtime::Signal;
+    use incular_widgets::Semantics;
+    use std::cell::Cell;
+
+    for direct in [false, true] {
+        let fill = Signal::new(FILL);
+        let builds = Rc::new(Cell::new(0));
+        let mut runtime = Runtime::new(ColoredBox::empty(FILL).into()).unwrap();
+        let root = runtime.tree().root().unwrap();
+        runtime
+            .register_builder(root, {
+                let fill = fill.clone();
+                let builds = builds.clone();
+                move || {
+                    builds.set(builds.get() + 1);
+                    let background = if direct {
+                        ColoredBox::bound(&fill)
+                    } else {
+                        ColoredBox::empty(fill.get())
+                    };
+                    background
+                        .is_anti_alias(false)
+                        .child(Semantics::new(Widget::box_(VIEW, CHILD)).label("stable"))
+                        .into()
+                }
+            })
+            .unwrap();
+        let expected = |color| [(AREA, color, false), (AREA, CHILD, true)];
+        assert_eq!(rectangles(&frame(&mut runtime, VIEW)), expected(FILL));
+        let child = runtime.tree().children(root).unwrap()[0];
+        let hit = runtime.tree().hit_test(Offset::ZERO).unwrap();
+        let semantic_id = |runtime: &Runtime| {
+            runtime
+                .tree()
+                .semantics()
+                .iter()
+                .find(|(_, node)| node.label.as_deref() == Some("stable"))
+                .unwrap()
+                .0
+        };
+        let id = semantic_id(&runtime);
+        let before = runtime.tree().diagnostics();
+        let initial = builds.get();
+        assert_eq!(fill.dependent_count(), 1);
+        for n in 0..32 {
+            assert!(!runtime.frame_requested());
+            assert!(fill.set(Color::BLACK));
+            let next = if n % 2 == 0 { Color::TRANSPARENT } else { FILL };
+            assert!(fill.set(next));
+            assert!(runtime.frame_requested());
+            assert_eq!(rectangles(&frame(&mut runtime, VIEW)), expected(next));
+            assert_eq!(runtime.tree().children(root).unwrap(), [child]);
+            assert_eq!(runtime.tree().hit_test(Offset::ZERO), Some(hit));
+            assert_eq!(semantic_id(&runtime), id);
+            assert!(!fill.set(next));
+            assert!(!runtime.frame_requested());
+        }
+        assert_eq!(builds.get() - initial, if direct { 0 } else { 32 });
+        if direct {
+            let after = runtime.tree().diagnostics();
+            assert_eq!(after.layouts, before.layouts);
+            assert_eq!(after.rebuilds, before.rebuilds);
+            assert_eq!(after.paints - before.paints, 32);
+        }
+    }
+}
+
+#[test]
+fn equal_color_rebind_is_not_elided_and_fixed_or_unmounted_fills_stop_listening() {
+    use incular_runtime::Signal;
+    let first = Signal::new(FILL);
+    let second = Signal::new(FILL);
+    let mut runtime =
+        Runtime::new(SizedBox::expand().child(ColoredBox::bound(&first)).into()).unwrap();
+    let parent = runtime.tree().root().unwrap();
+    let root = runtime.tree().children(parent).unwrap()[0];
+    frame(&mut runtime, VIEW);
+    assert_eq!(first.dependent_count(), 1);
+    runtime
+        .schedule_update(root, ColoredBox::bound(second.clone()).into())
+        .unwrap();
+    assert_eq!(rectangles(&frame(&mut runtime, VIEW)), [(AREA, FILL, true)]);
+    assert_eq!((first.dependent_count(), second.dependent_count()), (0, 1));
+    first.set(Color::WHITE);
+    assert!(!runtime.frame_requested());
+    second.set(Color::TRANSPARENT);
+    assert_eq!(
+        rectangles(&frame(&mut runtime, VIEW)),
+        [(AREA, Color::TRANSPARENT, true)]
+    );
+    assert_eq!(
+        runtime.tree().hit_test(Offset::ZERO),
+        runtime.tree().render_id(root)
+    );
+    runtime
+        .schedule_update(root, ColoredBox::bound(&second).color(CHILD).into())
+        .unwrap();
+    assert_eq!(
+        rectangles(&frame(&mut runtime, VIEW)),
+        [(AREA, CHILD, true)]
+    );
+    assert_eq!(second.dependent_count(), 0);
+    runtime
+        .schedule_update(root, ColoredBox::bound(&first).into())
+        .unwrap();
+    assert_eq!(
+        rectangles(&frame(&mut runtime, VIEW)),
+        [(AREA, Color::WHITE, true)]
+    );
+    assert_eq!(first.dependent_count(), 1);
+    runtime
+        .schedule_update(parent, SizedBox::expand().into())
+        .unwrap();
+    frame(&mut runtime, VIEW);
+    assert_eq!(first.dependent_count(), 0);
+}
+
+#[test]
+fn a_shared_binding_keeps_each_window_awake_and_reads_the_latest_color_after_resize() {
+    use incular_runtime::Signal;
+    let fill = Signal::new(FILL);
+    let mut first = Runtime::new(ColoredBox::bound(&fill).into()).unwrap();
+    let mut other = Runtime::new(ColoredBox::bound(&fill).into()).unwrap();
+    frame(&mut first, VIEW);
+    assert!(rectangles(&frame(&mut other, Size::ZERO)).is_empty());
+    assert_eq!(fill.dependent_count(), 2);
+    fill.set(CHILD);
+    assert_eq!(rectangles(&frame(&mut first, VIEW)), [(AREA, CHILD, true)]);
+    assert!(!first.frame_requested());
+    assert!(other.frame_requested());
+    assert!(rectangles(&frame(&mut other, Size::ZERO)).is_empty());
+    assert_eq!(rectangles(&frame(&mut other, VIEW)), [(AREA, CHILD, true)]);
+    drop(other);
+    assert_eq!(fill.dependent_count(), 1);
+    drop(first);
+    assert_eq!(fill.dependent_count(), 0);
+}

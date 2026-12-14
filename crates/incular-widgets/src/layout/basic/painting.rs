@@ -7,6 +7,7 @@ use std::{
 };
 
 use incular_config::{Clip, StackFit};
+use incular_core::reactivity::{DependencySource, ReactiveCell};
 use incular_core::{Color, Offset, Size, ValueKey, finite_non_negative};
 use incular_rendering::{Canvas, DisplayList, Path, PictureCacheHints, Stroke};
 use typed_builder::TypedBuilder;
@@ -15,11 +16,70 @@ use super::SizedBox;
 use crate::painting_effects::PainterDelegate;
 use crate::{Positioned, Stack, Widget, WidgetKind, macros::widget_from_kind};
 
+/// A fixed fill or a live color read directly when a ColoredBox paints.
+/// Use [`ColoredBox::bound`] with a `Signal<Color>` to avoid rebuilding.
+#[derive(Clone)]
+pub struct BoxColor(ColorValue);
+
+#[derive(Clone)]
+enum ColorValue {
+    Fixed(Color),
+    Live(Rc<dyn AsRef<ReactiveCell<Color>>>),
+}
+
+impl BoxColor {
+    /// Adapts a shared cell whose source notifies after its color changes.
+    /// The owner must always return the same cell.
+    #[must_use]
+    pub fn live(owner: Rc<dyn AsRef<ReactiveCell<Color>>>) -> Self {
+        Self(ColorValue::Live(owner))
+    }
+
+    /// Returns the latest fill without registering a build dependency.
+    #[must_use]
+    pub fn current(&self) -> Color {
+        match &self.0 {
+            ColorValue::Fixed(color) => *color,
+            ColorValue::Live(owner) => *owner.as_ref().as_ref().borrow(),
+        }
+    }
+
+    pub(crate) fn repaint_source(&self) -> Option<DependencySource> {
+        match &self.0 {
+            ColorValue::Fixed(_) => None,
+            ColorValue::Live(owner) => Some(owner.as_ref().as_ref().source().clone()),
+        }
+    }
+}
+
+impl From<Color> for BoxColor {
+    fn from(color: Color) -> Self {
+        Self(ColorValue::Fixed(color))
+    }
+}
+
+impl PartialEq for BoxColor {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (ColorValue::Fixed(a), ColorValue::Fixed(b)) => a == b,
+            // Equal pixels do not mean equal subscriptions.
+            (ColorValue::Live(a), ColorValue::Live(b)) => Rc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
+impl std::fmt::Debug for BoxColor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.current().fmt(f)
+    }
+}
+
 /// Paints a solid background color behind a child widget.
 #[derive(Clone, Debug, PartialEq, TypedBuilder)]
 pub struct ColoredBox {
-    #[builder(setter(into))]
-    color: Color,
+    #[builder(setter(transform = |color: impl Into<Color>| BoxColor::from(color.into())))]
+    color: BoxColor,
     #[builder(default = true)]
     is_anti_alias: bool,
     #[builder(default, setter(strip_option, into))]
@@ -36,8 +96,17 @@ impl ColoredBox {
     /// Creates a colored box without a child. Its size is the incoming minimum.
     #[must_use]
     pub fn empty(color: Color) -> Self {
+        Self::bound(color)
+    }
+
+    /// Binds the background directly to a signal, e.g. `ColoredBox::bound(&fill).child(content)`.
+    /// Unlike `ColoredBox::new(fill.get(), content)`, this does not subscribe the
+    /// surrounding builder. Changes repaint the mounted fill without relayout.
+    /// Calling [`Self::color`] replaces this binding with a fixed color.
+    #[must_use]
+    pub fn bound(color: impl Into<BoxColor>) -> Self {
         Self {
-            color,
+            color: color.into(),
             is_anti_alias: true,
             child: None,
         }
@@ -54,7 +123,7 @@ impl ColoredBox {
     /// Sets the background color.
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
-        self.color = color;
+        self.color = color.into();
         self
     }
 

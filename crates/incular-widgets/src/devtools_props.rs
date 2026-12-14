@@ -368,7 +368,7 @@ pub fn inspect_properties(kind: &WidgetKind) -> Vec<DebugProperty> {
             is_anti_alias,
             child,
         } => {
-            out.push(prop("color", color_value(*color)));
+            out.push(prop("color", color_value(color.current())));
             out.push(prop("isAntiAlias", DebugValue::Bool(*is_anti_alias)));
             if let Some(child) = child {
                 summarize_child(&mut out, child);

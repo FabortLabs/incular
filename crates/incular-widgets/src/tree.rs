@@ -974,7 +974,7 @@ pub enum RenderKind {
         painter: Option<crate::painting_effects::PainterDelegate>,
     },
     Colored {
-        color: Color,
+        color: crate::BoxColor,
         is_anti_alias: bool,
     },
     Decorated {
