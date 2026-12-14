@@ -214,6 +214,7 @@ pub(crate) struct SoftClipTable {
     texture: wgpu::Texture,
     /// The renderer's slot table, bound alongside the clips.
     slots: wgpu::Buffer,
+    page: wgpu::Texture,
     /// Nodes the texture holds, including the empty stack at index zero.
     capacity: usize,
     /// Nodes `1..` as last written to the texture.
@@ -229,6 +230,7 @@ impl SoftClipTable {
         layout: &wgpu::BindGroupLayout,
         capacity: usize,
         slots: &wgpu::Buffer,
+        page: &wgpu::Texture,
     ) -> Self {
         let row = capacity.min(SOFT_CLIPS_PER_ROW);
         let rows = capacity.div_ceil(SOFT_CLIPS_PER_ROW);
@@ -247,11 +249,12 @@ impl SoftClipTable {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        let bindings = SoftClipBindings::create(device, layout, &texture, capacity, slots);
+        let bindings = SoftClipBindings::create(device, layout, &texture, capacity, slots, page);
         Self {
             bindings,
             texture,
             slots: slots.clone(),
+            page: page.clone(),
             capacity,
             uploaded: Vec::new(),
         }
@@ -276,7 +279,13 @@ impl SoftClipTable {
         let grown = nodes.len() + 1 > self.capacity;
         if grown {
             let slots = self.slots.clone();
-            *self = Self::new(device, layout, Self::capacity_for(nodes.len()), &slots);
+            *self = Self::new(
+                device,
+                layout,
+                Self::capacity_for(nodes.len()),
+                &slots,
+                &self.page,
+            );
         }
         let unchanged = self
             .uploaded
@@ -331,6 +340,7 @@ impl SoftClipBindings {
         texture: &wgpu::Texture,
         count: usize,
         slots: &wgpu::Buffer,
+        page: &wgpu::Texture,
     ) -> Self {
         let stride = device.limits().min_uniform_buffer_offset_alignment.max(16);
         let masks = texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -358,6 +368,12 @@ impl SoftClipBindings {
                         offset: 0,
                         size: wgpu::BufferSize::new(16),
                     }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 12,
+                    resource: wgpu::BindingResource::TextureView(
+                        &page.create_view(&Default::default()),
+                    ),
                 },
                 wgpu::BindGroupEntry {
                     binding: SLOT_TABLE_BINDING,
@@ -488,6 +504,7 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) clear_text_pipeline: DeferredPipeline,
     pub(crate) snapped_text_pipeline: DeferredPipeline,
     pub(crate) snapped_clear_text_pipeline: DeferredPipeline,
+    pub(crate) table_pipeline: Option<crate::image_tables::TablePipeline>,
     pub(crate) image_pipeline: DeferredPipeline,
     pub(crate) filtered_image_pipeline: DeferredPipeline,
     pub(crate) rounded_rect_pipeline: DeferredPipeline,
@@ -521,6 +538,8 @@ pub(crate) struct SharedPipelineResources {
     pub(crate) gradient_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) gradient_sampler: wgpu::Sampler,
     pub(crate) solid_gradient: GpuGradient,
+    #[cfg(not(incular_d3d11))]
+    pub(crate) opacity_ramp: GpuGradient,
     pub(crate) atlas_bind_group_layout: wgpu::BindGroupLayout,
     pub(crate) atlas_sampler: wgpu::Sampler,
     pub(crate) image_bind_group_layout: wgpu::BindGroupLayout,
@@ -575,6 +594,7 @@ impl SharedPipelineResources {
             &self.stencil_path_decrement_pipeline,
         ]
         .into_iter()
+        .chain(self.table_pipeline.iter().map(|t| &t.pipeline))
         .chain(self.fixed_blend_pipelines.iter())
         .chain(self.covered_path_blend_pipelines.iter())
         .filter(|pipeline| pipeline.is_created())
@@ -1599,6 +1619,11 @@ pub(crate) async fn create_shared_pipeline_resources(
             }),
         );
     }
+    #[cfg(not(incular_d3d11))]
+    let table_pipeline =
+        crate::image_tables::TablePipeline::new(device, format, owned_bind_group_layouts.clone());
+    #[cfg(incular_d3d11)]
+    let table_pipeline = None;
     let layouts = Arc::new(owned_bind_group_layouts);
     let mut created_pipelines: HashMap<_, _> = pipeline_contracts()
         .into_iter()
@@ -1677,6 +1702,7 @@ pub(crate) async fn create_shared_pipeline_resources(
         clear_text_pipeline,
         snapped_text_pipeline,
         snapped_clear_text_pipeline,
+        table_pipeline,
         image_pipeline,
         filtered_image_pipeline,
         rounded_rect_pipeline,
@@ -1710,6 +1736,15 @@ pub(crate) async fn create_shared_pipeline_resources(
         gradient_bind_group_layout,
         gradient_sampler,
         solid_gradient,
+        #[cfg(not(incular_d3d11))]
+        opacity_ramp: create_gradient_resource(
+            device,
+            queue,
+            &composite_bind_group_layout,
+            &composite_sampler,
+            &std::array::from_fn::<_, 256, _>(|i| [i as u8; 4]),
+            [256, 1],
+        ),
         atlas_bind_group_layout,
         atlas_sampler,
         image_bind_group_layout,
@@ -2218,7 +2253,11 @@ pub(crate) fn gradient_texture_upload(
 
 /// Slots the table holds, slot zero included: four entries each in a
 /// 16 KiB uniform, the smallest uniform block WebGL2 guarantees.
+#[cfg(not(incular_d3d11))]
 pub(crate) const SLOT_TABLE_SLOTS: usize = 256;
+/// D3D11 exposes 4096 constant vectors per buffer.
+#[cfg(incular_d3d11)]
+pub(crate) const SLOT_TABLE_SLOTS: usize = 1024;
 pub(crate) const SLOT_TABLE_BYTES: u64 = (SLOT_TABLE_SLOTS * size_of::<GpuSlot>()) as u64;
 
 /// One slot of the slot table, laid out as `slot_table.wgsl` reads it.
@@ -2291,7 +2330,7 @@ pub(crate) fn layout_entry(binding: u32, kind: BindingKind) -> wgpu::BindGroupLa
         BindingKind::UnfilterableTexture => {
             texture(wgpu::TextureSampleType::Float { filterable: false })
         }
-        BindingKind::UintTexture => texture(wgpu::TextureSampleType::Uint),
+        BindingKind::UintTexture | BindingKind::SlotPage => texture(wgpu::TextureSampleType::Uint),
         BindingKind::Sampler => wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
         BindingKind::Uniform => uniform(false, 0),
         BindingKind::ClipState => uniform(true, 16),
@@ -2323,8 +2362,12 @@ pub(crate) fn shader_modules(
     fragment: &str,
 ) -> (wgpu::ShaderModule, wgpu::ShaderModule) {
     #[cfg(incular_precompiled)]
-    if let Some(modules) =
-        crate::precompiled_shaders::modules(device, shader, resources, vertex, fragment)
+    // The optional table layout is negotiated at device creation, unlike
+    // the fixed register layouts in the precompiled pipeline manifest.
+    if shader != crate::built_in_shaders::IMAGE_FIXED
+        && shader != crate::built_in_shaders::IMAGE_INDEXED
+        && let Some(modules) =
+            crate::precompiled_shaders::modules(device, shader, resources, vertex, fragment)
     {
         return modules;
     }

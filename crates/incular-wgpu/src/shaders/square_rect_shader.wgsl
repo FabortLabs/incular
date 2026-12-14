@@ -11,9 +11,15 @@ struct Out { @builtin(position) position: vec4<f32>, @location(0) local: vec2<f3
 @group(0) @binding(1) var gradient_sampler: sampler;
 // The quad grows one device unit past the shape so the outer half of the
 // one-pixel analytic edge ramp is rasterized (Skia's analytic rect/rrect AA).
-fn vertex(quad: vec2<f32>, rect: vec4<f32>, affine: vec4<f32>, instance_translation: vec2<f32>, surface: vec4<f32>, radii: vec4<f32>, a: vec4<f32>, gradient: vec4<f32>, options: vec4<f32>, gradient_ext: vec4<f32>, slot: u32) -> Out { var o: Out; let translation = instance_translation + slot_motion(slot).offset; let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
+fn vertex(quad: vec2<f32>, rect: vec4<f32>, recorded_axes: vec4<f32>, instance_translation: vec2<f32>, surface: vec4<f32>, radii: vec4<f32>, a: vec4<f32>, gradient: vec4<f32>, options: vec4<f32>, gradient_ext: vec4<f32>, slot: u32) -> Out { var o: Out;
+  let motion = slot_motion(slot);
+  let affine = slot_axes(motion, recorded_axes);
+  let translation = slot_origin(motion, instance_translation);
+  let device=options.zw; let per_unit=select(vec2(0.),rect.zw/max(device,vec2(1e-6)),device>vec2(0.)); var pad=vec2(select(1.,0.,surface.z>0.));
   o.device_to_local = vec4(0.);
-  if (surface.w == 3.) {
+  let mode = select(surface.w, motion.rectangle_mode,
+      motion.rectangle_mode != 0. && (surface.w == 1. || surface.w == 3.));
+  if (mode == 3.) {
     // Inverse image of one device pixel in local coordinates. Conservatively
     // include the complete fringe even under downscaling or shear.
     let axis_x = affine.xy * per_unit.x;
@@ -30,7 +36,7 @@ fn vertex(quad: vec2<f32>, rect: vec4<f32>, affine: vec4<f32>, instance_translat
     affine.x * rect.x + affine.z * rect.y + translation.x,
     affine.y * rect.x + affine.w * rect.y + translation.y,
   );
-  o.device_rect = vec3<f32>(origin, surface.w);
+  o.device_rect = vec3<f32>(origin, mode);
   return o; }
 fn tile(t: f32, mode: f32) -> f32 { if (mode == 1.) { return fract(t); } if (mode == 2.) { let p = fract(t * .5); return 1. - abs(p * 2. - 1.); } return t; }
 fn conical(p: vec2<f32>, f: vec2<f32>, fr: f32, c: vec2<f32>, r: f32) -> vec2<f32> { let cd=c-f; let dr=r-fr; let pd=p-f; let a=dot(cd,cd)-dr*dr; let b=dot(pd,cd)+fr*dr; let cc=dot(pd,pd)-fr*fr; if (abs(a) <= 1.1920929e-7) { if (b == 0.) { return vec2(0.,0.); } let t=cc/(2.*b); return vec2(t, select(0.,1.,fr+t*dr>=0.)); } let disc=b*b-a*cc; if (disc < 0.) { return vec2(0.,0.); } let root=sqrt(disc); let hi=max((b+root)/a,(b-root)/a); let lo=min((b+root)/a,(b-root)/a); if (fr+hi*dr >= 0.) { return vec2(hi,1.); } if (fr+lo*dr >= 0.) { return vec2(lo,1.); } return vec2(0.,0.); }

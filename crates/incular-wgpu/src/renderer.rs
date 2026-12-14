@@ -7,6 +7,7 @@ mod capture;
 mod clip_coverage;
 use clip_coverage::StencilPass;
 pub(crate) use clip_coverage::WindowStencil;
+mod effect_damage;
 mod effects;
 mod frame;
 mod frame_commands;

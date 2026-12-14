@@ -1,5 +1,11 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+enum OffscreenPurpose {
+    FilterSource,
+    Group(&'static str),
+}
+
 #[cfg(not(incular_d3d11))]
 use crate::affine_oval::AffineOvalClip;
 #[cfg(not(incular_d3d11))]
@@ -1045,10 +1051,10 @@ impl WgpuRenderer {
             clip_masks,
         } = stacks;
         // Slots enclosing the current one; allocated only by scenes with slots.
-        // Enclosing slots, with the world offset applied around each: an
-        // entry includes its enclosing slots' offsets.
-        let mut slot_stack: Vec<(u32, Offset)> = Vec::new();
-        let mut slot_offset = Offset::ZERO;
+        // An entry includes all enclosing placements. Remove their
+        // contribution before applying the inner world-space change.
+        let mut slot_stack: Vec<(u32, Transform)> = Vec::new();
+        let mut applied_slot = Transform::IDENTITY;
         #[cfg(not(incular_d3d11))]
         let mut has_destination_effect = None;
         #[cfg(not(incular_d3d11))]
@@ -1130,19 +1136,20 @@ impl WgpuRenderer {
                 PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition => {}
                 PaintCommand::PushSlot { slot, kind } => {
                     let entry = self.slots.entry(*slot);
-                    slot_stack.push((self.lowering_slot, slot_offset));
+                    slot_stack.push((self.lowering_slot, applied_slot));
                     // Draws of a slot past the table are placed by lowering
                     // alone, like those of the enclosing one.
                     if self.slots.is_tabled(*slot) {
                         self.lowering_slot = *slot;
                     }
                     match kind {
-                        // Slot content moved by a world-space offset since
-                        // the scene recorded it.
+                        // The target origin must stay outside the slot:
+                        // destination passes can use a cropped surface.
                         incular_painting::SlotKind::Translation => {
-                            let moved = entry.offset - slot_offset;
-                            slot_offset = entry.offset;
-                            transforms.push(Transform::translation(moved).then(transform));
+                            let placement = self.slots.placement(*slot);
+                            let moved = applied_slot.inverse_translation().then(placement);
+                            applied_slot = placement;
+                            transforms.push(transform.then(moved));
                         }
                         // The group that follows fades with the slot's alpha.
                         incular_painting::SlotKind::Opacity => {
@@ -1155,8 +1162,8 @@ impl WgpuRenderer {
                     if transforms.len() > 1 {
                         transforms.pop();
                     }
-                    (self.lowering_slot, slot_offset) =
-                        slot_stack.pop().unwrap_or((0, Offset::ZERO));
+                    (self.lowering_slot, applied_slot) =
+                        slot_stack.pop().unwrap_or((0, Transform::IDENTITY));
                 }
                 PaintCommand::CanvasColor { color, blend_mode } => {
                     if clip != ClipState::Empty && *blend_mode != BlendMode::Dst {
@@ -1261,7 +1268,8 @@ impl WgpuRenderer {
                         // square pipeline can calculate their coverage from
                         // fragment coordinates instead of interpolated UVs.
                         instance.surface[3] = 1.;
-                        instance.slot = self.slot_draw(SlotReach::MOVES);
+                        instance.slot =
+                            self.placed_draw(SlotReach::MOVES, transform, slots::Guards::default());
                         append_rrect(batches, clip, None, instance);
                     } else if transform.is_translation() {
                         append_rectangle(
@@ -1306,7 +1314,8 @@ impl WgpuRenderer {
                             self.target_height as f32,
                         );
                         instance.surface[3] = 3.;
-                        instance.slot = self.slot_draw(SlotReach::MOVES);
+                        instance.slot =
+                            self.placed_draw(SlotReach::MOVES, transform, slots::Guards::default());
                         append_rrect(batches, clip, None, instance);
                     } else {
                         // The fast rectangle instance shader is axis-aligned.
@@ -1425,9 +1434,15 @@ impl WgpuRenderer {
                         self.target_width as f32,
                         self.target_height as f32,
                     );
-                    // Both square and rounded shaders sample in local coordinates.
-                    // Their exact-stop mode subtracts the slot-adjusted origin.
-                    instance.slot = self.slot_draw(SlotReach::MOVES);
+                    instance.slot = self.placed_draw(
+                        SlotReach::MOVES,
+                        transform,
+                        slots::Guards {
+                            pixel_phase: self.slots.affine(self.lowering_slot)
+                                && (instance.options[0] == 5. || brush_has_repeated_offsets(brush)),
+                            ..Default::default()
+                        },
+                    );
                     append_rrect(batches, clip, gradient, instance);
                 }
                 PaintCommand::Border { rrect, border } if border.width > 0. => {
@@ -1440,7 +1455,8 @@ impl WgpuRenderer {
                         self.target_width as f32,
                         self.target_height as f32,
                     );
-                    instance.slot = self.slot_draw(SlotReach::MOVES);
+                    instance.slot =
+                        self.placed_draw(SlotReach::MOVES, transform, slots::Guards::default());
                     append_rrect(batches, clip, None, instance);
                 }
                 // The analytic shader reserves zero width for filled primitives.
@@ -1561,6 +1577,7 @@ impl WgpuRenderer {
                         && a == b
                         && let Some(size) = Size::maybe_new(scale.recip(), scale.recip())
                     {
+                        self.note_slot(SlotReach::FIXED);
                         // A square point hairline covers one physical pixel's
                         // area. A mesh's linear fringe overcounts all four
                         // corner samples when the point straddles pixel edges.
@@ -1668,11 +1685,18 @@ impl WgpuRenderer {
                     };
                     let paint = GlyphRunPaint::new(color, glyph_surface);
                     // Pixel-snapped text keeps its horizontal mask phase.
-                    let glyph_slot = self.slot_draw(if transform.is_translation() {
-                        SlotReach::SNAPPED
-                    } else {
-                        SlotReach::MOVES
-                    });
+                    let glyph_slot = self.placed_draw(
+                        if transform.is_translation() {
+                            SlotReach::SNAPPED
+                        } else {
+                            SlotReach::MOVES
+                        },
+                        transform,
+                        slots::Guards {
+                            pixel_phase: true,
+                            ..Default::default()
+                        },
+                    );
                     // Bindings to build once the run is resolved: the
                     // resolver holds the shared lock that building one takes.
                     let mut stale_pages: Vec<(u16, u64)> = Vec::new();
@@ -1857,20 +1881,33 @@ impl WgpuRenderer {
                         instance.translation[3] = row as f32;
                     }
                     // A filter carries the enclosing opacity in its parameters.
-                    instance.slot = self.slot_draw(if filter_params.is_some() {
-                        SlotReach::FIXED
-                    } else {
-                        SlotReach::ANY
-                    });
-                    append_image(
-                        batches,
-                        clip,
-                        texture.id(),
-                        sampler,
-                        instance,
-                        filter_params,
-                        |params| self.filtered_image_bind_group(image.id(), sampler, params),
+                    instance.slot = self.placed_draw(
+                        if filter_params.is_some()
+                            || (self.slots.affine(self.lowering_slot)
+                                && *sampling == ImageSampling::LinearMipmap)
+                        {
+                            SlotReach::FIXED
+                        } else {
+                            SlotReach::ANY
+                        },
+                        transform,
+                        slots::Guards::default(),
                     );
+                    if !(self.table_pipeline.is_some()
+                        && self.picture_batches.capture.is_none()
+                        && filter_params.is_none()
+                        && crate::image_tables::extend(batches, clip, texture.id(), instance))
+                    {
+                        append_image(
+                            batches,
+                            clip,
+                            texture.id(),
+                            sampler,
+                            instance,
+                            filter_params,
+                            |params| self.filtered_image_bind_group(image.id(), sampler, params),
+                        );
+                    }
                 }
                 PaintCommand::PushOpacity {
                     layer,
@@ -1903,7 +1940,7 @@ impl WgpuRenderer {
                     if !needs_target_bounds
                         && slot_alpha.is_none()
                         && transform.is_translation()
-                        && let Some(batch) = self.fold_opacity_rects(
+                        && let Some(batch) = self.fold_opacity(
                             LayerGroup {
                                 commands: &commands[start..end],
                                 scale,
@@ -1914,7 +1951,7 @@ impl WgpuRenderer {
                                 translation,
                             },
                             normalized,
-                        )
+                        )?
                     {
                         batches.push(batch);
                         continue;
@@ -3330,14 +3367,8 @@ impl WgpuRenderer {
             return Ok(None);
         };
         let (target, blend_source, composite_alpha) = if let Some(filter) = paint.color_filter {
-            let Some(effect) = self.render_color_filter_from_source(
-                scale,
-                group.layer,
-                group.generation,
-                filter,
-                source,
-                opacity,
-            )?
+            let Some(effect) =
+                self.render_color_filter_from_source(scale, group.layer, filter, source, opacity)?
             else {
                 return Ok(None);
             };
@@ -3375,7 +3406,7 @@ impl WgpuRenderer {
     }
 
     #[cfg(not(incular_d3d11))]
-    fn precise_opacity_restore(&self, batch: DrawBatch) -> DrawBatch {
+    pub(super) fn precise_opacity_restore(&self, batch: DrawBatch) -> DrawBatch {
         if !matches!(
             self.config.format,
             wgpu::TextureFormat::Rgba8Unorm | wgpu::TextureFormat::Bgra8Unorm
@@ -3560,6 +3591,7 @@ impl WgpuRenderer {
                 downsample_factor: 1,
                 revision: next_texture_revision(),
                 backdrop_signature: None,
+                footprint: None,
             },
         );
         self.add_effect_cache_bytes(bytes);
@@ -3704,7 +3736,7 @@ impl WgpuRenderer {
         let base_source = !commands_have_effects(group.commands);
         let Some((source, hit)) = self.render_offscreen_group_prepared(
             group,
-            "incular retained effect source",
+            OffscreenPurpose::FilterSource,
             None,
             false,
             scan,
@@ -3739,13 +3771,20 @@ impl WgpuRenderer {
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
     ) -> Result<Option<(CachedSource, bool)>, RendererError> {
-        self.render_offscreen_group_prepared(group, label, mask, keep_transparent, None, false)
+        self.render_offscreen_group_prepared(
+            group,
+            OffscreenPurpose::Group(label),
+            mask,
+            keep_transparent,
+            None,
+            false,
+        )
     }
 
     fn render_offscreen_group_prepared(
         &mut self,
         group: LayerGroup<'_>,
-        label: &'static str,
+        purpose: OffscreenPurpose,
         mask: Option<&ShaderMaskStage<'_>>,
         keep_transparent: bool,
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
@@ -3857,7 +3896,7 @@ impl WgpuRenderer {
             local_translation,
             layer,
             generation,
-            label,
+            purpose,
             placed_mask,
             keep_transparent,
             scan,
@@ -3885,7 +3924,7 @@ impl WgpuRenderer {
         translation: Offset,
         layer: incular_painting::LayerId,
         generation: u64,
-        label: &'static str,
+        purpose: OffscreenPurpose,
         mask: Option<(&ShaderMaskStage<'_>, Transform)>,
         keep_transparent: bool,
         scan: Option<&crate::compound_aa::CompoundStrokeSource>,
@@ -3922,6 +3961,14 @@ impl WgpuRenderer {
             self.lower_shader_mask_fill(mask, scale, placement, layer, &mut batches)?;
         }
         let (width, height) = (self.target_width, self.target_height);
+        // Only filter inputs need per-draw history, never ordinary opacity layers.
+        let (label, footprint) = match purpose {
+            OffscreenPurpose::FilterSource => (
+                "incular retained effect source",
+                self.effect_footprint(&batches, scale, width, height, translation),
+            ),
+            OffscreenPurpose::Group(label) => (label, None),
+        };
         let target = if let Some(target) =
             self.offscreen_target_pool
                 .take(width, height, self.config.format)
@@ -3945,6 +3992,7 @@ impl WgpuRenderer {
                 source_translation: Some(translation),
                 mask_placement: mask.map(|(_, placement)| placement),
                 matrix_glyph_ink: None,
+                footprint,
                 device_generation: self.device_generation,
                 last_used_frame: self.counters.frames,
                 bytes,

@@ -48,9 +48,41 @@ impl WgpuRenderer {
             return;
         }
         let surface = [self.target_width as f32, self.target_height as f32];
-        // The device-space fast paths below bake the current placement:
-        // slot content takes the mesh path, which the slot table moves.
-        if slot == 0
+        // Exact device scans encode quantized edges and clipped winding
+        // in the instance. Keep the cold path even when currently outside
+        // the scissor: eligibility itself can change with placement.
+        let elements = path.bez_path().elements();
+        let scan = self.slots.affine(slot)
+            && match (kind, brush) {
+                (PathMeshKind::Fill(_), Brush::Solid(color)) => {
+                    color.alpha == 255
+                        && (3..=9).contains(&elements.len())
+                        && elements.iter().all(|el| {
+                            matches!(
+                                el,
+                                kurbo::PathEl::MoveTo(_)
+                                    | kurbo::PathEl::LineTo(_)
+                                    | kurbo::PathEl::ClosePath
+                            )
+                        })
+                }
+                (PathMeshKind::Fill(_), Brush::LinearGradient(g)) => {
+                    elements.len() == 4 && g.stops.as_slice().len() == 2
+                }
+                (PathMeshKind::Stroke { .. }, Brush::Solid(color)) => {
+                    color.alpha == 255
+                        && matches!(elements.len(), 2 | 4 | 6 | 8)
+                        && elements.as_chunks::<2>().0.iter().all(|pair| {
+                            matches!(pair, [kurbo::PathEl::MoveTo(_), kurbo::PathEl::LineTo(_)])
+                        })
+                }
+                _ => false,
+            };
+        if scan {
+            self.note_slot(SlotReach::FIXED);
+        }
+        let device_scan = slot == 0 || scan;
+        if device_scan
             && let (
                 PathMeshKind::Stroke {
                     width,
@@ -74,7 +106,7 @@ impl WgpuRenderer {
             return;
         }
         let convex = match (kind, brush) {
-            _ if slot != 0 => None,
+            _ if !device_scan => None,
             (PathMeshKind::Fill(_), Brush::Solid(color)) => {
                 convex_path_instance(path, *color, placement, surface, clip)
             }
@@ -107,7 +139,7 @@ impl WgpuRenderer {
             return;
         }
         #[cfg(not(incular_d3d11))]
-        if slot == 0
+        if device_scan
             && let (PathMeshKind::Fill(_), Brush::Solid(color)) = (kind, brush)
             && color.alpha == 255
             && (5..=9).contains(&path.bez_path().elements().len())
@@ -243,12 +275,44 @@ impl WgpuRenderer {
         let mut instance =
             paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
         if slot != 0 {
-            instance.slot = slot;
+            let fill = match kind {
+                PathMeshKind::Fill(rule) | PathMeshKind::DetailedFill(rule) => Some(rule),
+                _ => None,
+            };
+            instance.slot = self.slots.bind(
+                slot,
+                placement.transform,
+                slots::Guards {
+                    fill,
+                    pixel_phase: self.slots.affine(slot)
+                        && (instance.options[0] == 5. || brush_has_repeated_offsets(brush)),
+                },
+            );
             // Mesh gradients recover local coordinates from the slot-adjusted
             // translation before sampling, even at hard stops and sweep seams.
             self.slots.note(
                 slot,
-                if instance.options[2] != 0. || key.kind == PathMeshKind::VertexList {
+                if instance.options[2] != 0.
+                    || key.kind == PathMeshKind::VertexList
+                    || (self.slots.affine(slot)
+                        && matches!(
+                            kind,
+                            PathMeshKind::Stroke {
+                                device_linear: Some(_),
+                                ..
+                            }
+                        ))
+                    || (self.slots.affine(slot)
+                        && matches!(kind, PathMeshKind::Stroke { .. })
+                        && path
+                            .bez_path()
+                            .elements()
+                            .iter()
+                            .filter(|el| matches!(el, kurbo::PathEl::MoveTo(_)))
+                            .take(2)
+                            .count()
+                            > 1)
+                {
                     SlotReach::FIXED
                 } else {
                     SlotReach::MOVES
@@ -828,8 +892,15 @@ impl WgpuRenderer {
         // below drops their local bindings in the same pass.
         shared.release_dropped_images();
         shared.end_texture_frame();
-        self.image_cache
+        let (_, pruned) = self
+            .image_cache
             .sync_with_shared(&mut shared.image_textures);
+        // No descriptor may outlive its locally resolved generation.
+        if !pruned.is_empty() {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
         self.gradient_cache
             .sync_with_shared(&mut shared.gradient_textures);
     }
@@ -856,7 +927,13 @@ impl WgpuRenderer {
             .resources
             .lock()
             .expect("shared resource lock");
-        self.image_cache.reclaim_stale(&shared.image_textures).len()
+        let removed = self.image_cache.reclaim_stale(&shared.image_textures).len();
+        if removed > 0 {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
+        removed
             + self
                 .gradient_cache
                 .reclaim_stale(&shared.gradient_textures)
@@ -870,6 +947,11 @@ impl WgpuRenderer {
         let dropped = self
             .image_cache
             .evict_unused(self.counters.frames, IMAGE_CACHE_MAX_UNUSED_FRAMES);
+        if dropped > 0 {
+            self.image_tables
+                .retain(|key, _| key.still_live(&self.image_cache));
+            self.slots.key = None;
+        }
         self.counters.image_texture_evictions += dropped as u64;
     }
 
@@ -1000,6 +1082,7 @@ impl WgpuRenderer {
     pub(super) fn prepare_image_bind_groups(&mut self, batches: BatchSpan<'_>) {
         for batch in batches.iter() {
             if let DrawBatch::Images {
+                table: None,
                 image,
                 sampling,
                 filter: None,

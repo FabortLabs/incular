@@ -79,6 +79,7 @@ mod glyphs;
 #[cfg(not(incular_d3d11))]
 mod hard_curve;
 mod image_pages;
+mod image_tables;
 mod memory_report;
 mod pipelines;
 #[cfg(incular_precompiled)]

@@ -59,6 +59,17 @@ fn sample_projective_decal(uv: vec2<f32>) -> vec4<f32> {
 // Offscreen color is premultiplied. Multiplying both stored RGB and alpha by
 // the group alpha exactly once preserves overlap semantics at the parent.
 fn draw_color(input: Out) -> vec4<f32> {
+  // Converting each premultiplied byte through the native sampler
+  // preserves the backend's UNORM expansion at half-byte blend ties.
+  // A CPU division by 255 and a GPU sample need not round identically.
+  if (input.mode == 3.) {
+    return vec4<f32>(
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.r, 0.5), 0.).r,
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.g, 0.5), 0.).g,
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.b, 0.5), 0.).b,
+      textureSampleLevel(group_texture, target_sampler, vec2(input.color.a, 0.5), 0.).a,
+    ) * input.alpha;
+  }
   var sample: vec4<f32>;
   if (input.mode < -1.5) {
     sample = sample_projective_decal(projective_decal_uv(input));
