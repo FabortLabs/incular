@@ -34,7 +34,7 @@ pub use boundary::{
     set_word_segmenter, word_boundary_at,
 };
 pub use editing::{
-    ComposingRange, EditableText, FlutterTextEditingValue, FlutterTextSelection,
+    ComposingRange, EditableText, EditingSnapshot, FlutterTextEditingValue, FlutterTextSelection,
     FocusedSelectionLease, InvalidTextDeltaRange, SelectionChangedCause, TextAffinity,
     TextEditingController, TextEditingDelta, TextEditingSubscription, TextEditingValue, TextField,
     TextRange, TextSelection, byte_offset_at_utf16_boundary, grapheme_count, project_flutter_caret,
@@ -58,6 +58,7 @@ pub use style::{
 };
 
 mod engine;
+mod rope;
 pub use engine::{
     FontId, FontRunDebug, TextBackgroundRect, TextCaretPosition, TextClusterSpan, TextColorRun,
     TextDiagnostics, TextDocumentLayout, TextEngine, TextIntrinsicWidths, TextLayout,

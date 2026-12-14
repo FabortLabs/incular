@@ -895,11 +895,7 @@ impl WidgetTree {
             if !document_edge {
                 return false;
             }
-            let edge = if down {
-                controller.with_value(|value| value.text.len())
-            } else {
-                0
-            };
+            let edge = if down { controller.text_len() } else { 0 };
             (edge, incular_text::TextAffinity::Downstream)
         } else {
             let (display, affinity) = caret_for_line_position(&layout, target_line, x);
@@ -1029,11 +1025,7 @@ impl WidgetTree {
         let Some(controller) = self.text_controller(id) else {
             return false;
         };
-        let offset = if forward {
-            controller.with_value(|value| value.text.len())
-        } else {
-            0
-        };
+        let offset = if forward { controller.text_len() } else { 0 };
         self.scroll_text_field_to_position(id, offset, incular_text::TextAffinity::Downstream)
     }
 
@@ -1051,10 +1043,7 @@ impl WidgetTree {
         else {
             return false;
         };
-        if !spec
-            .controller
-            .with_value(|value| value.text.is_char_boundary(offset))
-        {
+        if !spec.controller.is_char_boundary(offset) {
             return false;
         }
         let moved = spec.allow_implicit_caret_scrolling
@@ -1092,7 +1081,7 @@ impl WidgetTree {
         let Some(layout) = node.field_layout() else {
             return false;
         };
-        let empty = field.controller.with_value(|value| value.text.is_empty());
+        let empty = field.controller.text_len() == 0;
         let normalized_rtl = field.has_normalized_rtl_line();
         let (caret, caret_y, caret_height) = text_field_caret_geometry_with_origin(
             &layout,
@@ -4949,11 +4938,9 @@ impl WidgetTree {
         let RenderKind::TextField(field) = node.object.kind() else {
             return None;
         };
-        let empty = field.controller.with_value(|value| {
-            (value.text.is_char_boundary(selection.start())
-                && value.text.is_char_boundary(selection.end()))
-            .then_some(value.text.is_empty())
-        })?;
+        let empty = (field.controller.is_char_boundary(selection.start())
+            && field.controller.is_char_boundary(selection.end()))
+        .then_some(field.controller.text_len() == 0)?;
         let layout = node.field_layout()?;
         let state = node.text_field_state()?;
         let scroll = field.scroll_offset(state.scroll_x, state.scroll_y);
@@ -5432,7 +5419,7 @@ impl WidgetTree {
         let WidgetKind::TextField(spec) = element.widget.kind() else {
             return None;
         };
-        let text_is_empty = spec.controller.with_value(|value| value.text.is_empty());
+        let text_is_empty = spec.controller.text_len() == 0;
         let render = self.render_id(id)?;
         let node = self.renders.get(render.0)?;
         let layout = node.field_layout()?;
@@ -6187,12 +6174,12 @@ fn text_field_source_offset(
     affinity: incular_text::TextAffinity,
     mask: Option<char>,
 ) -> usize {
-    let preedit = mask.and_then(|_| controller.preedit());
+    let Some(mask) = mask else {
+        return byte.min(controller.text_len());
+    };
+    let preedit = controller.preedit();
     controller.with_value(|value| {
         let text = value.text.as_str();
-        let Some(mask) = mask else {
-            return byte.min(text.len());
-        };
         let mut unit = byte / mask.len_utf8();
         if let Some(preedit) = preedit.as_deref() {
             let selected = value.selection.range();

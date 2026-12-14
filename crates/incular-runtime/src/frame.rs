@@ -2695,7 +2695,7 @@ impl Runtime {
                             // (RenderEditable._handleSetText calls
                             // userUpdateTextEditingValue), so input formatters
                             // and onChanged run. Programmatic set_text does not.
-                            let length = controller.text().len();
+                            let length = controller.text_len();
                             let end = text.len();
                             controller.apply_delta(&incular_text::TextEditingDelta {
                                 range: TextRange::new(0, length),
@@ -2712,7 +2712,7 @@ impl Runtime {
                 .tree
                 .text_controller(element)
                 .map(|controller| {
-                    let length = controller.text().len();
+                    let length = controller.text_len();
                     controller.set_selection(TextSelection {
                         base: base.min(length),
                         extent: extent.min(length),
@@ -7026,7 +7026,7 @@ impl Runtime {
         field: ElementId,
         controller: &TextEditingController,
     ) -> bool {
-        !controller.value().selection.is_collapsed() && !self.text_field_obscured(field)
+        !controller.selection().is_collapsed() && !self.text_field_obscured(field)
     }
 
     /// Flutter's `cutSelection` gate: read-only or obscured fields and collapsed
