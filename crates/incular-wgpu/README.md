@@ -408,7 +408,9 @@ only the difference to that: zero after a full lowering.
 When the next frame brings the same scene revision with a different table,
 the renderer keeps the batches of the last lowering and rewrites only the
 table entries that changed, provided each moved slot's draws allow it.
-Clips pushed inside a slot, effects, gradients, filtered images and layer
+Gradient-filled rectangles and rounded rectangles, and gradient fills and
+strokes of ordinary path meshes, sample in local space and translate with
+their slot. Clips pushed inside a slot, effects, filtered images and layer
 images hold still, so moving their slot lowers the scene again; pixel-snapped
 glyphs move only by whole device pixels horizontally, and opacity group
 composites only fade. Batch reordering and glyph merging never cross slots.

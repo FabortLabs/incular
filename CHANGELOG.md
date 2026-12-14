@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Moving a retained layer with gradient rectangles or gradient path fills
+  and strokes can now update just its GPU translation slot instead of
+  rebuilding draw batches and uploading the geometry again.
+
 - The wgpu renderer reuses complex path coverage when the same clip or
   merged grid of clips encloses a window pass. Content still repaints, and
   moving a clip or replacing the stencil forces fresh coverage.

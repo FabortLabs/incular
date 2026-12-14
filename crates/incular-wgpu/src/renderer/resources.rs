@@ -244,13 +244,11 @@ impl WgpuRenderer {
             paint_path_instance(path, brush, kind, placement, surface, is_anti_alias);
         if slot != 0 {
             instance.slot = slot;
-            // Gradients are evaluated in device space: they would stay behind.
+            // Mesh gradients recover local coordinates from the slot-adjusted
+            // translation before sampling, even at hard stops and sweep seams.
             self.slots.note(
                 slot,
-                if gradient_id.is_some()
-                    || instance.options[2] != 0.
-                    || key.kind == PathMeshKind::VertexList
-                {
+                if instance.options[2] != 0. || key.kind == PathMeshKind::VertexList {
                     SlotReach::FIXED
                 } else {
                     SlotReach::MOVES

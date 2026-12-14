@@ -1412,12 +1412,9 @@ impl WgpuRenderer {
                         self.target_width as f32,
                         self.target_height as f32,
                     );
-                    // Gradients are placed in device space and stay behind.
-                    instance.slot = self.slot_draw(if gradient.is_some() {
-                        SlotReach::FIXED
-                    } else {
-                        SlotReach::MOVES
-                    });
+                    // Both square and rounded shaders sample in local coordinates.
+                    // Their exact-stop mode subtracts the slot-adjusted origin.
+                    instance.slot = self.slot_draw(SlotReach::MOVES);
                     append_rrect(batches, clip, gradient, instance);
                 }
                 PaintCommand::Border { rrect, border } if border.width > 0. => {
