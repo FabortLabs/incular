@@ -381,7 +381,7 @@ impl Runtime {
                 if changed {
                     self.hide_text_field_overlays(id);
                 }
-                self.text_input_state = Some(TextInputState {
+                self.record_remote_input(TextInputState {
                     text: native.value.text.as_str().into(),
                     selection_start: native.value.selection.base,
                     selection_end: native.value.selection.extent,
