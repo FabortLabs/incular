@@ -26,6 +26,8 @@ mod memory;
 mod mesh_arena;
 mod mesh_ranges;
 mod morphology;
+#[cfg(any(test, all(windows, feature = "dx12")))]
+pub(crate) mod native_animation;
 #[cfg(not(incular_d3d11))]
 mod opacity_rects;
 #[cfg(not(target_arch = "wasm32"))]

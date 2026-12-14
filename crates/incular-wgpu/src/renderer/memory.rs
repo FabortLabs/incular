@@ -37,6 +37,21 @@ impl WgpuRenderer {
                 images,
             );
         }
+        #[cfg(all(windows, feature = "dx12"))]
+        if let Some(size) = self
+            .window_gpu
+            .native
+            .as_ref()
+            .and_then(|window| window.composition.as_ref())
+            .and_then(super::native_animation::Composition::animated_size)
+        {
+            let images = u64::from(self.config.desired_maximum_frame_latency) + 1;
+            push(
+                "Native animation swapchain (estimate)",
+                u64::from(size.width) * u64::from(size.height) * 4 * images,
+                images,
+            );
+        }
         if self.window_gpu.stencil.is_some() {
             push(
                 "Window clip stencil",

@@ -58,7 +58,7 @@ impl Job {
             .is_some_and(|r| r.current.load(Ordering::Acquire))
     }
 
-    fn reschedule(&mut self, sample_lower_bound: Instant, first: bool) -> bool {
+    fn reschedule(&mut self, sample_lower_bound: Instant, first: bool, delegated: bool) -> bool {
         let Some(replay) = &mut self.replay else {
             return false;
         };
@@ -75,7 +75,16 @@ impl Job {
         } else {
             replay.cadence
         };
-        let Some(next) = table.next_animation_tick(sample_lower_bound, interval) else {
+        // DirectComposition samples every intermediate position. Wake once
+        // to reclaim the animation surface and render the exact endpoint.
+        let next = if delegated {
+            table
+                .animations_end()
+                .filter(|end| *end > sample_lower_bound)
+        } else {
+            table.next_animation_tick(sample_lower_bound, interval)
+        };
+        let Some(next) = next else {
             return false;
         };
         // The deadline is measured from the last draw start. A render
@@ -254,7 +263,7 @@ impl Compositor {
                         queued.fetch_sub(1, Ordering::Relaxed);
                     }
                     let sample_lower_bound;
-                    let rendered = {
+                    let (rendered, delegated) = {
                         let mut slot = lock(&job.slot);
                         let Some(renderer) = slot.as_mut() else {
                             // The surface closed after queueing this frame.
@@ -264,13 +273,14 @@ impl Compositor {
                             continue;
                         }
                         sample_lower_bound = Instant::now();
-                        render_frame(
+                        let rendered = render_frame(
                             renderer,
                             &job.list,
                             job.scale_factor,
                             job.requests,
                             Some((&queued, &generation, job.submitted)),
-                        )
+                        );
+                        (rendered, renderer.native_animation_delegated())
                     };
                     let success = matches!(
                         &rendered.result,
@@ -285,7 +295,10 @@ impl Compositor {
                             None
                         },
                     };
-                    if success && job.current() && job.reschedule(sample_lower_bound, !replay) {
+                    if success
+                        && job.current()
+                        && job.reschedule(sample_lower_bound, !replay, delegated)
+                    {
                         // Never repeat UI captures, exposure requests, or
                         // speculative preparation on autonomous ticks.
                         job.requests = FrameRequests::default();
@@ -468,5 +481,55 @@ impl CompositorLink {
                 self.queued.fetch_sub(1, Ordering::Relaxed);
                 error.0.expect("submitted a frame").list
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use incular_core::{Color, Offset, Rect, Size, Transform};
+    use incular_rendering::{LayerTree, PaintCommand, SlotTiming};
+
+    #[test]
+    fn native_animation_skips_every_intermediate_tick_but_keeps_endpoint() {
+        let mut tree = LayerTree::new();
+        let mut content = DisplayList::new();
+        let rect = Rect::from_origin_size(Offset::new(2., 2.), Size::new(4., 4.));
+        content.push(PaintCommand::Rect {
+            rect,
+            color: Color::BLACK,
+        });
+        let picture = tree.create_picture(content, rect);
+        let layer = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(layer, vec![picture]);
+        tree.set_root(layer);
+        let _ = tree.flatten();
+        let now = Instant::now();
+        let timing = SlotTiming::linear(now, Duration::from_secs(1));
+        assert!(tree.animate_transform(layer, Transform::translation(Offset::new(8., 0.)), timing));
+        let mut job = Job {
+            window: WindowId::from_parts(1, 1),
+            slot: Arc::new(std::sync::Mutex::new(None)),
+            list: tree.flatten(),
+            requests: FrameRequests::default(),
+            scale_factor: 1.,
+            submitted: 1,
+            replay: Some(Replay {
+                current: Arc::new(AtomicBool::new(true)),
+                cadence: Duration::from_millis(16),
+                due: now,
+            }),
+        };
+        for (delegated, expected) in [(false, 63), (true, 1)] {
+            let mut sample = now;
+            let mut count = 0;
+            while job.reschedule(sample, count == 0, delegated) {
+                sample = job.replay.as_ref().unwrap().due;
+                count += 1;
+                assert!(count <= expected);
+            }
+            assert_eq!(sample, timing.end());
+            assert_eq!(count, expected);
+        }
     }
 }

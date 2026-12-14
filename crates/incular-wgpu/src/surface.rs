@@ -171,14 +171,35 @@ pub enum SurfaceAlphaError {
 /// surfaces on the main thread).
 #[derive(Clone)]
 pub struct WindowSurfaceTarget {
-    owner: std::sync::Arc<dyn wgpu::DisplayAndWindowHandle>,
+    pub(crate) native_animation: bool,
+    pub(crate) owner: std::sync::Arc<dyn wgpu::DisplayAndWindowHandle>,
 }
 
 impl WindowSurfaceTarget {
     /// Retains a window that provides borrowed, lifetime-bound native handles.
     #[must_use]
     pub fn new<W: wgpu::DisplayAndWindowHandle + 'static>(window: std::sync::Arc<W>) -> Self {
-        Self { owner: window }
+        Self {
+            owner: window,
+            native_animation: false,
+        }
+    }
+
+    /// Allows the platform compositor to move or fade paint-only content
+    /// on this transparent window. Use only for presentation surfaces with
+    /// no moving hit targets, semantics or embedded native views. This does
+    /// not move the HWND, its input region or accessibility geometry.
+    ///
+    /// Currently Windows wgpu DX12 delegates eligible linear root slots.
+    /// Translation resamples an already rasterized layer and opacity uses
+    /// native composition precision. Subpixel edges and color quantization
+    /// can differ from per-frame rasterization. Explicit captures always
+    /// render the authoritative slot sample rather than an OS screenshot.
+    /// Other windows and unsupported scenes use the normal renderer.
+    #[must_use]
+    pub fn with_native_animation(mut self) -> Self {
+        self.native_animation = true;
+        self
     }
 
     pub(crate) fn create_surface(

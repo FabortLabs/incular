@@ -717,3 +717,41 @@ transforms, active transform slots, soft clips, gradients, curves, strokes
 and antialiased paths keep their existing renderer. Browsers, the native
 D3D11 backend and devices without the required compute or texture support
 also use the existing renderer.
+
+### Native animation on Windows DX12
+
+`WindowSurfaceTarget::with_native_animation()` opts an owned, paint-only
+transparent surface into DirectComposition. The renderer still uses wgpu:
+it renders the immutable source once to a detached DX12 swapchain and
+commits that visual with X/Y offset curves or an isolated opacity effect.
+The normal visual remains available for the exact portable endpoint, a
+replacement or a readback. The renderer publishes the new root only after
+painting it; setup or animation rejection falls back to regular rendering.
+`WgpuRenderer::native_animation_delegated()` reports ownership of the last
+presentation, not a measurement of display refreshes.
+
+Start the shared device with the opted-in transparent window: this probes
+wgpu's Visual rather than HWND-only swapchain (explicit environment
+overrides are honored). Sharing a device created with opaque-only HWND
+presentation cannot grant it transparency. As usual an unavailable strict
+transparency contract is an initialization error. No backend is switched
+mid-frame. See the incular-host README for the public host entry and
+Windows smoke test.
+
+Eligible scenes are published, single-root linear translation or opacity
+slots with at least 80 ms of animation left, transparent clear, premultiplied
+8-bit non-sRGB surface and at most 4,194,304 pixels. The source may contain
+rectangles, rounded rectangles and immutable images. The source and its
+linear sweep must fit the client area, with a guard texel for translation.
+Mutable layer images, clipping, nested slots or effects, sibling content,
+non-translation transforms, text, nonlinear easing and capture requests
+use ordinary wgpu. The visual uses one additional flip chain (nominally
+two 4-byte images per pixel, reported by memory_usage); a replacement can
+briefly overlap the old chain. Prefer the regular path for rapidly replaced
+content, interactive or semantics-bearing scenes, and pixel-exact work.
+
+Fractional translation resamples a raster rather than re-rasterizing geometry;
+native opacity precision and desktop color processing can also affect edge
+pixels. The clock shares the original slot start and end, including delay and
+late submissions. Captures always evaluate a fresh portable slot sample and
+do not promise to reproduce interpolation in a desktop screenshot.

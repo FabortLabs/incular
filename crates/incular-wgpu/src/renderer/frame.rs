@@ -157,6 +157,10 @@ impl WgpuRenderer {
                     }
                     SurfaceAcquisitionStatus::Lost => {
                         let surface = self.shared.create_surface(native.target.clone())?;
+                        #[cfg(all(windows, feature = "dx12"))]
+                        if let Some(native) = &mut self.window_gpu.native {
+                            native.composition = None;
+                        }
                         self.window_gpu
                             .native
                             .as_mut()
@@ -774,7 +778,10 @@ impl WgpuRenderer {
     ) -> Result<FrameOutcome, RendererError> {
         let _recording = self.shared.start_recording();
         let prior = self.counters.frames;
-        let result = self.render_composited(list, scale_factor);
+        #[cfg(all(windows, feature = "dx12"))]
+        let result = self.render_with_native_animation(list, scale_factor);
+        #[cfg(not(all(windows, feature = "dx12")))]
+        let result = self.render_composited(list, scale_factor, None);
         // Passes a failed frame recorded still run: caches may already
         // name the targets they fill.
         self.flush_commands();
@@ -808,6 +815,7 @@ impl WgpuRenderer {
         &mut self,
         list: &DisplayList,
         scale_factor: f64,
+        detached: Option<wgpu::SurfaceTexture>,
     ) -> Result<FrameOutcome, RendererError> {
         // Includes source retirement for this scene in the frame's counters.
         let before = self.counters;
@@ -974,14 +982,17 @@ impl WgpuRenderer {
         {
             self.profiler_next_pass = self.gpu_timing_supported();
         }
-        let (frame, reconfigure_after_present) = match self.acquire_surface_texture()? {
-            SurfaceAcquisition::Ready {
-                frame,
-                reconfigure_after_present,
-            } => (frame, reconfigure_after_present),
-            SurfaceAcquisition::Deferred(reason) => {
-                return Ok(FrameOutcome::Skipped(reason));
-            }
+        let (frame, reconfigure_after_present) = match detached {
+            Some(frame) => (FrameTexture::Surface(frame), false),
+            None => match self.acquire_surface_texture()? {
+                SurfaceAcquisition::Ready {
+                    frame,
+                    reconfigure_after_present,
+                } => (frame, reconfigure_after_present),
+                SurfaceAcquisition::Deferred(reason) => {
+                    return Ok(FrameOutcome::Skipped(reason));
+                }
+            },
         };
         let view = frame
             .texture()
