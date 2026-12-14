@@ -174,6 +174,7 @@ pub(crate) mod password_echo;
 mod scroll_contacts;
 pub(crate) use painting::image_picture_bounds;
 mod custom_painter_repaints;
+mod property_updates;
 mod raw_input;
 mod reconciliation;
 mod rendering;
@@ -2267,6 +2268,7 @@ pub struct WidgetTree {
     render_measurements: RefCell<FastHashMap<RenderObjectId, RenderMeasurementMemo>>,
     /// Layout dirtiness stopped at a retained, size-independent boundary.
     pending_layout_boundaries: FastHashSet<RenderObjectId>,
+    layout_checks: FastHashMap<RenderObjectId, layout::dependencies::Checks>,
     default_spell_check_provider: Option<crate::DefaultSpellCheckProvider>,
     compositor: LayerTree,
     compositor_initialized: bool,

@@ -2653,6 +2653,7 @@ impl Application {
             self.scheduler_counters.frames_started =
                 self.scheduler_counters.frames_started.wrapping_add(1);
             self.settle_restoration_frames(Some(window_id));
+            self.settle_ui_cache(window_id.generation());
         } else if matches!(outcome, Ok(None)) && self.contains_window(window_id) {
             self.settle_restoration_frames(None);
         }

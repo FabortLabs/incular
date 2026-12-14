@@ -68,9 +68,9 @@ pub(crate) enum BlendSource {
     /// The layer's effect texture (`effect_cache`): a shader-mask fill,
     /// blended over the group being painted.
     Effect,
-    /// Non-overlapping hard quads with opaque RGB24 instead of a layer texture.
+    /// Disjoint physical spans: NDC rect, packed premultiplied RGB24 and alpha byte.
     #[cfg(not(incular_d3d11))]
-    SolidRects(std::sync::Arc<[[f32; 5]]>),
+    SolidRects(std::sync::Arc<[[f32; 6]]>),
 }
 
 impl BlendSource {
@@ -122,6 +122,7 @@ pub(crate) enum DrawBatch {
         bounds: GlyphCoverage,
     },
     Images {
+        table: Option<crate::image_tables::ImageTable>,
         image: ImageId,
         sampling: ImageSampling,
         clip: ClipState,
@@ -219,6 +220,12 @@ pub(crate) struct BatchSpan<'a> {
 impl<'a> BatchSpan<'a> {
     pub(crate) const fn new(prefix: &'a [DrawBatch], rest: &'a [DrawBatch]) -> Self {
         Self { prefix, rest }
+    }
+
+    /// The prefix consists entirely of masks inherited from the preceding
+    /// destination segment. Color draws always come from the body.
+    pub(crate) const fn body(self) -> &'a [DrawBatch] {
+        self.rest
     }
 
     pub(crate) fn iter(self) -> impl Iterator<Item = &'a DrawBatch> {
@@ -937,12 +944,17 @@ pub(crate) fn joined_batch(
     None
 }
 
+/// CPU ordering barrier for transform-table entries. The shader reads
+/// the low sixteen bits as the uniform index. A future downscale can close
+/// any gap between antialiased fringes, even within a single slot.
+pub(crate) const AFFINE_SLOT: u32 = 1 << 16;
+
 /// Whether a draw with device `bounds` and `fringe` moving with `slot` may
 /// be painted before `batch`: they share no pixel and stay where they are
 /// relative to each other. Only plain draws qualify; anything that
 /// changes state (clip masks, layers, effects) keeps its place.
 fn passable(batch: &DrawBatch, bounds: [f32; 4], fringe: f32, slot: u32) -> bool {
-    if !bounds.iter().all(|edge| edge.is_finite()) {
+    if slot & AFFINE_SLOT != 0 || !bounds.iter().all(|edge| edge.is_finite()) {
         return false;
     }
     match batch {
@@ -1088,7 +1100,7 @@ pub(crate) fn append_glyph(
                 && *old_clip == clip
                 && *old_clear == clear
                 // Each text batch moves with one slot.
-                && same_slot(instances, instance.slot)
+                && same_slot(instances, instance.draw_slot())
         )
     };
     let device = glyph_bounds(&instance);
@@ -1097,9 +1109,9 @@ pub(crate) fn append_glyph(
     let joined = if batches.last().is_some_and(joins) {
         Some(batches.len() - 1)
     } else {
-        joined_batch(batches, device, GLYPH_FRINGE, instance.slot, joins)
+        joined_batch(batches, device, GLYPH_FRINGE, instance.draw_slot(), joins)
     };
-    let snapped = instance.surface[3] == 1.;
+    let snapped = instance.flags & 1 != 0;
     if let Some(DrawBatch::Glyphs {
         instances,
         bounds,
@@ -1131,26 +1143,33 @@ pub(crate) fn append_image(
     make_binding: impl FnOnce(GpuImageColorParams) -> Option<wgpu::BindGroup>,
 ) {
     let device = quad_bounds(instance.rect, instance.affine, &instance.translation);
-    let joined = joined_batch(batches, device, IMAGE_FRINGE, instance.slot, |batch| {
-        matches!(
-            batch,
-            DrawBatch::Images {
-                image: old_image,
-                sampling: old_sampling,
-                clip: old_clip,
-                filter,
-                ..
-            } if *old_image == image
-                && *old_sampling == sampling
-                && *old_clip == clip
-                && filter.as_ref().map(|filter| filter.params) == filter_params
-        )
-    });
+    let joined = joined_batch(
+        batches,
+        device,
+        IMAGE_FRINGE,
+        instance.draw_slot(),
+        |batch| {
+            matches!(
+                batch,
+                DrawBatch::Images {
+                    table: None,
+                    image: old_image,
+                    sampling: old_sampling,
+                    clip: old_clip,
+                    filter,
+                    ..
+                } if *old_image == image
+                    && *old_sampling == sampling
+                    && *old_clip == clip
+                    && filter.as_ref().map(|filter| filter.params) == filter_params
+            )
+        },
+    );
     if let Some(DrawBatch::Images {
         instances, bounds, ..
     }) = joined.map(|index| &mut batches[index])
     {
-        bounds.add(device, instance.slot);
+        bounds.add(device, instance.draw_slot());
         instances.push(instance);
     } else {
         let filter = if let Some(params) = filter_params {
@@ -1162,12 +1181,13 @@ pub(crate) fn append_image(
             None
         };
         batches.push(DrawBatch::Images {
+            table: None,
             image,
             sampling,
             clip,
             instances: crate::batch_vecs::images(instance),
             filter,
-            bounds: BatchBounds::new(device, instance.slot),
+            bounds: BatchBounds::new(device, instance.draw_slot()),
         });
     }
 }
@@ -1191,7 +1211,9 @@ pub(crate) const fn rrect_batch_bytes(gradient: Option<GradientId>, len: usize) 
 /// Whether the glyphs of a text batch move with `slot`. A draw only moves
 /// past text that stays where it is relative to the draw.
 pub(crate) fn same_slot(glyphs: &[GpuGlyphInstance], slot: u32) -> bool {
-    glyphs.first().is_some_and(|glyph| glyph.slot == slot)
+    glyphs
+        .first()
+        .is_some_and(|glyph| glyph.draw_slot() == slot)
 }
 
 /// Whether `instance` leaves its target unchanged: a solid fill whose colour
@@ -1210,28 +1232,34 @@ pub(crate) fn append_rrect(
         return;
     }
     let device = quad_bounds(instance.rect, instance.affine, &instance.translation);
-    let joined = joined_batch(batches, device, RRECT_FRINGE, instance.slot, |batch| {
-        matches!(
-            batch,
-            DrawBatch::RoundedRects {
-                clip: old,
-                gradient: old_gradient,
-                ..
-            } if *old == clip && *old_gradient == gradient
-        )
-    });
+    let joined = joined_batch(
+        batches,
+        device,
+        RRECT_FRINGE,
+        instance.draw_slot(),
+        |batch| {
+            matches!(
+                batch,
+                DrawBatch::RoundedRects {
+                    clip: old,
+                    gradient: old_gradient,
+                    ..
+                } if *old == clip && *old_gradient == gradient
+            )
+        },
+    );
     if let Some(DrawBatch::RoundedRects {
         instances, bounds, ..
     }) = joined.map(|index| &mut batches[index])
     {
-        bounds.add(device, instance.slot);
+        bounds.add(device, instance.draw_slot());
         instances.push(instance);
     } else {
         batches.push(DrawBatch::RoundedRects {
             clip,
             gradient,
             instances: crate::batch_vecs::rrects(instance),
-            bounds: BatchBounds::new(device, instance.slot),
+            bounds: BatchBounds::new(device, instance.draw_slot()),
         });
     }
 }
@@ -1243,7 +1271,7 @@ pub(crate) fn gradient_id(brush: &Brush) -> Option<GradientId> {
         Brush::SweepGradient(g) => Some(g.stops.id()),
     }
 }
-fn brush_has_repeated_offsets(brush: &Brush) -> bool {
+pub(crate) fn brush_has_repeated_offsets(brush: &Brush) -> bool {
     match brush {
         Brush::Solid(_) => false,
         Brush::LinearGradient(g) => g.stops.has_repeated_offsets(),
@@ -1309,8 +1337,9 @@ pub(crate) fn clip_path_instance(
         slot: 0,
         affine,
         translation,
-        surface: [width, height, 0., 0.],
-        color: incular_painting::working_rgba(Color::TRANSPARENT),
+        extent: target_extent(width, height),
+        edge: [0.; 3],
+        color: [0; 4],
         gradient: [0.; 4],
         options: [0.; 4],
         gradient_ext: [0.; 4],
@@ -1504,8 +1533,9 @@ fn hard_convex_quad_instance(
             slopes[0],
             slopes[1],
         ],
-        surface: [surface[0], surface[1], slopes[2], slopes[3]],
-        color: incular_painting::working_rgba(color),
+        extent: target_extent(surface[0], surface[1]),
+        edge: [slopes[2], slopes[3], 0.],
+        color: [color.red, color.green, color.blue, color.alpha],
         gradient: [a.x as f32, a.y as f32, b.x as f32, b.y as f32],
         options: [0., 0., 0x800000 as f32, 0.],
         gradient_ext: [c.x as f32, c.y as f32, d.x as f32, d.y as f32],
@@ -1671,9 +1701,7 @@ pub(crate) fn disjoint_stroke_instances(
             0
         };
         instance.options[2] = (scan | COMPOUND_STROKE_SCAN | terminal) as f32;
-        // The compound shader is opaque and uses this otherwise fixed
-        // alpha word to carry an optional neighbor terminal row.
-        instance.color[3] = 0.;
+
         instances[index] = Some(instance);
     }
     if shares_rows {
@@ -1761,8 +1789,8 @@ pub(crate) fn disjoint_stroke_instances(
         let second_terminal = neighbor_terminal(second, first);
         let first_breaks = other_breaks(first, second)?;
         let second_breaks = other_breaks(second, first)?;
-        first.color[3] = first_terminal;
-        second.color[3] = second_terminal;
+        first.edge[2] = first_terminal;
+        second.edge[2] = second_terminal;
         first.options[..2].copy_from_slice(&first_breaks);
         second.options[..2].copy_from_slice(&second_breaks);
         instances[0] = Some(first);
@@ -1800,8 +1828,8 @@ fn terminal_quarter_walk(instance: GpuPathInstance) -> bool {
     let slopes = [
         instance.translation[2],
         instance.translation[3],
-        instance.surface[2],
-        instance.surface[3],
+        instance.edge[0],
+        instance.edge[1],
     ];
     let mut sides = [[0.; 2]; 2];
     let mut count = 0;
@@ -1890,8 +1918,9 @@ pub(crate) fn convex_solid_instance(
         slot: 0,
         affine,
         translation,
-        surface: [surface[0], surface[1], slopes[2], slopes[3]],
-        color: incular_painting::working_rgba(color),
+        extent: target_extent(surface[0], surface[1]),
+        edge: [slopes[2], slopes[3], 0.],
+        color: [color.red, color.green, color.blue, color.alpha],
         gradient: xy(0, 1),
         options: [0., 0., scan_shape as f32, phase_margin as f32],
         gradient_ext: xy(2, 3),
@@ -2167,9 +2196,9 @@ pub(crate) fn convex_gradient_triangle_instance(
     // Triangles leave their fourth vertex and slope unused. The first
     // position is also the gradient anchor, avoiding large-coordinate
     // cancellation when reconstructing its parameter at a fragment.
-    instance.color = incular_painting::working_rgba(a);
+    instance.color = [a.red, a.green, a.blue, a.alpha];
     instance.options[..2].copy_from_slice(&basis[..2]);
-    instance.surface[3] = basis[2];
+    instance.edge[1] = basis[2];
     instance.gradient_ext[2] = incular_painting::working_rgba(b)[3];
     instance.gradient_ext[3] = 1.;
     Some(instance)
@@ -2281,9 +2310,8 @@ pub(crate) fn path_instance(
         slot: 0,
         affine,
         translation,
-        surface: [
-            surface[0],
-            surface[1],
+        extent: target_extent(surface[0], surface[1]),
+        edge: [
             0.,
             if (options[0] == 5. || brush_has_repeated_offsets(brush))
                 && placement.transform.is_translation()
@@ -2292,8 +2320,9 @@ pub(crate) fn path_instance(
             } else {
                 0.
             },
+            0.,
         ],
-        color: incular_painting::working_rgba(color),
+        color: [color.red, color.green, color.blue, color.alpha],
         gradient,
         options,
         gradient_ext,
@@ -2409,8 +2438,9 @@ pub(crate) fn projective_solid_stroke_instance(
         slot: 0,
         affine,
         translation,
-        surface: [surface[0], surface[1], w0 as f32, 0.],
-        color: incular_painting::working_rgba(color),
+        extent: target_extent(surface[0], surface[1]),
+        edge: [w0 as f32, 0., 0.],
+        color: [color.red, color.green, color.blue, color.alpha],
         gradient: [ux as f32, uy as f32, 0., 0.],
         options: [0., -1., 0., if horizontal_edges { 1. } else { 0. }],
         gradient_ext: [0.; 4],
@@ -2484,16 +2514,12 @@ pub(crate) fn rrect_instance(
         translation: [translation[0], translation[1]],
         // Mode 2 uses exact fragment coordinates for a sweep's start ray
         // when only placement translation (and device scale) is applied.
-        surface: [
-            width,
-            height,
-            0.,
-            if (kind == 5. || brush_has_repeated_offsets(brush)) && transform.is_translation() {
-                2.
-            } else {
-                0.
-            },
-        ],
+        extent: target_extent(width, height),
+        flags: if (kind == 5. || brush_has_repeated_offsets(brush)) && transform.is_translation() {
+            2
+        } else {
+            0
+        },
         radii: [
             rrect.radii.top_left * scale,
             rrect.radii.top_right * scale,
@@ -2653,14 +2679,11 @@ pub(crate) fn glyph_instance(
             ],
             affine: [1., 0., 0., 1.],
             translation: [0.; 2],
+            extent: target_extent(surface.width, surface.height),
+            flags: 1,
             // The unrounded baseline lets a slot round a vertical move again.
-            surface: [
-                surface.width,
-                surface.height,
-                (run.origin.y - offset.y + surface.transform.translation_offset().y)
-                    * surface.scale,
-                1.,
-            ],
+            baseline: (run.origin.y - offset.y + surface.transform.translation_offset().y)
+                * surface.scale,
             uv: entry.uv_rect(),
             color: paint.color,
         };
@@ -2682,7 +2705,9 @@ pub(crate) fn glyph_instance(
         ],
         affine: paint.affine,
         translation: paint.translation,
-        surface: [surface.width, surface.height, 0., 0.],
+        extent: target_extent(surface.width, surface.height),
+        flags: 0,
+        baseline: 0.,
         uv: entry.uv_rect(),
         color: paint.color,
     }
@@ -2728,8 +2753,7 @@ impl GpuImageInstance {
     }
 
     pub(crate) fn with_source_clamp(mut self, clamp: bool) -> Self {
-        let flags = self.surface[3] as u32;
-        self.surface[3] = ((flags & !1) | u32::from(clamp)) as f32;
+        self.flags = (self.flags & !1) | u16::from(clamp);
         self
     }
 
@@ -2747,16 +2771,15 @@ impl GpuImageInstance {
                     .into_iter()
                     .all(f32::is_finite)
             {
-                self.surface[3] = ((self.surface[3] as u32) | 2) as f32;
+                self.flags |= 2;
             }
         }
         self
     }
 
-    /// This draw faded by an opacity layer folded into it. The third
-    /// surface component carries the fade: zero for an opaque draw.
+    /// This draw faded by an opacity layer folded into it.
     pub(crate) fn with_opacity(mut self, opacity: f32) -> Self {
-        self.surface[2] = 1. - opacity;
+        self.fade = 1. - opacity;
         self
     }
 }
@@ -2783,7 +2806,9 @@ pub(crate) fn image_instance(
         ],
         affine,
         translation,
-        surface: [width, height, 0., 0.],
+        extent: target_extent(width, height),
+        flags: 0,
+        fade: 0.,
         // Decoders and wgpu texture uploads both use top-to-bottom rows, while
         // the quad is Y-down in NDC, so UV Y is intentionally not flipped.
         uv: [
@@ -2923,8 +2948,7 @@ pub(crate) fn projective_composite_instance(
     }
     Some(GpuCompositeInstance {
         slot: 0,
-        // Negative mode uses the three available vec4 payloads as columns;
-        // the shared affine upload layout and clip fields remain unchanged.
+        // Negative mode has no analytic clip: rect, clip_radii and color carry U, V and the origin.
         rect: [u[0], u[1], u[2], 0.],
         uv: [
             -(border / f64::from(source.width)) as f32,
@@ -2932,7 +2956,7 @@ pub(crate) fn projective_composite_instance(
             (1. + border / f64::from(source.width)) as f32,
             (1. + border / f64::from(source.height)) as f32,
         ],
-        alpha: [1., v[0], v[1], v[2]],
+        alpha: 1.,
         color: [base[0], base[1], base[2], 0.],
         options: [
             if transparent_edge { -2. } else { -1. },
@@ -2941,7 +2965,7 @@ pub(crate) fn projective_composite_instance(
             2. / parent.height as f32,
         ],
         clip_rect: [0.; 4],
-        clip_radii: [0.; 4],
+        clip_radii: [v[0], v[1], v[2], 0.],
     })
 }
 
@@ -2957,7 +2981,7 @@ pub(crate) fn composite_instance_with_color(
         slot: 0,
         rect: ndc_placement(target, parent, scale),
         uv: [0., 0., 1., 1.],
-        alpha: [normalize_opacity(alpha), 0., 0., 0.],
+        alpha: normalize_opacity(alpha),
         color: incular_painting::working_rgba(color),
         options: [f32::from(shadow as u8), 0., 0., 0.],
         clip_rect: [0.; 4],
@@ -2975,7 +2999,7 @@ pub(crate) fn blend_instance(
         slot: 0,
         rect: ndc_placement(target, parent, scale),
         uv: [0., 0., 1., 1.],
-        alpha: [1., 0., 0., 0.],
+        alpha: 1.,
         color: incular_painting::working_rgba(Color::WHITE),
         options: [
             mode.code() as f32,
@@ -3151,4 +3175,40 @@ pub(crate) fn quad_bounds(rect: [f32; 4], affine: [f32; 4], translation: &[f32])
         bounds[3] = bounds[3].max(device_y);
     }
     if unordered { [f32::NAN; 4] } else { bounds }
+}
+
+#[test]
+fn packed_affine_slots_keep_the_ordering_barrier_at_the_last_index() {
+    use bytemuck::Zeroable;
+
+    // A translation preserves this gap. A future downscale can close it,
+    // so an affine draw cannot cross the differently clipped middle draw.
+    let count = |slot| {
+        let mut batches = Vec::new();
+        let mut rect = GpuRRectInstance::zeroed();
+        rect.affine = [1., 0., 0., 1.];
+        rect.color = [255; 4];
+        rect.set_mode(3);
+        rect.set_slot(slot);
+        rect.set_coverage(2);
+        assert_eq!(rect.draw_slot(), slot);
+        assert_eq!(rect.slot, u16::MAX);
+        assert_eq!(rect.flags & 0x7fff, 0x203);
+        for x in [0., 30., 60.] {
+            rect.rect = [x, 0., 10., 10.];
+            let clip = if x == 30. {
+                ClipState::Rect(ClipRect::hard(Rect::from_origin_size(
+                    Offset::ZERO,
+                    Size::new(100., 100.),
+                )))
+            } else {
+                ClipState::Unbounded
+            };
+            append_rrect(&mut batches, clip, None, rect);
+        }
+        batches.len()
+    };
+    let last = u32::from(u16::MAX);
+    assert_eq!(count(last), 2);
+    assert_eq!(count(last | AFFINE_SLOT), 3);
 }

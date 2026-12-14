@@ -127,6 +127,7 @@ impl WidgetTree {
             dry_shape_refreshed_fonts: Cell::new(false),
             render_measurements: RefCell::default(),
             pending_layout_boundaries: FastHashSet::default(),
+            layout_checks: FastHashMap::default(),
             compositor: LayerTree::new(),
             compositor_initialized: false,
             custom_painter_repaints: None,
@@ -4104,7 +4105,7 @@ impl WidgetTree {
         let WidgetKind::Opacity { alpha: value, .. } = candidate.kind() else {
             return false;
         };
-        let value = *value;
+        let value = value.current();
         let render = {
             let Some(element) = self.elements.get_mut(id.0) else {
                 return false;

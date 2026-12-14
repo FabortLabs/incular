@@ -1136,6 +1136,8 @@ mod layout_builder_invalidation;
 mod layout_container;
 #[path = "layout_defaults.rs"]
 mod layout_defaults;
+#[path = "layout_dependencies.rs"]
+mod layout_dependencies;
 #[path = "layout_flex.rs"]
 mod layout_flex;
 #[path = "layout_motion.rs"]

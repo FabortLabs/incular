@@ -979,7 +979,7 @@ pub(crate) enum WidgetKind {
         child: Option<Widget>,
     },
     Constrained {
-        constraints: Constraints,
+        constraints: crate::Property<Constraints>,
         fill_axes: (bool, bool),
         is_sized_box: bool,
         child: Option<Widget>,
@@ -1311,7 +1311,7 @@ pub(crate) enum WidgetKind {
         child: Widget,
     },
     Transform {
-        transform: CoreTransform,
+        transform: crate::Property<CoreTransform>,
         source_matrix: Option<Rc<incular_core::Matrix4>>,
         origin: Option<Offset>,
         alignment: Option<Alignment>,
@@ -1366,7 +1366,7 @@ pub(crate) enum WidgetKind {
         child: Option<Widget>,
     },
     Opacity {
-        alpha: f32,
+        alpha: crate::Property<f32>,
         controller: Option<OpacityController>,
         child: Widget,
     },

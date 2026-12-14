@@ -2392,6 +2392,7 @@ dependencies = [
  "incular-core",
  "jpeg-decoder",
  "lru",
+ "png",
  "smart-default",
  "thiserror 2.0.20",
  "tokio",

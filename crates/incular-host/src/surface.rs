@@ -54,6 +54,7 @@ pub struct HostSurface {
     metrics: WindowMetrics,
     #[cfg(not(target_arch = "wasm32"))]
     compositor: Option<CompositorLink>,
+    animations_suspended: bool,
     requests: FrameRequests,
     clock: FrameClock,
     /// Copied into every frame's requests: see `set_draw_attribution`.
@@ -71,7 +72,7 @@ struct FrameClock {
 }
 
 impl FrameClock {
-    fn deadline(&mut self, started: Instant, now: Instant) -> Option<Instant> {
+    fn schedule(&mut self, started: Instant, now: Instant) -> (Option<Instant>, Duration) {
         // A foreign/future clock must not grant an unbounded time slice.
         let start = started.min(now);
         let observed = self
@@ -83,11 +84,15 @@ impl FrameClock {
         let cadence = observed.min(self.display_interval.unwrap_or(MAX_INTERVAL));
         // Include dispatch, UI work and time in the compositor queue.
         // Reserve an eighth for host bookkeeping and jitter.
-        self.first_input
+        let deadline = self
+            .first_input
             .take()
             .unwrap_or(start)
             .min(start)
-            .checked_add(cadence - cadence / 8)
+            .checked_add(cadence - cadence / 8);
+        // Autonomous replay shares this clock, but never inherits an expired
+        // speculative deadline or runs faster than the minimum interval.
+        (deadline, cadence.max(Duration::from_millis(4)))
     }
 }
 
@@ -148,7 +153,7 @@ impl DerefMut for RendererGuard<'_> {
 /// right after it (on whichever thread rendered it).
 #[derive(Debug)]
 pub(crate) struct Rendered {
-    result: Result<FrameOutcome, RendererError>,
+    pub(crate) result: Result<FrameOutcome, RendererError>,
     gpu: Option<GpuFrameTimings>,
     capture: Option<Result<CapturedFrame, String>>,
     sources: Vec<DrawSource>,
@@ -235,6 +240,7 @@ impl HostSurface {
             metrics,
             #[cfg(not(target_arch = "wasm32"))]
             compositor: None,
+            animations_suspended: false,
             requests: FrameRequests::default(),
             clock: FrameClock::default(),
             draw_attribution: false,
@@ -282,7 +288,10 @@ impl HostSurface {
     /// a window with frames in flight is not idle.
     #[must_use]
     pub fn idle_renderer(&self) -> Option<RendererGuard<'_>> {
-        (self.in_flight == 0).then(|| self.renderer())
+        if self.in_flight != 0 {
+            return None;
+        }
+        self.renderer.try_lock().ok().map(RendererGuard)
     }
 
     /// Frames queued on the compositor thread or presenting there.
@@ -328,14 +337,29 @@ impl HostSurface {
         self.in_flight < PIPELINE_DEPTH
     }
 
+    /// Stop replaying timed scenes while a window cannot present. Resume
+    /// only authorizes a *new* submission; a hidden scene is never revived.
+    /// Ordinary UI frames (including explicit captures) remain available.
+    pub fn suspend_animations(&mut self, suspended: bool) {
+        self.animations_suspended = suspended;
+        #[cfg(not(target_arch = "wasm32"))]
+        if suspended && let Some(link) = &mut self.compositor {
+            link.cancel();
+        }
+    }
+
     /// Applies a new native surface size and scale factor.
     pub fn resize(&mut self, size: PhysicalSize, scale_factor: f64) -> ResizeOutcome {
         let metrics = WindowMetrics::new(size, scale_factor);
         let metrics_changed = self.metrics != metrics;
-        let mut renderer = self.renderer();
+        let mut renderer = RendererGuard(lock(&self.renderer));
         let surface_size_changed = renderer.physical_size() != size;
         if !metrics_changed && !surface_size_changed {
             return ResizeOutcome::default();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(link) = &mut self.compositor {
+            link.cancel();
         }
         if surface_size_changed {
             renderer.resize(size);
@@ -398,20 +422,24 @@ impl HostSurface {
     ) -> PresentOutcome {
         let mut requests = std::mem::take(&mut self.requests);
         let now = Instant::now();
-        requests.deadline = self.clock.deadline(started, now);
+        let (deadline, cadence) = self.clock.schedule(started, now);
+        #[cfg(target_arch = "wasm32")]
+        let _ = cadence;
+        requests.deadline = deadline;
         if requests.capture {
             // Host simulation waiters should receive the readback promptly.
             requests.deadline = None;
         }
         requests.draw_attribution = self.draw_attribution;
         #[cfg(not(target_arch = "wasm32"))]
-        let list = match &self.compositor {
+        let list = match &mut self.compositor {
             Some(compositor) => match compositor.submit(
                 self.id,
                 &self.renderer,
                 list,
                 self.metrics.scale_factor,
                 requests,
+                (!self.animations_suspended).then_some(cadence),
             ) {
                 Ok(()) => {
                     self.in_flight += 1;
@@ -447,6 +475,20 @@ impl HostSurface {
             self.id,
             "completion for another window"
         );
+        if completion.is_replay_failure() {
+            // No UI frame, profiling record or simulation waiter belongs to
+            // a replay. Only pacing/error reporting belongs to the shell.
+            return match completion.into_rendered().result {
+                Ok(outcome) => {
+                    self.retry.note_outcome(&outcome, Instant::now());
+                    PresentOutcome::Skipped
+                }
+                Err(error) => {
+                    self.retry.note_failed();
+                    PresentOutcome::Failed(error)
+                }
+            };
+        }
         self.in_flight = self.in_flight.saturating_sub(1);
         self.settle_rendered(application, completion.into_rendered())
     }
@@ -524,6 +566,7 @@ impl HostSurface {
 
 impl Drop for HostSurface {
     fn drop(&mut self) {
+        self.suspend_animations(true);
         // Drop the renderer here, on the owning thread, after any frame the
         // compositor is rendering for it; frames still queued find the slot
         // empty and are discarded.
@@ -554,21 +597,30 @@ mod tests {
         let ms = Duration::from_millis;
         let us = Duration::from_micros;
         let normal = MAX_INTERVAL - MAX_INTERVAL / 8;
-        assert_eq!(clock.deadline(start, start), Some(start + normal));
+        assert_eq!(
+            clock.schedule(start, start),
+            (Some(start + normal), MAX_INTERVAL)
+        );
         let next = start + ms(8);
-        assert_eq!(clock.deadline(next, next + ms(5)), Some(next + ms(7)));
+        assert_eq!(
+            clock.schedule(next, next + ms(5)),
+            (Some(next + ms(7)), ms(8))
+        );
         let after_idle = start + ms(500);
         clock.display_interval = Some(ms(5));
         assert_eq!(
-            clock.deadline(after_idle, after_idle),
-            Some(after_idle + us(4375))
+            clock.schedule(after_idle, after_idle),
+            (Some(after_idle + us(4375)), ms(5))
         );
         clock.first_input = Some(after_idle);
         let late = after_idle + ms(9);
-        assert!(clock.deadline(late, late).unwrap() < late);
-        assert_eq!(clock.deadline(late, late), Some(late + us(3500)));
+        assert!(clock.schedule(late, late).0.unwrap() < late);
+        assert_eq!(clock.schedule(late, late), (Some(late + us(3500)), ms(4)));
         clock.display_interval = None;
         let now = late + ms(400);
-        assert_eq!(clock.deadline(now + ms(999), now), Some(now + normal));
+        assert_eq!(
+            clock.schedule(now + ms(999), now),
+            (Some(now + normal), MAX_INTERVAL)
+        );
     }
 }

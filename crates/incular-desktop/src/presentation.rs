@@ -45,9 +45,15 @@ pub(crate) fn settle_compositor_frame(
     completion: incular_host::Completion,
     #[cfg(feature = "devtools")] devtools: &mut crate::devtools_runner::DevToolsState,
 ) {
+    #[cfg(feature = "devtools")]
+    let replay_failure = completion.is_replay_failure();
     let outcome = state.surface.settle(application, completion);
     #[cfg(feature = "devtools")]
-    let frame = state.pending_frames.pop_front().unwrap_or_default();
+    let frame = if replay_failure {
+        Default::default()
+    } else {
+        state.pending_frames.pop_front().unwrap_or_default()
+    };
     settle_window(
         application,
         state,

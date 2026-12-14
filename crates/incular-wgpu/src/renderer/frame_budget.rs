@@ -54,6 +54,11 @@ impl<'a> PrefetchBudget<'a> {
         self
     }
 
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    pub(super) const fn deadline(self) -> Option<Instant> {
+        self.deadline
+    }
+
     fn interrupted(self) -> bool {
         self.queued.is_some_and(|v| v.load(Ordering::Relaxed) != 0)
             || self

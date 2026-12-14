@@ -106,36 +106,28 @@ impl LayerTree {
         world: Transform,
         clip: Rect,
         drawn: &std::ops::Range<usize>,
-    ) {
+    ) -> Option<usize> {
         if !self.prefetching() {
-            return;
+            return None;
         }
         let near = prefetch_bounds(clip);
-        let Some(reach) = self.visible_children(id, world, near) else {
-            return;
-        };
+        let reach = self.visible_children(id, world, near)?;
         // Slot promotion grows the cull clip symmetrically. It is not
         // a resize and must not reverse the prediction.
         let viewport = self.slots.reported_clip(Some(clip)).unwrap_or(clip);
-        let Some(content) = self
-            .layers
-            .get_mut(id.0)
-            .and_then(|layer| layer.content.as_deref_mut())
-        else {
-            return;
-        };
-        let Some(order) = content.order else { return };
+        let content = self.layers.get_mut(id.0)?.content.as_deref_mut()?;
+        let order = content.order?;
         let before_first = content.prediction.update(order, world, viewport);
         let before = reach.start..drawn.start.max(reach.start);
         let after = drawn.end.min(reach.end)..reach.end;
         // Take the approaching side first, nearest to farthest. Stop at
         // the cap without copying an arbitrarily large margin of tiny rows
         // into the child stack. This walk never mutates the child list.
-        for previous in [before_first, !before_first] {
+        'sides: for previous in [before_first, !before_first] {
             let range = if previous { &before } else { &after };
             for index in 0..range.len() {
                 if !self.prefetching() {
-                    return;
+                    break 'sides;
                 }
                 let at = if previous {
                     range.end - 1 - index
@@ -145,6 +137,36 @@ impl LayerTree {
                 let child = self.layers.get(id.0).expect("indexed layer").children[at];
                 self.collect_prefetch(child, world, near, 0);
             }
+        }
+        // The conservative index may include a row precisely touching
+        // the clip. Its actual cull happens later during the child walk.
+        if before_first {
+            Some(0)
+        } else {
+            drawn.len().checked_sub(1)
+        }
+    }
+
+    /// Give the approaching boundary child first refusal, even when the
+    /// margin already filled the cap. Preserve normal paint order and
+    /// restore the reserved slot when that child has no culled pictures.
+    pub(super) fn flatten_predicted_edge(
+        &mut self,
+        child: LayerId,
+        world: Transform,
+        clip: Option<Rect>,
+        out: &mut DisplayList,
+        start: usize,
+    ) {
+        let spare = (self.prefetch.len() == PREFETCH_LIMIT && start < PREFETCH_LIMIT)
+            .then(|| self.prefetch.pop().expect("full prefetch set"));
+        let old = self.prefetch.len();
+        self.flatten_layer(child, world, clip, out);
+        let added = self.prefetch.len() - old;
+        if added != 0 {
+            self.prefetch[start..].rotate_right(added);
+        } else if let Some(last) = spare {
+            self.prefetch.push(last);
         }
     }
 

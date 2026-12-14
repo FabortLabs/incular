@@ -152,3 +152,46 @@ fn warming_builds_both_stencil_forms_off_thread_once() {
         "draws reuse warmed pipelines"
     );
 }
+
+#[test]
+fn visible_work_joins_only_its_own_prediction_and_never_waits_for_the_worker_slot() {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    let (device, _) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let gate = Arc::new(deferred_pipeline::Prediction::default());
+    let (started, entered) = std::sync::mpsc::channel();
+    let (release, resume) = std::sync::mpsc::channel();
+    let resume = std::sync::Mutex::new(resume);
+    let d = device.clone();
+    let first = DeferredPipeline::new(&device, "predicted", true, move |stencil| {
+        assert!(!stencil);
+        started.send(()).unwrap();
+        resume
+            .lock()
+            .unwrap()
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .unwrap();
+        pipeline(&d, SHADER)
+    });
+    let d = device.clone();
+    let second = DeferredPipeline::new(&device, "unrelated", true, move |_| pipeline(&d, SHADER));
+    first.try_prepare(&gate, None);
+    entered
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(!first.resolved_without_stencil());
+    second.try_prepare(&gate, None);
+    assert!(!second.is_created());
+    second.get_for(false).unwrap();
+    std::thread::scope(|scope| {
+        let visible = scope.spawn(|| first.get_for(false).unwrap());
+        release.send(()).unwrap();
+        assert!(std::ptr::eq(
+            visible.join().unwrap(),
+            first.get_for(false).unwrap()
+        ));
+    });
+    assert!(first.resolved_without_stencil());
+    assert!(entered.try_recv().is_err());
+}

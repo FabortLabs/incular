@@ -32,6 +32,14 @@ struct DeferredPipelineInner {
     values: [OnceLock<PipelineResult>; 2],
 }
 
+/// Per-device admission, shared across target formats and windows.
+#[derive(Default)]
+pub(crate) struct Prediction {
+    pub(crate) pause: std::sync::atomic::AtomicUsize,
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    pub(crate) busy: std::sync::atomic::AtomicBool,
+}
+
 impl DeferredPipeline {
     pub(crate) fn new(
         #[cfg_attr(
@@ -93,6 +101,46 @@ impl DeferredPipeline {
                 label: self.0.label.to_owned(),
                 reason: reason.clone(),
             })
+    }
+
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    pub(crate) fn resolved_without_stencil(&self) -> bool {
+        self.0.values[usize::from(self.0.stencil_optional)]
+            .get()
+            .is_some()
+    }
+
+    /// One optional compile per device, no waiting queue. Only enter the
+    /// ordinary OnceLock on the worker itself: if visible work wins the
+    /// race it compiles immediately, otherwise it joins that same compile.
+    #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+    pub(crate) fn try_prepare(
+        &self,
+        gate: &Arc<Prediction>,
+        deadline: Option<incular_core::time::Instant>,
+    ) {
+        use std::sync::atomic::Ordering;
+        struct Permit(Arc<Prediction>);
+        impl Drop for Permit {
+            fn drop(&mut self) {
+                self.0.busy.store(false, Ordering::Release);
+            }
+        }
+        if gate.busy.swap(true, Ordering::Acquire) {
+            return;
+        }
+        let permit = Permit(Arc::clone(gate));
+        let pipeline = self.clone();
+        // Dropping the closure releases the permit even on spawn failure.
+        let _ = std::thread::Builder::new()
+            .name("incular-pipeline-predict".into())
+            .spawn(move || {
+                if permit.0.pause.load(Ordering::Relaxed) == 0
+                    && deadline.is_none_or(|end| incular_core::time::Instant::now() < end)
+                {
+                    let _ = pipeline.get_for(false);
+                }
+            });
     }
 
     pub(crate) fn is_created(&self) -> bool {

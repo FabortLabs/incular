@@ -16,6 +16,7 @@ use super::frame_budget::{Lane, Planner, Work};
 use super::*;
 use incular_painting::{GlyphRun, PREFETCH_MARGIN};
 use std::collections::HashSet;
+use std::sync::atomic::Ordering;
 
 /// Masks one frame rasterizes ahead at most: about two rows of new text,
 /// a small fraction of a frame next to the rasterization it saves.
@@ -46,7 +47,7 @@ pub(super) struct GlyphPrefetch {
     pictures_key: Option<(usize, usize, u32)>,
     /// Next picture, command and glyph in the prefetch set.
     picture_cursor: (usize, usize, usize),
-    image_cursor: usize,
+    resources: super::resource_prefetch::Demand,
     /// Transforms pushed inside the current picture, its own first.
     transforms: Vec<Transform>,
     /// Pages fresh prefetches went to, pinned for the rest of the pass.
@@ -134,6 +135,10 @@ impl WgpuRenderer {
         scale: f32,
         schedule: PrefetchBudget<'_>,
     ) {
+        let pause = &self.shared.inner.prediction.pause;
+        let paused = pause
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+            .is_ok();
         let state = &mut self.glyph_prefetch;
         state.pinned.clear();
         if state.scale != scale.to_bits() {
@@ -145,12 +150,12 @@ impl WgpuRenderer {
         if state.pictures_key != key {
             state.pictures_key = key;
             state.picture_cursor = (0, 0, 0);
-            state.image_cursor = 0;
+            state.resources = Default::default();
             state.transforms.clear();
         }
         if (state.culled_cursor.0 >= state.culled.len()
             && state.picture_cursor.0 >= pictures.len()
-            && state.image_cursor >= pictures.len()
+            && !state.resources.pending(pictures.len())
             && self.pending_trim == [0; 12])
             || !schedule.admits(Duration::ZERO)
         {
@@ -170,6 +175,9 @@ impl WgpuRenderer {
         for lane in lanes {
             if !schedule.admits(Duration::ZERO) {
                 break;
+            }
+            if paused && lane != Lane::Staging {
+                continue;
             }
             match lane {
                 Lane::Culled => {
@@ -231,39 +239,7 @@ impl WgpuRenderer {
                     }
                 }
                 Lane::Images => {
-                    // At most two small decoded thumbnails (32 KiB total)
-                    // from the at most 64 nearby
-                    // pictures. Restrict this to standalone linear draws so nearest
-                    // icon pages and specialized filters keep their own admission path.
-                    let mut uploads = 0;
-                    while state.image_cursor < pictures.len()
-                        && uploads < 2
-                        && schedule.admits(budget.planner.cost(Work::Image))
-                    {
-                        let started = Instant::now();
-                        let commands = pictures[state.image_cursor].picture().commands();
-                        if let [
-                            PaintCommand::Image {
-                                image,
-                                sampling: ImageSampling::Linear,
-                                opacity,
-                                ..
-                            },
-                        ] = commands
-                            && *opacity > 0.
-                        {
-                            let Some(uploaded) = self.shared.prefetch_image(image) else {
-                                break;
-                            };
-                            if uploaded {
-                                budget.planner.record(Work::Image, started.elapsed());
-                                uploads += 1;
-                                self.counters.image_texture_creations += 1;
-                                self.counters.image_texture_uploads += 1;
-                            }
-                        }
-                        state.image_cursor += 1;
-                    }
+                    self.prefetch_resources(list, &mut state.resources, schedule, budget.planner);
                 }
                 Lane::Staging => {
                     self.trim_instance_staging(Some((schedule, budget.planner)));

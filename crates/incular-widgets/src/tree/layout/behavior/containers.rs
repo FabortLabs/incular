@@ -1053,6 +1053,9 @@ impl WidgetTree {
                     self.call_preview_layout(|| layout.layout(constraints, child_size))?;
                 let size = constraints.constrain(size);
                 if layout.reflows() && size != child_size {
+                    // The parent's input was the natural first pass, not
+                    // the final forced size retained on this child.
+                    self.note_measured(child);
                     self.layout_render(child, Constraints::tight(size))?;
                     self.set_layout_overflow(id, false);
                 } else {

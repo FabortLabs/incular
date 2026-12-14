@@ -1426,6 +1426,7 @@ impl WidgetTree {
             object: RenderObjectPayload::new(kind, layers),
             hit_index: std::cell::OnceCell::new(),
             measured: std::cell::Cell::new(false),
+            parent_reads: crate::render_box::ChildReads::ALL,
         });
         if let Some(insets) = insets {
             self.semantic_bounds_insets
@@ -1565,7 +1566,7 @@ impl WidgetTree {
         self.diagnostics.compositor_only_updates += 1;
     }
 
-    fn update_semantic_bounds_insets(
+    pub(super) fn update_semantic_bounds_insets(
         &mut self,
         render: RenderObjectId,
         insets: Option<EdgeInsets>,
@@ -1600,6 +1601,33 @@ impl WidgetTree {
                 .is_some_and(|&(target, _)| {
                     target != owner && self.is_inclusive_ancestor(owner, target)
                 })
+        });
+        self.apply_dirty_consumers(dirty);
+    }
+
+    // Callbacks may write a signal after layout. Drain only properties that
+    // can still be published this frame, never late builders or layout inputs.
+    pub(super) fn flush_visual_properties(&mut self, composite: bool) {
+        if !self.dependency_root.has_dirty_consumers() {
+            return;
+        }
+        let dirty = self.dependency_root.take_dirty_consumers_where(|consumer| {
+            let Some(&(id, InheritedDependencyKind::Render)) =
+                self.inherited_consumers.get(&consumer)
+            else {
+                return false;
+            };
+            let Some(element) = self.elements.get(id.0) else {
+                return false;
+            };
+            match element.widget.kind() {
+                WidgetKind::Colored { color, .. } => color.source().is_some(),
+                WidgetKind::Transform { transform, .. } => {
+                    composite && transform.source().is_some()
+                }
+                WidgetKind::Opacity { alpha, .. } => composite && alpha.source().is_some(),
+                _ => false,
+            }
         });
         self.apply_dirty_consumers(dirty);
     }
@@ -1646,6 +1674,9 @@ impl WidgetTree {
                     }
                 }
                 InheritedDependencyKind::Render => {
+                    if self.refresh_bound_property(id, render) {
+                        continue;
+                    }
                     let (widget, context) = {
                         let element = self.element_live(id, "inherited consumer must remain live");
                         (element.widget.clone(), element.render_context.clone())
@@ -5624,6 +5655,7 @@ impl WidgetTree {
                     #[cfg(debug_assertions)]
                     self.forget_flex_overflow(render_id);
                     self.forget_explicit_scrollbar(render_id);
+                    self.layout_checks.remove(&render_id);
                     self.render_measurements.get_mut().remove(&render_id);
                     if !self.precise_sliver_placements.is_empty() {
                         self.precise_sliver_placements.remove(&render_id);
@@ -6016,6 +6048,7 @@ impl WidgetTree {
             changed
         };
         if children_changed {
+            self.layout_checks.remove(&render);
             self.invalidate_child_hit_index(Some(render));
             // Descendant insertions/removals change dry results even before
             // the next layout pass (including lazy and global-key moves).

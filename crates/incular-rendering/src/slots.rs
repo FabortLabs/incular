@@ -1,4 +1,4 @@
-//! Slots: retained layers whose translation or opacity a renderer applies
+//! Slots: retained layers whose transform or opacity a renderer applies
 //! from a small table instead of reading it from the recorded commands.
 //!
 //! A [`crate::LayerTree`] promotes a transform layer that keeps moving, or an
@@ -12,13 +12,13 @@
 use std::num::NonZeroU64;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use incular_core::Offset;
 use incular_core::time::{Duration, Instant};
+use incular_core::{Offset, Transform};
 
 /// What a slot changes about the commands it brackets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SlotKind {
-    /// A transform layer whose content moves by [`SlotEntry::offset`].
+    /// A transform layer whose content moves by [`SlotTable::placement`].
     Translation,
     /// An opacity layer: the [`crate::PaintCommand::PushOpacity`] group that
     /// follows is composited with [`SlotEntry::opacity`] instead of its
@@ -67,20 +67,54 @@ impl SlotRevision {
 pub struct SlotTable {
     revision: SlotRevision,
     entries: Vec<SlotEntry>,
+    affines: Vec<Option<Transform>>,
     /// Animations by slot, parallel to `entries`; empty when none runs.
     animations: Vec<Option<SlotAnimation>>,
 }
 
 impl SlotTable {
     /// A table with a fresh revision. `entries[0]` must be the identity.
-    pub(crate) fn new(entries: Vec<SlotEntry>, animations: Vec<Option<SlotAnimation>>) -> Self {
+    pub(crate) fn new(
+        entries: Vec<SlotEntry>,
+        affines: Vec<Option<Transform>>,
+        animations: Vec<Option<SlotAnimation>>,
+    ) -> Self {
         debug_assert!(entries.first() == Some(&SlotEntry::IDENTITY));
         debug_assert!(animations.is_empty() || animations.len() == entries.len());
         Self {
             revision: SlotRevision::next(),
             entries,
+            affines,
             animations,
         }
+    }
+
+    /// World-space change since recording, including all enclosing slots.
+    /// Supply the entry sampled at the desired instant for animated offsets.
+    #[must_use]
+    pub fn placement(&self, slot: u32, entry: SlotEntry) -> Transform {
+        if let Some(affine) = self.affine(slot) {
+            if self.animation(slot).is_none() {
+                return affine;
+            }
+            let [a, b, c, d, ..] = affine.coefficients();
+            return Transform::from_coefficients([
+                a,
+                b,
+                c,
+                d,
+                f64::from(entry.offset.x),
+                f64::from(entry.offset.y),
+            ]);
+        }
+        Transform::translation(entry.offset)
+    }
+
+    /// Exact recorded-to-current change for a general transform slot.
+    /// None for slots which only translate or fade.
+    #[must_use]
+    pub fn affine(&self, slot: u32) -> Option<Transform> {
+        self.affines.get(slot as usize).copied().flatten()
     }
 
     /// Identity of these entries.
@@ -127,6 +161,24 @@ impl SlotTable {
             .flatten()
             .map(|animation| animation.timing.end())
             .max()
+    }
+
+    /// Next useful presentation for an independently driven scene. Sleep
+    /// through gaps, but never skip an endpoint (including a delayed jump).
+    #[must_use]
+    pub fn next_animation_tick(&self, now: Instant, cadence: Duration) -> Option<Instant> {
+        self.animations
+            .iter()
+            .flatten()
+            .filter_map(|animation| {
+                let timing = animation.timing;
+                let end = timing.end();
+                (end > now).then(|| {
+                    let start = now.max(timing.start);
+                    start + cadence.min(end.saturating_duration_since(start))
+                })
+            })
+            .min()
     }
 
     /// Whether some slot still changes after `now`, so a frame drawn at

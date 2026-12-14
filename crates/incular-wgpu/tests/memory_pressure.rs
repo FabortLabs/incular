@@ -145,6 +145,21 @@ fn pressure_releases_shared_and_window_caches_but_preserves_in_flight_images() {
     assert!(frame(&mut gpu, &list) == expected);
     assert_ne!(shared.image_resource_identity(image.id()).unwrap(), id);
     assert!(gpu.counters().glyphs_rasterized > before.glyphs_rasterized);
+    for cap in [0, 4096, 1 << 20, 64 << 20] {
+        assert!(shared.set_cache_budget(cap, [&mut gpu]));
+        for _ in 0..2 {
+            assert!(
+                frame(&mut gpu, &list) == expected,
+                "lost pixels under {cap} cap"
+            );
+            let usage = shared.cache_usage();
+            assert!(
+                usage.shared_bytes.iter().sum::<u64>() + usage.view_bytes <= usage.available,
+                "{usage:?}"
+            );
+        }
+        eprintln!("mixed scene {cap}: {:?}", shared.cache_usage());
+    }
     assert!(pending.read_rgba8().unwrap().rgba8 == expected_capture);
     assert!(frame(&mut gpu, &list) == expected);
     drop(gpu);
@@ -241,6 +256,68 @@ fn pressure_resets_adaptive_image_growth_and_allows_relearning() {
     assert_eq!(shared.diagnostics().shared_image_resources, 256);
     assert!(frame(&mut gpu, &list) == expected);
     assert_eq!(shared.diagnostics().shared_image_resources, 257);
+}
+
+#[test]
+fn one_device_grant_survives_two_views_pressure_and_recovery() {
+    let Some(mut first) = renderer() else { return };
+    let shared = first.shared_context();
+    let mut second =
+        pollster::block_on(WgpuRenderer::new_headless_with_shared(shared.clone())).unwrap();
+    second.resize(PhysicalSize::new(256, 128));
+    const LIMIT: u64 = 16 << 20;
+    let mut list = text();
+    let image = ImageHandle::from_rgba8(256, 256, [50, 100, 150, 255].repeat(256 * 256)).unwrap();
+    list.push(PaintCommand::Image {
+        image: image.clone(),
+        source: rect(0., 0., 256., 256.),
+        destination: rect(120., 0., 100., 100.),
+        sampling: ImageSampling::LinearMipmap,
+        is_anti_alias: false,
+        opacity: 1.,
+    });
+    let expected = frame(&mut first, &list);
+    assert!(frame(&mut second, &list) == expected);
+    let identity = shared.image_resource_identity(image.id());
+    assert!(identity.is_some());
+    assert!(!shared.set_cache_budget(0, [&mut first]));
+    assert_eq!(shared.image_resource_identity(image.id()), identity);
+    assert!(shared.set_cache_budget(LIMIT, [&mut first, &mut second]));
+    let warm = shared.cache_usage();
+    assert_eq!(warm.views, 2);
+    assert_eq!(warm.shared_bytes[0], 256 * 256 * 4);
+    let before = first.counters().image_texture_uploads;
+    for _ in 0..64 {
+        assert!(frame(&mut first, &list) == expected);
+    }
+    let hot = first.view_cache_usage().0;
+    let idle = second.view_cache_usage().0;
+    assert!(hot > idle && hot <= 2 * idle + 1, "hot={hot} idle={idle}");
+    assert!(hot + idle <= LIMIT / 2);
+    eprintln!("hot={hot} idle={idle}");
+    assert_eq!(before, first.counters().image_texture_uploads);
+    assert_eq!(shared.image_resource_identity(image.id()), identity);
+    assert!(frame(&mut second, &list) == expected);
+    assert!(shared.trim_memory_pressure([&mut first, &mut second]));
+    assert_eq!(shared.cache_usage().available, LIMIT / 4);
+    assert_eq!(shared.cache_usage().view_bytes, 0);
+    assert!(frame(&mut second, &list) == expected);
+    let id = shared.image_resource_identity(image.id()).unwrap();
+    let after_warning = second.counters().glyphs_rasterized;
+    for _ in 0..127 {
+        assert!(frame(&mut first, &list) == expected);
+    }
+    assert_eq!(shared.cache_usage().available, LIMIT / 2);
+    assert_eq!(after_warning, first.counters().glyphs_rasterized);
+    assert_eq!(shared.image_resource_identity(image.id()), Some(id));
+    drop(second);
+    assert_eq!(shared.cache_usage().views, 1);
+    assert!(shared.set_cache_budget(0, [&mut first]));
+    assert!(frame(&mut first, &list) == expected);
+    let disabled = shared.cache_usage();
+    assert_eq!(disabled.shared_bytes, [0; 4]);
+    assert_eq!(disabled.view_bytes, 0);
+    eprintln!("two views {warm:?} disabled {disabled:?}");
 }
 
 #[test]

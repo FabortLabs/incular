@@ -69,7 +69,7 @@ use std::{
     },
 };
 
-use image::ImageDecoder as _;
+use image::ImageDecoder;
 use incular_config::{Locale, TextDirection};
 use incular_core::{IdGenerator, Size};
 use lru::LruCache;
@@ -548,16 +548,30 @@ impl ImageProvider for MemoryImage {
         options: ImageResizeOptions,
     ) -> ImageStream {
         let options = options.physical(config);
-        if self.bytes.starts_with(&[0xff, 0xd8]) {
-            if let Some(stream) = self.resolve_cached(config, Some(options)) {
-                return stream;
-            }
-            if let Some(result) = thumbnail::thumbnail(&self.bytes, &ImageSource::Memory, options) {
+        if let Some(stream) = self.resolve_cached(config, Some(options)) {
+            return stream;
+        }
+        // A warm full-size source already has the exact pixels needed for
+        // ordinary filtering. JPEG's reduced IDCT deliberately differs.
+        if let Some(raw) = self.resolve_cached(config, None)
+            && let ImageLoadState::Ready(image) = raw.state()
+        {
+            if let Some(result) = thumbnail::jpeg(&self.bytes, &ImageSource::Memory, options) {
                 return self.publish(result, Some(options));
             }
+            let result = options.resize(image.clone(), &ImageConfiguration::empty());
+            if result
+                .as_ref()
+                .is_ok_and(|resized| resized.id() == image.id())
+            {
+                return raw;
+            }
+            return self.publish(result, Some(options));
         }
-        self.resolve(config)
-            .map_image(move |frame| options.resize(frame, &ImageConfiguration::empty()))
+        self.publish(
+            ImageHandle::decode_variant(&self.bytes, ImageSource::Memory, Some(options)),
+            Some(options),
+        )
     }
 
     fn resolve(&self, config: &ImageConfiguration) -> ImageStream {
@@ -575,7 +589,9 @@ impl ImageProvider for MemoryImage {
                 self.bytes.clone(),
                 resize.map(|options| options.physical(config)),
             );
-            let image = slot.get()?.borrow_mut().images.get(&key)?.0.clone();
+            let mut store = slot.get()?.borrow_mut();
+            let image = store.images.get(&key)?.0.clone();
+            store.hits += 1;
             Some(
                 ImageStream::ready(image.with_scale(self.image_scale()))
                     .with_debug_label(self.source_label()),
@@ -1001,6 +1017,14 @@ impl ImageHandle {
     }
 
     fn decode(bytes: &[u8], source: ImageSource) -> Result<Self, ImageError> {
+        Self::decode_native(bytes, source, None)
+    }
+
+    fn decode_native(
+        bytes: &[u8],
+        source: ImageSource,
+        resize: Option<ImageResizeOptions>,
+    ) -> Result<Self, ImageError> {
         // One bounded decoder for the whole decode. Finite policy limits
         // apply from the first construction: dimensions are read from that
         // same instance, the RGBA output gate runs on them, and the pixel
@@ -1032,6 +1056,36 @@ impl ImageHandle {
         output_budget
             .reserve(native_bytes)
             .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
+        // Some codecs (including WebP and progressive JPEG) require
+        // full native scratch. Sample it directly, without first widening
+        // every RGB/gray pixel into a second, full-size RGBA allocation.
+        if let Some(options) = resize
+            && let Some(target) = thumbnail::reduced_target((width, height), options)
+            && matches!(
+                decoder.color_type(),
+                image::ColorType::Rgb8 | image::ColorType::L8 | image::ColorType::La8
+            )
+        {
+            let channels = usize::from(decoder.color_type().bytes_per_pixel());
+            let mut pixels = vec![0; native_bytes as usize];
+            decoder
+                .read_image(&mut pixels)
+                .map_err(|error| Self::map_decode_error(error, width, height))?;
+            return Self::ready(
+                source,
+                thumbnail::sample_native(&pixels, (width, height), target, channels)?,
+            );
+        }
+        let image = Self::decode_full(decoder, source)?;
+        match resize {
+            Some(options) => options.resize(image, &ImageConfiguration::empty()),
+            None => Ok(image),
+        }
+    }
+
+    fn decode_full(decoder: impl ImageDecoder, source: ImageSource) -> Result<Self, ImageError> {
+        let (width, height) = decoder.dimensions();
+        let native_bytes = decoder.total_bytes();
         if decoder.color_type() == image::ColorType::Rgba8 {
             // read_image fills exactly total_bytes() in the decoder's native
             // format. For RGBA8 that is already the published pixel layout.
@@ -1352,6 +1406,7 @@ impl ImageCache {
 // providers use one admission policy. Charge the encoded key on every
 // variant, even when several keys happen to share an allocation.
 struct DecodedLru<K> {
+    hits: u64,
     limits: ImageCacheLimits,
     images: LruCache<K, (ImageHandle, usize)>,
     resident_bytes: usize,
@@ -1361,6 +1416,7 @@ impl<K: Eq + std::hash::Hash> DecodedLru<K> {
     fn new(limits: ImageCacheLimits) -> Self {
         Self {
             limits,
+            hits: 0,
             images: LruCache::unbounded(),
             resident_bytes: 0,
         }
@@ -1407,4 +1463,30 @@ impl<K: Eq + std::hash::Hash> DecodedLru<K> {
         }
         evictions
     }
+}
+
+/// Current UI thread's decoded bundle/file and encoded-memory caches:
+/// (charged bytes, cumulative hits, configured maximum) for each owner.
+#[doc(hidden)]
+pub fn provider_samples() -> [(usize, u64, usize); 2] {
+    [
+        shared_bundle_image_cache().sample(),
+        with_memory_provider_cache(|cache| {
+            (
+                cache.resident_bytes,
+                cache.hits,
+                ImageCacheLimits::default().max_bytes,
+            )
+        }),
+    ]
+}
+
+/// Host admission grants; does not affect application-created ImageCaches.
+#[doc(hidden)]
+pub fn grant_provider_bytes(bundle: usize, memory: usize) {
+    shared_bundle_image_cache().grant(bundle);
+    with_memory_provider_cache(|cache| {
+        cache.limits.max_bytes = memory;
+        cache.evict_excess();
+    });
 }

@@ -3,6 +3,7 @@
 use super::*;
 
 mod behavior;
+pub(super) mod dependencies;
 mod dry_baseline;
 pub(super) mod flex_measure;
 mod intrinsics;
@@ -571,15 +572,89 @@ impl WidgetTree {
     }
 
     pub fn layout(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+        self.layout_pass(constraints, false)
+    }
+
+    /// The runtime may reuse geometry, unlike an explicit layout request
+    /// (which must still profile cached nodes). Poll externally owned sources
+    /// in their normal order and only once, including on a dirty frame.
+    #[doc(hidden)]
+    pub fn layout_for_frame(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+        let mut polled = false;
+        if self.can_retain_frame_layout(constraints) {
+            self.refresh_text_fields();
+            self.refresh_sliver_ranges();
+            self.refresh_advanced_scroll_ranges();
+            polled = true;
+            if self.root_layout_is_current(constraints) {
+                self.diagnostics.layout_cache_hits += 1;
+                self.refresh_focus_geometry(false);
+                return Ok(());
+            }
+        }
+        let _span = tracing::info_span!("incular.layout").entered();
+        self.layout_pass(constraints, polled)
+    }
+
+    fn root_layout_is_current(&self, constraints: Constraints) -> bool {
+        self.pending_layout_boundaries.is_empty()
+            && self
+                .root
+                .and_then(|id| self.render_id(id))
+                .and_then(|id| self.renders.get(id.0))
+                .is_some_and(|node| {
+                    node.constraints == Some(constraints)
+                        && !node.dirty.contains(DirtyFlags::LAYOUT)
+                })
+    }
+
+    fn can_retain_frame_layout(&self, constraints: Constraints) -> bool {
+        // Even an otherwise clean tree can owe a retirement, a portal
+        // placement, or a notification. Do not consume any of those queues
+        // speculatively. Revision cells belong to individual builders;
+        // another window may have consumed the thread-wide wakeup.
+        let tracked = &self.tracked;
+        self.root_layout_is_current(constraints)
+            && !self.debug_profile_layouts_enabled()
+            && self.departures.done.borrow().is_empty()
+            && !self.dependency_root.has_dirty_consumers()
+            && tracked.pending_static_scope_updates.is_empty()
+            && !self.has_pending_application_fonts()
+            && self.automatic_keep_alives.is_empty()
+            && !tracked.stateful_revisions_stale
+            && tracked.stateful_revisions_resets == super::layout_builder_resets()
+            && tracked
+                .stateful_revisions
+                .iter()
+                .all(|entry| entry.revision.get() == entry.seen)
+            && self.preview_layout_reports.is_empty()
+            && self.pending_preview_error_cards.is_empty()
+            && tracked.transient_portals.is_empty()
+            && self.overlay_portal_leases.is_empty()
+            && self.transient_placements.is_empty()
+            && self.native_transient_presentations.is_empty()
+            && self.view_space_overlay_roots.is_empty()
+            && self.projected_view_overlay_roots.is_empty()
+            && self.layout_overlay_popups.is_empty()
+            && self.rendered_overlay_spaces.is_empty()
+            && self.measured_overlay_slots.is_empty()
+            && self.global_keys.parked.is_empty()
+            && self.retiring_image_streams.is_empty()
+            && (!cfg!(debug_assertions) || tracked.raw_scrollbars.is_empty())
+            && tracked.selection_boundaries.is_empty()
+            && !tracked.notification_subscriptions_dirty
+    }
+
+    fn layout_pass(&mut self, constraints: Constraints, polled: bool) -> Result<(), TreeError> {
         let demand_before_layout = self.painter_semantics_revision();
-        let result = self.layout_transaction(constraints).and_then(|()| {
+        let result = self.layout_transaction(constraints, polled).and_then(|()| {
             // A LayoutBuilder can mount or remove a debugger after an
             // earlier painter sibling was laid out. Flush the demand-driven
             // invalidation before publishing or painting this frame.
             if demand_before_layout != self.painter_semantics_revision()
                 && self.has_dirty_dependencies()
             {
-                self.layout_transaction(constraints)?;
+                self.layout_transaction(constraints, false)?;
             }
             Ok(())
         });
@@ -590,7 +665,11 @@ impl WidgetTree {
         result
     }
 
-    fn layout_transaction(&mut self, constraints: Constraints) -> Result<(), TreeError> {
+    fn layout_transaction(
+        &mut self,
+        constraints: Constraints,
+        polled: bool,
+    ) -> Result<(), TreeError> {
         let _phase_guard = self.guard_phase_root(FramePhase::Layout);
         // Exits that settled since the last frame leave the tree first.
         self.finish_departures();
@@ -601,11 +680,15 @@ impl WidgetTree {
         self.apply_inherited_invalidations();
         self.refresh_static_scope_updates()?;
         self.refresh_application_fonts();
-        self.refresh_text_fields();
+        if !polled {
+            self.refresh_text_fields();
+        }
         self.apply_automatic_keep_alive_changes();
         self.refresh_stateful_layout_builders(true)?;
-        self.refresh_sliver_ranges();
-        self.refresh_advanced_scroll_ranges();
+        if !polled {
+            self.refresh_sliver_ranges();
+            self.refresh_advanced_scroll_ranges();
+        }
         self.preview_layout_reports.clear();
         for element in std::mem::take(&mut self.pending_preview_error_cards) {
             if let Some(node) = self.elements.get_mut(element.0)
@@ -716,7 +799,7 @@ impl WidgetTree {
             }
             let node = self.render_live(id, "relayout boundary must remain live");
             let after = parent_visible_layout(node);
-            if after != before
+            if crate::render_box::ChildReads::ALL.changed(before, after)
                 && let Some(parent) = node.parent
             {
                 match child_layout_use(self.render_live(parent, "boundary parent must remain live"))
@@ -729,6 +812,15 @@ impl WidgetTree {
                         continue;
                     }
                     ChildLayoutUse::Baselines if after.1 == before.1 => continue,
+                    ChildLayoutUse::Geometry
+                        if dependencies::reads(
+                            self.render_live(parent, "boundary parent"),
+                            node,
+                        )
+                        .is_some_and(|mask| !mask.changed(before, after)) =>
+                    {
+                        continue;
+                    }
                     _ => {}
                 }
                 self.mark_render_dirty(parent, DirtyFlags::LAYOUT, true);
@@ -750,24 +842,13 @@ impl WidgetTree {
         };
         let tight =
             bounds.min_width() == bounds.max_width() && bounds.min_height() == bounds.max_height();
-        if node.parked
-            || (!tight
-                && fixed_alignment(node).is_none()
-                && matches!(
+        !node.parked
+            && (tight
+                || fixed_alignment(node).is_some()
+                || !matches!(
                     child_layout_use(self.render_live(parent, "layout parent must remain live")),
                     ChildLayoutUse::Geometry
                 ))
-        {
-            return false;
-        }
-        let mut current = node.parent;
-        while let Some(ancestor) = current.and_then(|id| self.renders.get(id.0)) {
-            if ancestor.measured.get() {
-                return false;
-            }
-            current = ancestor.parent;
-        }
-        true
     }
 
     /// Records that a probe read `id`'s measurements, which its next
@@ -3180,18 +3261,27 @@ impl WidgetTree {
         let mut current = Some(id);
         // Whether a probe read a node on the path: its reader may sit above
         // any boundary, so the request then goes all the way up.
-        let mut path_measured = false;
+        // A check records a tentative layout mark, never a direct one.
+        // An opaque edge restores ordinary propagation above that point.
+        let mut check_child = None;
         // Which requests may stop at a relayout boundary
         // (`stops_at_relayout_boundary`).
-        let bounded = self
-            .renders
-            .get(id.0)
-            .is_some_and(stops_at_relayout_boundary);
+        let bounded = needs_layout
+            && propagate_layout
+            && self
+                .renders
+                .get(id.0)
+                .is_some_and(stops_at_relayout_boundary)
+            && !self.measurement_on_path(id);
         while let Some(render) = current {
             if needs_layout {
                 self.render_measurements.get_mut().remove(&render);
                 if let Some(node) = self.renders.get(render.0) {
-                    path_measured |= node.measured.replace(false);
+                    node.measured.set(false);
+                }
+                let checked = self.record_check(render, check_child);
+                if render != id && !checked {
+                    check_child = None;
                 }
             }
             let deferred_popup = propagate_layout && needs_layout && self.is_deferred_popup(render);
@@ -3229,14 +3319,12 @@ impl WidgetTree {
                 self.pending_layout_boundaries.insert(render);
                 break;
             }
-            if bounded
-                && propagate_layout
-                && needs_layout
-                && !path_measured
-                && self.is_relayout_boundary(render)
-            {
+            if bounded && self.is_relayout_boundary(render) {
                 self.pending_layout_boundaries.insert(render);
                 break;
+            }
+            if bounded && (render == id || check_child.is_some()) {
+                check_child = Some(render);
             }
             let node = self.render_live(render, "dirty propagation render must remain live");
             current = if propagate_layout && needs_layout {
@@ -3475,6 +3563,9 @@ impl WidgetTree {
         constraints: Constraints,
     ) -> Result<(), TreeError> {
         let _node_guard = self.guard_render(FramePhase::Layout, id, Some(constraints));
+        if !self.layout_checks.is_empty() {
+            self.validate_layout_inputs(id, constraints)?;
+        }
         let node = self.render_live(id, "layout render must remain live");
         #[cfg(debug_assertions)]
         self.validate_parent_data_owner(id, node)?;
@@ -3599,6 +3690,9 @@ impl WidgetTree {
                 node.object.layers.has_box_semantic_clip(&kind),
             )
         };
+        if !self.layout_checks.is_empty() {
+            self.layout_checks.remove(&id);
+        }
         if !self.pending_layout_boundaries.is_empty() {
             self.pending_layout_boundaries.remove(&id);
         }
@@ -3929,7 +4023,14 @@ fn child_layout_use(parent: &RenderNode) -> ChildLayoutUse {
 
 /// What a parent reads from a laid-out child under unchanged constraints.
 fn parent_visible_layout(node: &RenderNode) -> (Size, (Option<f32>, Option<f32>)) {
-    (node.size, node.shifted_baseline_metrics(0.))
+    use incular_text::TextBaseline::{Alphabetic, Ideographic};
+    (
+        node.size,
+        (
+            node.selected_baseline(Alphabetic),
+            node.selected_baseline(Ideographic),
+        ),
+    )
 }
 
 /// Whether a layout request from `node` may stop at the nearest relayout
@@ -3959,7 +4060,9 @@ fn stops_at_relayout_boundary(node: &RenderNode) -> bool {
     }
     matches!(
         kind,
-        RenderKind::Flex { .. }
+        RenderKind::CustomLayout {
+            delegate: crate::custom_layout::CustomLayoutDelegate::RenderBox(_)
+        } | RenderKind::Flex { .. }
             | RenderKind::Wrap { .. }
             | RenderKind::ListBody { .. }
             | RenderKind::AspectRatio { .. }

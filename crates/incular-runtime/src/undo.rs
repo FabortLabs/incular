@@ -1,8 +1,8 @@
 //! Retained undo/redo state for editable text.
 //!
 //! The controller owns history independently from any widget element. It
-//! observes the authoritative `TextEditingController`, stores compact
-//! text deltas with the selection of each prior value, and exposes availability through the
+//! observes the authoritative `TextEditingController`, stores persistent
+//! rope snapshots with each prior selection, and exposes availability through the
 //! runtime's `Signal` type so only consumers that read history state rebuild.
 //!
 //! The standalone controller records committed text changes immediately.
@@ -31,7 +31,7 @@
 
 use crate::Signal;
 use incular_core::time::Instant;
-use incular_text::{ComposingRange, TextEditingController, TextEditingValue, TextSelection};
+use incular_text::{EditingSnapshot, TextEditingController};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -46,82 +46,26 @@ pub struct UndoHistoryState {
     pub can_redo: bool,
 }
 
-/// A compact delta that turns the value *after* it back into the value before
-/// it: `before.text = after.text[..start] + replaced + after.text[start +
-/// inserted_len..]`, with the selection and composing range of `before`.
-struct Step {
-    start: usize,
-    replaced: Box<str>,
-    inserted_len: usize,
-    selection: TextSelection,
-    composing: Option<ComposingRange>,
-}
-
-impl Step {
-    /// Builds the step that turns `after` back into `before`.
-    fn between(before: &TextEditingValue, after: &TextEditingValue) -> Self {
-        let (a, b) = (before.text.as_str(), after.text.as_str());
-        let mut prefix = a
-            .bytes()
-            .zip(b.bytes())
-            .take_while(|(left, right)| left == right)
-            .count();
-        while !(a.is_char_boundary(prefix) && b.is_char_boundary(prefix)) {
-            prefix -= 1;
-        }
-        let limit = a.len().min(b.len()) - prefix;
-        let mut suffix = a
-            .bytes()
-            .rev()
-            .zip(b.bytes().rev())
-            .take(limit)
-            .take_while(|(left, right)| left == right)
-            .count();
-        while !(a.is_char_boundary(a.len() - suffix) && b.is_char_boundary(b.len() - suffix)) {
-            suffix -= 1;
-        }
-        Self {
-            start: prefix,
-            replaced: a[prefix..a.len() - suffix].into(),
-            inserted_len: b.len() - suffix - prefix,
-            selection: before.selection,
-            composing: before.composing,
-        }
-    }
-
-    /// Reconstructs the value before this step from the value after it.
-    fn revert(&self, after: &TextEditingValue) -> TextEditingValue {
-        let text = &after.text;
-        let tail = &text[self.start + self.inserted_len..];
-        let mut out = String::with_capacity(self.start + self.replaced.len() + tail.len());
-        out.push_str(&text[..self.start]);
-        out.push_str(&self.replaced);
-        out.push_str(tail);
-        TextEditingValue {
-            text: out,
-            selection: self.selection,
-            composing: self.composing,
-        }
-    }
-}
-
+// Each entry holds an independent root, not a flattened value or a delta
+// against its neighbour. Unchanged subtrees are shared across the current
+// value, pending group and both stacks.
 struct History {
-    current: TextEditingValue,
-    undo: VecDeque<Step>,
-    redo: VecDeque<Step>,
+    current: EditingSnapshot,
+    undo: VecDeque<EditingSnapshot>,
+    redo: VecDeque<EditingSnapshot>,
     max_entries: usize,
     grouped: Option<Box<GroupedHistory>>,
 }
 
 struct GroupedHistory {
     clock: Instant,
-    pending: Option<(Instant, TextEditingValue)>,
+    pending: Option<(Instant, EditingSnapshot)>,
     seeded: bool,
     android: bool,
 }
 
 impl History {
-    fn schedule_group(&mut self, value: &TextEditingValue, has_selection: bool) {
+    fn schedule_group(&mut self, value: &EditingSnapshot, has_selection: bool) {
         let group = self.grouped.as_mut().expect("grouped history");
         if !has_selection {
             return;
@@ -141,7 +85,7 @@ impl History {
         }
         let composing = if group.android { None } else { value.composing };
         if previous
-            .is_some_and(|previous| previous.text == value.text && previous.composing == composing)
+            .is_some_and(|previous| previous.same_text(value) && previous.composing == composing)
         {
             return;
         }
@@ -179,16 +123,16 @@ impl History {
         true
     }
 
-    fn push_value(&mut self, next: TextEditingValue) {
+    fn push_value(&mut self, next: EditingSnapshot) {
         let previous = std::mem::replace(&mut self.current, next);
         if self.max_entries > 0 {
-            self.undo.push_back(Step::between(&previous, &self.current));
+            self.undo.push_back(previous);
             trim_history(&mut self.undo, self.max_entries);
         }
         self.redo.clear();
     }
 
-    fn reset(&mut self, value: TextEditingValue) {
+    fn reset(&mut self, value: EditingSnapshot) {
         self.current = value;
         self.undo.clear();
         self.redo.clear();
@@ -198,25 +142,15 @@ impl History {
         }
     }
 
-    /// Adopts `value` as current without creating a step. Only the top undo
-    /// and redo steps are expressed relative to current, so when the text
-    /// changes they are rebased onto the new text.
-    fn absorb(&mut self, value: TextEditingValue) {
-        if self.current.text != value.text {
-            for stack in [&mut self.undo, &mut self.redo] {
-                if let Some(top) = stack.back_mut() {
-                    let target = top.revert(&self.current);
-                    *top = Step::between(&target, &value);
-                }
-            }
-        }
+    // Independent roots remain valid across reentrant edits; no rebasing.
+    fn absorb(&mut self, value: EditingSnapshot) {
         self.current = value;
     }
 }
 
 const DEFAULT_MAX_ENTRIES: usize = 100;
 
-fn trim_history(entries: &mut VecDeque<Step>, max_entries: usize) {
+fn trim_history(entries: &mut VecDeque<EditingSnapshot>, max_entries: usize) {
     while entries.len() > max_entries {
         entries.pop_front();
     }
@@ -263,9 +197,8 @@ impl Inner {
         }
     }
 
-    /// Records a committed value borrowed from the editor. Returns `true` when
-    /// availability changed; the caller syncs it after the editor borrow ends.
-    fn record(&self, value: &TextEditingValue) -> bool {
+    /// Records the latest snapshot. Returns whether availability needs syncing.
+    fn record(&self, value: &EditingSnapshot) -> bool {
         // Restoration is a baseline, not an edit: rebaseline instead of
         // recording an undo step when the generation changed.
         let generation = self.editor.restoration_generation();
@@ -284,9 +217,7 @@ impl Inner {
             history.schedule_group(value, self.editor.selection_if_set().is_some());
             return false;
         }
-        if history.current == *value {
-            false
-        } else if history.current.text == value.text {
+        if history.current.same_text(value) {
             // Selection/caret changes are part of the current editing
             // state, but should not create an undo step by themselves.
             history.current.selection = value.selection;
@@ -298,7 +229,7 @@ impl Inner {
         }
     }
 
-    fn apply_history_value(&self, value: TextEditingValue) {
+    fn apply_history_value(&self, value: EditingSnapshot) {
         struct RestorePrevious<'a> {
             inner: &'a Inner,
             previous: bool,
@@ -307,7 +238,7 @@ impl Inner {
 
         impl Drop for RestorePrevious<'_> {
             fn drop(&mut self) {
-                let value = self.inner.editor.value();
+                let value = self.inner.editor.snapshot();
                 self.inner.history.borrow_mut().absorb(value);
                 self.inner.applying.set(self.previous);
                 if self.completed {
@@ -322,7 +253,7 @@ impl Inner {
             previous,
             completed: false,
         };
-        self.editor.set_value(value);
+        self.editor.set_snapshot(value);
         guard.completed = true;
     }
 }
@@ -376,17 +307,15 @@ impl UndoHistoryController {
     }
 
     fn with_grouping(editor: TextEditingController, grouped: Option<Box<GroupedHistory>>) -> Self {
-        let initial = editor.value();
+        let initial = editor.snapshot();
         let inner = Rc::new_cyclic(|weak: &Weak<Inner>| {
             let listener = {
                 let weak = weak.clone();
-                editor.add_listener(move |_| {
-                    if let Some(inner) = weak.upgrade() {
-                        // Sync after the borrow ends so a listener that edits
-                        // the editor cannot conflict with it.
-                        if inner.editor.with_value(|value| inner.record(value)) {
-                            inner.sync_state();
-                        }
+                editor.add_snapshot_listener(move || {
+                    if let Some(inner) = weak.upgrade()
+                        && inner.record(&inner.editor.snapshot())
+                    {
+                        inner.sync_state();
                     }
                 })
             };
@@ -406,7 +335,7 @@ impl UndoHistoryController {
                 listener,
             }
         });
-        editor.with_value(|value| inner.record(value));
+        inner.record(&editor.snapshot());
         Self { inner }
     }
 
@@ -532,13 +461,12 @@ impl UndoHistoryController {
                     return true;
                 }
             }
-            let Some(step) = history.undo.pop_back() else {
+            let Some(target) = history.undo.pop_back() else {
                 return false;
             };
-            let target = step.revert(&history.current);
             let current = std::mem::replace(&mut history.current, target.clone());
             if history.max_entries > 0 {
-                history.redo.push_back(Step::between(&current, &target));
+                history.redo.push_back(current);
                 let max_entries = history.max_entries;
                 trim_history(&mut history.redo, max_entries);
             }
@@ -553,13 +481,12 @@ impl UndoHistoryController {
     pub fn redo(&self) -> bool {
         let target = {
             let mut history = self.inner.history.borrow_mut();
-            let Some(step) = history.redo.pop_back() else {
+            let Some(target) = history.redo.pop_back() else {
                 return false;
             };
-            let target = step.revert(&history.current);
             let current = std::mem::replace(&mut history.current, target.clone());
             if history.max_entries > 0 {
-                history.undo.push_back(Step::between(&current, &target));
+                history.undo.push_back(current);
                 let max_entries = history.max_entries;
                 trim_history(&mut history.undo, max_entries);
             }
@@ -574,7 +501,7 @@ impl UndoHistoryController {
         self.inner
             .history
             .borrow_mut()
-            .reset(self.inner.editor.value());
+            .reset(self.inner.editor.snapshot());
         self.inner.sync_state();
     }
 }

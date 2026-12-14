@@ -327,6 +327,7 @@ pub mod prelude {
         WidgetSpan, lerp_font_variations,
     };
     pub use incular_widgets::ModalBarrier as ModalBarrierWidget;
+    pub use incular_widgets::Property;
     pub use incular_widgets::UndoHistoryController as WidgetUndoHistoryController;
     pub use incular_widgets::extensions::ExternalDropTarget;
     pub use incular_widgets::{
