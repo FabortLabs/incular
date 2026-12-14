@@ -103,6 +103,8 @@ pub struct WgpuRenderer {
     pub(super) gradient_sampler: wgpu::Sampler,
     pub(super) gradient_cache: RendererImageCache<GradientResourceKey, Arc<SharedGpuGradient>>,
     pub(super) solid_gradient: GpuGradient,
+    #[cfg(not(incular_d3d11))]
+    pub(super) opacity_ramp: GpuGradient,
     pub(super) atlas_bind_group_layout: wgpu::BindGroupLayout,
     pub(super) atlas_sampler: wgpu::Sampler,
     pub(super) image_bind_group_layout: wgpu::BindGroupLayout,
@@ -523,6 +525,8 @@ impl WgpuRenderer {
             gradient_sampler: pipelines.gradient_sampler.clone(),
             gradient_cache: RendererImageCache::new(),
             solid_gradient: pipelines.solid_gradient.clone(),
+            #[cfg(not(incular_d3d11))]
+            opacity_ramp: pipelines.opacity_ramp.clone(),
             atlas_bind_group_layout: pipelines.atlas_bind_group_layout.clone(),
             atlas_sampler: pipelines.atlas_sampler.clone(),
             image_bind_group_layout: pipelines.image_bind_group_layout.clone(),

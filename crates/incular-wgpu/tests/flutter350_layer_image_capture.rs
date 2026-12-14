@@ -378,6 +378,11 @@ fn retained_opacity_rasterizes_only_live_sources_and_bypasses_full_alpha_isolati
             rect,
             color: Color::BLACK,
         });
+        // Keep this a source lifetime test rather than a disjoint fold.
+        list.push(PaintCommand::Rect {
+            rect,
+            color: Color::BLACK,
+        });
         tree.create_picture(list, rect)
     };
     let raster = |renderer: &mut WgpuRenderer, tree: &mut LayerTree| {
