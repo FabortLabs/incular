@@ -763,7 +763,7 @@ impl RenderLayers {
             } => {
                 let alpha = controller
                     .as_ref()
-                    .map_or(*alpha, |controller| controller.opacity());
+                    .map_or_else(|| alpha.current(), |controller| controller.opacity());
                 let alpha = incular_rendering::flutter_layer_opacity(alpha);
                 let layer = (alpha > 0.).then(|| {
                     let layer = compositor.create_opacity(alpha);

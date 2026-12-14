@@ -1923,8 +1923,11 @@ impl crate::dx::transition::Transitionable for Positioned {
 
 impl crate::dx::transition::Transitionable for Opacity {
     fn into_transitioning(self, transition: Transition) -> Widget {
+        if self.alpha.source().is_some() {
+            return self.into();
+        }
         AnimatedOpacity {
-            opacity: self.alpha,
+            opacity: self.alpha.current(),
             child: self.child,
             timing: ImplicitTiming::from_transition(transition, Channel::Opacity),
             always_include_semantics: self.always_include_semantics,

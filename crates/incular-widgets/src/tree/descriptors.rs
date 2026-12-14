@@ -3151,7 +3151,7 @@ impl From<EditableText> for Widget {
 /// other alpha keeps them exposed. Use `Visibility` to remove input too.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Opacity {
-    pub(crate) alpha: f32,
+    pub(crate) alpha: crate::Property<f32>,
     pub(crate) controller: Option<OpacityController>,
     pub(crate) always_include_semantics: bool,
     pub(crate) child: Widget,
@@ -3160,16 +3160,26 @@ impl Opacity {
     #[must_use]
     pub fn new(alpha: f32, child: impl Into<Widget>) -> Self {
         Self {
-            alpha: normalize_opacity(alpha),
+            alpha: normalize_opacity(alpha).into(),
             controller: None,
             always_include_semantics: false,
             child: child.into(),
         }
     }
+    /// Drives the retained layer from a signal in the range 0..=1.
+    /// Values use the same normalization and byte rounding as static opacity.
+    /// Calling `alpha` or `controller` replaces the binding.
+    #[must_use]
+    pub fn bound(alpha: impl Into<crate::Property<f32>>, child: impl Into<Widget>) -> Self {
+        Self {
+            alpha: alpha.into(),
+            ..Self::new(1., child)
+        }
+    }
     #[must_use]
     pub fn controlled(controller: OpacityController, child: impl Into<Widget>) -> Self {
         Self {
-            alpha: controller.opacity(),
+            alpha: controller.opacity().into(),
             controller: Some(controller),
             always_include_semantics: false,
             child: child.into(),
@@ -3177,13 +3187,13 @@ impl Opacity {
     }
     #[must_use]
     pub fn controller(mut self, controller: OpacityController) -> Self {
-        self.alpha = controller.opacity();
+        self.alpha = controller.opacity().into();
         self.controller = Some(controller);
         self
     }
     #[must_use]
     pub fn alpha(mut self, alpha: f32) -> Self {
-        self.alpha = normalize_opacity(alpha);
+        self.alpha = normalize_opacity(alpha).into();
         self
     }
     /// Flutter's `alwaysIncludeSemantics`: keep the child's semantics even
@@ -3273,7 +3283,7 @@ pub enum TransformScaleError {
 /// out normally; the compositor and pointer conversion apply the matrix.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Transform {
-    transform: CoreTransform,
+    transform: crate::Property<CoreTransform>,
     source_matrix: Option<Rc<incular_core::Matrix4>>,
     origin: Option<Offset>,
     /// `Transform.scale`/`Transform.rotate` default to `Alignment.center`;
@@ -3293,12 +3303,35 @@ impl Transform {
         Self::without_child(transform).child(child)
     }
 
+    /// Binds an affine matrix without rebuilding the child. Origin, alignment,
+    /// sampling, and hit-test policy work exactly as for [Self::new].
+    #[must_use]
+    pub fn bound(
+        transform: impl Into<crate::Property<CoreTransform>>,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self {
+            transform: transform.into(),
+            ..Self::new(CoreTransform::IDENTITY, child)
+        }
+    }
+
+    /// Binds a position in logical pixels. This moves the painted child,
+    /// pointer conversion and semantics, not the parent's layout slot.
+    #[must_use]
+    pub fn bound_translation(
+        offset: impl Into<crate::Property<Offset>>,
+        child: impl Into<Widget>,
+    ) -> Self {
+        Self::bound(offset.into().project(CoreTransform::translation), child)
+    }
+
     /// Creates a transform with no render child. The empty proxy has its
     /// incoming minimum size and emits neither a child picture nor a filter.
     #[must_use]
     pub const fn without_child(transform: CoreTransform) -> Self {
         Self {
-            transform,
+            transform: crate::Property::fixed(transform),
             source_matrix: None,
             origin: None,
             centered: false,

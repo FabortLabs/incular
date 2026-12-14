@@ -16,6 +16,10 @@ a version and date when publishing.
   only the affected pixels of cached Gaussian blurs and color filters.
 - Native rendering can prepare cold glyph masks, stencil paths and mesh
   upload data alongside the renderer with at most two CPU helpers.
+- Pass signals to `Opacity::bound`, `Transform::bound_translation`,
+  `Transform::bound`, `ConstrainedBox::bound` and `ColoredBox::bound`.
+  Mounted properties update without rebuilding widget descriptors. Position
+  is a visual offset in logical pixels; use constraints to change layout.
 
 - Grids can batch backgrounds and repeated icons across rows without
   reordering overlapping content or antialiased edges.

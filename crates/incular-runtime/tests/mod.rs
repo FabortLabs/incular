@@ -26,6 +26,8 @@ mod caret_on_screen;
 mod child_scope_memory;
 #[path = "clipboard.rs"]
 mod clipboard;
+#[path = "direct_properties.rs"]
+mod direct_properties;
 #[path = "display_placement.rs"]
 mod display_placement;
 #[path = "effect_failure.rs"]

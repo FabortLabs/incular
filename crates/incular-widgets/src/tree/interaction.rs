@@ -5710,6 +5710,7 @@ impl WidgetTree {
         // advances the scaled clock. A controller can be written without
         // scheduling a ticker, so its presence alone requires sampling.
         let now = self.animation_now(now);
+        self.flush_visual_properties(true);
         if self.compositor_initialized
             && self.tracked.compositor_nodes.is_empty()
             && self
