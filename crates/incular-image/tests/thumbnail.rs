@@ -37,7 +37,7 @@ pub(super) fn check_mean(image: &ImageHandle) {
         (image.decoded().width(), image.decoded().height()),
         (32, 16)
     );
-    for pixel in image.decoded().pixels().chunks_exact(4) {
+    for pixel in image.decoded().pixels().as_chunks::<4>().0 {
         for (actual, expected) in pixel.iter().zip([60, 20, 10, 255]) {
             assert!(actual.abs_diff(expected) <= 2, "color {pixel:?}");
         }
@@ -146,7 +146,9 @@ fn odd_dimensions_use_original_aspect_and_each_axis_must_fit() {
             image
                 .decoded()
                 .pixels()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .all(|p| p[3] == 255)
         );
     }
@@ -219,5 +221,210 @@ fn small_target_never_relaxes_source_limits() {
                 .unwrap_err(),
             full
         );
+    }
+}
+
+fn compare_variant(bytes: &[u8], w: u32, h: u32) {
+    let cfg = ImageConfiguration::empty();
+    let source = MemoryImage::new(bytes).scale(2.5);
+    let options = ImageResizeOptions {
+        width: Some(w),
+        height: Some(h),
+        ..Default::default()
+    };
+    let expected = options.resize(source.load().unwrap(), &cfg).unwrap();
+    let variant = ResizeImage::new(source.clone(), Some(w), Some(h));
+    assert_eq!(variant.load().unwrap().decoded(), expected.decoded());
+    source.evict();
+    let actual = ready(variant.resolve(&cfg));
+    assert_eq!(actual.decoded(), expected.decoded());
+    assert_eq!(actual.scale(), 2.5);
+    assert_eq!(actual.id(), ready(variant.resolve(&cfg)).id());
+    assert!(source.resolve_cached(&cfg, None).is_none());
+    assert!(source.evict());
+    assert!(variant.resolve_cached(&cfg, None).is_none());
+}
+
+pub(super) fn patterned_png(color: ExtendedColorType, w: u32, h: u32) -> Vec<u8> {
+    let pixels: Vec<_> = (0..w * h * u32::from(color.bits_per_pixel()) / 8)
+        .map(|n| n.wrapping_mul(73).wrapping_add(n / 19) as u8)
+        .collect();
+    let mut bytes = Vec::new();
+    PngEncoder::new(&mut bytes)
+        .write_image(&pixels, w, h, color)
+        .unwrap();
+    bytes
+}
+
+#[test]
+fn scanline_sampling_matches_full_png_conversion_including_rounding_and_last_rows() {
+    use ExtendedColorType::{L8, L16, La8, La16, Rgb8, Rgb16, Rgba8, Rgba16};
+    for color in [L8, La8, Rgb8, Rgba8, L16, La16, Rgb16, Rgba16] {
+        let bytes = patterned_png(color, 37, 29);
+        for (w, h) in [(1, 1), (8, 3), (36, 28), (37, 9), (3, 29)] {
+            compare_variant(&bytes, w, h);
+        }
+    }
+    compare_variant(&patterned_png(Rgba8, 1, 17), 1, 6);
+    compare_variant(&patterned_png(La16, 23, 1), 9, 1);
+}
+
+#[test]
+fn two_bit_palette_transparency_and_animation_default_canvas_keep_their_colors() {
+    use super::cache_policy::push_chunk;
+    for animated in [false, true] {
+        let mut bytes = b"\x89PNG\r\n\x1a\n".to_vec();
+        push_chunk(
+            &mut bytes,
+            b"IHDR",
+            &[0, 0, 0, 4, 0, 0, 0, 4, 2, 3, 0, 0, 0],
+        );
+        push_chunk(
+            &mut bytes,
+            b"PLTE",
+            &[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255],
+        );
+        push_chunk(&mut bytes, b"tRNS", &[0, 75, 192, 255]);
+        if animated {
+            push_chunk(&mut bytes, b"acTL", &[0, 0, 0, 1, 0, 0, 0, 0]);
+            push_chunk(
+                &mut bytes,
+                b"fcTL",
+                &[
+                    0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 10, 0, 0,
+                ],
+            );
+        }
+        // zlib of four unfiltered rows: 0123, 3210, 1032, 2301.
+        push_chunk(
+            &mut bytes,
+            b"IDAT",
+            &[
+                120, 156, 99, 144, 102, 120, 194, 224, 199, 176, 17, 0, 6, 212, 1, 255,
+            ],
+        );
+        push_chunk(&mut bytes, b"IEND", &[]);
+        compare_variant(&bytes, 2, 2);
+        let sample = ResizeImage::new(MemoryImage::new(bytes), Some(2), Some(2))
+            .load()
+            .unwrap();
+        assert_eq!(&sample.decoded().pixels()[..4], &[125, 161, 218, 131]);
+    }
+}
+
+#[test]
+fn gif_first_frame_respects_palette_offsets_transparency_and_later_playback() {
+    use gif::{Encoder, Frame};
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = Encoder::new(
+            &mut bytes,
+            17,
+            13,
+            &[255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255],
+        )
+        .unwrap();
+        for index in [1, 2] {
+            encoder
+                .write_frame(&Frame {
+                    left: 3,
+                    top: 2,
+                    width: 11,
+                    height: 9,
+                    transparent: Some(0),
+                    delay: 4,
+                    buffer: (0..99)
+                        .map(|n| if n % 5 == 0 { 0 } else { index })
+                        .collect::<Vec<u8>>()
+                        .into(),
+                    ..Frame::default()
+                })
+                .unwrap();
+        }
+    }
+    compare_variant(&bytes, 7, 5);
+    let mut animation = incular_image::AnimatedGifDecoder::from_bytes(bytes.into()).unwrap();
+    assert_eq!(animation.frame_count().get(), 2);
+    for expected in [[0, 255, 0, 255], [0, 0, 255, 255]] {
+        let frame = animation.decode_next().unwrap();
+        let image = frame.image.image().decoded();
+        assert_eq!((image.width(), image.height()), (17, 13));
+        assert_eq!(&image.pixels()[152..156], &expected);
+    }
+}
+
+#[test]
+fn webp_rgb_rgba_and_animated_first_frame_match_normal_decode() {
+    for color in [ExtendedColorType::Rgb8, ExtendedColorType::Rgba8] {
+        let mut bytes = Vec::new();
+        let pixels: Vec<_> = (0..63 * 31 * u32::from(color.bits_per_pixel()) / 8)
+            .map(|n| (n * 29 + n / 7) as u8)
+            .collect();
+        image::codecs::webp::WebPEncoder::new_lossless(&mut bytes)
+            .write_image(&pixels, 63, 31, color)
+            .unwrap();
+        compare_variant(&bytes, 8, 5);
+    }
+    compare_variant(include_bytes!("fixtures/webp_partial_frames.webp"), 1, 1);
+}
+
+#[test]
+fn tiny_request_cannot_skip_late_corruption_or_relax_native_limits() {
+    use super::cache_policy::push_chunk;
+    let bytes = patterned_png(ExtendedColorType::Rgba8, 129, 97);
+    let mut broken = bytes.clone();
+    let end = broken.len();
+    broken[end - 13] ^= 1; // IDAT CRC, beyond the last sampled row
+    let mut oversized = b"\x89PNG\r\n\x1a\n".to_vec();
+    // 6144² passes the RGBA8 gate but requires 288 MiB at 16 bits.
+    push_chunk(
+        &mut oversized,
+        b"IHDR",
+        &[0, 0, 24, 0, 0, 0, 24, 0, 16, 6, 0, 0, 0],
+    );
+    push_chunk(&mut oversized, b"IDAT", &[]);
+    push_chunk(&mut oversized, b"IEND", &[]);
+    for data in [
+        broken.as_slice(),
+        &bytes[..end * 3 / 4],
+        &bytes[..end - 12],
+        &oversized,
+    ] {
+        let source = MemoryImage::new(data);
+        let error = source.load().unwrap_err();
+        if data == oversized {
+            assert!(matches!(error, ImageError::DecodeTooLarge { .. }));
+        }
+        let small = ResizeImage::new(source.clone(), Some(1), Some(1));
+        assert_eq!(small.load().unwrap_err(), error);
+        let cfg = ImageConfiguration::empty();
+        assert!(matches!(
+            small.resolve(&cfg).state(),
+            ImageLoadState::Failed(_)
+        ));
+        assert!(small.resolve_cached(&cfg, None).is_none());
+        assert!(source.resolve_cached(&cfg, None).is_none());
+    }
+    compare_variant(&bytes[..end - 4], 1, 1); // IEND CRC not read by next_frame
+}
+
+#[test]
+fn warm_original_keeps_identity_and_does_not_change_the_selected_filter() {
+    let cfg = ImageConfiguration::empty();
+    for bytes in [
+        patterned_png(ExtendedColorType::Rgba8, 256, 128),
+        stripes(256, 128),
+    ] {
+        let source = MemoryImage::new(bytes);
+        let original = ready(source.resolve(&cfg));
+        let unchanged = ResizeImage::new(source.clone(), Some(512), None);
+        assert_eq!(ready(unchanged.resolve(&cfg)).id(), original.id());
+        let small = ResizeImage::new(source.clone(), Some(32), None);
+        let expected = small.load().unwrap();
+        let warm = ready(small.resolve(&cfg));
+        assert_eq!(warm.decoded(), expected.decoded());
+        assert_eq!(warm.id(), ready(small.resolve(&cfg)).id());
+        assert_eq!(original.id(), ready(source.resolve(&cfg)).id());
+        source.evict();
     }
 }
