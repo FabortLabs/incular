@@ -868,6 +868,40 @@ impl DisplayList {
         self.revision = None;
     }
 
+    /// Replace just the reference in an ordinary flattened picture span.
+    /// Keep both the command count and the list's resource flags exact.
+    pub(crate) fn patch_picture(
+        &mut self,
+        range: std::ops::Range<usize>,
+        id: crate::LayerId,
+        next: &Arc<Self>,
+    ) -> bool {
+        if next.is_empty() || next.has_pictures || next.has_layer_images {
+            return false;
+        }
+        let Some(commands) = self.commands.as_mut().and_then(Arc::get_mut) else {
+            return false;
+        };
+        let Some(
+            [
+                PaintCommand::PushTransform { .. },
+                PaintCommand::Picture { picture },
+                PaintCommand::PopTransform,
+            ],
+        ) = commands.get_mut(range)
+        else {
+            return false;
+        };
+        if picture.layer != id || picture.list.has_layer_images {
+            return false;
+        }
+        if !picture.list.same_commands(next) {
+            *picture = PictureRef::new(next.clone(), id);
+            self.revision = Some(SceneRevision::next());
+        }
+        true
+    }
+
     fn commands_mut(&mut self) -> &mut Vec<PaintCommand> {
         self.revision = None;
         self.slots = None;

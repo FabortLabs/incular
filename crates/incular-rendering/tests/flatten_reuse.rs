@@ -330,3 +330,147 @@ fn filter_only_frames_keep_annotation_order_but_reordering_invalidates_it() {
     assert_eq!(tree.find_annotations::<i32>(Offset::ZERO), [1, 2]);
     assert_eq!(tree.diagnostics().annotation_passes, passes + 1);
 }
+
+#[test]
+fn a_sparse_repaint_replaces_only_the_visible_picture() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let pictures: Vec<_> = (0..2048)
+        .map(|_| tree.create_picture(picture(Color::WHITE), row()))
+        .collect();
+    tree.set_children(root, pictures.clone());
+    tree.set_root(root);
+    let initial = tree.flatten();
+    let buffer = initial.commands().as_ptr();
+    let mut revision = initial.revision();
+    drop(initial);
+    let placements = tree.flattened_pictures().to_vec();
+    let before = tree.diagnostics();
+    let mut retained = 0;
+    for i in 0..32 {
+        let index = (i * 131 + 2047) % pictures.len();
+        let color = Color::rgba(160, i as u8, 12, 255);
+        assert!(tree.update_picture_if_changed(pictures[index], &picture(color), row()));
+        let list = tree.flatten();
+        retained += usize::from(buffer == list.commands().as_ptr());
+        assert_ne!(list.revision(), revision);
+        revision = list.revision();
+        assert_eq!(tree.flattened_pictures(), placements);
+        let PaintCommand::Picture { picture: entry } = &list.commands()[index * 3 + 1] else {
+            panic!("picture reference")
+        };
+        assert_eq!(entry.layer(), pictures[index]);
+        assert_eq!(entry.display_list(), &picture(color));
+        drop(list);
+    }
+    let copied = tree.diagnostics().layers_reused - before.layers_reused;
+    eprintln!(
+        "32 single edits in 2048 pictures: {copied} sibling spans copied, {retained} frames on first buffer"
+    );
+    assert_eq!(copied, 0);
+    assert_eq!(retained, 32);
+    let incremental = tree.flatten();
+    tree.forget_flatten_reuse();
+    let fresh = tree.flatten();
+    assert_eq!(fresh, incremental);
+    assert_eq!(fresh.revision(), revision);
+    assert_eq!(tree.flattened_pictures(), placements);
+}
+
+#[test]
+fn sharing_or_other_changes_keep_the_previous_frame_and_all_current_edits() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_clip_rect(row());
+    let a = tree.create_picture(picture(Color::WHITE), row());
+    let b = tree.create_picture(picture(Color::BLACK), row());
+    tree.set_children(root, vec![a, b]);
+    tree.set_root(root);
+    let held = tree.flatten();
+    let old = held.expanded();
+    tree.update_picture(a, picture(Color::BLACK), row());
+    let current = tree.flatten();
+    assert_ne!(held.revision(), current.revision());
+    assert_eq!(held.expanded(), old);
+    drop(current);
+
+    let check = |tree: &mut LayerTree| {
+        let scene = tree.flatten();
+        let placements = tree.flattened_pictures().to_vec();
+        tree.forget_flatten_reuse();
+        assert_eq!(scene, tree.flatten());
+        assert_eq!(placements, tree.flattened_pictures());
+    };
+    tree.update_picture(a, picture(Color::WHITE), row());
+    tree.update_picture(b, picture(Color::WHITE), row());
+    check(&mut tree);
+    tree.update_picture(a, picture(Color::BLACK), row());
+    tree.set_children(root, vec![b, a]);
+    check(&mut tree);
+    tree.update_picture(a, DisplayList::new(), row());
+    check(&mut tree);
+    tree.update_picture(a, picture(Color::WHITE), row());
+    check(&mut tree);
+    tree.update_picture(a, picture(Color::BLACK), row());
+    tree.update_picture(
+        a,
+        picture(Color::WHITE),
+        Rect::from_origin_size(Offset::new(0., 40.), row().size),
+    );
+    check(&mut tree);
+    assert_eq!(tree.flattened_pictures().len(), 1);
+    assert_eq!(held.expanded(), old);
+}
+
+#[test]
+fn repeated_branches_update_every_occurrence() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let group = tree.create_transform(Transform::translation(Offset::new(0., 10.)));
+    let leaf = tree.create_picture(picture(Color::WHITE), row());
+    tree.set_children(group, vec![leaf]);
+    tree.set_children(root, vec![group, group]);
+    tree.set_root(root);
+    let _ = tree.flatten();
+    tree.update_picture(leaf, picture(Color::BLACK), row());
+    let scene = tree.flatten().expanded();
+    assert_eq!(
+        scene
+            .commands()
+            .iter()
+            .filter(|cmd| matches!(cmd, PaintCommand::Rect { color, .. } if *color == Color::BLACK))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn a_patch_preserves_cull_counts_and_notifies_composition_observers() {
+    use std::{cell::Cell, rc::Rc};
+    let mut tree = LayerTree::new();
+    let root = tree.create_clip_rect(row());
+    let leaf = tree.create_picture(picture(Color::WHITE), row());
+    let far = tree.create_picture(
+        picture(Color::BLACK),
+        Rect::from_origin_size(Offset::new(0., 900.), row().size),
+    );
+    tree.set_children(root, vec![leaf, far]);
+    tree.set_root(root);
+    let calls = Rc::new(Cell::new(0));
+    let _registration = tree
+        .add_composition_callback(leaf, {
+            let calls = calls.clone();
+            move |_| calls.set(calls.get() + 1)
+        })
+        .unwrap();
+    let first = tree.flatten();
+    let buffer = first.commands().as_ptr();
+    let revision = first.revision();
+    drop(first);
+    tree.update_picture(leaf, picture(Color::BLACK), row());
+    tree.update_picture(leaf, picture(Color::WHITE), row());
+    let second = tree.flatten();
+    assert_eq!(second.commands().as_ptr(), buffer);
+    assert_eq!(second.revision(), revision);
+    assert_eq!(tree.diagnostics().layers_culled, 2);
+    assert_eq!(calls.get(), 2);
+}
