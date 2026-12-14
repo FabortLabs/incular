@@ -30,6 +30,7 @@ mod path_run;
 mod picture_cache;
 use picture_cache::PictureBatches;
 mod rendering;
+mod resource_prefetch;
 mod resources;
 #[cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 mod shader_warm_up;

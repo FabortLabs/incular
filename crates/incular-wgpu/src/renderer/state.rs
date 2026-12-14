@@ -665,6 +665,7 @@ impl WgpuRenderer {
             + u64::from(self.snapped_text_pipeline.is_created())
             + u64::from(self.snapped_clear_text_pipeline.is_created());
         counters.image_pipeline_creations = u64::from(self.image_pipeline.is_created())
+            + u64::from(self.filtered_image_pipeline.is_created())
             + u64::from(
                 self.table_pipeline
                     .as_ref()

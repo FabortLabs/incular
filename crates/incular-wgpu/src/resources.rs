@@ -959,6 +959,7 @@ pub struct SharedGpuContext {
     pub(crate) inner: Arc<SharedGpuContextInner>,
 }
 pub(crate) struct SharedGpuContextInner {
+    pub(crate) prediction: Arc<crate::deferred_pipeline::Prediction>,
     /// One ticket here and one per live renderer. Context clones and owned
     /// captures hold none. Used only on a warning, never on the frame path.
     pub(crate) renderer_tickets: Arc<()>,
@@ -1419,6 +1420,7 @@ impl SharedGpuContext {
     ) -> Self {
         Self {
             inner: Arc::new(SharedGpuContextInner {
+                prediction: Arc::default(),
                 renderer_tickets: Arc::new(()),
                 instance,
                 adapter,
@@ -1648,9 +1650,6 @@ impl SharedGpuContext {
     /// and admission under one lock, including across renderer windows.
     pub(crate) fn prefetch_image(&self, image: &ImageHandle) -> bool {
         let decoded = image.decoded();
-        if decoded.width() > 64 || decoded.height() > 64 {
-            return false;
-        }
         let Ok(mut resources) = self.inner.resources.try_lock() else {
             return false;
         };

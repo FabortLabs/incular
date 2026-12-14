@@ -287,6 +287,11 @@ impl SharedGpuContext {
         &self,
         renderers: impl IntoIterator<Item = &'a mut WgpuRenderer>,
     ) -> bool {
+        // Do not immediately refill even when only some views can trim.
+        self.inner
+            .prediction
+            .pause
+            .store(60, std::sync::atomic::Ordering::Relaxed);
         let mut trimmed = 0;
         for renderer in renderers {
             if Arc::ptr_eq(&renderer.renderer_ticket, &self.inner.renderer_tickets)

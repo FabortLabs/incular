@@ -24,9 +24,10 @@ a version and date when publishing.
   and selection-only updates. Caret geometry, ranges and keyboard traits
   still refresh independently.
 
-- With time left after a frame, the renderer prepares up to two small
-  decoded linear thumbnails just outside the clip. It skips busy caches
-  and queued frames. This shifts upload timing, not total bytes.
+- With time left after a frame, the renderer prepares approaching glyphs,
+  decoded images (up to two uploads and 512 KiB per frame) and, on native
+  wgpu, deferred mesh and filtered-image pipelines. Memory warnings pause
+  prediction across windows. This shifts work earlier, not out of the app.
 
 - A solid rectangle or rounded card can change RGB without blurring its
   drop shadow again. The face still repaints on every color change.
