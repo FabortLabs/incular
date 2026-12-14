@@ -296,3 +296,179 @@ fn sparse_recolors_write_one_aligned_span_and_keep_the_other_pixels() {
     check(256, &[255], 4);
     check(256, &[0, 255], 4);
 }
+
+fn gradient_tiles() -> DisplayList {
+    use incular_rendering::{FillRule, Path, Stroke};
+    use std::sync::Arc;
+
+    let colors = [
+        Color::rgba(240, 30, 55, 255),
+        Color::rgba(15, 190, 215, 160),
+    ];
+    let smooth = GradientStops::even(&colors);
+    let steps = GradientStops::from_colors(
+        &[colors[0], colors[1], colors[0], colors[1]],
+        Some(&[0., 0.5, 0.5, 1.]),
+    )
+    .unwrap();
+    let center = Offset::new(7., 7.);
+    let mut focal = RadialGradient::new(center, 7., smooth.clone());
+    focal.focal = Some(Offset::new(4., 5.));
+    let brushes = [
+        Brush::LinearGradient(LinearGradient::new(
+            Offset::ZERO,
+            Offset::new(14., 0.),
+            steps,
+        )),
+        Brush::RadialGradient(focal),
+        Brush::SweepGradient(SweepGradient::new(center, 0., smooth.clone()).with_end_angle(5.)),
+        Brush::LinearGradient(LinearGradient::new(
+            Offset::ZERO,
+            Offset::new(10., 14.),
+            smooth,
+        )),
+    ];
+    let mut shape = Path::builder();
+    shape
+        .move_to(Offset::new(1., 1.))
+        .line_to(Offset::new(13., 1.))
+        .line_to(Offset::new(7., 6.))
+        .line_to(Offset::new(13., 13.))
+        .line_to(Offset::new(1., 13.))
+        .close();
+    let path = Arc::new(shape.build());
+    let mut picture = DisplayList::new();
+    for i in 0..64 {
+        let x = (i % 8) as f32 * 16.;
+        let y = (i / 8) as f32 * 16.;
+        picture.push(PaintCommand::PushTransform {
+            transform: Transform::translation(Offset::new(x, y)),
+        });
+        if i >= 32 {
+            picture.push(PaintCommand::PushTransform {
+                transform: Transform::rotation(0.125),
+            });
+        }
+        let brush = brushes[i % 4].clone();
+        picture.push(match (i / 4) % 4 {
+            n @ 0..=1 => PaintCommand::RRect {
+                rrect: RRect::new(
+                    Rect::from_origin_size(Offset::ZERO, Size::new(14., 14.)),
+                    if n == 0 {
+                        radii(0., 0., 0., 0.)
+                    } else {
+                        radii(3., 2., 1., 4.)
+                    },
+                ),
+                brush,
+            },
+            2 => PaintCommand::FillPath {
+                path: path.clone(),
+                brush,
+                fill_rule: FillRule::NonZero,
+            },
+            _ => PaintCommand::StrokePath {
+                path: path.clone(),
+                brush,
+                stroke: Stroke {
+                    width: 1.5,
+                    ..Stroke::default()
+                },
+            },
+        });
+        if i >= 32 {
+            picture.push(PaintCommand::PopTransform);
+        }
+        picture.push(PaintCommand::PopTransform);
+    }
+    picture
+}
+
+#[test]
+fn moving_gradients_only_upload_the_slot_and_match_fresh_lowering() {
+    use incular_rendering::LayerTree;
+    let Some(mut gpu) = renderer("moving gradients") else {
+        return;
+    };
+    let Some(mut reference) = renderer("fresh gradients") else {
+        return;
+    };
+    let picture = gradient_tiles();
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(130., 130.));
+    let clip = Rect::from_origin_size(Offset::new(4., 4.), Size::new(120., 120.));
+    let mut tree = LayerTree::new();
+    let tiles = tree.create_picture(picture.clone(), bounds);
+    let moving = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(moving, vec![tiles]);
+    let fixed = tree.create_clip_rect(clip);
+    tree.set_children(fixed, vec![moving]);
+    tree.set_root(fixed);
+    let position = |i: usize| Transform::translation(Offset::new(i as f32 * 0.5, i as f32 * 0.25));
+    for i in 0..3 {
+        tree.update_transform(moving, position(i));
+        render(&mut gpu, &tree.flatten(), 1.5);
+    }
+    let before = gpu.counters();
+    for i in (3..11).chain((2..10).rev()) {
+        let transform = position(i);
+        tree.update_transform(moving, transform);
+        let actual = render(&mut gpu, &tree.flatten(), 1.5);
+        let mut fresh = DisplayList::new();
+        fresh.push(PaintCommand::PushClip { rect: clip });
+        fresh.push(PaintCommand::PushTransform { transform });
+        fresh.extend_from(&picture);
+        fresh.push(PaintCommand::PopTransform);
+        fresh.push(PaintCommand::PopClip);
+        let expected = render(&mut reference, &fresh, 1.5);
+        assert!(expected.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+        assert!(actual == expected, "gradient placement {i}");
+    }
+    let after = gpu.counters();
+    eprintln!(
+        "16 updates: {} table frames, {} instance bytes, {} slot bytes",
+        after.slot_table_frames - before.slot_table_frames,
+        after.buffer_upload_bytes - before.buffer_upload_bytes,
+        after.slot_table_upload_bytes - before.slot_table_upload_bytes
+    );
+    assert_eq!(after.slot_table_frames - before.slot_table_frames, 16);
+    assert_eq!(after.buffer_upload_bytes, before.buffer_upload_bytes);
+    assert_eq!(
+        after.gradient_resource_uploads,
+        before.gradient_resource_uploads
+    );
+    assert_eq!(after.path_gpu_uploads, before.path_gpu_uploads);
+    assert_eq!(
+        after.slot_table_upload_bytes - before.slot_table_upload_bytes,
+        16 * 64
+    );
+
+    // A pressure trim evicts both the gradients and meshes; the next frame
+    // must lower them again, not replay stale handles or a solid fallback.
+    let expected = render(&mut gpu, &tree.flatten(), 1.5);
+    assert!(gpu.shared_context().trim_memory_pressure([&mut gpu]));
+    let trimmed = gpu.counters();
+    assert!(render(&mut gpu, &tree.flatten(), 1.5) == expected);
+    assert_eq!(gpu.counters().slot_table_frames, trimmed.slot_table_frames);
+    assert!(gpu.counters().gradient_resource_uploads > trimmed.gradient_resource_uploads);
+
+    // A clip inside the translated picture is not the stationary scissor
+    // above. Its device bounds must follow the picture on every update.
+    let mut clipped = DisplayList::new();
+    clipped.push(PaintCommand::PushClip {
+        rect: Rect::from_origin_size(Offset::new(20., 20.), Size::new(68., 60.)),
+    });
+    clipped.extend_from(&picture);
+    clipped.push(PaintCommand::PopClip);
+    tree.update_picture(tiles, clipped.clone(), bounds);
+    let held = gpu.counters().slot_table_frames;
+    for i in 3..7 {
+        let transform = position(i);
+        tree.update_transform(moving, transform);
+        let mut fresh = DisplayList::new();
+        fresh.push(PaintCommand::PushTransform { transform });
+        fresh.extend_from(&clipped);
+        fresh.push(PaintCommand::PopTransform);
+        assert!(render(&mut gpu, &tree.flatten(), 1.5) == render(&mut reference, &fresh, 1.5));
+        assert_eq!(gpu.counters().slot_table_frames, held);
+    }
+}
