@@ -1,10 +1,164 @@
 # Incular
 
 [![Build](https://github.com/FabortLabs/incular/actions/workflows/build.yml/badge.svg)](https://github.com/FabortLabs/incular/actions/workflows/build.yml)
+[![crates.io](https://img.shields.io/crates/v/incular.svg)](https://crates.io/crates/incular)
+[![docs.rs](https://img.shields.io/docsrs/incular)](https://docs.rs/incular)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 **Build native desktop apps in Rust with a declarative, retained UI framework.**
 
-Incular combines composable widgets, reactive state, and a retained rendering pipeline. Describe your interface in Rust, connect it to application state, and let Incular update and render the parts that change. Its shared Winit desktop host and WGPU renderer run on Windows, Linux, and macOS.
+Incular combines composable widgets, reactive state, and a retained rendering pipeline. Describe your interface in Rust, connect it to application state, and let Incular update and render the parts that change. Its shared Winit host and WGPU renderer run on Windows, Linux, and macOS, with experimental browser, Android, and iOS hosts.
+
+<p align="center">
+  <img src=".github/readme/hero.png" alt="Four Incular example apps: an issue tracker, an IDE-style studio, a Material 3 gallery, and a controls gallery" width="100%">
+</p>
+
+## Try it
+
+You need Rust **1.99 or newer** (`rustup update stable`) and a desktop with a working GPU driver. Set up your platform first:
+
+<details>
+<summary><b>Linux:</b> install these packages first</summary>
+
+On Ubuntu or Debian:
+
+```sh
+sudo apt-get install -y build-essential pkg-config libfontconfig1-dev libx11-dev libxi-dev \
+  libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev
+```
+
+Incular draws through Vulkan on Linux. If a window fails to open with no GPU adapter, install your distribution's Vulkan driver (`mesa-vulkan-drivers` on Ubuntu, which also provides a software renderer for VMs and CI).
+</details>
+
+<details>
+<summary><b>Windows:</b> use the MSVC toolchain</summary>
+
+Install Visual Studio Build Tools with the **Desktop development with C++** workload and a Windows SDK, then run `cargo` from a terminal where the MSVC linker is available.
+</details>
+
+<details>
+<summary><b>macOS:</b> install the command-line tools</summary>
+
+Run `xcode-select --install`, then use the Rust toolchain for your Mac's architecture.
+</details>
+
+Then clone the repository and run an example:
+
+```sh
+git clone https://github.com/FabortLabs/incular.git
+cd incular
+cargo run -p incular --example counter
+```
+
+<img src=".github/readme/counter.gif" alt="The counter example: clicking Increment raises the count" width="440">
+
+The first build compiles the whole framework and takes a few minutes. After that, every example starts in seconds.
+
+## See what it can do
+
+Every example is one command away. A few to start with:
+
+<table>
+  <tr>
+    <td width="50%"><img src=".github/readme/issue_tracker.png" alt="Issue tracker example"><br><b>Issue tracker:</b> a 1,000-row virtualized inbox with a detail pane.<br><code>cargo run -p incular --example issue_tracker</code></td>
+    <td width="50%"><img src=".github/readme/studio.png" alt="Studio example"><br><b>Studio:</b> an IDE-style app with split panes, a project tree, a command palette, and right-to-left text.<br><code>cargo run -p incular --example studio</code></td>
+  </tr>
+  <tr>
+    <td><img src=".github/readme/controls.gif" alt="Typing into a text field and toggling controls in the controls gallery"><br><b>Controls gallery:</b> themed buttons, text input, checkboxes, switches, and density.<br><code>cargo run -p incular --example controls_gallery</code></td>
+    <td><img src=".github/readme/material_gallery.png" alt="Material gallery example"><br><b>Material gallery:</b> Material 3 buttons, chips, list tiles, and selection controls.<br><code>cargo run -p incular --example material_gallery</code></td>
+  </tr>
+  <tr>
+    <td><img src=".github/readme/snake.gif" alt="Playing the snake example"><br><b>Snake:</b> a small game with keyboard input, a timer, and canvas drawing. Steer with the arrow keys.<br><code>cargo run -p incular --example snake</code></td>
+    <td><img src=".github/readme/layout_gallery.png" alt="Layout gallery example"><br><b>Layout gallery:</b> wrapping, tables, stacks, fractional sizing, and aspect ratios.<br><code>cargo run -p incular --example layout_gallery</code></td>
+  </tr>
+</table>
+
+There are 40+ more, from text editing and slivers to restoration and multi-window apps, in the [example gallery](examples/README.md).
+
+## Hot reload
+
+Edit your UI while the app runs. Incular swaps the new code into the running process and rebuilds every window in place, so signals, scroll positions, focus, and text input keep their values.
+
+<img src=".github/readme/hot_reload.gif" alt="Saving edits to examples/hot_reload/main.rs changes the running window's color and text while the click count stays" width="480">
+
+Hot reload is driven by the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/). Install it once:
+
+```sh
+cargo install dioxus-cli --locked
+```
+
+Then serve the bundled example, naming your platform (`--linux`, `--macos`, or `--windows`):
+
+```sh
+dx serve --hot-patch --linux -p incular-hot-reload-example
+```
+
+Click **Increment** a few times, change anything marked "try editing" in [`examples/hot_reload/main.rs`](examples/hot_reload/main.rs), and save. The window updates and the count stays.
+
+To use it in your own app, add a feature that turns on Incular's `hot-reload` support and serve your binary crate the same way:
+
+```toml
+[features]
+hot-reload = ["incular/hot-reload"]
+```
+
+```sh
+dx serve --hot-patch --linux --features hot-reload
+```
+
+Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
+
+## Start your own app
+
+```sh
+cargo new hello-incular
+cd hello-incular
+cargo add incular
+```
+
+Replace `src/main.rs`:
+
+```rust
+use incular::controls_prelude::PrimaryButton;
+use incular::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // State lives outside the build closure and survives every rebuild.
+    let count = Signal::new(0_u32);
+
+    let app = Application::new(move |_cx| {
+        let increment = count.clone();
+        let rows: Vec<Widget> = vec![
+            // Reading the signal subscribes this build to it.
+            Text::new(format!("Clicked {} times", count.get())).into(),
+            PrimaryButton::builder()
+                .label("Click me")
+                .on_click(move || increment.update(|n| *n += 1))
+                .build()
+                .into(),
+        ];
+        Directionality::new(
+            TextDirection::Ltr,
+            Container::builder()
+                .alignment(Alignment::CENTER)
+                .child(
+                    Column::builder()
+                        .main_axis_size(MainAxisSize::Min)
+                        .spacing(12.0)
+                        .children(rows)
+                        .build(),
+                )
+                .build(),
+        )
+        .into()
+    })?;
+
+    incular::run(app)?;
+    Ok(())
+}
+```
+
+Then `cargo run`. Clicking the button updates the signal, and only the text that reads it rebuilds.
 
 ## What you can build
 
@@ -14,47 +168,14 @@ Incular combines composable widgets, reactive state, and a retained rendering pi
 - **Accessible applications:** platform-neutral semantics projected into native accessibility systems.
 - **Layered design systems:** neutral widgets with optional themed Controls and Material components.
 - **Full application flows:** routing, overlays, restoration, windows, and native desktop services.
-- **Runtime diagnostics:** opt-in instrumentation and a standalone DevTools application.
+- **Runtime diagnostics:** opt-in instrumentation and a standalone [DevTools](tools/incular-devtools/README.md) application.
 
-## A first window
+## Other platforms
 
-```rust
-use incular::prelude::*;
+Desktop is the main target. The other hosts run the same widgets and are experimental:
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let app = Application::new(|_cx| {
-        Container::builder()
-            .padding(EdgeInsets::all(24.0))
-            .alignment(Alignment::CENTER)
-            .child(Text::new("Hello, Incular!").text_direction(TextDirection::Ltr))
-            .build()
-            .into()
-    })?;
-
-    incular::run(app)?;
-    Ok(())
-}
-```
-
-## Try Incular
-
-You’ll need Rust **1.99 or newer**, a desktop environment, and a compatible GPU driver. Platform-specific setup is covered in the [installation guide](https://fabortlabs.github.io/incular/docs/introduction/installation/).
-
-```text
-git clone https://github.com/FabortLabs/incular.git
-cd incular
-cargo run -p incular --example hello
-```
-
-The checkout includes a [gallery of examples](https://github.com/FabortLabs/incular/blob/master/examples/README.md), from controls and animation to navigation and custom rendering.
-
-## Documentation
-
-- [What is Incular?](https://fabortlabs.github.io/incular/docs/introduction/what-is-incular/) — the framework’s mental model
-- [Quick start](https://fabortlabs.github.io/incular/docs/introduction/quick-start/) — build an app and add reactive state
-- [API overview](https://fabortlabs.github.io/incular/docs/api/overview/) — modules, preludes, and feature flags
-- [Example gallery](https://github.com/FabortLabs/incular/blob/master/examples/README.md)
-- [Architecture](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md) — crate responsibilities and design boundaries
+- **Browser:** build with `--no-default-features --features web,controls,material` for `wasm32-unknown-unknown` and generate bindings with `wasm-bindgen`. See the [web guide](https://fabortlabs.github.io/incular/docs/api/platform/web/).
+- **Android and iOS:** the [`incular` CLI](tools/incular-cli/README.md) builds an example, installs it on an emulator or simulator, and saves a screenshot, for example `cargo run -p incular-cli -- run android --example counter --abi x86_64`.
 
 ## Feature flags
 
@@ -69,11 +190,20 @@ The checkout includes a [gallery of examples](https://github.com/FabortLabs/incu
 | `material` | Material presentation; enables `controls` | Yes |
 | `devtools` | Diagnostics transport and runtime instrumentation | No |
 | `hot-reload` | Live code patching in debug builds under `dx serve --hot-patch` | No |
+| `web` | Browser host on `wasm32-unknown-unknown` with WebGPU and WebGL2 | No |
 
 The main `incular::prelude` contains the neutral framework API. Import themed controls from `incular::controls_prelude` and Material components from `incular::material_prelude`.
 
+## Documentation
+
+- [What is Incular?](https://fabortlabs.github.io/incular/docs/introduction/what-is-incular/): the framework's mental model
+- [Quick start](https://fabortlabs.github.io/incular/docs/introduction/quick-start/): build an app and add reactive state
+- [API overview](https://fabortlabs.github.io/incular/docs/api/overview/): modules, preludes, and feature flags
+- [Example gallery](examples/README.md)
+- [Architecture](system-design/ARCHITECTURE.md): crate responsibilities and design boundaries
+
 ## Contributing
 
-Incular is actively developed and pre-1.0. Contributions and feedback are welcome; see the [contribution guide](https://github.com/FabortLabs/incular/blob/master/CONTRIBUTING.md), [code of conduct](https://github.com/FabortLabs/incular/blob/master/CODE_OF_CONDUCT.md), and [security policy](https://github.com/FabortLabs/incular/blob/master/SECURITY.md).
+Incular is actively developed and pre-1.0. Contributions and feedback are welcome; see the [contribution guide](CONTRIBUTING.md), [code of conduct](CODE_OF_CONDUCT.md), and [security policy](SECURITY.md).
 
-Licensed under [Apache-2.0](https://github.com/FabortLabs/incular/blob/master/LICENSE).
+Licensed under [Apache-2.0](LICENSE).

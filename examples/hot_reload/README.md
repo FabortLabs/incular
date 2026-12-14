@@ -2,7 +2,8 @@
 
 A small counter to edit while it runs. Start it with the
 [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/), naming your
-desktop platform (`--windows`, `--macos` or `--linux`):
+desktop platform (`--windows`, `--macos` or `--linux`). Install it once with
+`cargo install dioxus-cli --locked`, then run from the repository root:
 
 ```text
 dx serve --hot-patch --windows -p incular-hot-reload-example
