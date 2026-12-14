@@ -82,8 +82,14 @@ CPU regression tests; physical DPI conversion belongs exclusively to a backend.
 
 ## Flattening only what changed
 
-`flatten` hands out the published list again while nothing changed. After a
-change it walks only the path from the root to the changed layers: a
+`flatten` hands out the published list again while nothing changed. When one
+visible picture repaints without moving, an exclusively owned scene can
+replace its reference in place, preserving placement and span offsets.
+This shortcut requires ordinary unsampled transforms, hard rectangular
+clips or annotations along its path; a held frame, repeated branch, slot,
+linked layer or pending resource metadata keeps the ordinary walk.
+
+For other changes it walks only the path from the root to the changed layers: a
 subtree that did not change and is drawn under the same world transform and
 clip is copied from the previous flatten, commands and picture placements
 alike (`CompositorDiagnostics::layers_reused` counts them). Every change

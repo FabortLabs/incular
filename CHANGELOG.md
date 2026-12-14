@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A single visible picture repaint can replace just its recording in a
+  retained scene instead of copying every unchanged sibling. Readers
+  holding a previous frame continue to see that frame unchanged.
+
 - Native desktop presentation now shares one event-loop wake across a
   burst of compositor results. Each window still settles every frame in order.
 

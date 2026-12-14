@@ -662,6 +662,8 @@ struct Layer {
     /// The container listing this layer, so a change can reset the cull
     /// bounds of every layer above it.
     parent: Option<LayerId>,
+    /// A duplicate child has multiple output spans but only one span index.
+    repeated_in_parent: bool,
     /// Memoized local bounds of every picture in this subtree, used to cull
     /// whole subtrees during flattening.
     cull: CullBounds,
@@ -1024,6 +1026,7 @@ impl LayerTree {
     }
 
     fn invalidate_scene(&mut self) {
+        self.reuse.single_repaint = None;
         self.scene_dirty = true;
         self.annotations_dirty = true;
     }
@@ -1889,6 +1892,7 @@ impl LayerTree {
             clip_cache: None,
             color_filter_source_bounded: false,
             parent: None,
+            repeated_in_parent: false,
             cull: CullBounds::Unknown,
             content: None,
             memo: Cell::default(),
@@ -2023,6 +2027,7 @@ impl LayerTree {
             let Some(child) = self.layers.get_mut(child_id.0) else {
                 continue;
             };
+            child.repeated_in_parent = child.parent == Some(id);
             if let Some(old) = child.parent.replace(id).filter(|old| *old != id) {
                 previous_parents.push(old);
                 if track_detachment && !parent_was_attached && self.actually_attached(old) {
@@ -2150,7 +2155,9 @@ impl LayerTree {
         if let Some(layer) = self.layers.get_mut(id.0) {
             layer.generation = next_generation(&mut self.next_generation);
         }
+        let only = !moved && (!self.scene_dirty || self.reuse.single_repaint == Some(id));
         self.visual_changed(id);
+        self.reuse.single_repaint = only.then_some(id);
         self.diagnostics.picture_layers_repainted += 1;
         if moved {
             self.reset_cull_bounds(id);
@@ -3179,6 +3186,11 @@ impl LayerTree {
                 self.forget_flatten_spans();
             }
             self.partition_scratch = markers;
+        }
+        if let Some(id) = self.reuse.single_repaint.take()
+            && self.patch_published_picture(id)
+        {
+            self.scene_dirty = false;
         }
         if !self.scene_dirty && self.leader_layers == 0 && self.follower_layers == 0 {
             if self.slots.is_dirty() {

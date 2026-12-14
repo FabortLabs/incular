@@ -110,6 +110,11 @@ pub(super) struct FlattenReuse {
     /// Number of the next structural flatten. Changes made before it carry
     /// this number in [`Layer::changed_at`].
     pub(super) flattens: u64,
+    /// Stable-bounds edits to this picture are the only pending changes.
+    pub(super) single_repaint: Option<LayerId>,
+    /// Walk counts to replay when updating the published buffer in place.
+    culled: u64,
+    elided: u64,
     /// Whether the flatten in progress records and copies spans.
     active: bool,
     /// The output block of the last flatten, while its spans can be found
@@ -134,6 +139,9 @@ impl Default for FlattenReuse {
     fn default() -> Self {
         Self {
             flattens: 1,
+            single_repaint: None,
+            culled: 0,
+            elided: 0,
             active: false,
             published: 0,
             next_block: 1,
@@ -192,6 +200,7 @@ impl LayerTree {
     /// [`Self::changed`] for a change that does not by itself dirty the
     /// scene (a slot carries it, or the caller already did).
     pub(super) fn note_change(&mut self, id: LayerId) {
+        self.reuse.single_repaint = None;
         let flatten = self.reuse.flattens;
         let mut current = Some(id);
         // Every ancestor of a layer marked for this flatten is marked too,
@@ -237,10 +246,73 @@ impl LayerTree {
         Some(start..start + span.commands.1 as usize)
     }
 
+    /// One visible, same-bounds repaint leaves placements, culling and every
+    /// span offset intact. Only pass through ancestors whose own commands
+    /// cannot depend on the changed content (in particular, no generation
+    /// keys for isolated effects). Never mutate a frame held by a reader.
+    pub(super) fn patch_published_picture(&mut self, id: LayerId) -> bool {
+        if !self.slots.is_empty()
+            || self.leader_layers != 0
+            || self.follower_layers != 0
+            || !self.flatten_published.retired_opacity_sources().is_empty()
+            || !self.flatten_published.prefetch_pictures().is_empty()
+        {
+            return false;
+        }
+        let Some(range) = self.published_commands(id) else {
+            return false;
+        };
+        let Some(layer) = self.layers.get(id.0) else {
+            return false;
+        };
+        let LayerKind::Picture { display_list, .. } = &layer.kind else {
+            return false;
+        };
+        let mut current = id;
+        while Some(current) != self.root {
+            let Some(child) = self.layers.get(current.0) else {
+                return false;
+            };
+            let Some(parent) = child.parent else {
+                return false;
+            };
+            if child.repeated_in_parent
+                || !matches!(
+                    self.layer(parent),
+                    Some((
+                        LayerKind::Transform { sampling: None, .. }
+                            | LayerKind::ClipRect {
+                                coverage: ClipCoverage::HardEdge,
+                                ..
+                            }
+                            | LayerKind::AnnotatedRegion { .. },
+                        _
+                    ))
+                )
+            {
+                return false;
+            }
+            current = parent;
+        }
+        if !self
+            .flatten_published
+            .patch_picture(range, id, display_list)
+        {
+            return false;
+        }
+        // The same spans are now current. Advance the epoch so later edits
+        // still mark every ancestor, including those shared with this path.
+        self.reuse.flattens += 1;
+        self.diagnostics.layers_culled += self.reuse.culled;
+        self.diagnostics.identity_placements_elided += self.reuse.elided;
+        true
+    }
+
     /// Forgets where the last flatten put every layer, and every subtree
     /// generation and bound kept across flattens, after something changed
     /// that neither can see or the published output was rewritten.
     pub(super) fn forget_flatten_spans(&mut self) {
+        self.reuse.single_repaint = None;
         self.reuse.published = 0;
         self.reuse.floor = self.reuse.flattens;
     }
@@ -261,6 +333,8 @@ impl LayerTree {
         }
         self.flattened_pictures.clear();
         let published = std::mem::take(&mut self.reuse.published);
+        self.reuse.culled = self.diagnostics.layers_culled;
+        self.reuse.elided = self.diagnostics.identity_placements_elided;
         self.reuse.active = active;
         let block = self.reuse.next_block();
         self.reuse.outer = Outer {
@@ -281,6 +355,8 @@ impl LayerTree {
         if self.reuse.active {
             self.reuse.published = self.reuse.outer.block;
         }
+        self.reuse.culled = self.diagnostics.layers_culled - self.reuse.culled;
+        self.reuse.elided = self.diagnostics.identity_placements_elided - self.reuse.elided;
         self.reuse.active = false;
         self.reuse.flattens += 1;
     }

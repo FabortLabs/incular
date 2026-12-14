@@ -192,3 +192,40 @@ fn a_kept_picture_is_not_reused_under_a_different_transform() {
     let (expected, _) = rows.capture(&mut fresh);
     assert_same_pixels("moved scene", &pixels, &expected);
 }
+
+#[test]
+fn repainting_one_row_in_place_matches_fresh_lowering() {
+    use incular_platform::PhysicalSize;
+    let (Some(mut gpu), Some(mut reference)) = (renderer("sparse repaint"), renderer("fresh"))
+    else {
+        return;
+    };
+    let size = PhysicalSize::new(WIDTH as u32, (ROW * ROWS as f32) as u32);
+    gpu.resize(size);
+    reference.resize(size);
+    let capture = |gpu: &mut WgpuRenderer, list: &DisplayList| {
+        gpu.request_capture();
+        gpu.render(list, 1.).unwrap();
+        gpu.take_capture().unwrap().unwrap().rgba8
+    };
+    let runs = runs();
+    let mut rows = Rows::new(&runs);
+    let initial = rows.tree.flatten();
+    let mut previous = capture(&mut gpu, &initial);
+    let buffer = initial.commands().as_ptr();
+    drop(initial);
+    for i in [0, 11, 6, 3] {
+        rows.tree.update_picture(
+            rows.pictures[i],
+            row(&runs[i], Color::BLACK, Color::WHITE),
+            Rect::from_origin_size(Offset::ZERO, Size::new(WIDTH, ROW)),
+        );
+        let scene = rows.tree.flatten();
+        assert_eq!(buffer, scene.commands().as_ptr());
+        let actual = capture(&mut gpu, &scene);
+        assert!(actual != previous);
+        let (expected, _) = rows.capture(&mut reference);
+        assert_same_pixels("sparse row update", &actual, &expected);
+        previous = actual;
+    }
+}
