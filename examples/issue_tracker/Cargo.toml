@@ -20,7 +20,7 @@ workspace = true
 name = "issue_tracker"
 path = "main.rs"
 doc = false
-test = false
+test = true
 bench = false
 
 # Measures the tracker's memory over a scripted session; desktop only.
