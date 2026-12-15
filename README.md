@@ -81,44 +81,43 @@ Edit your UI while the app runs. Incular swaps the new code into the running pro
 
 <img src=".github/readme/hot_reload.gif" alt="Saving edits to examples/hot_reload/main.rs changes the running window's color and text while the click count stays" width="480">
 
-Hot reload is driven by the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/). Install it once:
+Hot reload is driven by the [Dioxus CLI](https://dioxuslabs.com/learn/0.7/getting_started/). Install it and [`cargo incular`](#cargo-incular) once:
 
 ```sh
 cargo install dioxus-cli --locked
+cargo install --git https://github.com/FabortLabs/incular incular-cli
 ```
 
-Then serve the bundled example, naming your platform (`--linux`, `--macos`, or `--windows`):
+Then run the bundled example:
 
 ```sh
-dx serve --hot-patch --linux -p incular-hot-reload-example
+cargo incular run -p incular-hot-reload-example
 ```
+
+`cargo incular run` serves debug builds with `dx serve --hot-patch` for your platform. Without the tool, name the platform yourself (`--linux`, `--macos`, or `--windows`): `dx serve --hot-patch --linux -p incular-hot-reload-example`.
 
 Click **Increment** a few times, change anything marked "try editing" in [`examples/hot_reload/main.rs`](examples/hot_reload/main.rs), and save. The window updates and the count stays.
 
-To use it in your own app, add a feature that turns on Incular's `hot-reload` support and serve your binary crate the same way:
+To use it in your own app, add a feature that turns on Incular's `hot-reload` support. Apps made with `cargo incular new` already have it:
 
 ```toml
 [features]
 hot-reload = ["incular/hot-reload"]
 ```
 
-```sh
-dx serve --hot-patch --linux --features hot-reload
-```
+`cargo incular run` turns that feature on while it serves the app (by hand: `dx serve --hot-patch --linux --features hot-reload`). When `dx` is missing it says so and starts the app with `cargo run`, as it does for `--no-watch` and `--release`.
 
-[`cargo incular run`](tools/incular-cli/README.md) does this for you: it finds the feature, names your platform, and falls back to `cargo run` when `dx` is missing.
-
-Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
+Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. It works on desktop only. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
 
 ## Start your own app
 
-The quickest start is [`cargo incular`](tools/incular-cli/README.md), which creates an app with desktop, mobile and hot reload features and an `Incular.toml` for its name, id and platform settings:
+The quickest start is [`cargo incular`](#cargo-incular), which creates an app with desktop, mobile and hot reload features and an `Incular.toml`:
 
 ```sh
 cargo install --git https://github.com/FabortLabs/incular incular-cli
 cargo incular new hello-incular
 cd hello-incular
-cargo incular run            # or: cargo incular run android / ios
+cargo incular run
 ```
 
 Or set one up by hand:
@@ -173,6 +172,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Then `cargo run`. Clicking the button updates the signal, and only the text that reads it rebuilds.
 
+## cargo incular
+
+`cargo incular` (the [`incular-cli`](tools/incular-cli/README.md) crate) creates, builds and runs Incular apps on desktop, Android and iOS. It drives Cargo, the Dioxus CLI, Gradle, the Android SDK and Xcode for you.
+
+```sh
+cargo install --git https://github.com/FabortLabs/incular incular-cli
+```
+
+| Command | Does |
+| --- | --- |
+| `cargo incular new my_app` | Creates an app with `Cargo.toml`, `Incular.toml` and a counter in `src/main.rs` |
+| `cargo incular run` | Runs on this computer, with hot reload in debug builds when `dx` is installed |
+| `cargo incular run android` | Builds for the connected phone or emulator's ABI, installs, launches and shows the app's log |
+| `cargo incular run ios` | Builds, installs and launches on the booted simulator (macOS) |
+| `cargo incular build android` | Builds an APK with every ABI in `Incular.toml` |
+| `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
+| `cargo incular doctor` | Checks the tools each platform needs and says how to install the missing ones |
+
+`run` and `build` take `--release`, `--features a,b`, `--bin` or `--example`, and `--app <dir>` or `-p <package>` to pick the app. `run android` takes `--device <serial>` when several are connected, and `run android` or `run ios` take `--screenshot shot.png` to save a screenshot and the log, then stop. From this repository, the examples run the same way: `cargo incular run android -p incular --example counter`.
+
+### Incular.toml
+
+`Incular.toml` sits next to `Cargo.toml` and describes the app to Android and iOS. Only `id` is required:
+
+```toml
+[app]
+name = "Hello"                 # shown under the app icon
+id = "com.example.hello"       # Android applicationId; iOS gets each `_` as `-`
+version = "1.0.0"              # default: the package version
+build = 1                      # Android versionCode and iOS CFBundleVersion
+
+[android]
+min-sdk = 26
+abis = ["arm64-v8a", "x86_64"]
+permissions = ["android.permission.CAMERA"]
+
+[ios]
+deployment-target = "16.0"
+info = { NSCameraUsageDescription = "Scans receipts" }
+```
+
+`[build]` picks the binary (`bin`) and the features of mobile builds (`mobile-features`, default `["mobile"]`). Unknown keys and invalid values are errors that name the key. The generated Gradle project and app bundle go to `target/incular/<binary>/`; change `Incular.toml` rather than editing them. The [`incular-cli` README](tools/incular-cli/README.md) lists every key.
+
+### Android and iOS setup
+
+Run `cargo incular doctor` to see what is missing. In short:
+
+- **Android:** the Android SDK in `ANDROID_HOME`, an NDK, JDK 17 or newer, Gradle on `PATH`, and the Rust targets (`rustup target add aarch64-linux-android x86_64-linux-android`).
+- **iOS:** a Mac with Xcode, a booted simulator, and `rustup target add aarch64-apple-ios-sim` (`aarch64-apple-ios` for devices).
+
 ## What you can build
 
 - **Reactive interfaces:** `Signal`, `Memo`, `Effect`, and `Action` for state, derived values, side effects, and asynchronous operations.
@@ -188,7 +237,7 @@ Then `cargo run`. Clicking the button updates the signal, and only the text that
 Desktop is the main target. The other hosts run the same widgets and are experimental:
 
 - **Browser:** build with `--no-default-features --features web,controls,material` for `wasm32-unknown-unknown` and generate bindings with `wasm-bindgen`. See the [web guide](https://fabortlabs.github.io/incular/docs/api/platform/web/).
-- **Android and iOS:** [`cargo incular`](tools/incular-cli/README.md) builds an app from its `Incular.toml`, installs it on a device, emulator or simulator, and shows its log, for example `cargo incular run android`. From this repository, `cargo run -p incular-cli -- run android -p incular --example counter` runs an example. `cargo incular doctor` lists what each platform still needs.
+- **Android and iOS:** [`cargo incular run android` or `run ios`](#cargo-incular) builds an app from its `Incular.toml`, installs it on a device, emulator or simulator, and shows its log. Device signing and store packaging are not supported yet.
 
 ## Feature flags
 
