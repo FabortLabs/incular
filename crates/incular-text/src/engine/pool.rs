@@ -113,8 +113,10 @@ struct Entry<V> {
 /// accounted bytes exceed its budget. Entries pinned for a document being
 /// composed are exempt, so a long file never evicts its own paragraphs.
 pub(super) struct LayoutPool<V = Arc<TextLayout>> {
-    entries: LruCache<u64, Entry<V>, KeyHashes>,
-    evicted: LruCache<u64, (), KeyHashes>,
+    // A cold engine pays for neither the cache nor its eviction history.
+    entries: Option<LruCache<u64, Entry<V>, KeyHashes>>,
+    evicted: Option<LruCache<u64, (), KeyHashes>>,
+    capacity: NonZeroUsize,
     pub(super) growths: u64,
     pub(super) shrinks: u64,
     bytes: usize,
@@ -134,8 +136,9 @@ pub(super) struct LayoutPool<V = Arc<TextLayout>> {
 impl<V: RetainedBytes> LayoutPool<V> {
     pub(super) fn new(byte_budget: usize) -> Self {
         Self {
-            entries: LruCache::with_hasher(LAYOUT_CACHE_CAPACITY, KeyHashes::default()),
-            evicted: LruCache::with_hasher(LAYOUT_CACHE_CAPACITY, KeyHashes::default()),
+            entries: None,
+            evicted: None,
+            capacity: LAYOUT_CACHE_CAPACITY,
             growths: 0,
             shrinks: 0,
             bytes: 0,
@@ -156,8 +159,9 @@ impl<V: RetainedBytes> LayoutPool<V> {
         V: Clone,
     {
         self.window_lookups = self.window_lookups.saturating_add(1);
+        let entries = self.entries.as_mut()?;
         let hash = key_hash(key);
-        if let Some(entry) = self.entries.get_mut(&hash)
+        if let Some(entry) = entries.get_mut(&hash)
             && entry.key == *key
         {
             self.window_hits = self.window_hits.saturating_add(1);
@@ -174,16 +178,13 @@ impl<V: RetainedBytes> LayoutPool<V> {
     /// Removes and returns the entry, for values used mutably and put back.
     pub(super) fn take(&mut self, key: &LayoutKey<'_>) -> Option<V> {
         self.window_lookups = self.window_lookups.saturating_add(1);
+        let entries = self.entries.as_mut()?;
         let hash = key_hash(key);
-        if self
-            .entries
-            .peek(&hash)
-            .is_none_or(|entry| entry.key != *key)
-        {
+        if entries.peek(&hash).is_none_or(|entry| entry.key != *key) {
             self.note_miss(hash);
             return None;
         }
-        let entry = self.entries.pop(&hash)?;
+        let entry = entries.pop(&hash)?;
         self.window_hits = self.window_hits.saturating_add(1);
         if entry.window != self.window {
             self.window_touched = self.window_touched.saturating_add(1);
@@ -193,8 +194,13 @@ impl<V: RetainedBytes> LayoutPool<V> {
     }
 
     fn note_miss(&mut self, hash: u64) {
-        if self.evicted.pop(&hash).is_some() {
-            let doubled = self.entries.cap().get().saturating_mul(2);
+        if self
+            .evicted
+            .as_mut()
+            .and_then(|history| history.pop(&hash))
+            .is_some()
+        {
+            let doubled = self.capacity().saturating_mul(2);
             if self.reserve(doubled.min(MAX_RETAINED_LAYOUTS)) {
                 self.growths += 1;
                 self.grew_this_window = true;
@@ -203,8 +209,6 @@ impl<V: RetainedBytes> LayoutPool<V> {
     }
 
     pub(super) fn put(&mut self, key: LayoutKey<'_>, value: V) {
-        let hash = key_hash(&key);
-        let key = key.into_owned();
         let bytes =
             key.text.len() + size_of::<Entry<V>>() + ENTRY_OVERHEAD + value.retained_bytes(&key);
         // An unpinned outlier must not flush the whole hot set or leave
@@ -212,30 +216,37 @@ impl<V: RetainedBytes> LayoutPool<V> {
         if bytes > self.byte_budget && self.pinned == 0 {
             return;
         }
+        let hash = key_hash(&key);
+        let capacity = self.capacity;
+        let entries = self
+            .entries
+            .get_or_insert_with(|| LruCache::with_hasher(capacity, KeyHashes::default()));
         self.bytes += bytes;
         let entry = Entry {
-            key,
+            key: key.into_owned(),
             value,
             bytes,
             window: self.window,
         };
-        if let Some((evicted, entry)) = self.entries.push(hash, entry) {
+        if let Some((evicted, entry)) = entries.push(hash, entry) {
             self.bytes -= entry.bytes;
             // A replaced key is still cached; only a capacity eviction proves
             // the working set did not fit.
-            if !self.entries.contains(&evicted) {
-                self.evicted.put(evicted, ());
+            if !entries.contains(&evicted) {
+                self.evicted
+                    .get_or_insert_with(|| LruCache::with_hasher(capacity, KeyHashes::default()))
+                    .put(evicted, ());
             }
         }
         // Byte evictions are not remembered: missing such a key proves the
         // budget, not the capacity, is too small, and growing cannot help.
-        while self.bytes > self.byte_budget && self.entries.len() > self.pinned {
+        while self.bytes > self.byte_budget && self.len() > self.pinned {
             self.pop_lru();
         }
     }
 
     fn pop_lru(&mut self) {
-        if let Some((_, entry)) = self.entries.pop_lru() {
+        if let Some((_, entry)) = self.entries.as_mut().and_then(LruCache::pop_lru) {
             self.bytes -= entry.bytes;
         }
     }
@@ -243,9 +254,8 @@ impl<V: RetainedBytes> LayoutPool<V> {
     /// Grows to at least `capacity` entries; returns whether it grew.
     pub(super) fn reserve(&mut self, capacity: usize) -> bool {
         match NonZeroUsize::new(capacity) {
-            Some(capacity) if capacity > self.entries.cap() => {
-                self.entries.resize(capacity);
-                self.evicted.resize(capacity);
+            Some(capacity) if capacity > self.capacity => {
+                self.resize(capacity);
                 true
             }
             _ => false,
@@ -304,17 +314,53 @@ impl<V: RetainedBytes> LayoutPool<V> {
 
     /// Lowers capacity and releases the entries beyond it.
     fn shrink(&mut self, capacity: usize) {
-        while self.entries.len() > capacity {
+        while self.len() > capacity {
             self.pop_lru();
         }
+        if self.pinned == 0 {
+            // A proven small working set does not need all of the slots we
+            // leave available for future growth. Release part of the stale
+            // tail, retaining the previous and current windows and enough
+            // room in the live set beyond what this window actually touched.
+            let keep = capacity
+                .div_ceil(2)
+                .max((self.window_touched as usize).saturating_mul(4));
+            let oldest_recent = self.window.saturating_sub(1);
+            while self.len() > keep
+                && self
+                    .entries
+                    .as_ref()
+                    .and_then(LruCache::peek_lru)
+                    .is_some_and(|(_, entry)| entry.window < oldest_recent)
+            {
+                self.pop_lru();
+            }
+        }
         let capacity = NonZeroUsize::new(capacity).unwrap_or(LAYOUT_CACHE_CAPACITY);
-        self.entries.resize(capacity);
-        self.evicted.resize(capacity);
+        // The hit window proved that the larger working set is gone.
+        // Its remembered misses should not re-grow the freshly shrunk pool;
+        // start collecting evidence again only if this smaller pool evicts.
+        self.evicted = None;
+        self.resize(capacity);
         self.shrinks += 1;
     }
 
-    pub(super) fn capacity(&self) -> usize {
-        self.entries.cap().get()
+    fn resize(&mut self, capacity: NonZeroUsize) {
+        self.capacity = capacity;
+        if let Some(entries) = &mut self.entries {
+            entries.resize(capacity);
+        }
+        if let Some(evicted) = &mut self.evicted {
+            evicted.resize(capacity);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.entries.as_ref().map_or(0, LruCache::len)
+    }
+
+    pub(super) const fn capacity(&self) -> usize {
+        self.capacity.get()
     }
 
     pub(super) const fn bytes(&self) -> usize {
@@ -323,14 +369,18 @@ impl<V: RetainedBytes> LayoutPool<V> {
 
     pub(super) fn set_byte_budget(&mut self, bytes: usize) {
         self.byte_budget = bytes;
-        while self.bytes > self.byte_budget && self.entries.len() > self.pinned {
+        while self.bytes > self.byte_budget && self.len() > self.pinned {
             self.pop_lru();
         }
     }
 
     pub(super) fn clear(&mut self) {
-        self.entries.clear();
-        self.evicted.clear();
+        if let Some(entries) = &mut self.entries {
+            entries.clear();
+        }
+        if let Some(evicted) = &mut self.evicted {
+            evicted.clear();
+        }
         self.bytes = 0;
     }
 }
@@ -345,4 +395,74 @@ fn key_hash(key: &LayoutKey<'_>) -> u64 {
     let mut hasher = FastHasher::default();
     key.hash(&mut hasher);
     hasher.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{TextLayoutOptions, TextStyle};
+
+    #[test]
+    fn lazy_pool_allocates_only_for_accepted_entries_and_actual_evictions() {
+        let mut pool = LayoutPool::<Layout<()>>::new(0);
+        let style = TextStyle::default();
+        let key = |text| LayoutKey::new(text, &style, TextLayoutOptions::default(), 1);
+        assert!(!pool.reserve(1));
+        assert!(pool.reserve(LAYOUT_CACHE_CAPACITY.get() + 1));
+        assert_eq!(pool.capacity(), LAYOUT_CACHE_CAPACITY.get() + 1);
+        assert!(pool.get(&key("first")).is_none());
+        assert!(pool.take(&key("first")).is_none());
+        pool.put(key("first"), Layout::new());
+        pool.clear();
+        assert!(pool.entries.is_none());
+        assert!(pool.evicted.is_none());
+
+        pool.resize(NonZeroUsize::new(1).unwrap());
+        pool.set_byte_budget(usize::MAX);
+        pool.put(key("first"), Layout::new());
+        assert!(pool.get(&key("first")).is_some());
+        assert!(pool.evicted.is_none());
+        pool.put(key("first"), Layout::new());
+        assert!(pool.evicted.is_none(), "replacing a key does not evict it");
+
+        pool.put(key("second"), Layout::new());
+        assert!(pool.evicted.is_some());
+        assert!(pool.take(&key("first")).is_none());
+        assert_eq!(pool.capacity(), 2);
+        assert_eq!(pool.growths, 1);
+        assert!(pool.take(&key("second")).is_some());
+        assert_eq!(pool.bytes(), 0);
+        assert!(pool.evicted.is_some());
+        pool.shrink(1);
+        assert!(
+            pool.evicted.is_none(),
+            "decay drops history of the old working set"
+        );
+    }
+
+    #[test]
+    fn decay_prunes_an_old_tail_without_narrowing_capacity_or_pinned_retention() {
+        let mut pool = LayoutPool::<Layout<()>>::new(usize::MAX);
+        let style = TextStyle::default();
+        let key = |text| LayoutKey::new(text, &style, TextLayoutOptions::default(), 1);
+        pool.resize(NonZeroUsize::new(8).unwrap());
+        for text in ["a", "b", "c", "d", "e", "f", "g", "hot"] {
+            pool.put(key(text), Layout::new());
+        }
+        pool.window = 4;
+        assert!(pool.get(&key("hot")).is_some());
+
+        pool.shrink(6);
+        assert_eq!(pool.capacity(), 6);
+        assert_eq!(pool.len(), 4);
+        assert!(pool.get(&key("hot")).is_some());
+        assert!(pool.get(&key("a")).is_none());
+
+        pool.pin(3);
+        pool.window = 8;
+        pool.window_touched = 0;
+        pool.shrink(3);
+        assert_eq!(pool.len(), 3);
+        assert!(pool.get(&key("hot")).is_some());
+    }
 }
