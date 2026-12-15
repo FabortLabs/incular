@@ -1210,6 +1210,7 @@ impl WgpuRenderer {
             self.plan_instance_trims();
             self.picture_batches.end_frame(self.counters.frames);
         }
+        self.instance_gpu_last = std::mem::take(&mut self.instance_gpu_peak);
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);
         self.counters.rectangle_instances += rectangles as u64;
         self.counters.glyph_instances += glyphs as u64;
