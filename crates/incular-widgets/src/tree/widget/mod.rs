@@ -135,6 +135,6 @@ impl PartialEq for Widget {
                 && self.is_raw_keyboard_listener() == other.is_raw_keyboard_listener()
                 && self.key() == other.key()
                 && self.kind() == other.kind()
-                && self.semantic_properties() == other.semantic_properties())
+                && self.same_semantic_properties(other))
     }
 }

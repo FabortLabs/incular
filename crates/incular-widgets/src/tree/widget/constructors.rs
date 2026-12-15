@@ -169,8 +169,7 @@ impl Widget {
                 WidgetKind::ListWheelViewport { config: left },
                 WidgetKind::ListWheelViewport { config: right },
             ) => {
-                return Rc::ptr_eq(left, right)
-                    && self.semantic_properties() == other.semantic_properties();
+                return Rc::ptr_eq(left, right) && self.same_semantic_properties(other);
             }
             (
                 WidgetKind::LayoutBuilder {
@@ -182,7 +181,7 @@ impl Widget {
                     ..
                 },
             ) if left.same_mount_template(right) => {
-                return self.semantic_properties() == other.semantic_properties();
+                return self.same_semantic_properties(other);
             }
             _ => {}
         }
@@ -196,7 +195,7 @@ impl Widget {
                     .zip(other_children)
                     .all(|(child, other_child)| child.ptr_eq(other_child)))
             && current.kind == incoming.kind
-            && self.semantic_properties() == other.semantic_properties()
+            && self.same_semantic_properties(other)
     }
 
     /// Returns the framework-internal descriptor kind by borrow.
@@ -291,6 +290,21 @@ impl Widget {
             .semantics
             .as_deref()
             .unwrap_or_else(|| DEFAULT.with(|default| *default))
+    }
+
+    /// Whether both descriptors carry equal semantic and focus metadata.
+    ///
+    /// Most descriptors set none, and two absent or shared records are equal
+    /// without visiting their fields. Comparing through
+    /// [`Self::semantic_properties`] instead walked every field of the shared
+    /// default against itself, once per child on every rebuild.
+    #[must_use]
+    pub(crate) fn same_semantic_properties(&self, other: &Self) -> bool {
+        match (&self.node().semantics, &other.node().semantics) {
+            (None, None) => true,
+            (Some(left), Some(right)) if Rc::ptr_eq(left, right) => true,
+            _ => self.semantic_properties() == other.semantic_properties(),
+        }
     }
 
     /// Arranges mergeable child semantics without rebuilding their visuals.
