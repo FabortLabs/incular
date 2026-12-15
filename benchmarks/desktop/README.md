@@ -108,6 +108,10 @@ python3 benchmarks/desktop/capture.py --executable target/release/issue_tracker 
 python3 benchmarks/desktop/run-linux.py --executable target/release/issue_tracker
 ```
 
+## Reproduce (macOS arm64)
+
+See [native physical footprint and bundle measurement](MACOS.md).
+
 ## Metrics and limitations
 
 Windows private working set counts non-shareable resident pages using `QueryWorkingSet`.
