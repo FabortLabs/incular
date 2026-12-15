@@ -564,10 +564,28 @@ pub(crate) struct GpuAtlasPage {
 pub(crate) struct GpuImageMips {
     pub(crate) view: wgpu::TextureView,
     pub(crate) bytes: u64,
+    #[cfg(not(incular_d3d11))]
+    pub(crate) shared: std::sync::atomic::AtomicBool,
+}
+
+impl GpuImageMips {
+    #[cfg(not(incular_d3d11))]
+    pub(crate) fn mark_shared(&self) {
+        self.shared
+            .store(true, std::sync::atomic::Ordering::Release);
+    }
+
+    pub(crate) fn local_bytes(&self) -> u64 {
+        #[cfg(not(incular_d3d11))]
+        if self.shared.load(std::sync::atomic::Ordering::Acquire) {
+            return 0;
+        }
+        self.bytes
+    }
 }
 pub(crate) struct GpuImage {
     pub(crate) resource: Arc<SharedGpuImage>,
-    pub(crate) mips: Option<GpuImageMips>,
+    pub(crate) mips: Option<Arc<GpuImageMips>>,
     pub(crate) bind_groups: HashMap<ImageSampling, wgpu::BindGroup>,
 }
 /// Resources that are immutable for a target format and can therefore be

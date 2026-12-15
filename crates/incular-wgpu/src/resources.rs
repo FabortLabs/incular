@@ -376,6 +376,23 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
         self.entries.get(&id).map(|entry| entry.generation)
     }
 
+    /// Optional representations use spare room in the same image budget.
+    /// Never evict another image merely to cache a different representation.
+    #[cfg(not(incular_d3d11))]
+    fn add_representation(&mut self, id: K, generation: u64, bytes: u64) -> bool {
+        let Some(entry) = self.entries.get_mut(&id) else {
+            return false;
+        };
+        if generation != entry.generation
+            || bytes > self.limits.max_bytes.saturating_sub(self.retained_bytes)
+        {
+            return false;
+        }
+        entry.bytes += bytes;
+        self.retained_bytes += bytes;
+        true
+    }
+
     /// Admits `id` with nominal `bytes` under `generation`, evicting
     /// least-recently-used entries first while over budget. `is_live`
     /// observes external references (renderer-held `Arc`s) so each eviction
@@ -1082,6 +1099,10 @@ pub(crate) struct SharedGpuResources {
 }
 pub(crate) struct SharedGpuImage {
     pub(crate) identity: SharedGpuResourceId,
+    /// Published only after the producer's conversion commands are on the
+    /// shared queue, so another renderer's submit reads initialized data.
+    #[cfg(not(incular_d3d11))]
+    pub(crate) shared_mips: std::sync::OnceLock<Arc<crate::pipelines::GpuImageMips>>,
     pub(crate) _texture: wgpu::Texture,
     pub(crate) view: wgpu::TextureView,
     pub(crate) width: u32,
@@ -1831,6 +1852,8 @@ impl SharedGpuContext {
             },
             _texture: texture,
             view,
+            #[cfg(not(incular_d3d11))]
+            shared_mips: Default::default(),
             width: decoded.width(),
             height: decoded.height(),
         });
@@ -1858,6 +1881,33 @@ impl SharedGpuContext {
         let generation = admitted.then(|| resource.identity.get());
         Ok(SharedImageAcquisition::new(resource, true, generation))
     }
+    #[cfg(not(incular_d3d11))]
+    pub(crate) fn publish_image_mips(
+        &self,
+        id: ImageId,
+        source: &Arc<SharedGpuImage>,
+        conversion: Arc<crate::pipelines::GpuImageMips>,
+    ) {
+        let mut resources = self.inner.resources.lock().expect("shared resource lock");
+        if source.shared_mips.get().is_some()
+            || !resources
+                .images
+                .get(&id)
+                .is_some_and(|current| Arc::ptr_eq(current, source))
+            || !resources.image_textures.add_representation(
+                id,
+                source.identity.get(),
+                conversion.bytes,
+            )
+        {
+            return;
+        }
+        conversion.mark_shared();
+        // The device lock serializes publishers, and readers cannot see
+        // this slot until its bytes have been charged to this generation.
+        assert!(source.shared_mips.set(conversion).is_ok());
+    }
+
     /// Starts resolving the masks of `run`'s glyphs: one acquisition of the
     /// shared lock for the whole run, instead of one per glyph. The resolver
     /// holds the lock until it is dropped, so the caller must not call back

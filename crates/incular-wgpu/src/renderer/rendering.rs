@@ -1540,6 +1540,11 @@ impl WgpuRenderer {
             None
         };
         self.submit_us = self.submit_us.saturating_add(us_since(started));
+        #[cfg(not(incular_d3d11))]
+        for mip in self.pending_image_mips.drain(..) {
+            self.shared
+                .publish_image_mips(mip.id, &mip.source, mip.conversion);
+        }
         submission
     }
 }

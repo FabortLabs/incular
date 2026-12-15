@@ -148,6 +148,10 @@ pub struct GpuCounters {
     pub rectangle_pipeline_creations: u64,
     pub image_pipeline_creations: u64,
     pub image_cache_hits: u64,
+    /// Raw image mip conversions recorded by this renderer.
+    pub image_mip_chains_built: u64,
+    /// Submitted device-owned mip chains adopted by this renderer.
+    pub shared_image_mip_hits: u64,
     pub image_cache_misses: u64,
     pub image_texture_uploads: u64,
     pub image_texture_creations: u64,
