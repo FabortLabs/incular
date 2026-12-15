@@ -386,3 +386,49 @@ fn bounded_staging_cleanup_waits_for_slack_but_large_spikes_do_not() {
         "instance shadow: busy {peak}, spare {trimmed}, forced {spike} -> {trimmed}; captures identical"
     );
 }
+
+#[test]
+fn idle_reclaims_oversized_gpu_stream_and_restores_pixels_on_resume() {
+    let Some(mut gpu) = renderer() else { return };
+    let retained = |gpu: &WgpuRenderer| {
+        gpu.memory_usage()
+            .into_iter()
+            .find(|entry| entry.name == "Instance buffers")
+            .unwrap()
+            .bytes
+    };
+    let mut burst = DisplayList::new();
+    for n in 0..16_384 {
+        burst.push(PaintCommand::Rect {
+            rect: rect((n % 256) as f32, (n / 256) as f32, 1., 1.),
+            color: if n % 2 == 0 {
+                Color::BLACK
+            } else {
+                Color::WHITE
+            },
+        });
+    }
+    let mut small = DisplayList::new();
+    small.push(PaintCommand::Rect {
+        rect: rect(15., 17., 37., 29.),
+        color: Color::WHITE,
+    });
+    let expected_burst = frame(&mut gpu, &burst);
+    let high = retained(&gpu);
+    assert!(high > 256 * 1024, "must cross the trim threshold");
+    gpu.trim_idle();
+    assert_eq!(retained(&gpu), high, "last frame still used the buffer");
+    let expected_small = frame(&mut gpu, &small);
+    assert_eq!(retained(&gpu), high, "busy rendering must not shrink");
+    let released = gpu.trim_idle();
+    let idle = retained(&gpu);
+    assert!(idle <= 128 * 1024, "{high} -> {idle}");
+    assert!(released as u64 >= high - idle);
+    gpu.trim_idle();
+    assert_eq!(retained(&gpu), idle, "second trim is a no-op for streams");
+    assert_eq!(frame(&mut gpu, &small), expected_small);
+    assert_eq!(retained(&gpu), idle);
+    assert_eq!(frame(&mut gpu, &burst), expected_burst);
+    assert_eq!(retained(&gpu), high);
+    eprintln!("GPU instance streams: {high} active -> {idle} idle bytes");
+}

@@ -128,18 +128,10 @@ impl WgpuRenderer {
         );
         push(
             "Instance buffers",
-            [
-                &self.instances,
-                &self.glyph_instances,
-                &self.image_instances,
-                &self.rounded_rect_instances,
-                &self.path_instances,
-                &self.composite_instances,
-            ]
-            .into_iter()
-            .map(wgpu::Buffer::size)
-            .sum(),
-            6,
+            (0..self.instance_gpu_last.len())
+                .map(|index| self.stream_buffer(index).size())
+                .sum(),
+            self.instance_gpu_last.len() as u64,
         );
         push(
             "Instance staging (CPU)",
@@ -216,13 +208,21 @@ impl WgpuRenderer {
     /// Releases what only an immediately following frame would have reused,
     /// for a window that has stopped rendering: free pool targets, clip
     /// stencils, destination-blend and presentation targets, backdrop
-    /// captures and results (recomputed every frame), and layer textures
+    /// captures and results (recomputed every frame), oversized instance
+    /// buffers whose last working set was small, and layer textures
     /// the last frame did not draw. Layer textures the last frame drew stay,
     /// so the next frame of an unchanged scene still composites them
     /// without re-rendering; everything released here is recreated on
     /// demand. Returns the nominal bytes released.
     pub fn trim_idle(&mut self) -> usize {
         self.idle_trim_at = None;
+        self.trim_window_scratch() + self.trim_gpu_instances()
+    }
+
+    /// Also used by active-frame budget settlement. Keep GPU streams out
+    /// of that path: replacing one there would alternate between growing
+    /// and shrinking it as the visible working set changes.
+    fn trim_window_scratch(&mut self) -> usize {
         self.image_tables.clear();
         self.offscreen_budget.reset();
         let last_frame = self.counters.frames.saturating_sub(1);
@@ -387,6 +387,7 @@ impl WgpuRenderer {
         self.pending_trim = [0; 12];
         self.instance_staging_peak = Default::default();
         self.instance_shadow_peak = Default::default();
+        self.instance_gpu_peak = Default::default();
         #[cfg(not(incular_d3d11))]
         {
             self.soft_clip_table = None;
@@ -438,6 +439,8 @@ impl WgpuRenderer {
             .map(|(target, _)| target.bytes() as u64)
             .sum::<u64>();
         let meshes = self.mesh_arena.cpu_bytes;
+        // GPU instance streams are draw working storage, not an evictable
+        // cache grant. They are reported separately and trimmed on host idle.
         let buffers = self
             .instance_uploaded
             .iter()
@@ -503,7 +506,7 @@ impl WgpuRenderer {
         }
         if bytes > limit {
             // Drop cold and recyclable scratch before disturbing useful entries.
-            self.trim_idle();
+            self.trim_window_scratch();
             bytes = self.retained_view_bytes();
         }
         if bytes > limit {

@@ -121,7 +121,7 @@ impl WgpuRenderer {
     }
     /// The buffer of instance stream `index`, in the order
     /// [`Self::upload_instance_data`] packs them.
-    fn stream_buffer(&self, index: usize) -> &wgpu::Buffer {
+    pub(super) fn stream_buffer(&self, index: usize) -> &wgpu::Buffer {
         match index {
             0 => &self.instances,
             1 => &self.glyph_instances,
@@ -133,7 +133,7 @@ impl WgpuRenderer {
     }
     /// Replaces stream `index`'s buffer with one of at least `bytes`.
     /// Passes recorded against the old buffer keep it alive.
-    fn grow_stream(&mut self, index: usize, bytes: usize) {
+    fn resize_stream(&mut self, index: usize, bytes: usize) {
         fn count<T>(bytes: usize) -> usize {
             bytes.div_ceil(std::mem::size_of::<T>()).next_power_of_two()
         }
@@ -174,6 +174,33 @@ impl WgpuRenderer {
             }
         }
     }
+    /// Give substantially oversized GPU streams back after the window
+    /// goes idle. Keep at least twice the observed working set; unlike the
+    /// CPU staging trim, this invalidates a GPU upload shadow and should
+    /// never run just because an individual frame was small.
+    pub(super) fn trim_gpu_instances(&mut self) -> usize {
+        const GPU_STREAM_RETAIN_BYTES: usize = 64 * 1024;
+        if !self.commands.fully_submitted() {
+            return 0;
+        }
+        let mut released = 0;
+        for index in 0..self.instance_gpu_last.len() {
+            let used = self.instance_gpu_last[index].max(self.instance_gpu_peak[index]);
+            let before = self.stream_buffer(index).size() as usize;
+            if before <= 4 * GPU_STREAM_RETAIN_BYTES || used >= before / 4 {
+                continue;
+            }
+            self.resize_stream(index, (used * 2).max(GPU_STREAM_RETAIN_BYTES));
+            // The replacement starts empty. Commands already submitted own
+            // their old buffer; do not keep it alive through the CPU shadow.
+            self.instance_uploaded_to[index] = None;
+            self.instance_uploaded[index].clear();
+            self.instance_cursor[index] = Default::default();
+            released += before - self.stream_buffer(index).size() as usize;
+        }
+        released
+    }
+
     /// Writes `data` after everything stream `index` received since the
     /// last submission and returns its byte offset. A full buffer is
     /// replaced by a larger one rather than overwritten, so the frame still
@@ -186,13 +213,14 @@ impl WgpuRenderer {
             _ => 0,
         };
         if offset + data.len() as u64 > buffer.size() {
-            self.grow_stream(index, (offset as usize + data.len()).max(data.len()));
+            self.resize_stream(index, (offset as usize + data.len()).max(data.len()));
             offset = 0;
         }
         let buffer = self.stream_buffer(index).clone();
         let end = offset + data.len() as u64;
         self.instance_staging_peak[index] = self.instance_staging_peak[index].max(data.len());
         self.instance_shadow_peak[index] = self.instance_shadow_peak[index].max(end as usize);
+        self.instance_gpu_peak[index] = self.instance_gpu_peak[index].max(end as usize);
         let known = &mut self.instance_uploaded[index];
         if self.instance_uploaded_to[index].as_ref() != Some(&buffer) {
             debug_assert_eq!(offset, 0);

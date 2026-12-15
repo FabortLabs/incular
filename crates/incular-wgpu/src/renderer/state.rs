@@ -216,6 +216,11 @@ pub struct WgpuRenderer {
     /// Largest individual packed pass and largest submission extent.
     pub(super) instance_staging_peak: [usize; 6],
     pub(super) instance_shadow_peak: [usize; 6],
+    /// Highest stream offset submitted since the last presentation, and the
+    /// corresponding working set of the last presented frame (including
+    /// retained replays that do not run CPU cache maintenance).
+    pub(super) instance_gpu_peak: [usize; 6],
+    pub(super) instance_gpu_last: [usize; 6],
     /// Known prefix of each stream and the buffer it belongs to. A single
     /// shadow covers every pass, even when the pass boundaries move.
     pub(super) instance_uploaded: [Vec<u8>; 6],
@@ -633,6 +638,8 @@ impl WgpuRenderer {
             pending_trim: [0; 12],
             instance_staging_peak: [0; 6],
             instance_shadow_peak: [0; 6],
+            instance_gpu_peak: [0; 6],
+            instance_gpu_last: [0; 6],
             instance_uploaded: Default::default(),
             instance_uploaded_to: Default::default(),
             instance_cursor: Default::default(),
