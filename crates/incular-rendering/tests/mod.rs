@@ -6,6 +6,8 @@
 mod backdrop_key;
 #[path = "backdrop_plan.rs"]
 mod backdrop_plan;
+#[path = "bounds_memo_pages.rs"]
+mod bounds_memo_pages;
 #[path = "canvas_vertices.rs"]
 mod canvas_vertices;
 #[path = "color_filter_mode.rs"]
