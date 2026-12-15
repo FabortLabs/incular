@@ -14,7 +14,10 @@ mod precompile;
 mod shader_source;
 
 use std::fmt::Write as _;
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(incular_d3d11)");
@@ -98,12 +101,7 @@ fn main() {
             )
             .validate(&module)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-            fs::write(
-                output.join(format!("{name}.naga")),
-                postcard::to_allocvec(&module).unwrap(),
-            )
-            .unwrap();
-            writeln!(bindings, r#"pub(crate) const {name}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.naga"));"#).unwrap();
+            embed(&output, name, &module, &mut bindings);
         }
     }
     #[cfg(feature = "d3d11")]
@@ -150,14 +148,7 @@ fn main() {
         }
         #[cfg(not(any(feature = "dx12", feature = "metal")))]
         let _ = info;
-        let bytes = postcard::to_allocvec(&module).expect("serialize built-in shader");
-        fs::write(output.join(format!("{name}.naga")), bytes).expect("write shader IR");
-        writeln!(
-            bindings,
-            "pub(crate) const {}: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.naga\"));",
-            name.to_ascii_uppercase()
-        )
-        .expect("write to String cannot fail");
+        embed(&output, name, &module, &mut bindings);
     }
     #[cfg(feature = "d3d11")]
     if native {
@@ -180,6 +171,32 @@ pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
         metal.finish(&output);
     }
     fs::write(output.join("built_in_shaders.rs"), bindings).expect("write shader bindings");
+}
+
+/// Each module is an independent stream, so the portable fallback never has
+/// to inflate bytes for shaders that will not be used. The uncompressed length
+/// bounds scratch storage and also checks the generated data at load time.
+fn embed(output: &Path, name: &str, module: &naga::Module, bindings: &mut String) {
+    let raw = postcard::to_allocvec(module).expect("serialize shader");
+    let size = u32::try_from(raw.len()).expect("built-in shader size fits u32");
+    let compressed = miniz_oxide::deflate::compress_to_vec(&raw, 9);
+    // Verify the precise runtime payload, including the compute and image-table modules.
+    assert_eq!(
+        miniz_oxide::inflate::decompress_to_vec_with_limit(&compressed, raw.len())
+            .expect("inflate generated shader"),
+        raw,
+        "{name}: shader payload must round-trip"
+    );
+    let mut payload = Vec::with_capacity(4 + compressed.len());
+    payload.extend_from_slice(&size.to_le_bytes());
+    payload.extend_from_slice(&compressed);
+    fs::write(output.join(format!("{name}.naga.deflate")), payload).expect("write compressed IR");
+    writeln!(
+        bindings,
+        "pub(crate) const {}: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.naga.deflate\"));",
+        name.to_ascii_uppercase()
+    )
+    .expect("write shader binding");
 }
 
 /// The Shader Model 5 HLSL of `source`, and each entry point with whether
