@@ -406,6 +406,19 @@ pub(super) struct RawHitResult {
     blocks_siblings: bool,
 }
 
+/// Most ancestors pass through a single annotated path. Move its buffer
+/// up the tree; only overlapping siblings need to concatenate their hits.
+fn append_hits<T>(hits: &mut Vec<T>, child: Vec<T>) {
+    if child.is_empty() {
+        return;
+    }
+    if hits.is_empty() {
+        *hits = child;
+    } else {
+        hits.extend(child);
+    }
+}
+
 fn editable_pointer_annotation<'a>(
     node: &RenderNode,
     field: &'a TextFieldRender,
@@ -2079,22 +2092,23 @@ impl WidgetTree {
                 child_result.subtree_hit
             };
             if !coincident_path_blocked {
-                result
-                    .coincident_gestures
-                    .extend(child_result.coincident_gestures);
+                append_hits(
+                    &mut result.coincident_gestures,
+                    child_result.coincident_gestures,
+                );
                 coincident_path_blocked = child_result.accepts_hit;
             }
             result.content_hit |= child_result.content_hit;
             result.accepts_hit |= child_result.accepts_hit;
             result.has_tooltip_annotation |= child_result.has_tooltip_annotation;
-            let before = result.elements.len();
-            result
-                .pointer_spans
-                .extend(child_result.pointer_spans.into_iter().map(|mut span| {
-                    span.raw_before += before;
-                    span
-                }));
-            result.elements.extend(child_result.elements);
+            let mut spans = child_result.pointer_spans;
+            if !result.elements.is_empty() {
+                for span in &mut spans {
+                    span.raw_before += result.elements.len();
+                }
+            }
+            append_hits(&mut result.pointer_spans, spans);
+            append_hits(&mut result.elements, child_result.elements);
             if child_target.is_some() {
                 target = child_target;
                 want_target = false;
