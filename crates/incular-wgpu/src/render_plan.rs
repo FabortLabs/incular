@@ -2681,6 +2681,7 @@ pub(crate) fn glyph_instance(
     run: &GlyphRun,
     offset: Offset,
     entry: AtlasEntry,
+    uv: [f32; 4],
     paint: &GlyphRunPaint,
     surface: GlyphSurface,
     origin: Option<Offset>,
@@ -2703,7 +2704,7 @@ pub(crate) fn glyph_instance(
             // The unrounded baseline lets a slot round a vertical move again.
             baseline: (run.origin.y - offset.y + surface.transform.translation_offset().y)
                 * surface.scale,
-            uv: entry.uv_rect(),
+            uv,
             color: paint.color,
         };
     }
@@ -2727,7 +2728,7 @@ pub(crate) fn glyph_instance(
         extent: target_extent(surface.width, surface.height),
         flags: 0,
         baseline: 0.,
-        uv: entry.uv_rect(),
+        uv,
         color: paint.color,
     }
 }

@@ -303,3 +303,55 @@ fn odd_sized_text_batch_updates_just_one_aligned_color_word() {
         4
     );
 }
+
+#[test]
+fn small_shared_atlas_matches_full_atlas_for_snapped_and_affine_glyphs() {
+    let Some(mut compact) = renderer() else {
+        return;
+    };
+    let Some(mut full) = renderer() else { return };
+    full.set_glyph_page_budget(1); // Cold one-page configurations use the full side.
+    let context = compact.shared_context();
+    assert!(context.shared_memory_usage().is_empty());
+    let mut engine = TextEngine::new();
+    let layout = engine.layout(
+        "ATLAS small 1.5x",
+        &TextStyle::default(),
+        None,
+        TextAlign::Start,
+    );
+    let label = &layout.lines[0].runs[0];
+    let mut scene = DisplayList::new();
+    paint(
+        &mut scene,
+        label,
+        Transform::translation(Offset::new(2.25, 4.)),
+        false,
+    );
+    paint(
+        &mut scene,
+        label,
+        Transform::translation(Offset::new(10., 30.)).then(Transform::rotation(0.1)),
+        false,
+    );
+    let expected = render(&mut full, &scene, 1.5);
+    assert!(expected.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+    assert!(render(&mut compact, &scene, 1.5) == expected);
+    let usage = |renderer: &WgpuRenderer| {
+        renderer
+            .shared_context()
+            .shared_memory_usage()
+            .into_iter()
+            .find(|e| e.name == "Glyph atlas pages")
+            .unwrap()
+            .bytes
+    };
+    assert_eq!(usage(&full), 1024 * 1024);
+    assert_eq!(usage(&compact), 512 * 512);
+    assert_eq!(context.cache_usage().shared_bytes[2], 512 * 512);
+    let mut sibling = pollster::block_on(WgpuRenderer::new_headless_with_shared(context)).unwrap();
+    sibling.resize(PhysicalSize::new(512, 128));
+    assert!(render(&mut sibling, &scene, 1.5) == expected);
+    assert_eq!(sibling.counters().texture_upload_bytes, 0);
+    assert_eq!(usage(&sibling), usage(&compact));
+}

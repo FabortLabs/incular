@@ -258,7 +258,7 @@ impl WgpuRenderer {
                     return false;
                 }
                 let origin = glyph_device_origin(run, glyph.offset, surface);
-                let Some((entry, fresh)) = resolver.resolve(
+                let Some((entry, uv, fresh)) = resolver.resolve(
                     glyph.id,
                     glyph_phase(origin),
                     &mut self.frame_pinned_glyph_pages,
@@ -273,7 +273,8 @@ impl WgpuRenderer {
                         u64::from(entry.width + ATLAS_PADDING * 2)
                             * u64::from(entry.height + ATLAS_PADDING * 2);
                 }
-                let instance = glyph_instance(run, glyph.offset, entry, &paint, surface, origin);
+                let instance =
+                    glyph_instance(run, glyph.offset, entry, uv, &paint, surface, origin);
                 let [x, y, w, h] = instance.rect;
                 let [a, b, c, d] = instance.affine.map(f64::from);
                 let [tx, ty, ..] = instance.translation.map(f64::from);

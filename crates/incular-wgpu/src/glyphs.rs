@@ -264,12 +264,18 @@ pub struct AtlasEntry {
 impl AtlasEntry {
     #[must_use]
     pub fn uv_rect(self) -> [f32; 4] {
-        let page = f32::from(ATLAS_PAGE_SIZE);
+        self.uv_rect_for_side(ATLAS_PAGE_SIZE)
+    }
+
+    pub(crate) fn uv_rect_for_side(self, side: u16) -> [f32; 4] {
+        // Every page side is a power of two, so the reciprocal and all
+        // four scales are exact for these integer texel boundaries.
+        let texel = f32::from(side).recip();
         [
-            f32::from(self.x) / page,
-            f32::from(self.y) / page,
-            f32::from(self.x + self.width) / page,
-            f32::from(self.y + self.height) / page,
+            f32::from(self.x) * texel,
+            f32::from(self.y) * texel,
+            f32::from(self.x + self.width) * texel,
+            f32::from(self.y + self.height) * texel,
         ]
     }
     #[must_use]
@@ -330,6 +336,9 @@ pub fn coverage_histogram(bytes: &[u8]) -> CoverageHistogram {
 
 #[derive(Default)]
 struct AtlasPage {
+    /// Actual square texture side. A shared atlas can start with a
+    /// dimensionless sentinel while there is no mask to upload.
+    side: u16,
     next_x: u16,
     next_y: u16,
     row_height: u16,
@@ -352,6 +361,7 @@ struct AtlasPage {
 impl AtlasPage {
     fn normal() -> Self {
         Self {
+            side: ATLAS_PAGE_SIZE,
             class: GlyphAtlasClass::Normal,
             resident: true,
             ..Self::default()
@@ -359,6 +369,7 @@ impl AtlasPage {
     }
     fn oversize() -> Self {
         Self {
+            side: ATLAS_PAGE_SIZE,
             class: GlyphAtlasClass::Oversize,
             resident: true,
             ..Self::default()
@@ -393,6 +404,9 @@ struct ParsedFont {
 /// instead of sampling whatever replaced them.
 pub struct GlyphAtlas {
     pages: Vec<AtlasPage>,
+    /// The shared renderer chooses one smaller first page for light
+    /// workloads; directly constructed atlases keep their fixed UV API.
+    compact_first_page: bool,
     entries: GlyphInstanceMap<AtlasEntry>,
     /// Parsed rasterizer objects by stable font identity
     /// (the parser's face index preserves TTC/OTC faces, and the
@@ -462,6 +476,7 @@ impl GlyphAtlas {
             } else {
                 vec![AtlasPage::normal()]
             },
+            compact_first_page: false,
             entries: Default::default(),
             fonts: Default::default(),
             newest_font: None,
@@ -479,6 +494,20 @@ impl GlyphAtlas {
             eviction_revision: 0,
             retired_keys: Vec::new(),
         }
+    }
+
+    /// A renderer owns its own UV conversion and physical page textures.
+    pub(crate) fn for_shared_renderer() -> Self {
+        let mut atlas = Self::new();
+        atlas.compact_first_page = true;
+        atlas.pages[0].side = 0;
+        atlas
+    }
+
+    pub(crate) fn page_side(&self, page: u16, generation: u64) -> Option<u16> {
+        self.pages.get(usize::from(page)).and_then(|slot| {
+            (slot.resident && slot.generation == generation && slot.side != 0).then_some(slot.side)
+        })
     }
 
     /// Replaces the parsed-font retention limit and immediately evicts
@@ -689,14 +718,17 @@ impl GlyphAtlas {
     pub fn instance_entry(&self, key: &GlyphInstanceKey) -> Option<AtlasEntry> {
         self.entries.get(key).copied()
     }
-    /// Live-residency accounting: vacant slots hold no content and back no
-    /// texture, so only resident pages count toward pages, bytes, and
-    /// areas. Slot capacity is [`Self::page_count`].
+    /// Texture residency: vacant slots and the empty shared-atlas sentinel
+    /// back no texture. Slot capacity is [`Self::page_count`].
     #[must_use]
     pub fn memory(&self) -> GlyphAtlasMemory {
         let mut memory = GlyphAtlasMemory::default();
-        let page_bytes = usize::from(ATLAS_PAGE_SIZE).pow(2);
-        for page in self.pages.iter().filter(|page| page.resident) {
+        for page in self
+            .pages
+            .iter()
+            .filter(|page| page.resident && page.side != 0)
+        {
+            let page_bytes = usize::from(page.side).pow(2);
             match page.class {
                 GlyphAtlasClass::Normal => {
                     memory.normal_pages += 1;
@@ -799,7 +831,7 @@ impl GlyphAtlas {
                 .rposition(|page| page.resident && page.class == GlyphAtlasClass::Normal)
                 .is_some_and(|index| {
                     let page = &self.pages[index];
-                    page.next_y.saturating_add(page.row_height) < ATLAS_PAGE_SIZE
+                    page.side == 0 || page.next_y.saturating_add(page.row_height) < page.side
                 })
     }
 
@@ -1015,7 +1047,10 @@ impl GlyphAtlas {
             atlas_page: entry.page,
             allocation_rect: entry.allocation_rect(),
             content_rect: [entry.x, entry.y, entry.width, entry.height],
-            uv_rect: entry.uv_rect(),
+            uv_rect: entry.uv_rect_for_side(
+                self.page_side(entry.page, entry.generation)
+                    .unwrap_or(ATLAS_PAGE_SIZE),
+            ),
         })
     }
     pub(crate) fn allocate(
@@ -1041,6 +1076,7 @@ impl GlyphAtlas {
             let page_index = self.fresh_or_evict(true, protected)?;
             let page = &mut self.pages[page_index];
             page.class = GlyphAtlasClass::Oversize;
+            page.side = ATLAS_PAGE_SIZE;
             let entry = AtlasEntry {
                 page: page_index.try_into().ok()?,
                 x: ATLAS_PADDING,
@@ -1069,8 +1105,10 @@ impl GlyphAtlas {
             return Some(entry);
         }
         let page_index = self.fresh_or_evict(false, protected)?;
+        let side = self.normal_side(page_index, stored_width, stored_height);
         let page = &mut self.pages[page_index];
         page.class = GlyphAtlasClass::Normal;
+        page.side = side;
         let entry = AtlasEntry {
             page: page_index.try_into().ok()?,
             x: page.next_x + ATLAS_PADDING,
@@ -1105,15 +1143,25 @@ impl GlyphAtlas {
             .pages
             .iter()
             .rposition(|page| page.resident && page.class == GlyphAtlasClass::Normal)?;
-        let page = &mut self.pages[page_index];
-        if page.next_x + stored_width > ATLAS_PAGE_SIZE {
-            page.next_x = 0;
-            page.next_y = page.next_y.saturating_add(page.row_height);
-            page.row_height = 0;
+        if self.pages[page_index].side == 0 {
+            self.pages[page_index].side = self.normal_side(page_index, stored_width, stored_height);
         }
-        if page.next_y + stored_height > ATLAS_PAGE_SIZE {
+        let page = &mut self.pages[page_index];
+        // Do not discard space from the current shelf on a failed placement.
+        if stored_width > page.side {
             return None;
         }
+        let (x, y, row_height) = if page.next_x + stored_width > page.side {
+            (0, page.next_y.saturating_add(page.row_height), 0)
+        } else {
+            (page.next_x, page.next_y, page.row_height)
+        };
+        if y + stored_height > page.side {
+            return None;
+        }
+        page.next_x = x;
+        page.next_y = y;
+        page.row_height = row_height;
         let entry = AtlasEntry {
             page: page_index.try_into().ok()?,
             x: page.next_x + ATLAS_PADDING,
@@ -1130,6 +1178,21 @@ impl GlyphAtlas {
         page.content_area += u32::from(width) * u32::from(height);
         page.allocated_area += u32::from(stored_width) * u32::from(stored_height);
         Some(entry)
+    }
+
+    fn normal_side(&self, page: usize, stored_width: u16, stored_height: u16) -> u16 {
+        const COMPACT_SIDE: u16 = ATLAS_PAGE_SIZE / 2;
+        if self.compact_first_page
+            && page == 0
+            && self.max_pages() > 1
+            && self.live_page_count() == 1
+            && stored_width <= COMPACT_SIDE
+            && stored_height <= COMPACT_SIDE
+        {
+            COMPACT_SIDE
+        } else {
+            ATLAS_PAGE_SIZE
+        }
     }
 
     /// Finds a page slot for one placement: a vacant slot reused first
@@ -1458,5 +1521,51 @@ impl<T> RendererGlyphPages<T> {
             }
         }
         dropped
+    }
+}
+
+#[cfg(test)]
+mod compact_page_tests {
+    use super::*;
+
+    #[test]
+    fn first_page_uses_small_texture_then_preserves_pinned_content_on_spill() {
+        let mut atlas = GlyphAtlas::for_shared_renderer();
+        assert_eq!(atlas.page_generation(0), Some(0));
+        assert_eq!(
+            atlas.page_side(0, 0),
+            None,
+            "no backing texture for a sentinel"
+        );
+        assert_eq!(atlas.memory().normal_bytes, 0);
+
+        let first = atlas.allocate(240, 240, 0, 0, &Default::default()).unwrap();
+        assert_eq!(atlas.page_side(first.page, first.generation), Some(512));
+        assert_eq!(atlas.memory().normal_bytes, 512 * 512);
+        assert_eq!(
+            first.uv_rect_for_side(512),
+            [1. / 512., 1. / 512., 241. / 512., 241. / 512.]
+        );
+
+        // A padded 602x302 regular mask fits the conventional page only.
+        let second = atlas
+            .allocate(600, 300, 0, 0, &[first.page].into())
+            .unwrap();
+        assert_ne!(second.page, first.page);
+        assert_eq!(second.atlas_class, GlyphAtlasClass::Normal);
+        assert_eq!(atlas.page_side(second.page, second.generation), Some(1024));
+        assert_eq!(atlas.page_side(first.page, first.generation), Some(512));
+        assert_eq!(atlas.memory().normal_bytes, 512 * 512 + 1024 * 1024);
+
+        // Pressure can retire the compact slot. A larger glyph can reuse
+        // it with full capacity, but an old generation can never bind it.
+        atlas.trim_resident_pages(0);
+        let replacement = atlas.allocate(600, 300, 0, 0, &Default::default()).unwrap();
+        assert_eq!(replacement.page, first.page);
+        assert_eq!(atlas.page_side(first.page, first.generation), None);
+        assert_eq!(
+            atlas.page_side(replacement.page, replacement.generation),
+            Some(1024)
+        );
     }
 }
