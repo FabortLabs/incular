@@ -1052,6 +1052,14 @@ impl Text {
         self.style = Arc::new(style);
         self
     }
+
+    /// Reuses an immutable style across multiple text widgets. Later `Text`
+    /// style modifiers copy on write and never change other widgets' styles.
+    #[must_use]
+    pub fn shared_style(mut self, style: Arc<TextStyle>) -> Self {
+        self.style = style;
+        self
+    }
     #[must_use]
     pub fn color(mut self, color: Color) -> Self {
         Arc::make_mut(&mut self.style).color = color;

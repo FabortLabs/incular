@@ -6,11 +6,13 @@ use incular::controls::{
     TextFieldStyle,
 };
 use incular::prelude::*;
+use incular::rendering::PaintCommand;
 use incular::text::TextEditingController;
 use incular::widgets::internal::ScrollView;
 use serde::Deserialize;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 #[cfg(feature = "benchmark-probe")]
 #[path = "tests/automation.rs"]
@@ -153,6 +155,237 @@ fn ruled(
         .into()
 }
 
+const PAGE_SIZE: usize = 100;
+const ROW_SIZE: Size = Size {
+    width: 574.0,
+    height: 68.0,
+};
+
+struct RowDivider;
+
+impl CustomPainter for RowDivider {
+    fn paint(&self, size: Size) -> DisplayList {
+        let mut list = DisplayList::default();
+        let stripe = Rect::from_origin_size(
+            Offset::new(0.0, size.height - 1.0),
+            Size::new(size.width, 1.0),
+        );
+        // Match the former colored Container's solid, zero-radius rectangle.
+        list.push(PaintCommand::RRect {
+            rrect: RRect::new(stripe, CornerRadii::ZERO),
+            brush: Brush::Solid(Color::rgba(237, 240, 244, 255)),
+        });
+        list
+    }
+
+    fn should_repaint(&self, _old: &Self) -> bool {
+        false
+    }
+}
+
+struct RowStyles {
+    title: Arc<TextStyle>,
+    metadata: Arc<TextStyle>,
+}
+
+impl RowStyles {
+    fn new() -> Self {
+        Self {
+            title: Arc::new(text_style(14.0, 16.0, FontWeight::W500, INK)),
+            metadata: Arc::new(text_style(11.0, 12.0, FontWeight::W400, MUTED)),
+        }
+    }
+
+    fn row(&self, issue: &Issue, index: usize, active: bool, selected: &Signal<usize>) -> Widget {
+        let background = if active {
+            Color::rgba(237, 243, 255, 255)
+        } else {
+            Color::WHITE
+        };
+        let button = Button::with_child(
+            column(vec![
+                Text::new(&issue.title)
+                    .shared_style(Arc::clone(&self.title))
+                    .max_lines(Some(1))
+                    .soft_wrap(false)
+                    .overflow(TextOverflow::Ellipsis)
+                    .into(),
+                Text::new(format!(
+                    "{}  ·  {}  ·  {}  ·  {}",
+                    issue.id, issue.project, issue.status, issue.owner
+                ))
+                .shared_style(Arc::clone(&self.metadata))
+                .max_lines(Some(1))
+                .soft_wrap(false)
+                .into(),
+            ])
+            .spacing(8.0),
+        )
+        .style(ButtonStyle {
+            border_radius: Some(0.0),
+            padding: Some(EdgeInsets::only(20.0, 0.0, 20.0, 1.0)),
+            alignment: Some(Alignment::CENTER_LEFT),
+            background_states: Some(StateColor::new(background).hovered(if active {
+                background
+            } else {
+                Color::rgba(247, 249, 252, 255)
+            })),
+            // The custom child supplies both text styles; no label is shaped by Button.
+            fixed_size: Some(ROW_SIZE),
+            background: Some(background),
+            foreground: Some(INK),
+            border: Some(Border::new(0.0, Color::TRANSPARENT)),
+            overlay_color: Some(Color::TRANSPARENT.into()),
+            animation_duration: Some(std::time::Duration::ZERO),
+            ..ButtonStyle::default()
+        })
+        .on_click({
+            let selected = selected.clone();
+            move || {
+                selected.set(index);
+            }
+        });
+        // Keep the divider in front without a colored Container or an
+        // IgnorePointer proxy per row. This foreground painter never claims hits.
+        CustomPaint::new(ROW_SIZE, DisplayList::default())
+            .foreground_painter(RowDivider)
+            .child(button)
+            .into()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RowKey {
+    index: usize,
+    selected: bool,
+    status: IssueStatusKey,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IssueStatusKey {
+    Open,
+    Done,
+    InProgress,
+}
+
+impl IssueStatusKey {
+    fn of(value: &str) -> Self {
+        match value {
+            "Open" => Self::Open,
+            "Done" => Self::Done,
+            "In progress" => Self::InProgress,
+            _ => unreachable!("unexpected embedded status {value}"),
+        }
+    }
+}
+
+#[derive(Default)]
+struct InboxRows {
+    slots: Vec<(RowKey, Widget)>,
+    column: Option<Widget>,
+}
+
+impl InboxRows {
+    fn update(
+        &mut self,
+        page: &[usize],
+        data: &[Issue],
+        selected: &Signal<usize>,
+        selected_index: usize,
+        styles: &RowStyles,
+    ) -> Option<Widget> {
+        let mut changed = page.len() != self.slots.len();
+        self.slots.truncate(page.len());
+        for (slot, &index) in page.iter().enumerate() {
+            let issue = &data[index];
+            let key = RowKey {
+                index,
+                selected: index == selected_index,
+                status: IssueStatusKey::of(&issue.status),
+            };
+            if self
+                .slots
+                .get(slot)
+                .is_some_and(|(current, _)| *current == key)
+            {
+                continue;
+            }
+            changed = true;
+            let entry = (key, styles.row(issue, index, key.selected, selected));
+            if slot == self.slots.len() {
+                self.slots.push(entry);
+            } else {
+                self.slots[slot] = entry;
+            }
+        }
+        if changed {
+            self.column = (!self.slots.is_empty()).then(|| {
+                column(
+                    self.slots
+                        .iter()
+                        .map(|(_, widget)| widget.clone())
+                        .collect(),
+                )
+                .into()
+            });
+        }
+        self.column.clone()
+    }
+}
+
+#[derive(Default)]
+struct InboxMatches {
+    input: Option<(Filter, String, u64)>,
+    matched: Vec<usize>,
+    completed: usize,
+}
+
+impl InboxMatches {
+    fn update(&mut self, filter: Filter, query: String, revision: u64, data: &[Issue]) {
+        let input = (filter, query, revision);
+        if self.input.as_ref() == Some(&input) {
+            return;
+        }
+
+        let needle = input.1.trim().to_lowercase();
+        let mut search = String::new();
+        self.completed = 0;
+        self.matched.clear();
+        for (index, issue) in data.iter().enumerate() {
+            let done = issue.status == "Done";
+            self.completed += usize::from(done);
+            let in_filter = match filter {
+                Filter::All => true,
+                Filter::Open => !done,
+                Filter::Completed => done,
+            };
+            if in_filter && (needle.is_empty() || matches_query(issue, &needle, &mut search)) {
+                self.matched.push(index);
+            }
+        }
+        self.input = Some(input);
+    }
+}
+
+fn matches_query(issue: &Issue, needle: &str, scratch: &mut String) -> bool {
+    use std::fmt::Write;
+
+    scratch.clear();
+    write!(
+        scratch,
+        "{} {} {} {}",
+        issue.id, issue.title, issue.project, issue.owner
+    )
+    .expect("writing to a String cannot fail");
+    if scratch.is_ascii() {
+        scratch.make_ascii_lowercase();
+        scratch.contains(needle)
+    } else {
+        // Match String::to_lowercase's full Unicode and contextual mappings.
+        scratch.to_lowercase().contains(needle)
+    }
+}
+
 // QuickGUI's macOS window uses overlay scrollbars: hidden at rest, revealed on
 // hover, draggable, and taking no layout space. The retained viewport paints
 // and hit-tests them itself, so no scrollbar widgets are built per frame.
@@ -220,6 +453,9 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     #[cfg(feature = "benchmark-probe")]
     let app_probe = probe.clone();
+    let inbox_matches = RefCell::new(InboxMatches::default());
+    let inbox_rows = RefCell::new(InboxRows::default());
+    let row_styles = RowStyles::new();
     let app = Application::new_with_options(
         WindowOptions {
             title: "Issue tracker — ready".into(),
@@ -231,98 +467,35 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         move |_| -> Widget {
             let root: Widget = {
-                let _ = revision.get();
                 let active_filter = filter.get();
-                let needle = query.get().trim().to_lowercase();
                 let selected_index = selected.get();
                 let data = issues.borrow();
-                let completed = data.iter().filter(|issue| issue.status == "Done").count();
-                let matching: Vec<usize> = data
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, issue)| {
-                        let in_filter = match active_filter {
-                            Filter::All => true,
-                            Filter::Open => issue.status != "Done",
-                            Filter::Completed => issue.status == "Done",
-                        };
-                        in_filter
-                            && (needle.is_empty()
-                                || format!(
-                                    "{} {} {} {}",
-                                    issue.id, issue.title, issue.project, issue.owner
-                                )
-                                .to_lowercase()
-                                .contains(&needle))
-                    })
-                    .map(|(index, _)| index)
-                    .collect();
-                let pages = matching.len().div_ceil(100).max(1);
+                let mut matches = inbox_matches.borrow_mut();
+                matches.update(active_filter, query.get(), revision.get(), &data);
+                let completed = matches.completed;
+                let match_count = matches.matched.len();
+                let pages = match_count.div_ceil(PAGE_SIZE).max(1);
                 let current_page = page.get().min(pages - 1);
-                let rows: Vec<Widget> = matching
-                    .iter()
-                    .skip(current_page * 100)
-                    .take(100)
-                    .map(|&index| {
-                        let issue = &data[index];
-                        let selected = selected.clone();
-                        let background = if index == selected_index {
-                            Color::rgba(237, 243, 255, 255)
-                        } else {
-                            Color::WHITE
-                        };
-                        let button = Button::with_child(column(vec![
-                            Text::new(&issue.title)
-                                .style(text_style(14.0, 16.0, FontWeight::W500, INK))
-                                .max_lines(Some(1))
-                                .soft_wrap(false)
-                                .overflow(TextOverflow::Ellipsis)
-                                .into(),
-                            gap(8.0),
-                            Text::new(format!(
-                                "{}  ·  {}  ·  {}  ·  {}",
-                                issue.id, issue.project, issue.status, issue.owner
-                            ))
-                            .style(text_style(11.0, 12.0, FontWeight::W400, MUTED))
-                            .max_lines(Some(1))
-                            .soft_wrap(false)
-                            .into(),
-                        ]))
-                        .style(ButtonStyle {
-                            border_radius: Some(0.0),
-                            padding: Some(EdgeInsets::only(20.0, 0.0, 20.0, 1.0)),
-                            alignment: Some(Alignment::CENTER_LEFT),
-                            background_states: Some(StateColor::new(background).hovered(
-                                if index == selected_index {
-                                    background
-                                } else {
-                                    Color::rgba(247, 249, 252, 255)
-                                },
-                            )),
-                            ..button_style(574.0, 68.0, background)
-                        })
-                        .on_click(move || {
-                            selected.set(index);
-                        });
-                        ruled(
-                            button.into(),
-                            574.0,
-                            68.0,
-                            0.0,
-                            67.0,
-                            574.0,
-                            1.0,
-                            Color::rgba(237, 240, 244, 255),
-                        )
-                    })
-                    .collect();
+                let start = current_page * PAGE_SIZE;
+                let end = (start + PAGE_SIZE).min(match_count);
+                let page_indices = &matches.matched[start..end];
+                #[cfg(feature = "benchmark-probe")]
+                let row_count = page_indices.len();
+                let rows = inbox_rows.borrow_mut().update(
+                    page_indices,
+                    &data,
+                    &selected,
+                    selected_index,
+                    &row_styles,
+                );
+                drop(matches);
                 let issue = &data[selected_index];
                 #[cfg(feature = "benchmark-probe")]
                 app_probe.observe(|| automation::Observation {
                     records: data.len(),
-                    rows: rows.len(),
+                    rows: row_count,
                     page: current_page,
-                    matches: matching.len(),
+                    matches: match_count,
                     selected: selected_index,
                     status: issue.status.clone(),
                     notes: issue.notes.clone(),
@@ -462,7 +635,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .color(HEADER)
                     .child(between(
                         text(
-                            format!("{} issues", matching.len()),
+                            format!("{match_count} issues"),
                             12.0,
                             14.0,
                             FontWeight::W400,
@@ -531,7 +704,9 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let header = ruled(header, 574.0, 48.0, 0.0, 47.0, 574.0, 1.0, LINE);
                 let footer = ruled(footer, 574.0, 58.0, 0.0, 0.0, 574.0, 1.0, LINE);
                 let mut inbox_children = vec![header];
-                if rows.is_empty() {
+                if let Some(rows) = rows {
+                    inbox_children.push(scroll_area(&scroll, 574.0, 520.0, rows));
+                } else {
                     // Electron puts its empty message after the shrinking flex viewport.
                     inbox_children.push(SizedBox::new().width(574.0).height(456.0).into());
                     inbox_children.push(
@@ -547,8 +722,6 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .padding(EdgeInsets::all(24.0))
                         .into(),
                     );
-                } else {
-                    inbox_children.push(scroll_area(&scroll, 574.0, 520.0, column(rows).into()));
                 }
                 inbox_children.push(footer);
                 let inbox: Widget = column(inbox_children).into();
@@ -650,7 +823,9 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let sidebar = ruled(sidebar, 176.0, 720.0, 175.0, 0.0, 1.0, 720.0, LINE);
                 let toolbar = ruled(toolbar, 924.0, 94.0, 0.0, 93.0, 924.0, 1.0, LINE);
                 let details = ruled(details, 350.0, 626.0, 0.0, 0.0, 1.0, 626.0, LINE);
-                ControlThemeScope::new(
+                // The shared theme must not invalidate unchanged button builders
+                // when only the selection or filter has changed.
+                Widget::environment_scope_with_notification(
                     theme,
                     Row::new(vec![
                         sidebar,
@@ -662,9 +837,10 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ])
                         .into(),
                     ])
-                    .cross_axis_alignment(CrossAxisAlignment::Start),
+                    .cross_axis_alignment(CrossAxisAlignment::Start)
+                    .into(),
+                    PartialEq::ne,
                 )
-                .into()
             };
             Directionality::new(TextDirection::Ltr, root).into()
         },
@@ -673,4 +849,88 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     automation::start(app.simulation(), probe);
     incular::run(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> Vec<Issue> {
+        serde_json::from_str(include_str!("issues.json")).unwrap()
+    }
+
+    #[test]
+    fn row_updates_keep_unaffected_descriptors_and_retain_full_page() {
+        let mut data = fixture();
+        let page = (0..PAGE_SIZE).collect::<Vec<_>>();
+        let mut rows = InboxRows::default();
+        let selected = Signal::new(0);
+        let styles = RowStyles::new();
+        let first = rows.update(&page, &data, &selected, 0, &styles);
+        let old: Vec<_> = rows
+            .slots
+            .iter()
+            .map(|(_, widget)| widget.clone())
+            .collect();
+        assert_eq!(old.len(), 100);
+        assert!(first == rows.update(&page, &data, &selected, 0, &styles));
+
+        selected.set(3);
+        assert!(rows.update(&page, &data, &selected, 3, &styles).is_some());
+        for (index, ((key, widget), old)) in rows.slots.iter().zip(old).enumerate() {
+            assert_eq!(key.selected, index == 3);
+            assert!((*widget == old) == !matches!(index, 0 | 3));
+        }
+
+        // Status edits rebuild the affected row even when the page is unchanged.
+        let old = rows.slots[3].1.clone();
+        data[3].status = if data[3].status == "Done" {
+            "Open"
+        } else {
+            "Done"
+        }
+        .into();
+        rows.update(&page, &data, &selected, 3, &styles);
+        assert!(rows.slots[3].1 != old);
+        assert!(rows.update(&[], &data, &selected, 3, &styles).is_none());
+        assert!(rows.slots.is_empty());
+    }
+
+    #[test]
+    fn filter_cache_matches_original_concatenation_and_status_rules() {
+        let data = fixture();
+        let mut matches = InboxMatches::default();
+        for filter in [Filter::All, Filter::Open, Filter::Completed] {
+            for query in ["", " cx-", "ORBIT", "platform maya", "MISSING"] {
+                matches.update(filter, query.to_owned(), 0, &data);
+                let needle = query.trim().to_lowercase();
+                let expected = data
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, issue)| {
+                        let allowed = match filter {
+                            Filter::All => true,
+                            Filter::Open => issue.status != "Done",
+                            Filter::Completed => issue.status == "Done",
+                        };
+                        allowed
+                            && format!(
+                                "{} {} {} {}",
+                                issue.id, issue.title, issue.project, issue.owner
+                            )
+                            .to_lowercase()
+                            .contains(&needle)
+                    })
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>();
+                assert_eq!(matches.matched, expected);
+            }
+        }
+        let issue = Issue {
+            title: "ΟΣ İS".into(),
+            ..data[0].clone()
+        };
+        let mut scratch = String::new();
+        assert!(matches_query(&issue, "ος i\u{0307}s", &mut scratch));
+    }
 }
