@@ -112,16 +112,20 @@ fn smoke(simulation: &Simulation, probe: &Probe) -> Result<(), Box<dyn std::erro
         ),
         (1000, 100, 1000, 0)
     );
-    simulation.click_at(Offset::new(742.0, 654.0))?;
+    simulation.mouse().move_to(Offset::new(450.0, 400.0))?;
+    simulation.scroll(Offset::new(0.0, 120.0))?;
     settle()?;
     assert!(
         probe.read().list_scroll > 0.0,
-        "scrollbar arrow must scroll the list"
+        "the wheel must scroll the list"
     );
-    simulation.mouse().down(Offset::new(742.0, 180.0))?;
-    simulation.mouse().move_to(Offset::new(742.0, 220.0))?;
-    simulation.mouse().move_to(Offset::new(742.0, 260.0))?;
-    simulation.mouse().up(Offset::new(742.0, 260.0))?;
+    // The overlay scrollbar reveals on hover at the list's right edge and drags.
+    simulation.mouse().move_to(Offset::new(746.0, 170.0))?;
+    settle()?;
+    simulation.mouse().down(Offset::new(746.0, 170.0))?;
+    simulation.mouse().move_to(Offset::new(746.0, 210.0))?;
+    simulation.mouse().move_to(Offset::new(746.0, 250.0))?;
+    simulation.mouse().up(Offset::new(746.0, 250.0))?;
     settle()?;
     assert!(
         probe.read().list_scroll > 100.0,
@@ -177,7 +181,7 @@ fn smoke(simulation: &Simulation, probe: &Probe) -> Result<(), Box<dyn std::erro
     assert_eq!((probe.read().matches, probe.read().rows), (0, 0));
     capture_state(simulation, "empty")?;
     eprintln!(
-        "SMOKE PASSED: dataset, retained rows, pagination, filters, completion, selection, note persistence, trimmed search, empty state, wheel, scrollbar arrows and drag"
+        "SMOKE PASSED: dataset, retained rows, pagination, filters, completion, selection, note persistence, trimmed search, empty state, wheel and overlay scrollbar drag"
     );
     Ok(())
 }

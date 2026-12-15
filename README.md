@@ -60,7 +60,7 @@ Every example is one command away. A few to start with:
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/readme/issue_tracker.png" alt="Issue tracker example"><br><b>Issue tracker:</b> a 1,000-row virtualized inbox with a detail pane.<br><code>cargo run -p incular-issue-tracker-example</code></td>
+    <td width="50%"><img src=".github/readme/issue_tracker.png" alt="Issue tracker example"><br><b>Issue tracker:</b> QuickGUI's benchmark app: 1,000 issues, 100 rows a page, and a detail pane.<br><code>cargo run -p incular-issue-tracker-example</code></td>
     <td width="50%"><img src=".github/readme/studio.png" alt="Studio example"><br><b>Studio:</b> an IDE-style app with split panes, a project tree, a command palette, and right-to-left text.<br><code>cargo run -p incular-studio-example</code></td>
   </tr>
   <tr>
