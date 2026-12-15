@@ -147,8 +147,8 @@ struct Dependency {
 
 impl Project {
     /// Finds the app the command line selects. Without `--app` or `-p`, that
-    /// is the package in the nearest directory with an `Incular.toml`,
-    /// else the package in the current directory.
+    /// is the package in the nearest directory with an `Incular.toml`, else
+    /// the package Cargo would pick here, else the workspace's only package.
     pub fn find(selection: &Selection) -> Result<Self> {
         let (start, manifest) = match (&selection.app, &selection.package) {
             (Some(dir), _) => {
@@ -157,20 +157,29 @@ impl Project {
                 if !manifest.is_file() {
                     bail!("{} has no Cargo.toml", dir.display());
                 }
-                (dir.clone(), Some(manifest))
+                (dir.clone(), Manifest::Required(manifest))
             }
-            (None, Some(_)) => (PathBuf::from("."), None),
+            (None, Some(_)) => (PathBuf::from("."), Manifest::None),
             (None, None) => {
                 let cwd = std::env::current_dir().context("cannot read the current directory")?;
-                let manifest = cwd
+                let with_config = cwd
                     .ancestors()
-                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file())
-                    .map(|dir| dir.join("Cargo.toml"));
+                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file());
+                let manifest = match with_config {
+                    Some(dir) => Manifest::Required(dir.join("Cargo.toml")),
+                    // A virtual workspace manifest is no package; then the
+                    // workspace's only package is the app.
+                    None => cwd
+                        .ancestors()
+                        .map(|dir| dir.join("Cargo.toml"))
+                        .find(|manifest| manifest.is_file())
+                        .map_or(Manifest::None, Manifest::Preferred),
+                };
                 (cwd, manifest)
             }
         };
         let metadata = Metadata::load(&start)?;
-        let package = metadata.select(selection.package.as_deref(), manifest.as_deref())?;
+        let package = metadata.select(selection.package.as_deref(), &manifest)?;
         let dir = package
             .manifest_path
             .parent()
@@ -265,6 +274,16 @@ fn cargo_program() -> std::ffi::OsString {
     std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
+/// Which `Cargo.toml` names the app, when `-p` doesn't.
+#[derive(Debug)]
+enum Manifest {
+    None,
+    /// Must be a workspace package.
+    Required(PathBuf),
+    /// The nearest `Cargo.toml`, which may be a virtual workspace manifest.
+    Preferred(PathBuf),
+}
+
 impl Metadata {
     /// Resolves with every feature enabled: apps usually make the mobile
     /// shell a non-default feature, and its packages must still be found.
@@ -277,7 +296,7 @@ impl Metadata {
         serde_json::from_slice(&output.stdout).context("cannot read `cargo metadata` output")
     }
 
-    fn select(&self, name: Option<&str>, manifest: Option<&Path>) -> Result<&Package> {
+    fn select(&self, name: Option<&str>, manifest: &Manifest) -> Result<&Package> {
         let members = || {
             self.packages
                 .iter()
@@ -288,14 +307,19 @@ impl Metadata {
                 .find(|package| package.name == name)
                 .with_context(|| format!("no package {name} in this workspace"));
         }
-        if let Some(manifest) = manifest {
-            let manifest = std::fs::canonicalize(manifest)
-                .with_context(|| format!("cannot read {}", manifest.display()))?;
-            return members()
-                .find(|package| {
-                    std::fs::canonicalize(&package.manifest_path).is_ok_and(|path| path == manifest)
-                })
-                .with_context(|| format!("{} is not a package", manifest.display()));
+        if let Manifest::Required(path) | Manifest::Preferred(path) = manifest {
+            let canonical = std::fs::canonicalize(path)
+                .with_context(|| format!("cannot read {}", path.display()))?;
+            let found = members().find(|package| {
+                std::fs::canonicalize(&package.manifest_path).is_ok_and(|path| path == canonical)
+            });
+            match (found, manifest) {
+                (Some(package), _) => return Ok(package),
+                (None, Manifest::Required(_)) => {
+                    bail!("{} is not a package", path.display())
+                }
+                _ => {}
+            }
         }
         let mut members = members();
         match (members.next(), members.next()) {

@@ -29,8 +29,8 @@ cargo incular doctor                # what each platform still needs
 - `--release` for an optimized build.
 - `--app <dir>` for an app outside the current directory, or `-p <package>`
   for a package in the current workspace. Without either, the tool uses the
-  nearest directory above with an `Incular.toml`, or the workspace's only
-  package.
+  nearest directory above with an `Incular.toml`, else the package Cargo
+  would pick in the current directory, else the workspace's only package.
 - `--bin <name>` or `--example <name>` when the package has more than one
   binary (or set `bin` under `[build]`).
 - `--features a,b` to replace the build's features.
