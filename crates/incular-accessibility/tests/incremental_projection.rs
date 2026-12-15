@@ -79,6 +79,72 @@ fn mobile_projection_publishes_only_changed_nodes() {
 }
 
 #[test]
+fn mobile_orders_reused_slots_by_native_id_and_resolves_forward_children() {
+    use MobileAccessibilityEventKind::{ContentChanged, FocusChanged, StateChanged, ValueChanged};
+
+    let mut tree = SemanticsTree::new();
+    let root = tree.insert(node("root", vec![]));
+    let removed = tree.insert(node("old", vec![]));
+    let retained = tree.insert(node("field", vec![]));
+    tree.update(root, node("root", vec![removed, retained]));
+    tree.set_root(Some(root));
+    let mut projection = MobileAccessibilityProjection::new();
+    let initial = projection.sync(&tree).unwrap();
+    let parent = projection.native_node_id(root).unwrap();
+    let stale = projection.native_node_id(removed).unwrap();
+    let field = projection.native_node_id(retained).unwrap();
+    assert_eq!(initial.nodes[0].children, [stale, field]);
+
+    tree.remove(removed);
+    let mut button = node("new", vec![]);
+    button.actions.push(SemanticActionKind::Activate);
+    let replacement = tree.insert(button);
+    assert_eq!(replacement.0.index(), removed.0.index());
+    tree.update(root, node("root", vec![replacement, retained]));
+    let mut input = node("field", vec![]);
+    input.state.focused = true;
+    input.state.obscured = true;
+    input.state.add_tag(SemanticsTag::new("local"));
+    input.value = Some("secret".into());
+    tree.update(retained, input);
+
+    let patch = projection.sync(&tree).unwrap();
+    let new = projection.native_node_id(replacement).unwrap();
+    assert_eq!(patch.removed, [stale]);
+    assert_eq!(projection.semantic_node_id(stale), None);
+    assert_eq!(patch.nodes[0].children, [new, field]);
+    assert_eq!(patch.nodes[1].semantic.value, None);
+    assert!(patch.nodes[1].semantic.tags().is_empty());
+    assert_eq!(
+        patch
+            .events
+            .iter()
+            .map(|e| (e.native_id, e.kind))
+            .collect::<Vec<_>>(),
+        [
+            (parent, ContentChanged),
+            (field, FocusChanged),
+            (field, ValueChanged),
+            (field, StateChanged),
+            (new, ContentChanged),
+        ],
+    );
+    assert_eq!(
+        projection
+            .translate_action(new, SemanticAction::Activate)
+            .unwrap()
+            .node,
+        replacement
+    );
+    assert!(projection.sync(&tree).is_none());
+
+    projection.activate();
+    let full = projection.sync(&tree).unwrap();
+    assert_eq!(full.nodes, patch.nodes);
+    assert!(full.events.iter().all(|e| e.kind == ContentChanged));
+}
+
+#[test]
 fn indexed_changes_and_focus_match_arena_order_after_reuse() {
     let (mut tree, _, ids) = wide_tree();
     let at = tree.revision();
