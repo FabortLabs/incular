@@ -45,11 +45,6 @@ pub(super) struct SlotState {
     /// Index in the published table, or zero while the published scene does
     /// not record this slot.
     index: u32,
-    recorded: Recorded,
-    /// World transform of the layer's parent when recorded. Maps a change of
-    /// the layer's own translation into world space.
-    parent_world: Transform,
-    /// Updates since the published scene recorded the slot.
     updates: u32,
     /// Updates since the layer became a candidate. A layer is recorded as
     /// a slot once it moved twice: a single move stays an ordinary change.
@@ -57,19 +52,71 @@ pub(super) struct SlotState {
     /// Consecutive structural flattens the slot sat through unchanged.
     idle: u8,
     /// The slot's content holds a layer that renders into a texture of
-    /// its own, placed by world bounds the commands record. Such content
-    /// cannot move through the table, so every update records it again.
+    /// its own, placed by world bounds the commands record.
     pinned: bool,
-    /// The animation given by [`LayerTree::animate_transform`] or
-    /// [`LayerTree::animate_opacity`]: the value it starts from, and when.
-    /// The layer itself holds the value it ends at.
-    animation: Option<(Recorded, SlotTiming)>,
-    /// Whether the scene the structural flatten in progress replaces
-    /// recorded this slot at `recorded`.
     published: bool,
-    /// The active clip the slot was recorded under, before any overscan
-    /// grew it.
+    /// Initial layout placements make candidates but do not need geometry.
+    active: Option<std::num::NonZeroUsize>,
+}
+
+#[derive(Debug)]
+struct ActiveSlot {
+    recorded: Recorded,
+    parent_world: Transform,
     clip: Option<Rect>,
+    animation: Option<(Recorded, SlotTiming)>,
+}
+
+impl Default for ActiveSlot {
+    fn default() -> Self {
+        Self {
+            recorded: Recorded::Alpha(1.),
+            parent_world: Transform::IDENTITY,
+            clip: None,
+            animation: None,
+        }
+    }
+}
+
+// A detail index belongs to exactly one generation-keyed state. Removing
+// that state puts its index on the free list before a later promotion.
+#[derive(Debug, Default)]
+struct ActiveSlots {
+    items: Vec<ActiveSlot>,
+    spare: Vec<std::num::NonZeroUsize>,
+}
+impl ActiveSlots {
+    fn get(&self, index: std::num::NonZeroUsize) -> &ActiveSlot {
+        &self.items[index.get() - 1]
+    }
+
+    fn get_mut(&mut self, index: std::num::NonZeroUsize) -> &mut ActiveSlot {
+        &mut self.items[index.get() - 1]
+    }
+
+    fn ensure(&mut self, index: &mut Option<std::num::NonZeroUsize>) -> &mut ActiveSlot {
+        let index = *index.get_or_insert_with(|| {
+            if let Some(index) = self.spare.pop() {
+                *self.get_mut(index) = ActiveSlot::default();
+                return index;
+            }
+            self.items.push(ActiveSlot::default());
+            std::num::NonZeroUsize::new(self.items.len()).expect("just appended")
+        });
+        self.get_mut(index)
+    }
+
+    fn release(&mut self, index: Option<std::num::NonZeroUsize>) {
+        if let Some(index) = index {
+            self.spare.push(index);
+            // Explicit animations can queue more details than a frame can
+            // publish. Keep the normal-sized reusable pool, not a fully
+            // retired spike larger than the table limit.
+            if self.spare.len() == self.items.len() && self.items.capacity() > SLOT_TABLE_LIMIT {
+                *self = Self::default();
+            }
+        }
+    }
 }
 
 /// One slot of the published scene.
@@ -88,6 +135,7 @@ struct SlotRecord {
 #[derive(Debug, Default)]
 pub(super) struct Slots {
     states: FastHashMap<LayerId, SlotState>,
+    active: ActiveSlots,
     /// Slots of the published scene by index; index zero is unused.
     records: Vec<SlotRecord>,
     /// Entries of the published table, parallel to `records`.
@@ -210,7 +258,9 @@ impl Slots {
     }
 
     pub(super) fn remove(&mut self, id: LayerId) {
-        self.states.remove(&id);
+        if let Some(state) = self.states.remove(&id) {
+            self.active.release(state.active);
+        }
     }
 
     pub(super) fn walk(&self) -> SlotWalk {
@@ -545,15 +595,12 @@ impl LayerTree {
             kind,
             affine: false,
             index: 0,
-            recorded: Recorded::Alpha(1.),
-            parent_world: Transform::IDENTITY,
             updates: 0,
             idle: 0,
             pinned: false,
             moves: 0,
-            animation: None,
             published: false,
-            clip: None,
+            active: None,
         });
         state.updates += 1;
         state.moves = state.moves.saturating_add(1);
@@ -561,7 +608,11 @@ impl LayerTree {
             // An animation is worth a slot from its first frame.
             state.moves = state.moves.max(2);
         }
-        state.animation = animation;
+        if animation.is_some() {
+            self.slots.active.ensure(&mut state.active).animation = animation;
+        } else if let Some(index) = state.active {
+            self.slots.active.get_mut(index).animation = None;
+        }
         if state.index == 0
             || state.pinned
             || self.scene_dirty
@@ -577,7 +628,12 @@ impl LayerTree {
     /// What `id` shows at `now`: its own value, or where its running
     /// animation has it. A new animation starts from there.
     fn slot_value_at(&self, id: LayerId, value: Recorded, now: Instant) -> Recorded {
-        let Some((from, timing)) = self.slots.states.get(&id).and_then(|state| state.animation)
+        let Some((from, timing)) = self
+            .slots
+            .states
+            .get(&id)
+            .and_then(|state| state.active)
+            .and_then(|index| self.slots.active.get(index).animation)
         else {
             return value;
         };
@@ -726,6 +782,11 @@ impl LayerTree {
                 fits = false;
                 break;
             };
+            let Some(active_index) = state.active else {
+                fits = false;
+                break;
+            };
+            let active = self.slots.active.get(active_index);
             let kind = self.layers.get(layer.0).map(|layer| &layer.kind);
             let current = match kind {
                 Some(LayerKind::Transform {
@@ -746,12 +807,12 @@ impl LayerTree {
             let change = |value| {
                 if self.slots.affines[index].is_some() {
                     let (Recorded::Transform(recorded), Recorded::Transform(next)) =
-                        (state.recorded, value)
+                        (active.recorded, value)
                     else {
                         return None;
                     };
-                    let base = state.parent_world.then(recorded);
-                    let world = state.parent_world.then(next);
+                    let base = active.parent_world.then(recorded);
+                    let world = active.parent_world.then(next);
                     let local = if base == world {
                         Transform::IDENTITY
                     } else {
@@ -761,14 +822,14 @@ impl LayerTree {
                     let offset = parent_linear.then(local).translation_offset();
                     movable(delta).then_some(((offset, 1.), Some(delta)))
                 } else {
-                    Some((local_change(state, value)?, None))
+                    Some((local_change(active, value)?, None))
                 }
             };
             let Some((end, affine)) = change(current) else {
                 fits = false;
                 break;
             };
-            let own = state
+            let own = active
                 .animation
                 .filter(|(_, timing)| timing.end() > now)
                 .and_then(|(from, timing)| Some((change(from)?.0, timing)));
@@ -783,10 +844,8 @@ impl LayerTree {
                 fits = false;
                 break;
             }
-            if own.is_none()
-                && let Some(state) = self.slots.states.get_mut(&layer)
-            {
-                state.animation = None;
+            if own.is_none() && active.animation.is_some() {
+                self.slots.active.get_mut(active_index).animation = None;
             }
             self.slots.affines[index] = affine.map(|delta| {
                 if slot.1.is_none() {
@@ -959,26 +1018,31 @@ impl LayerTree {
             margin,
         };
         let state = self.slots.states.get(&id).expect("slot state");
-        let kept = (kind == SlotKind::Translation
-            && !affine
-            && state.published
-            && state.animation.is_none()
-            && state.clip == active
-            && state.parent_world == parent_world)
-            .then(|| local_change(state, recorded))
-            .flatten()
+        let kept = state
+            .active
+            .map(|index| self.slots.active.get(index))
+            .filter(|slot| {
+                kind == SlotKind::Translation
+                    && !affine
+                    && state.published
+                    && slot.animation.is_none()
+                    && slot.clip == active
+                    && slot.parent_world == parent_world
+            })
+            .and_then(|slot| local_change(slot, recorded))
             .map(|(offset, _)| SlotEntry {
                 offset: parent_entry.offset + offset,
                 opacity: parent_entry.opacity,
             })
             .filter(|entry| record_fits(&self.slots, &record, (*entry, None)));
         let state = self.slots.states.get_mut(&id).expect("slot state");
+        let slot = self.slots.active.ensure(&mut state.active);
         let entry = if let Some(entry) = kept {
             entry
         } else {
-            state.recorded = recorded;
-            state.parent_world = parent_world;
-            state.clip = active;
+            slot.recorded = recorded;
+            slot.parent_world = parent_world;
+            slot.clip = active;
             SlotEntry {
                 offset: parent_entry.offset,
                 opacity: match recorded {
@@ -987,7 +1051,7 @@ impl LayerTree {
                 },
             }
         };
-        let local = match (kept, state.recorded) {
+        let local = match (kept, slot.recorded) {
             (Some(_), Recorded::Transform(transform)) => Some(transform),
             _ => None,
         };
@@ -1018,7 +1082,12 @@ impl LayerTree {
             state.updates = 0;
             state.published = state.index != 0;
             state.index = 0;
-            state.idle < SLOT_IDLE_FLATTENS
+            if state.idle >= SLOT_IDLE_FLATTENS {
+                self.slots.active.release(state.active);
+                false
+            } else {
+                true
+            }
         });
         self.slots.records.clear();
         self.slots.entries.clear();
@@ -1059,7 +1128,8 @@ impl LayerTree {
             .slots
             .states
             .values()
-            .any(|state| state.animation.is_some())
+            .filter_map(|state| state.active)
+            .any(|index| self.slots.active.get(index).animation.is_some())
         {
             // Recorded at their end values: animations start elsewhere.
             self.refresh_slot_entries();
@@ -1116,13 +1186,13 @@ impl LayerTree {
 /// How a slot's layer at `value` moved or faded relative to what the scene
 /// recorded: world offset, and opacity factor. `None` when the scene cannot
 /// describe `value`.
-fn local_change(state: &SlotState, value: Recorded) -> Option<(Offset, f32)> {
-    match (state.recorded, value) {
+fn local_change(active: &ActiveSlot, value: Recorded) -> Option<(Offset, f32)> {
+    match (active.recorded, value) {
         (Recorded::Transform(recorded), Recorded::Transform(transform))
             if same_linear(transform, recorded) && movable(transform) =>
         {
             let local = transform.translation_offset() - recorded.translation_offset();
-            Some((state.parent_world.transform_vector(local), 1.))
+            Some((active.parent_world.transform_vector(local), 1.))
         }
         (Recorded::Alpha(_), Recorded::Alpha(alpha)) if fractional(alpha) => {
             Some((Offset::ZERO, alpha))

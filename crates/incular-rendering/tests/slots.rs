@@ -676,3 +676,84 @@ fn affine_visibility_uses_the_local_picture_not_its_old_world_box() {
         assert_eq!(row.active_clip, Some(rect(0., 0., 100., 100.)));
     }
 }
+
+#[test]
+fn initial_placements_do_not_fill_the_published_table_or_promote_reused_ids() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let placed: Vec<_> = (0..384)
+        .map(|index| {
+            let layer = tree.create_transform(Transform::IDENTITY);
+            let picture = row_picture(&mut tree, index);
+            tree.set_children(layer, vec![picture]);
+            assert!(tree.update_transform(layer, scrolled(index as f32 + 1.)));
+            layer
+        })
+        .collect();
+    tree.set_children(root, placed.clone());
+    tree.set_root(root);
+    assert_eq!(slot_markers(&tree.flatten()), 0);
+
+    for (index, &layer) in placed.iter().enumerate() {
+        assert!(tree.update_transform(layer, scrolled(index as f32 + 2.)));
+    }
+    assert_eq!(slot_markers(&tree.flatten()), 255);
+
+    let stale = placed[0];
+    tree.remove(stale);
+    let replacement = tree.create_transform(Transform::IDENTITY);
+    assert_eq!(stale.raw() as u32, replacement.raw() as u32);
+    assert_ne!(stale, replacement);
+    assert!(!tree.update_transform(stale, scrolled(2.)));
+    let picture = row_picture(&mut tree, 0);
+    tree.set_children(replacement, vec![picture]);
+    assert!(tree.update_transform(replacement, scrolled(1.)));
+    // Make the recycled layer the only candidate in the scene.
+    tree.set_children(root, vec![replacement]);
+    assert_eq!(slot_markers(&tree.flatten()), 0);
+    assert!(tree.update_transform(replacement, scrolled(2.)));
+    assert_eq!(slot_markers(&tree.flatten()), 1);
+}
+
+#[test]
+fn retiring_an_animation_spike_leaves_only_the_new_layers_animation() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let start = Instant::now() + Duration::from_secs(60);
+    let old: Vec<_> = (0..384)
+        .map(|index| {
+            let layer = tree.create_transform(Transform::IDENTITY);
+            let row = row_picture(&mut tree, index);
+            tree.set_children(layer, vec![row]);
+            layer
+        })
+        .collect();
+    tree.set_children(root, old.clone());
+    tree.set_root(root);
+    for &layer in &old {
+        assert!(tree.animate_transform(layer, scrolled(5.), timing(start, 200)));
+    }
+    assert_eq!(slot_markers(&tree.flatten()), 255);
+
+    tree.set_children(root, Vec::new());
+    for layer in old {
+        tree.remove(layer);
+    }
+    assert!(tree.flatten().slot_table().is_none());
+    let replacement = tree.create_transform(Transform::IDENTITY);
+    let row = row_picture(&mut tree, 0);
+    tree.set_children(replacement, vec![row]);
+    tree.set_children(root, vec![replacement]);
+    // A structural walk with a candidate retires the previous full table.
+    assert!(tree.update_transform(replacement, scrolled(5.)));
+    assert_eq!(slot_markers(&tree.flatten()), 0);
+    assert!(tree.animate_transform(replacement, scrolled(20.), timing(start, 100)));
+    let scene = tree.flatten();
+    let table = scene.slot_table().expect("one new animation");
+    assert_eq!(slot_markers(&scene), 1);
+    assert_eq!(table.entry_at(1, start).offset, Offset::new(0., 15.));
+    assert_eq!(
+        table.entry_at(1, start + Duration::from_millis(100)).offset,
+        Offset::ZERO
+    );
+}
