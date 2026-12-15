@@ -784,7 +784,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                         gap(25.0),
                         metadata.into(),
                         gap(24.0),
-                        label(issue.description, 13.0, 20.0),
+                        label(data.description(selected_index), 13.0, 20.0),
                         gap(22.0),
                         text("Working notes", 12.0, 14.0, FontWeight::W600, INK),
                         gap(8.0),
