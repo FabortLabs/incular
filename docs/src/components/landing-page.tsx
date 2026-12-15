@@ -22,6 +22,14 @@ import { gitConfig } from "@/lib/shared";
 const githubUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
 const exampleCommand = "cargo run -p incular --example hello";
 
+// `hello` ships inside the facade crate; every other example is its own
+// package named `incular-<name>-example`.
+function nativeCommand(example: string): string {
+  return example === "hello"
+    ? exampleCommand
+    : `cargo run -p incular-${example.replaceAll("_", "-")}-example`;
+}
+
 function Github({ size = 18 }: { size?: number }) {
   return (
     <svg
@@ -429,9 +437,9 @@ function NativeExamples() {
               window:
             </p>
             <div className="landing-command">
-              <code>cargo run -p incular --example {demo.nativeExample}</code>
+              <code>{nativeCommand(demo.nativeExample)}</code>
               <CopyButton
-                text={`cargo run -p incular --example ${demo.nativeExample}`}
+                text={nativeCommand(demo.nativeExample)}
                 label="Copy native example command"
               />
             </div>

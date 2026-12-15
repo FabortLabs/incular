@@ -1,6 +1,6 @@
 //! A native window without the operating system's title bar or border.
 //!
-//! Run with `cargo run -p incular --example undecorated_window`.
+//! Run with `cargo run -p incular-undecorated-window-example`.
 use std::{cell::RefCell, rc::Rc};
 
 use incular::prelude::*;

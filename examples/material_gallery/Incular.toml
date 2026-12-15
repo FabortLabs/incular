@@ -1,0 +1,9 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Material Gallery"
+id = "dev.incular.examples.material_gallery"
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]

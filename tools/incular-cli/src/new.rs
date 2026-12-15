@@ -1,7 +1,11 @@
-//! `cargo incular new`: a counter app with an `Incular.toml`, ready for
-//! `cargo incular run` on every platform.
+//! `cargo incular new` and `cargo incular init`: a counter app with an
+//! `Incular.toml`, ready for `cargo incular run` on every platform, or an
+//! `Incular.toml` for a package that exists.
 
-use crate::{cli::NewArgs, config, process};
+use crate::{
+    cli::{InitArgs, NewArgs, TemplateArgs},
+    config, process,
+};
 use anyhow::{Context, Result, bail};
 use std::{
     fmt::Write as _,
@@ -24,15 +28,18 @@ pub struct NewApp {
 }
 
 impl NewApp {
-    /// Fills in the name and id from the directory name where `args` leaves
-    /// them out, and validates them.
+    /// The app `cargo incular new` creates in `args.path`, its name and id
+    /// filled in from the directory name where `args` leaves them out.
     pub fn from_args(args: &NewArgs) -> Result<Self> {
-        let package = args
-            .path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .context("the app's directory needs a UTF-8 name")?
-            .to_owned();
+        let package = match &args.template.package_name {
+            Some(name) => name.clone(),
+            None => directory_name(&args.path)?,
+        };
+        Self::with_package(package, &args.template)
+    }
+
+    /// Validates `package` and fills in the rest from `template`.
+    pub fn with_package(package: String, template: &TemplateArgs) -> Result<Self> {
         if !package.starts_with(|character: char| character.is_ascii_alphabetic())
             || !package
                 .chars()
@@ -43,16 +50,16 @@ impl NewApp {
                  starting with a letter"
             );
         }
-        let id = args
+        let id = template
             .id
             .clone()
             .unwrap_or_else(|| format!("com.example.{}", process::identifier(&package)));
         config::check_app_id(&id)?;
-        let name = args.name.clone().unwrap_or_else(|| title(&package));
+        let name = template.name.clone().unwrap_or_else(|| title(&package));
         if name.trim().is_empty() || name.chars().any(char::is_control) {
             bail!("--name must be non-empty text on one line");
         }
-        let incular_path = args
+        let incular_path = template
             .incular_path
             .as_deref()
             .map(|path| {
@@ -118,7 +125,9 @@ hot-reload = ["incular/hot-reload"]
         ))
     }
 
-    fn incular_toml(&self) -> String {
+    /// The new app's `Incular.toml`.
+    #[must_use]
+    pub fn incular_toml(&self) -> String {
         let name = toml_string(&self.name);
         let id = &self.id;
         format!(
@@ -214,23 +223,242 @@ fn title(package: &str) -> String {
         .join(" ")
 }
 
+/// The last component of `dir`, which may be `.`.
+fn directory_name(dir: &Path) -> Result<String> {
+    let absolute =
+        std::path::absolute(dir).with_context(|| format!("cannot resolve {}", dir.display()))?;
+    absolute
+        .components()
+        .next_back()
+        .and_then(|component| component.as_os_str().to_str())
+        .map(str::to_owned)
+        .context("the app's directory needs a UTF-8 name")
+}
+
 /// Creates the app in `args.path`, which must not exist or be empty.
 pub fn create(args: &NewArgs) -> Result<()> {
     let app = NewApp::from_args(args)?;
     let dir = &args.path;
     if std::fs::read_dir(dir).is_ok_and(|mut entries| entries.next().is_some()) {
-        bail!("{} already exists and is not empty", dir.display());
+        bail!(
+            "{} already exists and is not empty; `cargo incular init {}` sets up a directory \
+             that has files",
+            dir.display(),
+            dir.display()
+        );
     }
     for (path, contents) in app.files()? {
         process::write_if_changed(&dir.join(path), contents)?;
     }
-    eprintln!(
-        "Created {} in {}. Next:\n\n    cd {}\n    cargo incular run          # on this computer, with hot reload\n    cargo incular run android  # on a phone or emulator\n    cargo incular doctor       # what each platform still needs",
-        app.name,
-        dir.display(),
-        dir.display()
-    );
+    eprintln!("Created {} in {}.", app.name, dir.display());
+    workspace_note(dir);
+    eprintln!("\nNext:\n\n    cd {}\n{NEXT_STEPS}", dir.display());
     Ok(())
+}
+
+/// Makes `args.path` an app. With a `Cargo.toml` there, only an
+/// `Incular.toml` is added and the manifest is left as it is; what it
+/// still needs is printed. Without one, the counter app is created around
+/// any `src/main.rs` and `.gitignore` already there.
+pub fn init(args: &InitArgs) -> Result<()> {
+    let dir = &args.path;
+    if dir.join(config::FILE_NAME).exists() {
+        bail!(
+            "{} already has an {}; `cargo incular info` shows what it builds",
+            dir.display(),
+            config::FILE_NAME
+        );
+    }
+    let manifest = dir.join("Cargo.toml");
+    if manifest.is_file() {
+        let existing = ExistingPackage::read(&manifest)?;
+        if let Some(wanted) = &args.template.package_name
+            && *wanted != existing.name
+        {
+            bail!(
+                "{} names the package {}, not {wanted}",
+                manifest.display(),
+                existing.name
+            );
+        }
+        let app = NewApp::with_package(existing.name.clone(), &args.template)?;
+        process::write_if_changed(&dir.join(config::FILE_NAME), app.incular_toml())?;
+        eprintln!(
+            "Added {} for {} to {}.",
+            config::FILE_NAME,
+            app.name,
+            place(&args.path, dir)
+        );
+        let missing = existing.missing();
+        if !missing.is_empty() {
+            eprintln!(
+                "\n{} still needs these in its Cargo.toml (merge them into the tables it has):\n",
+                existing.name
+            );
+            for line in missing {
+                eprintln!("    {line}");
+            }
+        }
+        eprintln!("\nNext:\n\n{NEXT_STEPS}");
+        return Ok(());
+    }
+    let package = match &args.template.package_name {
+        Some(name) => name.clone(),
+        None => directory_name(dir)?,
+    };
+    let app = NewApp::with_package(package, &args.template)?;
+    let mut kept = Vec::new();
+    for (path, contents) in app.files()? {
+        let file = dir.join(path);
+        match path {
+            "src/main.rs" if file.exists() => kept.push(path),
+            ".gitignore" if file.exists() => {
+                let text = std::fs::read_to_string(&file)
+                    .with_context(|| format!("cannot read {}", file.display()))?;
+                if !text
+                    .lines()
+                    .any(|line| matches!(line.trim(), "/target" | "target" | "target/"))
+                {
+                    let separator = if text.is_empty() || text.ends_with('\n') {
+                        ""
+                    } else {
+                        "\n"
+                    };
+                    process::write_if_changed(&file, format!("{text}{separator}{contents}"))?;
+                }
+            }
+            _ => process::write_if_changed(&file, contents)?,
+        }
+    }
+    eprintln!("Created {} in {}.", app.name, place(&args.path, dir));
+    for path in kept {
+        eprintln!("Kept the {path} that was there.");
+    }
+    workspace_note(dir);
+    eprintln!("\nNext:\n\n{NEXT_STEPS}");
+    Ok(())
+}
+
+/// How `init` names the directory it wrote to: "the current directory" for
+/// the default `.`, else the path.
+fn place(path: &Path, dir: &Path) -> String {
+    if path == Path::new(".") {
+        "the current directory".to_owned()
+    } else {
+        dir.display().to_string()
+    }
+}
+
+const NEXT_STEPS: &str = "    cargo incular run          # on this computer, like cargo run
+    cargo incular hot-run      # the same, patching code edits into the running app
+    cargo incular run android  # on a phone or emulator
+    cargo incular doctor       # what each platform still needs";
+
+/// Says how to add the app to the workspace around it, which Cargo
+/// otherwise refuses to build it in.
+fn workspace_note(dir: &Path) {
+    let Ok(dir) = std::path::absolute(dir) else {
+        return;
+    };
+    let Some(root) = dir.ancestors().skip(1).find(|ancestor| {
+        std::fs::read_to_string(ancestor.join("Cargo.toml"))
+            .ok()
+            .and_then(|text| text.parse::<toml::Table>().ok())
+            .is_some_and(|table| table.contains_key("workspace"))
+    }) else {
+        return;
+    };
+    let member = dir
+        .strip_prefix(root)
+        .map_or(dir.clone(), Path::to_path_buf);
+    eprintln!(
+        "{} is inside the workspace in {}: add \"{}\" to its [workspace] members, or \
+         [workspace] to the app's Cargo.toml to keep it apart.",
+        dir.display(),
+        root.display(),
+        process::portable(&member)
+    );
+}
+
+/// A package that `init` adds an `Incular.toml` to.
+#[derive(Debug)]
+pub struct ExistingPackage {
+    pub name: String,
+    has_incular: bool,
+    features: Vec<String>,
+}
+
+impl ExistingPackage {
+    /// Reads the package's manifest.
+    pub fn read(manifest: &Path) -> Result<Self> {
+        let text = std::fs::read_to_string(manifest)
+            .with_context(|| format!("cannot read {}", manifest.display()))?;
+        Self::parse(&text).with_context(|| format!("in {}", manifest.display()))
+    }
+
+    /// Parses a `Cargo.toml`.
+    pub fn parse(text: &str) -> Result<Self> {
+        let table: toml::Table = toml::from_str(text)?;
+        let Some(name) = table
+            .get("package")
+            .and_then(|package| package.get("name"))
+            .and_then(toml::Value::as_str)
+        else {
+            bail!(
+                "this Cargo.toml has no [package]; run `cargo incular init` in a member's \
+                 directory, or `cargo incular new <dir>` for a new app"
+            );
+        };
+        let has_incular = table
+            .get("dependencies")
+            .and_then(toml::Value::as_table)
+            .is_some_and(|dependencies| {
+                dependencies.iter().any(|(key, value)| {
+                    key == "incular"
+                        || value.get("package").and_then(toml::Value::as_str) == Some("incular")
+                })
+            });
+        let features = table
+            .get("features")
+            .and_then(toml::Value::as_table)
+            .map(|features| features.keys().cloned().collect())
+            .unwrap_or_default();
+        Ok(Self {
+            name: name.to_owned(),
+            has_incular,
+            features,
+        })
+    }
+
+    /// The `Cargo.toml` lines the package lacks to build on every platform
+    /// and hot reload.
+    #[must_use]
+    pub fn missing(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        if !self.has_incular {
+            lines.push("[dependencies]".to_owned());
+            lines.push(format!(
+                "incular = {{ version = \"{INCULAR_VERSION}\", default-features = false, \
+                 features = [\"controls\", \"material\"] }}"
+            ));
+        }
+        let wanted = [
+            ("default", "default = [\"desktop\"]"),
+            ("desktop", "desktop = [\"incular/desktop\"]"),
+            ("mobile", "mobile = [\"incular/mobile\"]"),
+            ("hot-reload", "hot-reload = [\"incular/hot-reload\"]"),
+        ];
+        let absent: Vec<&str> = wanted
+            .iter()
+            .filter(|(feature, _)| !self.features.iter().any(|have| have == feature))
+            .map(|(_, line)| *line)
+            .collect();
+        if !absent.is_empty() {
+            lines.push("[features]".to_owned());
+            lines.extend(absent.into_iter().map(str::to_owned));
+        }
+        lines
+    }
 }
 
 const MAIN_RS: &str = r#"use incular::controls_prelude::PrimaryButton;

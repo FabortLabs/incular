@@ -9,7 +9,7 @@ import zlib
 
 root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser()
-parser.add_argument("--executable", type=Path, default=root / "target/release/examples/issue_tracker.exe")
+parser.add_argument("--executable", type=Path, default=root / "target/release/issue_tracker.exe")
 parser.add_argument("--output", type=Path, default=root / "benchmarks/desktop/results/windows")
 parser.add_argument("--backend", choices=["default", "vulkan", "dx12", "gl"], default="default")
 parser.add_argument("--adapter")

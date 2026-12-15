@@ -77,8 +77,8 @@ serial build policy:
 ```text
 ulimit -v 8388608
 export CARGO_BUILD_JOBS=1 CARGO_INCREMENTAL=0 RUST_TEST_THREADS=1
-cargo run -p incular --example material_gallery --features material
-cargo run -p incular --example material_workbench --features material
+cargo run -p incular-material-gallery-example
+cargo run -p incular-material-workbench-example
 ```
 
 That gallery exercises the theme scope, button families, chips, list tiles,

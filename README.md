@@ -47,7 +47,7 @@ Then clone the repository and run an example:
 ```sh
 git clone https://github.com/FabortLabs/incular.git
 cd incular
-cargo run -p incular --example counter
+cargo run -p incular-counter-example
 ```
 
 <img src=".github/readme/counter.gif" alt="The counter example: clicking Increment raises the count" width="440">
@@ -60,16 +60,16 @@ Every example is one command away. A few to start with:
 
 <table>
   <tr>
-    <td width="50%"><img src=".github/readme/issue_tracker.png" alt="Issue tracker example"><br><b>Issue tracker:</b> a 1,000-row virtualized inbox with a detail pane.<br><code>cargo run -p incular --example issue_tracker</code></td>
-    <td width="50%"><img src=".github/readme/studio.png" alt="Studio example"><br><b>Studio:</b> an IDE-style app with split panes, a project tree, a command palette, and right-to-left text.<br><code>cargo run -p incular --example studio</code></td>
+    <td width="50%"><img src=".github/readme/issue_tracker.png" alt="Issue tracker example"><br><b>Issue tracker:</b> a 1,000-row virtualized inbox with a detail pane.<br><code>cargo run -p incular-issue-tracker-example</code></td>
+    <td width="50%"><img src=".github/readme/studio.png" alt="Studio example"><br><b>Studio:</b> an IDE-style app with split panes, a project tree, a command palette, and right-to-left text.<br><code>cargo run -p incular-studio-example</code></td>
   </tr>
   <tr>
-    <td><img src=".github/readme/controls.gif" alt="Typing into a text field and toggling controls in the controls gallery"><br><b>Controls gallery:</b> themed buttons, text input, checkboxes, switches, and density.<br><code>cargo run -p incular --example controls_gallery</code></td>
-    <td><img src=".github/readme/material_gallery.png" alt="Material gallery example"><br><b>Material gallery:</b> Material 3 buttons, chips, list tiles, and selection controls.<br><code>cargo run -p incular --example material_gallery</code></td>
+    <td><img src=".github/readme/controls.gif" alt="Typing into a text field and toggling controls in the controls gallery"><br><b>Controls gallery:</b> themed buttons, text input, checkboxes, switches, and density.<br><code>cargo run -p incular-controls-gallery-example</code></td>
+    <td><img src=".github/readme/material_gallery.png" alt="Material gallery example"><br><b>Material gallery:</b> Material 3 buttons, chips, list tiles, and selection controls.<br><code>cargo run -p incular-material-gallery-example</code></td>
   </tr>
   <tr>
-    <td><img src=".github/readme/snake.gif" alt="Playing the snake example"><br><b>Snake:</b> a small game with keyboard input, a timer, and canvas drawing. Steer with the arrow keys.<br><code>cargo run -p incular --example snake</code></td>
-    <td><img src=".github/readme/layout_gallery.png" alt="Layout gallery example"><br><b>Layout gallery:</b> wrapping, tables, stacks, fractional sizing, and aspect ratios.<br><code>cargo run -p incular --example layout_gallery</code></td>
+    <td><img src=".github/readme/snake.gif" alt="Playing the snake example"><br><b>Snake:</b> a small game with keyboard input, a timer, and canvas drawing. Steer with the arrow keys.<br><code>cargo run -p incular-snake-example</code></td>
+    <td><img src=".github/readme/layout_gallery.png" alt="Layout gallery example"><br><b>Layout gallery:</b> wrapping, tables, stacks, fractional sizing, and aspect ratios.<br><code>cargo run -p incular-layout-gallery-example</code></td>
   </tr>
 </table>
 
@@ -91,21 +91,21 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 Then run the bundled example:
 
 ```sh
-cargo incular run -p incular-hot-reload-example
+cargo incular hot-run -p incular-hot-reload-example
 ```
 
-`cargo incular run` serves debug builds with `dx serve --hot-patch` for your platform. Without the tool, name the platform yourself (`--linux`, `--macos`, or `--windows`): `dx serve --hot-patch --linux -p incular-hot-reload-example`.
+`cargo incular hot-run` serves the app with `dx serve --hot-patch` for your platform. Without the tool, name the platform yourself (`--linux`, `--macos`, or `--windows`): `dx serve --hot-patch --linux -p incular-hot-reload-example --features hot-reload`.
 
 Click **Increment** a few times, change anything marked "try editing" in [`examples/hot_reload/main.rs`](examples/hot_reload/main.rs), and save. The window updates and the count stays.
 
-To use it in your own app, add a feature that turns on Incular's `hot-reload` support. Apps made with `cargo incular new` already have it:
+To use it in your own app, add a feature that turns on Incular's `hot-reload` support. Apps made with `cargo incular new` or `cargo incular init` already have it:
 
 ```toml
 [features]
 hot-reload = ["incular/hot-reload"]
 ```
 
-`cargo incular run` turns that feature on while it serves the app (by hand: `dx serve --hot-patch --linux --features hot-reload`). When `dx` is missing it says so and starts the app with `cargo run`, as it does for `--no-watch` and `--release`.
+`cargo incular hot-run` turns that feature on while it serves the app (by hand: `dx serve --hot-patch --linux --features hot-reload`). When `dx` is missing it says how to install it. `cargo incular run` never hot reloads: it runs the app the way `cargo run` does.
 
 Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. It works on desktop only. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
 
@@ -119,6 +119,8 @@ cargo incular new hello-incular
 cd hello-incular
 cargo incular run
 ```
+
+In a directory that already has code, `cargo incular init` makes the app there instead. When the directory already has a `Cargo.toml`, it adds only `Incular.toml` and lists the lines your `Cargo.toml` still needs.
 
 Or set one up by hand:
 
@@ -183,14 +185,19 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | Command | Does |
 | --- | --- |
 | `cargo incular new my_app` | Creates an app with `Cargo.toml`, `Incular.toml` and a counter in `src/main.rs` |
-| `cargo incular run` | Runs on this computer, with hot reload in debug builds when `dx` is installed |
+| `cargo incular init` | Makes the current directory an app, keeping the files already there |
+| `cargo incular run` | Runs on this computer, like `cargo run`; arguments after `--` go to the app |
+| `cargo incular hot-run` | Runs on this computer with hot reload, served by `dx` |
 | `cargo incular run android` | Builds for the connected phone or emulator's ABI, installs, launches and shows the app's log |
 | `cargo incular run ios` | Builds, installs and launches on the booted simulator (macOS) |
 | `cargo incular build android` | Builds an APK with every ABI in `Incular.toml` |
 | `cargo incular build ios` | Builds a simulator app; `--device` builds for an iPhone |
+| `cargo incular devices` | Lists connected Android devices and booted iOS simulators |
+| `cargo incular info` | Shows what the tool reads for the app: package, binary, `Incular.toml`, features, generated projects |
+| `cargo incular clean` | Removes the app's generated Android and iOS projects; `--all` removes every app's |
 | `cargo incular doctor` | Checks the tools each platform needs and says how to install the missing ones |
 
-`run` and `build` take `--release`, `--features a,b`, `--bin` or `--example`, and `--app <dir>` or `-p <package>` to pick the app. `run android` takes `--device <serial>` when several are connected, and `run android` or `run ios` take `--screenshot shot.png` to save a screenshot and the log, then stop. From this repository, the examples run the same way: `cargo incular run android -p incular --example counter`.
+`run` and `build` take `--release` (or `-r`), `--features a,b`, `--bin` or `--example`, `--app <dir>` or `-p <package>` to pick the app, and `--locked`, `--offline` or `--frozen`, which go to every Cargo command. `run android` takes `--device <serial>` when several are connected, and `run android` or `run ios` take `--screenshot shot.png` to save a screenshot and the log, then stop. Every example in this repository is such an app: `cargo incular run android -p incular-counter-example`.
 
 ### Incular.toml
 

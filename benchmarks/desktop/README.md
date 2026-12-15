@@ -34,7 +34,7 @@ the `issue_dataset` integration test verifies their exact byte equality.
 
 ```powershell
 node benchmarks/desktop/generate-dataset.mjs
-cargo build --release -p incular --example issue_tracker --no-default-features --features desktop,controls
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
 powershell -NoProfile -File benchmarks/desktop/package-windows.ps1
 $env:INCULAR_BENCH_SMOKE = '1'
 python benchmarks/desktop/capture.py

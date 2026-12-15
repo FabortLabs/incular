@@ -3,9 +3,15 @@
 //!
 //! ```text
 //! cargo incular new my_app          # a counter app with an Incular.toml
-//! cargo incular run                 # desktop; debug builds hot reload under dx
+//! cargo incular init                # the same in this directory, or an
+//!                                   # Incular.toml for the package here
+//! cargo incular run                 # desktop, like cargo run
+//! cargo incular hot-run             # desktop, patching edits in under dx
 //! cargo incular run android         # build, install, launch, show the log
 //! cargo incular build ios           # an .app bundle for the simulator
+//! cargo incular info                # the app and config resolved here
+//! cargo incular devices             # phones, emulators and simulators
+//! cargo incular clean               # delete the generated native projects
 //! cargo incular doctor              # what each platform still needs
 //! ```
 //!
@@ -24,6 +30,7 @@ pub mod android;
 pub mod cli;
 pub mod config;
 pub mod desktop;
+pub mod devices;
 pub mod doctor;
 pub mod ios;
 pub mod new;
@@ -31,7 +38,7 @@ pub mod process;
 pub mod project;
 
 use anyhow::{Result, bail};
-use cli::{BuildArgs, Cli, Command, Platform, RunArgs};
+use cli::{BuildArgs, CleanArgs, Cli, Command, HotRunArgs, InfoArgs, Platform, RunArgs};
 use project::Project;
 use std::{path::PathBuf, time::Duration};
 
@@ -64,8 +71,13 @@ impl Attach {
 pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::New(args) => new::create(&args),
+        Command::Init(args) => new::init(&args),
         Command::Build(args) => build(&args),
         Command::Run(args) => run_app(&args),
+        Command::HotRun(args) => hot_run(&args),
+        Command::Info(args) => info(&args),
+        Command::Devices => devices::list(),
+        Command::Clean(args) => clean(&args),
         Command::Doctor => {
             if doctor::run() {
                 Ok(())
@@ -115,8 +127,8 @@ fn run_app(args: &RunArgs) -> Result<()> {
     if !mobile && (args.screenshot.is_some() || args.no_logs) {
         bail!("--screenshot and --no-logs are for Android and iOS");
     }
-    if mobile && args.no_watch {
-        bail!("--no-watch is for desktop; Android and iOS builds don't hot reload yet");
+    if mobile && !args.args.is_empty() {
+        bail!("arguments after -- are for desktop runs");
     }
     if args.platform != Platform::Android && (args.device.is_some() || args.abi.is_some()) {
         bail!("--device and --abi are for Android");
@@ -125,14 +137,7 @@ fn run_app(args: &RunArgs) -> Result<()> {
     let profile = args.app.profile();
     let features = args.app.features.as_deref();
     match args.platform {
-        Platform::Desktop => {
-            let watch = if args.no_watch || profile == project::Profile::Release {
-                desktop::Watch::No
-            } else {
-                desktop::Watch::IfAvailable
-            };
-            desktop::run(&project, profile, features, watch)
-        }
+        Platform::Desktop => desktop::run(&project, profile, features, &args.args),
         Platform::Android => {
             let sdk = android::Sdk::find()?;
             // Find the device first: there is no point building without
@@ -147,4 +152,86 @@ fn run_app(args: &RunArgs) -> Result<()> {
             ios::run(&project, &app, &Attach::from_args(args))
         }
     }
+}
+
+fn hot_run(args: &HotRunArgs) -> Result<()> {
+    let project = Project::find(&args.which.selection())?;
+    desktop::hot_run(&project, args.features.as_deref(), &args.args)
+}
+
+fn info(args: &InfoArgs) -> Result<()> {
+    let project = Project::find(&args.which.selection())?;
+    let config = &project.config;
+    let source = project.config_file.as_ref().map_or_else(
+        || "none; defaults (`cargo incular init` adds one)".to_owned(),
+        |file| file.display().to_string(),
+    );
+    let (kind, target) = match &project.target {
+        project::Target::Bin(name) => ("binary", name),
+        project::Target::Example(name) => ("example", name),
+    };
+    let hot_reload = match &project.hot_reload {
+        project::HotReload::Always => "always on".to_owned(),
+        project::HotReload::Feature(feature) => format!("the `{feature}` feature"),
+        project::HotReload::Unavailable => {
+            "unavailable (no feature enables incular/hot-reload)".to_owned()
+        }
+    };
+    let abis: Vec<&str> = config.android.abis.iter().map(|abi| abi.name()).collect();
+    let rows = [
+        (
+            "Package",
+            format!("{} ({})", project.package, project.manifest.display()),
+        ),
+        ("Target", format!("{kind} {target}")),
+        ("Incular.toml", source),
+        ("Name", config.name.clone()),
+        (
+            "Id",
+            format!("{} (iOS: {})", config.id, config.ios_bundle_id()),
+        ),
+        (
+            "Version",
+            format!("{} build {}", config.version, config.build),
+        ),
+        ("Mobile features", config.mobile_features.join(", ")),
+        ("Hot reload", hot_reload),
+        (
+            "Android",
+            format!(
+                "min SDK {}, ABIs {}",
+                config.android.min_sdk,
+                abis.join(", ")
+            ),
+        ),
+        (
+            "iOS",
+            format!("deployment target {}", config.ios.deployment_target),
+        ),
+        ("Generated", project.generated_dir("").display().to_string()),
+    ];
+    for (label, value) in rows {
+        println!("{label:>15}  {value}");
+    }
+    Ok(())
+}
+
+fn clean(args: &CleanArgs) -> Result<()> {
+    let dir = if args.all {
+        let cwd = std::env::current_dir()?;
+        project::target_directory(&cwd, &args.which.cargo.flags())?.join("incular")
+    } else {
+        let project = Project::find(&args.which.selection())?;
+        project
+            .generated_root()
+            .join(process::identifier(project.target.name()))
+    };
+    if !dir.exists() {
+        println!("Nothing to clean: {} doesn't exist", dir.display());
+        return Ok(());
+    }
+    std::fs::remove_dir_all(&dir)
+        .map_err(|error| anyhow::anyhow!("cannot delete {}: {error}", dir.display()))?;
+    println!("Deleted {}", dir.display());
+    Ok(())
 }

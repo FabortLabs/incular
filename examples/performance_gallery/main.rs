@@ -4,7 +4,7 @@
 //! Run in release for representative numbers:
 //!
 //! ```text
-//! cargo run --release -p incular --example performance_gallery
+//! cargo run --release -p incular-performance-gallery-example
 //! ```
 //!
 //! Scenarios are mounted one at a time through the retained tree, so switching

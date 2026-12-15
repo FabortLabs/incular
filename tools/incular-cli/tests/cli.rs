@@ -2,9 +2,9 @@
 
 use incular_cli::{
     android,
-    cli::{Cli, Command, NewArgs, Platform},
+    cli::{Cli, Command, InitArgs, NewArgs, Platform, TemplateArgs},
     config::{Abi, AppConfig, Defaults, RawConfig},
-    new::NewApp,
+    new::{ExistingPackage, NewApp},
     project::Profile,
 };
 use std::path::PathBuf;
@@ -33,7 +33,63 @@ fn run_defaults_to_desktop_debug() {
     };
     assert_eq!(args.platform, Platform::Desktop);
     assert_eq!(args.app.profile(), Profile::Debug);
-    assert!(!args.no_watch);
+    assert!(args.args.is_empty());
+}
+
+#[test]
+fn run_passes_arguments_after_dashes_to_the_app() {
+    let Command::Run(args) = parse(&["run", "-r", "--locked", "--", "--fps", "60"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected run");
+    };
+    assert_eq!(args.app.profile(), Profile::Release);
+    assert_eq!(args.args, ["--fps", "60"]);
+    assert_eq!(args.app.selection().cargo_flags, ["--locked"]);
+}
+
+#[test]
+fn hot_run_and_the_new_commands_parse() {
+    let Command::HotRun(args) =
+        parse(&["hot-run", "-p", "demo", "--features", "extra", "--", "a b"])
+            .unwrap()
+            .command
+    else {
+        panic!("expected hot-run");
+    };
+    assert_eq!(args.which.package.as_deref(), Some("demo"));
+    assert_eq!(args.features.as_deref(), Some(&["extra".to_owned()][..]));
+    assert_eq!(args.args, ["a b"]);
+    // Hot patching needs a debug build and this computer.
+    assert!(parse(&["hot-run", "--release"]).is_err());
+    assert!(parse(&["hot-run", "android"]).is_err());
+
+    let Command::Init(args) = parse(&["init"]).unwrap().command else {
+        panic!("expected init");
+    };
+    assert_eq!(args.path, PathBuf::from("."));
+    let Command::Init(args) = parse(&["init", "app", "--package-name", "demo"])
+        .unwrap()
+        .command
+    else {
+        panic!("expected init");
+    };
+    assert_eq!(args.template.package_name.as_deref(), Some("demo"));
+
+    assert!(matches!(
+        parse(&["devices"]).unwrap().command,
+        Command::Devices
+    ));
+    assert!(matches!(
+        parse(&["info", "--offline"]).unwrap().command,
+        Command::Info(_)
+    ));
+    let Command::Clean(args) = parse(&["clean", "--all"]).unwrap().command else {
+        panic!("expected clean");
+    };
+    assert!(args.all);
+    assert!(parse(&["clean", "--all", "-p", "demo"]).is_err());
 }
 
 #[test]
@@ -77,6 +133,7 @@ fn conflicting_options_are_rejected() {
         &["run", "--wait", "3"],
         &["build", "--abi", "mips"],
         &["run", "windows"],
+        &["run", "--no-watch"],
     ] {
         assert!(parse(arguments).is_err(), "{arguments:?} parsed");
     }
@@ -87,9 +144,7 @@ fn new_app_files_are_valid() {
     let dir = tempfile::tempdir().unwrap();
     let args = NewArgs {
         path: dir.path().join("weather_app"),
-        name: None,
-        id: None,
-        incular_path: None,
+        template: TemplateArgs::default(),
     };
     let app = NewApp::from_args(&args).unwrap();
     assert_eq!(app.name, "Weather App");
@@ -133,14 +188,121 @@ fn new_app_files_are_valid() {
 fn new_rejects_bad_names_and_ids() {
     let args = |path: &str, id: Option<&str>| NewArgs {
         path: PathBuf::from(path),
-        name: None,
-        id: id.map(str::to_owned),
-        incular_path: None,
+        template: TemplateArgs {
+            id: id.map(str::to_owned),
+            ..TemplateArgs::default()
+        },
     };
     assert!(NewApp::from_args(&args("9lives", None)).is_err());
     assert!(NewApp::from_args(&args("my app", None)).is_err());
     assert!(NewApp::from_args(&args("ok", Some("single"))).is_err());
     assert!(NewApp::from_args(&args("ok", Some("com.example.ok"))).is_ok());
+    let renamed = NewArgs {
+        path: PathBuf::from("my app"),
+        template: TemplateArgs {
+            package_name: Some("my_app".to_owned()),
+            ..TemplateArgs::default()
+        },
+    };
+    assert_eq!(NewApp::from_args(&renamed).unwrap().package, "my_app");
+}
+
+fn init(dir: &std::path::Path) -> anyhow::Result<()> {
+    incular_cli::new::init(&InitArgs {
+        path: dir.to_path_buf(),
+        template: TemplateArgs::default(),
+    })
+}
+
+#[test]
+fn init_creates_an_app_around_the_files_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("notes");
+    std::fs::create_dir_all(app.join("src")).unwrap();
+    std::fs::write(app.join("src/main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(app.join(".gitignore"), "*.log").unwrap();
+    init(&app).unwrap();
+
+    let manifest: toml::Table =
+        toml::from_str(&std::fs::read_to_string(app.join("Cargo.toml")).unwrap()).unwrap();
+    assert_eq!(manifest["package"]["name"].as_str(), Some("notes"));
+    assert!(
+        std::fs::read_to_string(app.join("Incular.toml"))
+            .unwrap()
+            .contains("com.example.notes")
+    );
+    assert_eq!(
+        std::fs::read_to_string(app.join("src/main.rs")).unwrap(),
+        "fn main() {}\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(app.join(".gitignore")).unwrap(),
+        "*.log\n/target\n"
+    );
+    // A second init would overwrite the config.
+    assert!(init(&app).unwrap_err().to_string().contains("already has"));
+}
+
+#[test]
+fn init_adds_only_the_config_to_an_existing_package() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = "[package]\nname = \"shop\"\nversion = \"0.2.0\"\n";
+    std::fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
+    init(dir.path()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
+        manifest
+    );
+    let config =
+        RawConfig::parse(&std::fs::read_to_string(dir.path().join("Incular.toml")).unwrap())
+            .unwrap();
+    let defaults = Defaults {
+        target: "shop",
+        version: "0.2.0",
+        has_mobile_feature: false,
+    };
+    let config = AppConfig::resolve(config, defaults, true).unwrap();
+    assert_eq!(
+        (config.name.as_str(), config.id.as_str()),
+        ("Shop", "com.example.shop")
+    );
+
+    let workspace = tempfile::tempdir().unwrap();
+    std::fs::write(
+        workspace.path().join("Cargo.toml"),
+        "[workspace]\nmembers = []\n",
+    )
+    .unwrap();
+    assert!(format!("{:#}", init(workspace.path()).unwrap_err()).contains("no [package]"));
+}
+
+#[test]
+fn init_lists_what_an_existing_manifest_lacks() {
+    let bare = ExistingPackage::parse("[package]\nname = \"a\"\n").unwrap();
+    let missing = bare.missing().join("\n");
+    for line in [
+        "[dependencies]",
+        "incular = {",
+        "mobile = [\"incular/mobile\"]",
+        "hot-reload",
+    ] {
+        assert!(missing.contains(line), "{line} in {missing}");
+    }
+    let ready = ExistingPackage::parse(
+        "[package]\nname = \"a\"\n[dependencies]\nui = { package = \"incular\", version = \"0.1\" }\n\
+         [features]\ndefault = []\ndesktop = []\nmobile = []\nhot-reload = []\n",
+    )
+    .unwrap();
+    assert!(ready.missing().is_empty(), "{:?}", ready.missing());
+}
+
+#[test]
+fn adb_devices_are_listed_with_their_states() {
+    let listing = "List of devices attached\nemulator-5554\tdevice\nR58M\toffline\n\n";
+    assert_eq!(
+        android::devices(listing),
+        [("emulator-5554", "device"), ("R58M", "offline")]
+    );
 }
 
 #[test]

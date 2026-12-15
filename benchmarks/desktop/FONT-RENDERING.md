@@ -73,7 +73,7 @@ coordinates, pixel carries and affine fallback. The existing renderer, shared
 atlas and parsed-font retention tests remain in place.
 
 ```powershell
-cargo build --release -p incular --example issue_tracker --no-default-features --features desktop,controls
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
 python benchmarks/desktop/capture.py --states --output benchmarks/desktop/results/windows/electron-ui/final
 node benchmarks/desktop/capture-electron-states.cjs
 python benchmarks/desktop/compare-visuals.py

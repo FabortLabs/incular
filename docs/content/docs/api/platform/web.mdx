@@ -18,10 +18,10 @@ Enable the facade's `web` feature with default features disabled. Build for
 `wasm-bindgen-cli` that matches the locked `wasm-bindgen` version:
 
 ```text
-cargo build -p incular --example counter --profile dist \
-  --target wasm32-unknown-unknown --no-default-features --features web,controls,material
+cargo build -p incular-counter-example --profile dist \
+  --target wasm32-unknown-unknown --no-default-features --features web,material
 wasm-bindgen --target web --out-dir dist \
-  target/wasm32-unknown-unknown/dist/examples/counter.wasm
+  target/wasm32-unknown-unknown/dist/counter.wasm
 ```
 
 Load the generated module from a page served over HTTP

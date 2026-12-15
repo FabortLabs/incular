@@ -25,6 +25,11 @@ and name the desktop platform you are on (`--windows`, `--macos` or `--linux`):
 dx serve --hot-patch --windows --features hot-reload
 ```
 
+With [`cargo incular`](https://github.com/FabortLabs/incular/tree/master/tools/incular-cli),
+`cargo incular hot-run` does the same for whichever desktop you are on and
+turns the feature on for you. `cargo incular run` runs the app like
+`cargo run`, without hot reload.
+
 The feature does nothing in release builds or when the app is started any other
 way, such as `cargo run`.
 
@@ -32,7 +37,7 @@ To try it from a checkout of the repository, serve the bundled example and edit
 `examples/hot_reload/main.rs` while it runs:
 
 ```bash
-dx serve --hot-patch --windows -p incular-hot-reload-example
+cargo incular hot-run -p incular-hot-reload-example
 ```
 
 ## What gets reloaded
@@ -50,10 +55,11 @@ dx serve --hot-patch --windows -p incular-hot-reload-example
 - A patch replaces code, never data. Changing a struct's fields, a closure's
   captures, or a signal's value type needs a restart.
 - Only the crate being served is patched; edits to its dependencies are not.
-- Serve a binary crate that nothing else in the workspace depends on. With
-  dx 0.7.5, `--example` targets of a library package are not reliably patched:
-  sources outside the package directory are not watched, and a package with
-  dependents in the same workspace fails the patch build.
+- Serve a binary crate that nothing else in the workspace depends on, as
+  every bundled example is. With dx 0.7.5, `--example` targets of a library
+  package are not reliably patched: sources outside the package directory are
+  not watched, and a package with dependents in the same workspace fails the
+  patch build.
 - Keep root builders in a stable position. Adding or removing closures *above*
   a root builder in the same function can change which closure a patch maps to;
   moving the UI into a named `fn(&mut BuildContext) -> Widget` avoids this.

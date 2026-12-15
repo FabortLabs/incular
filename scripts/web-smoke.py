@@ -30,7 +30,8 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FEATURES = "web,controls,material"
+# Every example package has these features; see examples/README.md.
+FEATURES = "web,material"
 TARGET = "wasm32-unknown-unknown"
 
 # Records errors and presented frames before the application starts. The
@@ -138,13 +139,17 @@ def build(profile, only, out):
         sys.exit(f"wasm-bindgen {installed.strip()} does not match Cargo.lock {wanted}; "
                  f"install it with: cargo binstall -y wasm-bindgen-cli@{wanted}")
 
-    command = ["cargo", "build", "-p", "incular", "--locked", "--target", TARGET, "--profile", profile,
+    # Example `<name>` is the package `incular-<name>-example`, whose binary
+    # is `<name>`.
+    packages = [f"incular-{name.replace('_', '-')}-example" for name in only.split(",")] if only else ["incular-*-example"]
+    command = ["cargo", "build", "--locked", "--target", TARGET, "--profile", profile,
                "--no-default-features", "--features", FEATURES]
-    command += [f"--example={name}" for name in only.split(",")] if only else ["--examples"]
+    for package in packages:
+        command += ["-p", package]
     print("Building: " + " ".join(command), flush=True)
     subprocess.run(command, cwd=ROOT, check=True)
 
-    built = ROOT / "target" / TARGET / profile / "examples"
+    built = ROOT / "target" / TARGET / profile
     names = sorted(path.stem for path in built.glob("*.wasm") if "-" not in path.stem)
     if only:
         names = [name for name in names if name in only.split(",")]

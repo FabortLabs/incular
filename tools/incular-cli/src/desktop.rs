@@ -1,21 +1,14 @@
-//! Desktop: Cargo builds the app for this computer. Debug runs go through
-//! `dx serve --hot-patch` (the Dioxus CLI), which patches edited code into
-//! the running app; see `docs/content/docs/api/platform/hot-reload.mdx`.
+//! Desktop: Cargo builds the app for this computer. `run` is `cargo run`;
+//! `hot-run` goes through `dx serve --hot-patch` (the Dioxus CLI), which
+//! patches edited code into the running app; see
+//! `docs/content/docs/api/platform/hot-reload.mdx`.
 
 use crate::{
     process,
     project::{HotReload, Profile, Project},
 };
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
 use std::{path::PathBuf, process::Command};
-
-/// Whether `run` serves the app for hot reload.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Watch {
-    No,
-    /// When `dx` is installed and the app enables Incular's `hot-reload`.
-    IfAvailable,
-}
 
 /// Builds the app and returns its executable.
 pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -> Result<PathBuf> {
@@ -29,23 +22,29 @@ pub fn build(project: &Project, profile: Profile, features: Option<&[String]>) -
         .join(project.target.output_path(std::env::consts::EXE_SUFFIX)))
 }
 
-/// Runs the app until it exits.
+/// Runs the app with `cargo run` until it exits, passing it `app_args`.
 pub fn run(
     project: &Project,
     profile: Profile,
     features: Option<&[String]>,
-    watch: Watch,
+    app_args: &[String],
 ) -> Result<()> {
-    if watch == Watch::IfAvailable {
-        match serve_command(project, features.unwrap_or_default()) {
-            Ok(mut serve) => return process::run(&mut serve),
-            Err(reason) => eprintln!("note: no hot reload: {reason:#}"),
-        }
-    }
     let mut command = project.cargo("run");
     command.args(profile.cargo_args());
     add_features(&mut command, features.unwrap_or_default());
+    if !app_args.is_empty() {
+        command.arg("--").args(app_args);
+    }
     process::run(&mut command)
+}
+
+/// Serves the app under `dx serve --hot-patch` until it exits.
+pub fn hot_run(project: &Project, features: Option<&[String]>, app_args: &[String]) -> Result<()> {
+    process::run(&mut serve_command(
+        project,
+        features.unwrap_or_default(),
+        app_args,
+    )?)
 }
 
 fn add_features(command: &mut Command, features: &[String]) {
@@ -55,7 +54,11 @@ fn add_features(command: &mut Command, features: &[String]) {
 }
 
 /// `dx serve --hot-patch` for the app, or why it can't hot reload.
-fn serve_command(project: &Project, features: &[String]) -> Result<Command> {
+pub fn serve_command(
+    project: &Project,
+    features: &[String],
+    app_args: &[String],
+) -> Result<Command> {
     let platform = if cfg!(target_os = "linux") {
         "--linux"
     } else if cfg!(target_os = "macos") {
@@ -80,9 +83,11 @@ fn serve_command(project: &Project, features: &[String]) -> Result<Command> {
         ),
     }
     if process::probe(Command::new("dx").arg("--version")).is_none() {
-        return Err(anyhow!(
-            "the Dioxus CLI (`dx`) is not installed; `cargo install dioxus-cli --locked` adds it"
-        ));
+        bail!(
+            "hot-run serves the app with the Dioxus CLI (`dx`), which is not installed; \
+             `cargo install dioxus-cli --locked` adds it, or `cargo incular run` runs the app \
+             without hot reload"
+        );
     }
     let mut command = Command::new("dx");
     command
@@ -96,5 +101,8 @@ fn serve_command(project: &Project, features: &[String]) -> Result<Command> {
         .args(project.target.cargo_args())
         .current_dir(&project.dir);
     add_features(&mut command, &features);
+    if !app_args.is_empty() {
+        command.arg("--args").arg(app_args.join(" "));
+    }
     Ok(command)
 }

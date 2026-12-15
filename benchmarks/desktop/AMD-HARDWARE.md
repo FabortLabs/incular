@@ -127,7 +127,7 @@ working set, so the locally measured Electron process tree is the comparator.
 ## Reproduction and evidence
 
 ```powershell
-cargo build --release -p incular --example issue_tracker --no-default-features --features desktop,controls
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
 python benchmarks/desktop/run-windows.py --output benchmarks/desktop/results/windows/amd-repeat
 python benchmarks/desktop/run-windows.py --backend vulkan --output benchmarks/desktop/results/windows/amd-vulkan-repeat
 python benchmarks/desktop/run-windows.py --after-smoke --output benchmarks/desktop/results/windows/amd-interaction-repeat

@@ -23,10 +23,10 @@ for `wasm32-unknown-unknown`, then generate the JavaScript bindings with a
 `wasm-bindgen-cli` matching the locked `wasm-bindgen` version:
 
 ```text
-cargo build -p incular --example counter --profile dist \
-  --target wasm32-unknown-unknown --no-default-features --features web,controls,material
+cargo build -p incular-counter-example --profile dist \
+  --target wasm32-unknown-unknown --no-default-features --features web,material
 wasm-bindgen --target web --out-dir dist \
-  target/wasm32-unknown-unknown/dist/examples/counter.wasm
+  target/wasm32-unknown-unknown/dist/counter.wasm
 ```
 
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not

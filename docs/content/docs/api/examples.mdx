@@ -5,13 +5,17 @@ icon: GalleryVerticalEnd
 ---
 
 Every example lives in its own directory with `main.rs`, a simulation
-scenario, and an integration test. Run any of them with:
+scenario, and an integration test. Each is an app made the way
+`cargo incular init` makes one: a package named `incular-<name>-example`, with
+`_` in the name written as `-`, and an `Incular.toml`. Run any of them with:
 
 ```text
-cargo run -p incular --example <name>
+cargo run -p incular-<name>-example
+cargo incular run android -p incular-<name>-example
 ```
 
-Only `hello` ships inside the registry archive; the rest need a checkout.
+Only `hello` ships inside the registry archive
+(`cargo run -p incular --example hello`); the rest need a checkout.
 Each gallery doubles as executable documentation for its reference pages.
 
 | Example | Focus |

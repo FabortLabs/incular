@@ -1,5 +1,8 @@
 [workspace]
-members = ["crates/*", "tools/*", "examples/hot_reload", "harness/incular"]
+# Every example is its own `cargo incular` app; `examples/tests` holds the
+# support code their scenarios share.
+members = ["crates/*", "tools/*", "examples/*", "harness/incular"]
+exclude = ["examples/tests"]
 resolver = "3"
 
 [profile.dev]

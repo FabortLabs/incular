@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "Hot reload playground for Incular applications"
+description = "A hot reload playground: edit main.rs while the app runs"
 publish = false
 license.workspace = true
 repository.workspace = true
@@ -25,5 +25,20 @@ bench = false
 name = "example_hot_reload"
 path = "tests/example_tests.rs"
 
+[features]
+# Hot reload is on by default, so plain `dx serve --hot-patch` patches it too.
+default = ["desktop", "controls", "hot-reload"]
+# The native desktop runner (Windows, macOS and Linux).
+desktop = ["incular/desktop"]
+# The Android and iOS embedders, which `cargo incular` turns on for mobile
+# builds (build.mobile-features in Incular.toml).
+mobile = ["incular/mobile"]
+# The browser host: build for wasm32-unknown-unknown with default features off.
+web = ["incular/web"]
+# Live code patching under `cargo incular hot-run`.
+hot-reload = ["incular/hot-reload"]
+controls = ["incular/controls"]
+material = ["controls", "incular/material"]
+
 [dependencies]
-incular = { workspace = true, features = ["desktop", "controls", "hot-reload"] }
+incular = { workspace = true }
