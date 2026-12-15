@@ -50,7 +50,7 @@ resizing the individual source screenshots.
 ## Reproduce captures
 
 ```powershell
-cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls,benchmark-probe --bin issue_tracker
 python benchmarks/desktop/capture.py --states --output benchmarks/desktop/results/windows/electron-ui/repeat
 node benchmarks/desktop/capture-electron-states.cjs benchmarks/desktop/results/windows/electron-ui/reference-repeat
 ```

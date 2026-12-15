@@ -6,5 +6,5 @@ id = "dev.incular.examples.issue_tracker"
 
 [build]
 bin = "issue_tracker"
-# Android and iOS builds: the embedders and the Material widgets.
-mobile-features = ["mobile", "material"]
+# Android and iOS builds: the embedders and the native controls.
+mobile-features = ["mobile", "controls"]
