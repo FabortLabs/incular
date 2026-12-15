@@ -4,6 +4,12 @@ use super::*;
 
 use crate::bind_layouts::ResourceSet;
 
+pub(super) struct PendingImageMip {
+    pub(super) id: ImageId,
+    pub(super) source: Arc<crate::resources::SharedGpuImage>,
+    pub(super) conversion: Arc<GpuImageMips>,
+}
+
 pub(super) struct RawImageMipper {
     layout: wgpu::BindGroupLayout,
     base: wgpu::RenderPipeline,
@@ -118,6 +124,25 @@ impl WgpuRenderer {
         if levels <= 1 {
             return None;
         }
+        if let Some(shared) = source.shared_mips.get()
+            && entry
+                .resource
+                .mips
+                .as_ref()
+                .is_none_or(|mips| !Arc::ptr_eq(mips, shared))
+        {
+            let entry = self.image_cache.get_mut(&id).expect("image just looked up");
+            entry.resource.mips = Some(Arc::clone(shared));
+            // Another window may have won publication while this renderer
+            // was recording its own local conversion. Drop bindings for
+            // that conversion when adopting the shared result.
+            entry
+                .resource
+                .bind_groups
+                .remove(&ImageSampling::LinearMipmap);
+            self.counters.shared_image_mip_hits += 1;
+            return Some(levels - 1);
+        }
         if entry.resource.mips.is_some() {
             return Some(levels - 1);
         }
@@ -152,12 +177,20 @@ impl WgpuRenderer {
             previous = next;
             bytes += u64::from((width >> level).max(1)) * u64::from((height >> level).max(1)) * 4;
         }
-        self.submit(encoder);
-        let entry = self.image_cache.get_mut(&id)?;
-        entry.resource.mips = Some(GpuImageMips {
+        let conversion = Arc::new(GpuImageMips {
             view: texture.create_view(&wgpu::TextureViewDescriptor::default()),
             bytes,
+            shared: Default::default(),
         });
+        let entry = self.image_cache.get_mut(&id).expect("image just looked up");
+        entry.resource.mips = Some(Arc::clone(&conversion));
+        self.pending_image_mips.push(PendingImageMip {
+            id,
+            source,
+            conversion,
+        });
+        self.counters.image_mip_chains_built += 1;
+        self.submit(encoder);
         Some(levels - 1)
     }
 }

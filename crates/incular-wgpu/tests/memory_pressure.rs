@@ -285,7 +285,11 @@ fn one_device_grant_survives_two_views_pressure_and_recovery() {
     assert!(shared.set_cache_budget(LIMIT, [&mut first, &mut second]));
     let warm = shared.cache_usage();
     assert_eq!(warm.views, 2);
-    assert_eq!(warm.shared_bytes[0], 256 * 256 * 4);
+    let base_bytes = 256 * 256 * 4;
+    let converted_mip_bytes: u64 = (0..=8).map(|level| (256_u64 >> level).pow(2) * 4).sum();
+    assert_eq!(warm.shared_bytes[0], base_bytes + converted_mip_bytes);
+    assert_eq!(first.counters().image_mip_chains_built, 1);
+    assert_eq!(second.counters().image_mip_chains_built, 0);
     let before = first.counters().image_texture_uploads;
     for _ in 0..64 {
         assert!(frame(&mut first, &list) == expected);

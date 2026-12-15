@@ -73,7 +73,9 @@ impl WgpuRenderer {
             .image_cache
             .retained_resources()
             .filter_map(|image| image.mips.as_ref())
-            .fold((0, 0), |(bytes, count), mip| (bytes + mip.bytes, count + 1));
+            .map(|mip| mip.local_bytes())
+            .filter(|&bytes| bytes != 0)
+            .fold((0, 0), |(bytes, count), mip| (bytes + mip, count + 1));
         push("Retained image mipmaps", mip_bytes, mip_count);
         #[cfg(not(incular_d3d11))]
         push("Compute tile masks", self.tiles.bytes, self.tiles.count());
@@ -416,7 +418,7 @@ fn image_charge(entry: &RendererImageEntry<GpuImage>) -> u64 {
     } else {
         0
     };
-    local + gpu.mips.as_ref().map_or(0, |m| m.bytes)
+    local + gpu.mips.as_ref().map_or(0, |m| m.local_bytes())
 }
 
 impl WgpuRenderer {

@@ -99,12 +99,21 @@ impl SharedGpuContext {
     pub fn shared_memory_usage(&self) -> Vec<GpuMemoryEntry> {
         let resources = self.inner.resources.lock().expect("shared resource lock");
         let glyphs = resources.glyph_atlas.memory();
+        #[cfg(not(incular_d3d11))]
+        let (mip_bytes, mip_count) = resources
+            .images
+            .values()
+            .filter_map(|image| image.shared_mips.get())
+            .fold((0, 0), |(bytes, count), mip| (bytes + mip.bytes, count + 1));
+        #[cfg(incular_d3d11)]
+        let (mip_bytes, mip_count) = (0, 0);
         let mut entries = vec![
             GpuMemoryEntry::new(
                 "Image textures",
-                resources.image_textures.retained_bytes(),
+                resources.image_textures.retained_bytes() - mip_bytes,
                 resources.image_textures.retained_entries() as u64,
             ),
+            GpuMemoryEntry::new("Shared image mipmaps", mip_bytes, mip_count),
             GpuMemoryEntry::new(
                 "Gradient lookups",
                 resources.gradient_textures.retained_bytes(),

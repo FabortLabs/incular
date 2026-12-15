@@ -112,6 +112,23 @@ fn minified(
     quality: FilterQuality,
     through_transform: bool,
 ) -> Vec<[u8; 4]> {
+    let scene = minification_scene(image, source_size, output_size, quality, through_transform);
+    renderer
+        .capture_layer_image(&scene)
+        .unwrap()
+        .rgba8
+        .as_chunks::<4>()
+        .0
+        .to_vec()
+}
+
+fn minification_scene(
+    image: &ImageHandle,
+    source_size: Size,
+    output_size: Size,
+    quality: FilterQuality,
+    through_transform: bool,
+) -> incular_rendering::LayerImageScene {
     let source = Rect::from_origin_size(Offset::ZERO, source_size);
     let output = Rect::from_origin_size(Offset::ZERO, output_size);
     let destination = if through_transform { source } else { output };
@@ -136,16 +153,8 @@ fn minified(
         tree.set_children(root, vec![picture]);
     }
     tree.set_root(root);
-    let scene = tree
-        .record_offset_layer_for_image(root, output, 1.)
-        .unwrap();
-    renderer
-        .capture_layer_image(&scene)
+    tree.record_offset_layer_for_image(root, output, 1.)
         .unwrap()
-        .rgba8
-        .as_chunks::<4>()
-        .0
-        .to_vec()
 }
 
 fn medium_renderer() -> Option<WgpuRenderer> {
@@ -225,9 +234,10 @@ fn medium_minification_observes_parent_scale_and_reuses_the_retained_chain() {
     }
     assert!(
         renderer
-            .memory_usage()
+            .shared_context()
+            .shared_memory_usage()
             .iter()
-            .all(|e| e.name != "Retained image mipmaps")
+            .all(|e| e.name != "Shared image mipmaps")
     );
     for transform in [false, true] {
         assert_eq!(
@@ -242,9 +252,10 @@ fn medium_minification_observes_parent_scale_and_reuses_the_retained_chain() {
             [[63, 63, 63, 255]; 64],
         );
         let entry = renderer
-            .memory_usage()
+            .shared_context()
+            .shared_memory_usage()
             .into_iter()
-            .find(|e| e.name == "Retained image mipmaps")
+            .find(|e| e.name == "Shared image mipmaps")
             .unwrap();
         assert_eq!(entry.count, 1);
         assert_eq!(
@@ -252,4 +263,107 @@ fn medium_minification_observes_parent_scale_and_reuses_the_retained_chain() {
             (32 * 32 + 16 * 16 + 8 * 8 + 4 * 4 + 2 * 2 + 1) * 4
         );
     }
+}
+
+#[test]
+fn sibling_views_share_submitted_mips_and_regenerate_after_source_eviction() {
+    let Some(mut first) = medium_renderer() else {
+        return;
+    };
+    let context = first.shared_context();
+    let mut second =
+        pollster::block_on(WgpuRenderer::new_headless_with_shared(context.clone())).unwrap();
+    let image = ImageHandle::from_rgba8(
+        32,
+        32,
+        (0..1024)
+            .flat_map(|i| [i as u8, (i / 3) as u8, 225, (i / 2) as u8])
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
+    let scene = minification_scene(
+        &image,
+        Size::new(32., 32.),
+        Size::new(8., 8.),
+        FilterQuality::Medium,
+        true,
+    );
+    let capture = |gpu: &mut WgpuRenderer| gpu.capture_layer_image(&scene).unwrap().rgba8;
+    let pending = first.submit_layer_image(&scene).unwrap();
+    let identity = context.image_resource_identity(image.id()).unwrap();
+    assert_eq!(first.counters().image_mip_chains_built, 1);
+    // Submit the sibling read before waiting for the producer's owned
+    // capture. Only shared queue ordering can make the chain observable.
+    let actual = capture(&mut second);
+    let before = pending.read_rgba8().unwrap().rgba8;
+    assert!(before.as_chunks::<4>().0.iter().any(|p| p[3] != 0));
+    assert_eq!(actual, before);
+    assert_eq!(second.counters().image_mip_chains_built, 0);
+    assert_eq!(second.counters().shared_image_mip_hits, 1);
+    let shared = context.shared_memory_usage();
+    let mip = shared
+        .iter()
+        .find(|e| e.name == "Shared image mipmaps")
+        .unwrap();
+    assert_eq!((mip.count, mip.bytes), (1, 5460));
+    assert_eq!(context.cache_usage().shared_bytes[0], 4096 + 5460);
+    for local in [&first, &second] {
+        assert!(
+            local
+                .memory_usage()
+                .iter()
+                .all(|e| e.name != "Retained image mipmaps")
+        );
+    }
+
+    assert!(context.trim_memory_pressure([&mut first, &mut second]));
+    assert!(context.shared_memory_usage().is_empty());
+    assert_eq!(capture(&mut second), before);
+    assert_ne!(
+        context.image_resource_identity(image.id()).unwrap(),
+        identity
+    );
+    assert_eq!(second.counters().image_mip_chains_built, 1);
+    assert_eq!(capture(&mut first), before);
+    assert_eq!(first.counters().image_mip_chains_built, 1);
+    assert_eq!(first.counters().shared_image_mip_hits, 1);
+}
+
+#[test]
+fn mip_chain_that_exceeds_spare_device_grant_remains_local() {
+    let Some(mut gpu) = medium_renderer() else {
+        return;
+    };
+    let context = gpu.shared_context();
+    assert!(context.set_cache_budget(16 * 1024, [&mut gpu]));
+    let image = ImageHandle::from_rgba8(32, 32, [23, 61, 231, 155].repeat(1024)).unwrap();
+    let shared_grant = context.cache_usage().grants[0];
+    assert!(
+        (4096..4096 + 5460).contains(&shared_grant),
+        "{shared_grant}"
+    );
+    let pixels = minified(
+        &mut gpu,
+        &image,
+        Size::new(32., 32.),
+        Size::new(8., 8.),
+        FilterQuality::Medium,
+        false,
+    );
+    assert!(pixels.iter().all(|p| *p == pixels[0]));
+    assert_eq!(pixels[0][3], 155);
+    assert_eq!(gpu.counters().image_mip_chains_built, 1);
+    assert_eq!(context.cache_usage().shared_bytes[0], 4096);
+    assert!(
+        context
+            .shared_memory_usage()
+            .iter()
+            .all(|e| e.name != "Shared image mipmaps")
+    );
+    let local = gpu.memory_usage();
+    let chain = local
+        .iter()
+        .find(|e| e.name == "Retained image mipmaps")
+        .unwrap();
+    assert_eq!((chain.count, chain.bytes), (1, 5460));
 }
