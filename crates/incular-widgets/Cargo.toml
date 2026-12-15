@@ -30,6 +30,7 @@ bitflags = { workspace = true }
 thiserror = { workspace = true }
 typed-builder = { workspace = true }
 smart-default = { workspace = true }
+smallvec = { workspace = true }
 incular-semantics = { workspace = true }
 incular-core = { workspace = true }
 incular-config = { workspace = true }
