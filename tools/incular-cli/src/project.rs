@@ -75,6 +75,7 @@ pub enum HotReload {
 pub enum Profile {
     Debug,
     Release,
+    Dist,
 }
 
 impl Profile {
@@ -84,15 +85,17 @@ impl Profile {
         match self {
             Self::Debug => "debug",
             Self::Release => "release",
+            Self::Dist => "dist",
         }
     }
 
-    /// `--release`, or nothing.
+    /// Cargo arguments selecting this profile.
     #[must_use]
     pub const fn cargo_args(self) -> &'static [&'static str] {
         match self {
             Self::Debug => &[],
             Self::Release => &["--release"],
+            Self::Dist => &["--profile", "dist"],
         }
     }
 }
