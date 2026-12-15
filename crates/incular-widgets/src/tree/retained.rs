@@ -4309,19 +4309,29 @@ impl WidgetTree {
 
     #[must_use]
     pub fn action_ids(&self) -> HashSet<ActionId> {
+        let mut active = HashSet::new();
+        self.collect_action_ids(&mut active);
+        active
+    }
+
+    /// Replaces the contents of an existing set with current bound action IDs.
+    #[doc(hidden)]
+    pub fn collect_action_ids(&self, active: &mut HashSet<ActionId>) {
+        active.clear();
         // A local rebuild may prune callbacks without changing any other
         // subtree. Only action owners participate, not every mounted element.
-        self.tracked
-            .action_owners
-            .iter()
-            .filter_map(|id| self.elements.get(id.0))
-            .flat_map(|element| match element.widget.kind() {
-                WidgetKind::Button(spec) => [spec.action, spec.hover_action, spec.exit_action]
-                    .map(|action| (action.0 != 0).then_some(action)),
-                _ => [None; 3],
-            })
-            .flatten()
-            .collect()
+        active.extend(
+            self.tracked
+                .action_owners
+                .iter()
+                .filter_map(|id| self.elements.get(id.0))
+                .flat_map(|element| match element.widget.kind() {
+                    WidgetKind::Button(spec) => [spec.action, spec.hover_action, spec.exit_action]
+                        .map(|action| (action.0 != 0).then_some(action)),
+                    _ => [None; 3],
+                })
+                .flatten(),
+        );
     }
     #[must_use]
     pub fn hover_actions_for_element(&self, id: ElementId) -> (Option<ActionId>, Option<ActionId>) {

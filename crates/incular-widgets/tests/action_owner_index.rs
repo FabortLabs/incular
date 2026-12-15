@@ -119,3 +119,48 @@ fn global_key_moves_preserve_bound_actions_until_final_unmount() {
     assert!(!tree.element_exists(owner));
     assert!(tree.action_ids().is_empty());
 }
+
+#[test]
+fn reusable_action_set_tracks_a_local_rebuild_in_one_thousand_keyed_controls() {
+    let make = |index: u32| callbacks().with_key(Key::from(u64::from(index)));
+    let mut children: Vec<_> = (0..1000_u32).map(make).collect();
+    let mut tree = WidgetTree::new();
+    let root = tree.mount(Column::new(children.clone()).into()).unwrap();
+    let mut active = HashSet::from([ActionId(u64::MAX)]);
+    tree.collect_action_ids(&mut active);
+    assert_eq!(active.len(), 3000);
+    assert!(!active.contains(&ActionId(u64::MAX)));
+    let capacity = active.capacity();
+    let first = active.clone();
+    let target = tree.children(root).unwrap()[500];
+    tree.take_pending_handlers();
+    tree.update(target, make(500)).unwrap();
+    let replacement = pending_actions(&mut tree);
+    tree.collect_action_ids(&mut active);
+    assert_eq!(replacement.len(), 3);
+    assert!(replacement.is_subset(&active));
+    assert_eq!(first.intersection(&active).count(), 2997);
+    assert_eq!(active.capacity(), capacity);
+    assert_eq!(tree.action_ids(), active);
+
+    let first_before_reorder = tree.children(root).unwrap()[0];
+    children.swap(0, 1);
+    tree.update(root, Column::new(children).into()).unwrap();
+    tree.collect_action_ids(&mut active);
+    assert_eq!(active.len(), 3000);
+    assert_eq!(tree.action_ids(), active);
+    assert_eq!(tree.children(root).unwrap()[1], first_before_reorder);
+
+    let before_discarded = active.clone();
+    assert!(
+        tree.update(root, Column::new(vec![make(0), make(0)]).into())
+            .is_err()
+    );
+    tree.collect_action_ids(&mut active);
+    assert_eq!(active, before_discarded);
+
+    tree.update(root, Column::new(Vec::<Widget>::new()).into())
+        .unwrap();
+    tree.collect_action_ids(&mut active);
+    assert!(active.is_empty());
+}
