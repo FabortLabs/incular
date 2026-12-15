@@ -77,7 +77,8 @@ fn filter(
         view_formats: &[],
     });
     let sampler = device.create_sampler(&wgpu::SamplerDescriptor::default());
-    let module: naga::Module = postcard::from_bytes(built_in_shaders::COLOR_MATRIX_SHADER).unwrap();
+    let module: naga::Module =
+        built_in_shaders::decode_module(built_in_shaders::COLOR_MATRIX_SHADER);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("production color matrix shader"),
         source: wgpu::ShaderSource::Naga(Cow::Owned(module)),

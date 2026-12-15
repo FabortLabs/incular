@@ -63,6 +63,7 @@ kurbo = { workspace = true }
 
 naga = { version = "30", default-features = false, features = ["deserialize"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 # The page thread is the only thread on `wasm32-unknown-unknown` without
 # atomics, which is exactly what WGPU's fragile Send/Sync opt-in requires.
@@ -85,6 +86,7 @@ windows = { workspace = true, optional = true, features = [
 naga-d3d11 = { package = "naga", version = "22.1", optional = true, features = ["wgsl-in", "hlsl-out"] }
 naga = { version = "30", default-features = false, features = ["wgsl-in", "serialize", "hlsl-out", "msl-out"] }
 postcard = { version = "1", default-features = false, features = ["alloc"] }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
 
 [dev-dependencies]
 wgpu = { workspace = true, features = ["wgsl"] }

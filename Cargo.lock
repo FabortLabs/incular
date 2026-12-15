@@ -3164,6 +3164,7 @@ dependencies = [
  "incular-text",
  "kurbo",
  "lyon_tessellation",
+ "miniz_oxide 0.9.1",
  "naga 22.1.0",
  "naga 30.0.0",
  "objc2 0.6.5",

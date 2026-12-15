@@ -9,6 +9,22 @@
 include!(concat!(env!("OUT_DIR"), "/built_in_shaders.rs"));
 
 pub(crate) fn decode(bytes: &'static [u8]) -> wgpu::ShaderSource<'static> {
-    let module = postcard::from_bytes(bytes).expect("build-validated embedded Naga module");
-    wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module))
+    wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(decode_module(bytes)))
+}
+
+pub(crate) fn decode_module(bytes: &[u8]) -> naga::Module {
+    let (size, deflate) = bytes
+        .split_first_chunk::<4>()
+        .expect("built-in shader header");
+    let size = u32::from_le_bytes(*size) as usize;
+    let mut raw = vec![0; size];
+    let written = miniz_oxide::inflate::decompress_slice_iter_to_slice(
+        &mut raw,
+        [deflate].into_iter(),
+        false,
+        false,
+    )
+    .expect("build-validated shader compression");
+    assert_eq!(written, size, "build-validated shader size");
+    postcard::from_bytes(&raw).expect("build-validated embedded Naga module")
 }

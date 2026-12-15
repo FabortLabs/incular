@@ -200,7 +200,7 @@ fn record_effect(
         contents: params,
         usage: wgpu::BufferUsages::UNIFORM,
     });
-    let module: naga::Module = postcard::from_bytes(shader).unwrap();
+    let module: naga::Module = built_in_shaders::decode_module(shader);
     let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("production effect shader"),
         source: wgpu::ShaderSource::Naga(Cow::Owned(module)),

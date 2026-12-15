@@ -31,6 +31,7 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
     let shaders =
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-wgpu")).join("src/shaders");
     let mut count = 0;
+    let mut sizes = (0, 0);
     for entry in std::fs::read_dir(shaders).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|extension| extension != "wgsl") {
@@ -50,10 +51,14 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
             cfg!(target_arch = "wasm32"),
         );
         let parsed = naga::front::wgsl::parse_str(&source).unwrap();
-        let bytes = std::fs::read(Path::new(env!("OUT_DIR")).join(format!("{stem}.naga"))).unwrap();
-        let decoded: naga::Module = postcard::from_bytes(&bytes).unwrap();
+        let bytes =
+            std::fs::read(Path::new(env!("OUT_DIR")).join(format!("{stem}.naga.deflate"))).unwrap();
+        let decoded = built_in_shaders::decode_module(&bytes);
+        let original = postcard::to_allocvec(&parsed).unwrap();
+        sizes.0 += original.len();
+        sizes.1 += bytes.len();
         assert!(
-            postcard::to_allocvec(&parsed).unwrap() == postcard::to_allocvec(&decoded).unwrap(),
+            original == postcard::to_allocvec(&decoded).unwrap(),
             "{stem}: embedded IR must retain the full assembled source module"
         );
         #[cfg(incular_d3d11)]
@@ -62,21 +67,102 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
         }
         #[cfg(not(incular_d3d11))]
         if let Some(device) = &device {
-            let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-            let _module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some(stem),
-                source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(decoded)),
-            });
-            assert!(pollster::block_on(scope.pop()).is_none(), "{stem}");
+            validate_on_gpu(device, stem, decoded);
         }
         count += 1;
     }
     assert_eq!(count, 21, "all renderer and bootstrap shaders are covered");
+    assert!(
+        sizes.1 < sizes.0,
+        "compressed payload must be smaller: {sizes:?}"
+    );
+    eprintln!(
+        "built-in shader IR bytes: {} raw, {} embedded",
+        sizes.0, sizes.1
+    );
     // Exercise the production decoder as well as the file-by-file checks.
     assert!(matches!(
         built_in_shaders::decode(built_in_shaders::BOOTSTRAP_SHADER),
         wgpu::ShaderSource::Naga(_)
     ));
+}
+
+#[cfg(not(incular_d3d11))]
+#[test]
+fn generated_image_and_compute_payloads_match_sources_and_device_contracts() {
+    use built_in_shaders::{IMAGE_FIXED, IMAGE_INDEXED, INDIRECT_GLYPHS, TILE_RASTER};
+    let web = cfg!(target_arch = "wasm32");
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let adapter =
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
+    let array_features = wgpu::Features::TEXTURE_BINDING_ARRAY
+        | wgpu::Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING;
+    let device = adapter.ok().map(|adapter| {
+        let required_features = adapter.features() & array_features;
+        let descriptor = wgpu::DeviceDescriptor {
+            required_features,
+            ..Default::default()
+        };
+        pollster::block_on(adapter.request_device(&descriptor))
+            .expect("test device")
+            .0
+    });
+    if std::env::var("INCULAR_WGPU_REQUIRE_GPU").as_deref() == Ok("1") {
+        assert!(device.is_some(), "GPU validation required");
+    }
+    for (name, source, encoded) in [
+        (
+            "indexed images",
+            shader_source::image_table(true, web),
+            IMAGE_INDEXED,
+        ),
+        (
+            "fixed images",
+            shader_source::image_table(false, web),
+            IMAGE_FIXED,
+        ),
+        (
+            "indirect glyphs",
+            include_str!("../src/renderer/indirect_glyphs.wgsl").to_owned(),
+            INDIRECT_GLYPHS,
+        ),
+        (
+            "tile raster",
+            include_str!("../src/tile_raster.wgsl").to_owned(),
+            TILE_RASTER,
+        ),
+    ] {
+        let parsed = naga::front::wgsl::parse_str(&source).unwrap();
+        let decoded = built_in_shaders::decode_module(encoded);
+        assert!(
+            postcard::to_allocvec(&parsed).unwrap() == postcard::to_allocvec(&decoded).unwrap(),
+            "{name}: embedded IR must match the full generated source"
+        );
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&decoded)
+        .unwrap_or_else(|error| panic!("{name}: {error}"));
+        if let Some(device) = &device
+            && (encoded != IMAGE_INDEXED || device.features().contains(array_features))
+        {
+            validate_on_gpu(device, name, decoded);
+        }
+    }
+}
+
+#[cfg(not(incular_d3d11))]
+fn validate_on_gpu(device: &wgpu::Device, name: &str, module: naga::Module) {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let _module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(name),
+        source: wgpu::ShaderSource::Naga(std::borrow::Cow::Owned(module)),
+    });
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        panic!("{name}: {error}");
+    }
 }
 
 #[cfg(incular_d3d11)]
