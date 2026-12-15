@@ -834,7 +834,10 @@ pub(crate) struct PipelineContract {
     pub(crate) class: PipelineClass,
     pub(crate) label: &'static str,
     pub(crate) shader_module_label: &'static str,
+    #[cfg(not(incular_d3d11))]
     pub(crate) shader: &'static [u8],
+    #[cfg(incular_d3d11)]
+    pub(crate) shader: Shader,
     pub(crate) resources: ResourceSet,
     pub(crate) streams: VertexStreams,
     pub(crate) blend: ColorBlend,

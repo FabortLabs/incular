@@ -177,6 +177,4 @@ impl Device {
 
 mod capture;
 
-pub(crate) mod shaders {
-    include!(concat!(env!("OUT_DIR"), "/d3d11_shaders.rs"));
-}
+pub(crate) mod shaders;

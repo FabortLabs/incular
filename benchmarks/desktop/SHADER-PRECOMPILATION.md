@@ -37,3 +37,19 @@ stage. Compiler stand-ins verified every DX12 and Metal pipeline linked to a sta
 generated from its exact emitted source. These
 are build-output counts, not measurements of signed packages, final linked
 executables, Xcode/DXC compile latency, or native GPU execution.
+
+## Default Windows D3D11 fallback
+
+The D3D11-only backend now looks up precompiled FXC bytecode in each shader's
+small entry-point and profile table. A hit never reads or decompresses the
+fallback. When the Windows target was built on a non-Windows host, the table
+is empty and the original Shader Model 5 HLSL is inflated on demand before
+calling FXC. The same fallback also handles a missing stage on a native build.
+
+For the Windows x64 target's D3D11 shader layout, the generator emits 19 HLSL
+payloads. Comparing independent baseline and candidate generators, all 19
+decoded files matched the baseline exactly. Embedded source payload bytes
+fell from 385,879 to 91,671 including length headers (294,208 fewer). The
+largest transient buffer is 67,184 bytes, released after the fallback call.
+These are shader payload counts, not signed or installed Windows executable
+sizes. The original DXBC compiler flags and shader entry points are unchanged.
