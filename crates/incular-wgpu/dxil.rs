@@ -56,7 +56,7 @@ impl Precompiler {
                     "ps_6_0",
                 ),
             ];
-            let jobs = stages.map(|(stage, entry, suffix, profile)| {
+            let compiled = stages.map(|(stage, entry, suffix, profile)| {
                 let (source, hlsl_entry) =
                     precompile::stage_source(module, info, stage, entry, |module, info| {
                         let pipeline_options = hlsl::PipelineOptions {
@@ -75,21 +75,24 @@ impl Precompiler {
                             .expect("valid entry point");
                         (source, name)
                     });
-                let hlsl = output.join(format!("{}.{suffix}.hlsl", pipeline.name));
-                fs::write(&hlsl, source).expect("write DX12 HLSL");
-                let Some(dxc) = &self.dxc else {
-                    return Vec::new();
-                };
-                // wgpu-hal's DXC arguments.
-                let mut command = Command::new(dxc);
-                command
-                    .args(["-E", &hlsl_entry, "-T", profile])
-                    .args(["-HV", "2018", "-no-warnings", "-Ges", "-Fo"])
-                    .arg(hlsl.with_extension("dxil"))
-                    .arg(&hlsl);
-                vec![command]
+                let stem = format!("{}.{suffix}", pipeline.name);
+                let hlsl = output.join(format!("{stem}.hlsl"));
+                fs::write(&hlsl, &source).expect("write DX12 HLSL");
+                self.table.stage(stem, source, &hlsl_entry, profile, || {
+                    let Some(dxc) = &self.dxc else {
+                        return Vec::new();
+                    };
+                    // wgpu-hal's DXC arguments.
+                    let mut command = Command::new(dxc);
+                    command
+                        .args(["-E", &hlsl_entry, "-T", profile])
+                        .args(["-HV", "2018", "-no-warnings", "-Ges", "-Fo"])
+                        .arg(hlsl.with_extension("dxil"))
+                        .arg(&hlsl);
+                    vec![command]
+                })
             });
-            self.table.add(&pipeline, "dxil", jobs);
+            self.table.add(&pipeline, compiled);
         }
     }
 
@@ -102,7 +105,7 @@ impl Precompiler {
             );
         }
         self.table
-            .finish(output, "dx12_shaders.rs", self.dxc.is_some());
+            .finish(output, "dx12_shaders.rs", "dxil", self.dxc.is_some());
     }
 }
 

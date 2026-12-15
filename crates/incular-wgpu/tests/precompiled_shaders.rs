@@ -224,6 +224,20 @@ fn vertex_attributes(module: &naga::Module, entry: &str) -> Vec<wgpu::VertexAttr
 }
 
 #[test]
+#[cfg(target_vendor = "apple")]
+fn metal_image_mips_share_only_the_identical_vertex_stage() {
+    let table = precompiled_shaders::PRECOMPILED;
+    if table.is_empty() {
+        return; // No Xcode shader compiler on this build host.
+    }
+    let entry = |name| table.iter().find(|stage| stage.pipeline == name).unwrap();
+    let first = entry("raw_image_mip_shader.vs_main.fs_base");
+    let next = entry("raw_image_mip_shader.vs_main.fs_mip");
+    assert!(std::ptr::eq(first.vertex_code, next.vertex_code));
+    assert_ne!(first.fragment_code, next.fragment_code);
+}
+
+#[test]
 fn precompiled_stages_match_the_source_wgpu_generates() {
     if precompiled_shaders::PRECOMPILED.is_empty() {
         eprintln!("skipped: this build had no compiler to precompile with");

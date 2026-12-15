@@ -4,6 +4,7 @@
 //! the table the renderer includes and the compiler runs.
 
 use crate::bind_layouts::{Layout, ResourceSet, SOFT_CLIP};
+use std::collections::{HashMap, hash_map::Entry};
 use std::fmt::Write as _;
 use std::path::Path;
 use std::{fs, process::Command};
@@ -94,30 +95,61 @@ pub fn pipelines<'a>(name: &'a str, module: &'a naga::Module) -> Vec<Pipeline<'a
 pub struct Table {
     /// Each stage's commands, run in order; stages compile in parallel.
     jobs: Vec<Vec<Command>>,
+    stages: HashMap<StageKey, usize>,
+    artifacts: Vec<String>,
     rows: String,
 }
 
+#[derive(Eq, Hash, PartialEq)]
+struct StageKey {
+    // Compare the backend's emitted source, not the original WGSL. The
+    // target ABI, register/slot mapping and interface are already applied.
+    source: String,
+    entry: String,
+    profile: &'static str,
+}
+
 impl Table {
-    /// Adds `pipeline`, whose stages the build writes to
-    /// `{name}.vs.{extension}` and `{name}.fs.{extension}` with `jobs`.
-    pub fn add(&mut self, pipeline: &Pipeline<'_>, extension: &str, jobs: [Vec<Command>; 2]) {
-        self.jobs.extend(jobs);
-        let file = |stage| {
-            format!(
-                r#"include_bytes!(concat!(env!("OUT_DIR"), "/{}.{stage}.{extension}"))"#,
-                pipeline.name
-            )
+    /// Chooses one artifact for byte-identical compiler inputs. The compiler,
+    /// target and other flags are fixed for the lifetime of a backend table.
+    pub fn stage(
+        &mut self,
+        stem: String,
+        source: String,
+        entry: &str,
+        profile: &'static str,
+        jobs: impl FnOnce() -> Vec<Command>,
+    ) -> usize {
+        let key = StageKey {
+            source,
+            entry: entry.to_owned(),
+            profile,
         };
+        match self.stages.entry(key) {
+            Entry::Occupied(prior) => *prior.get(),
+            Entry::Vacant(slot) => {
+                let index = self.artifacts.len();
+                self.artifacts.push(stem);
+                self.jobs.push(jobs());
+                slot.insert(index);
+                index
+            }
+        }
+    }
+
+    /// Adds `pipeline`, retaining its lookup contract even if one or both
+    /// artifacts are shared with a different pipeline.
+    pub fn add(&mut self, pipeline: &Pipeline<'_>, stages: [usize; 2]) {
         writeln!(
             self.rows,
-            r#"    Precompiled {{ pipeline: "{}", shader: super::built_in_shaders::{}, resources: super::bind_layouts::ResourceSet::{:?}, vertex: "{}", fragment: "{}", vertex_code: {}, fragment_code: {} }},"#,
+            r#"    Precompiled {{ pipeline: "{}", shader: super::built_in_shaders::{}, resources: super::bind_layouts::ResourceSet::{:?}, vertex: "{}", fragment: "{}", vertex_code: STAGE_{}, fragment_code: STAGE_{} }},"#,
             pipeline.name,
             pipeline.shader.to_ascii_uppercase(),
             pipeline.resources,
             pipeline.vertex,
             pipeline.fragment,
-            file("vs"),
-            file("fs"),
+            stages[0],
+            stages[1],
         )
         .expect("write to String");
     }
@@ -125,20 +157,27 @@ impl Table {
     /// Runs every compile when `compile` is set and writes `file`, the table
     /// the renderer includes; otherwise the table is empty and the backend
     /// compiles at runtime.
-    pub fn finish(self, output: &Path, file: &str, compile: bool) {
+    pub fn finish(self, output: &Path, file: &str, extension: &str, compile: bool) {
+        let mut generated = String::new();
         let rows = if compile {
             run(&self.jobs);
-            self.rows
+            for (index, stem) in self.artifacts.iter().enumerate() {
+                writeln!(
+                    generated,
+                    r#"static STAGE_{index}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{stem}.{extension}"));"#
+                )
+                .expect("write stage binding to String");
+            }
+            &self.rows
         } else {
-            String::new()
+            ""
         };
-        fs::write(
-            output.join(file),
-            format!(
-                "/// Pipelines whose stages were compiled at build time.\npub(crate) const PRECOMPILED: &[Precompiled] = &[\n{rows}];\n"
-            ),
+        write!(
+            generated,
+            "/// Pipelines whose stages were compiled at build time.\npub(crate) const PRECOMPILED: &[Precompiled] = &[\n{rows}];\n"
         )
-        .expect("write precompiled shader table");
+        .expect("write shader table to String");
+        fs::write(output.join(file), generated).expect("write precompiled shader table");
     }
 }
 

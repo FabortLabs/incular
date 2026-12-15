@@ -86,7 +86,7 @@ impl Precompiler {
                 (naga::ShaderStage::Vertex, pipeline.vertex, "vs"),
                 (naga::ShaderStage::Fragment, pipeline.fragment, "fs"),
             ];
-            let jobs = stages.map(|(stage, entry, suffix)| {
+            let compiled = stages.map(|(stage, entry, suffix)| {
                 let options = options(&pipeline.groups, stage, entry);
                 let pipeline_options = msl::PipelineOptions {
                     entry_point: Some((stage, entry.to_owned())),
@@ -107,26 +107,29 @@ impl Precompiler {
                     });
                 // Pipelines name the library's function by its WGSL name.
                 assert_eq!(msl_entry, entry, "MSL renamed {name}'s {entry}");
-                let metal = output.join(format!("{}.{suffix}.metal", pipeline.name));
-                fs::write(&metal, source).expect("write MSL");
-                let Some((sdk, std)) = self.sdk else {
-                    return Vec::new();
-                };
-                let air = metal.with_extension("air");
-                let mut compile = Command::new("xcrun");
-                compile
-                    .args(["-sdk", sdk, "metal", std, "-fpreserve-invariance", "-c"])
-                    .arg(&metal)
-                    .arg("-o")
-                    .arg(&air);
-                let mut link = Command::new("xcrun");
-                link.args(["-sdk", sdk, "metallib"])
-                    .arg(&air)
-                    .arg("-o")
-                    .arg(metal.with_extension("metallib"));
-                vec![compile, link]
+                let stem = format!("{}.{suffix}", pipeline.name);
+                let metal = output.join(format!("{stem}.metal"));
+                fs::write(&metal, &source).expect("write MSL");
+                self.table.stage(stem, source, &msl_entry, suffix, || {
+                    let Some((sdk, std)) = self.sdk else {
+                        return Vec::new();
+                    };
+                    let air = metal.with_extension("air");
+                    let mut compile = Command::new("xcrun");
+                    compile
+                        .args(["-sdk", sdk, "metal", std, "-fpreserve-invariance", "-c"])
+                        .arg(&metal)
+                        .arg("-o")
+                        .arg(&air);
+                    let mut link = Command::new("xcrun");
+                    link.args(["-sdk", sdk, "metallib"])
+                        .arg(&air)
+                        .arg("-o")
+                        .arg(metal.with_extension("metallib"));
+                    vec![compile, link]
+                })
             });
-            self.table.add(&pipeline, "metallib", jobs);
+            self.table.add(&pipeline, compiled);
         }
     }
 
@@ -134,7 +137,7 @@ impl Precompiler {
     /// includes. Without Xcode the table is empty.
     pub fn finish(self, output: &Path) {
         self.table
-            .finish(output, "metal_shaders.rs", self.sdk.is_some());
+            .finish(output, "metal_shaders.rs", "metallib", self.sdk.is_some());
     }
 }
 
