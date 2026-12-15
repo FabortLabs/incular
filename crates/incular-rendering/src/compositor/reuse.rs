@@ -125,8 +125,11 @@ pub(super) struct FlattenReuse {
     /// Depth of [`LayerTree::begin_unrecorded`] parts the walk is inside.
     unrecorded: u32,
     next_block: u64,
-    /// Spans by arena index.
+    /// Dense scenes keep direct indexing. A viewport may visit only
+    /// the first few pictures of a long list and a root allocated after
+    /// all of them. Across large gaps allocate only the pages we visit.
     spans: Vec<Option<Span>>,
+    sparse: Vec<Option<Box<[Option<Span>; MEMO_PAGE_SLOTS]>>>,
     /// The picture placements of the last flatten.
     previous_pictures: Vec<FlattenedPicture>,
     /// Whether the last flatten's placements, as spans recorded them, are
@@ -148,6 +151,7 @@ impl Default for FlattenReuse {
             unrecorded: 0,
             floor: 0,
             spans: Vec::new(),
+            sparse: Vec::new(),
             previous_pictures: Vec::new(),
             slotted: false,
             outer: Outer {
@@ -162,6 +166,61 @@ impl Default for FlattenReuse {
 }
 
 impl FlattenReuse {
+    #[inline(always)]
+    fn span(&self, id: LayerId) -> Option<&Span> {
+        let index = id.0.index() as usize;
+        if let Some(slot) = self.spans.get(index) {
+            return slot.as_ref();
+        }
+        let page = self.sparse.get(index / MEMO_PAGE_SLOTS)?.as_deref()?;
+        page[index % MEMO_PAGE_SLOTS].as_ref()
+    }
+
+    pub(super) fn remove(&mut self, id: LayerId) {
+        let index = id.0.index() as usize;
+        if let Some(slot) = self.spans.get_mut(index) {
+            *slot = None;
+        } else if let Some(entry) = self.sparse.get_mut(index / MEMO_PAGE_SLOTS)
+            && let Some(page) = entry
+        {
+            page[index % MEMO_PAGE_SLOTS] = None;
+            if page.iter().all(Option::is_none) {
+                *entry = None;
+            }
+        }
+    }
+
+    fn extend_spans(&mut self, index: usize) -> &mut Option<Span> {
+        let page = index / MEMO_PAGE_SLOTS;
+        // Crossing a gap smaller than a page cannot skip a whole page.
+        // Check just the destination to keep the prefix disjoint from
+        // every live page. A released page can then become dense again.
+        if index - self.spans.len() < MEMO_PAGE_SLOTS
+            && self.sparse.get(page).is_none_or(Option::is_none)
+        {
+            // A formerly sparse scene can become dense again. When
+            // doubling would overshoot the recorded extent, grow to
+            // that extent plus one page instead. Beyond it go back to
+            // geometric growth, not a reallocation for each new page.
+            let capacity = self.spans.capacity();
+            let extent = (self.sparse.len() + 1) * MEMO_PAGE_SLOTS;
+            if !self.sparse.is_empty()
+                && index >= capacity
+                && index < extent
+                && extent < capacity * 2
+            {
+                self.spans.reserve_exact(extent - self.spans.len());
+            }
+            self.spans.resize(index + 1, None);
+            return &mut self.spans[index];
+        }
+        if self.sparse.len() <= page {
+            self.sparse.resize_with(page + 1, || None);
+        }
+        let entries = self.sparse[page].get_or_insert_with(|| Box::new([None; MEMO_PAGE_SLOTS]));
+        &mut entries[index % MEMO_PAGE_SLOTS]
+    }
+
     /// The flatten in progress, when results computed now (subtree
     /// generations and bounds) stay valid until the layer changes; zero
     /// otherwise.
@@ -221,14 +280,7 @@ impl LayerTree {
     /// taken out of its parent's children. None when the spans cannot place
     /// it.
     pub(super) fn published_commands(&self, id: LayerId) -> Option<std::ops::Range<usize>> {
-        let span_of = |id: LayerId| {
-            self.reuse
-                .spans
-                .get(id.0.index() as usize)
-                .copied()
-                .flatten()
-                .filter(|span| span.layer == id)
-        };
+        let span_of = |id: LayerId| self.reuse.span(id).filter(|span| span.layer == id);
         if self.reuse.published == 0 {
             return None;
         }
@@ -460,7 +512,7 @@ impl LayerTree {
     /// walk is inside.
     fn locate(&self, id: LayerId, outer: Outer) -> Option<(Span, Located)> {
         let previous = outer.previous?;
-        let span = (*self.reuse.spans.get(id.0.index() as usize)?)?;
+        let span = *self.reuse.span(id)?;
         (span.layer == id && span.parent_block == previous.block).then_some((
             span,
             Located {
@@ -516,10 +568,11 @@ impl LayerTree {
     #[inline(always)]
     fn store_span(&mut self, span: Span) {
         let index = span.layer.0.index() as usize;
-        if index >= self.reuse.spans.len() {
-            self.reuse.spans.resize(index + 1, None);
+        if let Some(slot) = self.reuse.spans.get_mut(index) {
+            *slot = Some(span);
+        } else {
+            *self.reuse.extend_spans(index) = Some(span);
         }
-        self.reuse.spans[index] = Some(span);
     }
 }
 

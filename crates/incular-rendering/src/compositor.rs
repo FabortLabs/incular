@@ -2008,6 +2008,9 @@ impl LayerTree {
                     self.forget_flatten_spans();
                 }
             }
+            // Removal still needed this layer's published span to blank its
+            // commands. Release the slot only after that lookup.
+            self.reuse.remove(id);
             self.follower_layers -= usize::from(matches!(layer.kind, LayerKind::Follower(_)));
             self.annotation_layers -=
                 usize::from(matches!(layer.kind, LayerKind::AnnotatedRegion { .. }));
