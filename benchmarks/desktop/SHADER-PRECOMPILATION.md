@@ -53,3 +53,23 @@ fell from 385,879 to 91,671 including length headers (294,208 fewer). The
 largest transient buffer is 67,184 bytes, released after the fallback call.
 These are shader payload counts, not signed or installed Windows executable
 sizes. The original DXBC compiler flags and shader entry points are unchanged.
+
+## Shared dictionary experiment
+
+The portable Naga container uses a small shared, immutable dictionary taken
+from the assembled composite shader. Each module is a separate stream.
+When the shared set is smaller, individual streams use the dictionary only
+where they beat independent compression. Decoding validates the format,
+length, full input consumption and checksum. History is capped at 32 KiB
+and each module at 1 MiB. Only the active module's scratch is allocated;
+neither the source buffer nor a decompressed dictionary is retained on the heap.
+Native precompiled shader artifacts and the D3D11 HLSL fallback are unchanged.
+
+On native desktop layouts, all 25 generated modules still round-trip exactly.
+Their combined embedded payload including the dictionary and format headers
+falls from 308,548 to 206,777 bytes. This is independent of how the linker
+lays out the executable or how a download archive compresses it. For example,
+a previous paired Linux distribution had 224,640 fewer linked bytes yet
+66,276 more gzip bytes; masking only the 24 linked shader payloads in both
+files reversed the gzip delta to −12,538 bytes. Test installed sizes and
+download archives separately.
