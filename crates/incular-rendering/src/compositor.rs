@@ -20,7 +20,7 @@ use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
 use std::fmt::Write as _;
 use std::{
     any::{Any, TypeId},
-    cell::{Cell, RefCell},
+    cell::RefCell,
     collections::HashMap,
     rc::{Rc, Weak},
     sync::Arc,
@@ -672,13 +672,9 @@ struct Layer {
     /// moves (a scrolled list) re-derives its bounds without revisiting
     /// them. Only lists of [`CHILD_INDEX_MIN`] children or more keep one.
     content: Option<Box<ContentCull>>,
-    /// This subtree's generation and visual bounds as computed during one
-    /// flatten walk; see [`LayerTree::memo_pass`].
     /// The flatten that first sees this layer's latest change or a change
     /// below it; see [`LayerTree::changed`].
     changed_at: u64,
-    // Subtree generation memo; visual bounds use separately paged storage.
-    memo: Cell<Option<(MemoStamp, u64)>>,
     #[cfg(debug_assertions)]
     _allocation: incular_core::memory::allocations::ObjectLifetime,
 }
@@ -694,16 +690,62 @@ struct BoundsMemo {
     result: Option<Rect>,
 }
 
-// One bit per slot lets an empty page retire without scanning it. A
-// cached empty result still owns its slot. Unlike layer arena pages, these
-// need no generations: every lookup resolves the live layer first, and
-// successful removal clears its slot before the index can be reused.
-const BOUNDS_MEMO_PAGE_SLOTS: usize = u32::BITS as usize;
+// Effects query subtree generations and visual bounds independently. Keep
+// each cache off ordinary layers and allocate only the pages it touches.
+// Every access resolves the live layer first; successful removal clears
+// both caches before that arena index can be reused.
+const MEMO_PAGE_SLOTS: usize = u32::BITS as usize;
+
+#[derive(Debug, Default)]
+struct MemoPages<T>(RefCell<Vec<Option<Box<MemoPage<T>>>>>);
 
 #[derive(Debug)]
-struct BoundsMemoPage {
-    entries: [Option<BoundsMemo>; BOUNDS_MEMO_PAGE_SLOTS],
+struct MemoPage<T> {
+    entries: [T; MEMO_PAGE_SLOTS],
+    // One bit per slot, including cached empty bounds. Also lets removal
+    // release an empty page without scanning it.
     used: u32,
+}
+
+impl<T: Copy + Default> MemoPages<T> {
+    // Return a copy so a miss can descend recursively free of any borrow.
+    fn get(&self, id: LayerId) -> Option<T> {
+        let index = id.0.index() as usize;
+        let pages = self.0.borrow();
+        let page = pages.get(index / MEMO_PAGE_SLOTS)?.as_deref()?;
+        let slot = index % MEMO_PAGE_SLOTS;
+        (page.used & (1 << slot) != 0).then(|| page.entries[slot])
+    }
+
+    fn set(&self, id: LayerId, value: T) {
+        let index = id.0.index() as usize;
+        let mut pages = self.0.borrow_mut();
+        let page_index = index / MEMO_PAGE_SLOTS;
+        if page_index >= pages.len() {
+            pages.resize_with(page_index + 1, || None);
+        }
+        let page = pages[page_index].get_or_insert_with(|| {
+            Box::new(MemoPage {
+                entries: [T::default(); MEMO_PAGE_SLOTS],
+                used: 0,
+            })
+        });
+        let slot = index % MEMO_PAGE_SLOTS;
+        page.entries[slot] = value;
+        page.used |= 1 << slot;
+    }
+
+    fn remove(&mut self, id: LayerId) {
+        let index = id.0.index() as usize;
+        if let Some(entry) = self.0.get_mut().get_mut(index / MEMO_PAGE_SLOTS)
+            && let Some(page) = entry
+        {
+            page.used &= !(1 << (index % MEMO_PAGE_SLOTS));
+            if page.used == 0 {
+                *entry = None;
+            }
+        }
+    }
 }
 
 /// When a subtree memo was computed: in which walk, and in which
@@ -891,12 +933,11 @@ pub struct LayerTree {
     annotation_scene: AnnotationScene,
     annotation_options: FastHashMap<LayerId, AnnotationSearchOptions>,
     next_generation: u64,
-    /// The flatten walk in progress, which may read [`Layer::memo`]; zero
+    /// The flatten walk in progress, which may read subtree memos; zero
     /// outside a walk, when the tree may change between any two reads.
     memo_pass: u64,
-    /// Shared bounds memo backing, allocated by slot range only when read
-    /// by an effect. The layer arena remains the authority for identity.
-    bounds_memos: RefCell<Vec<Option<Box<BoundsMemoPage>>>>,
+    bounds_memos: MemoPages<BoundsMemo>,
+    generation_memos: MemoPages<(MemoStamp, u64)>,
     /// The last pass number handed out, so a memo never outlives its walk.
     memo_passes: u64,
     /// Live annotated-region layers; the per-frame annotation pass is
@@ -997,7 +1038,8 @@ impl LayerTree {
             annotation_options: FastHashMap::default(),
             next_generation: 1,
             memo_pass: 0,
-            bounds_memos: RefCell::default(),
+            bounds_memos: MemoPages::default(),
+            generation_memos: MemoPages::default(),
             memo_passes: 0,
             annotation_layers: 0,
             leader_layers: 0,
@@ -1912,7 +1954,6 @@ impl LayerTree {
             repeated_in_parent: false,
             cull: CullBounds::Unknown,
             content: None,
-            memo: Cell::default(),
             changed_at: self.reuse.flattens,
             #[cfg(debug_assertions)]
             _allocation: incular_core::memory::allocations::ObjectLifetime::new(
@@ -1936,20 +1977,8 @@ impl LayerTree {
                 .is_some_and(|layer| !layer.children.is_empty())
             && self.actually_attached(id);
         if let Some(layer) = self.layers.remove(id.0) {
-            let index = id.0.index() as usize;
-            if let Some(entry) = self
-                .bounds_memos
-                .get_mut()
-                .get_mut(index / BOUNDS_MEMO_PAGE_SLOTS)
-                && let Some(page) = entry
-            {
-                let slot = index % BOUNDS_MEMO_PAGE_SLOTS;
-                page.entries[slot] = None;
-                page.used &= !(1 << slot);
-                if page.used == 0 {
-                    *entry = None;
-                }
-            }
+            self.bounds_memos.remove(id);
+            self.generation_memos.remove(id);
             self.composition_observers.clear_layer(id);
             #[cfg(debug_assertions)]
             self.debug_creators.remove(&id);
@@ -4955,17 +4984,23 @@ impl LayerTree {
         let Some(layer) = self.layers.get(id.0) else {
             return 0;
         };
+        let seed = layer.generation.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        // A leaf has no child contribution: computing its key is cheaper
+        // than a lookup and never needs to allocate a memo page.
+        if layer.children.is_empty() {
+            return seed;
+        }
         let pass = self.memo_pass;
-        if let Some((computed, generation)) = layer.memo.get()
-            && pass != 0
+        if pass != 0
+            && let Some((computed, generation)) = self.generation_memos.get(id)
             && self.memo_valid(layer, computed)
         {
             return generation;
         }
-        let generation =
-            self.children_generation(id, layer.generation.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let generation = self.children_generation(id, seed);
         if pass != 0 {
-            layer.memo.set(Some((self.memo_stamp(), generation)));
+            self.generation_memos
+                .set(id, (self.memo_stamp(), generation));
         }
         generation
     }
@@ -5237,22 +5272,12 @@ impl LayerTree {
         if pass == 0 {
             return self.compute_visual_subtree_bounds(id, layer, world_transform, clip);
         }
-        let index = id.0.index() as usize;
-        let page_index = index / BOUNDS_MEMO_PAGE_SLOTS;
-        let slot = index % BOUNDS_MEMO_PAGE_SLOTS;
-        // Release the borrow before descending recursively.
-        let memo = self
-            .bounds_memos
-            .borrow()
-            .get(page_index)
-            .and_then(Option::as_deref)
-            .and_then(|page| page.entries[slot]);
         if let Some(BoundsMemo {
             stamp: computed,
             world,
             clip: memo_clip,
             result: bounds,
-        }) = memo
+        }) = self.bounds_memos.get(id)
             && world == world_transform
             && memo_clip == clip
             && self.memo_valid(layer, computed)
@@ -5260,23 +5285,15 @@ impl LayerTree {
             return bounds;
         }
         let bounds = self.compute_visual_subtree_bounds(id, layer, world_transform, clip);
-        let mut pages = self.bounds_memos.borrow_mut();
-        if page_index >= pages.len() {
-            pages.resize_with(page_index + 1, || None);
-        }
-        let page = pages[page_index].get_or_insert_with(|| {
-            Box::new(BoundsMemoPage {
-                entries: [None; BOUNDS_MEMO_PAGE_SLOTS],
-                used: 0,
-            })
-        });
-        page.entries[slot] = Some(BoundsMemo {
-            stamp: self.memo_stamp(),
-            world: world_transform,
-            clip,
-            result: bounds,
-        });
-        page.used |= 1 << slot;
+        self.bounds_memos.set(
+            id,
+            BoundsMemo {
+                stamp: self.memo_stamp(),
+                world: world_transform,
+                clip,
+                result: bounds,
+            },
+        );
         bounds
     }
 
