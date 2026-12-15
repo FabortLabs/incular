@@ -474,3 +474,108 @@ fn a_patch_preserves_cull_counts_and_notifies_composition_observers() {
     assert_eq!(tree.diagnostics().layers_culled, 2);
     assert_eq!(calls.get(), 2);
 }
+
+#[test]
+fn sparse_spans_keep_their_placements_across_page_removal_and_slot_reuse() {
+    let mut tree = LayerTree::new();
+    let first = tree.create_picture(picture(Color::WHITE), row());
+    // Leave entire arena pages out of the rendered tree. The last two
+    // pictures share a page, but their parent and the first picture don't.
+    for _ in 0..127 {
+        tree.create_transform(Transform::IDENTITY);
+    }
+    let middle = tree.create_picture(picture(Color::BLACK), row());
+    let last = tree.create_picture(picture(Color::WHITE), row());
+    for _ in 0..63 {
+        tree.create_transform(Transform::IDENTITY);
+    }
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![first, middle, last]);
+    tree.set_root(root);
+    let original = tree.flatten();
+    let held = original.expanded();
+    tree.remove(middle);
+    tree.set_children(root, vec![first, last]);
+    let before = tree.diagnostics().layers_reused;
+    let two = tree.flatten();
+    assert_eq!(tree.diagnostics().layers_reused - before, 2);
+    assert_eq!(tree.flattened_pictures().len(), 2);
+    assert_eq!(tree.flattened_pictures()[1].layer, last);
+    let before = two.expanded();
+    tree.remove(last);
+    tree.set_children(root, vec![first]);
+    let one = tree.flatten();
+    assert_eq!(tree.flattened_pictures().len(), 1);
+
+    let replacement = tree.create_picture(picture(Color::rgba(4, 5, 6, 255)), row());
+    let stale = [middle, last]
+        .into_iter()
+        .find(|old| old.raw() as u32 == replacement.raw() as u32)
+        .expect("reused a released slot");
+    assert_ne!(replacement, stale);
+    tree.set_children(root, vec![replacement, first]);
+    let changed = tree.flatten();
+    assert_eq!(tree.flattened_pictures()[0].layer, replacement);
+    assert_eq!(tree.flattened_pictures()[1].layer, first);
+    assert_ne!(changed.expanded(), before);
+    let placements = tree.flattened_pictures().to_vec();
+    tree.remove(stale);
+    tree.mark_layer_needs_composition(root);
+    let before_reuse = tree.diagnostics().layers_reused;
+    assert_eq!(changed, tree.flatten());
+    assert_eq!(tree.diagnostics().layers_reused - before_reuse, 2);
+    tree.forget_flatten_reuse();
+    assert_eq!(changed, tree.flatten());
+    assert_eq!(tree.flattened_pictures(), placements);
+    assert_eq!(original.expanded(), held);
+    assert_eq!(two.expanded(), before);
+    assert_eq!(one.expanded().len(), 3);
+}
+
+#[test]
+fn viewport_jumps_and_repaints_match_full_walks_across_span_pages() {
+    let mut tree = LayerTree::new();
+    let mut leaves = Vec::new();
+    let rows = (0..257)
+        .map(|index| {
+            let leaf = tree.create_picture(picture(Color::rgba(index as u8, 0, 0, 255)), row());
+            leaves.push(leaf);
+            let placed =
+                tree.create_transform(Transform::translation(Offset::new(0., index as f32 * 20.)));
+            tree.set_children(placed, vec![leaf]);
+            placed
+        })
+        .collect();
+    let scroll = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(scroll, rows);
+    let viewport =
+        tree.create_clip_rect(Rect::from_origin_size(Offset::ZERO, Size::new(100., 100.)));
+    tree.set_children(viewport, vec![scroll]);
+    tree.set_root(viewport);
+    // Leave holes in both directions, then walk the dense prefix into
+    // the first sparse page. Repaint after each move to exercise the
+    // lookup up to the root, not just the walk recording its span.
+    for (turn, start) in [0, 252, 97, 32, 4, 8, 12, 16, 20, 24, 28, 32, 0]
+        .into_iter()
+        .enumerate()
+    {
+        tree.update_transform(
+            scroll,
+            Transform::translation(Offset::new(0., -(start as f32) * 20.)),
+        );
+        let commands = tree.flatten().len();
+        assert_eq!(tree.flattened_pictures().len(), 5);
+        assert_eq!(tree.flattened_pictures()[2].layer, leaves[start + 2]);
+        tree.update_picture(
+            leaves[start + 2],
+            picture(Color::rgba(64, 255, turn as u8, 255)),
+            row(),
+        );
+        let repainted = tree.flatten();
+        let placements = tree.flattened_pictures().to_vec();
+        tree.forget_flatten_reuse();
+        assert_eq!(repainted, tree.flatten());
+        assert_eq!(placements, tree.flattened_pictures());
+        assert_eq!(commands, repainted.len());
+    }
+}
