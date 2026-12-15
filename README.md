@@ -106,16 +106,16 @@ hot-reload = ["incular/hot-reload"]
 dx serve --hot-patch --linux --features hot-reload
 ```
 
-[`cargo incular run`](tools/cargo-incular/README.md) does this for you: it finds the feature, names your platform, and falls back to `cargo run` when `dx` is missing.
+[`cargo incular run`](tools/incular-cli/README.md) does this for you: it finds the feature, names your platform, and falls back to `cargo run` when `dx` is missing.
 
 Hot reload only patches debug builds started by `dx`; `cargo run` and release builds are unaffected. Root builders and everything they build pick up new code immediately. Changes to struct fields, closure captures, or `main` need a restart. The [hot reload guide](https://fabortlabs.github.io/incular/docs/api/platform/hot-reload/) has the details.
 
 ## Start your own app
 
-The quickest start is [`cargo incular`](tools/cargo-incular/README.md), which creates an app with desktop, mobile and hot reload features and an `Incular.toml` for its name, id and platform settings:
+The quickest start is [`cargo incular`](tools/incular-cli/README.md), which creates an app with desktop, mobile and hot reload features and an `Incular.toml` for its name, id and platform settings:
 
 ```sh
-cargo install --git https://github.com/FabortLabs/incular cargo-incular
+cargo install --git https://github.com/FabortLabs/incular incular-cli
 cargo incular new hello-incular
 cd hello-incular
 cargo incular run            # or: cargo incular run android / ios
@@ -188,7 +188,7 @@ Then `cargo run`. Clicking the button updates the signal, and only the text that
 Desktop is the main target. The other hosts run the same widgets and are experimental:
 
 - **Browser:** build with `--no-default-features --features web,controls,material` for `wasm32-unknown-unknown` and generate bindings with `wasm-bindgen`. See the [web guide](https://fabortlabs.github.io/incular/docs/api/platform/web/).
-- **Android and iOS:** [`cargo incular`](tools/cargo-incular/README.md) builds an app from its `Incular.toml`, installs it on a device, emulator or simulator, and shows its log, for example `cargo incular run android`. From this repository, `cargo run -p cargo-incular -- run android -p incular --example counter` runs an example. `cargo incular doctor` lists what each platform still needs.
+- **Android and iOS:** [`cargo incular`](tools/incular-cli/README.md) builds an app from its `Incular.toml`, installs it on a device, emulator or simulator, and shows its log, for example `cargo incular run android`. From this repository, `cargo run -p incular-cli -- run android -p incular --example counter` runs an example. `cargo incular doctor` lists what each platform still needs.
 
 ## Feature flags
 

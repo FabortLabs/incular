@@ -1,6 +1,6 @@
 //! Command-line parsing and the `cargo incular new` template.
 
-use cargo_incular::{
+use incular_cli::{
     android,
     cli::{Cli, Command, NewArgs, Platform},
     config::{Abi, AppConfig, Defaults, RawConfig},

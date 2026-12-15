@@ -5,16 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
-- New `cargo incular` tool (crate `cargo-incular`, replacing `incular-cli`):
-  `cargo incular new` creates an app with an `Incular.toml`, `run` and
+- `incular-cli` is now the `cargo incular` command (its binary is
+  `cargo-incular`): `cargo incular new` creates an app with an `Incular.toml`, `run` and
   `build` work for `desktop`, `android` and `ios`, and `doctor` lists what
   each platform still needs. `Incular.toml` sets the app's name, id,
   version, build number, Android `min-sdk`, ABIs and permissions, and iOS
   deployment target and `Info.plist` entries. Desktop debug runs hot reload
   under `dx serve --hot-patch` when the Dioxus CLI is installed, and
-  `run android` builds for the connected device and streams its log. If you
-  used `incular-cli`: run `cargo-incular` (or `cargo incular`), pass
-  `-p incular` for the bundled examples, and drop `--out`, which is gone.
+  `run android` builds for the connected device and streams its log. The old
+  `incular` binary is gone: run `cargo incular` (or `cargo-incular`), pass
+  `-p incular` for the bundled examples, and drop `--out`.
 
 - Rebuilds compare a child's semantics and focus metadata field by field
   only when both descriptors carry different records. Widgets without any,

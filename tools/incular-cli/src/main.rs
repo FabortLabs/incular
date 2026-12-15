@@ -3,7 +3,7 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    match cargo_incular::run(cargo_incular::cli::Cli::from_env()) {
+    match incular_cli::run(incular_cli::cli::Cli::from_env()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("error: {error:#}");

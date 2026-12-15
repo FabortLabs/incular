@@ -1,5 +1,5 @@
 [package]
-name = "cargo-incular"
+name = "incular-cli"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,7 +17,8 @@ include = ["src/**", "README.md", "LICENSE"]
 workspace = true
 
 # The library holds the command's implementation so its tests can reach it;
-# it is not an API for other crates.
+# it is not an API for other crates. The binary is `cargo-incular`, so Cargo
+# runs it as `cargo incular`.
 [lib]
 path = "src/lib.rs"
 doctest = false

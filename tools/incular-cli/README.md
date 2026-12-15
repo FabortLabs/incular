@@ -1,4 +1,4 @@
-# cargo-incular
+# incular-cli
 
 `cargo incular` creates, builds and runs Incular apps on desktop, Android and
 iOS. On desktop it starts debug builds with hot reload; on Android and iOS it
@@ -8,7 +8,7 @@ drives Cargo, the Dioxus CLI, Gradle, the Android SDK tools and Xcode's
 command-line tools; it doesn't replace them.
 
 ```sh
-cargo install --git https://github.com/FabortLabs/incular cargo-incular
+cargo install --git https://github.com/FabortLabs/incular incular-cli
 ```
 
 ## Commands
@@ -47,8 +47,8 @@ cargo incular doctor                # what each platform still needs
 From an Incular checkout, the bundled examples run the same way:
 
 ```sh
-cargo run -p cargo-incular -- run android -p incular --example counter --abi x86_64
-cargo run -p cargo-incular -- run ios -p incular --example counter --screenshot shots/counter.png
+cargo run -p incular-cli -- run android -p incular --example counter --abi x86_64
+cargo run -p incular-cli -- run ios -p incular --example counter --screenshot shots/counter.png
 ```
 
 ## Incular.toml

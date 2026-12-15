@@ -7,7 +7,7 @@ Usage:
     python scripts/screenshots.py linux|windows|macos [--build-only]
     python scripts/screenshots.py android --examples counter,scroll
 
-Android and iOS go through `cargo incular` (tools/cargo-incular): `cargo-incular
+Android and iOS go through `cargo incular` (tools/incular-cli): `cargo-incular
 build|run <platform> -p incular --example <name>`, which needs a booted
 emulator or simulator to run. Desktop platforms build the examples with Cargo, run each on
 this machine and capture only that example's window: `xdotool` and
@@ -224,7 +224,7 @@ def target_directory() -> str:
 
 
 def build_cli() -> Path:
-    subprocess.check_call(["cargo", "build", "-p", "cargo-incular", "--locked"], cwd=ROOT)
+    subprocess.check_call(["cargo", "build", "-p", "incular-cli", "--locked"], cwd=ROOT)
     suffix = ".exe" if os.name == "nt" else ""
     return Path(target_directory()) / "debug" / f"cargo-incular{suffix}"
 

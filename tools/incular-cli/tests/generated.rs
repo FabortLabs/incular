@@ -1,6 +1,6 @@
 //! The generated Gradle project and `Info.plist`.
 
-use cargo_incular::{
+use incular_cli::{
     android,
     config::{AppConfig, Defaults, RawConfig},
     ios::{self, Destination},

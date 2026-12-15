@@ -719,18 +719,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cargo-incular"
-version = "0.1.6"
-dependencies = [
- "anyhow",
- "clap",
- "serde",
- "serde_json",
- "tempfile",
- "toml",
-]
-
-[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2282,6 +2270,18 @@ dependencies = [
  "futures-core",
  "incular-core",
  "serde_json",
+]
+
+[[package]]
+name = "incular-cli"
+version = "0.1.6"
+dependencies = [
+ "anyhow",
+ "clap",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

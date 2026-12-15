@@ -1,6 +1,6 @@
 //! `Incular.toml` parsing, defaults and validation.
 
-use cargo_incular::config::{Abi, AppConfig, Defaults, PlistValue, RawConfig};
+use incular_cli::config::{Abi, AppConfig, Defaults, PlistValue, RawConfig};
 
 const DEFAULTS: Defaults<'static> = Defaults {
     target: "my-app",
