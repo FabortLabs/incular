@@ -156,6 +156,11 @@ thiserror = "2"
 # Typed bit sets for flag-like values.
 bitflags = "2"
 serde_json = "1.0"
+# Command-line tooling (`cargo-incular`): argument parsing, error context and
+# `Incular.toml` parsing.
+clap = { version = "4.6", features = ["derive"] }
+anyhow = "1"
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 base64 = "0.22.1"
 stacker = "0.1.25"
 tempfile = "3.27"

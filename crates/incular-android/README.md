@@ -10,7 +10,7 @@
 
 Android platform integration for Incular.
 
-- The app's binary is linked as a shared object (the `incular` CLI does this).
+- The app's binary is linked as a shared object (`cargo incular` does this).
   `JNI_OnLoad` registers the native methods of `dev.incular.IncularNative`, and
   `IncularActivity` calls the binary's C `main` once it is created, so apps
   keep an ordinary `fn main` that calls `incular::run`.
@@ -27,7 +27,7 @@ Android platform integration for Incular.
   HTTPS clients that verify through it, such as reqwest's default `rustls`
   backend, then use the device's trust store with no app code. Without it
   they panic on the first request. When the crate is in the dependency
-  graph, `incular build android` adds its Kotlin component to the generated
+  graph, `cargo incular build android` adds its Kotlin component to the generated
   Gradle project.
 - System settings follow Flutter's Android embedder: `nativeSettings` reports
   the night-mode flag as brightness, `fontScale` as text scale, bold text from

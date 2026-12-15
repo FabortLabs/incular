@@ -1,0 +1,392 @@
+//! The app being built: its package (from `cargo metadata`), the binary or
+//! example holding `main`, and its resolved `Incular.toml`.
+
+use crate::config::{AppConfig, Defaults, FILE_NAME, RawConfig};
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// How the command line picks the app.
+#[derive(Clone, Debug, Default)]
+pub struct Selection {
+    /// `--app <dir>`: the directory holding the app's `Cargo.toml`.
+    pub app: Option<PathBuf>,
+    /// `-p <package>`: a package of the current workspace.
+    pub package: Option<String>,
+    /// `--bin` or `--example`.
+    pub target: Option<Target>,
+}
+
+/// The Cargo target that holds the app's `main`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Target {
+    Bin(String),
+    Example(String),
+}
+
+impl Target {
+    #[must_use]
+    pub fn name(&self) -> &str {
+        match self {
+            Self::Bin(name) | Self::Example(name) => name,
+        }
+    }
+
+    /// `--bin <name>` or `--example <name>`, for Cargo and `dx`.
+    #[must_use]
+    pub fn cargo_args(&self) -> [&str; 2] {
+        match self {
+            Self::Bin(name) => ["--bin", name],
+            Self::Example(name) => ["--example", name],
+        }
+    }
+
+    /// Where Cargo writes the executable, relative to the profile directory.
+    /// `exe_suffix` is the build target's (`.exe` on Windows, else empty).
+    #[must_use]
+    pub fn output_path(&self, exe_suffix: &str) -> PathBuf {
+        let file = format!("{}{exe_suffix}", self.name());
+        match self {
+            Self::Bin(_) => PathBuf::from(file),
+            Self::Example(_) => Path::new("examples").join(file),
+        }
+    }
+}
+
+/// How the app turns on Incular's hot reload.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum HotReload {
+    /// Its `incular` dependency always enables `hot-reload`.
+    Always,
+    /// Its own feature of this name enables `incular/hot-reload`.
+    Feature(String),
+    /// Nothing enables it.
+    Unavailable,
+}
+
+/// The cargo build profile.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Profile {
+    Debug,
+    Release,
+}
+
+impl Profile {
+    /// The profile's directory under the target directory.
+    #[must_use]
+    pub const fn dir(self) -> &'static str {
+        match self {
+            Self::Debug => "debug",
+            Self::Release => "release",
+        }
+    }
+
+    /// `--release`, or nothing.
+    #[must_use]
+    pub const fn cargo_args(self) -> &'static [&'static str] {
+        match self {
+            Self::Debug => &[],
+            Self::Release => &["--release"],
+        }
+    }
+}
+
+/// A resolved app.
+#[derive(Debug)]
+pub struct Project {
+    /// The package's directory, beside `Cargo.toml` and `Incular.toml`.
+    pub dir: PathBuf,
+    pub manifest: PathBuf,
+    pub package: String,
+    pub target: Target,
+    pub config: AppConfig,
+    /// Cargo's target directory; generated projects go under `incular/`.
+    pub target_dir: PathBuf,
+    pub hot_reload: HotReload,
+    metadata: Metadata,
+}
+
+#[derive(Debug, Deserialize)]
+struct Metadata {
+    packages: Vec<Package>,
+    workspace_members: Vec<String>,
+    target_directory: PathBuf,
+}
+
+#[derive(Debug, Deserialize)]
+struct Package {
+    id: String,
+    name: String,
+    version: String,
+    manifest_path: PathBuf,
+    targets: Vec<CargoTarget>,
+    #[serde(default)]
+    features: BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    dependencies: Vec<Dependency>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CargoTarget {
+    name: String,
+    kind: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Dependency {
+    name: String,
+    rename: Option<String>,
+    #[serde(default)]
+    features: Vec<String>,
+    kind: Option<String>,
+}
+
+impl Project {
+    /// Finds the app the command line selects. Without `--app` or `-p`, that
+    /// is the package in the nearest directory with an `Incular.toml`,
+    /// else the package in the current directory.
+    pub fn find(selection: &Selection) -> Result<Self> {
+        let (start, manifest) = match (&selection.app, &selection.package) {
+            (Some(dir), _) => {
+                let manifest =
+                    std::path::absolute(dir.join("Cargo.toml")).context("bad --app directory")?;
+                if !manifest.is_file() {
+                    bail!("{} has no Cargo.toml", dir.display());
+                }
+                (dir.clone(), Some(manifest))
+            }
+            (None, Some(_)) => (PathBuf::from("."), None),
+            (None, None) => {
+                let cwd = std::env::current_dir().context("cannot read the current directory")?;
+                let manifest = cwd
+                    .ancestors()
+                    .find(|dir| dir.join(FILE_NAME).is_file() && dir.join("Cargo.toml").is_file())
+                    .map(|dir| dir.join("Cargo.toml"));
+                (cwd, manifest)
+            }
+        };
+        let metadata = Metadata::load(&start)?;
+        let package = metadata.select(selection.package.as_deref(), manifest.as_deref())?;
+        let dir = package
+            .manifest_path
+            .parent()
+            .context("package manifest has no directory")?
+            .to_path_buf();
+        let raw = RawConfig::load(&dir)?;
+        let target = match &selection.target {
+            Some(target) => {
+                package.check_target(target)?;
+                target.clone()
+            }
+            None => package.default_target(raw.as_ref().and_then(RawConfig::bin))?,
+        };
+        let explicit = raw.is_some();
+        let config = AppConfig::resolve(
+            raw.unwrap_or_default(),
+            Defaults {
+                target: target.name(),
+                version: &package.version,
+                has_mobile_feature: package.features.contains_key("mobile"),
+            },
+            explicit,
+        )
+        .with_context(|| format!("in {}", dir.join(FILE_NAME).display()))?;
+        let hot_reload = package.hot_reload();
+        Ok(Self {
+            manifest: package.manifest_path.clone(),
+            package: package.name.clone(),
+            target_dir: metadata.target_directory.clone(),
+            dir,
+            target,
+            config,
+            hot_reload,
+            metadata,
+        })
+    }
+
+    /// Where `cargo incular` generates native projects for this app:
+    /// `<target dir>/incular/<binary>/<platform>`.
+    #[must_use]
+    pub fn generated_dir(&self, platform: &str) -> PathBuf {
+        self.target_dir
+            .join("incular")
+            .join(crate::process::identifier(self.target.name()))
+            .join(platform)
+    }
+
+    /// The directory of a package in the app's dependency graph, found
+    /// through Cargo so registry and path dependencies both work.
+    pub fn dependency_dir(&self, name: &str) -> Result<&Path> {
+        self.metadata
+            .packages
+            .iter()
+            .find(|package| package.name == name)
+            .and_then(|package| package.manifest_path.parent())
+            .with_context(|| {
+                format!(
+                    "{name} is not in the app's dependency graph; enable incular's `mobile` \
+                     feature (build.mobile-features in {FILE_NAME})"
+                )
+            })
+    }
+
+    /// The resolved version of a package in the dependency graph.
+    #[must_use]
+    pub fn dependency_version(&self, name: &str) -> Option<&str> {
+        self.metadata
+            .packages
+            .iter()
+            .find(|package| package.name == name)
+            .map(|package| package.version.as_str())
+    }
+
+    /// A `cargo` command for this app's package and target, run from the
+    /// app's directory.
+    #[must_use]
+    pub fn cargo(&self, subcommand: &str) -> Command {
+        let mut command = Command::new(cargo_program());
+        command
+            .arg(subcommand)
+            .arg("--manifest-path")
+            .arg(&self.manifest)
+            .args(self.target.cargo_args())
+            .current_dir(&self.dir);
+        command
+    }
+}
+
+/// The `cargo` that started us, so `cargo +nightly incular` stays on
+/// nightly.
+fn cargo_program() -> std::ffi::OsString {
+    std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
+}
+
+impl Metadata {
+    /// Resolves with every feature enabled: apps usually make the mobile
+    /// shell a non-default feature, and its packages must still be found.
+    fn load(dir: &Path) -> Result<Self> {
+        let output = crate::process::output(
+            Command::new(cargo_program())
+                .args(["metadata", "--format-version", "1", "--all-features"])
+                .current_dir(dir),
+        )?;
+        serde_json::from_slice(&output.stdout).context("cannot read `cargo metadata` output")
+    }
+
+    fn select(&self, name: Option<&str>, manifest: Option<&Path>) -> Result<&Package> {
+        let members = || {
+            self.packages
+                .iter()
+                .filter(|package| self.workspace_members.contains(&package.id))
+        };
+        if let Some(name) = name {
+            return members()
+                .find(|package| package.name == name)
+                .with_context(|| format!("no package {name} in this workspace"));
+        }
+        if let Some(manifest) = manifest {
+            let manifest = std::fs::canonicalize(manifest)
+                .with_context(|| format!("cannot read {}", manifest.display()))?;
+            return members()
+                .find(|package| {
+                    std::fs::canonicalize(&package.manifest_path).is_ok_and(|path| path == manifest)
+                })
+                .with_context(|| format!("{} is not a package", manifest.display()));
+        }
+        let mut members = members();
+        match (members.next(), members.next()) {
+            (Some(only), None) => Ok(only),
+            _ => bail!(
+                "no {FILE_NAME} here or in a parent directory; run from an app's directory, or \
+                 pick the app with --app <dir> or -p <package>"
+            ),
+        }
+    }
+}
+
+impl Package {
+    fn targets_of(&self, kind: &str) -> impl Iterator<Item = &str> {
+        self.targets
+            .iter()
+            .filter(move |target| target.kind.iter().any(|candidate| candidate == kind))
+            .map(|target| target.name.as_str())
+    }
+
+    fn check_target(&self, target: &Target) -> Result<()> {
+        let kind = match target {
+            Target::Bin(_) => "bin",
+            Target::Example(_) => "example",
+        };
+        if self.targets_of(kind).any(|name| name == target.name()) {
+            Ok(())
+        } else {
+            bail!(
+                "package {} has no {kind} named {}",
+                self.name,
+                target.name()
+            )
+        }
+    }
+
+    /// `[build] bin` from `Incular.toml`, else the package's only binary.
+    fn default_target(&self, configured: Option<&str>) -> Result<Target> {
+        if let Some(bin) = configured {
+            let target = Target::Bin(bin.to_owned());
+            self.check_target(&target)
+                .context("build.bin in Incular.toml names no binary")?;
+            return Ok(target);
+        }
+        let bins: Vec<&str> = self.targets_of("bin").collect();
+        match bins.as_slice() {
+            [only] => Ok(Target::Bin((*only).to_owned())),
+            [] => bail!(
+                "package {} has no binary; an Incular app is a binary with `fn main`",
+                self.name
+            ),
+            several => bail!(
+                "package {} has several binaries ({}); pick one with --bin, or set build.bin in \
+                 {FILE_NAME}",
+                self.name,
+                several.join(", ")
+            ),
+        }
+    }
+
+    /// The local name of the `incular` dependency, which the package's
+    /// feature lists use.
+    fn incular_dependency(&self) -> Option<&Dependency> {
+        self.dependencies.iter().find(|dependency| {
+            dependency.name == "incular"
+                && dependency.kind.as_deref().is_none_or(|kind| kind != "dev")
+        })
+    }
+
+    fn hot_reload(&self) -> HotReload {
+        let Some(incular) = self.incular_dependency() else {
+            return HotReload::Unavailable;
+        };
+        if incular
+            .features
+            .iter()
+            .any(|feature| feature == "hot-reload")
+        {
+            return HotReload::Always;
+        }
+        let local = incular.rename.as_deref().unwrap_or("incular");
+        let enables = |entry: &String| {
+            entry.split_once('/').is_some_and(|(dependency, feature)| {
+                dependency.trim_end_matches('?') == local && feature == "hot-reload"
+            })
+        };
+        self.features
+            .iter()
+            .find(|(_, entries)| entries.iter().any(enables))
+            .map_or(HotReload::Unavailable, |(name, _)| {
+                HotReload::Feature(name.clone())
+            })
+    }
+}

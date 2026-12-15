@@ -110,7 +110,7 @@ plans and audits are input, not authority.
 - `incular-widgets`: Neutral widget composition and retained build/layout/paint/input/semantics.
 - `incular-windows`: Windows desktop entry and native services over the shared desktop host.
 - `incular-devtools-ui`: Standalone desktop DevTools application over the public facade and diagnostics protocol.
-- `incular-cli`: Developer tool that builds, installs and screenshots Incular apps on Android and iOS.
+- `cargo-incular`: Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`.
 - `incular-hot-reload-example`: Standalone hot reload example application over the public facade.
 - `incular-parity-harness`: Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.
 - `incular-tests`: The workspace test binary: every crate's integration tests and the examples' tests, linked once.
