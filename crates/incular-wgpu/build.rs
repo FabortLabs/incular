@@ -11,6 +11,8 @@ mod dxil;
 mod metallib;
 #[cfg(any(feature = "dx12", feature = "metal"))]
 mod precompile;
+#[path = "src/shader_dictionary.rs"]
+mod shader_dictionary;
 mod shader_source;
 
 use std::fmt::Write as _;
@@ -77,7 +79,7 @@ fn main() {
         .collect();
     paths.sort();
     println!("cargo:rerun-if-changed=src/image_single.wgsl");
-    let mut bindings = String::new();
+    let mut modules = Vec::new();
     if !native {
         println!("cargo:rerun-if-changed=src/renderer/indirect_glyphs.wgsl");
         println!("cargo:rerun-if-changed=src/tile_raster.wgsl");
@@ -101,7 +103,10 @@ fn main() {
             )
             .validate(&module)
             .unwrap_or_else(|error| panic!("{name}: {error}"));
-            embed(&output, name, &module, &mut bindings);
+            modules.push((
+                name.to_owned(),
+                postcard::to_allocvec(&module).expect("serialize shader"),
+            ));
         }
     }
     #[cfg(feature = "d3d11")]
@@ -161,7 +166,10 @@ fn main() {
         }
         #[cfg(not(any(feature = "dx12", feature = "metal")))]
         let _ = info;
-        embed(&output, name, &module, &mut bindings);
+        modules.push((
+            name.to_owned(),
+            postcard::to_allocvec(&module).expect("serialize shader"),
+        ));
     }
     #[cfg(feature = "d3d11")]
     if native {
@@ -183,23 +191,92 @@ fn main() {
     if let Some(metal) = metal {
         metal.finish(&output);
     }
+    embed_modules(&output, &modules);
+}
+
+/// Encode modules independently with one immutable history where it helps.
+/// This never changes the native bytecode or requires eager inflation.
+fn embed_modules(output: &Path, modules: &[(String, Vec<u8>)]) {
+    use shader_dictionary::{MAX_DICTIONARY, MAX_MODULE, PLAIN_V1, SEEDED_V1};
+    let seed = &modules
+        .iter()
+        .find(|(name, _)| name == "composite_shader")
+        .expect("composite shader supplies a portable dictionary")
+        .1;
+    let dictionary = &seed[seed.len().saturating_sub(MAX_DICTIONARY)..];
+    let choices: Vec<_> = modules
+        .iter()
+        .map(|(name, raw)| {
+            assert!(
+                !raw.is_empty() && raw.len() <= MAX_MODULE,
+                "{name}: serialized shader must fit the bounded decoder"
+            );
+            let plain = miniz_oxide::deflate::compress_to_vec(raw, 9);
+            let seeded = encode_with_history(raw, dictionary);
+            (plain, seeded)
+        })
+        .collect();
+    let plain_size = choices.iter().map(|(plain, _)| plain.len()).sum::<usize>();
+    let mixed_size = dictionary.len()
+        + choices
+            .iter()
+            .map(|(plain, seeded)| plain.len().min(seeded.len()))
+            .sum::<usize>();
+    let dictionary = if mixed_size < plain_size {
+        dictionary
+    } else {
+        &[]
+    };
+    fs::write(output.join("shader_dictionary.bin"), dictionary).expect("write shader dictionary");
+    let mut bindings = String::from(
+        "const NAGA_DICTIONARY: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/shader_dictionary.bin\"));\n",
+    );
+    for ((name, raw), (plain, seeded)) in modules.iter().zip(choices) {
+        let (tag, stream) = if !dictionary.is_empty() && seeded.len() < plain.len() {
+            (SEEDED_V1, seeded)
+        } else {
+            (PLAIN_V1, plain)
+        };
+        let mut payload = Vec::with_capacity(9 + stream.len());
+        payload.push(tag);
+        payload.extend_from_slice(&(raw.len() as u32).to_le_bytes());
+        payload.extend_from_slice(&miniz_oxide::mz_adler32_oxide(1, raw).to_le_bytes());
+        payload.extend_from_slice(&stream);
+        let (decoded, offset) =
+            shader_dictionary::inflate(&payload, dictionary).expect("inflate generated shader");
+        assert_eq!(&decoded[offset..], raw, "{name}: shader payload changed");
+        fs::write(output.join(format!("{name}.naga.deflate")), payload)
+            .expect("write shader payload");
+        writeln!(
+            bindings,
+            "pub(crate) const {}: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.naga.deflate\"));",
+            name.to_ascii_uppercase()
+        )
+        .expect("write shader binding");
+    }
     fs::write(output.join("built_in_shaders.rs"), bindings).expect("write shader bindings");
 }
 
-/// Each module is an independent stream, so the portable fallback never has
-/// to inflate bytes for shaders that will not be used. The uncompressed length
-/// bounds scratch storage and also checks the generated data at load time.
-fn embed(output: &Path, name: &str, module: &naga::Module, bindings: &mut String) {
-    let raw = postcard::to_allocvec(module).expect("serialize shader");
-    write_payload(output, &format!("{name}.naga"), &raw);
-    writeln!(
-        bindings,
-        "pub(crate) const {}: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.naga.deflate\"));",
-        name.to_ascii_uppercase()
-    )
-    .expect("write shader binding");
+fn encode_with_history(raw: &[u8], dictionary: &[u8]) -> Vec<u8> {
+    use miniz_oxide::deflate::core::{
+        CompressorOxide, TDEFLFlush, TDEFLStatus, compress, create_comp_flags_from_zip_params,
+    };
+    let mut encoder = CompressorOxide::new(create_comp_flags_from_zip_params(9, -15, 0));
+    let mut prefix = vec![0; dictionary.len() + 1024];
+    let (status, read, written) = compress(&mut encoder, dictionary, &mut prefix, TDEFLFlush::Sync);
+    assert_eq!((status, read), (TDEFLStatus::Okay, dictionary.len()));
+    // The documented sync flush emits an empty byte-aligned stored block
+    // without clearing the history (full flush would clear the history).
+    // Discard the prefix and embed just the aligned continuation block(s).
+    assert!(prefix[..written].ends_with(&[0, 0, 0xff, 0xff]));
+    let mut output = vec![0; raw.len() + 1024];
+    let (status, read, written) = compress(&mut encoder, raw, &mut output, TDEFLFlush::Finish);
+    assert_eq!((status, read), (TDEFLStatus::Done, raw.len()));
+    output.truncate(written);
+    output
 }
 
+#[cfg(feature = "d3d11")]
 fn write_payload(output: &Path, name: &str, raw: &[u8]) {
     let size = u32::try_from(raw.len()).expect("built-in shader size fits u32");
     let compressed = miniz_oxide::deflate::compress_to_vec(raw, 9);

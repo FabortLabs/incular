@@ -6,8 +6,8 @@
 //! The straight-alpha presentation shader unpremultiplies the retained scene
 //! exactly once for native surfaces requiring postmultiplied RGB.
 
-#[path = "shader_payload.rs"]
-mod shader_payload;
+#[path = "shader_dictionary.rs"]
+mod shader_dictionary;
 
 include!(concat!(env!("OUT_DIR"), "/built_in_shaders.rs"));
 
@@ -16,6 +16,7 @@ pub(crate) fn decode(bytes: &'static [u8]) -> wgpu::ShaderSource<'static> {
 }
 
 pub(crate) fn decode_module(bytes: &[u8]) -> naga::Module {
-    let raw = shader_payload::inflate(bytes);
-    postcard::from_bytes(&raw).expect("build-validated embedded Naga module")
+    let (raw, offset) =
+        shader_dictionary::inflate(bytes, NAGA_DICTIONARY).expect("build-validated shader stream");
+    postcard::from_bytes(&raw[offset..]).expect("build-validated embedded Naga module")
 }
