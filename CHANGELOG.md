@@ -28,6 +28,10 @@ a version and date when publishing.
   rasterization without multiplying away intermediate rounding.
 - Local edits under glass panels and inside filtered layers can now repaint
   only the affected pixels of cached Gaussian blurs and color filters.
+- A text layout that misses its width's cache entry now checks the
+  width-free entry with the same lookup key instead of building a second
+  one. Relaying out 1,000 labels after a window resize runs about 3% fewer
+  instructions.
 - On native multi-draw GPUs, sparse snapped text can skip even interior
   clipped glyphs. The GPU determines the visible count and compacts in
   paint order. This restores wgpu's default indirect validation at device
