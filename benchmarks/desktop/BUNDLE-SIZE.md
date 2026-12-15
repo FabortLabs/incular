@@ -1,5 +1,41 @@
 # Distribution bundle size
 
+## Optional Linux x86-64 package for modern glibc
+
+For deployments that guarantee a compatible loader, run
+`benchmarks/desktop/package-linux-relr.sh` from this checkout. It builds
+`target/linux-relr/x86_64-unknown-linux-gnu/dist/issue_tracker` in its own
+Cargo target directory, so the first build recompiles dependencies but
+doesn't replace the portable build. This is the shipping configuration
+(`desktop,controls`, no default features), not a benchmark-probe binary.
+
+The script passes [`-z pack-relative-relocs`](https://sourceware.org/binutils/docs/ld/Options.html)
+only at the executable link. It requires GNU readelf and checks for both
+the packed address table and the loader version requirement. Use
+[glibc 2.36 or newer](https://sourceware.org/pipermail/libc-alpha/2022-August/141193.html)
+with `GLIBC_ABI_DT_RELR` support **in addition to** the application's
+other library requirements. Test on the oldest deployment image. For
+older or unknown environments, use the ordinary `dist` build. No workspace
+flags, runtime features, GPU backends or defaults change.
+
+Paired measurement on the #103 candidate (`fc60033`, not a later master
+build), x86-64 Linux, Rust 1.100.1, LLD 23.1.5, glibc 2.41. Both builds
+used the same locked native `dist` cache and sources; only the final
+`cargo rustc` invocation added `-- -C link-arg=-Wl,-z,pack-relative-relocs`.
+The packaging script isolates its output instead of sharing that cache.
+
+| Issue tracker | Ordinary | Packed |
+| --- | ---: | ---: |
+| Executable bytes | 22,780,520 | 22,247,600 |
+| `gzip -n -9` bytes | 11,254,802 | 11,200,750 |
+| `.rela.dyn` + `.relr.dyn` bytes | 545,424 | 12,424 |
+
+All 22,507 relative relocations decoded to the same source and target
+section offsets, including the addends stored in-place in the packed build.
+Both binaries reached the same no-display error at window initialization
+with `LD_BIND_NOW=1`. This checks loading and startup through issue data
+initialization, not window rendering, speed or memory consumption.
+
 ## Windows counter and issue tracker
 
 Windows x86-64 MSVC, Rust 1.99.1, executable bytes on disk. Each comparison
