@@ -1596,14 +1596,18 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
         .map(|item| (rect(&item), item))
         .collect();
     let mut sorted = Vec::with_capacity(items.len());
-    let mut band = Vec::new();
     while !items.is_empty() {
         if !ordered_tops {
             sort_coordinate_runs(items.make_contiguous(), |(bounds, _)| bounds.origin.y);
         }
         let topmost = items[0].0;
         let bottom = topmost.origin.y + topmost.size.height;
-        band.clear();
+        // Only the first member of a stable horizontal sort is consumed.
+        // A NaN separates runs (as in sort_coordinate_runs), so positions
+        // after the first NaN cannot win. Strict < keeps ties in order.
+        let mut pick = 0;
+        let mut left = f32::INFINITY;
+        let mut candidates = 0_usize;
         for (index, (bounds, _)) in items.iter().enumerate() {
             // With finite tops sorted, nothing from the first item that
             // starts at or below the topmost one's bottom can overlap it.
@@ -1611,13 +1615,21 @@ pub fn reading_order_by<T>(mut unplaced: Vec<T>, rect: impl Fn(&T) -> Rect) -> V
                 break;
             }
             if overlaps_band(*bounds, topmost) {
-                band.push(index);
+                candidates += 1;
+                let x = bounds.origin.x;
+                if candidates == 1 || x < left {
+                    pick = index;
+                    left = x;
+                }
+                if candidates > 1 && (x.is_nan() || left.is_nan()) {
+                    break;
+                }
             }
         }
-        let mut pick = 0;
-        if band.len() > 1 {
-            sort_coordinate_runs(&mut band, |&index| items[index].0.origin.x);
-            pick = band[0];
+        // A degenerate topmost item can be outside its own band. Flutter
+        // still picks it unless at least two candidates overlap the band.
+        if candidates < 2 {
+            pick = 0;
         }
         let (_, item) = items.remove(pick).expect("the pick is a remaining index");
         sorted.push(item);

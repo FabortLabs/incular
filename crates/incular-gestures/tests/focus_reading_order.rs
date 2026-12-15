@@ -193,3 +193,22 @@ fn without_a_focused_item_the_edge_item_in_the_direction_is_chosen() {
         Some(2)
     );
 }
+
+#[test]
+fn empty_top_keeps_priority_until_two_valid_candidates_overlap() {
+    let top = ("empty", rect(10., 0., 0., 20.));
+    let barrier = ("barrier", rect(f32::NAN, 1., 5., 20.));
+    let left = ("left", rect(f32::NEG_INFINITY, 2., 5., 20.));
+    assert_eq!(order(&[top, barrier]), ["empty", "barrier"]);
+    assert_eq!(order(&[top, barrier, left]), ["barrier", "empty", "left"]);
+    assert_eq!(
+        order(&[
+            top,
+            ("first", rect(-0., 1., 5., 20.)),
+            ("second", rect(0., 1., 5., 20.)),
+            barrier,
+            left,
+        ]),
+        ["first", "second", "barrier", "empty", "left"]
+    );
+}
