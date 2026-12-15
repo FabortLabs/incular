@@ -78,3 +78,73 @@ fn retained_bounds_follow_ancestor_transforms_and_inherited_clips() {
         Rect::from_origin_size(offset, rect.size)
     );
 }
+
+#[test]
+fn filter_generations_follow_repaint_and_reused_slots_across_pages() {
+    use incular_core::Color;
+    use incular_rendering::ImageSampling;
+
+    let rect = Rect::from_origin_size(Offset::ZERO, Size::new(12., 8.));
+    let picture = |color| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect { rect, color });
+        list
+    };
+    let filter = |tree: &mut LayerTree, child| {
+        let layer = tree.create_transform(Transform::scale(2.));
+        assert!(tree.update_transform_sampling(layer, Some(ImageSampling::Nearest)));
+        tree.set_children(layer, vec![child]);
+        layer
+    };
+    let generations = |tree: &mut LayerTree| {
+        tree.flatten()
+            .commands()
+            .iter()
+            .filter_map(|command| {
+                if let PaintCommand::PushMatrixFilter { generation, .. } = command {
+                    Some(*generation)
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Matrix filters read subtree generations without a visual bounds walk.
+    // Their layer indices are odd, including 31 and 63.
+    let mut tree = LayerTree::new();
+    let mut pictures = Vec::new();
+    let mut filters = Vec::new();
+    for _ in 0..40 {
+        let child = tree.create_picture(picture(Color::WHITE), rect);
+        pictures.push(child);
+        filters.push(filter(&mut tree, child));
+    }
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, filters.clone());
+    tree.set_root(root);
+    let before = generations(&mut tree);
+    assert_eq!(before.len(), filters.len());
+
+    tree.update_picture(pictures[15], picture(Color::BLACK), rect);
+    let painted = generations(&mut tree);
+    assert_ne!(before[15], painted[15]);
+    assert_eq!(before[..15], painted[..15]);
+    assert_eq!(before[16..], painted[16..]);
+
+    let old = filters[31];
+    tree.set_children(root, filters[..31].to_vec());
+    tree.set_children(old, Vec::new());
+    tree.remove(old);
+    filters[31] = filter(&mut tree, pictures[31]);
+    assert_eq!(old.raw() as u32, filters[31].raw() as u32);
+    assert_ne!(old, filters[31]);
+    tree.set_children(root, filters);
+    let replaced = generations(&mut tree);
+    assert_ne!(painted[31], replaced[31]);
+    assert_eq!(painted[..31], replaced[..31]);
+    assert_eq!(painted[32..], replaced[32..]);
+    tree.remove(old);
+    tree.mark_layer_needs_composition(root);
+    assert_eq!(replaced, generations(&mut tree));
+}
