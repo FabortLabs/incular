@@ -756,14 +756,21 @@
       ]
     },
     {
-      "name": "incular-hot-reload-example",
-      "path": "examples/hot_reload",
-      "evidence": "examples/hot_reload/README.md",
+      "name": "incular-*-example",
+      "path": "examples/*",
+      "evidence": "examples/README.md",
       "default_api_class": "application",
-      "owner": "Standalone hot reload example application over the public facade.",
-      "support": "Development example; live patching needs the Dioxus CLI and a debug build.",
+      "owner": "Example applications over the public facade, each its own `cargo incular` app.",
+      "support": "Development examples; each runs on desktop, and on Android, iOS and the web where its features build.",
       "allowed_dependencies": [
-        "incular"
+        "incular",
+        "incular-config",
+        "incular-controls",
+        "incular-core",
+        "incular-material",
+        "incular-rendering",
+        "incular-runtime",
+        "incular-widgets"
       ]
     },
     {

@@ -197,7 +197,7 @@ def launch(executable, output, run, diagnostic=False, backend="default", adapter
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--executable", type=Path, default=ROOT / "target/release/examples/issue_tracker.exe")
+    parser.add_argument("--executable", type=Path, default=ROOT / "target/release/issue_tracker.exe")
     parser.add_argument("--output", type=Path, default=ROOT / "benchmarks/desktop/results/windows")
     parser.add_argument("--diagnostic", action="store_true", help="Record post-warmup activity; NEVER qualifies as an idle result")
     parser.add_argument("--backend", choices=["default", "vulkan", "dx12", "gl"], default="default",

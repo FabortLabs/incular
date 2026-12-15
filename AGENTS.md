@@ -111,7 +111,7 @@ plans and audits are input, not authority.
 - `incular-windows`: Windows desktop entry and native services over the shared desktop host.
 - `incular-devtools-ui`: Standalone desktop DevTools application over the public facade and diagnostics protocol.
 - `incular-cli`: Developer tool that creates, builds, runs and screenshots Incular apps on desktop, Android and iOS from an `Incular.toml`.
-- `incular-hot-reload-example`: Standalone hot reload example application over the public facade.
+- `incular-*-example`: Example applications over the public facade, each its own `cargo incular` app.
 - `incular-parity-harness`: Frame-by-frame and pixel parity harnesses comparing Incular with Flutter.
 - `incular-tests`: The workspace test binary: every crate's integration tests and the examples' tests, linked once.
 
@@ -123,9 +123,11 @@ plans and audits are input, not authority.
 - The Flutter parity harnesses live under `harness/`: the Flutter reference
   project in `harness/flutter` and the `incular-parity-harness` package in
   `harness/incular`.
-- Examples are targets of the `incular` package under `examples/<example>/`.
-  `examples/hot_reload` is its own binary package because the hot-patch build
-  driver only patches and watches a served package.
+- Each example is its own `cargo incular` app under `examples/<example>/`: a
+  package named `incular-<example>-example` (with `-` for `_`) whose binary is
+  `<example>`, with `main.rs`, `Cargo.toml` and `Incular.toml`. Run one with
+  `cargo incular run -p incular-counter-example` or from its directory.
+  `examples/tests/` holds the support code their scenarios share.
 - Built-in widgets live in `incular-widgets`, not a separate crate.
 - Platform-specific APIs live in their matching native crate.
   Renderer-independent APIs stay out of `incular-wgpu`. No dependency cycles

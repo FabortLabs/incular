@@ -1,0 +1,10 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Hot Reload"
+id = "dev.incular.examples.hot_reload"
+
+[build]
+# Android and iOS builds: the embedders and the Controls widgets. Mobile
+# builds don't hot reload yet.
+mobile-features = ["mobile", "controls"]

@@ -466,14 +466,22 @@ impl Device {
     }
 }
 
-/// Picks a device serial from `adb devices` output.
-pub fn pick_device(listing: &str, wanted: Option<&str>) -> Result<String> {
-    let devices: Vec<(&str, &str)> = listing
+/// The `(serial, state)` pairs of `adb devices` output; a state of
+/// `device` means ready.
+#[must_use]
+pub fn devices(listing: &str) -> Vec<(&str, &str)> {
+    listing
         .lines()
         .skip_while(|line| !line.starts_with("List of devices"))
         .skip(1)
         .filter_map(|line| line.split_once('\t'))
-        .collect();
+        .map(|(serial, state)| (serial.trim(), state.trim()))
+        .collect()
+}
+
+/// Picks a device serial from `adb devices` output.
+pub fn pick_device(listing: &str, wanted: Option<&str>) -> Result<String> {
+    let devices = devices(listing);
     let ready = |(serial, state): &(&str, &str)| -> Result<String> {
         match *state {
             "device" => Ok((*serial).to_owned()),

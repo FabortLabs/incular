@@ -1,7 +1,7 @@
 //! Hot reload playground: edit this file while the app is running.
 //!
 //! ```text
-//! dx serve --hot-patch --windows -p incular-hot-reload-example
+//! cargo incular hot-run -p incular-hot-reload-example
 //! ```
 //!
 //! Click Increment a few times, then change anything marked "try editing" and

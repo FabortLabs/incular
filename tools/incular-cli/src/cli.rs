@@ -45,13 +45,27 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// Create a new app: a counter with an Incular.toml.
+    /// Create a new app in a new directory: a counter with an Incular.toml.
     New(NewArgs),
+    /// Make the current directory (or DIR) an Incular app: adds an
+    /// Incular.toml, and a counter app when there is no Cargo.toml yet.
+    Init(InitArgs),
     /// Build the app.
     Build(BuildArgs),
-    /// Build and start the app on this computer, a device, an emulator or a
-    /// simulator.
+    /// Build and start the app, like `cargo run`, on this computer, a device,
+    /// an emulator or a simulator.
     Run(RunArgs),
+    /// Build and start the app on this computer and patch code edits into it
+    /// while it runs, under `dx serve --hot-patch`.
+    HotRun(HotRunArgs),
+    /// Show the app `cargo incular` would build here, as Incular.toml and
+    /// the package resolve.
+    Info(InfoArgs),
+    /// List the Android devices and emulators, and the iOS simulators, an
+    /// app can run on.
+    Devices,
+    /// Delete the Android and iOS projects generated for the app.
+    Clean(CleanArgs),
     /// Check that the tools each platform's builds need are installed.
     Doctor,
 }
@@ -71,7 +85,27 @@ pub enum Platform {
 pub struct NewArgs {
     /// Directory to create; its name is the package name.
     pub path: PathBuf,
-    /// Name shown under the app icon [default: from the directory name].
+    #[command(flatten)]
+    pub template: TemplateArgs,
+}
+
+#[derive(Debug, Args)]
+pub struct InitArgs {
+    /// The app's directory.
+    #[arg(default_value = ".")]
+    pub path: PathBuf,
+    #[command(flatten)]
+    pub template: TemplateArgs,
+}
+
+/// What `new` and `init` write into the app.
+#[derive(Debug, Default, Args)]
+pub struct TemplateArgs {
+    /// Package name [default: the directory name, or the existing
+    /// Cargo.toml's].
+    #[arg(long, value_name = "NAME")]
+    pub package_name: Option<String>,
+    /// Name shown under the app icon [default: from the package name].
     #[arg(long)]
     pub name: Option<String>,
     /// App id [default: com.example. and the package name, like com.example.my_app].
@@ -82,30 +116,55 @@ pub struct NewArgs {
     pub incular_path: Option<PathBuf>,
 }
 
-/// Which app, and how to compile it.
+/// How Cargo resolves dependencies, passed to every Cargo command.
+#[derive(Clone, Copy, Debug, Default, Args)]
+pub struct CargoArgs {
+    /// Fail when Cargo.lock needs updating.
+    #[arg(long)]
+    pub locked: bool,
+    /// Use no network.
+    #[arg(long)]
+    pub offline: bool,
+    /// --locked and --offline.
+    #[arg(long)]
+    pub frozen: bool,
+}
+
+impl CargoArgs {
+    /// The flags for Cargo.
+    #[must_use]
+    pub fn flags(self) -> Vec<&'static str> {
+        [
+            (self.locked, "--locked"),
+            (self.offline, "--offline"),
+            (self.frozen, "--frozen"),
+        ]
+        .into_iter()
+        .filter_map(|(on, flag)| on.then_some(flag))
+        .collect()
+    }
+}
+
+/// Which app.
 #[derive(Debug, Args)]
-pub struct AppArgs {
+pub struct AppSelection {
     /// The app's directory [default: the nearest with an Incular.toml].
     #[arg(long, value_name = "DIR", conflicts_with = "package")]
     pub app: Option<PathBuf>,
     /// A package of the current workspace, instead of --app.
     #[arg(short, long, value_name = "NAME")]
     pub package: Option<String>,
-    /// The binary to build [default: build.bin, else the package's only one].
+    /// The binary [default: build.bin, else the package's only one].
     #[arg(long, value_name = "NAME", conflicts_with = "example")]
     pub bin: Option<String>,
-    /// Build an example of the package instead of a binary.
+    /// An example of the package instead of a binary.
     #[arg(long, value_name = "NAME")]
     pub example: Option<String>,
-    /// Cargo features. On Android and iOS they replace build.mobile-features.
-    #[arg(long, value_delimiter = ',', value_name = "LIST")]
-    pub features: Option<Vec<String>>,
-    /// Optimized build.
-    #[arg(long)]
-    pub release: bool,
+    #[command(flatten)]
+    pub cargo: CargoArgs,
 }
 
-impl AppArgs {
+impl AppSelection {
     #[must_use]
     pub fn selection(&self) -> Selection {
         Selection {
@@ -116,7 +175,28 @@ impl AppArgs {
                 .clone()
                 .map(Target::Bin)
                 .or_else(|| self.example.clone().map(Target::Example)),
+            cargo_flags: self.cargo.flags(),
         }
+    }
+}
+
+/// Which app, and how to compile it.
+#[derive(Debug, Args)]
+pub struct AppArgs {
+    #[command(flatten)]
+    pub which: AppSelection,
+    /// Cargo features. On Android and iOS they replace build.mobile-features.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub features: Option<Vec<String>>,
+    /// Optimized build.
+    #[arg(short, long)]
+    pub release: bool,
+}
+
+impl AppArgs {
+    #[must_use]
+    pub fn selection(&self) -> Selection {
+        self.which.selection()
     }
 
     #[must_use]
@@ -156,10 +236,6 @@ pub struct RunArgs {
     /// Android: the ABI to build [default: the device's].
     #[arg(long)]
     pub abi: Option<Abi>,
-    /// Desktop: start with `cargo run`, without hot reload (debug builds
-    /// hot reload under `dx serve --hot-patch` by default).
-    #[arg(long)]
-    pub no_watch: bool,
     /// Android and iOS: start the app and return, without showing its log.
     #[arg(long, conflicts_with = "screenshot")]
     pub no_logs: bool,
@@ -175,4 +251,34 @@ pub struct RunArgs {
         requires = "screenshot"
     )]
     pub wait: u64,
+    /// Desktop: arguments for the app, after `--`.
+    #[arg(last = true, value_name = "ARGS")]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct HotRunArgs {
+    #[command(flatten)]
+    pub which: AppSelection,
+    /// Cargo features, beside the one that turns on Incular's hot reload.
+    #[arg(long, value_delimiter = ',', value_name = "LIST")]
+    pub features: Option<Vec<String>>,
+    /// Arguments for the app, after `--`.
+    #[arg(last = true, value_name = "ARGS")]
+    pub args: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct InfoArgs {
+    #[command(flatten)]
+    pub which: AppSelection,
+}
+
+#[derive(Debug, Args)]
+pub struct CleanArgs {
+    #[command(flatten)]
+    pub which: AppSelection,
+    /// Delete every app's generated projects (all of target/incular).
+    #[arg(long, conflicts_with_all = ["app", "package", "bin", "example"])]
+    pub all: bool,
 }

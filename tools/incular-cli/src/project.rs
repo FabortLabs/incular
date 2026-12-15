@@ -19,6 +19,8 @@ pub struct Selection {
     pub package: Option<String>,
     /// `--bin` or `--example`.
     pub target: Option<Target>,
+    /// `--locked`, `--offline` and `--frozen`, for every Cargo command.
+    pub cargo_flags: Vec<&'static str>,
 }
 
 /// The Cargo target that holds the app's `main`.
@@ -107,6 +109,9 @@ pub struct Project {
     /// Cargo's target directory; generated projects go under `incular/`.
     pub target_dir: PathBuf,
     pub hot_reload: HotReload,
+    /// The `Incular.toml` the config came from, when there is one.
+    pub config_file: Option<PathBuf>,
+    cargo_flags: Vec<&'static str>,
     metadata: Metadata,
 }
 
@@ -178,7 +183,7 @@ impl Project {
                 (cwd, manifest)
             }
         };
-        let metadata = Metadata::load(&start)?;
+        let metadata = Metadata::load(&start, &selection.cargo_flags)?;
         let package = metadata.select(selection.package.as_deref(), &manifest)?;
         let dir = package
             .manifest_path
@@ -194,6 +199,7 @@ impl Project {
             None => package.default_target(raw.as_ref().and_then(RawConfig::bin))?,
         };
         let explicit = raw.is_some();
+        let config_file = explicit.then(|| dir.join(FILE_NAME));
         let config = AppConfig::resolve(
             raw.unwrap_or_default(),
             Defaults {
@@ -213,16 +219,24 @@ impl Project {
             target,
             config,
             hot_reload,
+            config_file,
+            cargo_flags: selection.cargo_flags.clone(),
             metadata,
         })
+    }
+
+    /// Where `cargo incular` generates every app's native projects:
+    /// `<target dir>/incular`.
+    #[must_use]
+    pub fn generated_root(&self) -> PathBuf {
+        self.target_dir.join("incular")
     }
 
     /// Where `cargo incular` generates native projects for this app:
     /// `<target dir>/incular/<binary>/<platform>`.
     #[must_use]
     pub fn generated_dir(&self, platform: &str) -> PathBuf {
-        self.target_dir
-            .join("incular")
+        self.generated_root()
             .join(crate::process::identifier(self.target.name()))
             .join(platform)
     }
@@ -263,9 +277,15 @@ impl Project {
             .arg("--manifest-path")
             .arg(&self.manifest)
             .args(self.target.cargo_args())
+            .args(&self.cargo_flags)
             .current_dir(&self.dir);
         command
     }
+}
+
+/// Cargo's target directory for the workspace around `dir`.
+pub fn target_directory(dir: &Path, cargo_flags: &[&str]) -> Result<PathBuf> {
+    Ok(Metadata::load(dir, cargo_flags)?.target_directory)
 }
 
 /// The `cargo` that started us, so `cargo +nightly incular` stays on
@@ -287,10 +307,11 @@ enum Manifest {
 impl Metadata {
     /// Resolves with every feature enabled: apps usually make the mobile
     /// shell a non-default feature, and its packages must still be found.
-    fn load(dir: &Path) -> Result<Self> {
+    fn load(dir: &Path, cargo_flags: &[&str]) -> Result<Self> {
         let output = crate::process::output(
             Command::new(cargo_program())
                 .args(["metadata", "--format-version", "1", "--all-features"])
+                .args(cargo_flags)
                 .current_dir(dir),
         )?;
         serde_json::from_slice(&output.stdout).context("cannot read `cargo metadata` output")
@@ -325,8 +346,9 @@ impl Metadata {
         match (members.next(), members.next()) {
             (Some(only), None) => Ok(only),
             _ => bail!(
-                "no {FILE_NAME} here or in a parent directory; run from an app's directory, or \
-                 pick the app with --app <dir> or -p <package>"
+                "no {FILE_NAME} here or in a parent directory; run from an app's directory, \
+                 pick the app with --app <dir> or -p <package>, or make this directory an app \
+                 with `cargo incular init`"
             ),
         }
     }

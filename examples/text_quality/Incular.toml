@@ -1,0 +1,9 @@
+# How `cargo incular` builds and packages this example.
+
+[app]
+name = "Text Quality"
+id = "dev.incular.examples.text_quality"
+
+[build]
+# Android and iOS builds: the embedders and the Material widgets.
+mobile-features = ["mobile", "material"]

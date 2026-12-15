@@ -23,7 +23,7 @@ counter configurations on the test machine.
 Reproduce the standard release from the workspace root:
 
 ```powershell
-cargo build --locked --release -p incular --example counter --example issue_tracker
+cargo build --locked --release -p incular-counter-example -p incular-issue-tracker-example
 cargo build --locked --release --manifest-path .tmp/gpui-counter/Cargo.toml
 ```
 
@@ -37,7 +37,7 @@ symbol stripping. Sizes exclude PDBs, system DLLs and build intermediates.
 The opt-in `dist` Cargo profile uses size optimization (`s`), fat LTO, one codegen unit and symbol stripping. The regular release profile remains available for throughput comparisons. Panic unwinding is preserved because the runtime catches callback panics. GPU backends and application features are unchanged.
 
 ```powershell
-cargo build --profile dist -p incular --example issue_tracker --no-default-features --features desktop,controls
+cargo build --profile dist -p incular-issue-tracker-example --no-default-features --features desktop,controls
 powershell -NoProfile -File benchmarks/desktop/package-windows.ps1 -Profile dist
 python benchmarks/desktop/capture.py --executable target/desktop-benchmark/dist-bundle/issue_tracker.exe --states --output benchmarks/desktop/results/bundle-dist/visuals
 ```

@@ -2183,7 +2183,6 @@ dependencies = [
 name = "incular"
 version = "0.1.6"
 dependencies = [
- "directories",
  "incular-accessibility",
  "incular-android",
  "incular-animation",
@@ -2209,11 +2208,6 @@ dependencies = [
  "incular-wgpu",
  "incular-widgets",
  "incular-windows",
- "keyboard-types 0.8.3",
- "miniz_oxide 0.9.1",
- "serde",
- "serde_json",
- "tokio",
 ]
 
 [[package]]
@@ -2261,6 +2255,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-animation-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-assets"
 version = "0.1.6"
 dependencies = [
@@ -2273,6 +2274,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-async-runtime-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-base-ui-controls-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+ "incular-widgets",
+]
+
+[[package]]
+name = "incular-canvas-layers-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-cli"
 version = "0.1.6"
 dependencies = [
@@ -2282,6 +2306,13 @@ dependencies = [
  "serde_json",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "incular-color-effects-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2316,6 +2347,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-controls-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
 name = "incular-core"
 version = "0.1.6"
 dependencies = [
@@ -2334,6 +2373,28 @@ dependencies = [
  "thiserror 2.0.20",
  "wasm-bindgen-futures",
  "web-time",
+]
+
+[[package]]
+name = "incular-core-defaults-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-counter-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-custom-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
 ]
 
 [[package]]
@@ -2407,6 +2468,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-devtools-playground-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-config",
+ "incular-runtime",
+]
+
+[[package]]
 name = "incular-devtools-protocol"
 version = "0.1.6"
 dependencies = [
@@ -2428,6 +2498,34 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "incular-effects-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-environment-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-flutter-widgets-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-gesture-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2481,6 +2579,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-images-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-interaction-complete-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-ios"
 version = "0.1.6"
 dependencies = [
@@ -2500,12 +2612,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-issue-tracker-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "keyboard-types 0.8.3",
+ "miniz_oxide 0.9.1",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "incular-layout"
 version = "0.1.6"
 dependencies = [
  "criterion",
  "incular-config",
  "incular-core",
+]
+
+[[package]]
+name = "incular-layout-complete-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-layout-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2525,6 +2662,13 @@ dependencies = [
  "sys-locale",
  "winit",
  "x11-dl",
+]
+
+[[package]]
+name = "incular-localization-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2567,6 +2711,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-material-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-material",
+]
+
+[[package]]
+name = "incular-material-workbench-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-material",
+]
+
+[[package]]
 name = "incular-mobile"
 version = "0.1.6"
 dependencies = [
@@ -2583,6 +2743,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-motion-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-multi-window-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-navigation"
 version = "0.1.6"
 dependencies = [
@@ -2593,6 +2767,27 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.20",
  "typed-builder",
+]
+
+[[package]]
+name = "incular-navigation-showcase-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-opacity-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-painting-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2619,6 +2814,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-performance-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-rendering",
+ "incular-widgets",
+]
+
+[[package]]
 name = "incular-platform"
 version = "0.1.6"
 dependencies = [
@@ -2634,6 +2838,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-reactive-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
 name = "incular-rendering"
 version = "0.1.6"
 dependencies = [
@@ -2645,6 +2857,21 @@ dependencies = [
  "incular-image",
  "kurbo",
  "smart-default",
+]
+
+[[package]]
+name = "incular-responsive-layout-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-restoration-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "serde_json",
 ]
 
 [[package]]
@@ -2700,10 +2927,69 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-scroll-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-scrolling-complete-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-semantics"
 version = "0.1.6"
 dependencies = [
  "incular-core",
+]
+
+[[package]]
+name = "incular-semantics-gallery-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-simulation-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+ "incular-controls",
+]
+
+[[package]]
+name = "incular-slivers-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-snake-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-studio-example"
+version = "0.1.6"
+dependencies = [
+ "directories",
+ "incular",
+ "incular-config",
+ "incular-controls",
+ "incular-core",
+ "incular-runtime",
+ "incular-widgets",
+ "keyboard-types 0.8.3",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -2806,6 +3092,41 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-text-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-text-field-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-text-quality-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-text-selection-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
+name = "incular-undecorated-window-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
+]
+
+[[package]]
 name = "incular-web"
 version = "0.1.6"
 dependencies = [
@@ -2856,6 +3177,13 @@ dependencies = [
  "wgpu",
  "wgpu-profiler",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "incular-widget-basics-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]
@@ -2911,6 +3239,13 @@ dependencies = [
  "windows 0.62.2",
  "windows-sys 0.52.0",
  "winit",
+]
+
+[[package]]
+name = "incular-workbench-example"
+version = "0.1.6"
+dependencies = [
+ "incular",
 ]
 
 [[package]]

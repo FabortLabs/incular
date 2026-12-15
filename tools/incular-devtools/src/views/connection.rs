@@ -229,13 +229,13 @@ pub(crate) fn build_connection(shared: Shared, bridge: ClientBridge, tick: Signa
         step(
             "1",
             "Run your app with DevTools",
-            "cargo run --example <app> --features devtools -- --devtools",
+            "cargo run --features devtools -- --devtools",
         ),
         gap(1., 10.),
         step(
             "2",
             "Or start the agent only",
-            "INCULAR_DEVTOOLS=1 cargo run --example <app> --features devtools",
+            "INCULAR_DEVTOOLS=1 cargo run --features devtools",
         ),
         gap(1., 10.),
         step(

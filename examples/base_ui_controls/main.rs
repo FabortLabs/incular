@@ -1,6 +1,6 @@
 //! Compound, Base UI-inspired controls gallery.
 //!
-//! Run with `cargo run -p incular --example base_ui_controls` to inspect the
+//! Run with `cargo run -p incular-base-ui-controls-example` to inspect the
 //! neutral preset, stateful indicators, and transparent compound parts.
 
 use incular::prelude::*;

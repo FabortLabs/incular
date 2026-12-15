@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build every `incular` example for a platform, run it and screenshot it.
+"""Build every example app for a platform, run it and screenshot it.
 
 Usage:
     python scripts/screenshots.py android [--build-only] [--abi x86_64]
@@ -7,16 +7,18 @@ Usage:
     python scripts/screenshots.py linux|windows|macos [--build-only]
     python scripts/screenshots.py android --examples counter,scroll
 
-Android and iOS go through `cargo incular` (tools/incular-cli): `cargo-incular
-build|run <platform> -p incular --example <name>`, which needs a booted
-emulator or simulator to run. Desktop platforms build the examples with Cargo, run each on
+Each example is a `cargo incular` app under examples/<name>/ (package
+`incular-<name>-example`, binary `<name>`). Android and iOS go through
+`cargo incular` (tools/incular-cli): `cargo-incular build|run <platform> -p
+<package>`, with the mobile features from the example's Incular.toml, which
+needs a booted emulator or simulator to run. Desktop platforms build the
+examples with Cargo in one invocation, run each on
 this machine and capture only that example's window: `xdotool` and
 ImageMagick's `import` on the X display in `$DISPLAY` (Xvfb in CI) for Linux,
 `PrintWindow` from PowerShell on Windows, `screencapture -l` on macOS (which
 needs `swiftc` and the Screen Recording permission). Browser screenshots come
 from scripts/web-smoke.py.
 
-Only examples whose required features fit the platform's feature set run.
 Screenshots and logs land in `--out` (default
 target/incular/screenshots/<platform>). Every example is attempted; the exit
 status is non-zero when any failed, and a Markdown summary is appended to
@@ -33,19 +35,12 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-# Facade features per platform, plus the features they enable, which decide
-# which examples can run.
-FEATURES = {
-    "android": ("mobile,controls,material", {"mobile-host", "runner"}),
-    "ios": ("mobile,controls,material", {"mobile-host", "runner"}),
-    "linux": ("desktop,controls,material", {"desktop-host", "runner"}),
-    "windows": ("desktop,controls,material", {"desktop-host", "runner"}),
-    "macos": ("desktop,controls,material", {"desktop-host", "runner"}),
-}
+PLATFORMS = ("android", "ios", "linux", "macos", "windows")
 DESKTOP = {"linux", "windows", "macos"}
 # Desktop captures cover only the example's own window, never the rest of the
 # screen: run locally, a whole-screen grab would record whatever else is open.
@@ -120,25 +115,30 @@ WINDOW_NOTE = "screenshots.py windows:"
 PNG_SIGNATURE = bytes([0x89]) + b"PNG" + bytes([13, 10, 26, 10])
 
 
-def examples(platform: str, selected: list[str] | None) -> tuple[list[str], list[str]]:
-    features, implied = FEATURES[platform]
-    enabled = {*features.split(","), *implied}
+def examples(selected: list[str] | None) -> list[tuple[str, str]]:
+    """The examples' `(binary, package)` pairs: every workspace package under
+    examples/ with an Incular.toml, by its app binary (build.bin, else its
+    only binary)."""
     metadata = json.loads(
         subprocess.check_output(
             ["cargo", "metadata", "--no-deps", "--format-version", "1"], cwd=ROOT
         )
     )
-    package = next(p for p in metadata["packages"] if p["name"] == "incular")
-    runnable, skipped = [], []
-    for target in package["targets"]:
-        if "example" not in target["kind"]:
+    found = []
+    for package in metadata["packages"]:
+        directory = Path(package["manifest_path"]).parent
+        config = directory / "Incular.toml"
+        if directory.parent != ROOT / "examples" or not config.is_file():
             continue
-        name = target["name"]
-        if selected and name not in selected:
-            continue
-        required = set(target.get("required-features") or [])
-        (runnable if required <= enabled else skipped).append(name)
-    return sorted(runnable), sorted(skipped)
+        binary = tomllib.loads(config.read_text(encoding="utf-8")).get("build", {}).get("bin")
+        if binary is None:
+            (binary,) = [t["name"] for t in package["targets"] if "bin" in t["kind"]]
+        if not selected or binary in selected:
+            found.append((binary, package["name"]))
+    unknown = set(selected or ()) - {binary for binary, _ in found}
+    if unknown:
+        sys.exit(f"no example named {', '.join(sorted(unknown))}")
+    return sorted(found)
 
 
 def png_content_colors(path: Path) -> int:
@@ -308,7 +308,7 @@ def run_desktop(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("platform", choices=sorted(FEATURES))
+    parser.add_argument("platform", choices=PLATFORMS)
     parser.add_argument("--build-only", action="store_true")
     parser.add_argument("--release", action="store_true")
     parser.add_argument("--abi", default="x86_64")
@@ -318,32 +318,31 @@ def main() -> int:
     args = parser.parse_args()
 
     selected = args.examples.split(",") if args.examples else None
-    names, skipped = examples(args.platform, selected)
-    features = FEATURES[args.platform][0]
+    apps = examples(selected)
     out = (args.out or ROOT / "target" / "incular" / "screenshots" / args.platform).resolve()
     out.mkdir(parents=True, exist_ok=True)
     if args.platform in DESKTOP:
         # Desktop examples build in one Cargo invocation and run directly.
         profile = "release" if args.release else "debug"
-        build = ["cargo", "build", "-p", "incular", "--locked", "--features", features]
-        build += ["--release"] if args.release else []
-        build += [f"--example={name}" for name in names]
+        build = ["cargo", "build", "--locked"] + (["--release"] if args.release else [])
+        for _, package in apps:
+            build += ["-p", package]
         subprocess.check_call(build, cwd=ROOT)
         if args.build_only:
             return 0
-        examples_dir = Path(target_directory()) / profile / "examples"
+        binaries = Path(target_directory()) / profile
     else:
         cli = build_cli()
 
     results: list[tuple[str, str, float, str]] = []
-    for name in names:
+    for name, package in apps:
         screenshot = out / f"{name}.png"
         log = screenshot.with_suffix(".log")
         if args.platform in DESKTOP:
             command = None
         else:
             command = [str(cli), "build" if args.build_only else "run", args.platform]
-            command += ["-p", "incular", "--example", name, "--features", features]
+            command += ["-p", package, "--locked"]
             if args.release:
                 command.append("--release")
             if args.platform == "android":
@@ -356,7 +355,7 @@ def main() -> int:
         for attempt in range(2):
             print(f"::group::{name}" + (" (retry)" if attempt else ""), flush=True)
             if command is None:
-                binary = examples_dir / (name + (".exe" if args.platform == "windows" else ""))
+                binary = binaries / (name + (".exe" if args.platform == "windows" else ""))
                 status = run_desktop(args.platform, binary, screenshot, log, args.wait)
             else:
                 status = subprocess.call(command, cwd=ROOT)
@@ -411,8 +410,6 @@ def main() -> int:
             for name, outcome, elapsed, problem in results
         ),
     ]
-    if skipped:
-        lines += ["", f"Skipped (need features beyond `{features}`): {', '.join(skipped)}"]
     summary = "\n".join(lines) + "\n"
     print(summary)
     (out / "SUMMARY.md").write_text(summary, encoding="utf-8")

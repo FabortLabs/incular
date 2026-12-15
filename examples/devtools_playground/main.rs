@@ -2,7 +2,7 @@
 //! animation speed, property editing, semantics, layers, caches and signals.
 //!
 //! ```text
-//! cargo run -p incular --example devtools_playground --features devtools
+//! cargo run -p incular-devtools-playground-example --features devtools
 //! ```
 //!
 //! Start it with `INCULAR_DEVTOOLS=1` (agent only) or `--devtools` (which also

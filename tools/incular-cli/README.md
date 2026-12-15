@@ -1,7 +1,8 @@
 # incular-cli
 
 `cargo incular` creates, builds and runs Incular apps on desktop, Android and
-iOS. On desktop it starts debug builds with hot reload; on Android and iOS it
+iOS. On desktop it runs the app like `cargo run`, or with hot reload under
+`cargo incular hot-run`; on Android and iOS it
 generates the Gradle project or app bundle around Incular's native shell,
 installs the app on a device, emulator or simulator, and shows its log. It
 drives Cargo, the Dioxus CLI, Gradle, the Android SDK tools and Xcode's
@@ -16,17 +17,30 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 ```sh
 cargo incular new my_app            # a new app with an Incular.toml
 cd my_app
-cargo incular run                   # desktop, hot reloading when `dx` is installed
+cargo incular init                  # or: make the current directory an app, keeping its files
+cargo incular run                   # desktop, like cargo run; `-- args` go to the app
+cargo incular hot-run               # desktop with hot reload, served by `dx`
 cargo incular run android           # build for the connected device's ABI, install, launch, show the log
 cargo incular run ios               # build, install and launch on the booted simulator (macOS)
 cargo incular build android         # an APK with every ABI in Incular.toml
 cargo incular build ios             # a simulator bundle; --device for an iPhone
+cargo incular devices               # connected Android devices and booted iOS simulators
+cargo incular info                  # the package, binary, Incular.toml and features the tool uses
+cargo incular clean                 # remove the app's generated projects; --all for every app's
 cargo incular doctor                # what each platform still needs
 ```
 
-`run` and `build` take:
+`new` and `init` take `--name`, `--id`, `--package-name` and `--incular-path`.
+`init` keeps the files already in the directory. With a `Cargo.toml` there, it
+writes only `Incular.toml` and lists the dependency and feature lines the
+manifest still needs; without one, it writes the manifest too, keeps an
+existing `src/main.rs`, and adds `/target` to an existing `.gitignore`. In a
+workspace, both say how to add the app to its members.
 
-- `--release` for an optimized build.
+`run`, `hot-run` and `build` take:
+
+- `--release` (or `-r`) for an optimized build; not `hot-run`, which patches
+  debug builds.
 - `--app <dir>` for an app outside the current directory, or `-p <package>`
   for a package in the current workspace. Without either, the tool uses the
   nearest directory above with an `Incular.toml`, else the package Cargo
@@ -34,21 +48,26 @@ cargo incular doctor                # what each platform still needs
 - `--bin <name>` or `--example <name>` when the package has more than one
   binary (or set `bin` under `[build]`).
 - `--features a,b` to replace the build's features.
+- `--locked`, `--offline` or `--frozen`, passed to every Cargo command.
+
+`info` and `clean` take the same `--app`, `-p`, `--bin` and `--example`.
 
 `run` also takes:
 
-- Desktop: `--no-watch` to start with `cargo run`, without hot reload.
+- Desktop: arguments after `--`, passed to the app, as with `cargo run`.
+  `hot-run` passes them on too.
 - Android: `--device <serial>` to pick from several devices, and `--abi` to
   build another ABI than the device's.
 - Android and iOS: `--no-logs` to launch and return, and
   `--screenshot <png> [--wait <seconds>]` to save a screenshot and the app's
   log, then stop the app.
 
-From an Incular checkout, the bundled examples run the same way:
+Every example in an Incular checkout is such an app, with its own
+`Incular.toml`:
 
 ```sh
-cargo run -p incular-cli -- run android -p incular --example counter --abi x86_64
-cargo run -p incular-cli -- run ios -p incular --example counter --screenshot shots/counter.png
+cargo run -p incular-cli -- run android -p incular-counter-example --abi x86_64
+cargo run -p incular-cli -- run ios -p incular-counter-example --screenshot shots/counter.png
 ```
 
 ## Incular.toml
@@ -87,13 +106,14 @@ caches stay warm. Edits there are overwritten; change `Incular.toml` instead.
 
 ## Desktop and hot reload
 
-`cargo incular run` starts debug builds under
-`dx serve --hot-patch` when the [Dioxus CLI](https://dioxuslabs.com/) is
-installed (`cargo install dioxus-cli --locked`) and the app can hot reload:
-it depends on Incular with the `hot-reload` feature, or has a feature that
-turns it on (`hot-reload = ["incular/hot-reload"]`, which the tool enables).
-Otherwise, and for release builds, it says why and uses `cargo run`. Hot
-reload is desktop-only.
+`cargo incular run` runs the app with `cargo run`, so it behaves the same
+with or without the tool. `cargo incular hot-run` serves it with
+`dx serve --hot-patch` instead. That needs the
+[Dioxus CLI](https://dioxuslabs.com/) (`cargo install dioxus-cli --locked`)
+and an app that can hot reload: it depends on Incular with the `hot-reload`
+feature, or has a feature that turns it on (`hot-reload =
+["incular/hot-reload"]`, which the tool enables). When either is missing,
+`hot-run` stops and says what to add. Hot reload is desktop-only.
 
 ## Android
 

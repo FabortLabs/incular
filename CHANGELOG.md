@@ -11,10 +11,26 @@ a version and date when publishing.
   each platform still needs. `Incular.toml` sets the app's name, id,
   version, build number, Android `min-sdk`, ABIs and permissions, and iOS
   deployment target and `Info.plist` entries. Desktop debug runs hot reload
-  under `dx serve --hot-patch` when the Dioxus CLI is installed, and
-  `run android` builds for the connected device and streams its log. The old
-  `incular` binary is gone: run `cargo incular` (or `cargo-incular`), pass
-  `-p incular` for the bundled examples, and drop `--out`.
+  under `cargo incular hot-run`, and `run android` builds for the connected
+  device and streams its log. The old `incular` binary is gone: run
+  `cargo incular` (or `cargo-incular`) and drop `--out`.
+
+- `cargo incular init` makes the current directory an app, keeping the files
+  already there; with a `Cargo.toml` present it adds only `Incular.toml` and
+  lists the lines the manifest still needs. `cargo incular run` now runs the
+  app like `cargo run`, passing arguments after `--` to it, and the new
+  `cargo incular hot-run` is the hot reload command (`--no-watch` is gone).
+  `devices` lists connected Android devices and booted iOS simulators, `info`
+  shows what the tool reads for an app, and `clean` removes generated Android
+  and iOS projects. `run` and `build` take `-r` for `--release` and pass
+  `--locked`, `--offline` and `--frozen` to Cargo.
+
+- Every example is now its own `cargo incular` app with an `Incular.toml`:
+  run one with `cargo run -p incular-counter-example` or
+  `cargo incular run android -p incular-counter-example` instead of
+  `cargo run -p incular --example counter`. Release binaries are now
+  `target/release/<example>`. Only `hello` stays an example of the `incular`
+  crate.
 
 - Rebuilds compare a child's semantics and focus metadata field by field
   only when both descriptors carry different records. Widgets without any,

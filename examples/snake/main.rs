@@ -1,6 +1,6 @@
 //! Ply's Snake example, ported to Incular's native retained renderer.
 //!
-//! Run from the Incular workspace: cargo run -p incular --example snake
+//! Run from the Incular workspace: cargo run -p incular-snake-example
 //! Reference: TheRedDeveloper/ply-website, interactive-examples/src/examples/snake.rs
 
 use incular::time::{SystemTime, UNIX_EPOCH};

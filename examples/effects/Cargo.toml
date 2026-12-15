@@ -1,0 +1,41 @@
+[package]
+name = "incular-effects-example"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Gaussian blur and subtree drop shadows"
+publish = false
+license.workspace = true
+repository.workspace = true
+# `tests/` holds scenarios that the workspace test binary (`incular-tests`)
+# mounts, not test targets of this package.
+autotests = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "effects"
+path = "main.rs"
+doc = false
+test = false
+bench = false
+
+[features]
+default = ["desktop", "material"]
+# The native desktop runner (Windows, macOS and Linux).
+desktop = ["incular/desktop"]
+# The Android and iOS embedders, which `cargo incular` turns on for mobile
+# builds (build.mobile-features in Incular.toml).
+mobile = ["incular/mobile"]
+# The browser host: build for wasm32-unknown-unknown with default features off.
+web = ["incular/web"]
+# Live code patching under `cargo incular hot-run`.
+hot-reload = ["incular/hot-reload"]
+controls = ["incular/controls"]
+material = ["controls", "incular/material"]
+
+[dependencies]
+incular = { workspace = true }
+

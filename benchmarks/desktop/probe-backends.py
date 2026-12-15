@@ -13,7 +13,7 @@ measure = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(measure)
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--executable", type=Path, default=ROOT / "target/release/examples/issue_tracker.exe")
+parser.add_argument("--executable", type=Path, default=ROOT / "target/release/issue_tracker.exe")
 parser.add_argument("--output", type=Path, required=True)
 parser.add_argument("--backends", nargs="+", default=["default", "dx12", "vulkan"])
 parser.add_argument("--ready", action="store_true", help="Use the benchmark's three-frame readiness handshake")

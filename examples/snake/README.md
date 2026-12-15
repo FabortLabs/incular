@@ -4,7 +4,7 @@ A native Incular port of the Ply website's Snake example. It uses the public
 Incular facade, not Ply, Macroquad, a browser, or a custom WGPU renderer.
 
 ```text
-cargo run -p incular --example snake
+cargo run -p incular-snake-example
 ```
 
 Use **arrow keys or WASD** to steer. Press **Space** after losing or winning to
@@ -56,7 +56,7 @@ For the native input/capture simulation on PowerShell:
 ```powershell
 $env:INCULAR_EXAMPLE_SIMULATION = "1"
 $env:INCULAR_EXAMPLE_SIMULATION_EXIT = "1"
-cargo run -p incular --example snake
+cargo run -p incular-snake-example
 Remove-Item Env:INCULAR_EXAMPLE_SIMULATION
 Remove-Item Env:INCULAR_EXAMPLE_SIMULATION_EXIT
 ```
@@ -65,7 +65,7 @@ On Linux/macOS:
 
 ```sh
 INCULAR_EXAMPLE_SIMULATION=1 INCULAR_EXAMPLE_SIMULATION_EXIT=1 \
-  cargo run -p incular --example snake
+  cargo run -p incular-snake-example
 ```
 
 The simulation uses a fixed initial state and manual steps through the actual
@@ -95,9 +95,9 @@ For focused verification:
 
 ```text
 cargo fmt --all -- --check
-cargo check -p incular --example snake
+cargo check -p incular-snake-example
 cargo test -p incular --test example_snake
-cargo clippy -p incular --example snake --test example_snake -- -D warnings
+cargo clippy -p incular-snake-example --test example_snake -- -D warnings
 ```
 
 ## References

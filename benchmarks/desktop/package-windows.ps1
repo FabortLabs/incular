@@ -9,7 +9,7 @@ $bundleName = if ($Profile -eq 'release') { 'bundle' } else { "$Profile-bundle" 
 $bundle = Join-Path $root "target/desktop-benchmark/$bundleName"
 $results = Join-Path $PSScriptRoot "results/bundle-$Profile"
 New-Item -ItemType Directory -Force $bundle, $results | Out-Null
-Copy-Item -LiteralPath (Join-Path $root "target/$Profile/examples/issue_tracker.exe") -Destination (Join-Path $bundle 'issue_tracker.exe')
+Copy-Item -LiteralPath (Join-Path $root "target/$Profile/issue_tracker.exe") -Destination (Join-Path $bundle 'issue_tracker.exe')
 Copy-Item -LiteralPath $RuntimeDll -Destination (Join-Path $bundle 'vcruntime140.dll')
 $manifest = @('issue_tracker.exe', 'vcruntime140.dll') | ForEach-Object {
     $file = Get-Item -LiteralPath (Join-Path $bundle $_)

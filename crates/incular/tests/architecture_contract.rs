@@ -15,12 +15,29 @@ fn contract() -> Value {
     serde_json::from_str(include_str!("../../../specs/architecture.json")).unwrap()
 }
 
+/// Whether `text` fits a row's `pattern`: a package name or path, or one
+/// with a `*` that stands for any non-empty text without a `/`
+/// (`incular-*-example`, `examples/*`). One such row covers a family of
+/// packages, like the examples.
+fn matches(pattern: &str, text: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == text,
+        Some((prefix, suffix)) => text
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+            .is_some_and(|starred| !starred.is_empty() && !starred.contains('/')),
+    }
+}
+
 fn check_edges(policy: &Value, metadata: &Value) -> Result<(), String> {
     let rows = policy["packages"].as_array().unwrap();
     let mut graph = BTreeMap::<String, Vec<String>>::new();
     for package in metadata["packages"].as_array().unwrap() {
         let name = package["name"].as_str().unwrap();
-        let Some(row) = rows.iter().find(|row| row["name"] == name) else {
+        let Some(row) = rows
+            .iter()
+            .find(|row| matches(row["name"].as_str().unwrap(), name))
+        else {
             return Err(format!("unclassified workspace package {name}"));
         };
         let mut edges = Vec::new();
@@ -122,20 +139,38 @@ fn every_workspace_package_has_one_documented_owner_api_class_and_evidence() {
         String::from_utf8_lossy(&metadata.stderr)
     );
     let metadata: Value = serde_json::from_slice(&metadata.stdout).unwrap();
-    let workspace_names = metadata["packages"]
+    // Each workspace package's name and directory relative to the root.
+    // Both sides are canonical, as `cargo metadata`'s paths are.
+    let canonical_root = root.canonicalize().unwrap();
+    let workspace = metadata["packages"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|package| package["name"].as_str().unwrap())
-        .collect::<std::collections::BTreeSet<_>>();
+        .map(|package| {
+            let manifest = Path::new(package["manifest_path"].as_str().unwrap());
+            let dir = manifest.parent().unwrap().canonicalize().unwrap();
+            let dir = dir
+                .strip_prefix(&canonical_root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .replace('\\', "/");
+            (package["name"].as_str().unwrap(), dir)
+        })
+        .collect::<BTreeMap<_, _>>();
     let agents = fs::read_to_string(root.join("AGENTS.md")).unwrap();
     let classes = ["application", "backend", "bridge"];
     let mut names = std::collections::BTreeSet::new();
+    let mut covered = std::collections::BTreeSet::new();
     for row in rows {
         let name = row["name"].as_str().unwrap();
         assert!(names.insert(name), "duplicate package {name}");
+        let members: Vec<_> = workspace
+            .iter()
+            .filter(|(package, _)| matches(name, package))
+            .collect();
         assert!(
-            workspace_names.contains(name),
+            !members.is_empty(),
             "architecture row is not a workspace package: {name}"
         );
         let class = row["default_api_class"].as_str().unwrap();
@@ -147,10 +182,16 @@ fn every_workspace_package_has_one_documented_owner_api_class_and_evidence() {
         assert!(
             !owner.is_empty() && !support.is_empty() && !path.is_empty() && !evidence.is_empty()
         );
-        assert!(
-            root.join(path).join("Cargo.toml").exists(),
-            "manifest path drift in {name}: {path}"
-        );
+        for (package, dir) in members {
+            assert!(
+                covered.insert(*package),
+                "{package} fits more than one architecture row"
+            );
+            assert!(
+                matches(path, dir),
+                "manifest path drift in {package}: {dir} is not {path}"
+            );
+        }
         let evidence_path = root.join(evidence);
         assert!(
             evidence_path.is_file(),
@@ -175,7 +216,8 @@ fn every_workspace_package_has_one_documented_owner_api_class_and_evidence() {
         );
     }
     assert_eq!(
-        names, workspace_names,
+        covered,
+        workspace.keys().copied().collect(),
         "architecture inventory must cover the complete workspace package set"
     );
     let mut overrides = std::collections::BTreeSet::new();
@@ -185,7 +227,7 @@ fn every_workspace_package_has_one_documented_owner_api_class_and_evidence() {
         assert!(classes.contains(&entry["api_class"].as_str().unwrap()));
         let owner = path.split("::").next().unwrap().replace('_', "-");
         assert!(
-            names.contains(owner.as_str()),
+            covered.contains(owner.as_str()),
             "unknown override owner {owner}"
         );
     }
