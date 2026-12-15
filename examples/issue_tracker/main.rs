@@ -1,8 +1,9 @@
-//! Native reproduction of the pinned QuickGUI/Electron issue-tracker-v1 workload.
+//! Native reproduction of the pinned QuickGUI/Electron issue-tracker-v1 workload,
+//! styled to match the QuickGUI window shown on quickgui.dev.
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 use incular::controls::{
-    Button, ButtonStyle, ControlIcon, ControlTheme, ControlThemeScope, StateColor, TextArea,
-    TextField, TextFieldStyle,
+    Button, ButtonStyle, ControlTheme, ControlThemeScope, StateColor, TextArea, TextField,
+    TextFieldStyle,
 };
 use incular::prelude::*;
 use incular::text::TextEditingController;
@@ -43,10 +44,15 @@ struct Issue {
     notes: String,
 }
 
+// The upstream workload's palette (benchmarks/desktop/reference/electron/web/index.html),
+// as QuickGUI renders it on quickgui.dev.
 const INK: Color = Color::rgba(32, 36, 44, 255);
 const MUTED: Color = Color::rgba(115, 124, 140, 255);
 const LINE: Color = Color::rgba(226, 229, 235, 255);
-const BLUE: Color = Color::rgba(12, 113, 104, 255);
+const BLUE: Color = Color::rgba(40, 91, 212, 255);
+const SIDEBAR: Color = Color::rgba(244, 245, 247, 255);
+const HEADER: Color = Color::rgba(250, 251, 252, 255);
+const CONTROL_BORDER: Color = Color::rgba(220, 224, 231, 255);
 
 fn text_style(size: f32, height: f32, weight: FontWeight, color: Color) -> TextStyle {
     TextStyle::new()
@@ -109,7 +115,7 @@ fn input_style(background: Color, padding: EdgeInsets) -> TextFieldStyle {
         background: Some(background),
         foreground: Some(INK),
         placeholder_color: Some(Color::rgba(117, 117, 117, 255)),
-        border: Some(Border::new(1.0, Color::rgba(220, 224, 231, 255))),
+        border: Some(Border::new(1.0, CONTROL_BORDER)),
         border_focused: Some(Border::new(2.0, BLUE)),
         border_radius: Some(7.0),
         padding: Some(padding),
@@ -146,114 +152,21 @@ fn ruled(
         .into()
 }
 
-// A native Windows-style scrollbar. Its thumb observes scroll metrics, so wheel,
-// arrow, track, and drag interactions all share the actual viewport controller.
-fn scroll_area(
-    controller: &ScrollController,
-    changed: &Signal<u64>,
-    width: f32,
-    height: f32,
-    gutter: f32,
-    child: Widget,
-) -> Widget {
-    let mut overlay = controller.scrollbar_style();
-    overlay.width = 0.0;
-    controller.set_scrollbar_style(overlay);
-    let viewport: Widget = Container::new()
-        .width(width)
-        .height(height)
-        .padding(EdgeInsets::only(0.0, 0.0, gutter, 0.0))
-        .child(ScrollView::vertical(controller.clone(), child))
-        .into();
-    let controller = controller.clone();
-    let changed = changed.clone();
-    let bar = LayoutBuilder::new(move |_, _| {
-        let _ = changed.get();
-        let max = controller.max_offset();
-        if max <= 0.0 {
-            return SizedBox::shrink().into();
-        }
-        let track = height - 36.0;
-        let thumb = (track * controller.viewport_extent() / controller.content_extent()).max(18.0);
-        let travel = track - thumb;
-        let top = 18.0 + travel * controller.offset() / max;
-        let mut children: Vec<Widget> = vec![
-            GestureDetector::new(
-                Container::new()
-                    .width(15.0)
-                    .height(height)
-                    .color(Color::WHITE),
-            )
-            .on_tap_down({
-                let controller = controller.clone();
-                move |details| {
-                    controller.scroll_by(if details.local_position.y < top {
-                        -height
-                    } else {
-                        height
-                    });
-                }
-            })
-            .into(),
-        ];
-        children.push(
-            Positioned::new(
-                GestureDetector::new(
-                    Container::new()
-                        .width(9.0)
-                        .height(thumb)
-                        .radius(4.5)
-                        .color(Color::rgba(139, 139, 139, 255)),
-                )
-                .on_vertical_drag_update({
-                    let controller = controller.clone();
-                    move |details| {
-                        controller.scroll_by(details.delta.y * max / travel.max(1.0));
-                    }
-                }),
-            )
-            .left(3.0)
-            .top(top)
-            .into(),
-        );
-        for (top, icon, delta, label) in [
-            (0.0, ControlIcon::ChevronUp, -40.0, "Scroll up"),
-            (height - 15.0, ControlIcon::ChevronDown, 40.0, "Scroll down"),
-        ] {
-            let controller = controller.clone();
-            children.push(
-                Positioned::new(
-                    Button::with_child(Widget::from(
-                        Semantics::new(icon.widget(8.0, MUTED)).label(label),
-                    ))
-                    .style(ButtonStyle {
-                        foreground: Some(Color::rgba(139, 139, 139, 255)),
-                        padding: Some(EdgeInsets::ZERO),
-                        border_radius: Some(0.0),
-                        ..button_style(15.0, 15.0, Color::WHITE)
-                    })
-                    .on_click(move || {
-                        controller.scroll_by(delta);
-                    }),
-                )
-                .top(top)
-                .left(0.0)
-                .into(),
-            );
-        }
-        Container::new()
-            .width(15.0)
-            .height(height)
-            .child(Stack::new(children))
-            .into()
-    });
+// QuickGUI's macOS window uses overlay scrollbars: hidden at rest, revealed on
+// hover, draggable, and taking no layout space. The retained viewport paints
+// and hit-tests them itself, so no scrollbar widgets are built per frame.
+fn overlay_scrollbar(controller: &ScrollController) {
+    let mut style = controller.scrollbar_style();
+    style.width = 7.0;
+    style.thumb_color = Color::rgba(0, 0, 0, 115);
+    controller.set_scrollbar_style(style);
+}
+
+fn scroll_area(controller: &ScrollController, width: f32, height: f32, child: Widget) -> Widget {
     Container::new()
         .width(width)
         .height(height)
-        .child(Stack::new(vec![
-            viewport,
-            Positioned::new(bar).right(0.0).top(0.0).into(),
-        ]))
+        .child(ScrollView::vertical(controller.clone(), child))
         .into()
 }
 
@@ -284,24 +197,20 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     let search = TextEditingController::new();
     let scroll = ScrollController::new();
     let details_scroll = ScrollController::new();
+    overlay_scrollbar(&scroll);
+    overlay_scrollbar(&details_scroll);
     let probe = automation::Probe::new();
-    let scroll_changed = Signal::new(0_u64);
-    let details_changed = Signal::new(0_u64);
     let _scroll_subscription = scroll.add_listener({
-        let changed = scroll_changed.clone();
         let probe = probe.clone();
         move |event| {
             probe.observe_scroll(false, event.metrics.pixels);
-            changed.update(|value| *value += 1);
             false
         }
     });
     let _details_subscription = details_scroll.add_listener({
-        let changed = details_changed.clone();
         let probe = probe.clone();
         move |event| {
             probe.observe_scroll(true, event.metrics.pixels);
-            changed.update(|value| *value += 1);
             false
         }
     });
@@ -345,11 +254,6 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .collect();
                 let pages = matching.len().div_ceil(100).max(1);
                 let current_page = page.get().min(pages - 1);
-                let row_width = if matching.len().min(100) > 7 {
-                    559.0
-                } else {
-                    574.0
-                };
                 let rows: Vec<Widget> = matching
                     .iter()
                     .skip(current_page * 100)
@@ -371,7 +275,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .into(),
                             gap(8.0),
                             Text::new(format!(
-                                "{} · {} · {} · {}",
+                                "{}  ·  {}  ·  {}  ·  {}",
                                 issue.id, issue.project, issue.status, issue.owner
                             ))
                             .style(text_style(11.0, 12.0, FontWeight::W400, MUTED))
@@ -390,18 +294,18 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     Color::rgba(247, 249, 252, 255)
                                 },
                             )),
-                            ..button_style(row_width, 68.0, background)
+                            ..button_style(574.0, 68.0, background)
                         })
                         .on_click(move || {
                             selected.set(index);
                         });
                         ruled(
                             button.into(),
-                            row_width,
+                            574.0,
                             68.0,
                             0.0,
                             67.0,
-                            row_width,
+                            574.0,
                             1.0,
                             Color::rgba(237, 240, 244, 255),
                         )
@@ -430,10 +334,10 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     current.1.clone()
                 };
                 let mut nav = vec![
-                    Container::with_child(text("Orbit", 22.0, 25.333334, FontWeight::W700, INK))
+                    Container::with_child(text("Orbit", 22.0, 30.0, FontWeight::W700, INK))
                         .padding(EdgeInsets::symmetric(12.0, 0.0))
                         .into(),
-                    gap(14.0),
+                    gap(16.0),
                     Container::with_child(text(
                         "Product workspace",
                         12.0,
@@ -443,7 +347,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ))
                     .padding(EdgeInsets::symmetric(12.0, 0.0))
                     .into(),
-                    gap(32.0),
+                    gap(33.0),
                 ];
                 for status in [Filter::All, Filter::Open, Filter::Completed] {
                     let filter = filter.clone();
@@ -474,7 +378,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                                     StateColor::new(background)
                                         .hovered(Color::rgba(232, 235, 241, 255)),
                                 ),
-                                ..button_style(151.0, 40.0, background)
+                                ..button_style(151.0, 42.0, background)
                             })
                             .on_click(move || {
                                 filter.set(status);
@@ -500,7 +404,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let sidebar: Widget = Container::new()
                     .width(176.0)
                     .height(720.0)
-                    .color(Color::rgba(237, 244, 239, 255))
+                    .color(SIDEBAR)
                     .padding(EdgeInsets::only(12.0, 24.0, 13.0, 24.0))
                     .child(column(nav).main_axis_size(MainAxisSize::Max))
                     .into();
@@ -514,7 +418,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .child(between(
                         column(vec![
                             text("Issue inbox", 24.0, 28.0, FontWeight::W700, INK),
-                            gap(6.0),
+                            gap(8.0),
                             text(
                                 format!("{} open · {} completed", 1000 - completed, completed),
                                 12.0,
@@ -526,7 +430,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .into(),
                         TextField::new(search.clone())
                             .placeholder("Search issues, projects, people")
-                            .size(Size::new(270.0, 36.0))
+                            .size(Size::new(270.0, 34.0))
                             .style(input_style(
                                 Color::rgba(248, 249, 251, 255),
                                 EdgeInsets::only(5.0, 1.0, 5.0, 1.0),
@@ -549,7 +453,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .height(48.0)
                     .alignment(Alignment::CENTER)
                     .padding(EdgeInsets::symmetric(20.0, 0.0))
-                    .color(Color::rgba(250, 253, 248, 255))
+                    .color(HEADER)
                     .child(between(
                         text(
                             format!("{} issues", matching.len()),
@@ -562,11 +466,11 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     ))
                     .into();
                 let controls: Vec<Widget> = [
-                    ("Previous", current_page > 0, 72.0),
-                    ("Next", current_page + 1 < pages, 50.0),
+                    ("Previous", current_page > 0),
+                    ("Next", current_page + 1 < pages),
                 ]
                 .into_iter()
-                .map(|(name, enabled, width)| {
+                .map(|(name, enabled)| {
                     let page = page.clone();
                     let scroll = scroll.clone();
                     Button::new(name)
@@ -580,14 +484,18 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                             border: Some(Border::new(
                                 1.0,
                                 if enabled {
-                                    Color::rgba(220, 224, 231, 255)
+                                    CONTROL_BORDER
                                 } else {
                                     Color::rgba(241, 243, 245, 255)
                                 },
                             )),
                             border_radius: Some(6.0),
                             text_style: Some(text_style(12.0, 14.0, FontWeight::W400, INK)),
-                            ..button_style(width, 32.0, Color::WHITE)
+                            // Sized by the label plus 12 px padding, as the source's
+                            // `.control`, so "Previous" and "Next" never wrap.
+                            fixed_size: None,
+                            minimum_size: Some(Size::new(0.0, 32.0)),
+                            ..button_style(0.0, 32.0, Color::WHITE)
                         })
                         .on_click(move || {
                             page.set(if name == "Next" {
@@ -634,14 +542,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                         .into(),
                     );
                 } else {
-                    inbox_children.push(scroll_area(
-                        &scroll,
-                        &scroll_changed,
-                        574.0,
-                        520.0,
-                        574.0 - row_width,
-                        column(rows).into(),
-                    ));
+                    inbox_children.push(scroll_area(&scroll, 574.0, 520.0, column(rows).into()));
                 }
                 inbox_children.push(footer);
                 let inbox: Widget = column(inbox_children).into();
@@ -662,10 +563,10 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })
                     .collect(),
                 )
-                .spacing(12.0);
+                .spacing(16.0);
                 let details_content: Widget = Container::new()
-                    .width(334.0)
-                    .padding(EdgeInsets::all(24.0))
+                    .width(349.0)
+                    .padding(EdgeInsets::only(24.0, 27.0, 24.0, 24.0))
                     .child(column(vec![
                         text(
                             format!("{} / {}", issue.id, issue.project),
@@ -674,9 +575,9 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                             FontWeight::W400,
                             MUTED,
                         ),
-                        gap(14.0),
+                        gap(15.0),
                         text(&issue.title, 21.0, 28.0, FontWeight::W700, INK),
-                        gap(22.0),
+                        gap(25.0),
                         metadata.into(),
                         gap(24.0),
                         label(&issue.description, 13.0, 20.0),
@@ -686,7 +587,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                         ControlThemeScope::new(
                             notes_theme,
                             TextArea::new(notes)
-                                .size(Size::new(280.0, 94.0))
+                                .size(Size::new(295.0, 94.0))
                                 .style(input_style(Color::WHITE, EdgeInsets::all(3.0)))
                                 .on_changed({
                                     let issues = issues.clone();
@@ -708,7 +609,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 FontWeight::W500,
                                 Color::WHITE,
                             )),
-                            ..button_style(286.0, 36.0, BLUE)
+                            ..button_style(301.0, 36.0, BLUE)
                         })
                         .on_click({
                             let issues = issues.clone();
@@ -738,14 +639,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .width(350.0)
                     .height(626.0)
                     .padding(EdgeInsets::only(1.0, 0.0, 0.0, 0.0))
-                    .child(scroll_area(
-                        &details_scroll,
-                        &details_changed,
-                        349.0,
-                        626.0,
-                        15.0,
-                        details_content,
-                    ))
+                    .child(scroll_area(&details_scroll, 349.0, 626.0, details_content))
                     .into();
                 let sidebar = ruled(sidebar, 176.0, 720.0, 175.0, 0.0, 1.0, 720.0, LINE);
                 let toolbar = ruled(toolbar, 924.0, 94.0, 0.0, 93.0, 924.0, 1.0, LINE);

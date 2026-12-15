@@ -88,6 +88,19 @@ are unavailable there. The interaction smoke test can run independently of
 capture. Backend support for transparency/effects remains subject to the
 normal renderer contracts; GL is not forced globally.
 
+## Reproduce (Linux x64)
+
+`run-linux.py` applies the same idle policy with `/proc` counters. It reports
+dirty private memory (`Private_Dirty` + `Swap`), the closest Linux counterpart
+to macOS physical footprint, beside USS, PSS and RSS. Run it on a desktop with
+a GPU driver: under Xvfb with Mesa's software Vulkan (lavapipe), the driver's
+own LLVM and rasterizer memory adds about 300 MB and dominates the result.
+
+```sh
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
+python3 benchmarks/desktop/run-linux.py --executable target/release/issue_tracker
+```
+
 ## Metrics and limitations
 
 Windows private working set counts non-shareable resident pages using `QueryWorkingSet`.

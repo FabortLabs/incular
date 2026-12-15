@@ -18,9 +18,9 @@ this is not a responsive mobile layout.
 | Inbox | 574 px; 48 px header; 68 px rows; 58 px pagination footer |
 | Details | 350 px; 24 px padding; 21/28 heading; metadata; 13/20 description |
 | Notes and action | 100 px textarea; 36 px completion button below the initial fold |
-| Scrollbars | 15 px gutter when needed; wheel, arrow, track, and thumb controls |
+| Scrollbars | Overlay, as QuickGUI's macOS window on quickgui.dev: hidden at rest, shown on hover, draggable, no gutter |
 | Typography | Arial, source sizes/weights/line heights, matching line wraps |
-| Colors | Source light surfaces, separators, muted captions, blue selection/action |
+| Colors | Source palette as quickgui.dev shows it: #f4f5f7 sidebar, #fafbfc list header, #285bd4 selection/action |
 
 Open includes both Open and In progress; Completed includes Done. Search trims
 whitespace and matches ID, title, project and owner. Filters, search and pagination
