@@ -1715,7 +1715,7 @@ impl WgpuRenderer {
                         #[cfg(target_arch = "wasm32")]
                         let _ = index;
                         let origin = glyph_device_origin(run, glyph.offset, glyph_surface);
-                        let Some((entry, fresh)) = resolver.resolve(
+                        let Some((entry, uv, fresh)) = resolver.resolve(
                             glyph.id,
                             glyph_phase(origin),
                             &mut self.frame_pinned_glyph_pages,
@@ -1751,8 +1751,15 @@ impl WgpuRenderer {
                                 stale_pages.push(page);
                             }
                         }
-                        let mut instance =
-                            glyph_instance(run, glyph.offset, entry, &paint, glyph_surface, origin);
+                        let mut instance = glyph_instance(
+                            run,
+                            glyph.offset,
+                            entry,
+                            uv,
+                            &paint,
+                            glyph_surface,
+                            origin,
+                        );
                         instance.set_slot(glyph_slot);
                         append_glyph(batches, clip, clear, entry.page, instance);
                     }

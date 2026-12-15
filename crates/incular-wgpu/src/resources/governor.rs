@@ -146,6 +146,7 @@ impl SharedGpuContext {
         let r = self.inner.resources.lock().expect("shared resource lock");
         let policy = &r.governor;
         let windows = policy.windows.iter().filter_map(|w| w.view.upgrade());
+        let atlas = r.glyph_atlas.memory();
         DeviceCacheUsage {
             configured: policy.clock.limit(),
             available: policy.clock.available(),
@@ -153,7 +154,7 @@ impl SharedGpuContext {
             shared_bytes: [
                 r.image_textures.retained_bytes(),
                 r.gradient_textures.retained_bytes(),
-                PAGE * r.glyph_atlas.live_page_count() as u64,
+                (atlas.normal_bytes + atlas.oversize_bytes) as u64,
                 r.image_pages.iter().map(|p| p.bytes()).sum(),
             ],
             view_bytes: windows.clone().map(|v| v.bytes.load(Relaxed)).sum(),

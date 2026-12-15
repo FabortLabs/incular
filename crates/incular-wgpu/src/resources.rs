@@ -1498,7 +1498,7 @@ impl SharedGpuContext {
                     gradients: HashMap::new(),
                     gradient_textures: SharedTextureCache::new(),
                     gradient_generation: 0,
-                    glyph_atlas: GlyphAtlas::new(),
+                    glyph_atlas: GlyphAtlas::for_shared_renderer(),
                     glyph_pages: Vec::new(),
                     glyph_uploads: crate::glyph_uploads::GlyphUploads::default(),
                     glyph_prune_revision: 0,
@@ -2083,8 +2083,8 @@ impl GlyphRunResolver<'_> {
         )
     }
 
-    /// The placement of `glyph` rasterized at `phase`, and whether this call
-    /// rasterized its mask; `None` for a glyph that has no mask.
+    /// The placement and physical page UVs of `glyph` rasterized at `phase`,
+    /// and whether this call rasterized its mask.
     ///
     /// A placement with pixels pins its page in `protected_pages` before the
     /// next glyph resolves: shared eviction must not reuse a page while an
@@ -2095,7 +2095,7 @@ impl GlyphRunResolver<'_> {
         glyph: u16,
         phase: [u8; 2],
         protected_pages: &mut std::collections::HashSet<u16>,
-    ) -> Option<(AtlasEntry, bool)> {
+    ) -> Option<(AtlasEntry, [f32; 4], bool)> {
         let resources = &mut *self.resources;
         let hits_before = resources.glyph_atlas.cache_hits();
         let raster = resources.glyph_atlas.lookup_prepared(
@@ -2149,7 +2149,11 @@ impl GlyphRunResolver<'_> {
             self.pinned_page = Some(raster.entry.page);
             protected_pages.insert(raster.entry.page);
         }
-        Some((raster.entry, fresh))
+        let uv = resources
+            .glyph_atlas
+            .page_side(raster.entry.page, raster.entry.generation)
+            .map_or([0.; 4], |side| raster.entry.uv_rect_for_side(side));
+        Some((raster.entry, uv, fresh))
     }
 
     /// Prepares the mask of `glyph` at `phase` for a later frame without
@@ -2318,12 +2322,16 @@ impl SharedGpuContext {
             Some(slot) if slot.generation == generation
         );
         if replace {
+            let side = resources
+                .glyph_atlas
+                .page_side(page, generation)
+                .expect("glyph texture requires a live mask placement");
             resources.glyph_pages[usize::from(page)] = Some(SharedGpuAtlasPage {
                 texture: self.inner.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("incular shared glyph atlas page"),
                     size: wgpu::Extent3d {
-                        width: u32::from(ATLAS_PAGE_SIZE),
-                        height: u32::from(ATLAS_PAGE_SIZE),
+                        width: u32::from(side),
+                        height: u32::from(side),
                         depth_or_array_layers: 1,
                     },
                     mip_level_count: 1,
