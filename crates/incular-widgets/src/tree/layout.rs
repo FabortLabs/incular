@@ -2341,14 +2341,27 @@ impl WidgetTree {
     }
 
     pub(super) fn render_world_transform(&self, id: RenderObjectId) -> CoreTransform {
+        self.collect_affine_world_transform::<false>(id)
+            .expect("ordinary affine composition never requests a projective fallback")
+    }
+
+    pub(super) fn focus_affine_world_transform(&self, id: RenderObjectId) -> Option<CoreTransform> {
+        self.collect_affine_world_transform::<true>(id)
+    }
+
+    fn collect_affine_world_transform<const CHECK_PROJECTION: bool>(
+        &self,
+        id: RenderObjectId,
+    ) -> Option<CoreTransform> {
         // The ancestor path, leaf first: on the stack up to `INLINE` deep,
         // since focus geometry asks for every focusable node each layout.
         const INLINE: usize = 64;
         let mut inline = [id; INLINE];
         let mut deeper = Vec::new();
         let mut len = 0;
-        let mut cursor = Some(id);
-        while let Some(current) = cursor {
+        let mut current = id;
+        let mut node = self.render_live(current, "world-transform ancestor must remain live");
+        loop {
             if len < INLINE {
                 inline[len] = current;
             } else {
@@ -2358,9 +2371,14 @@ impl WidgetTree {
             if self.view_space_overlay_roots.contains(&current) {
                 break;
             }
-            cursor = self
-                .render_live(current, "world-transform ancestor must remain live")
-                .parent;
+            let Some(parent) = node.parent else {
+                break;
+            };
+            node = self.render_live(parent, "world-transform ancestor must remain live");
+            if CHECK_PROJECTION && edge_has_projective_paint(node, current, true) {
+                return None;
+            }
+            current = parent;
         }
         // Root first, composed in the same order as before so the result is
         // bit-identical.
@@ -2381,7 +2399,7 @@ impl WidgetTree {
                 world = world.then(self.child_content_transform(current));
             }
         }
-        world
+        Some(world)
     }
     fn inline_child_has_no_paint_placement(
         &self,
@@ -2774,17 +2792,7 @@ impl WidgetTree {
             let Some(node) = self.renders.get(parent.0) else {
                 break;
             };
-            if matches!(
-                node.object.kind(),
-                RenderKind::Transform {
-                    projection: Some(_),
-                    ..
-                }
-            ) || (include_wheels
-                && node
-                    .wheel_state()
-                    .is_some_and(|wheel| wheel.front_facing_children.contains(&render)))
-            {
+            if edge_has_projective_paint(node, render, include_wheels) {
                 return true;
             }
             render = parent;
@@ -4087,4 +4095,21 @@ fn stops_at_relayout_boundary(node: &RenderNode) -> bool {
             | RenderKind::Opacity { .. }
             | RenderKind::RepaintBoundary
     )
+}
+
+fn edge_has_projective_paint(
+    parent: &RenderNode,
+    child: RenderObjectId,
+    include_wheels: bool,
+) -> bool {
+    matches!(
+        parent.object.kind(),
+        RenderKind::Transform {
+            projection: Some(_),
+            ..
+        }
+    ) || (include_wheels
+        && parent
+            .wheel_state()
+            .is_some_and(|wheel| wheel.front_facing_children.contains(&child)))
 }

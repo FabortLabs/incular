@@ -366,6 +366,8 @@ mod flutter350_flow_upstream_parity;
 mod flutter350_flutter_logo_decoration;
 #[path = "flutter350_focus_geometry.rs"]
 mod flutter350_focus_geometry;
+#[path = "focus_geometry_refresh.rs"]
+mod focus_geometry_refresh;
 #[path = "flutter350_force_press.rs"]
 mod flutter350_force_press;
 #[path = "flutter350_form_contracts.rs"]

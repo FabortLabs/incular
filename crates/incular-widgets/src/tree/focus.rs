@@ -578,13 +578,13 @@ impl WidgetTree {
                 continue;
             };
             let render = self.render_live(element.render, "mounted focus render");
-            if self.has_projective_paint_ancestor(element.render, true) {
+            if let Some(world) = self.focus_affine_world_transform(element.render) {
+                node.set_mounted_geometry(render.size, world);
+            } else {
                 node.set_mounted_projective_geometry(
                     render.size,
                     self.render_world_paint_matrix_with_wheel_projection(element.render, true),
                 );
-            } else {
-                node.set_mounted_geometry(render.size, self.render_world_transform(element.render));
             }
         }
     }
