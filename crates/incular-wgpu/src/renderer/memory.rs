@@ -149,6 +149,16 @@ impl WgpuRenderer {
                 .sum(),
             self.instance_uploaded.len() as u64,
         );
+        push(
+            "Batch spares (CPU)",
+            self.batch_scratch.as_ref().map_or(0, |s| s.bytes()) as u64,
+            1,
+        );
+        push(
+            "Upload belt scratch (CPU)",
+            self.uploads.scratch_bytes() as u64,
+            1,
+        );
         sort_largest_first(&mut entries);
         entries
     }
@@ -216,7 +226,9 @@ impl WgpuRenderer {
     /// demand. Returns the nominal bytes released.
     pub fn trim_idle(&mut self) -> usize {
         self.idle_trim_at = None;
-        self.trim_window_scratch() + self.trim_gpu_instances()
+        let released =
+            self.batch_scratch.as_mut().map_or(0, |s| s.trim_idle()) + self.uploads.trim_idle();
+        self.trim_window_scratch() + self.trim_gpu_instances() + released
     }
 
     /// Also used by active-frame budget settlement. Keep GPU streams out
@@ -380,6 +392,7 @@ impl WgpuRenderer {
         self.counters.offscreen_cache_budget_bytes = self.offscreen_budget.bytes();
         self.blur_kernel_cache = Default::default();
         self.uploads = Default::default();
+        self.batch_scratch = Some(Default::default());
         self.instance_staging = Default::default();
         self.instance_uploaded = Default::default();
         self.instance_uploaded_to = Default::default();
@@ -447,6 +460,9 @@ impl WgpuRenderer {
             .chain(&self.instance_staging)
             .map(|d| d.capacity() as u64)
             .sum::<u64>();
+        let buffers = buffers
+            + self.uploads.scratch_bytes() as u64
+            + self.batch_scratch.as_ref().map_or(0, |s| s.bytes()) as u64;
         #[cfg(not(incular_d3d11))]
         let buffers = buffers + self.indirect_glyphs.bytes();
         let bypass = self.gradient_cache.charged_bytes(|entry| {
@@ -510,6 +526,8 @@ impl WgpuRenderer {
             bytes = self.retained_view_bytes();
         }
         if bytes > limit {
+            self.uploads = Default::default();
+            self.batch_scratch = Some(Default::default());
             self.instance_uploaded_to = Default::default();
             self.instance_uploaded = Default::default();
             self.instance_staging = Default::default();

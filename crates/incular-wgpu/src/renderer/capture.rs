@@ -220,7 +220,7 @@ impl WgpuRenderer {
             self.counters.effect_cached_bytes,
             self.counters.effect_chain_cached_bytes,
         );
-        let rasterized = self.raster_layer_image(scene);
+        let rasterized = self.with_batch_scratch(|renderer| renderer.raster_layer_image(scene));
         // Submitted before the clip table and caches are restored, and
         // before the caller can read the image back.
         self.flush_commands();
@@ -344,7 +344,9 @@ impl WgpuRenderer {
         let label = "incular retained boundary image";
         let output = self.create_offscreen_target(width, height, label);
         if !batches.iter().any(batch_reads_destination) {
-            self.render_batches_into(&batches, scale, width, height, &output)?;
+            let result = self.render_batches_into(&batches, scale, width, height, &output);
+            crate::batch_vecs::recycle(batches);
+            result?;
             return Ok(output);
         }
         let mut targets = DestinationTargets {
@@ -354,14 +356,16 @@ impl WgpuRenderer {
             height,
             last_used_frame: self.counters.frames,
         };
-        let (current_first, ..) = self.render_destination_batches(
+        let result = self.render_destination_batches(
             &batches,
             scale,
             width,
             height,
             &mut targets,
             wgpu::Color::TRANSPARENT,
-        )?;
+        );
+        crate::batch_vecs::recycle(batches);
+        let (current_first, ..) = result?;
         if current_first {
             if let Some(second) = targets.second.take() {
                 self.offscreen_target_pool.recycle(second);

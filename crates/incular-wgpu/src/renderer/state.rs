@@ -236,6 +236,9 @@ pub struct WgpuRenderer {
     pub(super) graph: super::frame_graph::FrameGraph,
     /// Small buffer writes waiting for the next submission.
     pub(super) uploads: super::upload_belt::UploadBelt,
+    /// Scoped onto the render thread during lowering, returned before
+    /// budget settlement. None only while a scope is active.
+    pub(super) batch_scratch: Option<crate::batch_vecs::Spares>,
     /// Staging for single composite instances drawn outside a batch list.
     pub(super) composite_upload: Vec<u8>,
     /// When [`Self::trim_idle`] is due: set by every presented frame, taken
@@ -646,6 +649,7 @@ impl WgpuRenderer {
             commands: Default::default(),
             graph: Default::default(),
             uploads: Default::default(),
+            batch_scratch: Some(Default::default()),
             composite_upload: Vec::new(),
             idle_trim_at: None,
             counters: GpuCounters::default(),

@@ -778,10 +778,13 @@ impl WgpuRenderer {
     ) -> Result<FrameOutcome, RendererError> {
         let _recording = self.shared.start_recording();
         let prior = self.counters.frames;
-        #[cfg(all(windows, feature = "dx12"))]
-        let result = self.render_with_native_animation(list, scale_factor);
-        #[cfg(not(all(windows, feature = "dx12")))]
-        let result = self.render_composited(list, scale_factor, None);
+        let result = self.with_batch_scratch(|renderer| {
+            #[cfg(all(windows, feature = "dx12"))]
+            let result = renderer.render_with_native_animation(list, scale_factor);
+            #[cfg(not(all(windows, feature = "dx12")))]
+            let result = renderer.render_composited(list, scale_factor, None);
+            result
+        });
         // Passes a failed frame recorded still run: caches may already
         // name the targets they fill.
         self.flush_commands();
@@ -811,6 +814,17 @@ impl WgpuRenderer {
         }
         Ok(outcome)
     }
+    pub(super) fn with_batch_scratch<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        let Some(scratch) = self.batch_scratch.take() else {
+            // A nested capture on the active renderer uses the same pool.
+            return f(self);
+        };
+        let scope = crate::batch_vecs::ScratchScope::enter(scratch);
+        let result = f(self);
+        self.batch_scratch = Some(scope.finish());
+        result
+    }
+
     pub(super) fn render_composited(
         &mut self,
         list: &DisplayList,
@@ -1210,6 +1224,7 @@ impl WgpuRenderer {
             self.plan_instance_trims();
             self.picture_batches.end_frame(self.counters.frames);
         }
+        self.uploads.presented();
         self.instance_gpu_last = std::mem::take(&mut self.instance_gpu_peak);
         self.idle_trim_at = Some(Instant::now() + IDLE_TRIM_DELAY);
         self.counters.rectangle_instances += rectangles as u64;
