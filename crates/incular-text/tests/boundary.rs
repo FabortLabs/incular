@@ -155,3 +155,84 @@ fn a_host_word_segmenter_replaces_the_built_in_one() {
     // Declining a text falls back to the built-in segmenter.
     assert_eq!(Word.move_beyond("hello world", 0, true), 5);
 }
+
+#[test]
+fn moving_over_separators_preserves_host_calls_even_when_the_host_declines() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    // On the second lookup, the host splits "ab" into separate words.
+    // Reusing the first (fallback) result would incorrectly jump to 4.
+    let calls = Rc::new(Cell::new(0));
+    let count = Rc::clone(&calls);
+    incular_text::set_word_segmenter(move |text| {
+        if text != "x!ab" {
+            return None;
+        }
+        count.set(count.get() + 1);
+        (count.get() == 2).then(|| vec![0, 1, 2, 3, 4])
+    });
+    assert_eq!(Word.move_beyond("x!ab", 1, true), 3);
+    assert_eq!(calls.get(), 2);
+    assert_eq!(Word.move_beyond("x!ab", 2, false), 0);
+    assert_eq!(calls.get(), 4);
+    assert_eq!(Word.at("x!ab", 4), (Some(4), Some(4)));
+    assert_eq!(calls.get(), 6);
+}
+
+#[test]
+fn long_ascii_word_queries_do_not_allocate_a_break_table() {
+    use incular_tests::alloc::allocations_during;
+    use incular_text::{accessibility_word_cursor, word_boundary_at};
+
+    let prefix = "alpha beta ".repeat(2_000);
+    let text = format!("{prefix}ab{}cd", "!".repeat(64));
+    let middle = prefix.len() + 34;
+    let query = || {
+        assert_eq!(word_boundary_at(&text, 2), (0, 5));
+        assert_eq!(Word.move_beyond(&text, middle, false), prefix.len());
+        assert_eq!(Word.move_beyond(&text, middle, true), text.len());
+        assert_eq!(accessibility_word_cursor(&text, 0, true), Some(6));
+        assert_eq!(accessibility_word_cursor(&text, 6, false), Some(0));
+    };
+    query();
+    assert_eq!(allocations_during(query), 0);
+}
+
+#[test]
+fn assistive_word_moves_skip_only_layout_whitespace_and_clamp_multibyte_offsets() {
+    use incular_text::accessibility_word_cursor as cursor;
+
+    let text = "é  !\n😄\tA";
+    let emoji = text.find('😄').unwrap();
+    let last = text.len() - 1;
+    assert_eq!(cursor(text, 1, false), None);
+    assert_eq!(cursor(text, 1, true), Some(4));
+    assert_eq!(cursor(text, 4, true), Some(emoji));
+    assert_eq!(cursor(text, emoji + 2, false), Some(4));
+    assert_eq!(cursor(text, emoji + 2, true), Some(last));
+    assert_eq!(cursor(text, usize::MAX, false), Some(last));
+    assert_eq!(cursor(text, usize::MAX, true), None);
+    assert_eq!(cursor("", 0, false), None);
+    assert_eq!(cursor("", 0, true), None);
+}
+
+#[test]
+fn word_queries_keep_global_offsets_across_restart_and_batch_edges() {
+    use incular_text::{accessibility_word_cursor, word_boundary_at};
+
+    let prefix = "א\u{301} 🇦🇧😺 first ".repeat(8);
+    let first = prefix.len() - "first ".len();
+    let second = prefix.len();
+    for count in [0, 30, 31, 32, 33, 61, 62, 63, 254, 256, 258] {
+        let text = format!("{prefix}second{} end", "!".repeat(count));
+        let end = text.len() - 3;
+        assert_eq!(word_boundary_at(&text, second + 1), (second, second + 6));
+        assert_eq!(word_boundary_at(&text, end), (end, text.len()));
+        assert_eq!(accessibility_word_cursor(&text, second, false), Some(first));
+        assert_eq!(Word.move_beyond(&text, second + 6, true), text.len());
+        assert_eq!(Word.move_beyond(&text, end, false), second);
+        let previous = if count == 0 { second } else { end - 2 };
+        assert_eq!(accessibility_word_cursor(&text, end, false), Some(previous));
+    }
+}
