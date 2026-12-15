@@ -16,6 +16,9 @@ use crate::d3d11 as wgpu;
 /// Writes of at least this many bytes go to the queue at once: copying
 /// them into the belt would cost about what the separate write saves.
 const DIRECT_WRITE_BYTES: usize = 16 * 1024;
+const MAX_RETAINED_RUNS: usize = 256;
+const MAX_RETAINED_BYTES: usize = 1 << 20;
+const IDLE_RETAINED_BYTES: usize = 64 << 10;
 
 /// Bytes waiting to be written at `offset` in `buffer`.
 #[derive(Default)]
@@ -38,11 +41,60 @@ impl Run {
 pub(super) struct UploadBelt {
     runs: Vec<Run>,
     used: usize,
+    /// Most runs a single submission needed since the last presentation.
+    peak: usize,
+    last: usize,
     /// Queue writes made since [`Self::flush`] last reported them.
     writes: u64,
 }
 
 impl UploadBelt {
+    pub(super) fn scratch_bytes(&self) -> usize {
+        self.runs.capacity() * size_of::<Run>()
+            + self
+                .runs
+                .iter()
+                .map(|run| run.bytes.capacity())
+                .sum::<usize>()
+    }
+
+    pub(super) fn presented(&mut self) {
+        self.last = std::mem::take(&mut self.peak);
+    }
+
+    pub(super) fn trim_idle(&mut self) -> usize {
+        if self.used != 0 {
+            return 0;
+        }
+        let before = self.scratch_bytes();
+        if before > IDLE_RETAINED_BYTES {
+            let warm_runs = self.peak.max(self.last).clamp(4, MAX_RETAINED_RUNS);
+            self.cap_spares(warm_runs, IDLE_RETAINED_BYTES);
+        }
+        before - self.scratch_bytes()
+    }
+
+    // Submit first, then trim empty slots. Keep the runs used first on the
+    // next frame; discard outlying allocations once the envelope is spent.
+    fn cap_spares(&mut self, runs: usize, budget: usize) {
+        if self.runs.len() > runs {
+            self.runs.truncate(runs);
+        }
+        if self.runs.capacity() > runs {
+            self.runs.shrink_to_fit();
+        }
+        let mut allowance = budget.saturating_sub(self.runs.capacity() * size_of::<Run>());
+        for run in &mut self.runs {
+            if run.bytes.capacity() > allowance {
+                run.bytes.shrink_to(allowance);
+                if run.bytes.capacity() > allowance {
+                    run.bytes = Vec::new();
+                }
+            }
+            allowance = allowance.saturating_sub(run.bytes.capacity());
+        }
+    }
+
     /// Writes `data` at `offset` in `buffer` before the next submission.
     /// Large writes go straight to the queue, unless a staged run they
     /// overlap would land after them and undo them.
@@ -107,12 +159,49 @@ impl UploadBelt {
     /// made since the last flush, these included.
     pub(super) fn flush(&mut self, queue: &wgpu::Queue) -> u64 {
         let used = std::mem::take(&mut self.used);
+        self.peak = self.peak.max(used);
         for run in &mut self.runs[..used] {
             let buffer = run.buffer.take().expect("a staged run names its buffer");
             queue.write_buffer(&buffer, run.offset, &run.bytes);
             run.bytes.clear();
             run.bytes.shrink_to(super::rendering::STAGING_RETAIN_BYTES);
         }
+        if used != 0
+            && (self.runs.len() > MAX_RETAINED_RUNS || self.scratch_bytes() > MAX_RETAINED_BYTES)
+        {
+            self.cap_spares(MAX_RETAINED_RUNS, MAX_RETAINED_BYTES);
+        }
         std::mem::take(&mut self.writes) + used as u64
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn upload_scratch_envelope_keeps_warm_slots_and_never_trims_staged_writes() {
+        let mut belt = UploadBelt {
+            runs: (0..512)
+                .map(|_| Run {
+                    bytes: Vec::with_capacity(16 * 1024),
+                    ..Run::default()
+                })
+                .collect(),
+            used: 1,
+            ..UploadBelt::default()
+        };
+        let burst = belt.scratch_bytes();
+        assert_eq!(belt.trim_idle(), 0);
+        assert_eq!(belt.scratch_bytes(), burst);
+        belt.used = 0;
+        belt.cap_spares(MAX_RETAINED_RUNS, MAX_RETAINED_BYTES);
+        assert!(belt.scratch_bytes() <= MAX_RETAINED_BYTES);
+        belt.peak = 2;
+        belt.presented();
+        assert!(belt.trim_idle() > 0);
+        assert!(belt.scratch_bytes() <= IDLE_RETAINED_BYTES);
+        assert!(belt.runs[0].bytes.capacity() >= 16 * 1024);
+        assert_eq!(belt.trim_idle(), 0);
     }
 }
