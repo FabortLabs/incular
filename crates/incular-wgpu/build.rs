@@ -108,7 +108,7 @@ fn main() {
     let mut native_bindings = String::new();
     // Every entry point's FXC bytecode, so apps skip runtime compiles.
     #[cfg(feature = "d3d11")]
-    let mut precompiled = String::new();
+    let mut native_test_bindings = String::new();
     for path in paths {
         let base = fs::read_to_string(&path).expect("read built-in shader");
         let name = path
@@ -125,8 +125,21 @@ fn main() {
         if native && !matches!(name, "bootstrap_shader" | "raw_image_mip_shader") {
             let (hlsl, entries) = direct3d_shader(&base);
             fs::write(output.join(format!("{name}.hlsl")), &hlsl).expect("write D3D11 shader");
-            writeln!(native_bindings,r#"pub(crate) const {}: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl"));"#,name.to_ascii_uppercase()).expect("write to String");
+            write_payload(&output, &format!("{name}.hlsl"), hlsl.as_bytes());
+            let mut precompiled = String::new();
             precompile(&output, name, &hlsl, &entries, &mut precompiled);
+            let binding = name.to_ascii_uppercase();
+            writeln!(
+                native_bindings,
+                r#"pub(crate) const {binding}: Shader = Shader::new(
+    include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl.deflate")),
+    &[
+{precompiled}    ],
+);"#
+            )
+            .expect("write D3D11 shader binding");
+            writeln!(native_test_bindings, r#"    ("{name}", {binding}),"#)
+                .expect("write D3D11 test shader binding");
         }
         let source = shader_source::with_soft_clip(name, base, native, web);
         let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|error| {
@@ -154,9 +167,9 @@ fn main() {
     if native {
         writeln!(
             native_bindings,
-            "/// FXC bytecode compiled at build time, by HLSL source and entry point.
-pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
-{precompiled}];"
+            "#[cfg(test)]\n#[allow(dead_code, reason = \"used by the integration tests\")]\npub(crate) const HAS_FXC: bool = {};\n\
+#[cfg(test)]\n#[allow(dead_code, reason = \"used by the integration tests\")]\npub(crate) const ALL_SHADERS: &[(&str, Shader)] = &[\n{native_test_bindings}];",
+            cfg!(windows)
         )
         .expect("write to String");
         fs::write(output.join("d3d11_shaders.rs"), native_bindings)
@@ -178,9 +191,18 @@ pub(crate) const PRECOMPILED: &[(&[u8], &str, &[u8])] = &[
 /// bounds scratch storage and also checks the generated data at load time.
 fn embed(output: &Path, name: &str, module: &naga::Module, bindings: &mut String) {
     let raw = postcard::to_allocvec(module).expect("serialize shader");
+    write_payload(output, &format!("{name}.naga"), &raw);
+    writeln!(
+        bindings,
+        "pub(crate) const {}: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.naga.deflate\"));",
+        name.to_ascii_uppercase()
+    )
+    .expect("write shader binding");
+}
+
+fn write_payload(output: &Path, name: &str, raw: &[u8]) {
     let size = u32::try_from(raw.len()).expect("built-in shader size fits u32");
-    let compressed = miniz_oxide::deflate::compress_to_vec(&raw, 9);
-    // Verify the precise runtime payload, including the compute and image-table modules.
+    let compressed = miniz_oxide::deflate::compress_to_vec(raw, 9);
     assert_eq!(
         miniz_oxide::inflate::decompress_to_vec_with_limit(&compressed, raw.len())
             .expect("inflate generated shader"),
@@ -190,13 +212,8 @@ fn embed(output: &Path, name: &str, module: &naga::Module, bindings: &mut String
     let mut payload = Vec::with_capacity(4 + compressed.len());
     payload.extend_from_slice(&size.to_le_bytes());
     payload.extend_from_slice(&compressed);
-    fs::write(output.join(format!("{name}.naga.deflate")), payload).expect("write compressed IR");
-    writeln!(
-        bindings,
-        "pub(crate) const {}: &[u8] = include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{name}.naga.deflate\"));",
-        name.to_ascii_uppercase()
-    )
-    .expect("write shader binding");
+    fs::write(output.join(format!("{name}.deflate")), payload)
+        .expect("write compressed shader payload");
 }
 
 /// The Shader Model 5 HLSL of `source`, and each entry point with whether
@@ -255,16 +272,16 @@ fn precompile(
 ) {
     #[cfg(windows)]
     for (entry, vertex) in entries {
-        let profile = if *vertex { c"vs_5_0" } else { c"ps_5_0" };
+        let profile = if *vertex { "vs_5_0" } else { "ps_5_0" };
+        let fxc_profile = std::ffi::CString::new(profile).expect("shader profile");
         let entry_name = std::ffi::CString::new(entry.as_str()).expect("entry point name");
-        let code = fxc::compile(hlsl.as_bytes(), &entry_name, profile)
+        let code = fxc::compile(hlsl.as_bytes(), &entry_name, &fxc_profile)
             .unwrap_or_else(|error| panic!("{name}::{entry}: {error}"));
         let file = format!("{name}.{entry}.dxbc");
         fs::write(output.join(&file), code).expect("write D3D11 bytecode");
         writeln!(
             table,
-            r#"    ({}, "{entry}", include_bytes!(concat!(env!("OUT_DIR"), "/{file}"))),"#,
-            name.to_ascii_uppercase()
+            r#"        (c"{entry}", c"{profile}", include_bytes!(concat!(env!("OUT_DIR"), "/{file}"))),"#
         )
         .expect("write to String");
     }

@@ -4,6 +4,14 @@ use std::path::Path;
 #[path = "../src/built_in_shaders.rs"]
 mod built_in_shaders;
 
+#[cfg(incular_d3d11)]
+#[allow(
+    dead_code,
+    reason = "the integration test reads shader records through ALL_SHADERS"
+)]
+#[path = "../src/d3d11/shaders.rs"]
+mod native_shaders;
+
 #[allow(dead_code, reason = "shader_source reads only the slot table binding")]
 #[path = "../src/bind_layouts.rs"]
 mod bind_layouts;
@@ -171,7 +179,14 @@ fn validate_shader_model_5(stem: &str, module: &naga::Module) {
     use windows::{Win32::Graphics::Direct3D::Fxc::D3DCompile, core::PCSTR};
 
     let path = Path::new(env!("OUT_DIR")).join(format!("{stem}.hlsl"));
-    let source = std::fs::read(path).unwrap();
+    let original = std::fs::read(path).unwrap();
+    let shader = native_shaders::ALL_SHADERS
+        .iter()
+        .find(|(name, _)| *name == stem)
+        .unwrap_or_else(|| panic!("missing native shader record: {stem}"))
+        .1;
+    let source = shader.source();
+    assert_eq!(source, original, "{stem}: FXC fallback source changed");
     for entry in &module.entry_points {
         let profile = match entry.stage {
             naga::ShaderStage::Vertex => c"vs_5_0",
@@ -213,10 +228,27 @@ fn validate_shader_model_5(stem: &str, module: &naga::Module) {
             });
             panic!("{stem}.{}: {error} {message:?}", entry.name);
         }
-        assert!(
-            bytecode.is_some(),
-            "{stem}.{} returned no bytecode",
+        let bytecode = bytecode.expect("successful FXC compile returns bytecode");
+        let embedded = shader.precompiled(&name, profile);
+        assert_eq!(
+            embedded.is_some(),
+            native_shaders::HAS_FXC,
+            "{stem}.{}: shader must include its FXC artifact exactly when built on Windows",
             entry.name
         );
+        if let Some(embedded) = embedded {
+            // SAFETY: the COM blob owns the bytes for the duration of the comparison.
+            let bytes = unsafe {
+                std::slice::from_raw_parts(
+                    bytecode.GetBufferPointer().cast::<u8>(),
+                    bytecode.GetBufferSize(),
+                )
+            };
+            assert!(
+                bytes == embedded,
+                "{stem}.{}: precompiled vs fallback FXC mismatch",
+                entry.name
+            );
+        }
     }
 }
