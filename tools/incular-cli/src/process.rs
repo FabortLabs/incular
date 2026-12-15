@@ -1,37 +1,49 @@
-//! Running external tools with readable failures.
+//! Running external tools, and writing generated files, with readable
+//! failures.
 
+use anyhow::{Context, Result, bail};
 use std::{
-    path::{Path, PathBuf},
+    fs,
+    path::Path,
     process::{Command, Output},
 };
 
-/// Runs `command`, streaming its output, and fails with its exit status.
-pub(crate) fn run(command: &mut Command) -> Result<(), String> {
+/// Runs `command` with inherited output and fails on a bad exit status.
+pub fn run(command: &mut Command) -> Result<()> {
     let status = command
         .status()
-        .map_err(|error| format!("cannot start {}: {error}", describe(command)))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{} failed with {status}", describe(command)))
+        .with_context(|| format!("cannot start {}", describe(command)))?;
+    if !status.success() {
+        bail!("{} failed with {status}", describe(command));
     }
+    Ok(())
 }
 
 /// Runs `command` and returns its captured output, failing on a bad status.
-pub(crate) fn output(command: &mut Command) -> Result<Output, String> {
+pub fn output(command: &mut Command) -> Result<Output> {
     let output = command
         .output()
-        .map_err(|error| format!("cannot start {}: {error}", describe(command)))?;
-    if output.status.success() {
-        Ok(output)
-    } else {
-        Err(format!(
+        .with_context(|| format!("cannot start {}", describe(command)))?;
+    if !output.status.success() {
+        bail!(
             "{} failed with {}:\n{}",
             describe(command),
             output.status,
-            String::from_utf8_lossy(&output.stderr)
-        ))
+            String::from_utf8_lossy(&output.stderr).trim_end()
+        );
     }
+    Ok(output)
+}
+
+/// The command's captured standard output as text, or `None` when it can't
+/// start or fails. For probes, such as `java -version` in `doctor`.
+#[must_use]
+pub fn probe(command: &mut Command) -> Option<String> {
+    let output = command
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    Some(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 fn describe(command: &Command) -> String {
@@ -43,70 +55,55 @@ fn describe(command: &Command) -> String {
     text
 }
 
-/// The Cargo workspace or package metadata, including dependencies.
-///
-/// Resolves with every feature enabled: apps usually make the mobile shell
-/// a non-default feature (`mobile = ["incular/mobile"]` beside a default
-/// `desktop`), and the shell's package must still be found.
-pub(crate) fn cargo_metadata() -> Result<serde_json::Value, String> {
-    let output = output(Command::new("cargo").args([
-        "metadata",
-        "--format-version",
-        "1",
-        "--all-features",
-    ]))?;
-    serde_json::from_slice(&output.stdout).map_err(|error| format!("bad cargo metadata: {error}"))
-}
-
-/// The directory holding `package`'s `Cargo.toml`, found through Cargo so
-/// registry and path dependencies both work.
-pub(crate) fn package_dir(metadata: &serde_json::Value, package: &str) -> Result<PathBuf, String> {
-    metadata["packages"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|candidate| candidate["name"] == package)
-        .and_then(|candidate| candidate["manifest_path"].as_str())
-        .and_then(|manifest| Path::new(manifest).parent().map(Path::to_path_buf))
-        .ok_or_else(|| {
-            format!("{package} is not in the dependency graph; enable incular's `mobile` feature")
-        })
-}
-
-/// The resolved version of `package`, when it is in the dependency graph.
-pub(crate) fn package_version(metadata: &serde_json::Value, package: &str) -> Option<String> {
-    metadata["packages"]
-        .as_array()?
-        .iter()
-        .find(|candidate| candidate["name"] == package)?["version"]
-        .as_str()
-        .map(str::to_owned)
-}
-
-/// The Cargo target directory.
-pub(crate) fn target_dir(metadata: &serde_json::Value) -> PathBuf {
-    metadata["target_directory"]
-        .as_str()
-        .map_or_else(|| PathBuf::from("target"), PathBuf::from)
-}
-
-/// Writes `contents` to `path`, creating parent directories.
-pub(crate) fn write(path: &Path, contents: impl AsRef<[u8]>) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+/// Writes `contents` to `path`, creating parent directories, unless the file
+/// already holds exactly that. Untouched files keep their timestamps, so
+/// Gradle and Xcode stay incremental across builds.
+pub fn write_if_changed(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
+    let contents = contents.as_ref();
+    if fs::read(path).is_ok_and(|existing| existing == contents) {
+        return Ok(());
     }
-    std::fs::write(path, contents)
-        .map_err(|error| format!("cannot write {}: {error}", path.display()))
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    fs::write(path, contents).with_context(|| format!("cannot write {}", path.display()))
+}
+
+/// Copies `from` to `to` unless `to` is already a copy at least as new.
+/// Comparing length and modification time avoids reading native libraries
+/// that are tens of megabytes.
+pub fn copy_if_changed(from: &Path, to: &Path) -> Result<()> {
+    let source = fs::metadata(from).with_context(|| format!("cannot read {}", from.display()))?;
+    let current = fs::metadata(to).ok().is_some_and(|destination| {
+        destination.len() == source.len()
+            && matches!(
+                (destination.modified(), source.modified()),
+                (Ok(copied), Ok(built)) if copied >= built
+            )
+    });
+    if current {
+        return Ok(());
+    }
+    if let Some(parent) = to.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("cannot create {}", parent.display()))?;
+    }
+    fs::copy(from, to)
+        .map(drop)
+        .with_context(|| format!("cannot copy {} to {}", from.display(), to.display()))
 }
 
 /// Forward slashes, which Gradle scripts and plists accept on every host.
-pub(crate) fn portable(path: &Path) -> String {
+#[must_use]
+pub fn portable(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// A reverse-DNS-safe identifier segment.
-pub(crate) fn identifier(name: &str) -> String {
+/// A reverse-DNS-safe identifier segment: lowercase ASCII letters, digits
+/// and `_`, not starting with a digit.
+#[must_use]
+pub fn identifier(name: &str) -> String {
     let mut segment: String = name
         .chars()
         .map(|character| {
@@ -117,8 +114,41 @@ pub(crate) fn identifier(name: &str) -> String {
             }
         })
         .collect();
-    if segment.starts_with(|character: char| character.is_ascii_digit()) {
+    if segment.is_empty() || segment.starts_with(|character: char| character.is_ascii_digit()) {
         segment.insert(0, 'x');
     }
     segment
+}
+
+/// `text` escaped for XML character data and attribute values.
+#[must_use]
+pub fn xml_escape(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&apos;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
+/// `text` escaped for a Kotlin (Gradle script) string literal.
+#[must_use]
+pub fn kotlin_string(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '\\' | '"' | '$' => {
+                escaped.push('\\');
+                escaped.push(character);
+            }
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }

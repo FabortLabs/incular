@@ -7,9 +7,9 @@ Usage:
     python scripts/screenshots.py linux|windows|macos [--build-only]
     python scripts/screenshots.py android --examples counter,scroll
 
-Android and iOS go through the `incular` CLI (tools/incular-cli): `incular
-build|run <platform> --example <name>`, which needs a booted emulator or
-simulator to run. Desktop platforms build the examples with Cargo, run each on
+Android and iOS go through `cargo incular` (tools/incular-cli): `cargo-incular
+build|run <platform> -p incular --example <name>`, which needs a booted
+emulator or simulator to run. Desktop platforms build the examples with Cargo, run each on
 this machine and capture only that example's window: `xdotool` and
 ImageMagick's `import` on the X display in `$DISPLAY` (Xvfb in CI) for Linux,
 `PrintWindow` from PowerShell on Windows, `screencapture -l` on macOS (which
@@ -226,7 +226,7 @@ def target_directory() -> str:
 def build_cli() -> Path:
     subprocess.check_call(["cargo", "build", "-p", "incular-cli", "--locked"], cwd=ROOT)
     suffix = ".exe" if os.name == "nt" else ""
-    return Path(target_directory()) / "debug" / f"incular{suffix}"
+    return Path(target_directory()) / "debug" / f"cargo-incular{suffix}"
 
 
 @functools.cache
@@ -343,7 +343,7 @@ def main() -> int:
             command = None
         else:
             command = [str(cli), "build" if args.build_only else "run", args.platform]
-            command += ["--example", name, "--features", features]
+            command += ["-p", "incular", "--example", name, "--features", features]
             if args.release:
                 command.append("--release")
             if args.platform == "android":

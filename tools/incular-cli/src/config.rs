@@ -1,0 +1,383 @@
+//! `Incular.toml`: the app's name, id, version and native settings. It sits
+//! next to the app package's `Cargo.toml` (see `system-design/MOBILE.md`
+//! §14).
+//!
+//! The file is parsed into raw, all-optional sections, then resolved against
+//! the package (its name and version fill the gaps) and validated, so an
+//! [`AppConfig`] always holds values every platform accepts.
+
+use anyhow::{Context, Result, bail};
+use clap::ValueEnum;
+use serde::Deserialize;
+use std::{collections::BTreeMap, fmt, path::Path};
+
+/// The configuration file's name.
+pub const FILE_NAME: &str = "Incular.toml";
+/// The oldest Android API level the Incular shell runs on (Android 8.0).
+pub const MIN_ANDROID_SDK: u32 = 26;
+/// The oldest iOS release Incular supports.
+pub const MIN_IOS_VERSION: (u32, u32) = (16, 0);
+/// Android caps `versionCode` here.
+const MAX_ANDROID_VERSION_CODE: u32 = 2_100_000_000;
+
+/// An Android ABI, as Gradle's `jniLibs` directories name it.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, ValueEnum)]
+pub enum Abi {
+    #[serde(rename = "arm64-v8a")]
+    #[value(name = "arm64-v8a")]
+    Arm64V8a,
+    #[serde(rename = "x86_64")]
+    #[value(name = "x86_64")]
+    X86_64,
+    #[serde(rename = "armeabi-v7a")]
+    #[value(name = "armeabi-v7a")]
+    ArmeabiV7a,
+}
+
+impl Abi {
+    /// Devices and emulators: 64-bit ARM phones and x86_64 emulators.
+    pub const DEFAULT: [Self; 2] = [Self::Arm64V8a, Self::X86_64];
+
+    /// Gradle's directory name, also what `ro.product.cpu.abilist` reports.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Arm64V8a => "arm64-v8a",
+            Self::X86_64 => "x86_64",
+            Self::ArmeabiV7a => "armeabi-v7a",
+        }
+    }
+
+    /// The ABI Android reports under `name`, when Incular builds for it.
+    #[must_use]
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::value_variants()
+            .iter()
+            .copied()
+            .find(|abi| abi.name() == name)
+    }
+
+    /// The Rust target triple.
+    #[must_use]
+    pub const fn triple(self) -> &'static str {
+        match self {
+            Self::Arm64V8a => "aarch64-linux-android",
+            Self::X86_64 => "x86_64-linux-android",
+            Self::ArmeabiV7a => "armv7-linux-androideabi",
+        }
+    }
+
+    /// The NDK's clang wrapper prefix, which differs from the triple on
+    /// 32-bit ARM.
+    #[must_use]
+    pub const fn clang_prefix(self) -> &'static str {
+        match self {
+            Self::ArmeabiV7a => "armv7a-linux-androideabi",
+            other => other.triple(),
+        }
+    }
+}
+
+impl fmt::Display for Abi {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.name())
+    }
+}
+
+/// An `Info.plist` value set in `[ios.info]`.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum PlistValue {
+    String(String),
+    Bool(bool),
+    Integer(i64),
+    Array(Vec<String>),
+}
+
+/// `Incular.toml` as written: every key optional.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RawConfig {
+    app: RawApp,
+    build: RawBuild,
+    android: RawAndroid,
+    ios: RawIos,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawApp {
+    name: Option<String>,
+    id: Option<String>,
+    version: Option<String>,
+    build: Option<u32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct RawBuild {
+    bin: Option<String>,
+    mobile_features: Option<Vec<String>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct RawAndroid {
+    min_sdk: Option<u32>,
+    abis: Option<Vec<Abi>>,
+    permissions: Vec<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+struct RawIos {
+    deployment_target: Option<String>,
+    info: BTreeMap<String, PlistValue>,
+}
+
+impl RawConfig {
+    /// Reads `dir/Incular.toml`; `None` when the file doesn't exist.
+    pub fn load(dir: &Path) -> Result<Option<Self>> {
+        let path = dir.join(FILE_NAME);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => {
+                return Err(error).with_context(|| format!("cannot read {}", path.display()));
+            }
+        };
+        Self::parse(&text)
+            .map(Some)
+            .with_context(|| format!("in {}", path.display()))
+    }
+
+    /// Parses the file's text.
+    pub fn parse(text: &str) -> Result<Self> {
+        Ok(toml::from_str(text)?)
+    }
+
+    /// The binary named in `[build] bin`, if any.
+    #[must_use]
+    pub fn bin(&self) -> Option<&str> {
+        self.build.bin.as_deref()
+    }
+}
+
+/// What the package says, for the keys `Incular.toml` leaves out.
+#[derive(Clone, Copy, Debug)]
+pub struct Defaults<'a> {
+    /// The binary or example name: the default display name, and the last
+    /// segment of the default id.
+    pub target: &'a str,
+    /// The package version: the default app version.
+    pub version: &'a str,
+    /// Whether the package has a `mobile` feature, the default mobile
+    /// feature set.
+    pub has_mobile_feature: bool,
+}
+
+/// A validated app configuration.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppConfig {
+    /// Shown under the app icon.
+    pub name: String,
+    /// Reverse-DNS id: the Android `applicationId`; iOS uses
+    /// [`AppConfig::ios_bundle_id`].
+    pub id: String,
+    /// `versionName` / `CFBundleShortVersionString`.
+    pub version: String,
+    /// `versionCode` / `CFBundleVersion`.
+    pub build: u32,
+    /// Cargo features of Android and iOS builds, which turn default features
+    /// off.
+    pub mobile_features: Vec<String>,
+    pub android: AndroidConfig,
+    pub ios: IosConfig,
+}
+
+/// `[android]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct AndroidConfig {
+    pub min_sdk: u32,
+    /// What `cargo incular build android` packages.
+    pub abis: Vec<Abi>,
+    /// `<uses-permission>`s beyond `INTERNET`, which every app gets.
+    pub permissions: Vec<String>,
+}
+
+/// `[ios]`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct IosConfig {
+    pub deployment_target: String,
+    /// Entries added to (or replacing) the generated `Info.plist`'s.
+    pub info: BTreeMap<String, PlistValue>,
+}
+
+impl AppConfig {
+    /// Fills `raw`'s gaps from the package and validates the result.
+    /// `explicit` is whether the values came from an `Incular.toml`, which
+    /// must name the app's id: an app shipped with a made-up id can't be
+    /// updated in a store later.
+    pub fn resolve(raw: RawConfig, defaults: Defaults<'_>, explicit: bool) -> Result<Self> {
+        let RawConfig {
+            app,
+            build,
+            android,
+            ios,
+        } = raw;
+        let id = match app.id {
+            Some(id) => id,
+            None if explicit => bail!(
+                "app.id is missing: add an id like id = \"com.example.{}\" under [app]",
+                crate::process::identifier(defaults.target)
+            ),
+            None => format!(
+                "dev.incular.apps.{}",
+                crate::process::identifier(defaults.target)
+            ),
+        };
+        let mobile_features = build.mobile_features.unwrap_or_else(|| {
+            if defaults.has_mobile_feature {
+                vec!["mobile".to_owned()]
+            } else {
+                Vec::new()
+            }
+        });
+        let config = Self {
+            name: app.name.unwrap_or_else(|| defaults.target.to_owned()),
+            id,
+            version: app.version.unwrap_or_else(|| defaults.version.to_owned()),
+            build: app.build.unwrap_or(1),
+            mobile_features,
+            android: AndroidConfig {
+                min_sdk: android.min_sdk.unwrap_or(MIN_ANDROID_SDK),
+                abis: android.abis.unwrap_or_else(|| Abi::DEFAULT.to_vec()),
+                permissions: android.permissions,
+            },
+            ios: IosConfig {
+                deployment_target: ios
+                    .deployment_target
+                    .unwrap_or_else(|| format!("{}.{}", MIN_IOS_VERSION.0, MIN_IOS_VERSION.1)),
+                info: ios.info,
+            },
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// The iOS bundle id: `id` with each `_` as `-`, since bundle ids can't
+    /// hold `_`. Ids can't hold `-`, so two ids never map to one bundle id.
+    #[must_use]
+    pub fn ios_bundle_id(&self) -> String {
+        self.id.replace('_', "-")
+    }
+
+    fn validate(&self) -> Result<()> {
+        if self.name.trim().is_empty() || self.name.chars().any(char::is_control) {
+            bail!(
+                "app.name {:?} must be non-empty text on one line",
+                self.name
+            );
+        }
+        check_app_id(&self.id)?;
+        check_version(&self.version)?;
+        if !(1..=MAX_ANDROID_VERSION_CODE).contains(&self.build) {
+            bail!(
+                "app.build is {}; use 1 to {MAX_ANDROID_VERSION_CODE}",
+                self.build
+            );
+        }
+        if let Some(feature) = self
+            .mobile_features
+            .iter()
+            .find(|feature| !is_word(feature, "-_/"))
+        {
+            bail!("build.mobile-features: {feature:?} is not a Cargo feature name");
+        }
+        if self.android.min_sdk < MIN_ANDROID_SDK {
+            bail!(
+                "android.min-sdk is {}, but Incular needs {MIN_ANDROID_SDK} (Android 8.0) or newer",
+                self.android.min_sdk
+            );
+        }
+        let mut abis = self.android.abis.clone();
+        abis.sort_unstable();
+        abis.dedup();
+        if abis.is_empty() || abis.len() != self.android.abis.len() {
+            bail!("android.abis must list each ABI once, and at least one");
+        }
+        if let Some(permission) = self
+            .android
+            .permissions
+            .iter()
+            .find(|permission| !is_word(permission, "._") || !permission.contains('.'))
+        {
+            bail!(
+                "android.permissions: {permission:?} is not a permission name like \
+                 \"android.permission.CAMERA\""
+            );
+        }
+        if parse_os_version(&self.ios.deployment_target)
+            .is_none_or(|version| version < MIN_IOS_VERSION)
+        {
+            bail!(
+                "ios.deployment-target is {:?}; use \"{}.{}\" or newer",
+                self.ios.deployment_target,
+                MIN_IOS_VERSION.0,
+                MIN_IOS_VERSION.1
+            );
+        }
+        if let Some(key) = self.ios.info.keys().find(|key| !is_word(key, "_.-")) {
+            bail!("ios.info: {key:?} is not an Info.plist key like \"NSCameraUsageDescription\"");
+        }
+        Ok(())
+    }
+}
+
+/// Non-empty ASCII letters and digits, plus the characters in `extra`.
+fn is_word(text: &str, extra: &str) -> bool {
+    !text.is_empty()
+        && text
+            .chars()
+            .all(|character| character.is_ascii_alphanumeric() || extra.contains(character))
+}
+
+/// A valid id on both platforms: two or more dot-separated parts, each a
+/// letter followed by letters, digits or `_` (Android's rule; iOS gets each
+/// `_` as `-`).
+pub fn check_app_id(id: &str) -> Result<()> {
+    let part_ok = |part: &str| {
+        part.starts_with(|character: char| character.is_ascii_alphabetic()) && is_word(part, "_")
+    };
+    if id.split('.').count() < 2 || !id.split('.').all(part_ok) {
+        bail!(
+            "app.id {id:?} is not an app id: use reverse-DNS form like \"com.example.my_app\" \
+             (letters, digits and _, each part starting with a letter)"
+        );
+    }
+    Ok(())
+}
+
+/// One to three dot-separated numbers, which both stores accept as a
+/// version name.
+fn check_version(version: &str) -> Result<()> {
+    let parts = version.split('.').count();
+    let numeric = version
+        .split('.')
+        .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
+    if !(1..=3).contains(&parts) || !numeric {
+        bail!(
+            "app.version {version:?} must be one to three numbers like \"1.2.0\"; set app.version \
+             in Incular.toml when the package version has a pre-release or build suffix"
+        );
+    }
+    Ok(())
+}
+
+/// `major.minor` (or `major`) as numbers.
+fn parse_os_version(version: &str) -> Option<(u32, u32)> {
+    let mut parts = version.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next().map_or(Some(0), |minor| minor.parse().ok())?;
+    parts.next().is_none().then_some((major, minor))
+}

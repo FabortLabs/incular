@@ -4,20 +4,37 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
-description = "Builds, installs and screenshots Incular apps on Android and iOS"
+description = "Create, build and run Incular apps on desktop, Android and iOS: `cargo incular new`, `cargo incular run android`"
 publish = true
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
+keywords = ["incular", "gui", "android", "ios", "cargo-subcommand"]
+categories = ["command-line-utilities", "development-tools::build-utils"]
 include = ["src/**", "README.md", "LICENSE"]
 
 [lints]
 workspace = true
 
+# The library holds the command's implementation so its tests can reach it;
+# it is not an API for other crates. The binary is `cargo-incular`, so Cargo
+# runs it as `cargo incular`.
+[lib]
+path = "src/lib.rs"
+doctest = false
+
 [[bin]]
-name = "incular"
+name = "cargo-incular"
 path = "src/main.rs"
 doc = false
+test = false
 
 [dependencies]
+anyhow = { workspace = true }
+clap = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
+toml = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

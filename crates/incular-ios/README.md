@@ -13,7 +13,7 @@ iOS platform integration for Incular.
 - `incular::run` calls `run_application`, which starts `UIApplicationMain`
   with Rust-defined `IncularAppDelegate` and `IncularSceneDelegate` classes.
   The bundle's `Info.plist` must name `IncularSceneDelegate` in its scene
-  manifest; the `incular` CLI generates one.
+  manifest; `cargo incular` generates one.
 - `IncularView` is backed by a `CAMetalLayer`, drives an
   `incular_mobile::MobileEngine` from `CADisplayLink`, and forwards touches,
   safe-area insets and scene lifecycle.

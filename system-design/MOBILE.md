@@ -52,7 +52,7 @@ Non-goals for this spec:
 | Permissions | Declared once as portable capabilities with a user-facing reason; the CLI generates manifest entries, `Info.plist` usage strings, entitlements and the privacy manifest; a runtime API requests them and refuses undeclared ones with a typed error. | §12 |
 | Native projects | Generated into `target/incular/<platform>/` on every build, never hand-edited. Overrides live in `platform/android/` and `platform/ios/` overlays that are merged in. | §14.3 |
 | Package managers | Gradle with Maven dependencies on Android; Swift Package Manager only on iOS (no CocoaPods). | §15 |
-| Build tool | New `incular` CLI (`tools/incular-cli`): `create`, `doctor`, `run`, `build`, `devices`, `logs`. | §15 |
+| Build tool | `cargo incular` (`tools/incular-cli`): `new`, `doctor`, `run`, `build` today; `devices`, `logs` planned. | §15 |
 | Minimum OS | Android 8.0 (API 26); iOS 16. | §15.4 |
 
 ## 3. Hosting model
@@ -110,7 +110,7 @@ android / ios -> mobile
 | `incular-mobile` (new) | The mobile embedder state machine shared by Android and iOS: engine and view registry, lifecycle mapping, vsync-driven frame pump, touch/stylus normalization, text-input client protocol, insets and keyboard animation, permission broker, plugin registry, platform-view bookkeeping, panic containment at the FFI boundary. Portable Rust, testable on the host machine. |
 | `incular-android` | JNI entry points and the Kotlin library under `crates/incular-android/android/`; `ANativeWindow` surfaces; Choreographer vsync; `AAssetManager` asset bundle; logcat; Android services (clipboard, haptics, share, URL launch, permissions, insets). Keeps the existing `AndroidAccessibilityAdapter`. |
 | `incular-ios` | The C ABI used by the Swift package under `crates/incular-ios/apple/`; `CAMetalLayer` surfaces; `CADisplayLink`; `UIScene` lifecycle; `os_log`; iOS services. Keeps the existing `IosAccessibilityAdapter`. |
-| `incular-cli` (new tool, `tools/incular-cli`, binary `incular`) | Project creation, configuration validation, native project generation, Rust cross-compilation, Gradle/Xcode invocation, device deployment, logs. Not a library dependency of apps. |
+| `incular-cli` (tool, `tools/incular-cli`, binary `cargo-incular`, run as `cargo incular`) | Project creation, configuration validation, native project generation, Rust cross-compilation, Gradle/Xcode invocation, device deployment, logs. Not a library dependency of apps. |
 
 The extraction of `incular-host` is the first piece of work (phase 0) and is
 worth doing on its own: it makes the Winit dependency a thin shell and lets
@@ -882,6 +882,12 @@ my_app/
 
 ### 14.2 `Incular.toml` schema (initial)
 
+`cargo incular` reads a first subset today: `[app]` `name`, `id`, `version`
+and `build`; `[build]` `bin` and `mobile-features`; `[android]` `min-sdk`,
+`abis` and `permissions`; `[ios]` `deployment-target` and `info` (raw
+`Info.plist` entries until `[permissions]` exists). Unknown keys are errors.
+The rest of this section is the plan.
+
 ```toml
 [app]
 id = "com.example.notes"
@@ -936,7 +942,13 @@ merger and a plist merge are both well-defined). `incular eject` copies the
 generated projects into `platform/` for teams that want full control and
 accept owning upgrades.
 
-## 15. Tooling: the `incular` CLI
+## 15. Tooling: `cargo incular`
+
+The tool is a Cargo subcommand, `cargo incular` (crate `incular-cli`, binary `cargo-incular`), so
+it installs and runs like other Cargo tools. Implemented today: `new`,
+`doctor`, `build desktop|android|ios` and `run desktop|android|ios` (desktop
+debug runs go through `dx serve --hot-patch` when available). The table keeps
+the planned names; `create` shipped as `new`.
 
 ### 15.1 Commands
 

@@ -26,7 +26,7 @@ path = "src/lib.rs"
 [features]
 # Initializes rustls-platform-verifier with the app context at startup, so
 # HTTPS clients that verify through it (reqwest's default `rustls` backend)
-# work without app code. `incular build android` adds its Kotlin component.
+# work without app code. `cargo incular build android` adds its Kotlin component.
 platform-verifier = ["dep:jni", "dep:rustls-platform-verifier"]
 
 [dependencies]
