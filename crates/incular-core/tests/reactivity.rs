@@ -230,3 +230,64 @@ fn untracked_reads_skip_the_enclosing_collector_until_the_guard_drops() {
     assert!(source.track());
     assert_eq!(seen.get(), 2, "the outer collector is back");
 }
+
+#[test]
+fn active_guard_keeps_only_its_consumer_alive_after_context_drop() {
+    use incular_core::ConsumerId;
+
+    let build = BuildContext::new();
+    let render = build.for_related_consumer(ConsumerId::new());
+    let build_input = DependencySource::default();
+    let render_input = DependencySource::default();
+    render.build(|_| render_input.track());
+
+    let released = Rc::new(());
+    let tracker_alive = Rc::downgrade(&released);
+    build.install_dirty_notifier(move || {
+        std::hint::black_box(&released);
+    });
+
+    let guard = build.enter();
+    drop(build);
+    build_input.track();
+    assert_eq!(build_input.subscriber_count(), 1);
+    drop(render);
+    assert_eq!(render_input.subscriber_count(), 0);
+    assert!(tracker_alive.upgrade().is_some());
+
+    drop(guard);
+    assert_eq!(build_input.subscriber_count(), 0);
+    assert!(tracker_alive.upgrade().is_none());
+}
+
+#[test]
+fn environment_values_drop_before_dirty_notifier_captures() {
+    struct Capture {
+        order: Rc<RefCell<Vec<&'static str>>>,
+        label: &'static str,
+    }
+
+    impl Drop for Capture {
+        fn drop(&mut self) {
+            self.order.borrow_mut().push(self.label);
+        }
+    }
+
+    let order = Rc::new(RefCell::new(Vec::new()));
+    let context = BuildContext::new();
+    let notifier = Capture {
+        order: order.clone(),
+        label: "notifier",
+    };
+    context.install_dirty_notifier(move || {
+        std::hint::black_box(&notifier);
+    });
+    let scope = context.provide(Capture {
+        order: order.clone(),
+        label: "environment",
+    });
+    drop(context);
+    assert!(order.borrow().is_empty());
+    drop(scope);
+    assert_eq!(*order.borrow(), ["environment", "notifier"]);
+}
