@@ -148,3 +148,71 @@ fn a_diagonal_signal_reports_one_claim_and_does_not_notify_the_outer_at_its_edge
     ));
     assert_eq!(responses, [false, false, true]);
 }
+
+#[test]
+fn wheel_routing_does_not_allocate_for_a_retained_scroll_view() {
+    use incular_core::Color;
+    use incular_widgets::internal::ScrollView;
+
+    let controller = ScrollController::new();
+    let content = Widget::box_(Size::new(800., 2000.), Color::WHITE);
+    let mut tree = mount(ScrollView::vertical(controller.clone(), content));
+    let point = Offset::new(400., 150.);
+    for discrete in [true, false] {
+        let mut route = |position, delta| {
+            if discrete {
+                signal(&mut tree, position, Offset::new(0., delta))
+            } else {
+                tree.scroll_at(position, Offset::new(0., delta))
+            }
+        };
+        assert!(route(point, 20.));
+        let calls = incular_tests::alloc::allocations_during(|| {
+            assert!(!route(Offset::new(-1., -1.), 20.));
+            assert_eq!(controller.offset(), 20.);
+            assert!(route(point, -20.));
+            assert!(!route(point, -20.));
+        });
+        assert_eq!(controller.offset(), 0.);
+        assert_eq!(calls, 0, "discrete={discrete}");
+    }
+}
+
+#[test]
+fn a_wheel_can_reach_the_outermost_of_three_nested_viewports() {
+    use incular_core::Color;
+    use incular_widgets::internal::ScrollView;
+
+    let [inner, middle, outer] = std::array::from_fn(|_| ScrollController::new());
+    let filler = || Widget::box_(Size::new(800., 1000.), Color::WHITE);
+    let inner_view = ScrollView::vertical(inner.clone(), filler());
+    let middle_view = ScrollView::vertical(
+        middle.clone(),
+        Column::new([
+            SizedBox::new().height(200.).child(inner_view).into(),
+            filler(),
+        ]),
+    );
+    let mut tree = mount(ScrollView::vertical(
+        outer.clone(),
+        Column::new([
+            SizedBox::new().height(300.).child(middle_view).into(),
+            filler(),
+        ]),
+    ));
+    let point = Offset::new(400., 100.);
+    let delta = Offset::new(0., -20.);
+    assert!(outer.jump_to(50.));
+    assert!(signal(&mut tree, point, delta));
+    assert_eq!(
+        (inner.offset(), middle.offset(), outer.offset()),
+        (0., 0., 30.)
+    );
+    assert!(inner.jump_to(5.));
+    assert!(middle.jump_to(10.));
+    assert!(tree.scroll_at(point, delta));
+    assert_eq!(
+        (inner.offset(), middle.offset(), outer.offset()),
+        (0., 0., 25.)
+    );
+}

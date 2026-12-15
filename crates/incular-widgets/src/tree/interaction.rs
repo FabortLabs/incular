@@ -31,6 +31,12 @@ enum WheelAxes<'a> {
     },
 }
 
+// A single view, a two-axis grid or an inner/outer pair needs no heap
+// storage. Deeper chains still snapshot every viewport in hit order
+// before a controller callback can change any position.
+type ViewportChain =
+    smallvec::SmallVec<[(ElementId, ScrollController, Axis, bool, ScrollPhysics); 2]>;
+
 /// The scrollable that claims a wheel event: its element, controller,
 /// physics, claimed delta, and the nested controllers along its path.
 type PointerScrollClaim = (
@@ -588,10 +594,7 @@ impl WidgetTree {
         }
     }
 
-    pub(super) fn scrollable_viewport_chain(
-        &self,
-        element: ElementId,
-    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+    pub(super) fn scrollable_viewport_chain(&self, element: ElementId) -> ViewportChain {
         self.scrollable_viewport_chain_matching(element, |_, _, _| false)
     }
 
@@ -606,10 +609,7 @@ impl WidgetTree {
             .next()
     }
 
-    fn scrollable_drag_viewport_chain(
-        &self,
-        element: ElementId,
-    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
+    fn scrollable_drag_viewport_chain(&self, element: ElementId) -> ViewportChain {
         self.scrollable_viewport_chain_matching(element, |behavior, innermost, _| {
             behavior == crate::DiagonalDragBehavior::None || innermost
         })
@@ -619,8 +619,8 @@ impl WidgetTree {
         &self,
         mut element: ElementId,
         include_two_dimensional: impl Fn(crate::DiagonalDragBehavior, bool, Axis) -> bool,
-    ) -> Vec<(ElementId, ScrollController, Axis, bool, ScrollPhysics)> {
-        let mut chain = Vec::new();
+    ) -> ViewportChain {
+        let mut chain = ViewportChain::new();
         // Flutter reads the tolerance's device pixel ratio from the metrics.
         let device_pixel_ratio = self.environment.scale_factor as f32;
         while let Some(node) = self.elements.get(element.0) {
@@ -6837,7 +6837,7 @@ impl WidgetTree {
         // The hit-tested leaf walks outward through its retained ancestors.
         // Passing the resulting innermost-first chain to the coordinator
         // transfers only boundary remainder to an outer scroll viewport.
-        let mut viewports = Vec::new();
+        let mut viewports = smallvec::SmallVec::<[_; 2]>::new();
         loop {
             let render = self
                 .element_live(element, "scroll ancestor element must remain live")
