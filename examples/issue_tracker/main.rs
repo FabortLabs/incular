@@ -9,7 +9,7 @@ use incular::prelude::*;
 use incular::rendering::PaintCommand;
 use incular::text::TextEditingController;
 use incular::widgets::internal::ScrollView;
-use serde::Deserialize;
+use issue_data::{Issue, IssueData, RECORDS, Status};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,6 +17,7 @@ use std::sync::Arc;
 #[cfg(feature = "benchmark-probe")]
 #[path = "tests/automation.rs"]
 mod automation;
+mod issue_data;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Filter {
@@ -33,18 +34,6 @@ impl Filter {
             Self::Completed => "Completed",
         }
     }
-}
-
-#[derive(Clone, Deserialize)]
-struct Issue {
-    id: String,
-    title: String,
-    project: String,
-    owner: String,
-    priority: String,
-    status: String,
-    description: String,
-    notes: String,
 }
 
 // The upstream workload's palette (benchmarks/desktop/reference/electron/web/index.html),
@@ -196,7 +185,13 @@ impl RowStyles {
         }
     }
 
-    fn row(&self, issue: &Issue, index: usize, active: bool, selected: &Signal<usize>) -> Widget {
+    fn row(
+        &self,
+        issue: Issue<'_>,
+        index: usize,
+        active: bool,
+        selected: &Signal<usize>,
+    ) -> Widget {
         let background = if active {
             Color::rgba(237, 243, 255, 255)
         } else {
@@ -204,7 +199,7 @@ impl RowStyles {
         };
         let button = Button::with_child(
             column(vec![
-                Text::new(&issue.title)
+                Text::new(issue.title)
                     .shared_style(Arc::clone(&self.title))
                     .max_lines(Some(1))
                     .soft_wrap(false)
@@ -212,7 +207,10 @@ impl RowStyles {
                     .into(),
                 Text::new(format!(
                     "{}  ·  {}  ·  {}  ·  {}",
-                    issue.id, issue.project, issue.status, issue.owner
+                    issue.id,
+                    issue.project,
+                    issue.status.text(),
+                    issue.owner
                 ))
                 .shared_style(Arc::clone(&self.metadata))
                 .max_lines(Some(1))
@@ -258,25 +256,7 @@ impl RowStyles {
 struct RowKey {
     index: usize,
     selected: bool,
-    status: IssueStatusKey,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum IssueStatusKey {
-    Open,
-    Done,
-    InProgress,
-}
-
-impl IssueStatusKey {
-    fn of(value: &str) -> Self {
-        match value {
-            "Open" => Self::Open,
-            "Done" => Self::Done,
-            "In progress" => Self::InProgress,
-            _ => unreachable!("unexpected embedded status {value}"),
-        }
-    }
+    status: Status,
 }
 
 #[derive(Default)]
@@ -289,7 +269,7 @@ impl InboxRows {
     fn update(
         &mut self,
         page: &[usize],
-        data: &[Issue],
+        data: &IssueData,
         selected: &Signal<usize>,
         selected_index: usize,
         styles: &RowStyles,
@@ -297,11 +277,11 @@ impl InboxRows {
         let mut changed = page.len() != self.slots.len();
         self.slots.truncate(page.len());
         for (slot, &index) in page.iter().enumerate() {
-            let issue = &data[index];
+            let issue = data.get(index);
             let key = RowKey {
                 index,
                 selected: index == selected_index,
-                status: IssueStatusKey::of(&issue.status),
+                status: issue.status,
             };
             if self
                 .slots
@@ -341,7 +321,7 @@ struct InboxMatches {
 }
 
 impl InboxMatches {
-    fn update(&mut self, filter: Filter, query: String, revision: u64, data: &[Issue]) {
+    fn update(&mut self, filter: Filter, query: String, revision: u64, data: &IssueData) {
         let input = (filter, query, revision);
         if self.input.as_ref() == Some(&input) {
             return;
@@ -352,7 +332,7 @@ impl InboxMatches {
         self.completed = 0;
         self.matched.clear();
         for (index, issue) in data.iter().enumerate() {
-            let done = issue.status == "Done";
+            let done = issue.status == Status::Done;
             self.completed += usize::from(done);
             let in_filter = match filter {
                 Filter::All => true,
@@ -367,7 +347,7 @@ impl InboxMatches {
     }
 }
 
-fn matches_query(issue: &Issue, needle: &str, scratch: &mut String) -> bool {
+fn matches_query(issue: Issue<'_>, needle: &str, scratch: &mut String) -> bool {
     use std::fmt::Write;
 
     scratch.clear();
@@ -405,22 +385,10 @@ fn scroll_area(controller: &ScrollController, width: f32, height: f32, child: Wi
 }
 
 pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let issues: Vec<Issue> = {
-        // Preserve the reference workload exactly while keeping the embedded
-        // asset small. Release the temporary JSON buffer before creating UI.
-        let json = miniz_oxide::inflate::decompress_to_vec_with_limit(
-            include_bytes!("issues.json.deflate"),
-            1_048_576,
-        )
-        .map_err(|error| {
-            std::io::Error::other(format!("invalid embedded issue dataset: {error}"))
-        })?;
-        serde_json::from_slice(&json)?
-    };
-    assert_eq!(issues.len(), 1000);
+    let issues = IssueData::load()?;
     let notes = Rc::new(RefCell::new((
         0_usize,
-        TextEditingController::with_text(&issues[0].notes),
+        TextEditingController::with_text(issues.get(0).notes),
     )));
     let issues = Rc::new(RefCell::new(issues));
     let selected = Signal::new(0_usize);
@@ -489,7 +457,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &row_styles,
                 );
                 drop(matches);
-                let issue = &data[selected_index];
+                let issue = data.get(selected_index);
                 #[cfg(feature = "benchmark-probe")]
                 app_probe.observe(|| automation::Observation {
                     records: data.len(),
@@ -497,8 +465,8 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     page: current_page,
                     matches: match_count,
                     selected: selected_index,
-                    status: issue.status.clone(),
-                    notes: issue.notes.clone(),
+                    status: issue.status.text().to_owned(),
+                    notes: issue.notes.to_owned(),
                     list_scroll: scroll.offset(),
                     details_scroll: details_scroll.offset(),
                 });
@@ -507,7 +475,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     if current.0 != selected_index {
                         *current = (
                             selected_index,
-                            TextEditingController::with_text(&issue.notes),
+                            TextEditingController::with_text(issue.notes),
                         );
                     }
                     current.1.clone()
@@ -599,7 +567,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                             text("Issue inbox", 24.0, 28.0, FontWeight::W700, INK),
                             gap(8.0),
                             text(
-                                format!("{} open · {} completed", 1000 - completed, completed),
+                                format!("{} open · {} completed", RECORDS - completed, completed),
                                 12.0,
                                 14.0,
                                 FontWeight::W400,
@@ -729,9 +697,9 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                 notes_theme.typography.body = text_style(13.0, 19.0, FontWeight::W400, INK);
                 let metadata = column(
                     [
-                        ("Status", &issue.status),
-                        ("Assignee", &issue.owner),
-                        ("Priority", &issue.priority),
+                        ("Status", issue.status.text()),
+                        ("Assignee", issue.owner),
+                        ("Priority", issue.priority),
                     ]
                     .into_iter()
                     .map(|(name, value)| {
@@ -755,11 +723,11 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                             MUTED,
                         ),
                         gap(15.0),
-                        text(&issue.title, 21.0, 28.0, FontWeight::W700, INK),
+                        text(issue.title, 21.0, 28.0, FontWeight::W700, INK),
                         gap(25.0),
                         metadata.into(),
                         gap(24.0),
-                        label(&issue.description, 13.0, 20.0),
+                        label(issue.description, 13.0, 20.0),
                         gap(22.0),
                         text("Working notes", 12.0, 14.0, FontWeight::W600, INK),
                         gap(8.0),
@@ -770,12 +738,14 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .style(input_style(Color::WHITE, EdgeInsets::all(3.0)))
                                 .on_changed({
                                     let issues = issues.clone();
-                                    move |value| issues.borrow_mut()[selected_index].notes = value
+                                    move |value| {
+                                        issues.borrow_mut().set_notes(selected_index, value)
+                                    }
                                 }),
                         )
                         .into(),
                         gap(20.0),
-                        Button::new(if issue.status == "Done" {
+                        Button::new(if issue.status == Status::Done {
                             "Reopen issue"
                         } else {
                             "Mark complete"
@@ -794,11 +764,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                             let issues = issues.clone();
                             let revision = revision.clone();
                             move || {
-                                let mut data = issues.borrow_mut();
-                                let status = &mut data[selected_index].status;
-                                *status =
-                                    if *status == "Done" { "Open" } else { "Done" }.to_owned();
-                                drop(data);
+                                issues.borrow_mut().toggle_status(selected_index);
                                 revision.update(|value| *value += 1);
                             }
                         })
@@ -855,8 +821,8 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod tests {
     use super::*;
 
-    fn fixture() -> Vec<Issue> {
-        serde_json::from_str(include_str!("issues.json")).unwrap()
+    fn fixture() -> IssueData {
+        IssueData::load().unwrap()
     }
 
     #[test]
@@ -884,12 +850,7 @@ mod tests {
 
         // Status edits rebuild the affected row even when the page is unchanged.
         let old = rows.slots[3].1.clone();
-        data[3].status = if data[3].status == "Done" {
-            "Open"
-        } else {
-            "Done"
-        }
-        .into();
+        data.toggle_status(3);
         rows.update(&page, &data, &selected, 3, &styles);
         assert!(rows.slots[3].1 != old);
         assert!(rows.update(&[], &data, &selected, 3, &styles).is_none());
@@ -910,8 +871,8 @@ mod tests {
                     .filter(|(_, issue)| {
                         let allowed = match filter {
                             Filter::All => true,
-                            Filter::Open => issue.status != "Done",
-                            Filter::Completed => issue.status == "Done",
+                            Filter::Open => issue.status != Status::Done,
+                            Filter::Completed => issue.status == Status::Done,
                         };
                         allowed
                             && format!(
@@ -927,10 +888,10 @@ mod tests {
             }
         }
         let issue = Issue {
-            title: "ΟΣ İS".into(),
-            ..data[0].clone()
+            title: "ΟΣ İS",
+            ..data.get(0)
         };
         let mut scratch = String::new();
-        assert!(matches_query(&issue, "ος i\u{0307}s", &mut scratch));
+        assert!(matches_query(issue, "ος i\u{0307}s", &mut scratch));
     }
 }
