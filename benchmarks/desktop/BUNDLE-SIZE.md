@@ -1,5 +1,48 @@
 # Distribution bundle size
 
+## Optional Linux x86-64 download archive
+
+To distribute a **finished** GNU/Linux Issue Tracker binary, run these
+commands from the repository root. Use an output directory on a filesystem
+with hard links, Bash, GNU coreutils, GNU tar, GNU readelf, cmp and XZ Utils.
+
+```bash
+cargo incular build --app examples/issue_tracker --dist --locked
+mkdir -p target/downloads
+benchmarks/desktop/package-linux-download.sh target/dist/issue_tracker target/downloads
+# Small packaging regressions only; no GUI required.
+python3 benchmarks/desktop/test_linux_download.py
+```
+
+The helper prints the SHA-256 of `issue_tracker-linux-x86_64.tar.xz`.
+For the optional packed build below, pass its path instead; the output
+has a distinct `-relr.tar.xz` suffix and retains the newer glibc requirement.
+It checks the ELF and loader, **not** the Cargo features: do not supply a
+benchmark-probe build. It normalizes the tar metadata, uses the x86 branch
+filter before LZMA2, verifies the decompressed payload, then publishes
+without replacing existing files. Use a fresh directory for each release.
+Extract with `tar -xJf ARCHIVE` in an empty directory. The sole member is
+`issue_tracker` (mode 0755); system libraries are not bundled.
+
+Matched **download bytes**, not a smaller installed app. Both inputs are
+the actual `fc60033` binaries described below. Each column compresses
+the same normalized tar stream, with GNU tar 1.35, gzip 1.13 and XZ Utils
+5.8.1. Repeated packages were identical and both extracted executables
+matched their inputs byte-for-byte. No runtime unpacker is linked.
+
+| GNU/Linux build | gzip -n -9 | XZ -4 | XZ -4 with x86 filter |
+| --- | ---: | ---: | ---: |
+| Ordinary | 11,254,811 | 8,697,428 | 8,339,944 |
+| Packed RELR | 11,200,713 | 8,664,576 | 8,302,640 |
+
+For the ordinary build the download is 25.9% smaller than gzip, but
+decompression is slower. Median wall time for five alternating warm
+decodes to `/dev/null` on the Linux test host was 224 ms for gzip and
+453 ms for single-thread XZ. Decoder peak RSS (Linux `wait4`) was 896 vs
+5,120 KiB. These figures exclude tar extraction and application startup.
+Recheck on the deployment machine; for a matched gzip comparison, pipe
+`xz -T1 -dc ARCHIVE` through `gzip -n -9 | wc -c`.
+
 ## Optional Linux x86-64 package for modern glibc
 
 For deployments that guarantee a compatible loader, run
