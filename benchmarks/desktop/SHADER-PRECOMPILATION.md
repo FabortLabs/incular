@@ -26,3 +26,14 @@ Naga IR; precompiled Metal and DXIL hits do not inflate the fallback.
 
 The two shader regression tests validated all 25 WGPU modules on software
 Vulkan (llvmpipe). Payload sizes are not final executable or bundle sizes.
+
+## Shared native stages
+
+Native pipelines still match their original resources and entry points. The
+build only shares artifacts whose emitted MSL or HLSL, entry point, and compiler
+profile match. On the desktop source generation pass, there were 50 stage
+references: 42 distinct Metal sources by stage and 44 distinct DX12 sources by
+stage. Compiler stand-ins verified every DX12 and Metal pipeline linked to a stage
+generated from its exact emitted source. These
+are build-output counts, not measurements of signed packages, final linked
+executables, Xcode/DXC compile latency, or native GPU execution.
