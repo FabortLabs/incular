@@ -258,19 +258,36 @@ impl MobileAccessibilityProjection {
         } else {
             self.synced_revision.unwrap_or(0)
         };
+        // A Cow<SemanticNode> reserves room for a whole node even when
+        // borrowing. Sort compact pointers by unique native ID instead.
+        // Assign every ID before resolving forward child references.
+        enum Pending<'a> {
+            Source(&'a SemanticNode),
+            Filtered(Box<SemanticNode>),
+        }
         let mut changed = Vec::new();
         for (id, node) in tree.changed_since(since) {
-            if !self.ensure_native_id(id) {
+            let Some(native_id) = self.ensure_native_id(id) else {
                 self.active = false;
                 self.force_full_update = true;
                 return None;
-            }
-            let semantic = platform_semantic_node(node);
-            if full || self.previous.get(&id) != Some(semantic.as_ref()) {
-                changed.push((id, semantic));
-            }
+            };
+            let pending = if !full && let Some(old) = self.previous.get(&id) {
+                let semantic = platform_semantic_node(node);
+                if old == semantic.as_ref() {
+                    continue;
+                }
+                // Reuse any tag-stripped snapshot for the retained copy.
+                match semantic {
+                    Cow::Borrowed(source) => Pending::Source(source),
+                    Cow::Owned(filtered) => Pending::Filtered(Box::new(filtered)),
+                }
+            } else {
+                Pending::Source(node)
+            };
+            changed.push((native_id, pending));
         }
-        changed.sort_by_key(|(id, _)| self.semantic_to_native[id]);
+        changed.sort_unstable_by_key(|&(native_id, _)| native_id);
         let removed = if !regressed && self.synced_removals == tree.diagnostics().nodes_removed {
             Vec::new()
         } else {
@@ -289,8 +306,21 @@ impl MobileAccessibilityProjection {
 
         let mut nodes = Vec::with_capacity(changed.len());
         let mut events = Vec::new();
-        for (id, semantic) in &changed {
-            let native_id = self.semantic_to_native[id];
+        // Reclaim old slots before inserting replacements. Keep native
+        // mappings until all child lists have been resolved.
+        if full {
+            self.previous.clear();
+        } else {
+            for id in &removed {
+                self.previous.remove(id);
+            }
+        }
+        for (native_id, pending) in changed {
+            let semantic = match pending {
+                Pending::Source(node) => platform_semantic_node(node),
+                Pending::Filtered(node) => Cow::Owned(*node),
+            };
+            let id = semantic.id;
             let children = semantic
                 .children
                 .iter()
@@ -298,15 +328,10 @@ impl MobileAccessibilityProjection {
                 .collect();
             nodes.push(MobileAccessibilityNode {
                 native_id,
-                semantic: mobile_semantic_node(semantic),
+                semantic: mobile_semantic_node(&semantic),
                 children,
             });
-            if full || !self.previous.contains_key(id) {
-                events.push(MobileAccessibilityEvent {
-                    native_id,
-                    kind: MobileAccessibilityEventKind::ContentChanged,
-                });
-            } else if let Some(old) = self.previous.get(id) {
+            if let Some(old) = self.previous.get(&id) {
                 if old.state.focused != semantic.state.focused {
                     events.push(MobileAccessibilityEvent {
                         native_id,
@@ -351,7 +376,13 @@ impl MobileAccessibilityProjection {
                         kind: MobileAccessibilityEventKind::ContentChanged,
                     });
                 }
+            } else {
+                events.push(MobileAccessibilityEvent {
+                    native_id,
+                    kind: MobileAccessibilityEventKind::ContentChanged,
+                });
             }
+            self.previous.insert(id, semantic.into_owned());
         }
         let mut removed_native = removed
             .iter()
@@ -359,16 +390,9 @@ impl MobileAccessibilityProjection {
             .collect::<Vec<_>>();
         removed_native.sort_unstable();
         for id in removed {
-            self.previous.remove(&id);
             if let Some(native_id) = self.semantic_to_native.remove(&id) {
                 self.native_to_semantic.remove(&native_id);
             }
-        }
-        if full {
-            self.previous.clear();
-        }
-        for (id, semantic) in changed {
-            self.previous.insert(id, semantic.into_owned());
         }
         if roots_changed {
             self.previous_roots.clear();
@@ -497,18 +521,17 @@ impl MobileAccessibilityProjection {
         })
     }
 
-    fn ensure_native_id(&mut self, node: SemanticNodeId) -> bool {
-        if self.semantic_to_native.contains_key(&node) {
-            return true;
+    fn ensure_native_id(&mut self, node: SemanticNodeId) -> Option<u64> {
+        match self.semantic_to_native.entry(node) {
+            Entry::Occupied(entry) => Some(*entry.get()),
+            Entry::Vacant(entry) => {
+                let native_id = self.next_native_id;
+                self.next_native_id = native_id.checked_add(1)?;
+                entry.insert(native_id);
+                self.native_to_semantic.insert(native_id, node);
+                Some(native_id)
+            }
         }
-        let native_id = self.next_native_id;
-        let Some(next_native_id) = self.next_native_id.checked_add(1) else {
-            return false;
-        };
-        self.next_native_id = next_native_id;
-        self.semantic_to_native.insert(node, native_id);
-        self.native_to_semantic.insert(native_id, node);
-        true
     }
 }
 
