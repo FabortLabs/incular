@@ -315,23 +315,80 @@ impl InboxRows {
 
 #[derive(Default)]
 struct InboxMatches {
-    input: Option<(Filter, String, u64)>,
+    input: Option<(Filter, SearchNeedle, u64)>,
     matched: Vec<usize>,
     completed: usize,
+    #[cfg(test)]
+    scanned: usize,
+}
+
+struct SearchNeedle {
+    raw: String,
+    folded: Option<String>,
+}
+
+impl SearchNeedle {
+    fn new(raw: String) -> Self {
+        let text = raw.trim();
+        let folded = text
+            .bytes()
+            .any(|c| !c.is_ascii() || c.is_ascii_uppercase())
+            .then(|| text.to_lowercase());
+        Self { raw, folded }
+    }
+
+    fn text(&self) -> &str {
+        self.folded.as_deref().unwrap_or_else(|| self.raw.trim())
+    }
 }
 
 impl InboxMatches {
     fn update(&mut self, filter: Filter, query: String, revision: u64, data: &IssueData) {
-        let input = (filter, query, revision);
-        if self.input.as_ref() == Some(&input) {
-            return;
+        #[cfg(test)]
+        {
+            self.scanned = 0;
         }
 
-        let needle = input.1.trim().to_lowercase();
+        let compatible = self.input.as_ref().filter(|(old_filter, _, old_revision)| {
+            *old_filter == filter && *old_revision == revision
+        });
+        if let Some((_, old, _)) = compatible {
+            if old.raw == query
+                || (old.text().is_ascii() && old.text().eq_ignore_ascii_case(query.trim()))
+            {
+                return;
+            }
+        }
+        let needle = SearchNeedle::new(query);
         let mut search = String::new();
+
+        let text = needle.text();
+        if let Some((_, previous, _)) = compatible {
+            if previous.text() == text {
+                return;
+            }
+            // Every string containing the extended normalized needle also
+            // contains the old one. Check after case folding, which need
+            // not preserve prefixes (e.g. Greek final sigma).
+            if text.starts_with(previous.text()) {
+                #[cfg(test)]
+                {
+                    self.scanned = self.matched.len();
+                }
+                self.matched
+                    .retain(|&index| matches_query(data.get(index), text, &mut search));
+                self.input = Some((filter, needle, revision));
+                return;
+            }
+        }
+
         self.completed = 0;
         self.matched.clear();
         for (index, issue) in data.iter().enumerate() {
+            #[cfg(test)]
+            {
+                self.scanned += 1;
+            }
             let done = issue.status == Status::Done;
             self.completed += usize::from(done);
             let in_filter = match filter {
@@ -339,11 +396,11 @@ impl InboxMatches {
                 Filter::Open => !done,
                 Filter::Completed => done,
             };
-            if in_filter && (needle.is_empty() || matches_query(issue, &needle, &mut search)) {
+            if in_filter && (text.is_empty() || matches_query(issue, text, &mut search)) {
                 self.matched.push(index);
             }
         }
-        self.input = Some(input);
+        self.input = Some((filter, needle, revision));
     }
 }
 
@@ -855,6 +912,57 @@ mod tests {
         assert!(rows.slots[3].1 != old);
         assert!(rows.update(&[], &data, &selected, 3, &styles).is_none());
         assert!(rows.slots.is_empty());
+    }
+
+    #[test]
+    fn prefix_search_narrows_work_and_normalized_equivalents_are_noops() {
+        let mut data = fixture();
+        let mut matches = InboxMatches::default();
+        matches.update(Filter::All, "platform".to_owned(), 0, &data);
+        let candidates = matches.matched.clone();
+        assert!(!candidates.is_empty());
+        assert!(candidates.len() < RECORDS);
+        let cached = matches.input.as_ref().unwrap().1.raw.as_ptr();
+        for _ in 0..16 {
+            matches.update(Filter::All, "platform".to_owned(), 0, &data);
+            assert_eq!(matches.scanned, 0);
+            assert_eq!(matches.input.as_ref().unwrap().1.raw.as_ptr(), cached);
+        }
+        matches.update(Filter::All, "  PLATFORM ".to_owned(), 0, &data);
+        assert_eq!(matches.scanned, 0);
+        assert_eq!(matches.matched, candidates);
+        matches.update(Filter::All, "platform maya".to_owned(), 0, &data);
+        assert_eq!(matches.scanned, candidates.len());
+        let mut fresh = InboxMatches::default();
+        fresh.update(Filter::All, "platform maya".to_owned(), 0, &data);
+        assert_eq!(matches.matched, fresh.matched);
+        matches.update(Filter::All, "platform".to_owned(), 0, &data);
+        assert_eq!(matches.scanned, RECORDS);
+        assert_eq!(matches.matched, candidates);
+
+        matches.update(Filter::Open, String::new(), 0, &data);
+        assert_eq!(matches.scanned, RECORDS);
+        let initially_open = matches.matched[0];
+        data.toggle_status(initially_open);
+        matches.update(Filter::Open, String::new(), 1, &data);
+        assert_eq!(matches.scanned, RECORDS);
+        assert!(!matches.matched.contains(&initially_open));
+        assert_eq!(
+            matches.completed,
+            data.iter().filter(|i| i.status == Status::Done).count()
+        );
+    }
+
+    #[test]
+    fn contextual_case_and_zero_results_do_not_skip_fallbacks() {
+        let data = fixture();
+        let mut matches = InboxMatches::default();
+        matches.update(Filter::All, "ΟΣ".to_owned(), 0, &data);
+        matches.update(Filter::All, "ΟΣΑ".to_owned(), 0, &data);
+        assert_eq!(matches.scanned, RECORDS);
+        matches.update(Filter::All, "ΟΣΑΦ".to_owned(), 0, &data);
+        assert_eq!(matches.scanned, 0);
+        assert!(matches.matched.is_empty());
     }
 
     #[test]
