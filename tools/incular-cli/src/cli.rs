@@ -191,6 +191,9 @@ pub struct AppArgs {
     /// Optimized build.
     #[arg(short, long)]
     pub release: bool,
+    /// Smaller distribution build (requires a [profile.dist] in the Cargo workspace).
+    #[arg(long, conflicts_with = "release")]
+    pub dist: bool,
 }
 
 impl AppArgs {
@@ -201,7 +204,9 @@ impl AppArgs {
 
     #[must_use]
     pub const fn profile(&self) -> Profile {
-        if self.release {
+        if self.dist {
+            Profile::Dist
+        } else if self.release {
             Profile::Release
         } else {
             Profile::Debug

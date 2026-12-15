@@ -197,7 +197,7 @@ cargo install --git https://github.com/FabortLabs/incular incular-cli
 | `cargo incular clean` | Removes the app's generated Android and iOS projects; `--all` removes every app's |
 | `cargo incular doctor` | Checks the tools each platform needs and says how to install the missing ones |
 
-`run` and `build` take `--release` (or `-r`), `--features a,b`, `--bin` or `--example`, `--app <dir>` or `-p <package>` to pick the app, and `--locked`, `--offline` or `--frozen`, which go to every Cargo command. `run android` takes `--device <serial>` when several are connected, and `run android` or `run ios` take `--screenshot shot.png` to save a screenshot and the log, then stop. Every example in this repository is such an app: `cargo incular run android -p incular-counter-example`.
+`run` and `build` take `--release` (or `-r`), `--dist` (uses the workspace’s optional size-focused `[profile.dist]` instead of `--release`), `--features a,b`, `--bin` or `--example`, `--app <dir>` or `-p <package>` to pick the app, and `--locked`, `--offline` or `--frozen`, which go to every Cargo command. `run android` takes `--device <serial>` when several are connected, and `run android` or `run ios` take `--screenshot shot.png` to save a screenshot and the log, then stop. Every example in this repository is such an app: `cargo incular run android -p incular-counter-example`.
 
 ### Incular.toml
 

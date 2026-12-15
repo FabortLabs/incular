@@ -37,6 +37,23 @@ fn run_defaults_to_desktop_debug() {
 }
 
 #[test]
+fn dist_uses_the_workspace_distribution_profile_and_output_directory() {
+    let Command::Build(build) = parse(&["build", "--dist"]).unwrap().command else {
+        panic!("expected build");
+    };
+    let Command::Run(run) = parse(&["run", "ios", "--dist"]).unwrap().command else {
+        panic!("expected run");
+    };
+    for profile in [build.app.profile(), run.app.profile()] {
+        assert_eq!(profile, Profile::Dist);
+        assert_eq!(profile.cargo_args(), ["--profile", "dist"]);
+        assert_eq!(profile.dir(), "dist");
+    }
+    assert!(parse(&["build", "--release", "--dist"]).is_err());
+    assert!(parse(&["hot-run", "--dist"]).is_err());
+}
+
+#[test]
 fn run_passes_arguments_after_dashes_to_the_app() {
     let Command::Run(args) = parse(&["run", "-r", "--locked", "--", "--fps", "60"])
         .unwrap()
