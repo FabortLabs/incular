@@ -199,3 +199,69 @@ fn hover_refresh_runs_enter_and_exit_without_hover_callbacks() {
         ["enter top", "hover top", "exit top", "enter bottom"]
     );
 }
+
+#[test]
+fn wrapping_an_annotated_hit_does_not_reallocate_its_path_per_ancestor() {
+    use incular_tests::alloc::allocations_during;
+    use incular_widgets::Padding;
+
+    let measure = |depth| {
+        let gesture = GestureDetector::new(Widget::box_(Size::new(100., 100.), Color::WHITE))
+            .behavior(HitTestBehavior::Translucent)
+            .on_tap(|| {});
+        let region = MouseRegion::new(gesture).cursor(MouseCursor::Click);
+        let root = (0..depth).fold(Widget::from(region), |child, _| {
+            Padding::all(0., child).into()
+        });
+        let tree = mounted(root);
+        let point = Offset::new(25., 25.);
+        let expected = tree.pointer_hit_test(point);
+        assert!(expected.target().is_some());
+        assert_eq!(tree.mouse_cursor_for_hit(&expected), MouseCursor::Click);
+        allocations_during(|| {
+            let hit = tree.pointer_hit_test(point);
+            assert_eq!(hit, expected);
+        })
+    };
+    assert_eq!(measure(24), measure(0));
+}
+
+#[test]
+fn translucent_sibling_precedes_the_span_but_its_parent_follows_it() {
+    use incular_config::TextDirection;
+    use incular_text::{RichText, TextEngine, TextSpan, TextStyle};
+    use incular_widgets::Directionality;
+
+    let mut engine = TextEngine::with_system_fonts(false);
+    let font = include_bytes!("../../../harness/flutter/fonts/Inter-Regular.ttf");
+    assert!(engine.register_font_bytes_as("Hit order", font.to_vec()));
+    let text = RichText::new(
+        TextSpan::new("MMMM")
+            .style(TextStyle::new().font_family("Hit order").font_size(20.))
+            .mouse_cursor(MouseCursor::Text),
+    );
+    let front = Positioned::new(
+        MouseRegion::without_child()
+            .opaque(false)
+            .cursor(MouseCursor::Click),
+    )
+    .left(0.)
+    .top(0.)
+    .width(16.)
+    .height(24.);
+    let stack = Stack::new([
+        Widget::from(MouseRegion::new(text).cursor(MouseCursor::Basic)),
+        front.into(),
+    ]);
+    let mut tree = WidgetTree::with_text_engine(engine);
+    tree.mount(Directionality::new(TextDirection::Ltr, stack).into())
+        .unwrap();
+    tree.layout(Constraints::tight(Size::new(100., 100.)))
+        .unwrap();
+
+    for (x, expected) in [(5., MouseCursor::Click), (25., MouseCursor::Text)] {
+        let hit = tree.pointer_hit_test(Offset::new(x, 10.));
+        assert_eq!(hit.text_span_targets().count(), 1);
+        assert_eq!(tree.mouse_cursor_for_hit(&hit), expected);
+    }
+}
