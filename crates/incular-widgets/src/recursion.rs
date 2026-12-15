@@ -163,13 +163,11 @@ impl DiagnosticTrigger {
 struct RecursionState {
     active: Vec<DiagnosticNode>,
     trigger: Option<DiagnosticTrigger>,
-    /// Labels of the external calls in progress, innermost last. Entries
-    /// past `external_depth` are spare buffers kept for reuse, so a text
-    /// layout per render object does not allocate a fresh label each time.
-    external_calls: Vec<String>,
+    /// The external calls in progress, innermost last. Entries past
+    /// `external_depth` are spare buffers kept for reuse, so a text layout
+    /// per render object does not allocate each time.
+    external_calls: Vec<ExternalCall>,
     external_depth: usize,
-    /// Scratch buffer for the elided text inside a call label.
-    external_preview: String,
     last_report: Option<RecursionReport>,
     report_directory: PathBuf,
     limit: usize,
@@ -182,7 +180,6 @@ impl RecursionState {
             trigger: None,
             external_calls: Vec::with_capacity(4),
             external_depth: 0,
-            external_preview: String::new(),
             last_report: None,
             report_directory: default_report_directory(),
             limit: configured_recursion_limit(),
@@ -303,7 +300,7 @@ impl RecursionDiagnostics {
                 last_external_call: state
                     .external_depth
                     .checked_sub(1)
-                    .map(|index| state.external_calls[index].clone()),
+                    .map(|index| state.external_calls[index].label()),
                 backtrace: Backtrace::force_capture().to_string(),
                 log_path: None,
             }
@@ -313,28 +310,19 @@ impl RecursionDiagnostics {
         panic!("{report}");
     }
 
-    /// Records a call into the text engine as `method("text")`, with the text
-    /// elided after 80 characters, until the guard drops.
-    pub(crate) fn external_text_call(&self, method: &str, text: &str) -> ExternalCallGuard {
-        use std::fmt::Write as _;
+    /// Records a call into the text engine, reported as `method("text")`
+    /// with the text elided after 80 characters, until the guard drops.
+    ///
+    /// Every text layout passes through here, and the label is only read
+    /// when a recursion report is written, so this keeps the method and a
+    /// copy of the elided text and formats them in [`ExternalCall::label`].
+    pub(crate) fn external_text_call(&self, method: &'static str, text: &str) -> ExternalCallGuard {
         let mut state = self.inner.state.borrow_mut();
-        let state = &mut *state;
         let depth = state.external_depth;
         if state.external_calls.len() == depth {
-            state.external_calls.push(String::new());
+            state.external_calls.push(ExternalCall::default());
         }
-        let preview = &mut state.external_preview;
-        preview.clear();
-        match text.char_indices().nth(80) {
-            Some((end, _)) => {
-                preview.push_str(&text[..end]);
-                preview.push('…');
-            }
-            None => preview.push_str(text),
-        }
-        let label = &mut state.external_calls[depth];
-        label.clear();
-        let _ = write!(label, "{method}({preview:?})");
+        state.external_calls[depth].record(method, text);
         state.external_depth = depth + 1;
         ExternalCallGuard {
             diagnostics: self.clone(),
@@ -385,6 +373,43 @@ impl Drop for ActivePhaseGuard {
             .inner
             .depth
             .set(self.diagnostics.inner.depth.get().saturating_sub(1));
+    }
+}
+
+/// A call into an external engine, kept unformatted until a report needs it.
+#[derive(Default)]
+struct ExternalCall {
+    method: &'static str,
+    /// The call's text, elided after [`Self::PREVIEW_CHARS`] characters.
+    preview: String,
+}
+
+impl ExternalCall {
+    const PREVIEW_CHARS: usize = 80;
+
+    fn record(&mut self, method: &'static str, text: &str) {
+        self.method = method;
+        self.preview.clear();
+        // A text of at most 80 bytes has at most 80 characters; only a
+        // longer one needs the character scan.
+        let end = if text.len() <= Self::PREVIEW_CHARS {
+            None
+        } else {
+            text.char_indices()
+                .nth(Self::PREVIEW_CHARS)
+                .map(|(end, _)| end)
+        };
+        match end {
+            Some(end) => {
+                self.preview.push_str(&text[..end]);
+                self.preview.push('…');
+            }
+            None => self.preview.push_str(text),
+        }
+    }
+
+    fn label(&self) -> String {
+        format!("{}({:?})", self.method, self.preview)
     }
 }
 
