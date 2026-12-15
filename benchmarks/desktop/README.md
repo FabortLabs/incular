@@ -23,6 +23,12 @@ See [visual parity evidence](ELECTRON-UI.md) for comparisons and remaining raste
 The local desktop uses 150% scaling (1650 × 1080 physical client pixels).
 The screenshot and interaction validation run in a separate launch, never during measured launches.
 The readiness worker waits for three presented frames, writes a marker, then exits.
+Build with the opt-in `benchmark-probe` feature for the collectors and capture
+scripts. It is not included in the normal or distribution app. Use
+`cargo incular build --app examples/issue_tracker --dist --locked` to build the
+desktop distribution executable without diagnostic code. Compare size against
+the same profile, target and feature set, and keep benchmark-instrumented builds
+separate from the executable being measured for shipment.
 
 ## Reproduce (Windows x64)
 
@@ -34,7 +40,7 @@ the `issue_dataset` integration test verifies their exact byte equality.
 
 ```powershell
 node benchmarks/desktop/generate-dataset.mjs
-cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls,benchmark-probe --bin issue_tracker
 powershell -NoProfile -File benchmarks/desktop/package-windows.ps1
 $env:INCULAR_BENCH_SMOKE = '1'
 python benchmarks/desktop/capture.py
@@ -97,7 +103,8 @@ a GPU driver: under Xvfb with Mesa's software Vulkan (lavapipe), the driver's
 own LLVM and rasterizer memory adds about 300 MB and dominates the result.
 
 ```sh
-cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls
+cargo build --release -p incular-issue-tracker-example --no-default-features --features desktop,controls,benchmark-probe --bin issue_tracker
+python3 benchmarks/desktop/capture.py --executable target/release/issue_tracker --smoke-only --output target/desktop-benchmark/linux-smoke
 python3 benchmarks/desktop/run-linux.py --executable target/release/issue_tracker
 ```
 

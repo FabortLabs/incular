@@ -6,6 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 description = "An issue tracker, the desktop benchmark workload"
 publish = false
+default-run = "issue_tracker"
 license.workspace = true
 repository.workspace = true
 # `tests/` holds scenarios that the workspace test binary (`incular-tests`)
@@ -32,7 +33,9 @@ bench = false
 required-features = ["desktop"]
 
 [features]
-default = ["desktop", "material"]
+default = ["desktop", "controls"]
+# Readiness markers, scripted interactions and screenshots for the benchmark.
+benchmark-probe = []
 # The native desktop runner (Windows, macOS and Linux).
 desktop = ["incular/desktop"]
 # The Android and iOS embedders, which `cargo incular` turns on for mobile

@@ -37,9 +37,11 @@ symbol stripping. Sizes exclude PDBs, system DLLs and build intermediates.
 The opt-in `dist` Cargo profile uses size optimization (`s`), fat LTO, one codegen unit and symbol stripping. The regular release profile remains available for throughput comparisons. Panic unwinding is preserved because the runtime catches callback panics. GPU backends and application features are unchanged.
 
 ```powershell
-cargo build --profile dist -p incular-issue-tracker-example --no-default-features --features desktop,controls
+cargo build --profile dist -p incular-issue-tracker-example --bin issue_tracker --no-default-features --features desktop,controls
 powershell -NoProfile -File benchmarks/desktop/package-windows.ps1 -Profile dist
-python benchmarks/desktop/capture.py --executable target/desktop-benchmark/dist-bundle/issue_tracker.exe --states --output benchmarks/desktop/results/bundle-dist/visuals
+# Build QA separately so it cannot replace the shipping artifact.
+cargo build --profile dist --target-dir target/desktop-benchmark/qa -p incular-issue-tracker-example --bin issue_tracker --no-default-features --features desktop,controls,benchmark-probe
+python benchmarks/desktop/capture.py --executable target/desktop-benchmark/qa/dist/issue_tracker.exe --states --output benchmarks/desktop/results/bundle-dist/visuals
 ```
 
 Measured installed bytes include the executable and VC runtime DLL; PDB files are excluded from both builds. The system Arial fonts and Windows-provided components are excluded from both.

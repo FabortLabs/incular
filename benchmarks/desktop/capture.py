@@ -40,7 +40,7 @@ if args.adapter:
 with (output / "capture.log").open("w") as log:
     process = subprocess.Popen([str(args.executable.resolve())],
                                env=env, stdout=log, stderr=log,
-                               creationflags=subprocess.CREATE_NO_WINDOW)
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     try:
         deadline = time.monotonic() + 30
         while not ready.exists():

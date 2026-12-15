@@ -12,6 +12,7 @@ use serde::Deserialize;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[cfg(feature = "benchmark-probe")]
 #[path = "tests/automation.rs"]
 mod automation;
 
@@ -199,7 +200,9 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     let details_scroll = ScrollController::new();
     overlay_scrollbar(&scroll);
     overlay_scrollbar(&details_scroll);
+    #[cfg(feature = "benchmark-probe")]
     let probe = automation::Probe::new();
+    #[cfg(feature = "benchmark-probe")]
     let _scroll_subscription = scroll.add_listener({
         let probe = probe.clone();
         move |event| {
@@ -207,6 +210,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
             false
         }
     });
+    #[cfg(feature = "benchmark-probe")]
     let _details_subscription = details_scroll.add_listener({
         let probe = probe.clone();
         move |event| {
@@ -214,6 +218,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
             false
         }
     });
+    #[cfg(feature = "benchmark-probe")]
     let app_probe = probe.clone();
     let app = Application::new_with_options(
         WindowOptions {
@@ -312,6 +317,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
                     })
                     .collect();
                 let issue = &data[selected_index];
+                #[cfg(feature = "benchmark-probe")]
                 app_probe.observe(|| automation::Observation {
                     records: data.len(),
                     rows: rows.len(),
@@ -663,6 +669,7 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
             Directionality::new(TextDirection::Ltr, root).into()
         },
     )?;
+    #[cfg(feature = "benchmark-probe")]
     automation::start(app.simulation(), probe);
     incular::run(app)?;
     Ok(())
