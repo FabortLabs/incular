@@ -32,30 +32,78 @@ pub fn set_word_segmenter(segment: impl Fn(&str) -> Option<Vec<usize>> + 'static
     WORD_SEGMENTER.set(Some(Rc::new(segment)));
 }
 
-fn word_boundaries(text: &str) -> Vec<usize> {
+fn host_word_boundaries(text: &str) -> Option<Vec<usize>> {
     if let Some(segment) = WORD_SEGMENTER.with_borrow(Clone::clone)
         && let Some(boundaries) = segment(text)
     {
-        return boundaries;
+        return Some(boundaries);
     }
     #[cfg(all(target_os = "windows", not(feature = "bundled-dictionaries")))]
     if !text.is_ascii()
         && let Some(boundaries) = crate::windows_segmentation::word_boundaries(text)
     {
-        return boundaries;
+        return Some(boundaries);
     }
+    None
+}
+
+// UAX #29 always breaks between an ASCII space and an ASCII letter
+// (WB999). Neither is ignored by WB4 or needs context from the other
+// side. Restart there, never in the middle of a word or dictionary run.
+// Keep one earlier visible word for assistive backward movement. If a
+// short search can't prove both breaks, keep all of the original context.
+fn word_scan_start(text: &str, offset: usize) -> usize {
+    if offset < 4 {
+        return 0;
+    }
+    let bytes = text.as_bytes();
+    let mut seen = false;
+    for index in (1..=offset.min(text.len().saturating_sub(1)))
+        .rev()
+        .take(256)
+    {
+        if bytes[index - 1] == b' ' && bytes[index].is_ascii_alphabetic() {
+            if seen {
+                return index;
+            }
+            seen = true;
+        }
+    }
+    0
+}
+
+fn builtin_word_boundaries(text: &str, position: usize) -> impl Iterator<Item = usize> {
+    let start = word_scan_start(text, position);
     #[cfg(any(
         feature = "bundled-dictionaries",
         not(any(target_os = "windows", target_arch = "wasm32"))
     ))]
-    let segmenter = WordSegmenter::new_dictionary(WordBreakInvariantOptions::default());
+    let segmenter = {
+        // The compiled dictionary handles are immutable. Keep one handle;
+        // every query still gets a fresh iterator over its own input.
+        static WORDS: std::sync::LazyLock<icu_segmenter::WordSegmenterBorrowed<'static>> =
+            std::sync::LazyLock::new(|| {
+                WordSegmenter::new_dictionary(WordBreakInvariantOptions::default())
+            });
+        *WORDS
+    };
     #[cfg(all(
         not(feature = "bundled-dictionaries"),
         any(target_os = "windows", target_arch = "wasm32")
     ))]
     let segmenter =
         WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
-    segmenter.segment_str(text).collect()
+    segmenter
+        .segment_str(&text[start..])
+        .map(move |offset| start + offset)
+}
+
+fn uses_host_words(text: &str) -> bool {
+    WORD_SEGMENTER.with_borrow(Option::is_some)
+        || (cfg!(all(
+            target_os = "windows",
+            not(feature = "bundled-dictionaries")
+        )) && !text.is_ascii())
 }
 
 /// The string-only boundary kinds a caret can move or delete by.
@@ -78,7 +126,7 @@ impl TextBoundaryKind {
     pub fn leading_at(self, text: &str, position: isize) -> Option<usize> {
         match self {
             Self::Character => character_at(text, position).0,
-            Self::Word => word_leading(text, position),
+            Self::Word => (position >= 0).then(|| word_move(text, position, false)),
             Self::Paragraph => paragraph_leading(text, position),
             Self::Document => (position >= 0).then_some(0),
         }
@@ -90,7 +138,7 @@ impl TextBoundaryKind {
     pub fn trailing_at(self, text: &str, position: isize) -> Option<usize> {
         match self {
             Self::Character => character_at(text, position).1,
-            Self::Word => word_trailing(text, position),
+            Self::Word => Some(word_move(text, position, true)),
             Self::Paragraph => paragraph_trailing(text, position),
             Self::Document => {
                 (position < 0 || (position as usize) < text.len()).then_some(text.len())
@@ -284,24 +332,6 @@ fn is_space_separator_or_punctuation(c: char) -> bool {
     )
 }
 
-/// `Paragraph.getWordBoundary`: the UAX #29 word containing `position`.
-fn word_range_at(text: &str, position: usize) -> (usize, usize) {
-    let mut start = 0;
-    let mut end = text.len();
-    for boundary in word_boundaries(text) {
-        if boundary <= position {
-            start = boundary;
-        } else {
-            end = boundary;
-            break;
-        }
-    }
-    if position >= text.len() {
-        start = text.len();
-    }
-    (start, end)
-}
-
 /// `WordBoundary._skipSpacesAndPunctuations`: whether a word-break `offset`
 /// is a place a word move may stop at. Breaks next to spaces or punctuation
 /// are skipped, except where a hard break (text edge, newline) applies.
@@ -321,29 +351,76 @@ fn stops_at(text: &str, offset: usize, forward: bool) -> bool {
     hard_break || inner.is_some_and(|c| !is_space_separator_or_punctuation(c))
 }
 
-fn word_leading(text: &str, position: isize) -> Option<usize> {
-    let mut position = position;
+// A host callback can decline a query or even install another segmenter.
+// Keep querying it at each skipped segment, including at the end of the
+// text, just as before. Only built-in segmentation can assume a single
+// consistent result across all skipped boundaries.
+fn host_word_move(text: &str, mut position: usize, forward: bool) -> usize {
     loop {
-        if position < 0 {
-            return None;
+        let (start, end) = word_range_at(text, position);
+        let boundary = if forward { end } else { start };
+        if stops_at(text, boundary, forward) {
+            return boundary;
         }
-        let (start, _) = word_range_at(text, clamp_position(text, position));
-        if stops_at(text, start, false) {
-            return Some(start);
-        }
-        position = start as isize - 1;
+        position = if forward {
+            end
+        } else {
+            text.floor_char_boundary(start - 1)
+        };
     }
 }
 
-fn word_trailing(text: &str, position: isize) -> Option<usize> {
-    let mut position = clamp_position(text, position);
-    loop {
-        let (_, end) = word_range_at(text, position);
-        if stops_at(text, end, true) {
-            return Some(end);
-        }
-        position = end;
+// A move may cross many whitespace and punctuation segments. Scan them
+// in one segmentation pass, never restarting ICU at a partial word.
+fn word_move(text: &str, position: isize, forward: bool) -> usize {
+    let position = clamp_position(text, position);
+    if uses_host_words(text) {
+        return host_word_move(text, position, forward);
     }
+    if position == text.len() {
+        return position;
+    }
+    let mut breaks = builtin_word_boundaries(text, position);
+    if forward {
+        return breaks
+            .find(|&offset| offset > position && stops_at(text, offset, true))
+            .unwrap_or(text.len());
+    }
+    previous_segment(breaks, position, |_, end| stops_at(text, end, false))
+        .map_or(0, |(_, end)| end)
+}
+
+// ICU yields breaks only in forward order. Check each bounded batch in
+// reverse, so a query at the end of a document need not classify every
+// preceding segment. Carry over the last offset to preserve crossing pairs.
+fn previous_segment(
+    breaks: impl Iterator<Item = usize>,
+    position: usize,
+    accept: impl Fn(usize, usize) -> bool,
+) -> Option<(usize, usize)> {
+    let mut recent = [0; 32];
+    let mut count = 0;
+    let mut previous = None;
+    let last_match = |offsets: &[usize]| {
+        offsets
+            .windows(2)
+            .rev()
+            .find(|pair| accept(pair[0], pair[1]))
+            .map(|pair| (pair[0], pair[1]))
+    };
+    for offset in breaks {
+        if offset > position {
+            break;
+        }
+        if count == recent.len() {
+            previous = last_match(&recent).or(previous);
+            recent[0] = recent[count - 1];
+            count = 1;
+        }
+        recent[count] = offset;
+        count += 1;
+    }
+    last_match(&recent[..count]).or(previous)
 }
 
 // ----- Paragraph -----
@@ -426,9 +503,20 @@ pub fn word_boundary_at(text: &str, offset: usize) -> (usize, usize) {
     if offset >= text.len() {
         return (text.len(), text.len());
     }
-    let boundaries = word_boundaries(text);
+    word_range_at(text, offset)
+}
+
+fn word_range_at(text: &str, offset: usize) -> (usize, usize) {
+    if let Some(bounds) = host_word_boundaries(text) {
+        let next = bounds.partition_point(|&boundary| boundary <= offset);
+        let (before, after) = bounds.split_at(next);
+        return (
+            before.last().copied().unwrap_or(0),
+            after.first().copied().unwrap_or(text.len()),
+        );
+    }
     let mut start = 0;
-    for boundary in boundaries {
+    for boundary in builtin_word_boundaries(text, offset) {
         if boundary > offset {
             return (start, boundary);
         }
@@ -442,20 +530,34 @@ pub fn word_boundary_at(text: &str, offset: usize) -> (usize, usize) {
 #[must_use]
 pub fn accessibility_word_cursor(text: &str, offset: usize, forward: bool) -> Option<usize> {
     let offset = text.floor_char_boundary(offset);
-    let boundaries = word_boundaries(text);
-    let current = boundaries
-        .partition_point(|&boundary| boundary <= offset)
-        .saturating_sub(1);
-    let visible_word = |pair: &&[usize]| {
-        text.get(pair[0]..pair[1])
+    let visible = |start, end| {
+        text.get(start..end)
             .is_some_and(|word| word.chars().any(|c| !is_layout_whitespace(c)))
     };
-    if forward {
-        boundaries.windows(2).skip(current + 1).find(visible_word)
-    } else {
-        boundaries.windows(2).take(current).rev().find(visible_word)
+    if let Some(bounds) = host_word_boundaries(text) {
+        let current = bounds
+            .partition_point(|&boundary| boundary <= offset)
+            .saturating_sub(1);
+        let visible_word = |pair: &&[usize]| visible(pair[0], pair[1]);
+        return if forward {
+            bounds.windows(2).skip(current + 1).find(visible_word)
+        } else {
+            bounds.windows(2).take(current).rev().find(visible_word)
+        }
+        .map(|word| word[0]);
     }
-    .map(|word| word[0])
+    let mut breaks = builtin_word_boundaries(text, offset);
+    if !forward {
+        return previous_segment(breaks, offset, visible).map(|(start, _)| start);
+    }
+    let mut start = breaks.next()?;
+    for end in breaks {
+        if start > offset && visible(start, end) {
+            return Some(start);
+        }
+        start = end;
+    }
+    None
 }
 
 /// Flutter's `TextLayoutMetrics.isWhitespace` for one character.
