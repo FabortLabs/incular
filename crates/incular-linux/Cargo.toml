@@ -36,13 +36,21 @@ x11-dl = { workspace = true }
 ashpd = { workspace = true }
 futures-util = { workspace = true }
 sys-locale = { workspace = true }
-notify-rust = { workspace = true }
-ksni = { workspace = true }
+notify-rust = { workspace = true, optional = true }
+ksni = { workspace = true, optional = true }
 pollster = { workspace = true }
 
 [features]
 native-gpu = ["incular-desktop/vulkan"]
 default = []
+# StatusNotifierItem tray icons and menus over D-Bus (ksni).
+tray = ["dep:ksni"]
+# freedesktop.org notifications over D-Bus (notify-rust).
+notifications = ["dep:notify-rust"]
+# Libadwaita-style client-side window frames with titles on Wayland
+# compositors that do not draw server-side decorations, such as GNOME.
+# Without it, Winit draws its plain fallback frame there.
+adwaita-decorations = ["winit/wayland-csd-adwaita"]
 # Target-side DevTools agent plus debug overlays / Select Widget mode.
 devtools = ["incular-desktop/devtools"]
 hot-reload = ["incular-desktop/hot-reload"]

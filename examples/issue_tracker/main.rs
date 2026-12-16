@@ -352,12 +352,11 @@ impl InboxMatches {
         let compatible = self.input.as_ref().filter(|(old_filter, _, old_revision)| {
             *old_filter == filter && *old_revision == revision
         });
-        if let Some((_, old, _)) = compatible {
-            if old.raw == query
-                || (old.text().is_ascii() && old.text().eq_ignore_ascii_case(query.trim()))
-            {
-                return;
-            }
+        if let Some((_, old, _)) = compatible
+            && (old.raw == query
+                || (old.text().is_ascii() && old.text().eq_ignore_ascii_case(query.trim())))
+        {
+            return;
         }
         let needle = SearchNeedle::new(query);
         let mut search = String::new();

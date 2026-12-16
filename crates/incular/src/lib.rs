@@ -562,7 +562,7 @@ pub use incular_wgpu as wgpu;
 
 #[cfg(all(
     feature = "desktop-host",
-    not(feature = "desktop"),
+    not(feature = "desktop-minimal"),
     not(any(
         feature = "d3d11",
         feature = "dx12",

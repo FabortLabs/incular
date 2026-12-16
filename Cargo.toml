@@ -21,6 +21,14 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 
+# Opt-in: `dist` without unwinding. A panic aborts the process instead of
+# being caught at the runtime's callback boundary, so a panicking event
+# handler ends the app rather than being reported and skipped. Drops the
+# unwind tables and landing pads.
+[profile.dist-abort]
+inherits = "dist"
+panic = "abort"
+
 [profile.test]
 incremental = false
 
@@ -77,7 +85,9 @@ incular-web = { path = "crates/incular-web", version = "0.1.6" }
 
 wgpu = { version = "=30.0.0", default-features = false, features = ["std", "parking_lot", "naga-ir"] }
 wgpu-profiler = "0.28"
-winit = "0.30"
+# Winit's default features minus `wayland-csd-adwaita`: `incular-linux`'s
+# `adwaita-decorations` feature (on through the facade's `desktop`) adds it.
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 raw-window-handle = "0.6"
 x11-dl = "2.21"
 regex = "1"

@@ -79,6 +79,34 @@ Both binaries reached the same no-display error at window initialization
 with `LD_BIND_NOW=1`. This checks loading and startup through issue data
 initialization, not window rendering, speed or memory consumption.
 
+## Linux size options
+
+Linux x86-64 GNU, rustc 1.100.1, Issue Tracker built with
+`cargo build --locked -p incular-issue-tracker-example --bin issue_tracker
+--no-default-features --features <features> --profile <profile>`. Stripped
+executable bytes on disk, and `gzip -9 -n` of the same file:
+
+| Profile | Features | Executable | gzip |
+| --- | --- | ---: | ---: |
+| `dist` | `desktop,controls` | 22,729,672 | 11,219,497 |
+| `dist` | `incular/desktop-minimal,controls` | 21,515,728 | 10,672,583 |
+| `dist-abort` | `desktop,controls` | 20,378,952 | 10,114,268 |
+| `dist-abort` | `incular/desktop-minimal,controls` | 19,383,504 | 9,662,081 |
+
+`desktop-minimal` leaves out the D-Bus tray (`linux-tray`), notifications
+(`linux-notifications`) and Winit's Adwaita-style Wayland frames
+(`linux-adwaita-decorations`), saving 1.21 MB (5.3%). Tray and notification
+capabilities then report unsupported, and GNOME on Wayland gets Winit's plain
+frame without a title. On Windows and macOS `desktop-minimal` builds the same
+binary as `desktop`.
+
+`dist-abort` is `dist` with `panic = "abort"`. It drops unwind tables and
+landing pads, saving 2.35 MB (10.3%), but a panic in an event handler then ends
+the process instead of being reported and skipped at the runtime's callback
+boundary. Both together save 3.35 MB (14.7%). Neither is the default, and
+`cargo incular build --dist` still uses `dist`; build with
+`cargo build --profile dist-abort` to opt in.
+
 ## Windows counter and issue tracker
 
 Windows x86-64 MSVC, Rust 1.99.1, executable bytes on disk. Each comparison
