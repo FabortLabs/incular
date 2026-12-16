@@ -3343,17 +3343,38 @@ fn font_blob_key(font: &parley::FontData) -> FontBlobKey {
     )
 }
 
-/// Returns the shared handle for this font blob, building it (one full-file
-/// hash, no copy) on first sight only.
+/// Bytes from each end of a font file that its [`FontId`] hashes.
+const FONT_ID_SAMPLE_BYTES: usize = 64 * 1024;
+
+/// The content identity of a font face, the same in every engine and for
+/// every load of the same file, so renderers share one glyph cache per face.
+///
+/// A font file opens with its table directory, which records the length and
+/// checksum of every table, so its length, its first and last bytes and the
+/// face index tell files apart without reading all of a multi-megabyte CJK
+/// font on each engine's first layout.
+fn font_id(font: &parley::FontData) -> FontId {
+    let bytes = font.data.as_ref();
+    let mut hasher = DefaultHasher::new();
+    if bytes.len() <= 2 * FONT_ID_SAMPLE_BYTES {
+        bytes.hash(&mut hasher);
+    } else {
+        hasher.write_usize(bytes.len());
+        hasher.write(&bytes[..FONT_ID_SAMPLE_BYTES]);
+        hasher.write(&bytes[bytes.len() - FONT_ID_SAMPLE_BYTES..]);
+    }
+    hasher.write_u64(u64::from(font.index));
+    FontId(hasher.finish())
+}
+
+/// Returns the shared handle for this font blob, building it (a sampled
+/// content hash, no copy) on first sight only.
 fn font_handle(engine: &mut TextEngine, font: &parley::FontData) -> FontHandle {
     let key = font_blob_key(font);
     if let Some(handle) = engine.font_handles.get(&key) {
         return handle.clone();
     }
-    let mut hasher = DefaultHasher::new();
-    font.data.as_ref().hash(&mut hasher);
-    hasher.write_u64(u64::from(font.index));
-    let id = FontId(hasher.finish());
+    let id = font_id(font);
     // Share discovery's (typically memory-mapped) source instead of copying
     // the whole font file into a private heap allocation.
     let handle = FontHandle::with_face_index(

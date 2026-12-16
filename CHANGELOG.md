@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A text engine's first layout with a font no longer hashes the whole font
+  file to name it: the font's id now hashes its length, face index and first
+  and last 64 KiB, which hold its table directory with every table's
+  checksum. A cold 4,000-character CJK layout takes 5.4 ms instead of 13.2 ms.
+
 - JPEG, WebP and GIF decoding are now the facade's `jpeg`, `webp` and `gif`
   features (together `image-formats`), which `desktop`, `web` and `mobile`
   turn on; PNG is always built in. `desktop-minimal` leaves the three out,

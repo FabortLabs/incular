@@ -748,3 +748,28 @@ fn unbreakable_words_wrap_only_when_paragraph_wrapping_is_enabled() {
     assert_eq!(natural.lines.len(), 1);
     assert!(natural.metrics.size.width > 30.);
 }
+
+#[test]
+fn a_font_keeps_its_id_across_engines_and_copies() {
+    const INTER: &[u8] = include_bytes!("../../../harness/flutter/fonts/Inter-Regular.ttf");
+    const FAMILY: &str = "font id fixture";
+    let font_in = |bytes: Vec<u8>| {
+        let mut engine = TextEngine::new();
+        assert!(engine.register_font_bytes_as(FAMILY, bytes));
+        let style = TextStyle::new().font_family(FAMILY);
+        let layout = engine.layout("id", &style, None, TextAlign::Start);
+        layout.lines[0].runs[0].font.clone()
+    };
+
+    let first = font_in(INTER.to_vec());
+    let second = font_in(INTER.to_vec());
+    assert_eq!(first.bytes().as_ref(), INTER);
+    assert_eq!(first.id(), second.id());
+
+    // The first table record's checksum, inside the table directory.
+    let mut edited = INTER.to_vec();
+    edited[16] ^= 1;
+    let third = font_in(edited.clone());
+    assert_eq!(third.bytes().as_ref(), edited);
+    assert_ne!(first.id(), third.id());
+}
