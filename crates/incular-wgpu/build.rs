@@ -203,7 +203,11 @@ fn embed_modules(output: &Path, modules: &[(String, Vec<u8>)]) {
         .find(|(name, _)| name == "composite_shader")
         .expect("composite shader supplies a portable dictionary")
         .1;
-    let dictionary = &seed[seed.len().saturating_sub(MAX_DICTIONARY)..];
+    // Leave 8 KiB of the DEFLATE window for differing preambles before
+    // the shared shader functions. Keeping the entire composite module
+    // pushes those matches out of reach in the larger image/path modules.
+    const SEED_PREFIX: usize = MAX_DICTIONARY - 8 * 1024;
+    let dictionary = &seed[..seed.len().min(SEED_PREFIX)];
     let choices: Vec<_> = modules
         .iter()
         .map(|(name, raw)| {

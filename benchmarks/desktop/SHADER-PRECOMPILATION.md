@@ -73,3 +73,49 @@ a previous paired Linux distribution had 224,640 fewer linked bytes yet
 66,276 more gzip bytes; masking only the 24 linked shader payloads in both
 files reversed the gzip delta to −12,538 bytes. Test installed sizes and
 download archives separately.
+
+## Keep shared shader functions within reach
+
+The 32 KiB DEFLATE window must hold both the history and the part of the
+current shader already decoded. The generator now takes at most the first
+24 KiB of the composite module as its history. That leaves 8 KiB of room
+for differing shader preambles. The runtime decoder, format, checksums and
+independent-stream fallback are unchanged.
+
+| Embedded portable IR including history | Before | After |
+| --- | ---: | ---: |
+| Desktop, 25 modules | 206,777 B | 167,851 B |
+| Web, 25 modules | 213,862 B | 167,905 B |
+| D3D11 layout, 21 modules | 95,059 B | 95,059 B |
+
+Against #116, all 121 decoded modules across Linux, DX12, Metal, Web and
+D3D11 layouts matched byte-for-byte. The generated HLSL, MSL and D3D11
+fallbacks matched, too. These are generation checks, not native runs on
+other platforms. The focused `incular_wgpu::built_in_shaders` tests
+checked the portable modules against their sources on Linux with software
+Vulkan. The new size guard counts the history once and includes both image
+tables and the two compute shaders.
+
+The largest desktop decode buffer (history plus output) fell from
+71,194 to 67,111 bytes. The decoder alone took 2.086 → 1.743 ms to inflate
+all 25 streams once, and 386 → 337 µs for just rectangle, text, rounded
+rectangle, image and composite. The prefix is not better for every stream:
+rectangle, text and composite individually took about 6, 8 and 8 µs more,
+respectively. These are median-of-three timings, each from 160 alternating
+pairs after 10 warmups, using the production inflater on cached inputs.
+Pipeline creation incurs this cost on demand, not on every draw. These
+numbers do not measure app startup or frame rate.
+
+Paired Linux x86-64 Issue Tracker builds (Rust 1.100.1, locked `dist`,
+no defaults, `desktop,controls`, no probes or RELR), packaged using the
+[normalized tar method](BUNDLE-SIZE.md#optional-linux-x86-64-download-archive):
+
+| Shipping bytes | #116 | Prefix |
+| --- | ---: | ---: |
+| 24 linked modules plus dictionary | 206,646 | 167,705 |
+| Stripped executable | 22,786,360 | 22,747,320 |
+| tar.gz | 11,257,890 | 11,219,355 |
+| x86-filtered tar.xz | 8,343,024 | 8,306,752 |
+
+The bootstrap shader is absent from both executables. Both archives for
+each build extracted to the original executable byte-for-byte.
