@@ -148,15 +148,57 @@
  use alloc::{
      borrow::Cow,
      boxed::Box,
-@@ -32,7 +35,7 @@
+@@ -32,9 +35,8 @@
      },
      command, conv,
      device::{
 -        bgl, create_validator, features_to_naga_capabilities, life::WaitIdleError, map_buffer,
-+        bgl, create_validator, life::WaitIdleError, map_buffer,
-         AttachmentData, DeviceLostInvocation, HostMap, MissingDownlevelFlags, MissingFeatures,
-         RenderPassContext,
+-        AttachmentData, DeviceLostInvocation, HostMap, MissingDownlevelFlags, MissingFeatures,
+-        RenderPassContext,
++        bgl, create_validator, life::WaitIdleError, map_buffer, AttachmentData,
++        DeviceLostInvocation, HostMap, MissingDownlevelFlags, MissingFeatures, RenderPassContext,
      },
+     hal_label,
+     init_tracker::{
+@@ -4155,7 +4157,6 @@
+             state: ResourceState::Valid(pipeline::ComputePipelineState {
+                 raw: ManuallyDrop::new(raw),
+                 layout: pipeline_layout.clone(),
+-                _shader_module: shader_module,
+             }),
+             device: self.clone(),
+             late_sized_buffer_groups,
+@@ -5038,22 +5039,6 @@
+                 flags |= pipeline::PipelineFlags::WRITES_STENCIL;
+             }
+         }
+-        let shader_modules = {
+-            let mut shader_modules = ArrayVec::new();
+-            match desc.vertex {
+-                pipeline::RenderPipelineVertexProcessor::Vertex(vertex) => {
+-                    shader_modules.push(vertex.stage.module)
+-                }
+-                pipeline::RenderPipelineVertexProcessor::Mesh(task, mesh) => {
+-                    if let Some(task) = task {
+-                        shader_modules.push(task.stage.module);
+-                    }
+-                    shader_modules.push(mesh.stage.module);
+-                }
+-            }
+-            shader_modules.extend(desc.fragment.map(|f| f.stage.module));
+-            shader_modules
+-        };
+ 
+         let pipeline = pipeline::RenderPipeline {
+             state: ResourceState::Valid(pipeline::RenderPipelineState {
+@@ -5062,7 +5047,6 @@
+             }),
+             device: self.clone(),
+             pass_context,
+-            _shader_modules: shader_modules,
+             flags,
+             topology: desc.primitive.topology,
+             strip_index_format: desc.primitive.strip_index_format,
 --- a/wgpu-core/src/incular_built_in_shaders.rs
 +++ b/wgpu-core/src/incular_built_in_shaders.rs
 @@ -0,0 +1,25 @@
@@ -275,6 +317,32 @@
      saved: LockStateGuard,
  }
  
+--- a/wgpu-core/src/pipeline.rs
++++ b/wgpu-core/src/pipeline.rs
+@@ -304,7 +304,6 @@
+ pub struct ComputePipelineState {
+     pub(crate) raw: ManuallyDrop<Box<dyn hal::DynComputePipeline>>,
+     pub(crate) layout: Arc<PipelineLayout>,
+-    pub(crate) _shader_module: Arc<ShaderModule>,
+ }
+ 
+ #[derive(Debug)]
+@@ -918,7 +917,6 @@
+ pub struct RenderPipeline {
+     pub(crate) state: ResourceState<RenderPipelineState>,
+     pub(crate) device: Arc<Device>,
+-    pub(crate) _shader_modules: ArrayVec<Arc<ShaderModule>, { hal::MAX_CONCURRENT_SHADER_STAGES }>,
+     pub(crate) pass_context: RenderPassContext,
+     pub(crate) flags: PipelineFlags,
+     pub(crate) topology: wgt::PrimitiveTopology,
+@@ -990,7 +988,6 @@
+             tracking_data: TrackingData::new(device.tracker_indices.render_pipelines.clone()),
+             state: ResourceState::Invalid,
+             device,
+-            _shader_modules: ArrayVec::new(),
+             pass_context: RenderPassContext {
+                 attachments: AttachmentData {
+                     colors: ArrayVec::new(),
 --- a/wgpu-core/src/timestamp_normalization/mod.rs
 +++ b/wgpu-core/src/timestamp_normalization/mod.rs
 @@ -137,18 +137,7 @@

@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- The renderer frees each shader's decoded IR once its pipeline is built
+  instead of keeping one copy per pipeline for the life of the window. The
+  idle Issue Tracker's Rust heap drops from 17.4 MB to 5.8 MB.
+
 - New opt-in size options. The `dist-abort` Cargo profile is `dist` with
   `panic = "abort"`; a panicking event handler then ends the app. The facade's
   new `desktop-minimal` feature is `desktop` without the Linux tray,
