@@ -1,21 +1,32 @@
 //! Linux application-shell integration through StatusNotifierItem and the
 //! freedesktop.org notification service.
+//!
+//! Each service is a Cargo feature (`tray`, `notifications`). Without one,
+//! its capability reports unsupported and its requests fail with
+//! [`ApplicationShellError::Unsupported`], so applications that never use
+//! it do not link its D-Bus client.
 
-use incular_desktop::{ShellEventRegistration, ShellEventSink, emit_shell_event};
+#[cfg(any(feature = "tray", feature = "notifications"))]
+use incular_desktop::emit_shell_event;
+use incular_desktop::{ShellEventRegistration, ShellEventSink};
 use incular_platform::{
-    ApplicationShellError, CapabilitySupport, NativeWindowSystem, PlatformCapabilities, TrayItemId,
-    WindowIcon,
+    ApplicationShellError, CapabilitySupport, NativeWindowSystem, PlatformCapabilities,
 };
-use incular_runtime::{
-    NativeApplicationShellEvent, NativeApplicationShellOperation, NativeApplicationShellRequest,
-};
+#[cfg(feature = "tray")]
+use incular_platform::{TrayItemId, WindowIcon};
+#[cfg(any(feature = "tray", feature = "notifications"))]
+use incular_runtime::NativeApplicationShellEvent;
+use incular_runtime::{NativeApplicationShellOperation, NativeApplicationShellRequest};
+#[cfg(feature = "tray")]
 use incular_widgets::{PlatformMenuEvent, PlatformMenuSnapshot, PlatformMenuSnapshotNode};
+#[cfg(any(feature = "tray", feature = "notifications"))]
+use std::collections::HashMap;
+#[cfg(feature = "notifications")]
 use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-    rc::Rc,
+    cell::Cell,
     sync::{Arc, Mutex},
 };
+use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Default)]
 pub(crate) struct LinuxApplicationShell {
@@ -25,23 +36,30 @@ pub(crate) struct LinuxApplicationShell {
 // Field order is drop order: the event sink is released after native resources.
 #[derive(Default)]
 struct LinuxApplicationShellInner {
+    #[cfg(feature = "tray")]
     trays: RefCell<HashMap<TrayItemId, ksni::blocking::Handle<LinuxTray>>>,
+    #[cfg(feature = "notifications")]
     notifications:
         RefCell<HashMap<incular_platform::NotificationId, Arc<notify_rust::NotificationHandle>>>,
+    #[cfg(feature = "notifications")]
     notification_watches: Arc<Mutex<HashMap<incular_platform::NotificationId, u64>>>,
+    #[cfg(feature = "notifications")]
     next_notification_watch: Cell<u64>,
     events: RefCell<Option<ShellEventRegistration>>,
 }
 
 impl Drop for LinuxApplicationShellInner {
     fn drop(&mut self) {
+        #[cfg(feature = "notifications")]
         self.notification_watches
             .lock()
             .expect("Linux notification watch lock")
             .clear();
+        #[cfg(feature = "tray")]
         for (_, tray) in self.trays.get_mut().drain() {
             tray.shutdown().wait();
         }
+        #[cfg(feature = "notifications")]
         for (_, notification) in self.notifications.get_mut().drain() {
             pollster::block_on(notification.close_async());
         }
@@ -58,14 +76,16 @@ impl LinuxApplicationShell {
             system,
             NativeWindowSystem::X11 | NativeWindowSystem::Wayland
         );
-        let support = CapabilitySupport::from_supported(shell_supported);
+        let tray = CapabilitySupport::from_supported(shell_supported && cfg!(feature = "tray"));
+        let notifications =
+            CapabilitySupport::from_supported(shell_supported && cfg!(feature = "notifications"));
         let unsupported = CapabilitySupport::Unsupported;
         let services = &mut capabilities.application_services;
-        services.tray_or_status_item = support;
-        services.notifications = support;
-        services.notification_actions = support;
-        services.notification_update = support;
-        services.notification_dismiss = support;
+        services.tray_or_status_item = tray;
+        services.notifications = notifications;
+        services.notification_actions = notifications;
+        services.notification_update = notifications;
+        services.notification_dismiss = notifications;
         services.taskbar_progress = unsupported;
         services.application_badge = unsupported;
         services.taskbar_overlay_icon = unsupported;
@@ -91,6 +111,19 @@ impl LinuxApplicationShell {
             ));
         }
         match request.operation {
+            #[cfg(not(feature = "tray"))]
+            operation @ (NativeApplicationShellOperation::CreateTray { .. }
+            | NativeApplicationShellOperation::UpdateTray { .. }
+            | NativeApplicationShellOperation::RemoveTray { .. }) => Err(
+                ApplicationShellError::Unsupported(operation.required_feature()),
+            ),
+            #[cfg(not(feature = "notifications"))]
+            operation @ (NativeApplicationShellOperation::ShowNotification { .. }
+            | NativeApplicationShellOperation::UpdateNotification { .. }
+            | NativeApplicationShellOperation::CloseNotification { .. }) => Err(
+                ApplicationShellError::Unsupported(operation.required_feature()),
+            ),
+            #[cfg(feature = "tray")]
             NativeApplicationShellOperation::CreateTray {
                 id,
                 presentation,
@@ -103,6 +136,7 @@ impl LinuxApplicationShell {
                 self.inner.trays.borrow_mut().insert(id, handle);
                 Ok(())
             }
+            #[cfg(feature = "tray")]
             NativeApplicationShellOperation::UpdateTray {
                 id,
                 presentation,
@@ -121,6 +155,7 @@ impl LinuxApplicationShell {
                 })?;
                 Ok(())
             }
+            #[cfg(feature = "tray")]
             NativeApplicationShellOperation::RemoveTray { id } => {
                 let tray = self
                     .inner
@@ -131,6 +166,7 @@ impl LinuxApplicationShell {
                 tray.shutdown().wait();
                 Ok(())
             }
+            #[cfg(feature = "notifications")]
             NativeApplicationShellOperation::ShowNotification { id, presentation } => {
                 let notification = linux_notification(&presentation)?;
                 let watch_generation = self.install_notification_watch(id);
@@ -151,6 +187,7 @@ impl LinuxApplicationShell {
                 self.inner.notifications.borrow_mut().insert(id, handle);
                 Ok(())
             }
+            #[cfg(feature = "notifications")]
             NativeApplicationShellOperation::UpdateNotification { id, presentation } => {
                 let native_id = {
                     let notifications = self.inner.notifications.borrow();
@@ -187,6 +224,7 @@ impl LinuxApplicationShell {
                 self.inner.notifications.borrow_mut().insert(id, handle);
                 Ok(())
             }
+            #[cfg(feature = "notifications")]
             NativeApplicationShellOperation::CloseNotification { id } => {
                 self.clear_notification_watch(id);
                 let handle = self
@@ -203,7 +241,10 @@ impl LinuxApplicationShell {
             }
         }
     }
+}
 
+#[cfg(feature = "notifications")]
+impl LinuxApplicationShell {
     fn install_notification_watch(&self, id: incular_platform::NotificationId) -> u64 {
         let generation = self.inner.next_notification_watch.get();
         self.inner.next_notification_watch.set(
@@ -272,6 +313,7 @@ impl LinuxApplicationShell {
     }
 }
 
+#[cfg(feature = "notifications")]
 fn linux_notification(
     presentation: &incular_platform::NotificationPresentation,
 ) -> Result<notify_rust::Notification, ApplicationShellError> {
@@ -294,6 +336,7 @@ fn linux_notification(
     Ok(notification)
 }
 
+#[cfg(feature = "notifications")]
 fn watch_notification(
     id: incular_platform::NotificationId,
     generation: u64,
@@ -338,12 +381,14 @@ fn watch_notification(
         .map_err(native_failure)
 }
 
+#[cfg(feature = "tray")]
 struct LinuxTray {
     id: TrayItemId,
     presentation: incular_platform::TrayItemPresentation,
     menu: PlatformMenuSnapshot,
 }
 
+#[cfg(feature = "tray")]
 impl LinuxTray {
     fn new(
         id: TrayItemId,
@@ -358,6 +403,7 @@ impl LinuxTray {
     }
 }
 
+#[cfg(feature = "tray")]
 impl ksni::Tray for LinuxTray {
     fn id(&self) -> String {
         format!("incular-{}-{}", self.id.index(), self.id.generation())
@@ -407,6 +453,7 @@ impl ksni::Tray for LinuxTray {
     }
 }
 
+#[cfg(feature = "tray")]
 fn linux_icon(icon: &WindowIcon) -> ksni::Icon {
     let mut data = Vec::with_capacity(icon.rgba().len());
     let (pixels, remainder) = icon.rgba().as_chunks::<4>();
@@ -421,6 +468,7 @@ fn linux_icon(icon: &WindowIcon) -> ksni::Icon {
     }
 }
 
+#[cfg(feature = "tray")]
 fn linux_menu_node(tray: TrayItemId, node: &PlatformMenuSnapshotNode) -> ksni::MenuItem<LinuxTray> {
     if node.separator {
         return ksni::MenuItem::Separator;
@@ -453,6 +501,7 @@ fn linux_menu_node(tray: TrayItemId, node: &PlatformMenuSnapshotNode) -> ksni::M
     .into()
 }
 
+#[cfg(any(feature = "tray", feature = "notifications"))]
 fn native_failure(error: impl std::fmt::Display) -> ApplicationShellError {
     ApplicationShellError::NativeFailure(error.to_string())
 }

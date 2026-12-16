@@ -82,7 +82,7 @@ incular-host = { workspace = true }
 incular-image = { workspace = true }
 incular-ios = { workspace = true }
 incular-layout = { workspace = true }
-incular-linux = { workspace = true }
+incular-linux = { workspace = true, features = ["tray", "notifications"] }
 incular-macos = { workspace = true }
 incular-material = { workspace = true }
 incular-mobile = { workspace = true }

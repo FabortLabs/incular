@@ -52,6 +52,9 @@ External drags arrive as `ExternalDragEvent { phase, … }` with an
 `ExternalDragResponse` decision.
 
 Linux uses the XDG FileChooser portal; Windows/macOS use native dialogs.
+On Linux, tray icons and notifications come from the `linux-tray` and
+`linux-notifications` features, which `desktop` turns on; with
+`desktop-minimal` their capabilities report unsupported.
 `incular-wgpu` owns surfaces and command execution — app code stays on
 `incular::rendering`.
 

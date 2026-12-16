@@ -5,6 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
+- New opt-in size options. The `dist-abort` Cargo profile is `dist` with
+  `panic = "abort"`; a panicking event handler then ends the app. The facade's
+  new `desktop-minimal` feature is `desktop` without the Linux tray,
+  notifications and Adwaita-style Wayland frames, which are now the
+  `linux-tray`, `linux-notifications` and `linux-adwaita-decorations`
+  features that `desktop` turns on. Together they make the Linux Issue
+  Tracker 3.35 MB (14.7%) smaller. Builds that enable `desktop-host` or a GPU
+  backend feature without `desktop` no longer get the Linux tray and
+  notifications: add `linux-tray` and `linux-notifications`.
+
 - `incular-cli` is now the `cargo incular` command (its binary is
   `cargo-incular`): `cargo incular new` creates an app with an `Incular.toml`, `run` and
   `build` work for `desktop`, `android` and `ios`, and `doctor` lists what
