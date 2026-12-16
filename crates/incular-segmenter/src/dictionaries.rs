@@ -41,13 +41,16 @@ fn unpack(packed: &Packed) -> UCharDictionaryBreakData<'static> {
     let planes = miniz_oxide::inflate::decompress_to_vec(packed.bytes)
         .expect("build.rs wrote a valid DEFLATE stream");
     let (low, high) = planes.split_at(planes.len() / 2);
-    let units = low
+    let units: Vec<_> = low
         .iter()
         .zip(high)
         .map(|(&low, &high)| u16::from_le_bytes([low, high]).to_unaligned())
         .collect();
+    // The segmenter clones `trie_data` for every run of text it segments.
+    // A borrowed `ZeroVec` clones as a pointer copy; an owned one would copy
+    // the whole dictionary each time. The data lives for the process anyway.
     UCharDictionaryBreakData {
-        trie_data: ZeroVec::new_owned(units),
+        trie_data: ZeroVec::new_borrowed(units.leak()),
     }
 }
 
