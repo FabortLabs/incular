@@ -39,7 +39,9 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
     let shaders =
         Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../incular-wgpu")).join("src/shaders");
     let mut count = 0;
-    let mut sizes = (0, 0);
+    // Count the shared history once, even when only one shader uses it.
+    let history = include_bytes!(concat!(env!("OUT_DIR"), "/shader_dictionary.bin"));
+    let mut sizes = (0, history.len());
     for entry in std::fs::read_dir(shaders).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|extension| extension != "wgsl") {
@@ -80,6 +82,21 @@ fn embedded_modules_match_sources_and_validate_on_gpu() {
         count += 1;
     }
     assert_eq!(count, 21, "all renderer and bootstrap shaders are covered");
+    #[cfg(not(incular_d3d11))]
+    {
+        use built_in_shaders::{IMAGE_FIXED, IMAGE_INDEXED, INDIRECT_GLYPHS, TILE_RASTER};
+        for bytes in [IMAGE_FIXED, IMAGE_INDEXED, INDIRECT_GLYPHS, TILE_RASTER] {
+            let decoded = built_in_shaders::decode_module(bytes);
+            sizes.0 += postcard::to_allocvec(&decoded).unwrap().len();
+            sizes.1 += bytes.len();
+        }
+        // Allow slack as the shaders evolve, but catch losing the common
+        // functions from the DEFLATE window. D3D11 has a different layout.
+        assert!(
+            sizes.1 * 8 <= sizes.0 * 3,
+            "portable shaders exceeded 37.5% of their original size: {sizes:?}"
+        );
+    }
     assert!(
         sizes.1 < sizes.0,
         "compressed payload must be smaller: {sizes:?}"
