@@ -5,6 +5,12 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Word and line breaking link ICU's Chinese, Japanese, Burmese, Khmer, Lao
+  and Thai dictionaries compressed and unpack each one the first time text in
+  its script needs it. The Linux Issue Tracker is 1.46 MB (6.4%) smaller, and
+  breaks are unchanged. The first Chinese or Japanese paragraph takes about
+  9 ms longer to lay out.
+
 - The renderer frees each shader's decoded IR once its pipeline is built
   instead of keeping one copy per pipeline for the life of the window. The
   idle Issue Tracker's Rust heap drops from 17.4 MB to 5.8 MB.

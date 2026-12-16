@@ -58,6 +58,7 @@ incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
 incular-image = { path = "crates/incular-image", version = "0.1.6" }
+incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6" }
 incular-core = { path = "crates/incular-core", version = "0.1.6" }
 incular-config = { path = "crates/incular-config", version = "0.1.6" }
 incular-controls = { path = "crates/incular-controls", version = "0.1.6" }
@@ -187,6 +188,7 @@ accesskit_winit = { version = "0.33.2", default-features = false, features = ["r
 directories = "6.0.0"
 icu_locale = { version = "2.2.0", features = ["compiled_data"] }
 icu_provider = "2.2.0"
+icu_locale_core = { version = "2.2.0", default-features = false }
 icu_decimal = { version = "2.2.0", features = ["compiled_data"] }
 icu_datetime = { version = "2.2.0", features = ["compiled_data"] }
 icu_plurals = { version = "2.2.0", features = ["compiled_data"] }

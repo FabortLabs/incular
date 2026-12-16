@@ -21,7 +21,7 @@ desktop -> host + runtime + incular-wgpu (WGPU or Windows D3D11) + platform
 windows / macos / linux / web -> desktop
 wgpu -> rendering + image/assets + platform
 accessibility -> semantics -> core
-text -> rendering + assets + config -> core
+text -> rendering + assets + config + segmenter -> core
 layout -> config -> core
 animation / gestures / scroll -> core/config
 devtools -> runtime + protocol
@@ -37,6 +37,8 @@ Re-exporting a type never transfers ownership.
 - **assets**: shared font/resource bytes and identities.
 - **image**: raster decoding, identities and CPU image caching.
 - **text**: shaping, line layout, editing values and text metrics.
+- **segmenter**: ICU word and line segmenters whose dictionaries unpack on
+  first use; shared by text and the vendored `parley_engine`.
 - **rendering**: display lists, paint commands and compositor structures.
 - **wgpu**: GPU device/resource ownership and command execution.
 - **semantics**: platform-neutral accessibility tree and actions.

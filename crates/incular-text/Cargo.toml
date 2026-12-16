@@ -36,16 +36,18 @@ parley = { workspace = true }
 skrifa = { workspace = true }
 icu_properties = { workspace = true }
 icu_segmenter = { workspace = true }
+incular-segmenter = { workspace = true, optional = true }
 serde_json = { workspace = true }
 
 [features]
-bundled-dictionaries = ["parley/complex-scripts"]
+bundled-dictionaries = ["parley/complex-scripts", "dep:incular-segmenter"]
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "windows")))'.dependencies]
 parley = { workspace = true, features = ["complex-scripts"] }
+incular-segmenter = { workspace = true }
 
 [dev-dependencies]
 criterion = { workspace = true }

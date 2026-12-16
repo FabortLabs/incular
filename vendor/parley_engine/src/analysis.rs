@@ -18,12 +18,14 @@ use icu_properties::props::{BidiMirroringGlyph, GeneralCategory, GraphemeCluster
 use icu_properties::{
     CodePointMapData, CodePointMapDataBorrowed, PropertyNamesShort, PropertyNamesShortBorrowed,
 };
-use icu_segmenter::options::{
-    LineBreakOptions, LineBreakStrictness, LineBreakWordOption, WordBreakInvariantOptions,
-};
+#[cfg(not(feature = "complex-scripts"))]
+use icu_segmenter::options::WordBreakInvariantOptions;
+use icu_segmenter::options::{LineBreakOptions, LineBreakStrictness, LineBreakWordOption};
+#[cfg(not(feature = "complex-scripts"))]
+use icu_segmenter::{LineSegmenter, WordSegmenter};
 use icu_segmenter::{
-    GraphemeClusterSegmenter, GraphemeClusterSegmenterBorrowed, LineSegmenter,
-    LineSegmenterBorrowed, WordSegmenter, WordSegmenterBorrowed,
+    GraphemeClusterSegmenter, GraphemeClusterSegmenterBorrowed, LineSegmenterBorrowed,
+    WordSegmenterBorrowed,
 };
 use parlance::{BaseDirection, BidiLevel, LineBreak, WordBreak};
 use parley_data::Properties;
@@ -106,19 +108,24 @@ impl AnalysisDataSources {
     }
 
     #[inline(always)]
-    fn word_segmenter(&self) -> WordSegmenterBorrowed<'static> {
+    fn word_segmenter(&self, dictionaries: Dictionaries) -> WordSegmenterBorrowed<'static> {
         #[cfg(feature = "complex-scripts")]
         {
-            WordSegmenter::new_dictionary(WordBreakInvariantOptions::default())
+            incular_segmenter::word_segmenter(dictionaries)
         }
         #[cfg(not(feature = "complex-scripts"))]
         {
+            let () = dictionaries;
             const { WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default()) }
         }
     }
 
     #[inline(always)]
-    fn line_segmenter(&self, key: SegmenterKey) -> LineSegmenterBorrowed<'static> {
+    fn line_segmenter(
+        &self,
+        key: SegmenterKey,
+        dictionaries: Dictionaries,
+    ) -> LineSegmenterBorrowed<'static> {
         // We use Japanese arbitrarily; see `SegmenterKey::ja_zh`.
         static JA: LanguageIdentifier = langid!("ja");
 
@@ -126,7 +133,7 @@ impl AnalysisDataSources {
         opt.word_option = Some(key.word_option);
         opt.strictness = Some(key.strictness);
         opt.content_locale = key.ja_zh.then_some(&JA);
-        line_segmenter_impl(opt)
+        line_segmenter_impl(opt, dictionaries)
     }
 
     #[inline(always)]
@@ -154,45 +161,91 @@ impl AnalysisDataSources {
 ///
 /// Building a dictionary segmenter looks its data up in ICU4X's baked
 /// tables (about 8,000 instructions per paragraph for the two), but the
-/// result only borrows static data, so it is kept across paragraphs.
+/// result only borrows static data, so it is kept across paragraphs. Each
+/// is kept with the dictionaries it has, and rebuilt only when a paragraph
+/// needs one it lacks.
 #[derive(Default)]
 pub(crate) struct SegmenterCache {
-    word: Option<WordSegmenterBorrowed<'static>>,
-    line: Option<(SegmenterKey, LineSegmenterBorrowed<'static>)>,
+    word: Option<(Dictionaries, WordSegmenterBorrowed<'static>)>,
+    line: Option<(SegmenterKey, Dictionaries, LineSegmenterBorrowed<'static>)>,
 }
 
 impl SegmenterCache {
-    fn word(&mut self, data_sources: &AnalysisDataSources) -> WordSegmenterBorrowed<'static> {
-        *self
-            .word
-            .get_or_insert_with(|| data_sources.word_segmenter())
+    fn word(
+        &mut self,
+        data_sources: &AnalysisDataSources,
+        dictionaries: Dictionaries,
+    ) -> WordSegmenterBorrowed<'static> {
+        match self.word {
+            Some((loaded, segmenter)) if has_dictionaries(loaded, dictionaries) => segmenter,
+            _ => {
+                let segmenter = data_sources.word_segmenter(dictionaries);
+                self.word = Some((dictionaries, segmenter));
+                segmenter
+            }
+        }
     }
 
     fn line(
         &mut self,
         data_sources: &AnalysisDataSources,
         key: SegmenterKey,
+        dictionaries: Dictionaries,
     ) -> LineSegmenterBorrowed<'static> {
         match self.line {
-            Some((cached, segmenter)) if cached == key => segmenter,
+            Some((cached, loaded, segmenter))
+                if cached == key && has_dictionaries(loaded, dictionaries) =>
+            {
+                segmenter
+            }
             _ => {
-                let segmenter = data_sources.line_segmenter(key);
-                self.line = Some((key, segmenter));
+                let segmenter = data_sources.line_segmenter(key, dictionaries);
+                self.line = Some((key, dictionaries, segmenter));
                 segmenter
             }
         }
     }
 }
 
+/// The ICU dictionaries a paragraph's segmenters need. Incular's
+/// `incular-segmenter` keeps them compressed until a text in their script
+/// appears.
+#[cfg(feature = "complex-scripts")]
+type Dictionaries = incular_segmenter::Dictionaries;
+#[cfg(not(feature = "complex-scripts"))]
+type Dictionaries = ();
+
+#[cfg(feature = "complex-scripts")]
+fn dictionaries_for(text: &str) -> Dictionaries {
+    Dictionaries::for_text(text)
+}
+#[cfg(not(feature = "complex-scripts"))]
+fn dictionaries_for(_text: &str) -> Dictionaries {}
+
+#[cfg(feature = "complex-scripts")]
+fn has_dictionaries(loaded: Dictionaries, needed: Dictionaries) -> bool {
+    loaded.contains(needed)
+}
+#[cfg(not(feature = "complex-scripts"))]
+fn has_dictionaries((): Dictionaries, (): Dictionaries) -> bool {
+    true
+}
+
 #[cfg(feature = "complex-scripts")]
 #[inline(always)]
-fn line_segmenter_impl(opt: LineBreakOptions<'_>) -> LineSegmenterBorrowed<'static> {
-    LineSegmenter::new_dictionary(opt)
+fn line_segmenter_impl(
+    opt: LineBreakOptions<'_>,
+    dictionaries: Dictionaries,
+) -> LineSegmenterBorrowed<'static> {
+    incular_segmenter::line_segmenter(opt, dictionaries)
 }
 
 #[cfg(not(feature = "complex-scripts"))]
 #[inline(always)]
-fn line_segmenter_impl(opt: LineBreakOptions<'_>) -> LineSegmenterBorrowed<'static> {
+fn line_segmenter_impl(
+    opt: LineBreakOptions<'_>,
+    (): Dictionaries,
+) -> LineSegmenterBorrowed<'static> {
     LineSegmenter::new_for_non_complex_scripts(opt)
 }
 
@@ -588,13 +641,14 @@ pub(crate) fn analyze_text(
     let mut line_boundary_positions: Vec<usize> = Vec::new();
 
     let data_sources = AnalysisDataSources::new();
+    let dictionaries = dictionaries_for(text);
 
     for (substring_index, (substring, segmenter_key, last)) in contiguous_substrings.enumerate() {
         // Fast path for text with a single segmenter configuration.
         if substring_index == 0 && last {
             let mut lb_iter = analyzer
                 .segmenters
-                .line(&data_sources, segmenter_key)
+                .line(&data_sources, segmenter_key, dictionaries)
                 .segment_str(substring);
 
             let _first = lb_iter.next();
@@ -617,7 +671,7 @@ pub(crate) fn analyze_text(
 
         let line_boundaries_iter = analyzer
             .segmenters
-            .line(&data_sources, segmenter_key)
+            .line(&data_sources, segmenter_key, dictionaries)
             .segment_str(substring);
 
         let mut substring_chars = substring.chars();
@@ -652,7 +706,7 @@ pub(crate) fn analyze_text(
     // Collect boundary byte positions compactly
     let mut wb_iter = analyzer
         .segmenters
-        .word(&data_sources)
+        .word(&data_sources, dictionaries)
         .segment_str(text)
         .peekable();
     let mut gb_iter = data_sources

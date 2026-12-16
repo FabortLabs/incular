@@ -4,7 +4,7 @@ This is `parley_engine` 0.12.0 from crates.io, archive SHA-256
 `b74c0d373e462e504ad4436710a39f099e18e848e1ee711f70cd2dcd5a69b290`.
 The upstream dual-license texts are retained.
 
-There are two source changes.
+There are three source changes.
 
 The first is the classification in `shape/cluster.rs` that routes
 Flutter's breakable Unicode space separators through Parley's hanging-space
@@ -19,3 +19,14 @@ no longer builds them for every paragraph. Building them was about half
 of `analyze_text`'s cost when many short texts change at once. The
 segmenters are the same borrowed compiled data, so break opportunities
 are unchanged. Drop the patch if upstream caches them itself.
+
+The third is the `complex-scripts` feature in `Cargo.toml` and
+`analysis.rs`. It takes the word and line segmenters from
+`incular-segmenter`, whose dictionaries are compressed in the binary and
+unpacked the first time a paragraph needs them, instead of from ICU's
+compiled dictionary data. `analyze_text` asks only for the dictionaries
+that the paragraph's scripts use, so Latin text keeps the segmenters
+without dictionaries. Break opportunities are the same as ICU's compiled
+dictionary segmenters. Without the feature the analyzer uses ICU's
+segmenters without dictionaries. Drop the patch if upstream can take
+dictionaries from a data provider.
