@@ -304,7 +304,6 @@ impl WebGpuError for CreateComputePipelineError {
 pub struct ComputePipelineState {
     pub(crate) raw: ManuallyDrop<Box<dyn hal::DynComputePipeline>>,
     pub(crate) layout: Arc<PipelineLayout>,
-    pub(crate) _shader_module: Arc<ShaderModule>,
 }
 
 #[derive(Debug)]
@@ -918,7 +917,6 @@ pub(crate) struct RenderPipelineState {
 pub struct RenderPipeline {
     pub(crate) state: ResourceState<RenderPipelineState>,
     pub(crate) device: Arc<Device>,
-    pub(crate) _shader_modules: ArrayVec<Arc<ShaderModule>, { hal::MAX_CONCURRENT_SHADER_STAGES }>,
     pub(crate) pass_context: RenderPassContext,
     pub(crate) flags: PipelineFlags,
     pub(crate) topology: wgt::PrimitiveTopology,
@@ -990,7 +988,6 @@ impl RenderPipeline {
             tracking_data: TrackingData::new(device.tracker_indices.render_pipelines.clone()),
             state: ResourceState::Invalid,
             device,
-            _shader_modules: ArrayVec::new(),
             pass_context: RenderPassContext {
                 attachments: AttachmentData {
                     colors: ArrayVec::new(),
