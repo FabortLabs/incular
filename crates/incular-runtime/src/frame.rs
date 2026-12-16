@@ -574,62 +574,6 @@ pub struct Runtime {
     driver_domain: Rc<u64>,
 }
 
-pub(crate) fn diagnostic_input_trigger(event: &InputEvent) -> String {
-    match event {
-        InputEvent::Pointer { phase, position } => {
-            format!("pointer({phase:?}, {:.1}, {:.1})", position.x, position.y)
-        }
-        InputEvent::PointerWithId {
-            pointer,
-            phase,
-            position,
-        } => format!(
-            "pointer({pointer}, {phase:?}, {:.1}, {:.1})",
-            position.x, position.y
-        ),
-        InputEvent::PointerWithMetadata {
-            pointer,
-            device,
-            kind,
-            buttons,
-            button,
-            sample: _,
-            phase,
-            position,
-        } => format!(
-            "pointer({pointer}, device={device}, {kind:?}, buttons={buttons:#x}, changed={button:?}, {phase:?}, {:.1}, {:.1})",
-            position.x, position.y
-        ),
-        InputEvent::PointerPanZoom(event) => format!(
-            "pointer_pan_zoom({}, device={}, {:?}, {:.1}, {:.1})",
-            event.pointer, event.device, event.phase, event.position.x, event.position.y
-        ),
-        InputEvent::TrackpadGesture(event) => format!(
-            "trackpad(device={}, kind={:?}, phase={:?})",
-            event.device(),
-            event.kind(),
-            event.phase()
-        ),
-        InputEvent::Scroll { delta } | InputEvent::ScrollAt { delta, .. } => {
-            format!("scroll({:.1}, {:.1})", delta.x, delta.y)
-        }
-        InputEvent::Key(event) => format!("key({:?}, {:?})", event.state, event.code),
-        InputEvent::Text(text) => format!("text_input(chars={})", text.chars().count()),
-        InputEvent::Ime(ImeEvent::Preedit { text, .. }) => {
-            format!("ime_preedit(chars={})", text.chars().count())
-        }
-        InputEvent::Ime(ImeEvent::Commit(text)) => {
-            format!("ime_commit(chars={})", text.chars().count())
-        }
-        InputEvent::Ime(ImeEvent::End) => "ime_end".to_owned(),
-        InputEvent::Ime(ImeEvent::ReadOnlySelection { .. }) => "ime_read_only_selection".to_owned(),
-        InputEvent::WindowResized { size, scale_factor } => format!(
-            "window_resize({:.1}x{:.1}, scale={scale_factor:.2})",
-            size.width, size.height
-        ),
-    }
-}
-
 /// Kept only for hover-capable presses so a same-position release needn't
 /// walk the tree again. A frame or mutable tree borrow invalidates it.
 struct HoverPressHit {
@@ -3299,8 +3243,7 @@ impl Runtime {
 
     #[must_use]
     pub fn handle_input(&mut self, event: InputEvent) -> Option<EventTarget> {
-        self.tree
-            .set_diagnostic_input_trigger(None, &event, diagnostic_input_trigger);
+        self.tree.set_diagnostic_input_trigger(None, &event);
         self.handle_input_timed(event)
     }
 
@@ -3529,8 +3472,7 @@ impl Runtime {
                     position: event.position,
                     delta: event.scroll_delta,
                 };
-                self.tree
-                    .set_diagnostic_input_trigger(None, &diagnostic, diagnostic_input_trigger);
+                self.tree.set_diagnostic_input_trigger(None, &diagnostic);
                 self.advance_text_history_clock(event.time);
                 self.frame_requested |= self.tree.scroll_signal_with_keyboard(
                     event,
@@ -3624,11 +3566,8 @@ impl Runtime {
             phase: event.phase,
             position: event.position,
         };
-        self.tree.set_diagnostic_input_trigger(
-            event.synthesized.then_some("synthesized"),
-            &diagnostic,
-            diagnostic_input_trigger,
-        );
+        self.tree
+            .set_diagnostic_input_trigger(event.synthesized.then_some("synthesized"), &diagnostic);
         let previous_clock = self.input_clock.replace(event.time);
         let result = self.handle_pointer_input(event, true, measured_delta);
         self.dispatch_semantics_debugger_actions();

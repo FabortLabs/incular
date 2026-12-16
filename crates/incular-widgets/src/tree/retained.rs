@@ -1854,16 +1854,14 @@ impl WidgetTree {
     }
 
     /// Like [`Self::set_diagnostic_trigger`] for an input event, but defers
-    /// formatting (`format(event)`, behind an optional `prefix`) until a
-    /// recursion report is produced, so ordinary input does not allocate.
+    /// formatting until a recursion report is produced. Only the report
+    /// metadata is retained, not the event or its text payload.
     pub fn set_diagnostic_input_trigger(
         &self,
         prefix: Option<&'static str>,
         event: &incular_core::input::InputEvent,
-        format: fn(&incular_core::input::InputEvent) -> String,
     ) {
-        self.recursion_diagnostics
-            .set_input_trigger(prefix, event, format);
+        self.recursion_diagnostics.set_input_trigger(prefix, event);
     }
 
     /// Returns the most recent recursion report. Reports are also persisted to

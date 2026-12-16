@@ -204,7 +204,6 @@ pub(crate) use environment::{
     BUILD_SCOPE, BuildScope, Dependency, NEXT_REACTIVE_NODE, ReactiveNode, ReactiveNodeId,
     ReactiveQueue, ReactiveRootId, TrackedDependency,
 };
-pub(crate) use frame::diagnostic_input_trigger;
 
 /// Process-wide scheduler/reactivity counters. Relaxed atomics on the UI
 /// thread cost a single increment per event and never allocate.

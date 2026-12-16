@@ -1089,11 +1089,10 @@ impl Application {
             let _ = match trigger {
                 Some(trigger) => record.runtime.handle_input_with_trigger(event, trigger),
                 None => {
-                    record.runtime.tree().set_diagnostic_input_trigger(
-                        Some("simulation::"),
-                        &event,
-                        super::diagnostic_input_trigger,
-                    );
+                    record
+                        .runtime
+                        .tree()
+                        .set_diagnostic_input_trigger(Some("simulation::"), &event);
                     record.runtime.handle_input_timed(event)
                 }
             };

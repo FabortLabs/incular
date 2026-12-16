@@ -1,4 +1,4 @@
-//! Pointer input must not format a diagnostic trigger string per event.
+//! Input must not allocate diagnostic labels or duplicate user text.
 
 use incular_tests::alloc::ALLOCATIONS;
 use std::cell::Cell;
@@ -84,4 +84,61 @@ fn raw_moves_also_defer_diagnostic_labels() {
         }
     });
     assert_eq!(allocations, 0, "raw pointer move diagnostic allocated");
+}
+
+#[test]
+fn text_and_ime_triggers_do_not_clone_payloads() {
+    use incular_core::ImeEvent;
+
+    // No editor: any allocation here belongs to dispatch, not to editing.
+    let mut runtime = Runtime::new(SizedBox::shrink().into()).unwrap();
+    let _ = runtime.handle_input(InputEvent::Ime(ImeEvent::End));
+    let text = "a\u{301}測🙂".repeat(4096);
+    let events = [
+        InputEvent::Text(text.clone()),
+        InputEvent::Ime(ImeEvent::Preedit {
+            selection: Some((0, text.len())),
+            text: text.clone(),
+        }),
+        InputEvent::Ime(ImeEvent::Commit(text)),
+        InputEvent::Ime(ImeEvent::End),
+    ];
+    let count = allocations_during(|| {
+        for event in events {
+            let _ = runtime.handle_input(event);
+        }
+    });
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn character_key_triggers_add_no_allocations_to_keyboard_dispatch() {
+    use incular_core::{Code, KeyboardEvent, KeyboardKey};
+
+    let mut runtime = Runtime::new(SizedBox::shrink().into()).unwrap();
+    let pair = || {
+        let key = KeyboardKey::Character("é".to_owned());
+        [
+            KeyboardEvent::key_down(key.clone(), Code::KeyE),
+            KeyboardEvent::key_up(key, Code::KeyE),
+        ]
+    };
+    for event in pair() {
+        let _ = runtime.handle_input(InputEvent::Key(event));
+    }
+    // Keyboard state itself may clone the logical character. Only compare
+    // the additional work from going through the diagnostic ingress.
+    let keys = pair();
+    let dispatch = allocations_during(|| {
+        for event in keys {
+            runtime.dispatch_keyboard_event(event);
+        }
+    });
+    let keys = pair();
+    let input = allocations_during(|| {
+        for event in keys {
+            let _ = runtime.handle_input(InputEvent::Key(event));
+        }
+    });
+    assert_eq!(input, dispatch);
 }
