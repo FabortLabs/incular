@@ -102,6 +102,9 @@ fn extended_bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("text_document");
     let style = TextStyle::default();
 
+    // A new engine with the platform's fonts, as each UI thread makes.
+    group.bench_function("new_engine", |b| b.iter(TextEngine::new));
+
     // Size ladder on ASCII prose.
     for chars in [10usize, 100, 1_000, 10_000, 100_000] {
         let sample = sized_sample(chars, "the quick brown fox jumps over the lazy dog");

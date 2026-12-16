@@ -846,6 +846,33 @@ thread_local! {
     static APPLICATION_FONTS: std::cell::RefCell<Vec<ApplicationFont>> =
         const { std::cell::RefCell::new(Vec::new()) };
     static SYSTEM_FONT_REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    // The platform fonts found at the revision kept beside them.
+    static SYSTEM_FONTS: std::cell::RefCell<Option<(u64, parley::fontique::Collection)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// A font collection of the platform's fonts as of this thread's current
+/// discovery revision.
+///
+/// Engines clone one shared collection instead of each loading the
+/// platform's font configuration and scanning its fonts again. Clones share
+/// the scanned font list and the fallback families looked up so far, and
+/// keep the fonts each engine registers to themselves.
+fn system_font_collection() -> parley::fontique::Collection {
+    use parley::fontique::{Collection, CollectionOptions};
+
+    let revision = SYSTEM_FONT_REVISION.get();
+    SYSTEM_FONTS.with_borrow_mut(|cached| match cached {
+        Some((found_at, collection)) if *found_at == revision => collection.clone(),
+        _ => {
+            let collection = Collection::new(CollectionOptions {
+                system_fonts: true,
+                ..Default::default()
+            });
+            *cached = Some((revision, collection.clone()));
+            collection
+        }
+    })
 }
 
 /// Registers a TrueType/OpenType font with every [`TextEngine`] on the
@@ -1073,10 +1100,14 @@ impl TextEngine {
             instance_id: IDS.next(),
             font_handles: FastHashMap::default(),
             font_context: FontContext {
-                collection: Collection::new(CollectionOptions {
-                    system_fonts,
-                    ..Default::default()
-                }),
+                collection: if system_fonts {
+                    system_font_collection()
+                } else {
+                    Collection::new(CollectionOptions {
+                        system_fonts: false,
+                        ..Default::default()
+                    })
+                },
                 source_cache: Default::default(),
             },
             system_fonts,
@@ -1176,17 +1207,12 @@ impl TextEngine {
     /// Refreshes platform font discovery once per notification batch. Restore
     /// application/local faces before resolving any new text.
     pub fn sync_system_fonts(&mut self) -> bool {
-        use parley::fontique::{Collection, CollectionOptions};
-
         if !self.has_pending_system_fonts() {
             return false;
         }
         self.system_font_revision = SYSTEM_FONT_REVISION.get();
         self.font_context = FontContext {
-            collection: Collection::new(CollectionOptions {
-                system_fonts: true,
-                ..Default::default()
-            }),
+            collection: system_font_collection(),
             source_cache: Default::default(),
         };
         self.layout_context = LayoutContext::new();
