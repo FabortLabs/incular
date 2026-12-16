@@ -80,6 +80,133 @@ fn recursion_report_display_includes_public_diagnostics() {
     let _ = fs::remove_dir_all(directory);
 }
 
+#[test]
+fn deferred_input_reports_preserve_labels_without_user_text() {
+    use incular_core::{
+        Code, ImeEvent, InputEvent, KeyboardEvent, KeyboardKey, Offset, PointerPhase,
+        input::{PointerDeviceKind, PointerPanZoomEvent, PointerPanZoomPhase, TrackpadGesture},
+    };
+
+    let directory = report_directory("input-summary");
+    let builder = recursive_builder();
+    let check = |prefix, event: InputEvent, expected| {
+        let mut tree = WidgetTree::new();
+        tree.set_recursion_limit(16);
+        tree.set_recursion_report_directory(&directory);
+        tree.set_diagnostic_trigger("previous input");
+        tree.set_diagnostic_input_trigger(prefix, &event);
+        drop(event);
+        tree.mount(builder.clone()).unwrap();
+        let failure = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            tree.layout(Constraints::tight(Size::new(100., 100.)))
+                .unwrap();
+        }));
+        assert!(failure.is_err());
+        let report = tree.last_recursion_report().unwrap();
+        assert_eq!(report.trigger.as_deref(), Some(expected));
+    };
+
+    // Count Unicode scalar values, not grapheme clusters, bytes or UTF-16 units.
+    let text = "a\u{301}測🙂";
+    check(None, InputEvent::Text(text.into()), "text_input(chars=4)");
+    check(
+        Some("simulation::"),
+        InputEvent::Ime(ImeEvent::Preedit {
+            text: text.into(),
+            selection: Some((0, text.len())),
+        }),
+        "simulation::ime_preedit(chars=4)",
+    );
+    check(
+        None,
+        InputEvent::Ime(ImeEvent::Commit("".into())),
+        "ime_commit(chars=0)",
+    );
+    check(None, InputEvent::Ime(ImeEvent::End), "ime_end");
+    check(
+        None,
+        InputEvent::Ime(ImeEvent::ReadOnlySelection {
+            client: 1,
+            base: 2,
+            extent: 3,
+        }),
+        "ime_read_only_selection",
+    );
+    check(
+        None,
+        InputEvent::Key(KeyboardEvent::key_down(
+            KeyboardKey::Character("é".into()),
+            Code::KeyE,
+        )),
+        "key(Down, KeyE)",
+    );
+
+    let position = Offset::new(1.25, -3.5);
+    let phase = PointerPhase::Move;
+    check(
+        None,
+        InputEvent::Pointer { phase, position },
+        "pointer(Move, 1.2, -3.5)",
+    );
+    check(
+        None,
+        InputEvent::PointerWithId {
+            pointer: 4,
+            phase,
+            position,
+        },
+        "pointer(4, Move, 1.2, -3.5)",
+    );
+    check(
+        Some("synthesized"),
+        InputEvent::PointerWithMetadata {
+            pointer: 4,
+            device: 6,
+            kind: PointerDeviceKind::Touch,
+            buttons: 1,
+            button: Some(1),
+            sample: Default::default(),
+            phase: PointerPhase::Down,
+            position,
+        },
+        "synthesizedpointer(4, device=6, Touch, buttons=0x1, changed=Some(1), Down, 1.2, -3.5)",
+    );
+    check(
+        None,
+        InputEvent::PointerPanZoom(PointerPanZoomEvent {
+            pointer: 4,
+            device: 6,
+            position,
+            phase: PointerPanZoomPhase::Start,
+            time: incular_core::time::Instant::now(),
+            synthesized: false,
+        }),
+        "pointer_pan_zoom(4, device=6, Start, 1.2, -3.5)",
+    );
+    check(
+        None,
+        InputEvent::TrackpadGesture(TrackpadGesture::SmartMagnify { device: 6 }),
+        "trackpad(device=6, kind=SmartMagnify, phase=None)",
+    );
+    check(
+        None,
+        InputEvent::ScrollAt {
+            position: Offset::ZERO,
+            delta: position,
+        },
+        "scroll(1.2, -3.5)",
+    );
+    check(
+        None,
+        InputEvent::WindowResized {
+            size: Size::new(640., 480.),
+            scale_factor: 1.25,
+        },
+        "window_resize(640.0x480.0, scale=1.25)",
+    );
+    let _ = fs::remove_dir_all(directory);
+}
+
 /// Painting a retained repaint boundary needs no separate compositing-bits
 /// pass first: compositor updates afterwards leave the same picture.
 #[test]

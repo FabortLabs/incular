@@ -8,7 +8,13 @@ use std::{
 };
 
 use incular_config::Constraints;
-use incular_core::input::InputEvent;
+use incular_core::{
+    Offset, Size,
+    input::{
+        Code, ImeEvent, InputEvent, KeyState, PointerDeviceKind, PointerPanZoomPhase, PointerPhase,
+        TrackpadGesture,
+    },
+};
 
 use crate::tree::{ElementId, RenderObjectId};
 
@@ -130,14 +136,163 @@ impl fmt::Display for RecursionReport {
     }
 }
 
-/// Cause of pending frame work. Input triggers keep the event and format it
-/// only if a report is produced, so ordinary input never allocates a label.
+/// The last trigger survives dispatch: a later build or layout can be the
+/// first place a problem surfaces. Keep the fields the report uses, never
+/// the user's text, composing buffer, or logical character key.
+#[derive(Clone, Copy)]
+enum InputSummary {
+    Pointer {
+        pointer: Option<u64>,
+        phase: PointerPhase,
+        position: Offset,
+    },
+    PointerWithMetadata {
+        pointer: u64,
+        device: u64,
+        kind: PointerDeviceKind,
+        buttons: u32,
+        button: Option<u32>,
+        phase: PointerPhase,
+        position: Offset,
+    },
+    PanZoom {
+        pointer: u64,
+        device: u64,
+        phase: PointerPanZoomPhase,
+        position: Offset,
+    },
+    Trackpad(TrackpadGesture),
+    Scroll(Offset),
+    Key(KeyState, Code),
+    Text(&'static str, usize),
+    Label(&'static str),
+    Resize(Size, f64),
+}
+
+impl From<&InputEvent> for InputSummary {
+    fn from(event: &InputEvent) -> Self {
+        match *event {
+            InputEvent::Pointer { phase, position } => Self::Pointer {
+                pointer: None,
+                phase,
+                position,
+            },
+            InputEvent::PointerWithId {
+                pointer,
+                phase,
+                position,
+            } => Self::Pointer {
+                pointer: Some(pointer),
+                phase,
+                position,
+            },
+            InputEvent::PointerWithMetadata {
+                pointer,
+                device,
+                kind,
+                buttons,
+                button,
+                phase,
+                position,
+                ..
+            } => Self::PointerWithMetadata {
+                pointer,
+                device,
+                kind,
+                buttons,
+                button,
+                phase,
+                position,
+            },
+            InputEvent::PointerPanZoom(event) => Self::PanZoom {
+                pointer: event.pointer,
+                device: event.device,
+                phase: event.phase,
+                position: event.position,
+            },
+            InputEvent::TrackpadGesture(event) => Self::Trackpad(event),
+            InputEvent::Scroll { delta } | InputEvent::ScrollAt { delta, .. } => {
+                Self::Scroll(delta)
+            }
+            InputEvent::Key(ref key) => Self::Key(key.state, key.code),
+            InputEvent::Text(ref text) => Self::Text("text_input", text.chars().count()),
+            InputEvent::Ime(ImeEvent::Preedit { ref text, .. }) => {
+                Self::Text("ime_preedit", text.chars().count())
+            }
+            InputEvent::Ime(ImeEvent::Commit(ref text)) => {
+                Self::Text("ime_commit", text.chars().count())
+            }
+            InputEvent::Ime(ImeEvent::End) => Self::Label("ime_end"),
+            InputEvent::Ime(ImeEvent::ReadOnlySelection { .. }) => {
+                Self::Label("ime_read_only_selection")
+            }
+            InputEvent::WindowResized { size, scale_factor } => Self::Resize(size, scale_factor),
+        }
+    }
+}
+
+impl fmt::Display for InputSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Pointer {
+                pointer,
+                phase,
+                position,
+            } => {
+                f.write_str("pointer(")?;
+                if let Some(id) = pointer {
+                    write!(f, "{id}, ")?;
+                }
+                write!(f, "{phase:?}, {:.1}, {:.1})", position.x, position.y)
+            }
+            Self::PointerWithMetadata {
+                pointer,
+                device,
+                kind,
+                buttons,
+                button,
+                phase,
+                position,
+            } => write!(
+                f,
+                "pointer({pointer}, device={device}, {kind:?}, buttons={buttons:#x}, changed={button:?}, {phase:?}, {:.1}, {:.1})",
+                position.x, position.y
+            ),
+            Self::PanZoom {
+                pointer,
+                device,
+                phase,
+                position,
+            } => write!(
+                f,
+                "pointer_pan_zoom({pointer}, device={device}, {phase:?}, {:.1}, {:.1})",
+                position.x, position.y
+            ),
+            Self::Trackpad(event) => write!(
+                f,
+                "trackpad(device={}, kind={:?}, phase={:?})",
+                event.device(),
+                event.kind(),
+                event.phase()
+            ),
+            Self::Scroll(delta) => write!(f, "scroll({:.1}, {:.1})", delta.x, delta.y),
+            Self::Key(state, code) => write!(f, "key({state:?}, {code:?})"),
+            Self::Text(name, chars) => write!(f, "{name}(chars={chars})"),
+            Self::Label(label) => f.write_str(label),
+            Self::Resize(size, scale_factor) => write!(
+                f,
+                "window_resize({:.1}x{:.1}, scale={scale_factor:.2})",
+                size.width, size.height
+            ),
+        }
+    }
+}
+
 enum DiagnosticTrigger {
     Label(String),
     Input {
         prefix: Option<&'static str>,
-        event: InputEvent,
-        format: fn(&InputEvent) -> String,
+        summary: InputSummary,
     },
 }
 
@@ -145,17 +300,7 @@ impl DiagnosticTrigger {
     fn render(&self) -> String {
         match self {
             Self::Label(label) => label.clone(),
-            Self::Input {
-                prefix,
-                event,
-                format,
-            } => {
-                let text = format(event);
-                match prefix {
-                    Some(prefix) => format!("{prefix}{text}"),
-                    None => text,
-                }
-            }
+            Self::Input { prefix, summary } => format!("{}{summary}", prefix.unwrap_or_default()),
         }
     }
 }
@@ -333,16 +478,10 @@ impl RecursionDiagnostics {
         self.inner.state.borrow_mut().trigger = Some(DiagnosticTrigger::Label(trigger.into()));
     }
 
-    pub(crate) fn set_input_trigger(
-        &self,
-        prefix: Option<&'static str>,
-        event: &InputEvent,
-        format: fn(&InputEvent) -> String,
-    ) {
+    pub(crate) fn set_input_trigger(&self, prefix: Option<&'static str>, event: &InputEvent) {
         self.inner.state.borrow_mut().trigger = Some(DiagnosticTrigger::Input {
             prefix,
-            event: event.clone(),
-            format,
+            summary: event.into(),
         });
     }
 
