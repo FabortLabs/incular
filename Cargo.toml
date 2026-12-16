@@ -57,7 +57,7 @@ incular-accessibility = { path = "crates/incular-accessibility", version = "0.1.
 incular-semantics = { path = "crates/incular-semantics", version = "0.1.6" }
 incular-animation = { path = "crates/incular-animation", version = "0.1.6" }
 incular-assets = { path = "crates/incular-assets", version = "0.1.6" }
-incular-image = { path = "crates/incular-image", version = "0.1.6" }
+incular-image = { path = "crates/incular-image", version = "0.1.6", default-features = false }
 incular-segmenter = { path = "crates/incular-segmenter", version = "0.1.6" }
 incular-core = { path = "crates/incular-core", version = "0.1.6" }
 incular-config = { path = "crates/incular-config", version = "0.1.6" }
@@ -156,7 +156,7 @@ fontdue = "0.9"
 ab_glyph_rasterizer = "0.1.10"
 skrifa = "0.44"
 palette = "0.7.6"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
 # Constant-time image-cache recency updates with the existing standard-library hash backend.
 lru = { version = "0.18", default-features = false }
 foldhash = "0.2"

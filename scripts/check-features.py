@@ -1,4 +1,5 @@
-"""Compile supported facade feature sets; no tests or GUI applications are run."""
+"""Compile supported facade feature sets and test incular-image without its
+optional decoders; no GUI applications are run."""
 import subprocess
 from pathlib import Path
 
@@ -23,13 +24,16 @@ def main():
     check_desktop_backends("aarch64-apple-darwin", {"metal"})
     check_desktop_backends("x86_64-unknown-linux-gnu", {"vulkan"})
     check_desktop_backends("x86_64-pc-windows-msvc", {"d3d11", "vulkan", "gl"}, ("vulkan", "gl"))
-    for features in ("", "desktop", "d3d11", "dx12", "dx12,static-dxc", "metal", "vulkan", "gl", "desktop-host,vulkan,gl", "controls", "material", "devtools", "desktop,controls,material,devtools"):
+    for features in ("", "desktop", "d3d11", "dx12", "dx12,static-dxc", "metal", "vulkan", "gl", "desktop-host,vulkan,gl", "controls", "material", "devtools", "desktop,controls,material,devtools", "desktop-minimal", "desktop-minimal,jpeg", "desktop-minimal,webp", "desktop-minimal,gif"):
         command = ["cargo", "check", "-p", "incular", "--lib", "--locked", "--no-default-features"]
         if features:
             command += ["--features", features]
         print("Checking features: " + (features or "none"), flush=True)
         subprocess.run(command, cwd=ROOT, check=True)
     subprocess.run(["cargo", "check", "-p", "incular", "--lib", "--locked"], cwd=ROOT, check=True)
+    # Workspace tests turn every decoder on; cover the stand-ins once here.
+    print("Testing incular-image without optional decoders", flush=True)
+    subprocess.run(["cargo", "test", "-p", "incular-image", "--test", "disabled_formats", "--locked", "--no-default-features"], cwd=ROOT, check=True)
 
 
 if __name__ == "__main__":

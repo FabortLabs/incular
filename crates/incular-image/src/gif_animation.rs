@@ -181,8 +181,3 @@ impl AnimatedGifDecoder {
         })
     }
 }
-
-#[doc(hidden)]
-pub fn has_gif_signature(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
-}

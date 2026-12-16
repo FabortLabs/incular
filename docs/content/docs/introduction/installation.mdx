@@ -62,7 +62,8 @@ incular = { version = "0.1", features = ["devtools"] }
 | --- | --- | --- |
 | `desktop` | Native runner with Direct3D 11 on Windows, Metal on macOS, or Vulkan on Linux | Yes |
 | `desktop-host` | Native runner; pair with at least one backend below | Via `desktop` |
-| `desktop-minimal` | `desktop` without the three Linux extras below, for smaller Linux binaries; the same as `desktop` on Windows and macOS | No |
+| `desktop-minimal` | `desktop` without the image decoders and three Linux extras below, for smaller binaries | No |
+| `image-formats` (`jpeg`, `webp`, `gif`) | Image decoders besides PNG, which is always built in. Without one, images in that format fail to load with an unsupported-format error | Via `desktop`, `web` and `mobile` |
 | `linux-tray`, `linux-notifications`, `linux-adwaita-decorations` | Linux tray icons, desktop notifications, and titled Adwaita-style window frames on Wayland compositors without server-side decorations, such as GNOME (otherwise Winit's plain frame). Without the first two, those capabilities report unsupported. Ignored on other platforms | Via `desktop` |
 | `d3d11`, `dx12`, `metal`, `vulkan`, `gl` | Select desktop backends. On Windows, enabling DX12, Vulkan, OpenGL or DevTools selects WGPU. | Optional |
 | `static-dxc` | Bundle DXC for the DX12 backend, so first frames compile shaders in about a second on machines without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC and needs the Visual Studio component "C++ ATL for latest build tools". | No |

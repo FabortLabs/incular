@@ -79,7 +79,7 @@ incular-desktop = { workspace = true }
 incular-devtools-protocol = { workspace = true }
 incular-gestures = { workspace = true }
 incular-host = { workspace = true }
-incular-image = { workspace = true }
+incular-image = { workspace = true, features = ["jpeg", "webp", "gif"] }
 incular-ios = { workspace = true }
 incular-layout = { workspace = true }
 incular-linux = { workspace = true, features = ["tray", "notifications"] }
@@ -109,7 +109,7 @@ futures-core = { workspace = true }
 futures-util = { workspace = true }
 gif = { version = "=0.14.0", default-features = false, features = ["std"] }
 icu_segmenter = { workspace = true }
-image = { workspace = true, features = ["gif"] }
+image = { workspace = true, features = ["jpeg", "webp", "gif"] }
 indexmap = { workspace = true }
 keyboard-types = { workspace = true }
 kurbo = { workspace = true }

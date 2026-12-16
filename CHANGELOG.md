@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- JPEG, WebP and GIF decoding are now the facade's `jpeg`, `webp` and `gif`
+  features (together `image-formats`), which `desktop`, `web` and `mobile`
+  turn on; PNG is always built in. `desktop-minimal` leaves the three out,
+  and the minimal `dist-abort` Linux Issue Tracker is 0.45 MB (2.5%) smaller.
+  Builds that enable a host or backend feature without `desktop`, `web` or
+  `mobile` no longer decode those formats: add `image-formats`.
+  `incular-image` turns all three on by default.
+
 - Word and line breaking link ICU's Chinese, Japanese, Burmese, Khmer, Lao
   and Thai dictionaries compressed and unpack each one the first time text in
   its script needs it. The Linux Issue Tracker is 1.46 MB (6.4%) smaller, and

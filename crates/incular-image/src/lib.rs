@@ -6,7 +6,10 @@
 
 mod asset_image;
 mod bundled_cache;
+#[cfg(not(all(feature = "gif", feature = "webp")))]
+mod disabled_formats;
 mod file_worker;
+#[cfg(feature = "gif")]
 mod gif_animation;
 mod info;
 mod listener;
@@ -17,6 +20,7 @@ mod playback;
 mod resize;
 mod stream;
 mod thumbnail;
+#[cfg(feature = "webp")]
 mod webp_animation;
 
 pub use asset_image::{
@@ -28,9 +32,14 @@ pub use bundled_cache::{
     clear_shared_bundle_live_images, shared_bundle_image_cache,
 };
 
+#[cfg(not(feature = "gif"))]
+pub use disabled_formats::AnimatedGifDecoder;
+#[cfg(not(feature = "webp"))]
+pub use disabled_formats::AnimatedWebpDecoder;
 #[doc(hidden)]
 pub use file_worker::{FileImageWorker, FileImageWorkerScope};
-pub use gif_animation::{AnimatedGifDecoder, has_gif_signature};
+#[cfg(feature = "gif")]
+pub use gif_animation::AnimatedGifDecoder;
 pub use info::ImageInfo;
 pub use listener::{
     ImageChunkListener, ImageErrorListener, ImageListener, ImageStreamListener,
@@ -50,7 +59,13 @@ pub use playback::{
 pub use resize::{ImageResizeOptions, ResizeImage, ResizeImageKey, ResizeImagePolicy};
 #[doc(hidden)]
 pub use stream::ImageStreamLiveUse;
+#[cfg(feature = "webp")]
 pub use webp_animation::AnimatedWebpDecoder;
+
+#[doc(hidden)]
+pub fn has_gif_signature(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a")
+}
 
 pub use stream::{
     AnyImageProvider, ImageChunkEvent, ImageChunkSubscription, ImageFramePublisher,

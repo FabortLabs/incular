@@ -23,14 +23,20 @@ workspace = true
 [lib]
 path = "src/lib.rs"
 
+# The one test that needs this crate built without some of its format
+# features, which the workspace test binary always turns on.
+[[test]]
+name = "disabled_formats"
+path = "tests/disabled_formats.rs"
+
 [dependencies]
 futures-channel = { workspace = true }
 smart-default = { workspace = true }
-image = { workspace = true, features = ["gif"] }
-gif = { version = "=0.14.0", default-features = false, features = ["std"] }
-image-webp = "0.2"
+image = { workspace = true }
+gif = { version = "=0.14.0", default-features = false, features = ["std"], optional = true }
+image-webp = { version = "0.2", optional = true }
 png = "0.18.1"
-jpeg-decoder = { version = "0.3.2", default-features = false }
+jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
 incular-animation = { workspace = true }
 incular-assets = { workspace = true }
 incular-config = { workspace = true }
@@ -38,11 +44,19 @@ incular-core = { workspace = true }
 lru = { workspace = true }
 thiserror = { workspace = true }
 
+[features]
+default = ["jpeg", "webp", "gif"]
+# Decoders for formats besides PNG. Without one, its images fail to load with
+# an unsupported-format error and the codec is not linked.
+jpeg = ["image/jpeg", "dep:jpeg-decoder"]
+webp = ["image/webp", "dep:image-webp"]
+gif = ["image/gif", "dep:gif"]
+
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1.53", default-features = false, features = ["sync"] }
 
 [dev-dependencies]
-image = { workspace = true }
+image = { workspace = true, features = ["jpeg", "webp", "gif"] }
 
 [package.metadata.docs.rs]
 all-features = true
