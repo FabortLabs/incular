@@ -1,0 +1,53 @@
+[package]
+name = "incular-segmenter"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "ICU word and line segmenters for Incular that unpack their dictionaries only for text that needs them"
+readme = "README.md"
+publish = true
+license.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/incular-segmenter"
+keywords = ["gui", "ui", "incular", "segmentation"]
+categories = ["gui", "text-processing"]
+# Repository tests and galleries are validated from the workspace, not shipped.
+include = ["src/**", "build.rs", "README.md", "LICENSE"]
+# Integration tests compile into the workspace test binary, `incular-tests`.
+autotests = false
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+icu_locale_core = { workspace = true, optional = true }
+icu_provider = { workspace = true, features = ["sync"], optional = true }
+icu_segmenter = { workspace = true }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"], optional = true }
+zerovec = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
+
+[features]
+# Link the dictionaries DEFLATE-compressed and unpack each on first use,
+# instead of using ICU's compiled ones. Incular's patched `parley_engine`
+# turns this on so that text layout shares the same copy.
+compressed-dictionaries = [
+    "dep:icu_locale_core",
+    "dep:icu_provider",
+    "dep:miniz_oxide",
+    "dep:zerovec",
+]
+
+[build-dependencies]
+# The dictionaries come from the same ICU data the segmenter would bake in,
+# so they always match the resolved `icu_segmenter` version.
+icu_provider = { workspace = true, features = ["sync"] }
+icu_segmenter = { workspace = true }
+miniz_oxide = { version = "0.9", default-features = false, features = ["with-alloc"] }
+
+[package.metadata.docs.rs]
+default-target = "x86_64-unknown-linux-gnu"
+targets = []

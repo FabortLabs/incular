@@ -10,8 +10,7 @@ use icu_properties::{
     CodePointMapData,
     props::{GeneralCategory, GraphemeClusterBreak},
 };
-use icu_segmenter::options::WordBreakInvariantOptions;
-use icu_segmenter::{GraphemeClusterSegmenter, WordSegmenter};
+use icu_segmenter::GraphemeClusterSegmenter;
 
 use crate::{TextGeometry, TextLineRef, TextRange};
 
@@ -78,21 +77,18 @@ fn builtin_word_boundaries(text: &str, position: usize) -> impl Iterator<Item = 
         feature = "bundled-dictionaries",
         not(any(target_os = "windows", target_arch = "wasm32"))
     ))]
-    let segmenter = {
-        // The compiled dictionary handles are immutable. Keep one handle;
-        // every query still gets a fresh iterator over its own input.
-        static WORDS: std::sync::LazyLock<icu_segmenter::WordSegmenterBorrowed<'static>> =
-            std::sync::LazyLock::new(|| {
-                WordSegmenter::new_dictionary(WordBreakInvariantOptions::default())
-            });
-        *WORDS
-    };
+    let segmenter = incular_segmenter::word_segmenter(incular_segmenter::Dictionaries::for_text(
+        &text[start..],
+    ));
+    // Windows and the web segment complex scripts with the host unless the
+    // dictionaries are bundled, so their built-in segmenter has none.
     #[cfg(all(
         not(feature = "bundled-dictionaries"),
         any(target_os = "windows", target_arch = "wasm32")
     ))]
-    let segmenter =
-        WordSegmenter::new_for_non_complex_scripts(WordBreakInvariantOptions::default());
+    let segmenter = icu_segmenter::WordSegmenter::new_for_non_complex_scripts(
+        icu_segmenter::options::WordBreakInvariantOptions::default(),
+    );
     segmenter
         .segment_str(&text[start..])
         .map(move |offset| start + offset)

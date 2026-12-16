@@ -2941,6 +2941,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "incular-segmenter"
+version = "0.1.6"
+dependencies = [
+ "icu_locale_core",
+ "icu_provider",
+ "icu_segmenter",
+ "miniz_oxide 0.9.1",
+ "zerovec",
+]
+
+[[package]]
 name = "incular-semantics"
 version = "0.1.6"
 dependencies = [
@@ -3035,6 +3046,7 @@ dependencies = [
  "incular-rendering",
  "incular-runtime",
  "incular-scroll",
+ "incular-segmenter",
  "incular-semantics",
  "incular-text",
  "incular-web",
@@ -3083,6 +3095,7 @@ dependencies = [
  "incular-core",
  "incular-gestures",
  "incular-rendering",
+ "incular-segmenter",
  "lru",
  "parley",
  "serde_json",
@@ -4623,6 +4636,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "icu_segmenter",
+ "incular-segmenter",
  "linebender_resource_handle",
  "parlance",
  "parley_data",

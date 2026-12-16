@@ -646,6 +646,15 @@
       "evidence": "crates/incular-scroll/README.md"
     },
     {
+      "name": "incular-segmenter",
+      "default_api_class": "backend",
+      "owner": "ICU word and line segmenters with compressed dictionaries unpacked on first use.",
+      "support": "Available; Windows and the web segment words with the host by default.",
+      "allowed_dependencies": [],
+      "path": "crates/incular-segmenter",
+      "evidence": "crates/incular-segmenter/README.md"
+    },
+    {
       "name": "incular-semantics",
       "default_api_class": "application",
       "owner": "Platform-neutral semantic nodes, roles, labels, state and actions.",
@@ -666,7 +675,8 @@
         "incular-config",
         "incular-core",
         "incular-gestures",
-        "incular-rendering"
+        "incular-rendering",
+        "incular-segmenter"
       ],
       "path": "crates/incular-text",
       "evidence": "crates/incular-text/README.md"

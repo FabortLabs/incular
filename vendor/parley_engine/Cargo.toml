@@ -42,7 +42,10 @@ bytemuck = [
     "fontique/bytemuck",
     "parlance/bytemuck",
 ]
-complex-scripts = []
+complex-scripts = [
+    "dep:incular-segmenter",
+    "incular-segmenter/compressed-dictionaries",
+]
 default = ["std"]
 libm = [
     "fontique/libm",
@@ -90,6 +93,10 @@ default-features = false
 version = "2.3.0"
 features = ["compiled_data"]
 default-features = false
+
+[dependencies.incular-segmenter]
+path = "../../crates/incular-segmenter"
+optional = true
 
 [dependencies.icu_segmenter]
 version = "2.3.0"

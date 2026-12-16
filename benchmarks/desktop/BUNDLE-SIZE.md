@@ -107,6 +107,24 @@ boundary. Both together save 3.35 MB (14.7%). Neither is the default, and
 `cargo incular build --dist` still uses `dist`; build with
 `cargo build --profile dist-abort` to opt in.
 
+### Compressed word-break dictionaries
+
+On Linux, macOS, Android and iOS, text segmentation links ICU's word
+dictionaries for Chinese and Japanese, Burmese, Khmer, Lao and Thai, about
+3.8 MB. `incular-segmenter` links them DEFLATE-compressed (about 2.3 MB) and
+unpacks each one the first time a paragraph in its script is laid out or
+segmented. Measured as above:
+
+| Profile | Features | ICU's dictionaries | Compressed | gzip before | gzip after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `dist` | `desktop,controls` | 22,726,984 | 21,266,104 | 11,218,751 | 11,100,445 |
+| `dist-abort` | `incular/desktop-minimal,controls` | 19,382,480 | 17,926,464 | 9,661,679 | 9,547,655 |
+
+That saves 1.46 MB (6.4% and 7.5%). The first Chinese or Japanese paragraph
+unpacks its 2 MB dictionary in about 9 ms, and the others take 1 to 3 ms;
+text in other scripts unpacks none. A build without Incular's patched
+`parley_engine` keeps ICU's compiled dictionaries, and its size is unchanged.
+
 ## Windows counter and issue tracker
 
 Windows x86-64 MSVC, Rust 1.99.1, executable bytes on disk. Each comparison
