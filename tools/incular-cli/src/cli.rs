@@ -191,7 +191,7 @@ pub struct AppArgs {
     /// Optimized build.
     #[arg(short, long)]
     pub release: bool,
-    /// Smaller distribution build (requires a [profile.dist] in the Cargo workspace).
+    /// Smaller distribution build (requires a [profile.dist] in the Cargo workspace; new apps have one).
     #[arg(long, conflicts_with = "release")]
     pub dist: bool,
 }

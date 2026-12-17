@@ -121,6 +121,16 @@ desktop = ["incular/desktop"]
 mobile = ["incular/mobile"]
 # Live code patching while `cargo incular run` serves a debug desktop build.
 hot-reload = ["incular/hot-reload"]
+
+# `cargo incular build --dist`: optimized for size, slower to compile.
+[profile.dist]
+inherits = "release"
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = "symbols"
+# A panic then ends the app at once instead of unwinding: about 2 MB smaller.
+# panic = "abort"
 {patches}"#
         ))
     }

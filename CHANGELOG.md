@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Apps that `cargo incular new` creates, and `cargo incular init` creates
+  where there is no `Cargo.toml`, have a `[profile.dist]` (size-optimized,
+  fat LTO, symbols stripped), so `cargo incular build --dist`
+  works in them; it failed with "profile `dist` is not defined". The new
+  counter app on Linux is 21.1 MB with `--dist` instead of 50.7 MB with
+  `--release` (37.2 MB stripped). A commented `panic = "abort"` line in the
+  profile takes it to 18.8 MB.
+
 - Text engines on one thread now share one scan of the platform's fonts
   instead of each loading the font configuration again: a new engine takes
   0.3 µs instead of 5.7 ms on Linux, and fallback fonts that one engine
