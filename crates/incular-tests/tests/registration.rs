@@ -17,6 +17,27 @@ fn rust_files(directory: &Path) -> BTreeSet<String> {
         .collect()
 }
 
+/// The files a crate builds as test targets of their own (`[[test]]` in its
+/// `Cargo.toml`), such as tests of a feature turned off, which the suite
+/// does not mount.
+fn own_test_targets(manifest: &Path) -> BTreeSet<String> {
+    let mut targets = BTreeSet::new();
+    let mut in_test = false;
+    for line in fs::read_to_string(manifest).unwrap().lines() {
+        let line = line.trim();
+        if line.starts_with('[') {
+            in_test = line == "[[test]]";
+        } else if in_test
+            && let Some(path) = line
+                .strip_prefix("path = \"tests/")
+                .and_then(|rest| rest.strip_suffix('"'))
+        {
+            targets.insert(path.to_owned());
+        }
+    }
+    targets
+}
+
 fn listed_paths(module: &Path) -> BTreeSet<String> {
     fs::read_to_string(module)
         .unwrap()
@@ -37,7 +58,8 @@ fn every_crate_test_file_is_listed_in_its_mod_rs() {
             continue;
         }
         let files = if tests.is_dir() {
-            rust_files(&tests)
+            let own = own_test_targets(&tests.parent().unwrap().join("Cargo.toml"));
+            rust_files(&tests).difference(&own).cloned().collect()
         } else {
             BTreeSet::new()
         };

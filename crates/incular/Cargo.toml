@@ -41,9 +41,10 @@ hot-reload = [
 ]
 default = ["desktop", "controls", "material"]
 # Only the adapter for the compilation target contributes its backend.
-desktop = ["desktop-minimal", "image-formats", "linux-tray", "linux-notifications", "linux-adwaita-decorations"]
-# `desktop` without the JPEG, WebP and GIF decoders and the optional Linux
-# extras below: same backends and windows, smaller binaries.
+desktop = ["desktop-minimal", "image-formats", "chinese-japanese-dictionary", "linux-tray", "linux-notifications", "linux-adwaita-decorations"]
+# `desktop` without the JPEG, WebP and GIF decoders, the Chinese and Japanese
+# word dictionary and the optional Linux extras below: same backends and
+# windows, smaller binaries.
 desktop-minimal = ["desktop-host", "incular-windows?/native-gpu", "incular-macos?/native-gpu", "incular-linux?/native-gpu"]
 # Linux tray icons (StatusNotifierItem). Without it the capability reports
 # unsupported. Ignored on other platforms.
@@ -61,6 +62,11 @@ jpeg = ["incular-image/jpeg"]
 webp = ["incular-image/webp"]
 gif = ["incular-image/gif"]
 bundled-dictionaries = ["incular-text/bundled-dictionaries"]
+# Chinese and Japanese word boundaries (double-click selection, word-wise
+# caret moves) from ICU's dictionary, 1.46 MB. `desktop` and `mobile` turn it
+# on. Without it a word ends after every Han character. Line breaking is the
+# same either way, and the web and Windows segment words with the host.
+chinese-japanese-dictionary = ["incular-text/chinese-japanese-dictionary"]
 # Enabled by every runner (`desktop-host`, `web-host`); examples that call
 # `incular::run` require it.
 runner = []
@@ -83,7 +89,7 @@ webgl = ["web-host", "incular-wgpu/webgl"]
 # The Android and iOS embedders. Build for an Android or iOS target with
 # default features disabled; each GPU backend is ignored where it cannot run
 # (Vulkan with a GLES fallback on Android, Metal on iOS).
-mobile = ["mobile-host", "image-formats", "incular-wgpu/vulkan", "incular-wgpu/gl", "incular-wgpu/metal"]
+mobile = ["mobile-host", "image-formats", "chinese-japanese-dictionary", "incular-wgpu/vulkan", "incular-wgpu/gl", "incular-wgpu/metal"]
 mobile-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-android", "dep:incular-ios"]
 # HTTPS that verifies through rustls-platform-verifier (reqwest's default
 # `rustls` backend) works on Android: the shell initializes the verifier with

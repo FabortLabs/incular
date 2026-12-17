@@ -28,3 +28,10 @@ assert_eq!(breaks.first(), Some(&0));
 
 The segmenters' breaks match ICU's `new_dictionary` segmenters for the
 same text.
+
+The default `chinese-japanese-dictionary` feature links the Chinese and
+Japanese dictionary, 1.46 MB of the compressed 2.3 MB. Built with
+`compressed-dictionaries` but not this feature, a word ends after every Han
+character, as UAX #29's rules do without a dictionary, and kana runs stay one
+word. Line breaking never uses that dictionary. Incular's `desktop` and
+`mobile` features turn it on, and `desktop-minimal` leaves it out.

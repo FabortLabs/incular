@@ -38,8 +38,7 @@ fn main() {
         return;
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
-    let dictionaries = [
-        ("cjdict", load::<SegmenterDictionaryAutoV1>("cjdict")),
+    let mut dictionaries = vec![
         (
             "burmesedict",
             load::<SegmenterDictionaryExtendedV1>("burmesedict"),
@@ -54,6 +53,9 @@ fn main() {
             load::<SegmenterDictionaryExtendedV1>("thaidict"),
         ),
     ];
+    if env::var_os("CARGO_FEATURE_CHINESE_JAPANESE_DICTIONARY").is_some() {
+        dictionaries.push(("cjdict", load::<SegmenterDictionaryAutoV1>("cjdict")));
+    }
     for (name, packed) in dictionaries {
         fs::write(out.join(format!("{name}.deflate")), packed).expect("write a packed dictionary");
     }

@@ -23,6 +23,10 @@ workspace = true
 [lib]
 path = "src/lib.rs"
 
+[[test]]
+name = "per_character_words"
+path = "tests/per_character_words.rs"
+
 [dependencies]
 icu_locale_core = { workspace = true, optional = true }
 icu_provider = { workspace = true, features = ["sync"], optional = true }
@@ -31,6 +35,12 @@ miniz_oxide = { version = "0.9", default-features = false, features = ["with-all
 zerovec = { version = "0.11", default-features = false, features = ["alloc"], optional = true }
 
 [features]
+default = ["chinese-japanese-dictionary"]
+# With `compressed-dictionaries`, link the Chinese and Japanese word
+# dictionary (1.46 MB compressed). Without it, a word ends after every Han
+# character, UAX #29's default, and kana runs stay together. Line breaking
+# never uses this dictionary.
+chinese-japanese-dictionary = []
 # Link the dictionaries DEFLATE-compressed and unpack each on first use,
 # instead of using ICU's compiled ones. Incular's patched `parley_engine`
 # turns this on so that text layout shares the same copy.

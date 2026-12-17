@@ -145,6 +145,25 @@ That saves 0.45 to 0.48 MB (2.4% and 2.5%): `image-webp`, `zune-jpeg`,
 formats it loads; an image in a left-out format fails to load with an
 unsupported-format error.
 
+### Optional Chinese and Japanese word dictionary
+
+The Chinese and Japanese word dictionary is the facade's
+`chinese-japanese-dictionary` feature, which `desktop` and `mobile` turn on
+and `desktop-minimal` does not. Measured as above, after the image decoder
+change:
+
+| Profile | Features | With dictionary | Without | gzip before | gzip after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `dist-abort` | `incular/desktop-minimal,controls` | 17,476,928 | 16,021,664 | 9,336,778 | 7,882,137 |
+
+That saves 1.46 MB (8.3%). Without the dictionary a word ends after every
+Han character, UAX #29's default, and kana runs stay one word, so
+double-click selection and word-wise caret moves step one character at a
+time through Chinese. Line breaking never used the dictionary and is
+unchanged, and so are the Burmese, Khmer, Lao and Thai dictionaries.
+`desktop` keeps the dictionary: its `dist` `desktop,controls` build goes
+from 21,266,104 to 21,265,592 bytes.
+
 ## Windows counter and issue tracker
 
 Windows x86-64 MSVC, Rust 1.99.1, executable bytes on disk. Each comparison
