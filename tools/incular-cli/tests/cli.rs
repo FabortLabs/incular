@@ -184,6 +184,11 @@ fn new_app_files_are_valid() {
     for feature in ["desktop", "mobile", "hot-reload"] {
         assert!(manifest["features"].get(feature).is_some(), "{feature}");
     }
+    let dist = &manifest["profile"]["dist"];
+    assert_eq!(dist["inherits"].as_str(), Some("release"));
+    assert_eq!(dist["opt-level"].as_str(), Some("s"));
+    assert_eq!(dist["lto"].as_str(), Some("fat"));
+    assert_eq!(dist["strip"].as_str(), Some("symbols"));
 
     let defaults = Defaults {
         target: "weather_app",
