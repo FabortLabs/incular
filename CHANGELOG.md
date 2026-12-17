@@ -5,6 +5,16 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Text engines on one thread now share one scan of the platform's fonts
+  instead of each loading the font configuration again: a new engine takes
+  0.3 µs instead of 5.7 ms on Linux, and fallback fonts that one engine
+  looked up are found at once by the next.
+
+- A text engine's first layout with a font no longer hashes the whole font
+  file to name it: the font's id now hashes its length, face index and first
+  and last 64 KiB, which hold its table directory with every table's
+  checksum. A cold 4,000-character CJK layout takes 5.4 ms instead of 13.2 ms.
+
 - JPEG, WebP and GIF decoding are now the facade's `jpeg`, `webp` and `gif`
   features (together `image-formats`), which `desktop`, `web` and `mobile`
   turn on; PNG is always built in. `desktop-minimal` leaves the three out,
