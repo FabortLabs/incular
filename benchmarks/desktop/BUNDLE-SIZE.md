@@ -95,7 +95,8 @@ executable bytes on disk, and `gzip -9 -n` of the same file:
 
 `desktop-minimal` leaves out the D-Bus tray (`linux-tray`), notifications
 (`linux-notifications`) and Winit's Adwaita-style Wayland frames
-(`linux-adwaita-decorations`), saving 1.21 MB (5.3%). Tray and notification
+(`linux-adwaita-decorations`), saving 1.21 MB (5.3%). It now also leaves out
+the JPEG, WebP and GIF decoders (see below). Tray and notification
 capabilities then report unsupported, and GNOME on Wayland gets Winit's plain
 frame without a title. On Windows and macOS `desktop-minimal` builds the same
 binary as `desktop`.
@@ -124,6 +125,25 @@ That saves 1.46 MB (6.4% and 7.5%). The first Chinese or Japanese paragraph
 unpacks its 2 MB dictionary in about 9 ms, and the others take 1 to 3 ms;
 text in other scripts unpacks none. A build without Incular's patched
 `parley_engine` keeps ICU's compiled dictionaries, and its size is unchanged.
+
+### Optional image decoders
+
+PNG decoding is always built in. JPEG, WebP and GIF are the facade's `jpeg`,
+`webp` and `gif` features (together `image-formats`), which `desktop`, `web`
+and `mobile` turn on and `desktop-minimal` does not. Measured as above, after
+the dictionary change:
+
+| Profile | Features | With decoders | Without | gzip before | gzip after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `dist` | `incular/desktop-minimal,controls` | 20,053,952 | 19,571,520 | 10,554,482 | 10,325,181 |
+| `dist-abort` | `incular/desktop-minimal,controls` | 17,926,464 | 17,476,928 | 9,547,655 | 9,336,848 |
+
+That saves 0.45 to 0.48 MB (2.4% and 2.5%): `image-webp`, `zune-jpeg`,
+`jpeg-decoder` and `gif` with their glue. `desktop,controls` is unchanged at
+21,266,104 bytes. An app that shows only PNG (and vector) images can use
+`desktop-minimal`, or `desktop-host` with a backend, and add back only the
+formats it loads; an image in a left-out format fails to load with an
+unsupported-format error.
 
 ## Windows counter and issue tracker
 

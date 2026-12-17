@@ -41,9 +41,9 @@ hot-reload = [
 ]
 default = ["desktop", "controls", "material"]
 # Only the adapter for the compilation target contributes its backend.
-desktop = ["desktop-minimal", "linux-tray", "linux-notifications", "linux-adwaita-decorations"]
-# `desktop` without the optional Linux extras below: same backends and
-# windows, smaller Linux binaries. Elsewhere it equals `desktop`.
+desktop = ["desktop-minimal", "image-formats", "linux-tray", "linux-notifications", "linux-adwaita-decorations"]
+# `desktop` without the JPEG, WebP and GIF decoders and the optional Linux
+# extras below: same backends and windows, smaller binaries.
 desktop-minimal = ["desktop-host", "incular-windows?/native-gpu", "incular-macos?/native-gpu", "incular-linux?/native-gpu"]
 # Linux tray icons (StatusNotifierItem). Without it the capability reports
 # unsupported. Ignored on other platforms.
@@ -53,6 +53,13 @@ linux-notifications = ["desktop-host", "incular-linux?/notifications"]
 # Titled Adwaita-style frames on Wayland compositors without server-side
 # decorations (GNOME). Without it, Winit's plain frame. Ignored elsewhere.
 linux-adwaita-decorations = ["desktop-host", "incular-linux?/adwaita-decorations"]
+# Image decoders besides PNG, which is always built in. `desktop`, `web` and
+# `mobile` turn all three on. Without one, images in that format fail to load
+# with an unsupported-format error.
+image-formats = ["jpeg", "webp", "gif"]
+jpeg = ["incular-image/jpeg"]
+webp = ["incular-image/webp"]
+gif = ["incular-image/gif"]
 bundled-dictionaries = ["incular-text/bundled-dictionaries"]
 # Enabled by every runner (`desktop-host`, `web-host`); examples that call
 # `incular::run` require it.
@@ -69,14 +76,14 @@ gl = ["desktop-host", "incular-wgpu/gl"]
 # The browser host over the shared Winit host, with both browser GPU
 # backends. WebGPU is preferred where available; WebGL2 is the fallback.
 # Build for `wasm32-unknown-unknown` with default features disabled.
-web = ["web-host", "webgpu", "webgl"]
+web = ["web-host", "webgpu", "webgl", "image-formats"]
 web-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-web"]
 webgpu = ["web-host", "incular-wgpu/webgpu"]
 webgl = ["web-host", "incular-wgpu/webgl"]
 # The Android and iOS embedders. Build for an Android or iOS target with
 # default features disabled; each GPU backend is ignored where it cannot run
 # (Vulkan with a GLES fallback on Android, Metal on iOS).
-mobile = ["mobile-host", "incular-wgpu/vulkan", "incular-wgpu/gl", "incular-wgpu/metal"]
+mobile = ["mobile-host", "image-formats", "incular-wgpu/vulkan", "incular-wgpu/gl", "incular-wgpu/metal"]
 mobile-host = ["runner", "dep:incular-platform", "dep:incular-wgpu", "dep:incular-android", "dep:incular-ios"]
 # HTTPS that verifies through rustls-platform-verifier (reqwest's default
 # `rustls` backend) works on Android: the shell initializes the verifier with

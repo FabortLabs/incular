@@ -17,6 +17,10 @@ or widget state.
 use that identity to retain backend resources while widgets and display lists
 remain renderer independent. PNG, GIF, JPEG, and WebP decoding happens at load
 time, and generated RGBA8 pixels are validated before a handle is created.
+PNG is always built in; the default `jpeg`, `webp` and `gif` features add the
+other decoders. Without one, that format fails to load with an
+unsupported-format error, and `AnimatedGifDecoder` or `AnimatedWebpDecoder`
+returns an error from `from_bytes`.
 
 `AssetImage` resolves density from the packaged asset manifest, using the
 explicit bundle, image configuration, or root bundle in that order.

@@ -1,6 +1,7 @@
 //! Decode-time sizing for static provider variants. Never put a reduced frame
 //! in a cache keyed only by the encoded source.
 
+#[cfg(feature = "jpeg")]
 use jpeg_decoder::{Decoder, PixelFormat};
 
 use crate::{
@@ -19,6 +20,7 @@ impl ImageHandle {
         };
         let variant = match image::guess_format(bytes) {
             Ok(image::ImageFormat::Png) => png_rows(bytes, options),
+            #[cfg(feature = "gif")]
             Ok(image::ImageFormat::Gif) => gif_rows(bytes, options),
             Ok(image::ImageFormat::Jpeg) => {
                 return jpeg(bytes, &source, options)
@@ -35,6 +37,7 @@ impl ImageHandle {
 
 // Keep the normal decoder authoritative for unsupported formats, malformed
 // data, ambiguous metadata (including orientation and profiles) and limit errors.
+#[cfg(feature = "jpeg")]
 pub(super) fn jpeg(
     bytes: &[u8],
     source: &ImageSource,
@@ -83,7 +86,18 @@ pub(super) fn jpeg(
     )
 }
 
+/// Without the `jpeg` feature the normal decoder reports JPEG as unsupported.
+#[cfg(not(feature = "jpeg"))]
+pub(super) fn jpeg(
+    _: &[u8],
+    _: &ImageSource,
+    _: ImageResizeOptions,
+) -> Option<Result<ImageHandle, ImageError>> {
+    None
+}
+
 /// Only ordinary interleaved 8-bit YCbCr (4:4:4, 4:2:2 or 4:2:0).
+#[cfg(feature = "jpeg")]
 /// Inspect marker boundaries, not byte signatures inside payloads. The
 /// decoder still validates the frame and entropy stream itself.
 fn baseline_size(bytes: &[u8]) -> Option<(u32, u32)> {
@@ -249,6 +263,7 @@ fn png_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedI
 }
 
 // The still-image API returns the first canvas, not a playback codec.
+#[cfg(feature = "gif")]
 // Respect frame offsets and transparent margins. Interlaced and clipped
 // frames retain image's deinterlacing and out-of-canvas handling.
 fn gif_rows(bytes: &[u8], options: ImageResizeOptions) -> Option<Result<DecodedImage, ImageError>> {
