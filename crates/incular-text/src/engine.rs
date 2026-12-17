@@ -217,11 +217,23 @@ struct ClusterPosition {
 struct LineClusters {
     positions: smallvec::SmallVec<[ClusterPosition; 16]>,
     by_range: FastHashMap<(usize, usize), usize>,
+    /// Set once a second run starts. Clusters of one run cover disjoint byte
+    /// ranges, so only a cluster split across runs needs merging, and the
+    /// common one-run line skips the range lookup.
+    merge: bool,
 }
 
 impl LineClusters {
+    fn start_run(&mut self) {
+        self.merge |= !self.positions.is_empty();
+    }
+
     fn insert(&mut self, position: ClusterPosition) {
         let len = self.positions.len();
+        if !self.merge {
+            self.positions.push(position);
+            return;
+        }
         let key = (position.range.start, position.range.end);
         let index = if len < self.positions.inline_size() {
             self.positions
@@ -2505,6 +2517,9 @@ impl TextEngine {
         let primary = primary_handle.as_ref().map(FontHandle::id);
 
         let mut placeholders = Vec::new();
+        // Source cluster start of each glyph, in each run's visual glyph order,
+        // recorded by the cluster walk and reused across lines.
+        let mut glyph_clusters: Vec<u32> = Vec::new();
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
             let range = line.text_range();
@@ -2523,26 +2538,30 @@ impl TextEngine {
                         .then_some(range.start + content.len())
                 });
             // Inline boxes in visual order. Cluster advances skip them, so
-            // the cluster walk below steps over each box it reaches.
-            let mut line_boxes: Vec<TextPlaceholderBox> = line
-                .items()
-                .filter_map(|item| match item {
-                    // Parley box ids are positions in `self.placeholders`.
-                    PositionedLayoutItem::InlineBox(placed) => {
-                        let source = self.placeholders.get(usize::try_from(placed.id).ok()?)?;
-                        Some(TextPlaceholderBox {
-                            id: source.id,
-                            index: source.index,
-                            rect: Rect::from_origin_size(
-                                Offset::new(placed.x, placed.y),
-                                Size::new(placed.width, placed.height),
-                            ),
-                            line: line_index,
-                        })
-                    }
-                    PositionedLayoutItem::GlyphRun(_) => None,
-                })
-                .collect();
+            // the cluster walk below steps over each box it reaches. Walking
+            // the items positions every glyph run, so skip it without boxes.
+            let mut line_boxes: Vec<TextPlaceholderBox> = if self.placeholders.is_empty() {
+                Vec::new()
+            } else {
+                line.items()
+                    .filter_map(|item| match item {
+                        // Parley box ids are positions in `self.placeholders`.
+                        PositionedLayoutItem::InlineBox(placed) => {
+                            let source = self.placeholders.get(usize::try_from(placed.id).ok()?)?;
+                            Some(TextPlaceholderBox {
+                                id: source.id,
+                                index: source.index,
+                                rect: Rect::from_origin_size(
+                                    Offset::new(placed.x, placed.y),
+                                    Size::new(placed.width, placed.height),
+                                ),
+                                line: line_index,
+                            })
+                        }
+                        PositionedLayoutItem::GlyphRun(_) => None,
+                    })
+                    .collect()
+            };
             line_boxes.sort_by(|a, b| a.rect.origin.x.total_cmp(&b.rect.origin.x));
             let range = if range.start > range.end && !line_boxes.is_empty() {
                 // Parley has no glyph byte range on a line made entirely of
@@ -2574,8 +2593,15 @@ impl TextEngine {
             // pair here rather than deriving cells separately per glyph run.
             let mut clusters = LineClusters::default();
             let mut cluster_x = metrics.offset;
+            glyph_clusters.clear();
+            // Per run (by its index in the line): the next unclaimed and the
+            // end position of its glyphs in `glyph_clusters`.
+            let mut run_glyphs: smallvec::SmallVec<[(usize, usize, usize); 4]> =
+                smallvec::SmallVec::new();
             for run in line.runs() {
+                clusters.start_run();
                 let rtl = run.is_rtl();
+                let first = glyph_clusters.len();
                 for cluster in run.visual_clusters() {
                     let cluster_range = cluster.text_range();
                     // Step over the inline boxes placed before this cluster.
@@ -2596,6 +2622,8 @@ impl TextEngine {
                         }
                     }
                     if let Some(rect) = current_box {
+                        let start = cluster_range.start as u32;
+                        glyph_clusters.extend(cluster.glyphs().map(|_| start));
                         caret_end = caret_end.max(cluster_range.end);
                         clusters.insert(ClusterPosition {
                             range: cluster_range,
@@ -2650,10 +2678,12 @@ impl TextEngine {
                     // without glyphs has none, so the check rides along with
                     // the advance sum instead of walking the glyphs again.
                     let mut missing_glyph = false;
+                    let start = cluster_range.start as u32;
                     let glyph_advance = std::iter::once(first_glyph)
                         .chain(cluster_glyphs)
                         .map(|glyph| {
                             missing_glyph |= glyph.id == 0;
+                            glyph_clusters.push(start);
                             glyph.advance
                         })
                         .sum::<f32>();
@@ -2679,6 +2709,7 @@ impl TextEngine {
                     clusters.insert(position);
                     cluster_x = edge;
                 }
+                run_glyphs.push((run.index(), first, glyph_clusters.len()));
             }
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(parley_run) = item else {
@@ -2713,51 +2744,23 @@ impl TextEngine {
                 // length coincidence: `glyphs()` and `positioned_glyphs()`
                 // both iterate `Run::visual_clusters().flat_map(glyphs)`,
                 // the latter only adding running x (which already carries
-                // the line offset). The window below re-locates this
-                // style-uniform slice within that same sequence, so the
-                // zip pairs each positioned glyph with its own cluster
-                // for RTL runs, ligatures, and multi-glyph clusters alike.
-                let clustered = || {
-                    run.visual_clusters().flat_map(|cluster| {
-                        let start = cluster.text_range().start as u32;
-                        cluster.glyphs().map(move |glyph| (glyph, start))
-                    })
-                };
-                // A prefix match is necessarily the first matching window.
-                // This includes every unsplit run and the first style slice.
-                // The prefix check keeps the cluster starts it walks past, so
-                // the common case pairs glyphs with clusters in one walk.
-                let mut prefix = clustered();
-                let mut prefix_starts: smallvec::SmallVec<[u32; 64]> = smallvec::SmallVec::new();
-                let is_prefix = parley_run.glyphs().all(|glyph| {
-                    prefix.next().is_some_and(|(candidate, start)| {
-                        prefix_starts.push(start);
-                        candidate == glyph
-                    })
-                });
-                let starts: smallvec::SmallVec<[u32; 64]> = if is_prefix {
-                    prefix_starts
-                } else {
-                    let visible = parley_run.glyphs().count();
-                    let first_glyph = (0..=clustered().count().saturating_sub(visible))
-                        .find(|&start| {
-                            clustered()
-                                .skip(start)
-                                .map(|(glyph, _)| glyph)
-                                .take(visible)
-                                .eq(parley_run.glyphs())
-                        })
-                        .unwrap_or(0);
-                    clustered()
-                        .skip(first_glyph)
-                        .map(|(_, start)| start)
-                        .collect()
-                };
+                // the line offset). Parley emits a run's style-uniform slices
+                // back to back in that visual order, so each slice continues
+                // where the previous one ended in the starts recorded by the
+                // cluster walk above, for RTL runs, ligatures, and
+                // multi-glyph clusters alike.
+                let slot = run_glyphs
+                    .iter_mut()
+                    .find(|(index, ..)| *index == run.index());
+                let starts = slot
+                    .as_ref()
+                    .map_or(&[][..], |(_, next, end)| &glyph_clusters[*next..*end]);
                 let positions: Vec<_> = parley_run
                     .positioned_glyphs()
                     .zip(
                         starts
-                            .into_iter()
+                            .iter()
+                            .copied()
                             .chain(std::iter::repeat(run.text_range().start as u32)),
                     )
                     .map(|(glyph, cluster)| GlyphPosition {
@@ -2772,6 +2775,9 @@ impl TextEngine {
                         cluster,
                     })
                     .collect();
+                if let Some((_, next, end)) = slot {
+                    *next = (*next + positions.len()).min(*end);
+                }
                 if runs.len() == 1 {
                     glyphs.extend(runs[0].glyphs.iter().copied());
                 }

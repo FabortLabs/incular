@@ -7,6 +7,7 @@ fn translating_successive_paragraphs_preserves_selection_and_carets() {
     let mut all = String::new();
     for text in [
         "abcabcXYZ",
+        "xyxyxy",
         "123456789012345",
         "1234567890123456",
         "12345678901234567",
@@ -41,6 +42,29 @@ fn translating_successive_paragraphs_preserves_selection_and_carets() {
                             .collect::<Vec<_>>(),
                         (0..9).collect::<Vec<_>>()
                     );
+                    layout
+                } else if text == "xyxyxy" {
+                    // Line height splits one shaped run into style slices
+                    // with the same glyphs; each keeps its own clusters.
+                    let runs = [(0..2, 1.0), (2..4, 2.0), (4..6, 1.0)].map(|(range, height)| {
+                        incular_text::StyledTextRun {
+                            text: text[range.clone()].into(),
+                            style: TextStyle::default().height(Some(height)),
+                            range,
+                        }
+                    });
+                    let layout = engine.layout_runs_with_options(text, &runs, options);
+                    assert_eq!(
+                        layout
+                            .lines
+                            .iter()
+                            .flat_map(|l| l.glyphs.iter().map(|g| g.cluster))
+                            .collect::<Vec<_>>(),
+                        (0..6).collect::<Vec<_>>()
+                    );
+                    if width > 100. {
+                        assert_eq!(layout.lines[0].runs.len(), 3);
+                    }
                     layout
                 } else {
                     engine.layout_with_options(text, &TextStyle::default(), options)
