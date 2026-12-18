@@ -1799,9 +1799,9 @@ checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "i_curve"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9ad7213cc4999a47e05fc362898f8cd5d15b1ea7a50930a2aedec83ac263bf3"
+checksum = "ea23f8e5921f3e477862ae1c4ac84b2782368ded24e2c768e4ac05629504efa3"
 dependencies = [
  "i_key_sort",
  "i_overlay",
