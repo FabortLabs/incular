@@ -107,7 +107,7 @@ fontdue = { workspace = true }
 futures-channel = { workspace = true }
 futures-core = { workspace = true }
 futures-util = { workspace = true }
-gif = { version = "=0.14.0", default-features = false, features = ["std"] }
+gif = { version = "=0.14.2", default-features = false, features = ["std"] }
 icu_segmenter = { workspace = true }
 image = { workspace = true, features = ["jpeg", "webp", "gif"] }
 indexmap = { workspace = true }
