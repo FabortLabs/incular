@@ -26,7 +26,15 @@ macro_rules! packed {
     };
 }
 
-static PACKED: [Packed; 5] = [
+/// How many dictionaries are linked.
+const LINKED: usize = if cfg!(feature = "chinese-japanese-dictionary") {
+    5
+} else {
+    4
+};
+
+static PACKED: [Packed; LINKED] = [
+    #[cfg(feature = "chinese-japanese-dictionary")]
     packed!("cjdict", CHINESE_JAPANESE),
     packed!("burmesedict", BURMESE),
     packed!("khmerdict", KHMER),
@@ -35,7 +43,25 @@ static PACKED: [Packed; 5] = [
 ];
 
 /// Each dictionary, unpacked on first use and kept for the process.
-static UNPACKED: [OnceLock<UCharDictionaryBreakData<'static>>; 5] = [const { OnceLock::new() }; 5];
+static UNPACKED: [OnceLock<UCharDictionaryBreakData<'static>>; LINKED] =
+    [const { OnceLock::new() }; LINKED];
+
+/// Stands in for the Chinese and Japanese dictionary without the
+/// `chinese-japanese-dictionary` feature: a trie whose one word, U+FFFF
+/// twice, never matches text. ICU's segmenter then ends a word after every
+/// Han character, as UAX #29's rules do on their own, and keeps kana runs
+/// together. Without any data for the script it would make a whole run one
+/// word instead. The units are a two-unit linear-match node (0x0031), its
+/// units, and a final value of 1 (0x8001).
+#[cfg(not(feature = "chinese-japanese-dictionary"))]
+static PER_CHARACTER: UCharDictionaryBreakData<'static> = UCharDictionaryBreakData {
+    trie_data: ZeroVec::new_borrowed(&[
+        zerovec::ule::RawBytesULE(0x0031_u16.to_le_bytes()),
+        zerovec::ule::RawBytesULE(0xFFFF_u16.to_le_bytes()),
+        zerovec::ule::RawBytesULE(0xFFFF_u16.to_le_bytes()),
+        zerovec::ule::RawBytesULE(0x8001_u16.to_le_bytes()),
+    ]),
+};
 
 fn unpack(packed: &Packed) -> UCharDictionaryBreakData<'static> {
     let planes = miniz_oxide::inflate::decompress_to_vec(packed.bytes)
@@ -65,6 +91,13 @@ impl Provider {
         M: DataMarker<DataStruct = UCharDictionaryBreakData<'static>>,
     {
         let attributes = request.id.marker_attributes.as_str();
+        #[cfg(not(feature = "chinese-japanese-dictionary"))]
+        if attributes == "cjdict" && self.0.contains(Dictionaries::CHINESE_JAPANESE) {
+            return Ok(DataResponse {
+                metadata: DataResponseMetadata::default(),
+                payload: DataPayload::from_static_ref(&PER_CHARACTER),
+            });
+        }
         PACKED
             .iter()
             .zip(&UNPACKED)

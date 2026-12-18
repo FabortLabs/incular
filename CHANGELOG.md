@@ -5,6 +5,15 @@ a version and date when publishing.
 
 ## Unreleased
 
+- The Chinese and Japanese word dictionary is now the facade's
+  `chinese-japanese-dictionary` feature, which `desktop` and `mobile` turn on
+  and `desktop-minimal` does not. Without it, word boundaries (double-click
+  selection, word-wise caret moves) end after every Han character, as
+  Unicode's default rules do, and kana runs stay one word; line breaking is
+  unchanged. The minimal `dist-abort` Linux Issue Tracker is 1.46 MB (8.3%)
+  smaller, and its first Chinese or Japanese paragraph no longer unpacks the
+  2 MB dictionary (about 9 ms). `incular-segmenter` turns it on by default.
+
 - Apps that `cargo incular new` creates, and `cargo incular init` creates
   where there is no `Cargo.toml`, have a `[profile.dist]` (size-optimized,
   fat LTO, symbols stripped), so `cargo incular build --dist`

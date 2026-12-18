@@ -91,7 +91,7 @@ incular-platform = { workspace = true }
 incular-rendering = { workspace = true }
 incular-runtime = { workspace = true }
 incular-scroll = { workspace = true }
-incular-segmenter = { workspace = true }
+incular-segmenter = { workspace = true, features = ["chinese-japanese-dictionary"] }
 incular-semantics = { workspace = true }
 incular-text = { workspace = true }
 incular-web = { workspace = true }

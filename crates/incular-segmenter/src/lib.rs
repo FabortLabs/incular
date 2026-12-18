@@ -14,6 +14,13 @@
 //! links ICU's compiled dictionaries itself, and the default then shares
 //! those instead of adding a second copy.
 //!
+//! The default `chinese-japanese-dictionary` feature links the Chinese and
+//! Japanese dictionary, 1.46 MB of the 2.3 MB. Built with
+//! `compressed-dictionaries` but not this feature, a word ends after every
+//! Han character, as UAX #29's rules do without a dictionary, and kana runs
+//! stay one word. Line breaking never uses that dictionary, so lines break
+//! the same either way.
+//!
 //! [`Dictionaries::for_text`] says which dictionaries a text needs, and
 //! [`word_segmenter`] and [`line_segmenter`] return a segmenter with exactly
 //! those loaded. Its breaks match ICU's full dictionary segmenter
