@@ -417,6 +417,11 @@ impl MeasuredExtentState {
 
     /// Extent of the rows of `chunk` before slot `local`.
     fn chunk_prefix(&self, chunk: usize, local: usize) -> f64 {
+        // Within a chunk, a uniform f32 estimate times the row count is
+        // exact in f64. Alternating estimates retain their summation order.
+        if self.chunks[chunk].measured == 0 && self.alternating_estimate.is_none() {
+            return f64::from(self.estimate) * local as f64;
+        }
         let first = if self.alternating_estimate.is_some() {
             self.count_tree.prefix(chunk) as usize
         } else {

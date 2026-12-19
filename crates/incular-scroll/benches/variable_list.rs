@@ -43,6 +43,12 @@ fn bench(c: &mut Criterion) {
     group.bench_function("dense_edges_64", |b| {
         b.iter(|| dense.offsets_for_range(2000..2064));
     });
+    for row in 0..4096 {
+        dense.set_measured_extent(row, 20. + (row % 13) as f32);
+    }
+    group.bench_function("dense_measured_edges_64", |b| {
+        b.iter(|| dense.offsets_for_range(2000..2064));
+    });
     for rows in [10_000usize, 100_000, 1_000_000] {
         group.bench_with_input(
             BenchmarkId::new("offset_to_index", rows),
