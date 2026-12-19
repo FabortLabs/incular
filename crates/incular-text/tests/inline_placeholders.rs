@@ -260,3 +260,50 @@ fn multiline_transient_boxes_keep_first_suffix_grapheme_geometry() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn streaming_inline_boxes_keeps_source_indices_after_invalid_placeholders() {
+    let text = "éa\u{fffc} b\u{fffc}終";
+    let options = TextLayoutOptions::new(None, TextAlign::Start);
+    let runs = TextSpan::new(text)
+        .style(inter())
+        .flatten(&TextStyle::default());
+    let first = TextPlaceholder::new(7, 3, Size::new(16., 10.), WidgetSpanAlignment::Middle);
+    let second = TextPlaceholder::new(
+        9,
+        8,
+        Size::new(22., 15.),
+        WidgetSpanAlignment::AboveBaseline,
+    );
+    // Both a continuation byte and a normal character are invalid starts.
+    let invalid = [
+        TextPlaceholder {
+            id: 0,
+            index: 1,
+            ..first
+        },
+        TextPlaceholder {
+            id: 2,
+            index: 7,
+            ..first
+        },
+        TextPlaceholder {
+            id: 3,
+            index: usize::MAX,
+            ..first
+        },
+    ];
+    let mut engine = TextEngine::new();
+    let control = engine.layout_rich_with_options(text, &runs, &[first, second], options);
+    let actual = engine.layout_rich_with_options(
+        text,
+        &runs,
+        &[invalid[0], first, invalid[1], second, invalid[2]],
+        options,
+    );
+    assert_eq!(actual.placeholders.len(), 2);
+    assert_eq!(actual.placeholders, control.placeholders);
+    assert_eq!(actual.metrics.size, control.metrics.size);
+    assert_eq!(actual.placeholders[0].id, 7);
+    assert_eq!(actual.placeholders[1].id, 9);
+}
