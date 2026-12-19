@@ -49,6 +49,55 @@ fn changing_the_provisional_extent_preserves_actual_sizes_and_chunk_lookups() {
 }
 
 #[test]
+fn dense_removals_keep_measurements_and_prefixes_across_reused_chunks() {
+    const LEN: usize = 1_113;
+    let index = MeasuredExtentIndex::new(LEN, 20.);
+    assert!(index.set_alternating_unmeasured_estimate(20., 0.));
+    let mut rows = vec![None; LEN];
+    for (i, row) in rows.iter_mut().enumerate() {
+        if i % 3 == 0 {
+            let exact = if i % 2 == 0 {
+                -0.
+            } else {
+                (i % 71) as f32 * 0.125
+            };
+            assert!(index.set_measured_extent(i, exact));
+            *row = Some(exact);
+        }
+    }
+    for range in [
+        255..256,
+        253..262,
+        510..770,
+        0..1,
+        800..900,
+        6..usize::MAX,
+        0..6,
+    ] {
+        let start = rows.len().min(range.start);
+        let end = rows.len().min(range.end);
+        rows.drain(start..end);
+        index.remove(range);
+        assert_eq!(index.len(), rows.len());
+        let mut edge = 0.;
+        for (i, &value) in rows.iter().enumerate() {
+            assert_eq!(
+                index.measured_extent(i).map(f32::to_bits),
+                value.map(f32::to_bits)
+            );
+            assert_eq!(index.offset_for_index(i), edge);
+            let extent = value.unwrap_or(if i % 2 == 0 { 20. } else { 0. });
+            if extent > 0. {
+                assert_eq!(index.index_at_offset(edge + extent / 2.), Some(i));
+            }
+            edge += extent;
+        }
+        assert_eq!(index.total_extent(), edge);
+    }
+    assert!(index.is_empty());
+}
+
+#[test]
 fn alternating_estimates_keep_prefixes_and_seeks_exact_after_parity_shifts() {
     let index = MeasuredExtentIndex::new(620, 48.);
     let mut actual = vec![None; 620];
