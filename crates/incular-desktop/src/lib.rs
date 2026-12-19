@@ -467,6 +467,7 @@ pub fn run_application_with_services(
         application,
         windows: HashMap::new(),
         native_ids: HashMap::new(),
+        window_id_scratch: Vec::new(),
         transient_windows: HashMap::new(),
         transient_native_ids: HashMap::new(),
         transient_native_rejections: HashMap::new(),
@@ -520,6 +521,8 @@ struct DesktopHost {
     application: Application,
     windows: HashMap<NativeWindowId, NativeWindowState>,
     native_ids: HashMap<IncularWindowId, NativeWindowId>,
+    // An owned snapshot keeps registry borrows out of native callbacks.
+    window_id_scratch: Vec<IncularWindowId>,
     transient_windows: HashMap<NativeWindowId, NativeTransientState>,
     transient_native_ids: HashMap<TransientHostKey, NativeWindowId>,
     transient_native_rejections: HashMap<TransientHostKey, TransientNativeRejection>,
@@ -732,8 +735,10 @@ impl DesktopHost {
         }
     }
 
-    fn sync_platform_menus(&self) {
-        for id in self.application.active_window_ids() {
+    fn sync_platform_menus(&mut self) {
+        self.application
+            .active_window_ids_into(&mut self.window_id_scratch);
+        for &id in &self.window_id_scratch {
             for binding in self.application.platform_menu_bindings(id) {
                 let _ = binding.connect(self.platform_menu_delegate.clone());
             }
@@ -2725,7 +2730,9 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 state.request_retry_redraw();
             }
         }
-        for id in self.application.active_window_ids() {
+        let mut ids = std::mem::take(&mut self.window_id_scratch);
+        self.application.active_window_ids_into(&mut ids);
+        for &id in &ids {
             self.request_frame_if_needed(id);
             // Windows sends no paint messages to a hidden window, so a
             // window held hidden for its first frame is drawn from here.
@@ -2758,6 +2765,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
                 );
             }
         }
+        self.window_id_scratch = ids;
         self.reclaim_stale_shared_images();
         self.fulfill_gpu_resource_queries();
         // Pace the loop by the earliest contributed deadline instead of
@@ -2830,9 +2838,12 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         self.process_pending_global_shortcuts();
         self.process_pending_application_shell();
         self.start_pending_file_dialogs();
-        for id in self.application.active_window_ids() {
+        let mut ids = std::mem::take(&mut self.window_id_scratch);
+        self.application.active_window_ids_into(&mut ids);
+        for &id in &ids {
             self.request_frame_if_needed(id);
         }
+        self.window_id_scratch = ids;
     }
 }
 

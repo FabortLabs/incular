@@ -1736,3 +1736,6 @@ mod undo;
 mod undo_memory;
 #[path = "window_control.rs"]
 mod window_control;
+
+#[path = "window_id_snapshots.rs"]
+mod window_id_snapshots;
