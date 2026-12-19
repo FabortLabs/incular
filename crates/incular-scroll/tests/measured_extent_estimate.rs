@@ -1,6 +1,58 @@
 use incular_scroll::MeasuredExtentIndex;
 
 #[test]
+fn dense_moves_match_remove_then_insert_across_chunk_boundaries() {
+    const LEN: usize = 777;
+    let index = MeasuredExtentIndex::new(LEN, 20.);
+    assert!(index.set_alternating_unmeasured_estimate(20., 0.));
+    let mut rows = vec![None; LEN];
+    for (i, row) in rows.iter_mut().enumerate() {
+        if i % 7 == 0 {
+            let exact = if i % 2 == 0 {
+                -0.
+            } else {
+                (i % 31) as f32 * 0.25
+            };
+            assert!(index.set_measured_extent(i, exact));
+            *row = Some(exact);
+        }
+    }
+    for (from, to) in [
+        (255, 256),
+        (256, 255),
+        (0, 776),
+        (776, 0),
+        (12, 32),
+        (32, 12),
+        (500, 770),
+        (770, 500),
+        (768, 776),
+        (776, 768),
+    ] {
+        assert!(index.move_item(from, to));
+        let moved = rows.remove(from);
+        rows.insert(to, moved);
+        let mut edge = 0.;
+        for (i, &value) in rows.iter().enumerate() {
+            assert_eq!(
+                index.measured_extent(i).map(f32::to_bits),
+                value.map(f32::to_bits)
+            );
+            assert_eq!(index.offset_for_index(i), edge);
+            let extent = value.unwrap_or(if i % 2 == 0 { 20. } else { 0. });
+            if extent > 0. {
+                assert_eq!(index.index_at_offset(edge + extent / 2.), Some(i));
+            }
+            edge += extent;
+        }
+        assert_eq!(index.total_extent(), edge);
+    }
+    assert!(!index.move_item(LEN, 2));
+    assert!(!index.move_item(2, LEN));
+    assert!(!index.move_item(2, 2));
+}
+
+#[test]
 fn changing_the_provisional_extent_preserves_actual_sizes_and_chunk_lookups() {
     let index = MeasuredExtentIndex::new(620, 48.);
     assert!(index.set_measured_extent(0, 0.));
