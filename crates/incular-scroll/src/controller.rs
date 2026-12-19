@@ -9,7 +9,7 @@ use crate::{
     },
     attachment::{AttachmentConflict, MetricAttachment, MetricOwner, StoredAttachment},
     ballistic::FlingSimulation,
-    notifications::{ScrollNotificationListener, ScrollNotificationType},
+    notifications::{ScrollNotificationListeners, ScrollNotificationType},
     physics::ScrollPhysics,
     restoration::{ScrollRestoration, persist_scroll_offset, restored_scroll_offset},
     scrollbar::ScrollbarStyle,
@@ -365,7 +365,7 @@ pub(crate) struct ScrollState {
     /// The latest [`ScrollController::animate_to`] not yet taken by the
     /// viewport that drives this controller.
     pub(crate) pending_animation: Option<PendingScrollAnimation>,
-    pub(crate) notification_listeners: Rc<RefCell<Vec<(u64, ScrollNotificationListener)>>>,
+    pub(crate) notification_listeners: RefCell<Option<ScrollNotificationListeners>>,
     pub(crate) position_changes: Option<incular_core::ChangeNotifier>,
     /// The drag driving the current update, for notifications.
     pub(crate) drag_position: Option<incular_core::Offset>,

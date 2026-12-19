@@ -10,7 +10,8 @@ use crate::{
     metrics::ScrollMetrics,
 };
 
-pub(crate) type ScrollNotificationListener = Rc<dyn Fn(ScrollNotification) -> bool>;
+type ScrollNotificationListener = Rc<dyn Fn(ScrollNotification) -> bool>;
+pub(crate) type ScrollNotificationListeners = Rc<Vec<(u64, ScrollNotificationListener)>>;
 
 /// Kind of normalized notification emitted by a [`ScrollController`].
 ///
@@ -138,13 +139,26 @@ pub struct ScrollNotificationSubscription {
 
 impl Drop for ScrollNotificationSubscription {
     fn drop(&mut self) {
-        if let Some(state) = self.state.upgrade() {
-            state
-                .borrow()
-                .notification_listeners
-                .borrow_mut()
-                .retain(|(id, _)| *id != self.id);
-        }
+        let Some(state) = self.state.upgrade() else {
+            return;
+        };
+        let removed = {
+            let state = state.borrow();
+            let mut slot = state.notification_listeners.borrow_mut();
+            let Some(snapshot) = slot.as_mut() else {
+                return;
+            };
+            let Some(index) = snapshot.iter().position(|(id, _)| *id == self.id) else {
+                return;
+            };
+            let removed = Rc::make_mut(snapshot).remove(index);
+            if snapshot.is_empty() {
+                *slot = None;
+            }
+            removed
+        };
+        // Dropping captured values may itself drop another subscription.
+        drop(removed);
     }
 }
 
@@ -228,14 +242,15 @@ impl ScrollController {
         state.next_notification_listener = id
             .checked_add(1)
             .expect("scroll notification listener identity space exhausted");
-        let mut listeners = state.notification_listeners.borrow_mut();
+        let mut slot = state.notification_listeners.borrow_mut();
+        let listeners = Rc::make_mut(slot.get_or_insert_with(Rc::default));
         let listener: ScrollNotificationListener = Rc::new(listener);
         if viewport_first {
             listeners.insert(0, (id, listener));
         } else {
             listeners.push((id, listener));
         }
-        drop(listeners);
+        drop(slot);
         ScrollNotificationSubscription {
             state: Rc::downgrade(&self.state),
             id,
@@ -398,18 +413,16 @@ impl ScrollController {
     }
 
     fn dispatch(&self, notification: ScrollNotification) {
-        let listeners = self
-            .state
-            .borrow()
-            .notification_listeners
-            .borrow()
-            .iter()
-            .map(|(_, listener)| listener.clone())
-            .collect::<Vec<_>>();
+        // Take the snapshot before notifying either listener set. A callback
+        // may edit the registry or dispatch again: the outer dispatch keeps
+        // its original order, while a nested dispatch sees the current set.
+        let listeners = self.state.borrow().notification_listeners.borrow().clone();
         self.changes.notify();
-        for listener in listeners {
-            if listener(notification) {
-                break;
+        if let Some(listeners) = listeners {
+            for (_, listener) in listeners.iter() {
+                if listener(notification) {
+                    break;
+                }
             }
         }
     }

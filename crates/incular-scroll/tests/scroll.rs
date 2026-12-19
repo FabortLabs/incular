@@ -624,3 +624,70 @@ fn recorded_extent_enumeration_accounts_for_sparse_chunk_traversal() {
         assert_eq!(after.enumeration_slots - before.enumeration_slots, 256);
     }
 }
+
+#[test]
+fn scroll_notifications_keep_their_original_snapshot_during_reentry() {
+    let controller = ScrollController::new();
+    controller.update_extents(320., 20.).unwrap();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let second = Rc::new(RefCell::new(None));
+    let replacement = Rc::new(RefCell::new(None));
+    let _first = controller.add_notification_listener({
+        let controller = controller.clone();
+        let events = events.clone();
+        let second = second.clone();
+        let replacement = replacement.clone();
+        move |event| {
+            if event.kind != ScrollNotificationType::Metrics {
+                return false;
+            }
+            events
+                .borrow_mut()
+                .push(("first", event.metrics.max_scroll_extent));
+            if event.metrics.max_scroll_extent == 400. {
+                drop(second.borrow_mut().take());
+                *replacement.borrow_mut() = Some(controller.add_notification_listener({
+                    let events = events.clone();
+                    move |event| {
+                        events
+                            .borrow_mut()
+                            .push(("replacement", event.metrics.max_scroll_extent));
+                        true
+                    }
+                }));
+                controller.update_extents(520., 20.).unwrap();
+            }
+            false
+        }
+    });
+    *second.borrow_mut() = Some(controller.add_notification_listener({
+        let events = events.clone();
+        move |event| {
+            events
+                .borrow_mut()
+                .push(("second", event.metrics.max_scroll_extent));
+            true
+        }
+    }));
+    let _last = controller.add_notification_listener({
+        let events = events.clone();
+        move |event| {
+            events
+                .borrow_mut()
+                .push(("last", event.metrics.max_scroll_extent));
+            false
+        }
+    });
+
+    controller.update_extents(420., 20.).unwrap();
+    assert_eq!(
+        events.take(),
+        [
+            ("first", 400.),
+            ("first", 500.),
+            ("last", 500.),
+            ("replacement", 500.),
+            ("second", 400.),
+        ]
+    );
+}
