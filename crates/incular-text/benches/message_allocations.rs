@@ -1,5 +1,6 @@
 //! Allocation count (not time) of laying out 2,500 message labels: distinct
 //! labels, then one repeated label that the layout cache should serve.
+//! Also measure a long message that wraps across many lines.
 //! Prints `metric=value` pairs that `scripts/bench.py` records.
 use incular_text::{TextAlign, TextEngine, TextLayoutOptions, TextStyle};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -46,4 +47,11 @@ fn main() {
         };
         println!("{metric}={}", CALLS.load(Relaxed) - before);
     }
+    let message = "A message with enough words to wrap onto multiple lines. ".repeat(100);
+    let before = CALLS.load(Relaxed);
+    std::hint::black_box(engine.layout_with_options(&message, &style, options));
+    println!(
+        "wrapped_message_allocations={}",
+        CALLS.load(Relaxed) - before
+    );
 }

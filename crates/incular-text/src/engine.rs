@@ -224,6 +224,27 @@ struct LineClusters {
 }
 
 impl LineClusters {
+    fn clear(&mut self) {
+        self.positions.clear();
+        self.by_range.clear();
+        self.merge = false;
+    }
+
+    /// Compact adjacent ligature components in visual order, reusing the
+    /// cluster buffer. Only the last component determines whether the next
+    /// one can join. In RTL the start closes the group instead of opening it.
+    fn merge_ligature_components(&mut self) {
+        self.positions.dedup_by(|next, group| {
+            if !group.can_join(next) {
+                return false;
+            }
+            group.include_bounds(next);
+            group.ligature_start = next.ligature_start;
+            group.ligature_continuation = next.ligature_continuation;
+            true
+        });
+    }
+
     fn start_run(&mut self) {
         self.merge |= !self.positions.is_empty();
     }
@@ -254,27 +275,32 @@ impl LineClusters {
         if index == len {
             self.positions.push(position);
         } else {
-            self.positions[index].include(&position);
+            let existing = &mut self.positions[index];
+            existing.include_bounds(&position);
+            existing.ligature_start |= position.ligature_start;
+            existing.ligature_continuation |= position.ligature_continuation;
         }
     }
 }
 
 impl ClusterPosition {
-    fn include(&mut self, other: &Self) {
+    fn include_bounds(&mut self, other: &Self) {
         self.range.start = self.range.start.min(other.range.start);
         self.range.end = self.range.end.max(other.range.end);
         self.left = self.left.min(other.left);
         self.right = self.right.max(other.right);
-        self.ligature_start |= other.ligature_start;
-        self.ligature_continuation |= other.ligature_continuation;
     }
 
     fn can_join(&self, other: &Self) -> bool {
-        self.rtl == other.rtl
+        // Neither flag means an ordinary cluster. Both mean a complete
+        // ligature. Neither can absorb a neighbour or cross a join control.
+        self.ligature_start != self.ligature_continuation
+            && other.ligature_start != other.ligature_continuation
+            && self.rtl == other.rtl
             && if self.rtl {
-                other.range.end == self.range.start
+                self.ligature_continuation && other.range.end == self.range.start
             } else {
-                self.range.end == other.range.start
+                other.ligature_continuation && self.range.end == other.range.start
             }
     }
 }
@@ -2516,6 +2542,7 @@ impl TextEngine {
         // Source cluster start of each glyph, in each run's visual glyph order,
         // recorded by the cluster walk and reused across lines.
         let mut glyph_clusters: Vec<u32> = Vec::new();
+        let mut clusters = LineClusters::default();
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
             let range = line.text_range();
@@ -2587,7 +2614,7 @@ impl TextEngine {
             // source cluster can be split across font/style glyph runs, so
             // merge duplicate byte ranges into one logical span and caret
             // pair here rather than deriving cells separately per glyph run.
-            let mut clusters = LineClusters::default();
+            clusters.clear();
             let mut cluster_x = metrics.offset;
             glyph_clusters.clear();
             // Per run (by its index in the line): the next unclaimed and the
@@ -2796,17 +2823,18 @@ impl TextEngine {
             }
             // Every merged cluster, including zero-advance ones that only
             // carry caret stops; the layout derives its stops from these.
-            let cluster_spans: Arc<[TextClusterSpan]> =
-                merge_ligature_components(clusters.positions.drain(..))
-                    .iter()
-                    .map(|position| TextClusterSpan {
-                        start: position.range.start as u32,
-                        end: position.range.end as u32,
-                        left: position.left,
-                        right: position.right,
-                        rtl: position.rtl,
-                    })
-                    .collect();
+            clusters.merge_ligature_components();
+            let cluster_spans: Arc<[TextClusterSpan]> = clusters
+                .positions
+                .iter()
+                .map(|position| TextClusterSpan {
+                    start: position.range.start as u32,
+                    end: position.range.end as u32,
+                    left: position.left,
+                    right: position.right,
+                    rtl: position.rtl,
+                })
+                .collect();
             // The common one-run line has exactly the same positioned glyphs
             // for caret handling and painting. Share the immutable allocation
             // instead of retaining a second copy in TextLine.
@@ -3113,119 +3141,6 @@ fn has_join_controls(text: &str) -> bool {
     text.contains('\u{200C}') || text.contains('\u{200D}')
 }
 
-/// Coalesces Parley's glyphless ligature components with their rendered
-/// cluster. Visual cluster iteration is forward for LTR runs and reversed for
-/// RTL runs, so the component sequence starts at opposite ends of a ligature
-/// in each direction.
-fn merge_ligature_components(
-    positions: impl ExactSizeIterator<Item = ClusterPosition>,
-) -> Vec<ClusterPosition> {
-    let mut merged = Vec::with_capacity(positions.len());
-    let mut pending: Option<ClusterPosition> = None;
-    let mut pending_has_start = false;
-
-    for position in positions {
-        let is_start = position.ligature_start;
-        let is_continuation = position.ligature_continuation;
-        if !is_start && !is_continuation {
-            if let Some(pending) = pending.take() {
-                merged.push(pending);
-            }
-            pending_has_start = false;
-            merged.push(position);
-            continue;
-        }
-        // A single source cluster can already cover the whole ligature.
-        if is_start && is_continuation {
-            if let Some(pending) = pending.take() {
-                merged.push(pending);
-            }
-            pending_has_start = false;
-            merged.push(position);
-            continue;
-        }
-
-        if position.rtl {
-            if is_continuation {
-                // In visual RTL order, continuations precede their start. A
-                // continuation after a completed group begins the next one.
-                if pending_has_start {
-                    if let Some(pending) = pending.take() {
-                        merged.push(pending);
-                    }
-                    pending_has_start = false;
-                }
-                let can_extend = pending
-                    .as_ref()
-                    .is_some_and(|pending| pending.can_join(&position));
-                if can_extend {
-                    pending
-                        .as_mut()
-                        .expect("checked pending ligature group")
-                        .include(&position);
-                } else {
-                    if let Some(pending) = pending.take() {
-                        merged.push(pending);
-                    }
-                    pending_has_start = false;
-                    pending = Some(position);
-                }
-            } else {
-                // The start completes the pending continuation group.
-                match pending.take() {
-                    Some(mut pending_group)
-                        if !pending_has_start && pending_group.can_join(&position) =>
-                    {
-                        pending_group.include(&position);
-                        merged.push(pending_group);
-                    }
-                    Some(pending_group) => {
-                        merged.push(pending_group);
-                        merged.push(position);
-                    }
-                    None => merged.push(position),
-                }
-                pending_has_start = false;
-            }
-        } else if is_start {
-            if let Some(pending) = pending.take() {
-                merged.push(pending);
-            }
-            pending = Some(position);
-            pending_has_start = true;
-        } else if pending.is_some() {
-            // LTR starts precede their continuations in visual order. The
-            // byte check prevents an excluded join control from being
-            // bridged by a later glyphless continuation.
-            if pending
-                .as_ref()
-                .is_some_and(|pending_group| pending_group.can_join(&position))
-            {
-                pending
-                    .as_mut()
-                    .expect("checked pending ligature group")
-                    .include(&position);
-            } else {
-                let pending_group = pending.take().expect("pending ligature group");
-                merged.push(pending_group);
-                pending = Some(position);
-                pending_has_start = false;
-            }
-        } else {
-            // A run can begin in the middle of a shaped ligature if a prior
-            // fallback/style run owns its start.
-            pending = Some(position);
-            pending_has_start = false;
-        }
-    }
-
-    if let Some(pending) = pending {
-        merged.push(pending);
-    }
-    merged
-}
-
-/// Length in bytes of the longest common prefix of `left` and `right`.
 /// Bytes that end both `left` and `right`.
 fn common_suffix_len(left: &str, right: &str) -> usize {
     let (left, right) = (left.as_bytes(), right.as_bytes());
