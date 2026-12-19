@@ -13,7 +13,7 @@ documentation = "https://docs.rs/incular-web"
 keywords = ["gui", "ui", "incular", "wasm", "web"]
 categories = ["gui", "wasm"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "fonts/**", "README.md", "LICENSE"]
+include = ["src/**", "fonts/Inter.ttc", "fonts/OFL.txt", "README.md", "LICENSE"]
 # Integration tests compile into the workspace test binary, `incular-tests`.
 autotests = false
 
@@ -81,7 +81,7 @@ web-sys = { workspace = true, features = [
 ] }
 
 [features]
-# Embeds Inter Regular and Bold (SIL OFL 1.1, about 830 KB) and registers them
+# Embeds Inter Regular and Bold (SIL OFL 1.1, about 777 KB) and registers them
 # at launch, because browsers expose no system fonts to the text engine.
 # Disable it to ship only the fonts the application registers itself.
 default = ["default-font"]
