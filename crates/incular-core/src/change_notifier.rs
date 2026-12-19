@@ -12,12 +12,12 @@ type Callback = Rc<dyn Fn() + 'static>;
 
 struct Listener {
     id: u64,
-    callback: Callback,
+    callback: Option<Callback>,
 }
 
 #[derive(Default)]
 struct State {
-    listeners: Vec<Option<Listener>>,
+    listeners: Vec<Listener>,
     tracked: Option<DependencySource>,
     live_listeners: usize,
     depth: usize,
@@ -37,18 +37,36 @@ impl State {
         );
     }
 
-    fn remove(&mut self, id: u64) -> Option<Listener> {
-        let index = self
-            .listeners
-            .iter()
-            .position(|slot| slot.as_ref().is_some_and(|listener| listener.id == id))?;
+    fn remove(&mut self, id: u64) -> Option<Callback> {
+        // IDs increase in registration order. Keep them searchable even
+        // when nested notifications require the slot positions to stay put.
+        let first = self.listeners.first()?.id;
+        let last = self.listeners.last()?.id;
+        let index = if last - first == (self.listeners.len() - 1) as u64 {
+            // No gaps since the last compaction, including pending removals.
+            (id - first) as usize
+        } else {
+            self.listeners
+                .binary_search_by_key(&id, |entry| entry.id)
+                .ok()?
+        };
+        let callback = self.listeners[index].callback.take()?;
         self.live_listeners -= 1;
         if self.depth == 0 {
-            self.listeners.remove(index)
-        } else {
-            // Keep indexes stable for every active notification.
-            self.listeners[index].take()
+            if index + 1 == self.listeners.len() {
+                self.listeners.pop();
+            }
+            // Batch shifts during teardown instead of moving the entire
+            // remaining suffix whenever a subscription is dropped.
+            if !self.listeners.is_empty() && self.live_listeners <= self.listeners.len() / 2 {
+                self.compact();
+            }
         }
+        Some(callback)
+    }
+
+    fn compact(&mut self) {
+        self.listeners.retain(|entry| entry.callback.is_some());
     }
 }
 
@@ -77,10 +95,10 @@ impl ChangeNotifier {
         state.next_id = id
             .checked_add(1)
             .expect("ChangeNotifier listener IDs exhausted");
-        state.listeners.push(Some(Listener {
+        state.listeners.push(Listener {
             id,
-            callback: Rc::new(callback),
-        }));
+            callback: Some(Rc::new(callback)),
+        });
         state.live_listeners += 1;
         ChangeNotifierSubscription {
             state: Rc::downgrade(&self.0),
@@ -182,9 +200,7 @@ impl ChangeNotifier {
         let guard = Notification(&self.0);
         let mut failures = Vec::new();
         for index in 0..end {
-            let callback = self.0.borrow().listeners[index]
-                .as_ref()
-                .map(|listener| listener.callback.clone());
+            let callback = self.0.borrow().listeners[index].callback.clone();
             if let Some(callback) = callback
                 && let Err(payload) = catch_unwind(AssertUnwindSafe(|| callback()))
             {
@@ -232,7 +248,7 @@ impl Drop for Notification<'_> {
         let mut state = self.0.borrow_mut();
         state.depth -= 1;
         if state.depth == 0 && state.live_listeners != state.listeners.len() {
-            state.listeners.retain(Option::is_some);
+            state.compact();
         }
     }
 }

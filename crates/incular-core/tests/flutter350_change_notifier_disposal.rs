@@ -17,6 +17,35 @@ fn disposal_rejects_registration_notification_and_a_second_disposal() {
 }
 
 #[test]
+fn removals_preserve_callback_order_across_compaction_and_id_gaps() {
+    let notifier = ChangeNotifier::new();
+    let log = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let register = |i| {
+        let log = log.clone();
+        notifier.add_listener(move || log.borrow_mut().push(i))
+    };
+    let mut tokens: Vec<_> = (0..1024).map(|i| Some(register(i))).collect();
+    for i in (0..1024).step_by(2) {
+        tokens[i].take();
+    }
+    tokens[1023].take();
+    tokens[513].take();
+    let last = register(1024);
+    notifier.notify_listeners();
+    let expected: Vec<_> = (1..1023)
+        .step_by(2)
+        .filter(|&i| i != 513)
+        .chain([1024])
+        .collect();
+    assert_eq!(log.take(), expected);
+    drop(tokens);
+    notifier.notify_listeners();
+    assert_eq!(log.take(), [1024]);
+    drop(last);
+    assert!(!notifier.has_listeners());
+}
+
+#[test]
 fn removing_a_listener_after_disposal_is_safe() {
     let notifier = ChangeNotifier::new();
     let listener = notifier.add_listener(|| {});
