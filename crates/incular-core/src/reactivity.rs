@@ -44,7 +44,55 @@ impl<M: Any, F: Fn()> Observe for Observer<M, F> {
 }
 struct SourceInner {
     id: u64,
-    observers: RefCell<BTreeMap<u64, Weak<dyn Observe>>>,
+    observers: RefCell<Observers>,
+}
+
+// Only allocate an ordered index and dispatch storage for multiple consumers.
+// Indexed(None) represents the empty registry without a third discriminant,
+// keeping the enum the size of the inline registration.
+enum Observers {
+    One(u64, Weak<dyn Observe>),
+    Indexed(Option<Box<ObserverGroup>>),
+}
+
+struct ObserverGroup {
+    entries: BTreeMap<u64, Weak<dyn Observe>>,
+    spare: Vec<Rc<dyn Observe>>,
+}
+
+impl Observers {
+    fn insert(&mut self, id: u64, observer: Weak<dyn Observe>) {
+        match self {
+            Self::Indexed(None) => *self = Self::One(id, observer),
+            Self::One(first, previous) => {
+                let entries = BTreeMap::from([(*first, previous.clone()), (id, observer)]);
+                *self = Self::Indexed(Some(Box::new(ObserverGroup {
+                    entries,
+                    spare: Vec::new(),
+                })));
+            }
+            Self::Indexed(Some(group)) => {
+                group.entries.insert(id, observer);
+            }
+        }
+    }
+
+    fn remove(&mut self, id: u64) {
+        match self {
+            Self::One(first, _) if *first == id => *self = Self::Indexed(None),
+            Self::Indexed(Some(group)) => {
+                group.entries.remove(&id);
+                if group.entries.len() == 1 {
+                    let (first, observer) =
+                        group.entries.pop_first().expect("one observer remains");
+                    *self = Self::One(first, observer);
+                } else if group.spare.capacity() / 4 > group.entries.len() {
+                    group.spare = Vec::new();
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 /// A dependency identity with no scheduling policy of its own.
@@ -54,7 +102,7 @@ impl Default for DependencySource {
     fn default() -> Self {
         Self(Rc::new(SourceInner {
             id: next_id(),
-            observers: RefCell::new(BTreeMap::new()),
+            observers: RefCell::new(Observers::Indexed(None)),
         }))
     }
 }
@@ -92,42 +140,69 @@ impl DependencySource {
     /// This cannot intercept a panic in a panic-abort build.
     #[must_use]
     pub fn notify_collecting_panics(&self) -> Vec<Box<dyn Any + Send + 'static>> {
-        let observers: Vec<_> = self
-            .0
-            .observers
-            .borrow()
-            .values()
-            .filter_map(Weak::upgrade)
-            .collect();
         let mut failures = Vec::new();
-        for observer in observers {
-            if observer.active().get()
-                && let Err(panic) = catch_unwind(AssertUnwindSafe(|| observer.invalidate()))
-            {
+        self.for_each_active(|observer| {
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| observer.invalidate())) {
                 failures.push(panic);
             }
-        }
+        });
         failures
     }
 
+    fn for_each_active(&self, mut visit: impl FnMut(&dyn Observe)) {
+        let mut observers = self.0.observers.borrow_mut();
+        let mut snapshot = match &mut *observers {
+            Observers::Indexed(None) => return,
+            Observers::One(_, weak) => {
+                let observer = weak.upgrade();
+                drop(observers);
+                if let Some(observer) = observer
+                    && observer.active().get()
+                {
+                    visit(observer.as_ref());
+                }
+                return;
+            }
+            Observers::Indexed(Some(group)) => {
+                let mut snapshot = std::mem::take(&mut group.spare);
+                snapshot.reserve(group.entries.len());
+                snapshot.extend(group.entries.values().filter_map(Weak::upgrade));
+                snapshot
+            }
+        };
+        // Nested notifications take their own snapshot. Release all strong
+        // references before borrowing the registry again, even on removal.
+        drop(observers);
+        for observer in snapshot.drain(..) {
+            if observer.active().get() {
+                visit(observer.as_ref());
+            }
+        }
+        if let Observers::Indexed(Some(group)) = &mut *self.0.observers.borrow_mut()
+            && snapshot.capacity() > group.spare.capacity()
+            && snapshot.capacity() / 4 <= group.entries.len()
+        {
+            group.spare = snapshot;
+        }
+    }
+
     pub fn subscriber_count(&self) -> usize {
-        self.0.observers.borrow().len()
+        match &*self.0.observers.borrow() {
+            Observers::Indexed(None) => 0,
+            Observers::One(..) => 1,
+            Observers::Indexed(Some(group)) => group.entries.len(),
+        }
     }
 
     /// Returns only live subscriber metadata of the requested host-owned type.
     pub fn subscribers<T: Any + Clone>(&self) -> Vec<T> {
-        let observers: Vec<_> = self
-            .0
-            .observers
-            .borrow()
-            .values()
-            .filter_map(Weak::upgrade)
-            .collect();
-        observers
-            .into_iter()
-            .filter(|observer| observer.active().get())
-            .filter_map(|observer| observer.metadata().downcast_ref::<T>().cloned())
-            .collect()
+        let mut subscribers = Vec::new();
+        self.for_each_active(|observer| {
+            if let Some(metadata) = observer.metadata().downcast_ref::<T>() {
+                subscribers.push(metadata.clone());
+            }
+        });
+        subscribers
     }
 
     /// Records this source in the nearest active collection, if any.
@@ -185,7 +260,7 @@ pub(crate) struct SourceRegistration {
 impl Drop for SourceRegistration {
     fn drop(&mut self) {
         if let Some(source) = self.source.upgrade() {
-            source.observers.borrow_mut().remove(&self.id);
+            source.observers.borrow_mut().remove(self.id);
         }
     }
 }

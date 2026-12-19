@@ -31,6 +31,10 @@ futures-core = { workspace = true }
 futures-util = { workspace = true }
 tokio = { workspace = true }
 
+[[bench]]
+name = "notification_allocations"
+harness = false
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-unknown-linux-gnu"

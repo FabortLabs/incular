@@ -8,6 +8,39 @@ use std::{
 };
 
 #[test]
+fn nested_notification_sees_the_new_registration_but_the_outer_snapshot_does_not() {
+    let source = DependencySource::default();
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let added = Rc::new(RefCell::new(None));
+    let first = source.subscribe(1, {
+        let source = source.clone();
+        let added = added.clone();
+        let log = log.clone();
+        move || {
+            log.borrow_mut().push(1);
+            if added.borrow().is_none() {
+                let log = log.clone();
+                *added.borrow_mut() = Some(source.subscribe(3, move || log.borrow_mut().push(3)));
+                source.notify();
+            }
+        }
+    });
+    let second = source.subscribe(2, {
+        let log = log.clone();
+        move || log.borrow_mut().push(2)
+    });
+    source.notify();
+    assert_eq!(log.take(), [1, 1, 2, 3, 2]);
+    assert_eq!(source.subscribers::<i32>(), [1, 2, 3]);
+    drop((first, second));
+    source.notify();
+    assert_eq!(log.take(), [3]);
+    assert_eq!(source.subscribers::<i32>(), [3]);
+    added.borrow_mut().take();
+    assert_eq!(source.subscriber_count(), 0);
+}
+
+#[test]
 fn dropping_a_pending_observer_during_notification_skips_it() {
     let source = DependencySource::default();
     let pending = Rc::new(RefCell::new(None::<Subscription>));
