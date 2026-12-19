@@ -254,7 +254,7 @@ Desktop is the main target. The other hosts run the same widgets and are experim
 | `desktop-host` | Native desktop runner; pair it with at least one backend below | Via `desktop` |
 | `d3d11`, `dx12`, `metal`, `vulkan`, `gl` | Select desktop backends. On Windows, enabling DX12, Vulkan, OpenGL or DevTools selects WGPU. | Optional |
 | `static-dxc` | Bundle DXC for the DX12 backend, so first frames compile shaders in about a second on machines without the Windows SDK. Adds ~22 MB; the build downloads a prebuilt DXC and needs the Visual Studio component "C++ ATL for latest build tools". | No |
-| `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Windows uses system ICU by default (Windows 10 version 1903 or later). | No |
+| `bundled-dictionaries` | Embed ICU4X word and line dictionaries. Without it, Windows uses its system ICU (Windows 10 version 1903 or later), macOS and iOS use `CFStringTokenizer`, and Android uses `android.icu` (Android 7.0 or later). | No |
 | `controls` | Themed Incular controls | Yes |
 | `material` | Material presentation; enables `controls` | Yes |
 | `devtools` | Diagnostics transport and runtime instrumentation | No |

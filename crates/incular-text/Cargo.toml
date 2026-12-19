@@ -13,7 +13,7 @@ documentation = "https://docs.rs/incular-text"
 keywords = ["gui", "ui", "incular"]
 categories = ["gui"]
 # Repository tests and galleries are validated from the workspace, not shipped.
-include = ["src/**", "README.md", "LICENSE"]
+include = ["src/**", "build.rs", "README.md", "LICENSE"]
 # Integration tests compile into the workspace test binary, `incular-tests`.
 autotests = false
 
@@ -40,6 +40,8 @@ incular-segmenter = { workspace = true, optional = true }
 serde_json = { workspace = true }
 
 [features]
+# Link ICU4X's word and line dictionaries where the platform's own segmenter
+# would otherwise find words and line breaks: Windows, macOS, iOS and Android.
 bundled-dictionaries = ["parley/complex-scripts", "dep:incular-segmenter"]
 # Chinese and Japanese word boundaries from ICU's dictionary, where Incular
 # segments words itself. Without it a word ends after every Han character.
@@ -48,11 +50,20 @@ chinese-japanese-dictionary = ["incular-segmenter?/chinese-japanese-dictionary"]
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Globalization"] }
 
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "windows")))'.dependencies]
+[target.'cfg(target_vendor = "apple")'.dependencies]
+objc2-core-foundation = { workspace = true }
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni-sys = { workspace = true }
+ndk-context = { workspace = true }
+
+# Targets whose platform has no segmenter for scripts without spaces. Keep
+# this list in step with `build.rs`.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "windows", target_os = "android", target_vendor = "apple")))'.dependencies]
 parley = { workspace = true, features = ["complex-scripts"] }
 incular-segmenter = { workspace = true }
 
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "windows")))'.dev-dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "windows", target_os = "android", target_vendor = "apple")))'.dev-dependencies]
 # The benches lay out Chinese and Japanese text as apps built with `desktop` do.
 incular-segmenter = { workspace = true, features = ["chinese-japanese-dictionary"] }
 

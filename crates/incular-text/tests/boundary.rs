@@ -12,6 +12,19 @@ fn native_word_selection_finds_words_without_spaces() {
     }
 }
 
+/// Apple's and Android's segmenters count UTF-16 code units. After an emoji,
+/// two units but four bytes, the Thai word's bounds stay UTF-8 offsets.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn native_word_selection_after_a_surrogate_pair_keeps_byte_offsets() {
+    let text = "😀ทุกสองสัปดาห์";
+    let start = "😀".len();
+    assert_eq!(
+        incular_text::word_boundary_at(text, start + 1),
+        (start, start + "ทุก".len())
+    );
+}
+
 #[test]
 fn word_forward_stops_at_the_end_of_the_next_word() {
     // moveByWordBoundary skips the spaces between words: from the end of

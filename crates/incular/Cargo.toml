@@ -65,7 +65,8 @@ bundled-dictionaries = ["incular-text/bundled-dictionaries"]
 # Chinese and Japanese word boundaries (double-click selection, word-wise
 # caret moves) from ICU's dictionary, 1.46 MB. `desktop` and `mobile` turn it
 # on. Without it a word ends after every Han character. Line breaking is the
-# same either way, and the web and Windows segment words with the host.
+# same either way, and the web, Windows, macOS, iOS and Android segment words
+# with the host.
 chinese-japanese-dictionary = ["incular-text/chinese-japanese-dictionary"]
 # Enabled by every runner (`desktop-host`, `web-host`); examples that call
 # `incular::run` require it.

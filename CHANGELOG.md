@@ -5,6 +5,17 @@ a version and date when publishing.
 
 ## Unreleased
 
+- On macOS, iOS and Android, text now takes word boundaries (double-click
+  selection, word-wise caret moves) and the line breaks inside Thai, Lao,
+  Khmer and Burmese words from the platform, as on Windows: Core
+  Foundation's `CFStringTokenizer` on Apple platforms and
+  `android.icu.text.BreakIterator` on Android 7.0 and later. Apps there no
+  longer link ICU4X's dictionaries, about 2.3 MB with the Chinese and
+  Japanese one (`desktop`, `mobile`) and 0.86 MB without it
+  (`desktop-minimal`). The `bundled-dictionaries` feature links them again.
+  Breaks follow each platform's ICU data, so they can differ slightly from
+  Linux's.
+
 - Turning a shaped paragraph into Incular's text layout walks each line's
   clusters once instead of three times: a 300-paragraph document's first
   layout takes 11.9 ms instead of 14.9 ms, and mounting a column of 1,000 short

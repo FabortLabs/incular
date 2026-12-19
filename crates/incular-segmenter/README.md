@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | ICU word and line segmenters with compressed dictionaries unpacked on first use. |
 | API class | backend; re-exports and path overrides follow the [architecture contract](https://github.com/FabortLabs/incular/blob/master/system-design/ARCHITECTURE.md). |
-| Support | Available; Windows and the web segment words with the host by default. |
+| Support | Available; Windows, macOS, iOS, Android and the web segment with the host by default. |
 
 ICU's compiled word and line segmenters link about 3.8 MB of dictionaries
 for Chinese and Japanese, Burmese, Khmer, Lao and Thai. With the
