@@ -2388,3 +2388,55 @@ fn rectangular_shadow_optimization_is_not_used_through_a_nontranslation() {
     assert!(tree.update_transform(transform, Transform::translation(Offset::new(3., 2.))));
     assert_eq!(profile(&tree.flatten()), BlurProfile::RectangleCoverageMask);
 }
+
+#[test]
+fn mirrored_gaussian_matches_the_full_kernel_bit_for_bit() {
+    let sigmas = [
+        f32::NEG_INFINITY,
+        -1.,
+        0.,
+        f32::EPSILON,
+        f32::EPSILON.next_up(),
+        f32::INFINITY,
+        f32::NAN,
+        1. / 3.,
+        (1.0_f32 / 3.).next_up(),
+        32.,
+        95.,
+        511.9,
+        512.,
+        513.,
+    ];
+    for input in sigmas
+        .into_iter()
+        .chain((1..=512).map(|i| i as f32 * 0.125))
+    {
+        let sigma = normalize_sigma(input).min(512.);
+        let expected = if sigma <= f32::EPSILON {
+            vec![1.]
+        } else {
+            let radius = (3. * sigma).ceil().max(1.) as i32;
+            let denominator = 2. * sigma * sigma;
+            let mut weights: Vec<_> = (-radius..=radius)
+                .map(|i| {
+                    let x = i as f32;
+                    (-(x * x) / denominator).exp()
+                })
+                .collect();
+            let sum: f32 = weights.iter().sum();
+            for value in &mut weights {
+                *value /= sum;
+            }
+            weights
+        };
+        let actual = gaussian_kernel_weights(input);
+        assert_eq!(actual.len(), expected.len(), "sigma {input}");
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.to_bits() == b.to_bits()),
+            "different weights for sigma {input}",
+        );
+    }
+}
