@@ -307,3 +307,43 @@ fn caret_clamps_and_clears_composition_before_publishing_to_string_readers() {
         }
     }
 }
+
+#[test]
+fn edits_keep_listener_order_and_values_when_a_callback_changes_registration() {
+    let controller = TextEditingController::with_text("hello");
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let second = Rc::new(Cell::new(None));
+    let added = Rc::new(Cell::new(None));
+    let first = controller.add_listener({
+        let controller = controller.clone();
+        let calls = calls.clone();
+        let second = second.clone();
+        let added = added.clone();
+        move |value| {
+            let offset = value.selection.extent;
+            calls.borrow_mut().push(("first", offset));
+            if offset == 1 {
+                assert!(controller.remove_listener(second.get().unwrap()));
+                let calls = calls.clone();
+                added.set(Some(controller.add_listener(move |value| {
+                    calls.borrow_mut().push(("added", value.selection.extent));
+                })));
+                controller.set_selection(TextSelection::collapsed(2));
+            }
+        }
+    });
+    second.set(Some(controller.add_listener({
+        let calls = calls.clone();
+        move |value| calls.borrow_mut().push(("second", value.selection.extent))
+    })));
+    controller.set_selection(TextSelection::collapsed(1));
+    assert_eq!(
+        *calls.borrow(),
+        [("first", 1), ("first", 2), ("added", 2), ("second", 1)],
+    );
+    assert!(!controller.remove_listener(second.get().unwrap()));
+    assert!(controller.remove_listener(first));
+    assert!(controller.remove_listener(added.get().unwrap()));
+    controller.set_selection(TextSelection::collapsed(3));
+    assert_eq!(calls.borrow().len(), 4);
+}

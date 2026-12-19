@@ -676,6 +676,7 @@ fn set_value(slot: &mut Rc<Stored>, value: Stored) {
 }
 
 type Listener = Rc<dyn Fn(&Stored)>;
+type ListenerSnapshot = Rc<Vec<(usize, Listener)>>;
 type EditTransform = Rc<dyn Fn(&TextEditingValue, &TextEditingValue) -> TextEditingValue>;
 
 #[derive(Default)]
@@ -684,7 +685,9 @@ struct ControllerState {
     /// edits write through [`set_value`] or [`Rc::make_mut`], which copy
     /// only while a reader still holds the previous value.
     value: Rc<Stored>,
-    listeners: Vec<(usize, Listener)>,
+    // Changes copy on write only during a dispatch; a controller without
+    // listeners never needs storage for a snapshot.
+    listeners: Option<ListenerSnapshot>,
     next_listener: usize,
     content_revision: u64,
     visual_revision: u64,
@@ -1302,15 +1305,24 @@ impl TextEditingController {
             .next_listener
             .checked_add(1)
             .expect("text editing listener identity space exhausted");
-        state.listeners.push((token, listener));
+        Rc::make_mut(state.listeners.get_or_insert_with(Rc::default)).push((token, listener));
         token
     }
 
     pub fn remove_listener(&self, token: usize) -> bool {
         let mut state = self.inner.borrow_mut();
-        let before = state.listeners.len();
-        state.listeners.retain(|(id, _)| *id != token);
-        before != state.listeners.len()
+        let Some(listeners) = &mut state.listeners else {
+            return false;
+        };
+        let Some(index) = listeners.iter().position(|(id, _)| *id == token) else {
+            return false;
+        };
+        if listeners.len() == 1 {
+            state.listeners = None;
+        } else {
+            Rc::make_mut(listeners).remove(index);
+        }
+        true
     }
 
     /// Batches the user text-change notification, without deferring
@@ -2134,25 +2146,21 @@ impl TextEditingController {
                 .editing_revision
                 .checked_add(1)
                 .expect("editing revision exhausted");
-            state
-                .listeners
-                .iter()
-                .map(|(_, listener)| listener.clone())
-                .collect::<Vec<_>>()
+            state.listeners.clone()
         };
         self.notify_value(listeners);
         self.persist_restoration();
         notify_editing_observers(&self.changes);
     }
 
-    /// Hands the current value to `listeners`. Listeners may edit the
-    /// controller, so they get a copy; without listeners none is made.
-    fn notify_value(&self, listeners: Vec<Listener>) {
-        if listeners.is_empty() {
+    /// Retain the value and registration order as they were when dispatch
+    /// began. Reentrant edits use their own value and listener snapshot.
+    fn notify_value(&self, listeners: Option<ListenerSnapshot>) {
+        let Some(listeners) = listeners else {
             return;
-        }
+        };
         let value = Rc::clone(&self.inner.borrow().value);
-        for listener in listeners {
+        for (_, listener) in listeners.iter() {
             if let Err(failure) = catch_unwind(AssertUnwindSafe(|| listener(&value))) {
                 report_editing_observer_failure(failure.as_ref());
             }
@@ -2365,11 +2373,7 @@ impl TextEditingController {
                 .editing_revision
                 .checked_add(1)
                 .expect("editing revision exhausted");
-            let listeners = state
-                .listeners
-                .iter()
-                .map(|(_, listener)| listener.clone())
-                .collect::<Vec<_>>();
+            let listeners = state.listeners.clone();
             (listeners, text_changed && !defer_notification)
         };
         self.notify_value(listeners);
@@ -2381,13 +2385,7 @@ impl TextEditingController {
     }
 
     fn notify_listeners(&self) {
-        let listeners = self
-            .inner
-            .borrow()
-            .listeners
-            .iter()
-            .map(|(_, listener)| listener.clone())
-            .collect::<Vec<_>>();
+        let listeners = self.inner.borrow().listeners.clone();
         self.notify_value(listeners);
         notify_editing_observers(&self.changes);
     }
