@@ -2,6 +2,20 @@ use incular_text::{TextAlign, TextEngine, TextLayoutOptions, TextStyle};
 use std::fmt::Write;
 
 #[test]
+fn alternating_directions_keep_each_glyphs_source_byte() {
+    let source = "aא".repeat(128);
+    let layout = TextEngine::new().layout(&source, &TextStyle::default(), None, TextAlign::Start);
+    let line = &layout.lines[0];
+    assert!(line.runs.len() > 4);
+    assert!(
+        line.runs
+            .iter()
+            .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.cluster as usize))
+            .eq(source.char_indices().map(|(byte, _)| byte))
+    );
+}
+
+#[test]
 fn translating_successive_paragraphs_preserves_selection_and_carets() {
     let mut reused = TextEngine::new();
     let mut all = String::new();

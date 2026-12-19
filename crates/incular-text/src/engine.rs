@@ -2620,14 +2620,9 @@ impl TextEngine {
             clusters.clear();
             let mut cluster_x = metrics.offset;
             glyph_clusters.clear();
-            // Per run (by its index in the line): the next unclaimed and the
-            // end position of its glyphs in `glyph_clusters`.
-            let mut run_glyphs: smallvec::SmallVec<[(usize, usize, usize); 4]> =
-                smallvec::SmallVec::new();
             for run in line.runs() {
                 clusters.start_run();
                 let rtl = run.is_rtl();
-                let first = glyph_clusters.len();
                 for cluster in run.visual_clusters() {
                     let cluster_range = cluster.text_range();
                     // Step over the inline boxes placed before this cluster.
@@ -2735,8 +2730,12 @@ impl TextEngine {
                     clusters.insert(position);
                     cluster_x = edge;
                 }
-                run_glyphs.push((run.index(), first, glyph_clusters.len()));
             }
+            // Both Parley walks visit the same line items in visual order.
+            // Positioned runs split at style boundaries, but preserve glyph
+            // order within and across runs. Boxes and glyphless components
+            // consume no entries, so one cursor suffices for the whole line.
+            let mut starts = glyph_clusters.iter().copied();
             for item in line.items() {
                 let PositionedLayoutItem::GlyphRun(parley_run) = item else {
                     continue;
@@ -2758,54 +2757,22 @@ impl TextEngine {
                 used_fonts.insert(font_id);
                 self.diagnostics.shaping_runs += 1;
 
-                // `PositionedLayoutItem::GlyphRun` is a line-local slice of
-                // the underlying shaping run. Parley's renderer-facing Glyph
-                // intentionally has no byte index, so recover each glyph's
-                // cluster from the authoritative visual-cluster sequence
-                // before translating it. This keeps caret movement and
-                // selection on shaped cluster boundaries instead of assigning
-                // every glyph to the run's first byte.
-                //
-                // Order and cardinality correspond structurally, not by
-                // length coincidence: `glyphs()` and `positioned_glyphs()`
-                // both iterate `Run::visual_clusters().flat_map(glyphs)`,
-                // the latter only adding running x (which already carries
-                // the line offset). Parley emits a run's style-uniform slices
-                // back to back in that visual order, so each slice continues
-                // where the previous one ended in the starts recorded by the
-                // cluster walk above, for RTL runs, ligatures, and
-                // multi-glyph clusters alike.
-                let slot = run_glyphs
-                    .iter_mut()
-                    .find(|(index, ..)| *index == run.index());
-                let starts = slot
-                    .as_ref()
-                    .map_or(&[][..], |(_, next, end)| &glyph_clusters[*next..*end]);
                 positions.clear();
-                positions.extend(
-                    parley_run
-                        .positioned_glyphs()
-                        .zip(
-                            starts
-                                .iter()
-                                .copied()
-                                .chain(std::iter::repeat(run.text_range().start as u32)),
-                        )
-                        .map(|(glyph, cluster)| GlyphPosition {
-                            id: glyph.id as u16,
-                            // Incular's renderer uses `origin.y - offset.y`; Parley
-                            // exposes glyph y from its top-left layout coordinate.
-                            // Parley seeds positioned glyph x with the line
-                            // alignment offset, so adding it again would translate
-                            // aligned text twice.
-                            offset: Offset::new(glyph.x, -glyph.y),
-                            advance: glyph.advance,
-                            cluster,
-                        }),
-                );
-                if let Some((_, next, end)) = slot {
-                    *next = (*next + positions.len()).min(*end);
-                }
+                positions.extend(parley_run.positioned_glyphs().map(|glyph| {
+                    GlyphPosition {
+                        id: glyph.id as u16,
+                        // Incular's renderer uses `origin.y - offset.y`; Parley
+                        // exposes glyph y from its top-left layout coordinate.
+                        // Parley seeds positioned glyph x with the line
+                        // alignment offset, so adding it again would translate
+                        // aligned text twice.
+                        offset: Offset::new(glyph.x, -glyph.y),
+                        advance: glyph.advance,
+                        cluster: starts
+                            .next()
+                            .expect("each positioned glyph has a visual cluster"),
+                    }
+                }));
                 if runs.len() == 1 {
                     glyphs.extend(runs[0].glyphs.iter().copied());
                 }
@@ -2826,6 +2793,7 @@ impl TextEngine {
                     caret_ascent: run.font_metrics().ascent,
                 });
             }
+            debug_assert!(starts.next().is_none());
             // Every merged cluster, including zero-advance ones that only
             // carry caret stops; the layout derives its stops from these.
             clusters.merge_ligature_components();

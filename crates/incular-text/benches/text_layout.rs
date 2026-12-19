@@ -33,6 +33,16 @@ fn bench(c: &mut Criterion) {
         });
     }
 
+    // Alternating directions create many short visual runs on one line.
+    for pairs in [128, 2048] {
+        let sample = "aא".repeat(pairs);
+        group.bench_function(BenchmarkId::new("alternating_bidi", pairs), |b| {
+            let mut engine = TextEngine::new();
+            engine.set_cache_byte_budget(0);
+            b.iter(|| engine.layout(&sample, &style, None, TextAlign::Start));
+        });
+    }
+
     for (name, sample) in [
         ("short_label", "OK".to_string()),
         ("paragraph", paragraph()),
