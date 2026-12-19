@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Turning a shaped paragraph into Incular's text layout walks each line's
+  clusters once instead of three times: a 300-paragraph document's first
+  layout takes 11.9 ms instead of 14.9 ms, and mounting a column of 1,000 short
+  labels takes 11.0 ms instead of 12.2 ms. Text whose style changes only its line
+  height, such as `xyxyxy` with a taller middle `xy`, now maps each glyph to
+  its own characters; before, repeated slices took the first slice's, so a
+  span's color could paint the wrong glyphs.
+
 - The Chinese and Japanese word dictionary is now the facade's
   `chinese-japanese-dictionary` feature, which `desktop` and `mobile` turn on
   and `desktop-minimal` does not. Without it, word boundaries (double-click
