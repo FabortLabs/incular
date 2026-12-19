@@ -649,7 +649,7 @@
       "name": "incular-segmenter",
       "default_api_class": "backend",
       "owner": "ICU word and line segmenters with compressed dictionaries unpacked on first use.",
-      "support": "Available; Windows and the web segment words with the host by default.",
+      "support": "Available; Windows, macOS, iOS, Android and the web segment with the host by default.",
       "allowed_dependencies": [],
       "path": "crates/incular-segmenter",
       "evidence": "crates/incular-segmenter/README.md"
