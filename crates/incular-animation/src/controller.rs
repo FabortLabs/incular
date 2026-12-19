@@ -398,18 +398,47 @@ type Listener = Rc<ListenerRegistration<dyn Fn(f32)>>;
 type StatusListener = Rc<ListenerRegistration<dyn Fn(AnimationStatus)>>;
 type ListenerErrorHandler = Rc<dyn Fn(AnimationListenerError)>;
 
+// No allocation for unobserved controllers. Dispatch keeps a shared view;
+// mutation during a callback copies the list, not the active registrations.
+struct ListenerList<T>(Option<Rc<Vec<T>>>);
+
+impl<T> Default for ListenerList<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<T: Clone> ListenerList<T> {
+    fn as_slice(&self) -> &[T] {
+        self.0.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    fn make_mut(&mut self) -> &mut Vec<T> {
+        Rc::make_mut(self.0.get_or_insert_with(|| Rc::new(Vec::new())))
+    }
+
+    fn push(&mut self, listener: T) {
+        self.make_mut().push(listener);
+    }
+
+    fn snapshot(&self) -> Option<Rc<Vec<T>>> {
+        self.0.clone()
+    }
+}
+
 fn remove_registration<F: ?Sized>(
-    listeners: &mut Vec<Rc<ListenerRegistration<F>>>,
+    listeners: &mut ListenerList<Rc<ListenerRegistration<F>>>,
     id: usize,
 ) -> Option<Rc<ListenerRegistration<F>>> {
-    let index = listeners.iter().position(|record| record.id == id)?;
-    if let Some(shared) = &listeners[index].shared
+    let entries = listeners.as_slice();
+    let index = entries.iter().position(|record| record.id == id)?;
+    if let Some(shared) = &entries[index].shared
         && shared.registrations.get() > 1
     {
         shared.registrations.set(shared.registrations.get() - 1);
-        return Some(listeners[index].clone());
+        return Some(entries[index].clone());
     }
-    let removed = listeners.remove(index);
+    let removed = listeners.make_mut().remove(index);
     removed.active.set(false);
     Some(removed)
 }
@@ -418,8 +447,8 @@ struct ControllerState {
     state: State,
     disposed: bool,
     run: Option<Run>,
-    listeners: Vec<Listener>,
-    status_listeners: Vec<StatusListener>,
+    listeners: ListenerList<Listener>,
+    status_listeners: ListenerList<StatusListener>,
     listener_error_handler: Option<ListenerErrorHandler>,
     next_listener: usize,
     /// The frame-scheduler ticker of a [`AnimationController::with_vsync`]
@@ -438,8 +467,8 @@ impl ControllerState {
             state,
             disposed: false,
             run: None,
-            listeners: Vec::new(),
-            status_listeners: Vec::new(),
+            listeners: ListenerList::default(),
+            status_listeners: ListenerList::default(),
             listener_error_handler: None,
             next_listener: 0,
             ticker: None,
@@ -656,10 +685,10 @@ impl AnimationController {
             controller.disposed = true;
             controller.state.started_at = None;
             controller.state.pending_start = false;
-            for entry in &controller.listeners {
+            for entry in controller.listeners.as_slice() {
                 entry.active.set(false);
             }
-            for entry in &controller.status_listeners {
+            for entry in controller.status_listeners.as_slice() {
                 entry.active.set(false);
             }
             #[cfg(debug_assertions)]
@@ -1452,7 +1481,7 @@ impl AnimationController {
     pub fn add_shared_listener(&self, listener: Rc<dyn Fn(f32)>) -> usize {
         let key = Rc::as_ptr(&listener).cast::<()>();
         let mut controller = self.live_inner_mut();
-        for entry in &controller.listeners {
+        for entry in controller.listeners.as_slice() {
             if let Some(shared) = &entry.shared
                 && shared.key == key
             {
@@ -1800,9 +1829,12 @@ impl AnimationController {
     fn notify_value(&self, changed: bool) {
         let (listeners, value) = {
             let controller = self.inner.borrow();
-            (controller.listeners.clone(), controller.state.value as f32)
+            (
+                controller.listeners.snapshot(),
+                controller.state.value as f32,
+            )
         };
-        for listener in listeners {
+        for listener in listeners.as_deref().into_iter().flatten() {
             if listener.active.get()
                 && let Err(payload) = catch_unwind(AssertUnwindSafe(|| (listener.callback)(value)))
             {
@@ -1833,11 +1865,11 @@ impl AnimationController {
             if !status.is_animating() {
                 controller.state.rests += 1;
             }
-            (controller.status_listeners.clone(), status)
+            (controller.status_listeners.snapshot(), status)
         };
         // Reactive readers are invalidated by the caller's value-or-status
         // change, so they are not notified twice here.
-        for listener in listeners {
+        for listener in listeners.as_deref().into_iter().flatten() {
             if listener.active.get()
                 && let Err(payload) = catch_unwind(AssertUnwindSafe(|| (listener.callback)(status)))
             {
