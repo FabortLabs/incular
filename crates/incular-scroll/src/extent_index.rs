@@ -235,6 +235,63 @@ impl ExtentIndexCounters {
 }
 
 impl MeasuredExtentState {
+    /// Rotate only the affected slices. Keep the original allocations and
+    /// the exact same chunk boundaries and summation order as a full rebuild.
+    fn rotate_uniform_move(&mut self, from: usize, to: usize) {
+        let first = from.min(to);
+        let last = from.max(to);
+        let first_chunk = first / EXTENT_CHUNK_SIZE;
+        let last_chunk = last / EXTENT_CHUNK_SIZE;
+        let mut carry = self.chunks[from / EXTENT_CHUNK_SIZE].values[from % EXTENT_CHUNK_SIZE];
+        let mut shift = |index: usize, chunk: &mut ExtentChunk| {
+            let start = if index == first_chunk {
+                first % EXTENT_CHUNK_SIZE
+            } else {
+                0
+            };
+            let end = if index == last_chunk {
+                last % EXTENT_CHUNK_SIZE + 1
+            } else {
+                chunk.values.len()
+            };
+            let slice = &mut chunk.values[start..end];
+            if from < to {
+                let displaced = slice[0];
+                slice.copy_within(1.., 0);
+                *slice.last_mut().expect("move slices are nonempty") = carry;
+                carry = displaced;
+            } else {
+                let tail = slice.len() - 1;
+                let displaced = slice[tail];
+                slice.copy_within(..tail, 1);
+                slice[0] = carry;
+                carry = displaced;
+            }
+            chunk.rebuild();
+        };
+        let affected = self.chunks[first_chunk..=last_chunk].iter_mut().enumerate();
+        if from < to {
+            for (offset, chunk) in affected.rev() {
+                shift(first_chunk + offset, chunk);
+            }
+        } else {
+            for (offset, chunk) in affected {
+                shift(first_chunk + offset, chunk);
+            }
+        }
+        // The old materialization re-summed every chunk; do so even for
+        // untouched measured chunks to preserve floating-point rounding.
+        let (prefix, rest) = self.chunks.split_at_mut(first_chunk);
+        let suffix = &mut rest[last_chunk - first_chunk + 1..];
+        for chunk in prefix.iter_mut().chain(suffix) {
+            if chunk.measured == 0 {
+                chunk.measured_sum = 0.;
+            } else {
+                chunk.rebuild();
+            }
+        }
+    }
+
     fn rebuild_trees(&mut self) {
         self.measured_extent_tree =
             Fenwick::from_values(self.chunks.iter().map(|chunk| chunk.measured_sum));
@@ -1013,6 +1070,13 @@ impl MeasuredExtentIndex {
                     item
                 })
             });
+            state.revision += 1;
+            state.structure_revision += 1;
+            return true;
+        }
+        if state.uniform_chunks {
+            state.rotate_uniform_move(from, to);
+            state.rebuild_trees();
             state.revision += 1;
             state.structure_revision += 1;
             return true;
