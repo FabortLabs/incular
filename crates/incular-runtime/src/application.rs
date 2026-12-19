@@ -606,6 +606,13 @@ impl Application {
         self.registry.borrow().ids()
     }
 
+    /// Replaces a host's reusable snapshot of active windows in slot order.
+    #[doc(hidden)]
+    pub fn active_window_ids_into(&self, ids: &mut Vec<WindowId>) {
+        ids.clear();
+        ids.extend(self.registry.borrow().iter_ids());
+    }
+
     /// Enumerates the retained side windows attached directly to this owner.
     #[must_use]
     pub fn auxiliary_window_ids(&self, owner: WindowId) -> Vec<WindowId> {
@@ -3921,7 +3928,7 @@ impl Application {
         ApplicationDiagnostics {
             windows_created: registry.windows_created,
             windows_closed: registry.windows_closed,
-            active_windows: registry.ids().len(),
+            active_windows: registry.iter_ids().count(),
             stale_window_commands: registry.stale_window_commands,
             pending_native_requests: self.pending_native_requests.len(),
             pending_file_dialog_requests: self.pending_file_dialog_requests.len(),

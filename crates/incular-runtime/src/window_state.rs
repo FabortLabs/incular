@@ -416,18 +416,18 @@ impl WindowRegistry {
     }
 
     pub(crate) fn ids(&self) -> Vec<WindowId> {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter_map(|(index, slot)| {
-                slot.record.as_ref().map(|_| {
-                    WindowId::from_parts(
-                        u32::try_from(index).expect("window index was validated on insertion"),
-                        slot.generation,
-                    )
-                })
+        self.iter_ids().collect()
+    }
+
+    pub(crate) fn iter_ids(&self) -> impl Iterator<Item = WindowId> + '_ {
+        self.slots.iter().enumerate().filter_map(|(index, slot)| {
+            slot.record.as_ref().map(|_| {
+                WindowId::from_parts(
+                    u32::try_from(index).expect("window index was validated on insertion"),
+                    slot.generation,
+                )
             })
-            .collect()
+        })
     }
 
     pub(crate) fn contains(&self, id: WindowId) -> bool {
