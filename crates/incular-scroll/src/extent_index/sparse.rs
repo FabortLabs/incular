@@ -35,9 +35,10 @@ impl MeasuredTotals {
 pub(super) struct SparseExtents {
     pub(super) len: usize,
     pub(super) measurements: BTreeMap<usize, f32>,
+    /// Power-of-two prefix covering all measurements, saturating at usize::MAX.
+    /// A provisional list can be billions of rows longer than this prefix.
+    covered: usize,
     /// One-based Fenwick nodes. A missing node has no measured children.
-    // Nodes above the current logical length are kept so appending slots
-    // doesn't require rebuilding the known prefixes.
     measured_totals: HashMap<usize, MeasuredTotals>,
 }
 
@@ -46,6 +47,7 @@ impl SparseExtents {
         Self {
             len,
             measurements: BTreeMap::new(),
+            covered: 0,
             measured_totals: HashMap::new(),
         }
     }
@@ -72,7 +74,22 @@ impl SparseExtents {
         let next_extent = f64::from(next.unwrap_or(0.));
         let odd = usize::from(!index.is_multiple_of(2));
         let mut node = index + 1;
-        loop {
+        if node > self.covered {
+            let covered = node.checked_next_power_of_two().unwrap_or(usize::MAX);
+            // Each new power-of-two ancestor covers the entire old tree.
+            // Other new nodes contain only previously unmeasured rows.
+            if let Some(total) = self.measured_totals.get(&self.covered).copied() {
+                let mut root = self.covered;
+                while root < covered
+                    && let Some(parent) = root.checked_mul(2)
+                {
+                    self.measured_totals.insert(parent, total);
+                    root = parent;
+                }
+            }
+            self.covered = covered;
+        }
+        while node <= self.covered {
             let total = self.measured_totals.entry(node).or_default();
             total.extent += next_extent - previous_extent;
             if previous.is_none() {
@@ -94,7 +111,7 @@ impl SparseExtents {
 
     pub(super) fn offset(&self, end: usize, even: f32, odd: f32) -> f64 {
         let end = end.min(self.len);
-        let mut cursor = end;
+        let mut cursor = end.min(self.covered);
         let mut totals = MeasuredTotals::default();
         while cursor != 0 {
             if let Some(total) = self.measured_totals.get(&cursor) {
@@ -113,7 +130,17 @@ impl SparseExtents {
             if let Some(next) = index.checked_add(bit)
                 && next <= self.len
             {
-                let totals = self.measured_totals.get(&next).copied().unwrap_or_default();
+                // Beyond the covered prefix, only a block starting at zero
+                // can contain measurements. Its sum is the root's sum.
+                let totals = if next <= self.covered {
+                    self.measured_totals.get(&next)
+                } else if index == 0 {
+                    self.measured_totals.get(&self.covered)
+                } else {
+                    None
+                }
+                .copied()
+                .unwrap_or_default();
                 let next_extent = extent + totals.extent_with_estimates(index, next, even, odd);
                 if next_extent <= target {
                     index = next;
@@ -129,6 +156,7 @@ impl SparseExtents {
     pub(super) fn remap(&mut self, len: usize, remap: impl Fn(usize) -> Option<usize>) {
         let previous = std::mem::take(&mut self.measurements);
         self.measured_totals.clear();
+        self.covered = 0;
         self.len = len;
         for (index, extent) in previous {
             if let Some(next) = remap(index) {

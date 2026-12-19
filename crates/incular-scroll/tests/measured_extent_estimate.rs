@@ -259,6 +259,36 @@ fn sparse_index_matches_dense_edits_and_zero_extent_boundaries() {
 }
 
 #[test]
+fn sparse_prefix_growth_preserves_prior_measurements_and_unmeasured_seeks() {
+    let dense = MeasuredExtentIndex::new(2051, 8.);
+    let sparse = MeasuredExtentIndex::new_sparse(2051, 8.);
+    for index in [&dense, &sparse] {
+        index.set_alternating_unmeasured_estimate(8., 0.);
+    }
+    for (row, height) in [(0, 5.), (1, 4.), (63, 3.), (128, 0.), (7, 2.), (2049, 5.)] {
+        for index in [&dense, &sparse] {
+            assert!(index.set_measured_extent(row, height));
+        }
+        for i in 0..=dense.len() {
+            let edge = dense.offset_for_index(i);
+            assert_eq!(sparse.offset_for_index(i), edge);
+            assert_eq!(sparse.index_at_offset(edge), dense.index_at_offset(edge));
+        }
+    }
+}
+
+#[test]
+fn sparse_tree_handles_a_final_row_beyond_the_largest_power_of_two() {
+    let index = MeasuredExtentIndex::new_sparse(usize::MAX, f32::MIN_POSITIVE);
+    assert!(index.set_measured_extent(0, 3.));
+    assert!(index.set_measured_extent(usize::MAX - 1, 5.));
+    assert_eq!(index.total_extent(), 8.);
+    assert_eq!(index.index_at_offset(4.), Some(usize::MAX - 1));
+    assert!(index.invalidate_extent(usize::MAX - 1));
+    assert_eq!(index.total_extent(), 3.);
+}
+
+#[test]
 fn a_sparse_four_billion_slot_range_only_enumerates_real_measurements() {
     let index = MeasuredExtentIndex::new_sparse(4_000_000_000, 50.);
     assert_eq!(index.len(), 4_000_000_000);

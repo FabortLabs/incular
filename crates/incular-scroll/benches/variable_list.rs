@@ -5,6 +5,33 @@ use incular_scroll::MeasuredExtentIndex;
 
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("variable_list");
+    for rows in [10_000, 4_000_000_000usize] {
+        group.bench_function(BenchmarkId::new("sparse_remeasure_64", rows), |b| {
+            let index = MeasuredExtentIndex::new_sparse(rows, 24.);
+            let mut height = 26.;
+            b.iter(|| {
+                height = 54. - height;
+                for row in 5000..5064 {
+                    index.set_measured_extent(row, height);
+                }
+            });
+        });
+    }
+    let index = MeasuredExtentIndex::new_sparse(4_000_000_000, 24.);
+    for row in 0..4096 {
+        index.set_measured_extent(row, 20. + (row % 13) as f32);
+    }
+    group.bench_function("sparse_resize_tail", |b| {
+        b.iter(|| {
+            index.set_len(4096);
+            index.set_len(4_000_000_000);
+        });
+    });
+    for start in [2000, 8000] {
+        group.bench_function(BenchmarkId::new("sparse_edges_64", start), |b| {
+            b.iter(|| index.offsets_for_range(start..start + 64));
+        });
+    }
     for rows in [10_000usize, 100_000, 1_000_000] {
         group.bench_with_input(
             BenchmarkId::new("offset_to_index", rows),
