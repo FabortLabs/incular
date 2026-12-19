@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Unwrapped text with an explicit line cap now uses measured cluster widths
+  to skip the hidden suffix when fitting an ellipsis.
+
 - On macOS, iOS and Android, text now takes word boundaries (double-click
   selection, word-wise caret moves) and the line breaks inside Thai, Lao,
   Khmer and Burmese words from the platform, as on Windows: Core

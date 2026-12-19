@@ -1,6 +1,6 @@
 //! Parley-backed text layout cost: cold shaping versus warm cache hits.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
-use incular_text::{TextAlign, TextEngine, TextStyle};
+use incular_text::{TextAlign, TextEngine, TextLayoutOptions, TextOverflow, TextStyle};
 
 fn paragraph() -> String {
     "The quick brown fox jumps over the lazy dog. ".repeat(40)
@@ -19,6 +19,19 @@ fn bidi_sample() -> String {
 fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("text_layout");
     let style = TextStyle::default();
+
+    let options = TextLayoutOptions::new(Some(160.), TextAlign::Start)
+        .soft_wrap(false)
+        .max_lines(Some(1))
+        .overflow(TextOverflow::Ellipsis);
+    for len in [128, 1024] {
+        let sample = "W".repeat(len);
+        group.bench_function(BenchmarkId::new("single_line_ellipsis", len), |b| {
+            let mut engine = TextEngine::new();
+            engine.set_cache_byte_budget(0);
+            b.iter(|| engine.layout_with_options(&sample, &style, options));
+        });
+    }
 
     for (name, sample) in [
         ("short_label", "OK".to_string()),

@@ -2165,12 +2165,13 @@ impl TextEngine {
         let last_line = initial.lines.get(limit - 1);
         let start = last_line.map_or(0, |line| line.start);
         let mut end = last_line.map_or(start, |line| line.caret_end.min(text.len()));
-        if options.max_lines.is_none()
+        if !options.soft_wrap
             && let (Some(line), Some(width)) = (last_line, options.max_width)
+            && line.width > width
         {
-            // Start at the last whole shaped cluster that fits, not at the
-            // tail of an arbitrarily long unbroken source line. Flutter
-            // likewise chooses the measured prefix before placing the mark.
+            // A line cap doesn't bound the length of an unwrapped line.
+            // Start at the measured prefix so the hidden tail is never
+            // reshaped one grapheme at a time.
             end = end.min(fitting_source_end(line, width));
         }
         let boundaries: Vec<_> = GraphemeClusterSegmenter::new()

@@ -356,6 +356,25 @@ fn icon_data_resolves_font_glyph_through_text_engine() {
 }
 
 #[test]
+fn explicit_single_line_ellipsis_skips_the_hidden_tail() {
+    let style = TextStyle::default();
+    let options = TextLayoutOptions::new(Some(160.), TextAlign::Start)
+        .soft_wrap(false)
+        .overflow(TextOverflow::Ellipsis);
+    for source in ["W".repeat(1024), "שלום ".repeat(200), "e\u{301}".repeat(512)] {
+        let mut engine = TextEngine::new();
+        let reference = engine.layout_with_options(&source, &style, options);
+        let before = engine.diagnostics().ellipsis_candidates_shaped;
+        let capped = engine.layout_with_options(&source, &style, options.max_lines(Some(1)));
+        assert!(capped.overflowed);
+        assert!(capped.retained_source_end() > 0);
+        assert_eq!(capped.retained_source_end(), reference.retained_source_end());
+        assert_eq!(capped.lines[0].width, reference.lines[0].width);
+        assert!(engine.diagnostics().ellipsis_candidates_shaped - before <= 10);
+    }
+}
+
+#[test]
 fn ellipsis_is_shaped_and_never_splits_bidi_graphemes() {
     let mut engine = TextEngine::new();
     let source = "עברית café 👩\u{200d}💻 mixed English words";
