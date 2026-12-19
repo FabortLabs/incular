@@ -103,3 +103,17 @@ fn decoding_can_run_in_a_blocking_pool_without_moving_ui_state() {
     require_send::<AnimatedWebpDecoder>();
     require_send::<DecodedImageFrame>();
 }
+
+#[test]
+fn frames_kept_across_partial_decodes_and_a_new_cycle_do_not_change() {
+    let mut source = decoder(PARTIAL);
+    let frames: Vec<_> = (0..12).map(|_| source.decode_next().unwrap()).collect();
+    for (i, frame) in frames.iter().enumerate() {
+        for y in 0..2 {
+            for x in 0..2 {
+                pixel(frame, x, y, RED);
+                pixel(frame, x + 2, y, if i % 2 == 0 { CLEAR } else { BLUE });
+            }
+        }
+    }
+}
