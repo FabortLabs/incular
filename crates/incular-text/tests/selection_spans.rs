@@ -222,3 +222,26 @@ fn shaped_cluster_advances_include_spacing_and_terminal_carets() {
         "a joiner-only range has no visible selection geometry"
     );
 }
+
+#[test]
+fn compaction_preserves_out_of_order_overlaps_and_disjoint_visual_ranges() {
+    let line = synthetic_line(&[
+        (0, 1, 32., 40.),
+        (1, 2, 6., 12.),
+        (2, 3, 15., 27.),
+        (3, 4, 0., 6.),
+        (4, 5, 2., 9.),
+        (5, 6, 36., 44.),
+        (6, 7, 12., 12.),
+        (7, 8, f32::NAN, 98.),
+        (8, 9, 28., 30.),
+    ]);
+    assert_eq!(
+        line.selection_spans(0, 9),
+        vec![(0., 12.), (15., 27.), (28., 30.), (32., 44.)],
+    );
+    assert_eq!(
+        line.selection_spans(2, 7),
+        vec![(0., 9.), (15., 27.), (36., 44.)],
+    );
+}
