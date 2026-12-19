@@ -35,10 +35,27 @@ impl PartialEq for MeasuredExtentIndex {
 
 const EXTENT_CHUNK_SIZE: usize = 256;
 
+/// Dense indexes reserve one slot per row, even before it is measured.
+/// Measurements admit only finite extents, so an unused NaN bit pattern
+/// can represent an estimate without a discriminant or losing signed zero.
+#[derive(Clone, Copy)]
+struct ExtentSample(u32);
+
+impl ExtentSample {
+    const UNMEASURED: Self = Self(u32::MAX);
+
+    fn measured(value: f32) -> Self {
+        Self(value.to_bits())
+    }
+
+    fn get(self) -> Option<f32> {
+        (self.0 != Self::UNMEASURED.0).then_some(f32::from_bits(self.0))
+    }
+}
+
 #[derive(Clone)]
 struct ExtentChunk {
-    /// `None` means the row still uses the index-wide estimate.
-    values: Vec<Option<f32>>,
+    values: Vec<ExtentSample>,
     measured_sum: f64,
     measured: usize,
 }
@@ -46,7 +63,7 @@ struct ExtentChunk {
 impl ExtentChunk {
     fn unmeasured(count: usize) -> Self {
         Self {
-            values: vec![None; count],
+            values: vec![ExtentSample::UNMEASURED; count],
             measured_sum: 0.,
             measured: 0,
         }
@@ -56,10 +73,14 @@ impl ExtentChunk {
         self.measured_sum = self
             .values
             .iter()
-            .flatten()
-            .map(|&value| f64::from(value))
+            .filter_map(|value| value.get())
+            .map(f64::from)
             .sum();
-        self.measured = self.values.iter().filter(|value| value.is_some()).count();
+        self.measured = self
+            .values
+            .iter()
+            .filter(|value| value.get().is_some())
+            .count();
     }
 }
 
@@ -242,7 +263,13 @@ impl MeasuredExtentState {
             let skip = if start % 2 == 0 { 1 } else { 0 };
             let mut odd = (chunk.values.len() + start % 2) / 2;
             if chunk.measured != 0 {
-                odd -= chunk.values.iter().skip(skip).step_by(2).flatten().count();
+                odd -= chunk
+                    .values
+                    .iter()
+                    .skip(skip)
+                    .step_by(2)
+                    .filter(|value| value.get().is_some())
+                    .count();
             }
             start += chunk.values.len();
             odd as f64
@@ -342,7 +369,11 @@ impl MeasuredExtentState {
             .iter()
             .enumerate()
             .map(|(local, value)| {
-                f64::from(value.unwrap_or_else(|| self.estimate_at(first + local)))
+                f64::from(
+                    value
+                        .get()
+                        .unwrap_or_else(|| self.estimate_at(first + local)),
+                )
             })
             .sum::<f64>()
     }
@@ -396,8 +427,11 @@ impl MeasuredExtentState {
                 // The last slot of a chunk is followed by another chunk's
                 // first; a fresh lookup also steps over empty chunks.
                 (local + 1 < values.len()).then(|| {
-                    let extent =
-                        f64::from(values[local].unwrap_or_else(|| self.estimate_at(index - 1)));
+                    let extent = f64::from(
+                        values[local]
+                            .get()
+                            .unwrap_or_else(|| self.estimate_at(index - 1)),
+                    );
                     (chunk, local + 1, before, sum + extent)
                 })
             });
@@ -588,7 +622,7 @@ impl MeasuredExtentIndex {
                 self.metrics
                     .enumeration_slots
                     .set(self.metrics.enumeration_slots.get() + 1);
-                if value.is_some() {
+                if value.get().is_some() {
                     out.push(base + local);
                 }
             }
@@ -659,7 +693,11 @@ impl MeasuredExtentIndex {
         let before_count = state.count_tree.prefix(chunk) as usize;
         let mut cursor = before_extent;
         for (local, value) in state.chunks[chunk].values.iter().enumerate() {
-            cursor += f64::from(value.unwrap_or_else(|| state.estimate_at(before_count + local)));
+            cursor += f64::from(
+                value
+                    .get()
+                    .unwrap_or_else(|| state.estimate_at(before_count + local)),
+            );
             if cursor > target {
                 return Some(before_count + local);
             }
@@ -745,7 +783,7 @@ impl MeasuredExtentIndex {
             return sparse.measurements.get(&index).copied();
         }
         let (chunk_index, local) = state.locate(index)?;
-        state.chunks[chunk_index].values[local]
+        state.chunks[chunk_index].values[local].get()
     }
 
     /// Records an exact post-layout extent. Returns whether it changed.
@@ -768,14 +806,14 @@ impl MeasuredExtentIndex {
             return false;
         };
         let chunk = &mut state.chunks[chunk_index];
-        let previous = chunk.values[local];
+        let previous = chunk.values[local].get();
         if previous == Some(extent) {
             return false;
         }
         if previous.is_none() {
             chunk.measured += 1;
         }
-        chunk.values[local] = Some(extent);
+        chunk.values[local] = ExtentSample::measured(extent);
         let delta = f64::from(extent) - f64::from(previous.unwrap_or(0.));
         chunk.measured_sum += delta;
         state.measured_extent_tree.add(chunk_index, delta);
@@ -809,9 +847,10 @@ impl MeasuredExtentIndex {
             return false;
         };
         let chunk = &mut state.chunks[chunk_index];
-        let Some(previous) = chunk.values[local].take() else {
+        let Some(previous) = chunk.values[local].get() else {
             return false;
         };
+        chunk.values[local] = ExtentSample::UNMEASURED;
         chunk.measured -= 1;
         let delta = -f64::from(previous);
         chunk.measured_sum += delta;
@@ -864,9 +903,10 @@ impl MeasuredExtentIndex {
         let mut remaining = count;
         if let Some(chunk) = state.chunks.get_mut(chunk_index) {
             let take = remaining.min(EXTENT_CHUNK_SIZE);
-            chunk
-                .values
-                .splice(local..local, std::iter::repeat_n(None, take));
+            chunk.values.splice(
+                local..local,
+                std::iter::repeat_n(ExtentSample::UNMEASURED, take),
+            );
             chunk.rebuild();
             remaining -= take;
         }

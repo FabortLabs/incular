@@ -196,3 +196,37 @@ fn rows_past_the_end_of_two_uneven_chunks_are_out_of_range() {
     }
     assert_eq!(index.len(), 310);
 }
+
+#[test]
+fn dense_measurements_preserve_all_finite_values_and_reject_nonfinite_samples() {
+    let index = MeasuredExtentIndex::new(520, 12.);
+    for (slot, extent) in [
+        (0, -0.0_f32),
+        (255, f32::from_bits(1)),
+        (256, 0.),
+        (519, f32::MAX),
+    ] {
+        assert!(index.set_measured_extent(slot, extent));
+        assert_eq!(
+            index.measured_extent(slot).unwrap().to_bits(),
+            extent.to_bits()
+        );
+        for rejected in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.] {
+            assert!(!index.set_measured_extent(slot, rejected));
+            assert_eq!(
+                index.measured_extent(slot).unwrap().to_bits(),
+                extent.to_bits()
+            );
+        }
+    }
+    assert_eq!(index.measured_indices(), [0, 255, 256, 519]);
+    assert!(index.move_item(255, 257));
+    assert_eq!(index.measured_extent(257).unwrap().to_bits(), 1);
+    assert_eq!(index.measured_extent(255), Some(0.));
+    assert_eq!(index.measured_extent(256), None);
+    assert!(index.invalidate_extent(255));
+    assert!(!index.invalidate_extent(255));
+    assert_eq!(index.measured_indices(), [0, 257, 519]);
+    assert!(index.set_measured_extent(255, 0.));
+    assert_eq!(index.measured_count(), 4);
+}
