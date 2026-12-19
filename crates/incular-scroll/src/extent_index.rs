@@ -234,6 +234,10 @@ impl ExtentIndexCounters {
     }
 }
 
+fn clamped_offset(offset: f64) -> f32 {
+    offset.min(f64::from(f32::MAX)) as f32
+}
+
 impl MeasuredExtentState {
     /// Rotate only the affected slices. Keep the original allocations and
     /// the exact same chunk boundaries and summation order as a full rebuild.
@@ -451,67 +455,65 @@ impl MeasuredExtentState {
         self.extent_prefix(chunk_index) + self.chunk_prefix(chunk_index, local)
     }
 
-    /// Appends [`Self::offset_for_index`] of every index in
-    /// `range.start..=range.end` to `out`.
+    /// Returns the clamped offset of every index in `range.start..=range.end`.
     ///
     /// One lookup finds the first row; each offset after it adds one row's
     /// extent to a running sum instead of summing its chunk again. The sum
     /// accumulates in the order the single lookup adds it, so every value is
     /// bit-identical to the lookup's.
-    fn offsets_for_range(&self, range: std::ops::Range<usize>, out: &mut Vec<f64>) {
+    fn offsets_for_range(&self, range: std::ops::Range<usize>) -> Vec<f32> {
+        let mut out = Vec::with_capacity(range.len() + 1);
         let len = self.len();
         if let Some(sparse) = &self.sparse {
             let mut offset = self.offset_for_index(range.start);
-            out.push(offset);
+            out.push(clamped_offset(offset));
             // Seek once, then merge the ordered measurements with the
             // requested rows. Missing rows use the estimate for their parity.
-            let mut measured = sparse.measurements.range(range.start..).peekable();
-            for index in range.start..range.end.min(len) {
-                let extent = measured
-                    .next_if(|&(&row, _)| row == index)
-                    .map_or_else(|| self.estimate_at(index), |(_, &extent)| extent);
-                offset += f64::from(extent);
-                out.push(offset);
+            let rows = range.start..range.end.min(len);
+            if sparse
+                .measurements
+                .last_key_value()
+                .is_none_or(|(&last, _)| last < range.start)
+            {
+                out.extend(rows.map(|index| {
+                    offset += f64::from(self.estimate_at(index));
+                    clamped_offset(offset)
+                }));
+            } else {
+                let mut measured = sparse.measurements.range(range.start..).peekable();
+                out.extend(rows.map(|index| {
+                    let extent = measured
+                        .next_if(|&(&row, _)| row == index)
+                        .map_or_else(|| self.estimate_at(index), |(_, &extent)| extent);
+                    offset += f64::from(extent);
+                    clamped_offset(offset)
+                }));
             }
-            out.extend(std::iter::repeat_n(
-                offset,
-                range.end.saturating_sub(len.max(range.start)),
-            ));
-            return;
+            out.resize(range.len() + 1, clamped_offset(offset));
+            return out;
         }
-        // The chunk being walked: its index, the next slot to add, the
-        // extent before the chunk and the extent of its slots so far.
-        let mut cursor: Option<(usize, usize, f64, f64)> = None;
-        for index in range.start..=range.end {
-            if index >= len {
-                out.push(self.extent_prefix(self.chunks.len()));
-                continue;
-            }
-            let advanced = cursor.and_then(|(chunk, local, before, sum)| {
-                let values = &self.chunks[chunk].values;
-                // The last slot of a chunk is followed by another chunk's
-                // first; a fresh lookup also steps over empty chunks.
-                (local + 1 < values.len()).then(|| {
-                    let extent = f64::from(
-                        values[local]
-                            .get()
-                            .unwrap_or_else(|| self.estimate_at(index - 1)),
-                    );
-                    (chunk, local + 1, before, sum + extent)
-                })
-            });
-            let (chunk, local, before, sum) = advanced.unwrap_or_else(|| {
-                let (chunk, local) = self.locate_in_range(index);
-                (
-                    chunk,
-                    local,
-                    self.extent_prefix(chunk),
-                    self.chunk_prefix(chunk, local),
-                )
-            });
-            cursor = Some((chunk, local, before, sum));
-            out.push(before + sum);
+        // Restart at chunk boundaries to preserve the prefix sum order.
+        let mut index = range.start;
+        while index < len && index <= range.end {
+            let (chunk, local) = self.locate_in_range(index);
+            let before = self.extent_prefix(chunk);
+            let mut sum = self.chunk_prefix(chunk, local);
+            let rows = &self.chunks[chunk].values[local..];
+            let count = rows.len().min(range.end - index + 1);
+            out.extend(rows[..count].iter().enumerate().map(|(i, value)| {
+                let edge = clamped_offset(before + sum);
+                sum += f64::from(value.get().unwrap_or_else(|| self.estimate_at(index + i)));
+                edge
+            }));
+            index += count;
         }
+        if range.end >= len {
+            out.resize(
+                range.len() + 1,
+                clamped_offset(self.extent_prefix(self.chunks.len())),
+            );
+        }
+        out
     }
 }
 
@@ -651,7 +653,7 @@ impl MeasuredExtentIndex {
     #[must_use]
     pub fn total_extent(&self) -> f32 {
         let state = self.state.borrow();
-        state.offset_for_index(state.len()).min(f64::from(f32::MAX)) as f32
+        clamped_offset(state.offset_for_index(state.len()))
     }
     #[must_use]
     pub fn measured_count(&self) -> usize {
@@ -713,10 +715,7 @@ impl MeasuredExtentIndex {
         self.metrics
             .index_to_offset
             .set(self.metrics.index_to_offset.get() + 1);
-        self.state
-            .borrow()
-            .offset_for_index(index)
-            .min(f64::from(f32::MAX)) as f32
+        clamped_offset(self.state.borrow().offset_for_index(index))
     }
 
     /// The leading offset of every row in `range`, then the trailing edge of
@@ -731,12 +730,7 @@ impl MeasuredExtentIndex {
             .index_to_offset
             .set(self.metrics.index_to_offset.get() + 1);
         let range = range.start..range.end.max(range.start);
-        let mut offsets = Vec::with_capacity(range.len() + 1);
-        self.state.borrow().offsets_for_range(range, &mut offsets);
-        offsets
-            .into_iter()
-            .map(|offset| offset.min(f64::from(f32::MAX)) as f32)
-            .collect()
+        self.state.borrow().offsets_for_range(range)
     }
 
     /// Returns the row containing `offset`, clamped to the final row.

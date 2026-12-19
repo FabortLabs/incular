@@ -259,6 +259,24 @@ fn sparse_index_matches_dense_edits_and_zero_extent_boundaries() {
 }
 
 #[test]
+fn window_edges_keep_full_precision_and_saturate_only_on_output() {
+    for index in [
+        MeasuredExtentIndex::new(520, 0.25),
+        MeasuredExtentIndex::new_sparse(520, 0.25),
+    ] {
+        index.set_measured_extent(0, 16_777_216.);
+        index.set_measured_extent(517, f32::MAX);
+        index.set_measured_extent(518, f32::MAX);
+        let edges = index.offsets_for_range(249..524);
+        for (i, edge) in edges.into_iter().enumerate() {
+            assert!(edge.is_finite());
+            assert_eq!(edge, index.offset_for_index(i + 249));
+        }
+        assert_eq!(index.offsets_for_range(521..523), [f32::MAX; 3]);
+    }
+}
+
+#[test]
 fn sparse_tail_edits_keep_measurements_until_the_edit_reaches_them() {
     let index = MeasuredExtentIndex::new_sparse(4_000_000_000, 10.);
     index.set_alternating_unmeasured_estimate(10., 2.);
