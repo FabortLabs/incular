@@ -139,6 +139,38 @@ fn removal_during_notification_skips_the_removed_listener_and_defers_additions()
 
 #[cfg(panic = "unwind")]
 #[test]
+fn nested_status_dispatch_rebuilds_the_snapshot_without_reviving_removed_callbacks() {
+    let (listeners, _, _) = lazy();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let record = |tag| -> AnimationStatusListener {
+        let events = events.clone();
+        Rc::new(move |_| events.borrow_mut().push(tag))
+    };
+    let old = record("old");
+    listeners.add_status_listener(Rc::new({
+        let weak = Rc::downgrade(&listeners);
+        let events = events.clone();
+        let old = old.clone();
+        let new = record("new");
+        move |status| {
+            events.borrow_mut().push("first");
+            let listeners = weak.upgrade().unwrap();
+            if listeners.remove_status_listener(&old) {
+                listeners.add_status_listener(new.clone());
+                assert!(listeners.notify_status_listeners(status).is_empty());
+            }
+        }
+    }));
+    listeners.add_status_listener(old);
+    assert!(
+        listeners
+            .notify_status_listeners(AnimationStatus::Forward)
+            .is_empty()
+    );
+    assert_eq!(events.take(), ["first", "first", "new"]);
+}
+
+#[test]
 fn a_failed_callback_does_not_abort_the_snapshot() {
     let (listeners, _, _) = lazy();
     let count = Rc::new(Cell::new(0));

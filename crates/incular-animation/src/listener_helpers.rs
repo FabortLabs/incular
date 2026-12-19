@@ -41,6 +41,32 @@ impl<T: ?Sized> Hash for Identity<T> {
 pub type AnimationListenerPanic = Box<dyn Any + Send + 'static>;
 
 type StatusListeners = ObserverList<Identity<dyn Fn(AnimationStatus)>>;
+type Snapshot<T> = RefCell<Option<Rc<[Identity<T>]>>>;
+
+// A changed registry invalidates the cached slice. An outer notification
+// still owns its slice, so even a nested dispatch rebuilding the cache
+// cannot make it look current again.
+fn dispatch<T: ?Sized>(
+    cache: &Snapshot<T>,
+    snapshot: impl FnOnce() -> Rc<[Identity<T>]>,
+    registered: impl Fn(&Identity<T>) -> bool,
+    call: impl Fn(&T),
+) -> Vec<AnimationListenerPanic> {
+    let callbacks = cache.borrow_mut().get_or_insert_with(snapshot).clone();
+    let mut errors = Vec::new();
+    for callback in callbacks.iter() {
+        let unchanged = cache
+            .borrow()
+            .as_ref()
+            .is_some_and(|live| Rc::ptr_eq(live, &callbacks));
+        if (unchanged || registered(callback))
+            && let Err(error) = catch_unwind(AssertUnwindSafe(|| call(&callback.0)))
+        {
+            errors.push(error);
+        }
+    }
+    errors
+}
 
 /// Observer storage for an animation that only needs its parent while observed.
 ///
@@ -50,6 +76,8 @@ type StatusListeners = ObserverList<Identity<dyn Fn(AnimationStatus)>>;
 pub struct LazyAnimationListeners {
     values: RefCell<HashedObserverList<Identity<dyn Fn()>>>,
     statuses: RefCell<StatusListeners>,
+    value_snapshot: Snapshot<dyn Fn()>,
+    status_snapshot: Snapshot<dyn Fn(AnimationStatus)>,
     start: Box<dyn Fn()>,
     stop: Box<dyn Fn()>,
 }
@@ -59,6 +87,8 @@ impl LazyAnimationListeners {
         Self {
             values: RefCell::default(),
             statuses: RefCell::default(),
+            value_snapshot: RefCell::default(),
+            status_snapshot: RefCell::default(),
             start: Box::new(start),
             stop: Box::new(stop),
         }
@@ -72,10 +102,14 @@ impl LazyAnimationListeners {
     pub fn add_listener(&self, listener: AnimationValueListener) {
         self.start_if_idle();
         self.values.borrow_mut().add(Identity(listener));
+        self.value_snapshot.take();
     }
 
     pub fn remove_listener(&self, listener: &AnimationValueListener) -> bool {
         let removed = self.values.borrow_mut().remove(&Identity(listener.clone()));
+        if removed {
+            self.value_snapshot.take();
+        }
         self.stop_if_idle(removed);
         removed
     }
@@ -83,6 +117,7 @@ impl LazyAnimationListeners {
     pub fn add_status_listener(&self, listener: AnimationStatusListener) {
         self.start_if_idle();
         self.statuses.borrow_mut().add(Identity(listener));
+        self.status_snapshot.take();
     }
 
     pub fn remove_status_listener(&self, listener: &AnimationStatusListener) -> bool {
@@ -90,6 +125,9 @@ impl LazyAnimationListeners {
             .statuses
             .borrow_mut()
             .remove(&Identity(listener.clone()));
+        if removed {
+            self.status_snapshot.take();
+        }
         self.stop_if_idle(removed);
         removed
     }
@@ -111,32 +149,28 @@ impl LazyAnimationListeners {
     /// before their turn are skipped. The caller can report caught panics.
     #[must_use]
     pub fn notify_listeners(&self) -> Vec<AnimationListenerPanic> {
-        let callbacks: Vec<_> = self.values.borrow().iter().cloned().collect();
-        let mut errors = Vec::new();
-        for callback in callbacks {
-            let still_registered = self.values.borrow().contains(&callback);
-            if still_registered
-                && let Err(error) = catch_unwind(AssertUnwindSafe(|| (callback.0)()))
-            {
-                errors.push(error);
-            }
+        if self.values.borrow().is_empty() {
+            return Vec::new();
         }
-        errors
+        dispatch(
+            &self.value_snapshot,
+            || self.values.borrow().iter().cloned().collect(),
+            |callback| self.values.borrow().contains(callback),
+            |callback| callback(),
+        )
     }
 
     /// Calls the current status listeners and collects their failures.
     #[must_use]
     pub fn notify_status_listeners(&self, status: AnimationStatus) -> Vec<AnimationListenerPanic> {
-        let callbacks: Vec<_> = self.statuses.borrow().iter().cloned().collect();
-        let mut errors = Vec::new();
-        for callback in callbacks {
-            let still_registered = self.statuses.borrow().contains(&callback);
-            if still_registered
-                && let Err(error) = catch_unwind(AssertUnwindSafe(|| (callback.0)(status)))
-            {
-                errors.push(error);
-            }
+        if self.statuses.borrow().is_empty() {
+            return Vec::new();
         }
-        errors
+        dispatch(
+            &self.status_snapshot,
+            || self.statuses.borrow().iter().cloned().collect(),
+            |callback| self.statuses.borrow().contains(callback),
+            |callback| callback(status),
+        )
     }
 }
