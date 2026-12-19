@@ -116,12 +116,7 @@ fn synthetic_empty_line_yields_caret_point() {
 fn wrapped_mixed_runs_keep_clusters_local_to_each_line() {
     let mut engine = TextEngine::new();
     let source = "office שלום affine لا ".repeat(20);
-    let layout = engine.layout(
-        &source,
-        &TextStyle::default(),
-        Some(320.),
-        TextAlign::Start,
-    );
+    let layout = engine.layout(&source, &TextStyle::default(), Some(320.), TextAlign::Start);
     assert!(layout.lines.len() > 2);
     for line in layout.lines.iter() {
         let mut ranges: Vec<_> = line.clusters.iter().map(TextClusterSpan::range).collect();

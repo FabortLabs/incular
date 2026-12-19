@@ -2541,7 +2541,10 @@ impl TextEngine {
         let mut placeholders = Vec::new();
         // Source cluster start of each glyph, in each run's visual glyph order,
         // recorded by the cluster walk and reused across lines.
-        let mut glyph_clusters: Vec<u32> = Vec::new();
+        let mut glyph_clusters = smallvec::SmallVec::<[u32; 16]>::new();
+        // Keep short labels inline and reuse spilled storage across runs.
+        // Only the immutable glyph slice escapes into the retained layout.
+        let mut positions = smallvec::SmallVec::<[GlyphPosition; 16]>::new();
         let mut clusters = LineClusters::default();
         for (line_index, line) in layout.lines().enumerate() {
             let metrics = line.metrics();
@@ -2778,26 +2781,28 @@ impl TextEngine {
                 let starts = slot
                     .as_ref()
                     .map_or(&[][..], |(_, next, end)| &glyph_clusters[*next..*end]);
-                let positions: Vec<_> = parley_run
-                    .positioned_glyphs()
-                    .zip(
-                        starts
-                            .iter()
-                            .copied()
-                            .chain(std::iter::repeat(run.text_range().start as u32)),
-                    )
-                    .map(|(glyph, cluster)| GlyphPosition {
-                        id: glyph.id as u16,
-                        // Incular's renderer uses `origin.y - offset.y`; Parley
-                        // exposes glyph y from its top-left layout coordinate.
-                        // Parley seeds positioned glyph x with the line
-                        // alignment offset, so adding it again would translate
-                        // aligned text twice.
-                        offset: Offset::new(glyph.x, -glyph.y),
-                        advance: glyph.advance,
-                        cluster,
-                    })
-                    .collect();
+                positions.clear();
+                positions.extend(
+                    parley_run
+                        .positioned_glyphs()
+                        .zip(
+                            starts
+                                .iter()
+                                .copied()
+                                .chain(std::iter::repeat(run.text_range().start as u32)),
+                        )
+                        .map(|(glyph, cluster)| GlyphPosition {
+                            id: glyph.id as u16,
+                            // Incular's renderer uses `origin.y - offset.y`; Parley
+                            // exposes glyph y from its top-left layout coordinate.
+                            // Parley seeds positioned glyph x with the line
+                            // alignment offset, so adding it again would translate
+                            // aligned text twice.
+                            offset: Offset::new(glyph.x, -glyph.y),
+                            advance: glyph.advance,
+                            cluster,
+                        }),
+                );
                 if let Some((_, next, end)) = slot {
                     *next = (*next + positions.len()).min(*end);
                 }
@@ -2811,7 +2816,7 @@ impl TextEngine {
                     font,
                     font_size: run.font_size(),
                     origin: Offset::ZERO,
-                    glyphs: positions.into(),
+                    glyphs: Arc::from(positions.as_slice()),
                 }));
                 font_runs.push(FontRunDebug {
                     range: run.text_range(),
