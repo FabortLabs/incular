@@ -120,17 +120,18 @@ impl TextLine {
             spans.push((self.offset, self.offset));
         }
         spans.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let mut merged: Vec<(f32, f32)> = Vec::with_capacity(spans.len());
-        for (left, right) in spans {
-            if let Some(last) = merged.last_mut()
-                && left <= last.1
-            {
-                last.1 = last.1.max(right);
+        let mut merged = 0;
+        for read in 0..spans.len() {
+            let (left, right) = spans[read];
+            if merged != 0 && left <= spans[merged - 1].1 {
+                spans[merged - 1].1 = spans[merged - 1].1.max(right);
             } else {
-                merged.push((left, right));
+                spans[merged] = (left, right);
+                merged += 1;
             }
         }
-        merged
+        spans.truncate(merged);
+        spans
     }
 }
 
