@@ -2256,18 +2256,10 @@ impl TextEngine {
         // Placeholders shape as zero-width characters at their own byte
         // offsets; their inline boxes carry the advance and height.
         // Each box's Parley id is its position in `self.placeholders`.
-        let boxes: Vec<InlineBox> = if self.placeholders.is_empty() {
-            Vec::new()
-        } else {
-            placeholders_in(text, &self.placeholders)
-                .map(|(position, placeholder)| InlineBox {
-                    id: position as u64,
-                    ..inline_box(placeholder)
-                })
-                .collect()
-        };
+        let mut boxes = placeholders_in(text, &self.placeholders).peekable();
+        let has_boxes = boxes.peek().is_some();
         let shaped_text;
-        let text = if boxes.is_empty() {
+        let text = if !has_boxes {
             text
         } else {
             shaped_text = shaped_placeholder_text(text, &self.placeholders);
@@ -2295,7 +2287,7 @@ impl TextEngine {
             builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::BreakWord));
         }
         for_each_style_property(style, |property| builder.push_default(property));
-        if runs.len() > 1 && boxes.is_empty() {
+        if runs.len() > 1 && !has_boxes {
             // Parley treats the ranged builder's root style as a CSS strut
             // on every line. A Flutter paragraph instead measures the runs
             // that actually occur on each line, then applies only the
@@ -2322,8 +2314,11 @@ impl TextEngine {
         for range in crate::host_segmentation::dictionary_line_breaks(text) {
             builder.push(StyleProperty::LineBreak(parley::LineBreak::Anywhere), range);
         }
-        for inline_box in boxes {
-            builder.push_inline_box(inline_box);
+        for (position, placeholder) in boxes {
+            builder.push_inline_box(InlineBox {
+                id: position as u64,
+                ..inline_box(placeholder)
+            });
         }
 
         if let Some(index) = shaping_boundary {
