@@ -26,11 +26,24 @@ placement only and never alter the shaped text.
 
 ## Word selection and line breaking
 
-On Windows 10 version 1903 and later, Incular uses Windows ICU for Unicode
-word boundaries and dictionary line breaks in Thai, Lao, Khmer and Burmese.
-The `bundled-dictionaries` feature selects ICU4X data distributed with the
-application, including on systems without `icu.dll`. Other native targets
-use the bundled dictionaries. The web host uses the browser’s word segmenter.
+Word boundaries in Chinese, Japanese, Thai, Lao, Khmer and Burmese, and
+dictionary line breaks in Thai, Lao, Khmer and Burmese, come from the
+platform where it has a segmenter, so the dictionaries stay out of the
+binary:
+
+| Platform | Segmenter |
+| --- | --- |
+| Windows 10 version 1903 and later | Windows ICU (`icu.dll`) |
+| macOS, iOS | Core Foundation's `CFStringTokenizer` |
+| Android 7.0 (API level 24) and later | `android.icu.text.BreakIterator` |
+| Web | The browser's word segmenter |
+| Linux and other native targets | ICU4X dictionaries linked into the app |
+
+The `bundled-dictionaries` feature links the ICU4X dictionaries on Windows,
+Apple platforms and Android too, for identical breaks everywhere or for
+systems without a segmenter. Where a platform can't segment a text, words
+follow Unicode's rules without a dictionary and those scripts wrap only at
+spaces and punctuation.
 
 ## Font resolution and fallback
 

@@ -22,12 +22,16 @@ pub use text_painter::{
     TextPainter, TextPainterBox, TextPainterError, TextPainterLine, TextPainterPaint,
     TextPainterPosition, TextPainterPositionError,
 };
-#[cfg(all(target_os = "windows", not(feature = "bundled-dictionaries")))]
-mod windows_segmentation;
-// Bundled dictionaries replace the Windows segmenter, but a dependency cannot
-// be dropped by enabling a feature, so it stays linked and unused there.
+#[cfg(incular_host_segmentation)]
+mod host_segmentation;
+// Bundled dictionaries replace the platform's segmenter, but a dependency
+// cannot be dropped by enabling a feature, so it stays linked and unused there.
+#[cfg(all(target_vendor = "apple", feature = "bundled-dictionaries"))]
+use objc2_core_foundation as _;
 #[cfg(all(target_os = "windows", feature = "bundled-dictionaries"))]
 use windows_sys as _;
+#[cfg(all(target_os = "android", feature = "bundled-dictionaries"))]
+use {jni_sys as _, ndk_context as _};
 
 pub use boundary::{
     LineBoundary, TextBoundaryKind, accessibility_word_cursor, is_layout_whitespace,

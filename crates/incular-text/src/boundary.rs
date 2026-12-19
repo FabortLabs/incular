@@ -24,9 +24,11 @@ thread_local! {
 /// the ascending UTF-8 byte offsets of a text's word boundaries, including
 /// `0` and its length, or `None` to use the built-in segmenter.
 ///
-/// The built-in segmenter follows UAX #29 everywhere. On native targets it
-/// also segments Chinese, Japanese, Thai, Lao, Khmer and Burmese with ICU's
-/// word dictionaries. The web host supplies the browser's word segmenter.
+/// The built-in segmenter follows UAX #29 everywhere. Native targets also
+/// segment Chinese, Japanese, Thai, Lao, Khmer and Burmese by dictionary:
+/// Windows, macOS, iOS and Android with the platform's own segmenter, unless
+/// the `bundled-dictionaries` feature links ICU4X's, and other targets with
+/// ICU4X's. The web host supplies the browser's word segmenter.
 pub fn set_word_segmenter(segment: impl Fn(&str) -> Option<Vec<usize>> + 'static) {
     WORD_SEGMENTER.set(Some(Rc::new(segment)));
 }
@@ -37,9 +39,9 @@ fn host_word_boundaries(text: &str) -> Option<Vec<usize>> {
     {
         return Some(boundaries);
     }
-    #[cfg(all(target_os = "windows", not(feature = "bundled-dictionaries")))]
+    #[cfg(incular_host_segmentation)]
     if !text.is_ascii()
-        && let Some(boundaries) = crate::windows_segmentation::word_boundaries(text)
+        && let Some(boundaries) = crate::host_segmentation::word_boundaries(text)
     {
         return Some(boundaries);
     }
@@ -75,16 +77,17 @@ fn builtin_word_boundaries(text: &str, position: usize) -> impl Iterator<Item = 
     let start = word_scan_start(text, position);
     #[cfg(any(
         feature = "bundled-dictionaries",
-        not(any(target_os = "windows", target_arch = "wasm32"))
+        not(any(incular_host_segmentation, target_arch = "wasm32"))
     ))]
     let segmenter = incular_segmenter::word_segmenter(incular_segmenter::Dictionaries::for_text(
         &text[start..],
     ));
-    // Windows and the web segment complex scripts with the host unless the
-    // dictionaries are bundled, so their built-in segmenter has none.
+    // Windows, Apple platforms, Android and the web segment complex scripts
+    // with the host unless the dictionaries are bundled, so their built-in
+    // segmenter has none.
     #[cfg(all(
         not(feature = "bundled-dictionaries"),
-        any(target_os = "windows", target_arch = "wasm32")
+        any(incular_host_segmentation, target_arch = "wasm32")
     ))]
     let segmenter = icu_segmenter::WordSegmenter::new_for_non_complex_scripts(
         icu_segmenter::options::WordBreakInvariantOptions::default(),
@@ -96,10 +99,7 @@ fn builtin_word_boundaries(text: &str, position: usize) -> impl Iterator<Item = 
 
 fn uses_host_words(text: &str) -> bool {
     WORD_SEGMENTER.with_borrow(Option::is_some)
-        || (cfg!(all(
-            target_os = "windows",
-            not(feature = "bundled-dictionaries")
-        )) && !text.is_ascii())
+        || (cfg!(incular_host_segmentation) && !text.is_ascii())
 }
 
 /// The string-only boundary kinds a caret can move or delete by.
