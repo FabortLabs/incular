@@ -47,6 +47,7 @@ pub enum ImageFrameDemand {
 
 type FrameResult = Result<ImageInfo, ImageError>;
 type FrameObserver = Rc<dyn Fn(FrameResult, bool)>;
+type FrameObservers = Rc<[FrameObserver]>;
 type SharedState = Rc<RefCell<State>>;
 
 struct PlaybackObserver {
@@ -67,6 +68,9 @@ struct State {
     attached: bool,
     disposed: bool,
     listeners: BTreeMap<u64, PlaybackObserver>,
+    // Stable registration is common while animation presents many frames.
+    // In-flight delivery keeps its own snapshot through reentrant edits.
+    frame_observers: Option<FrameObservers>,
     next_listener: u64,
     last_listener_callbacks: BTreeMap<u64, Box<dyn FnOnce()>>,
     next_idle_callback: u64,
@@ -96,11 +100,17 @@ impl State {
         })
     }
 
-    fn snapshot(&self) -> Vec<FrameObserver> {
-        self.listeners
-            .values()
-            .map(|listener| listener.frame.clone())
-            .collect()
+    fn frame_snapshot(&mut self) -> Option<FrameObservers> {
+        if self.listeners.is_empty() {
+            return None;
+        }
+        let listeners = &self.listeners;
+        Some(Rc::clone(self.frame_observers.get_or_insert_with(|| {
+            listeners
+                .values()
+                .map(|listener| listener.frame.clone())
+                .collect()
+        })))
     }
 
     fn unhandled_error_reporter(&self) -> Option<ImageErrorListener> {
@@ -221,7 +231,7 @@ impl ImagePlayback {
             }
             state.attached = true;
             state.error = Some(error.clone());
-            (state.snapshot(), state.unhandled_error_reporter())
+            (state.frame_snapshot(), state.unhandled_error_reporter())
         };
         deliver_playback_error(listeners, reporter, error);
         true
@@ -274,6 +284,7 @@ impl ImagePlayback {
             state.suppress_unhandled_errors |= !report_errors;
             let id = state.next_listener;
             state.next_listener = id.checked_add(1).expect("image listener id exhausted");
+            state.frame_observers = None;
             state.listeners.insert(
                 id,
                 PlaybackObserver {
@@ -345,7 +356,7 @@ impl ImagePlayback {
                 return false;
             }
             state.error = Some(error.clone());
-            (state.snapshot(), state.unhandled_error_reporter())
+            (state.frame_snapshot(), state.unhandled_error_reporter())
         };
         deliver_playback_error(listeners, reporter, error);
         true
@@ -424,9 +435,9 @@ impl ImagePlayback {
             } else {
                 state.source.take()
             };
-            (frame.image, state.snapshot(), finished)
+            (frame.image, state.frame_snapshot(), finished)
         };
-        for listener in listeners {
+        for listener in listeners.as_deref().unwrap_or_default() {
             listener(Ok(result.clone()), false);
         }
         drop(finished);
@@ -480,7 +491,7 @@ impl ImagePlayback {
                 Ok(frame) => {
                     state.current = Some(frame.image.clone());
                     (
-                        Some((Ok(frame.image), state.snapshot())),
+                        Some((Ok(frame.image), state.frame_snapshot())),
                         state.source.take(),
                         None,
                     )
@@ -492,7 +503,7 @@ impl ImagePlayback {
                     // are owners. Adding a listener to the active set does
                     // not trigger an automatic retry loop.
                     (
-                        Some((Err(error), state.snapshot())),
+                        Some((Err(error), state.frame_snapshot())),
                         None,
                         state.unhandled_error_reporter(),
                     )
@@ -502,7 +513,7 @@ impl ImagePlayback {
         if let Some((result, listeners)) = delivery {
             match result {
                 Ok(image) => {
-                    for listener in listeners {
+                    for listener in listeners.as_deref().unwrap_or_default() {
                         listener(Ok(image.clone()), false);
                     }
                 }
@@ -520,6 +531,9 @@ impl ImagePlayback {
             let had_listeners = !state.listeners.is_empty();
             let had_demand = state.demand().is_some();
             let removed = remove(&mut state);
+            if removed.is_some() {
+                state.frame_observers = None;
+            }
             let became_idle = had_listeners && state.listeners.is_empty();
             let callbacks = if became_idle {
                 state.generation = state.generation.wrapping_add(1);
@@ -578,11 +592,11 @@ impl ImagePlayback {
 }
 
 fn deliver_playback_error(
-    listeners: Vec<FrameObserver>,
+    listeners: Option<FrameObservers>,
     reporter: Option<ImageErrorListener>,
     error: ImageError,
 ) {
-    for listener in listeners {
+    for listener in listeners.as_deref().unwrap_or_default() {
         listener(Err(error.clone()), false);
     }
     if let Some(reporter) = reporter {

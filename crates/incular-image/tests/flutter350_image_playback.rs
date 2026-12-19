@@ -987,3 +987,58 @@ fn playback_releases_its_provider_progress_subscription_on_disposal() {
     assert!(transport.report_chunk(ImageChunkEvent::new(3, Some(3))));
     assert_eq!(*events.borrow(), [live]);
 }
+
+#[test]
+fn frame_snapshot_survives_listener_replacement_inside_a_delivery() {
+    let stream = ImagePlayback::new(|| {});
+    let codec = Rc::new(Driver::default());
+    codec.attach(&stream, 2, Some(0));
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let old = Rc::new(RefCell::new(None));
+    let added = Rc::new(RefCell::new(None));
+    let first_listener = stream
+        .listen({
+            let stream = stream.clone();
+            let trace = trace.clone();
+            let old = old.clone();
+            let added = added.clone();
+            let changed = Cell::new(false);
+            move |frame, sync| {
+                assert!(frame.is_ok());
+                trace.borrow_mut().push(("first", sync));
+                if !changed.replace(true) {
+                    drop(old.borrow_mut().take());
+                    let trace = trace.clone();
+                    *added.borrow_mut() = stream.listen(move |frame, sync| {
+                        assert!(frame.is_ok());
+                        trace.borrow_mut().push(("added", sync));
+                    });
+                }
+            }
+        })
+        .unwrap();
+    *old.borrow_mut() = stream.listen({
+        let trace = trace.clone();
+        move |frame, sync| {
+            assert!(frame.is_ok());
+            trace.borrow_mut().push(("old", sync));
+        }
+    });
+    let now = Instant::now();
+    codec.complete(&image(1, 1), 1);
+    assert!(stream.advance(now));
+    codec.complete(&image(2, 1), 1);
+    assert!(stream.advance(now + Duration::from_millis(1)));
+    assert_eq!(
+        *trace.borrow(),
+        [
+            ("first", false),
+            ("added", true),
+            ("old", false),
+            ("first", false),
+            ("added", false),
+        ]
+    );
+    drop(first_listener);
+    drop(added.borrow_mut().take());
+}
