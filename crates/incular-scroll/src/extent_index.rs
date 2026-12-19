@@ -457,18 +457,21 @@ impl MeasuredExtentState {
         let len = self.len();
         if let Some(sparse) = &self.sparse {
             let mut offset = self.offset_for_index(range.start);
-            for index in range.start..=range.end {
+            out.push(offset);
+            // Seek once, then merge the ordered measurements with the
+            // requested rows. Missing rows use the estimate for their parity.
+            let mut measured = sparse.measurements.range(range.start..).peekable();
+            for index in range.start..range.end.min(len) {
+                let extent = measured
+                    .next_if(|&(&row, _)| row == index)
+                    .map_or_else(|| self.estimate_at(index), |(_, &extent)| extent);
+                offset += f64::from(extent);
                 out.push(offset);
-                if index < len {
-                    offset += f64::from(
-                        sparse
-                            .measurements
-                            .get(&index)
-                            .copied()
-                            .unwrap_or_else(|| self.estimate_at(index)),
-                    );
-                }
             }
+            out.extend(std::iter::repeat_n(
+                offset,
+                range.end.saturating_sub(len.max(range.start)),
+            ));
             return;
         }
         // The chunk being walked: its index, the next slot to add, the

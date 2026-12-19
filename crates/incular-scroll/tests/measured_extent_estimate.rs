@@ -259,6 +259,21 @@ fn sparse_index_matches_dense_edits_and_zero_extent_boundaries() {
 }
 
 #[test]
+fn sparse_window_edges_follow_gaps_parity_and_the_trailing_clamp() {
+    let index = MeasuredExtentIndex::new_sparse(32, 7.);
+    index.set_alternating_unmeasured_estimate(7., 0.);
+    for row in [0, 2, 11, 12, 17, 31] {
+        index.set_measured_extent(row, 1.5);
+    }
+    for range in [1..6, 11..12, 12..18, 17..17, 18..36, 32..35, 42..46] {
+        let expected: Vec<_> = (range.start..=range.end)
+            .map(|row| index.offset_for_index(row))
+            .collect();
+        assert_eq!(index.offsets_for_range(range), expected);
+    }
+}
+
+#[test]
 fn sparse_prefix_growth_preserves_prior_measurements_and_unmeasured_seeks() {
     let dense = MeasuredExtentIndex::new(2051, 8.);
     let sparse = MeasuredExtentIndex::new_sparse(2051, 8.);
