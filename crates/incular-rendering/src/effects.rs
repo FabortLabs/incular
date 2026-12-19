@@ -1458,12 +1458,16 @@ pub fn gaussian_kernel_weights(sigma_physical: f32) -> Vec<f32> {
     }
     let radius = (3. * sigma).ceil().max(1.) as i32;
     let denominator = 2. * sigma * sigma;
-    let mut weights = (-radius..=radius)
-        .map(|i| {
-            let x = i as f32;
-            (-(x * x) / denominator).exp()
-        })
-        .collect::<Vec<_>>();
+    let mut weights = Vec::with_capacity((2 * radius + 1) as usize);
+    weights.extend((-radius..=0).map(|i| {
+        let x = i as f32;
+        (-(x * x) / denominator).exp()
+    }));
+    // Mirroring avoids duplicate exponentials while preserving the original
+    // order of additions during normalization.
+    for index in (0..radius as usize).rev() {
+        weights.push(weights[index]);
+    }
     let sum: f32 = weights.iter().sum();
     if sum.is_finite() && sum > 0. {
         for weight in &mut weights {
