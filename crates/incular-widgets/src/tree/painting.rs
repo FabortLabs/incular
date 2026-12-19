@@ -2399,16 +2399,27 @@ impl WidgetTree {
         // Read the children again rather than trusting their returns: paint
         // callbacks may request paint on a sibling that was already visited.
         let node = self.render_live(id, "retained render must remain live");
+        let any_child_pending = || {
+            visible_paint_children(node)
+                .iter()
+                .any(|&child| self.child_paint_pending(child))
+        };
         let pending = node.dirty.contains(DirtyFlags::PAINT)
             || self.editable_paint_pending(id)
             || if self.paint_marks == marks {
-                still_pending
+                let remembered = still_pending
                     .iter()
-                    .any(|&child| self.child_paint_pending(child))
+                    .any(|&child| self.child_paint_pending(child));
+                // Skipping the full scan is sound only while every place
+                // that sets `subtree_needs_paint` also bumps `paint_marks`.
+                debug_assert_eq!(
+                    remembered,
+                    any_child_pending(),
+                    "a child was marked for paint without bumping `paint_marks`"
+                );
+                remembered
             } else {
-                visible_paint_children(node)
-                    .iter()
-                    .any(|&child| self.child_paint_pending(child))
+                any_child_pending()
             };
         self.render_live_mut(id, "retained render must remain live")
             .subtree_needs_paint = pending;
