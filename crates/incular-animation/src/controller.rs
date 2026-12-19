@@ -398,10 +398,39 @@ type Listener = Rc<ListenerRegistration<dyn Fn(f32)>>;
 type StatusListener = Rc<ListenerRegistration<dyn Fn(AnimationStatus)>>;
 type ListenerErrorHandler = Rc<dyn Fn(AnimationListenerError)>;
 
+// The common empty and single-listener cases need no backing allocation.
+// A notification shares the live list until a callback edits it.
+#[derive(Clone, Default)]
+enum Registrations<T> {
+    #[default]
+    Empty,
+    One(T),
+    Many(Rc<Vec<T>>),
+}
+
+impl<T: Clone> Registrations<T> {
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Empty => &[],
+            Self::One(listener) => std::slice::from_ref(listener),
+            Self::Many(listeners) => listeners,
+        }
+    }
+
+    fn push(&mut self, listener: T) {
+        match self {
+            Self::Empty => *self = Self::One(listener),
+            Self::One(first) => *self = Self::Many(Rc::new(vec![first.clone(), listener])),
+            Self::Many(listeners) => Rc::make_mut(listeners).push(listener),
+        }
+    }
+}
+
 fn remove_registration<F: ?Sized>(
-    listeners: &mut Vec<Rc<ListenerRegistration<F>>>,
+    registrations: &mut Registrations<Rc<ListenerRegistration<F>>>,
     id: usize,
 ) -> Option<Rc<ListenerRegistration<F>>> {
+    let listeners = registrations.as_slice();
     let index = listeners.iter().position(|record| record.id == id)?;
     if let Some(shared) = &listeners[index].shared
         && shared.registrations.get() > 1
@@ -409,7 +438,20 @@ fn remove_registration<F: ?Sized>(
         shared.registrations.set(shared.registrations.get() - 1);
         return Some(listeners[index].clone());
     }
-    let removed = listeners.remove(index);
+    let removed = match registrations {
+        Registrations::Empty => return None,
+        Registrations::One(listener) => {
+            let removed = listener.clone();
+            *registrations = Registrations::Empty;
+            removed
+        }
+        Registrations::Many(list) if list.len() == 2 => {
+            let removed = list[index].clone();
+            *registrations = Registrations::One(list[1 - index].clone());
+            removed
+        }
+        Registrations::Many(list) => Rc::make_mut(list).remove(index),
+    };
     removed.active.set(false);
     Some(removed)
 }
@@ -418,8 +460,8 @@ struct ControllerState {
     state: State,
     disposed: bool,
     run: Option<Run>,
-    listeners: Vec<Listener>,
-    status_listeners: Vec<StatusListener>,
+    listeners: Registrations<Listener>,
+    status_listeners: Registrations<StatusListener>,
     listener_error_handler: Option<ListenerErrorHandler>,
     next_listener: usize,
     /// The frame-scheduler ticker of a [`AnimationController::with_vsync`]
@@ -438,8 +480,8 @@ impl ControllerState {
             state,
             disposed: false,
             run: None,
-            listeners: Vec::new(),
-            status_listeners: Vec::new(),
+            listeners: Registrations::Empty,
+            status_listeners: Registrations::Empty,
             listener_error_handler: None,
             next_listener: 0,
             ticker: None,
@@ -656,10 +698,10 @@ impl AnimationController {
             controller.disposed = true;
             controller.state.started_at = None;
             controller.state.pending_start = false;
-            for entry in &controller.listeners {
+            for entry in controller.listeners.as_slice() {
                 entry.active.set(false);
             }
-            for entry in &controller.status_listeners {
+            for entry in controller.status_listeners.as_slice() {
                 entry.active.set(false);
             }
             #[cfg(debug_assertions)]
@@ -1452,7 +1494,7 @@ impl AnimationController {
     pub fn add_shared_listener(&self, listener: Rc<dyn Fn(f32)>) -> usize {
         let key = Rc::as_ptr(&listener).cast::<()>();
         let mut controller = self.live_inner_mut();
-        for entry in &controller.listeners {
+        for entry in controller.listeners.as_slice() {
             if let Some(shared) = &entry.shared
                 && shared.key == key
             {
@@ -1802,13 +1844,14 @@ impl AnimationController {
             let controller = self.inner.borrow();
             (controller.listeners.clone(), controller.state.value as f32)
         };
-        for listener in listeners {
+        for listener in listeners.as_slice() {
             if listener.active.get()
                 && let Err(payload) = catch_unwind(AssertUnwindSafe(|| (listener.callback)(value)))
             {
                 self.report_listener_error(AnimationListenerChannel::Value, payload);
             }
         }
+        drop(listeners);
         if changed {
             self.notify_dependents();
         }
@@ -1837,7 +1880,7 @@ impl AnimationController {
         };
         // Reactive readers are invalidated by the caller's value-or-status
         // change, so they are not notified twice here.
-        for listener in listeners {
+        for listener in listeners.as_slice() {
             if listener.active.get()
                 && let Err(payload) = catch_unwind(AssertUnwindSafe(|| (listener.callback)(status)))
             {
