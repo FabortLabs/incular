@@ -259,6 +259,32 @@ fn sparse_index_matches_dense_edits_and_zero_extent_boundaries() {
 }
 
 #[test]
+fn sparse_tail_edits_keep_measurements_until_the_edit_reaches_them() {
+    let index = MeasuredExtentIndex::new_sparse(4_000_000_000, 10.);
+    index.set_alternating_unmeasured_estimate(10., 2.);
+    index.set_measured_extent(2, 5.);
+    index.set_measured_extent(6, 0.);
+    let revision = index.structure_revision();
+    index.set_len(7);
+    assert_eq!(index.total_extent(), 31.);
+    index.set_len(100);
+    index.insert(7, 3);
+    assert!(index.move_item(95, 7));
+    index.remove(7..100);
+    assert_eq!(index.structure_revision(), revision + 5);
+    assert_eq!(index.measured_indices(), [2, 6]);
+    assert_eq!(index.total_extent(), 45.);
+    index.insert(6, 1);
+    assert_eq!(index.measured_indices(), [2, 7]);
+    assert!(index.move_item(7, 9));
+    assert_eq!(index.measured_indices(), [2, 9]);
+    index.set_len(9);
+    assert_eq!(index.measured_indices(), [2]);
+    index.set_len(100);
+    assert_eq!(index.total_extent(), 595.);
+}
+
+#[test]
 fn sparse_window_edges_follow_gaps_parity_and_the_trailing_clamp() {
     let index = MeasuredExtentIndex::new_sparse(32, 7.);
     index.set_alternating_unmeasured_estimate(7., 0.);

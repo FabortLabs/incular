@@ -153,11 +153,27 @@ impl SparseExtents {
     }
 
     /// Rare edits move only recorded rows, not the implicit unmeasured list.
-    pub(super) fn remap(&mut self, len: usize, remap: impl Fn(usize) -> Option<usize>) {
+    pub(super) fn remap(
+        &mut self,
+        len: usize,
+        first_changed: usize,
+        remap: impl Fn(usize) -> Option<usize>,
+    ) {
+        self.len = len;
+        // Discovering a lazy list's end often trims billions of provisional
+        // rows without moving a single measurement. The prefix tree depends
+        // only on measured indices, so leave it intact in that case.
+        if first_changed >= self.covered
+            || self
+                .measurements
+                .last_key_value()
+                .is_none_or(|(&last, _)| last < first_changed)
+        {
+            return;
+        }
         let previous = std::mem::take(&mut self.measurements);
         self.measured_totals.clear();
         self.covered = 0;
-        self.len = len;
         for (index, extent) in previous {
             if let Some(next) = remap(index) {
                 self.set(next, Some(extent));

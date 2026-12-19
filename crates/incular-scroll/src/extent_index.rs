@@ -952,7 +952,7 @@ impl MeasuredExtentIndex {
                 .len
                 .checked_add(count)
                 .expect("sparse extent count overflow");
-            sparse.remap(len, |item| {
+            sparse.remap(len, index, |item| {
                 Some(if item >= index { item + count } else { item })
             });
             state.revision += 1;
@@ -1017,7 +1017,7 @@ impl MeasuredExtentIndex {
         }
         if let Some(sparse) = &mut state.sparse {
             let removed = end - start;
-            sparse.remap(sparse.len - removed, |item| {
+            sparse.remap(sparse.len - removed, start, |item| {
                 if item < start {
                     Some(item)
                 } else if item < end {
@@ -1111,7 +1111,7 @@ impl MeasuredExtentIndex {
             return false;
         }
         if let Some(sparse) = &mut state.sparse {
-            sparse.remap(len, |item| {
+            sparse.remap(len, from.min(to), |item| {
                 Some(if item == from {
                     to
                 } else if from < item && item <= to {
