@@ -1027,6 +1027,13 @@ impl MeasuredExtentIndex {
             state.structure_revision += 1;
             return;
         }
+        if state.uniform_chunks {
+            Self::remove_from_uniform_chunks(&mut state, start, end);
+            state.rebuild_trees();
+            state.revision += 1;
+            state.structure_revision += 1;
+            return;
+        }
         let mut flattened = state
             .chunks
             .iter()
@@ -1048,6 +1055,48 @@ impl MeasuredExtentIndex {
         state.rebuild_trees();
         state.revision += 1;
         state.structure_revision += 1;
+    }
+
+    fn remove_from_uniform_chunks(state: &mut MeasuredExtentState, start: usize, end: usize) {
+        let old_len = state.len();
+        let new_len = old_len - (end - start);
+        let mut write = start;
+        let mut read = end;
+        while read < old_len {
+            let read_chunk = read / EXTENT_CHUNK_SIZE;
+            let write_chunk = write / EXTENT_CHUNK_SIZE;
+            let read_local = read % EXTENT_CHUNK_SIZE;
+            let write_local = write % EXTENT_CHUNK_SIZE;
+            let count = (state.chunks[read_chunk].values.len() - read_local)
+                .min(EXTENT_CHUNK_SIZE - write_local);
+            let source = read_local..read_local + count;
+            if read_chunk == write_chunk {
+                state.chunks[write_chunk]
+                    .values
+                    .copy_within(source, write_local);
+            } else {
+                let (before, after) = state.chunks.split_at_mut(read_chunk);
+                before[write_chunk].values[write_local..write_local + count]
+                    .copy_from_slice(&after[0].values[source]);
+            }
+            read += count;
+            write += count;
+        }
+        state.chunks.truncate(new_len.div_ceil(EXTENT_CHUNK_SIZE));
+        if let Some(tail) = state.chunks.last_mut() {
+            let final_len = (new_len - 1) % EXTENT_CHUNK_SIZE + 1;
+            tail.values.truncate(final_len);
+        }
+        // Rebuild in canonical chunk order just as the old full copy did.
+        // Unchanged chunks with no measurements can reset their sum directly.
+        let first_changed = start / EXTENT_CHUNK_SIZE;
+        for (index, chunk) in state.chunks.iter_mut().enumerate() {
+            if index >= first_changed || chunk.measured != 0 {
+                chunk.rebuild();
+            } else {
+                chunk.measured_sum = 0.;
+            }
+        }
     }
 
     /// Moves one row, retaining its measurement. `to` is the destination index
