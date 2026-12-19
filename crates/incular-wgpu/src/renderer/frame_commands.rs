@@ -64,7 +64,7 @@ impl CommandSlot {
     /// An empty slot alone does not rule out an encoder still on loan.
     /// Every lease holds a clone; the renderer owns the only other handle.
     pub(super) fn fully_submitted(&self) -> bool {
-        Arc::strong_count(&self.0) == 1 && self.is_empty()
+        !self.has_lease() && self.is_empty()
     }
 
     pub(super) fn has_lease(&self) -> bool {

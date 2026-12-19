@@ -140,7 +140,7 @@ fn page_budget_falls_back_then_releases_dead_sources() {
     let large = |seed| ImageHandle::from_rgba8(64, 64, [seed, 1, 91, 255].repeat(64 * 64)).unwrap();
     let icons: Vec<_> = (0..128).map(large).collect();
     let sampling = ImageSampling::Nearest;
-    for group in icons.chunks_exact(16) {
+    for group in icons.as_chunks::<16>().0 {
         let (_, draws, uploads) = frame(&mut gpu, &scene(group, false, sampling));
         assert_eq!((draws, uploads), (1, 1));
     }
@@ -206,7 +206,7 @@ fn tinted_sprites_and_hidden_runs_delimit_pages_between_pictures() {
         let mut tree = LayerTree::new();
         let root = tree.create_transform(Transform::IDENTITY);
         let mut pictures = Vec::new();
-        for (picture, images) in icons.chunks_exact(17).enumerate() {
+        for (picture, images) in icons.as_chunks::<17>().0.iter().enumerate() {
             let mut list = DisplayList::new();
             for (i, image) in images.iter().enumerate() {
                 if i == 9 {
@@ -279,7 +279,7 @@ fn tinted_sprites_and_hidden_runs_delimit_pages_between_pictures() {
     // only the late scissor cull uploads its hidden page.
     assert_eq!((draws, uploads), (8, 9));
     let shared = gpu.shared_context();
-    for (index, images) in icons.chunks_exact(17).enumerate() {
+    for (index, images) in icons.as_chunks::<17>().0.iter().enumerate() {
         assert!(
             images[9..13]
                 .iter()

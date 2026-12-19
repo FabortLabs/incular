@@ -77,7 +77,7 @@ fn form(rng: &mut Lcg) -> Vec<Rect> {
             let height = rng.pick(&[4., 10., 10., 24.]);
             tallest = tallest.max(height);
             // A zero top is sometimes negative zero, which ties with zero.
-            let y = if top == 0.0 && rng.next() % 2 == 0 {
+            let y = if top == 0.0 && rng.next().is_multiple_of(2) {
                 -0.0
             } else {
                 top

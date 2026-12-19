@@ -110,7 +110,7 @@ fn typing_in_a_long_editor_reuses_unchanged_snapshot_leaves() {
         controller.set_selection(TextSelection::collapsed(byte));
         controller.insert_text("é");
         assert!(!controller.has_flat_value(), "edit {i} flattened");
-        expected.insert_str(byte, "é");
+        expected.insert(byte, 'é');
         baseline += expected.len();
         frame();
         assert!(!controller.has_flat_value(), "frame {i} flattened");

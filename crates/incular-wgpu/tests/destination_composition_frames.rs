@@ -983,8 +983,10 @@ fn opacity_spans_match_isolation_across_all_source_alphas_and_nested_clips() {
             }
             for (i, (a, b)) in actual
                 .rgba8
-                .chunks_exact(4)
-                .zip(expected.rgba8.chunks_exact(4))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .zip(expected.rgba8.as_chunks::<4>().0)
                 .enumerate()
             {
                 assert_eq!(
@@ -1068,8 +1070,10 @@ fn nested_opacity_keeps_native_overlapping_aa_content_and_each_byte_boundary() {
         );
         for (i, (a, b)) in actual
             .rgba8
-            .chunks_exact(4)
-            .zip(expected.rgba8.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.rgba8.as_chunks::<4>().0)
             .enumerate()
         {
             assert_eq!(a, b, "depth {depth}, pixel {},{}", i % 63, i / 63);
@@ -1124,8 +1128,10 @@ fn opacity_single_source_and_rounded_parent_match_at_fractional_display_scale() 
         assert_eq!(b.offscreen_group_rerenders, a.offscreen_group_rerenders + 1);
         for (index, (a, b)) in actual
             .rgba8
-            .chunks_exact(4)
-            .zip(expected.rgba8.chunks_exact(4))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(expected.rgba8.as_chunks::<4>().0)
             .enumerate()
         {
             assert_eq!(a, b, "alpha {alpha}, pixel {},{}", index % 80, index / 80);
