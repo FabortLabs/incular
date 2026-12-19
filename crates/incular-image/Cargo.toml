@@ -33,7 +33,7 @@ path = "tests/disabled_formats.rs"
 futures-channel = { workspace = true }
 smart-default = { workspace = true }
 image = { workspace = true }
-gif = { version = "=0.14.0", default-features = false, features = ["std"], optional = true }
+gif = { version = "=0.14.2", default-features = false, features = ["std"], optional = true }
 image-webp = { version = "0.2", optional = true }
 png = "0.18.1"
 jpeg-decoder = { version = "0.3.2", default-features = false, optional = true }
