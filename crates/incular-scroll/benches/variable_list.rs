@@ -32,6 +32,17 @@ fn bench(c: &mut Criterion) {
             b.iter(|| index.offsets_for_range(start..start + 64));
         });
     }
+    group.bench_function("sparse_viewport", |b| {
+        let mut offset = 0.;
+        b.iter(|| {
+            offset = (offset + 37.) % 100_000.;
+            index.flutter_child_range(offset, 800., 250.)
+        });
+    });
+    let dense = MeasuredExtentIndex::new(10_000, 24.);
+    group.bench_function("dense_edges_64", |b| {
+        b.iter(|| dense.offsets_for_range(2000..2064));
+    });
     for rows in [10_000usize, 100_000, 1_000_000] {
         group.bench_with_input(
             BenchmarkId::new("offset_to_index", rows),

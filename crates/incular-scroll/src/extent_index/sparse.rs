@@ -1,6 +1,7 @@
 //! Fenwick prefixes for an unknown-count list: unmeasured slots are
 //! arithmetic, not allocated. Work is proportional to actual measurements.
-use std::collections::{BTreeMap, HashMap};
+use incular_core::fast_hash::FastHashMap;
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Default)]
 struct MeasuredTotals {
@@ -39,7 +40,7 @@ pub(super) struct SparseExtents {
     /// A provisional list can be billions of rows longer than this prefix.
     covered: usize,
     /// One-based Fenwick nodes. A missing node has no measured children.
-    measured_totals: HashMap<usize, MeasuredTotals>,
+    measured_totals: FastHashMap<usize, MeasuredTotals>,
 }
 
 impl SparseExtents {
@@ -48,7 +49,7 @@ impl SparseExtents {
             len,
             measurements: BTreeMap::new(),
             covered: 0,
-            measured_totals: HashMap::new(),
+            measured_totals: FastHashMap::default(),
         }
     }
 
