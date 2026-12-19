@@ -100,6 +100,17 @@ jobs:
           key: android-arm64
       - name: Build every example
         run: python3 scripts/screenshots.py android --build-only --release --abi arm64-v8a
+      - name: Report library and APK sizes
+        shell: bash
+        run: |
+          {
+            echo "### Android arm64-v8a sizes"
+            echo
+            echo "| File | Bytes |"
+            echo "| --- | ---: |"
+            find target -path '*/jniLibs/arm64-v8a/*.so' -o -path '*/outputs/apk/debug/app-debug.apk' |
+              sort | while read -r file; do echo "| \`${file#target/}\` | $(stat -c %s "$file") |"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   ios:
     # The simulator bundles of every example are built (and run) by the iOS
