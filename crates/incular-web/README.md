@@ -32,8 +32,9 @@ wasm-bindgen --target web --out-dir dist \
 Ship the workspace's `dist` profile (size-optimized, fat LTO, stripped), not
 `release`: the `counter` module is 6.0 MB (2.3 MB gzip) instead of 10.7 MB
 (3.2 MB gzip). Running `wasm-opt -Oz` over the generated module and serving
-it compressed shrink the download further. About 0.8 MB of the module is the
-bundled Inter font (see `default-font` below).
+it compressed shrink the download further. The default Inter Regular and Bold
+fonts share identical tables in one 776,900-byte TrueType collection
+(see `default-font` below).
 
 Load the generated module from a page (`import init from "./counter.js";
 await init();`) served over HTTP. `incular::run` returns as soon as the host is
@@ -113,7 +114,7 @@ on the browser target.
 - Clipboard: plain text, HTML and images. Copy and cut write the system
   clipboard (images as PNG); Ctrl/Cmd+V pastes its text, HTML and image.
 - Browsers expose no system fonts. The on-by-default `default-font` feature
-  embeds Inter Regular and Bold (SIL OFL 1.1, about 830 KB) and registers them
+  embeds Inter Regular and Bold (SIL OFL 1.1, about 777 KB) and registers them
   at launch; Inter covers Latin, Greek and Cyrillic. When text needs a
   character no registered font has, the Noto font for its script (Arabic,
   Hebrew, Indic and Southeast Asian scripts, Chinese, Japanese, Korean,
@@ -158,3 +159,11 @@ failing on console errors, a missing context, no presented frame or a blank
 screenshot. `--examples`, `--backends`, `--profile` and `--software`
 (SwiftShader, for machines without a GPU) narrow or adapt the run. The
 `Screenshots` workflow runs the WebGL2 pass on every push. Firefox and Safari are not covered by it.
+
+## Updating bundled Inter
+
+Keep the original two faces and their SIL Open Font License in `fonts/`.
+After updating the faces, run `python3 crates/incular-web/fonts/pack-inter.py`
+from the workspace root, then repeat with `--check`. The packer shares
+identical tables without changing either face. Only the collection and
+license are included in the published crate.
