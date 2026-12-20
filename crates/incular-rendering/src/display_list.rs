@@ -563,7 +563,7 @@ pub struct PictureRef {
 
 impl PictureRef {
     pub(crate) fn new(list: Arc<DisplayList>, layer: crate::LayerId) -> Self {
-        debug_assert!(!list.has_pictures, "picture references do not nest");
+        debug_assert!(!list.has_pictures(), "picture references do not nest");
         Self { list, layer }
     }
 
@@ -609,15 +609,17 @@ pub fn expand_pictures(commands: &[PaintCommand]) -> impl Iterator<Item = &Paint
     })
 }
 
+fn is_partition_push(command: &PaintCommand) -> bool {
+    matches!(command, PaintCommand::PushSurfacePartition { .. })
+}
+
 /// Recorded paint commands. Cloning is a reference-count bump; the command
 /// buffer is copied only when a shared list is mutated.
 #[derive(Clone, Default)]
 pub struct DisplayList {
     commands: Option<Arc<Vec<PaintCommand>>>,
     retired_opacity_sources: Option<Arc<Vec<LayerId>>>,
-    has_layer_images: bool,
-    /// Whether any command is a [`PaintCommand::Picture`].
-    has_pictures: bool,
+    command_flags: u8,
     picture_cache_hints: PictureCacheHints,
     /// Identity of a published scene; see [`DisplayList::revision`].
     revision: Option<SceneRevision>,
@@ -777,14 +779,19 @@ impl std::fmt::Debug for DisplayList {
             .finish()
     }
 }
+const LAYER_IMAGE_COMMAND: u8 = 1;
+const PICTURE_COMMAND: u8 = 1 << 1;
+// Conservative: blanking command ranges may remove the last partition.
+const PARTITION_PUSH_COMMAND: u8 = 1 << 2;
+const PARTITION_INSIDE_PICTURE: u8 = 1 << 3;
+
 impl DisplayList {
     #[must_use]
     pub const fn new() -> Self {
         Self {
             commands: None,
             retired_opacity_sources: None,
-            has_layer_images: false,
-            has_pictures: false,
+            command_flags: 0,
             picture_cache_hints: PictureCacheHints::NONE,
             revision: None,
             slots: None,
@@ -876,7 +883,7 @@ impl DisplayList {
         id: crate::LayerId,
         next: &Arc<Self>,
     ) -> bool {
-        if next.is_empty() || next.has_pictures || next.has_layer_images {
+        if next.is_empty() || next.has_pictures() || next.has_layer_images() {
             return false;
         }
         let Some(commands) = self.commands.as_mut().and_then(Arc::get_mut) else {
@@ -892,7 +899,7 @@ impl DisplayList {
         else {
             return false;
         };
-        if picture.layer != id || picture.list.has_layer_images {
+        if picture.layer != id || picture.list.has_layer_images() {
             return false;
         }
         if !picture.list.same_commands(next) {
@@ -951,8 +958,7 @@ impl DisplayList {
         }
         self.retired_opacity_sources
             .clone_from(&other.retired_opacity_sources);
-        self.has_layer_images = other.has_layer_images;
-        self.has_pictures = other.has_pictures;
+        self.command_flags = other.command_flags;
         self.picture_cache_hints = other.picture_cache_hints;
         self.revision = other.revision;
         self.slots.clone_from(&other.slots);
@@ -967,8 +973,7 @@ impl DisplayList {
         Self {
             commands: (!commands.is_empty()).then(|| Arc::new(commands.to_vec())),
             retired_opacity_sources: self.retired_opacity_sources.clone(),
-            has_layer_images: self.has_layer_images,
-            has_pictures: self.has_pictures,
+            command_flags: self.command_flags,
             picture_cache_hints: self.picture_cache_hints,
             revision: self.revision,
             slots: self.slots.clone(),
@@ -998,10 +1003,12 @@ impl DisplayList {
     }
     pub fn push(&mut self, command: PaintCommand) {
         match &command {
-            PaintCommand::LayerImage { .. } => self.has_layer_images = true,
+            PaintCommand::LayerImage { .. } => self.command_flags |= LAYER_IMAGE_COMMAND,
+            PaintCommand::PushSurfacePartition { .. } => {
+                self.command_flags |= PARTITION_PUSH_COMMAND
+            }
             PaintCommand::Picture { picture } => {
-                self.has_pictures = true;
-                self.has_layer_images |= picture.display_list().has_layer_images;
+                self.note_picture_commands(picture);
             }
             _ => {}
         }
@@ -1017,8 +1024,7 @@ impl DisplayList {
         if other.is_empty() {
             return;
         }
-        self.has_layer_images |= other.has_layer_images;
-        self.has_pictures |= other.has_pictures;
+        self.command_flags |= other.command_flags;
         self.commands_mut().extend(other.commands().iter().cloned());
     }
 
@@ -1037,10 +1043,12 @@ impl DisplayList {
         }
         for command in commands {
             match command {
-                PaintCommand::LayerImage { .. } => self.has_layer_images = true,
+                PaintCommand::LayerImage { .. } => self.command_flags |= LAYER_IMAGE_COMMAND,
+                PaintCommand::PushSurfacePartition { .. } => {
+                    self.command_flags |= PARTITION_PUSH_COMMAND
+                }
                 PaintCommand::Picture { picture } => {
-                    self.has_pictures = true;
-                    self.has_layer_images |= picture.display_list().has_layer_images;
+                    self.note_picture_commands(picture);
                 }
                 _ => {}
             }
@@ -1049,10 +1057,18 @@ impl DisplayList {
         true
     }
 
+    fn note_picture_commands(&mut self, picture: &PictureRef) {
+        let flags = picture.display_list().command_flags;
+        self.command_flags |= PICTURE_COMMAND | (flags & LAYER_IMAGE_COMMAND);
+        if flags & PARTITION_PUSH_COMMAND != 0 {
+            self.command_flags |= PARTITION_INSIDE_PICTURE;
+        }
+    }
+
     /// Whether this list shares any picture ([`PaintCommand::Picture`]).
     #[must_use]
     pub fn has_pictures(&self) -> bool {
-        self.has_pictures
+        self.command_flags & PICTURE_COMMAND != 0
     }
 
     /// A copy of this list with every [`PaintCommand::Picture`] replaced by
@@ -1065,7 +1081,7 @@ impl DisplayList {
     /// the entry's alpha. The copy has no slot table.
     #[must_use]
     pub fn expanded(&self) -> Self {
-        if !self.has_pictures && self.slots.is_none() {
+        if !self.has_pictures() && self.slots.is_none() {
             return self.clone();
         }
         let mut output = Self::new();
@@ -1074,7 +1090,11 @@ impl DisplayList {
             Some(table) => output.commands_mut().extend(apply_slots(commands, table)),
             None => output.commands_mut().extend(commands),
         }
-        output.has_layer_images = self.has_layer_images;
+        output.command_flags = self.command_flags & !(PICTURE_COMMAND | PARTITION_INSIDE_PICTURE);
+        // Expansion exposes commands that were inside a picture.
+        if self.command_flags & PARTITION_INSIDE_PICTURE != 0 {
+            output.command_flags |= PARTITION_PUSH_COMMAND;
+        }
         output.picture_cache_hints = self.picture_cache_hints;
         output
             .retired_opacity_sources
@@ -1085,12 +1105,11 @@ impl DisplayList {
     /// Whether this recording directly draws retained GPU layer images.
     #[must_use]
     pub fn has_layer_images(&self) -> bool {
-        self.has_layer_images
+        self.command_flags & LAYER_IMAGE_COMMAND != 0
     }
 
     fn append_commands(&mut self, other: &mut Self) {
-        self.has_layer_images |= std::mem::take(&mut other.has_layer_images);
-        self.has_pictures |= std::mem::take(&mut other.has_pictures);
+        self.command_flags |= std::mem::take(&mut other.command_flags);
         self.commands_mut().append(other.commands_mut());
     }
 
@@ -1160,16 +1179,7 @@ impl DisplayList {
     /// their parent. A list without partitions is returned unchanged.
     #[must_use]
     pub fn lift_surface_partitions(self) -> Self {
-        if !self
-            .commands()
-            .iter()
-            .any(|command| matches!(command, PaintCommand::PushSurfacePartition { .. }))
-        {
-            return self;
-        }
-        let mut lifted = Self::lift_partitions_in(self.commands(), None, None, None);
-        lifted.retired_opacity_sources = self.retired_opacity_sources;
-        lifted
+        self.lift_surface_partitions_impl(None, None)
     }
 
     /// Lifts surface partitions and applies chronological show order among
@@ -1183,9 +1193,7 @@ impl DisplayList {
         if show_order.len() < 2 {
             return self.lift_surface_partitions();
         }
-        let mut lifted = Self::lift_partitions_in(self.commands(), Some(show_order), None, None);
-        lifted.retired_opacity_sources = self.retired_opacity_sources;
-        lifted
+        self.lift_surface_partitions_impl(Some(show_order), None)
     }
 
     /// Like chronological lifting, except marked nested partitions share
@@ -1201,8 +1209,34 @@ impl DisplayList {
         if hoisted.is_empty() {
             return self.lift_surface_partitions_with_order(show_order);
         }
-        let mut lifted =
-            Self::lift_partitions_in(self.commands(), Some(show_order), Some(hoisted), None);
+        self.lift_surface_partitions_impl(Some(show_order), Some(hoisted))
+    }
+
+    fn lift_surface_partitions_impl(
+        self,
+        show_order: Option<&std::collections::HashMap<SurfacePartitionId, u64>>,
+        hoisted: Option<&std::collections::HashSet<SurfacePartitionId>>,
+    ) -> Self {
+        // Ordering may outlive a popup's recorded scene or refer to another
+        // surface. With nothing to lift, keep the retained command buffer.
+        if self.command_flags & PARTITION_PUSH_COMMAND == 0 {
+            return if show_order.is_none() {
+                self
+            } else {
+                // Ordered lifting normally rebuilds recording metadata.
+                // Preserve that behavior while reusing the untouched commands.
+                Self {
+                    commands: self.commands,
+                    retired_opacity_sources: self.retired_opacity_sources,
+                    command_flags: self.command_flags,
+                    ..Self::new()
+                }
+            };
+        }
+        if show_order.is_none() && !self.commands().iter().any(is_partition_push) {
+            return self;
+        }
+        let mut lifted = Self::lift_partitions_in(self.commands(), show_order, hoisted, None);
         lifted.retired_opacity_sources = self.retired_opacity_sources;
         lifted
     }
@@ -1425,8 +1459,7 @@ impl DisplayList {
         self.slots = None;
         self.prefetch = None;
         self.retired_opacity_sources = None;
-        self.has_layer_images = false;
-        self.has_pictures = false;
+        self.command_flags = 0;
         self.picture_cache_hints = PictureCacheHints::NONE;
         self.recording_scope_imbalance = 0;
         if let Some(commands) = self.commands.as_mut() {
