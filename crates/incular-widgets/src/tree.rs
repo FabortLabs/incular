@@ -2153,6 +2153,8 @@ struct InputState {
     /// The most recent hit-transform for each hovered annotation. Exits
     /// are delivered in its previous local coordinates, even after layout.
     mouse_hover: HashMap<GestureArenaKey, Vec<MouseHoverEntry>>,
+    /// An emptied hover list kept for the next move to fill.
+    spare_mouse_hover: Vec<MouseHoverEntry>,
     hover_hit_revision: u64,
     consumed_tap_pointers: HashSet<GestureArenaKey>,
     pointer_captures: HashMap<GestureArenaKey, ElementId>,
