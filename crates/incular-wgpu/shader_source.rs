@@ -262,7 +262,13 @@ pub fn image_table(indexed: bool, web: bool) -> String {
             "@group(0) @binding(0) var images: binding_array<texture_2d<f32>, {IMAGE_VIEWS}>;"
         )
         .unwrap();
-        base.push_str("fn read_image(input: Out, uv: vec2<f32>) -> vec4<f32> { return basic_image(input, uv, images[u32(input.sampling.y)]); }");
+        // Keep the non-uniform descriptor access in the function that
+        // samples it. Passing the selected texture as a function argument
+        // loses NonUniform on the image operand in SPIR-V.
+        base = base.replace(
+            "fn basic_image(input: Out, point: vec2<f32>, source: texture_2d<f32>) -> vec4<f32> {",
+            "fn read_image(input: Out, point: vec2<f32>) -> vec4<f32> { let source = images[u32(input.sampling.y)];",
+        );
     } else {
         for i in 0..IMAGE_VIEWS {
             writeln!(
