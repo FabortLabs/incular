@@ -10,10 +10,10 @@ use accesskit::{
     NodeId, Rect as AccessKitRect, Role as AccessKitRole, TextPosition,
     TextSelection as AccessKitSelection, Toggled, Tree, TreeId, TreeUpdate,
 };
-use incular_core::{Offset, Rect, Size};
+use incular_core::{Offset, Rect, Size, fast_hash::FastHashMap};
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashSet, hash_map::Entry},
 };
 
 pub use incular_semantics::*;
@@ -24,8 +24,8 @@ const HOST_NODE_ID: NodeId = NodeId(0);
 // most or all of the tree, and reserve takes an additional count.
 fn reserve_native_ids<N: Eq + std::hash::Hash>(
     tree_len: usize,
-    forward: &mut HashMap<SemanticNodeId, N>,
-    reverse: &mut HashMap<N, SemanticNodeId>,
+    forward: &mut FastHashMap<SemanticNodeId, N>,
+    reverse: &mut FastHashMap<N, SemanticNodeId>,
 ) {
     let additional = tree_len.saturating_sub(forward.len());
     forward.reserve(additional);
@@ -34,7 +34,7 @@ fn reserve_native_ids<N: Eq + std::hash::Hash>(
 
 fn removed_nodes<T>(
     tree: &SemanticsTree,
-    previous: &HashMap<SemanticNodeId, T>,
+    previous: &FastHashMap<SemanticNodeId, T>,
     synced_removals: Option<u64>,
 ) -> Vec<SemanticNodeId> {
     if previous.is_empty() {
@@ -199,9 +199,9 @@ pub struct MobileAccessibilityUpdate {
 /// bridges. It deliberately has no JNI, Objective-C, or window references;
 /// each mobile crate can consume the same update contract on its UI thread.
 pub struct MobileAccessibilityProjection {
-    semantic_to_native: HashMap<SemanticNodeId, u64>,
-    native_to_semantic: HashMap<u64, SemanticNodeId>,
-    previous: HashMap<SemanticNodeId, SemanticNode>,
+    semantic_to_native: FastHashMap<SemanticNodeId, u64>,
+    native_to_semantic: FastHashMap<u64, SemanticNodeId>,
+    previous: FastHashMap<SemanticNodeId, SemanticNode>,
     previous_roots: Vec<SemanticNodeId>,
     synced_revision: Option<u64>,
     /// The tree's removal count at the last sync.
@@ -225,9 +225,9 @@ impl MobileAccessibilityProjection {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            semantic_to_native: HashMap::new(),
-            native_to_semantic: HashMap::new(),
-            previous: HashMap::new(),
+            semantic_to_native: FastHashMap::default(),
+            native_to_semantic: FastHashMap::default(),
+            previous: FastHashMap::default(),
             previous_roots: Vec::new(),
             synced_revision: None,
             synced_removals: 0,
@@ -679,9 +679,9 @@ struct HostProjection {
 /// Stateful, generation-safe projection from one Incular tree to one native
 /// AccessKit tree. One instance belongs to one native window.
 pub struct AccessKitProjection {
-    semantic_to_native: HashMap<SemanticNodeId, NodeId>,
-    native_to_semantic: HashMap<NodeId, SemanticNodeId>,
-    previous: HashMap<SemanticNodeId, ProjectedNode>,
+    semantic_to_native: FastHashMap<SemanticNodeId, NodeId>,
+    native_to_semantic: FastHashMap<NodeId, SemanticNodeId>,
+    previous: FastHashMap<SemanticNodeId, ProjectedNode>,
     host: Option<HostProjection>,
     /// Native focus published by the last update.
     focus: NodeId,
@@ -704,9 +704,9 @@ impl AccessKitProjection {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            semantic_to_native: HashMap::new(),
-            native_to_semantic: HashMap::new(),
-            previous: HashMap::new(),
+            semantic_to_native: FastHashMap::default(),
+            native_to_semantic: FastHashMap::default(),
+            previous: FastHashMap::default(),
             host: None,
             focus: HOST_NODE_ID,
             synced_revision: None,
