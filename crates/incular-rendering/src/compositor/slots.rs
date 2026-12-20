@@ -51,8 +51,8 @@ pub(super) struct SlotState {
     moves: u32,
     /// Consecutive structural flattens the slot sat through unchanged.
     idle: u8,
-    /// The slot's content holds a layer that renders into a texture of
-    /// its own, placed by world bounds the commands record.
+    /// The recorded content depends on fixed world bounds, for example an
+    /// isolated texture or a picture culled after coordinate overflow.
     pinned: bool,
     published: bool,
     /// Initial layout placements make candidates but do not need geometry.
@@ -304,10 +304,15 @@ impl Slots {
                         | LayerKind::ClipPath { .. }
                 ))
         {
-            self.isolating = self.isolating.wrapping_add(1);
-            if self.current != 0 {
-                self.isolated = true;
-            }
+            self.note_fixed_content();
+        }
+    }
+
+    /// An enclosing slot cannot move this recording to a new world position.
+    pub(super) fn note_fixed_content(&mut self) {
+        self.isolating = self.isolating.wrapping_add(1);
+        if self.current != 0 {
+            self.isolated = true;
         }
     }
 
@@ -381,11 +386,11 @@ impl Slots {
         start: usize,
         isolates: bool,
     ) {
+        if isolates {
+            self.note_fixed_content();
+        }
         if self.current == 0 {
             return;
-        }
-        if isolates {
-            self.isolated = true;
         }
         let first = self
             .previous_pictures

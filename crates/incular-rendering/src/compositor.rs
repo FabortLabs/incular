@@ -4036,6 +4036,9 @@ impl LayerTree {
                 bounds,
             } => {
                 let Some(world) = world_transform.try_transform_rect_bbox(bounds) else {
+                    // A later transform may bring the picture back into range.
+                    // An empty recording cannot be moved back into view.
+                    self.slots.note_fixed_content();
                     self.diagnostics.layers_culled += 1;
                     return;
                 };

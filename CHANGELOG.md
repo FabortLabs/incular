@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Pictures that fell outside the renderer’s numeric range now reappear when
+  their transform brings them back into range.
+
 - Desktop and mobile accessibility updates now check recent removals through
   `SemanticsTree::detachments_since`, avoiding a full scan when rows leave a
   large list. Independent readers can use the same bounded history.
