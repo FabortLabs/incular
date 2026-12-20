@@ -18,10 +18,15 @@ pub struct AnimatedWebpDecoder {
     frame_count: NonZeroUsize,
     repetition_count: Option<usize>,
     canvas: Vec<u8>,
+    frame_scratch: Vec<u8>,
     width: u32,
     height: u32,
     next_index: usize,
 }
+
+// A small repeated subframe can reuse its decode buffer. Do not retain
+// the potentially much larger storage needed by a full-canvas frame.
+const MAX_RETAINED_FRAME_SCRATCH: usize = 256 * 1024;
 
 struct FrameChunk {
     start: usize,
@@ -110,6 +115,7 @@ impl AnimatedWebpDecoder {
             frame_count,
             repetition_count,
             canvas: Vec::new(),
+            frame_scratch: Vec::new(),
             width,
             height,
             next_index: 0,
@@ -140,9 +146,20 @@ impl AnimatedWebpDecoder {
         decoder.set_memory_limit(MAX_DECODE_OUTPUT_BYTES as usize);
         let len = decoder.output_buffer_size().ok_or_else(malformed)?;
         let channels = if decoder.has_alpha() { 4 } else { 3 };
-        let mut pixels = vec![0; len];
+        let mut transient;
+        let pixels = if len <= MAX_RETAINED_FRAME_SCRATCH {
+            if self.frame_scratch.capacity() < len {
+                self.frame_scratch
+                    .reserve_exact(len - self.frame_scratch.len());
+            }
+            self.frame_scratch.resize(len, 0);
+            &mut self.frame_scratch
+        } else {
+            transient = vec![0; len];
+            &mut transient
+        };
         decoder
-            .read_image(&mut pixels)
+            .read_image(pixels)
             .map_err(|error| decode_error(error, frame.width, frame.height))?;
 
         let stride = self.width as usize * 4;
