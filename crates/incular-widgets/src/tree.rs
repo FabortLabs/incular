@@ -2119,6 +2119,17 @@ impl MouseHoverEntry {
 
 /// Per-pointer and per-gesture interaction state, kept apart from the
 /// element and render arenas it refers to by id.
+/// One animation ticker as `tick_controllers` found it this frame.
+struct TickerVisit {
+    render: RenderObjectId,
+    element: ElementId,
+    controller: AnimationController,
+    auto_start: bool,
+    repeat: Option<bool>,
+    revision: Rc<Cell<u64>>,
+    frame: Option<FrameDelegate>,
+}
+
 #[derive(Default)]
 struct InputState {
     gesture_arena: GestureArena,
@@ -2380,6 +2391,9 @@ pub struct WidgetTree {
         Rc<RenderKind>,
         crate::render_object::RenderLayers,
     )>,
+    /// Animation tickers `tick_controllers` advances, kept so an animation
+    /// frame does not collect and sort a fresh list of them.
+    ticker_scratch: Vec<TickerVisit>,
     /// The last flattened scene that held popups, and the same scene with
     /// them lifted above everything else. Empty while no popup is open.
     lifted_scene: Option<(

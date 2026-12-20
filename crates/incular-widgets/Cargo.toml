@@ -66,6 +66,10 @@ image = { workspace = true }
 proptest = { workspace = true }
 
 [[bench]]
+name = "animation_allocations"
+harness = false
+
+[[bench]]
 name = "reconciliation"
 harness = false
 
