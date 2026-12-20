@@ -2890,18 +2890,19 @@ impl WidgetTree {
                 "sliver viewport render must have a live element owner",
             )
         });
-        let (old_ids, mut packed_grids) = {
+        // Last pass's copy, emptied. A viewport nested in a child mounted
+        // below finds it taken and makes its own.
+        let mut old_ids = std::mem::take(&mut self.spare_sliver_child_ids);
+        let mut packed_grids = {
             let element =
                 self.element_live_mut(element_id, "sliver viewport element must remain live");
-            (
-                element.sliver_child_ids().to_vec(),
-                element
-                    .scrolling_state
-                    .as_mut()
-                    .and_then(|state| state.packed_grids.as_mut())
-                    .map(|grids| std::mem::take(&mut grids.scratch))
-                    .unwrap_or_default(),
-            )
+            old_ids.extend_from_slice(element.sliver_child_ids());
+            element
+                .scrolling_state
+                .as_mut()
+                .and_then(|state| state.packed_grids.as_mut())
+                .map(|grids| std::mem::take(&mut grids.scratch))
+                .unwrap_or_default()
         };
         config.delegate.packed_grids(&mut packed_grids);
         let reflow: FastHashMap<_, _> = self
@@ -3184,6 +3185,8 @@ impl WidgetTree {
         scrolling.sliver_delegate_revision = config.delegate.revision();
         scrolling.sliver_scroll_revision = config.controller.revision();
         self.sync_render_children_with_clip_phase(element_id, true);
+        old_ids.clear();
+        self.spare_sliver_child_ids = old_ids;
         Ok(mapping_changed)
     }
 

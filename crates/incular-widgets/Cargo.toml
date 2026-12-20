@@ -111,6 +111,10 @@ name = "hit_test"
 harness = false
 
 [[bench]]
+name = "scroll_allocations"
+harness = false
+
+[[bench]]
 name = "scroll_frame"
 harness = false
 

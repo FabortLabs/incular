@@ -2377,6 +2377,9 @@ pub struct WidgetTree {
     dynamic_child_scratch: Vec<reconciliation::DynamicChildScratch>,
     /// Spare element-ID lists for child reconciliation.
     element_id_lists: Vec<Vec<ElementId>>,
+    /// The emptied copy of a sliver viewport's previous child IDs, which
+    /// the next `reconcile_sliver_children` fills.
+    spare_sliver_child_ids: Vec<SliverChildId>,
     /// The last child hit index an invalidation dropped, whose buffers the
     /// next index built reuses.
     spare_hit_index: Cell<Option<Box<hit_index::ChildHitIndex>>>,
