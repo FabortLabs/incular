@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A rotated or scaled layer no longer loses its content after a frame in
+  which that content was too large to place, and a rotated or scaled layer
+  holding clips now flattens the same on its first frame as on later ones.
+  Both regressed with the GPU transform tables (#56).
+
 - Unwrapped text with an explicit line cap now uses measured cluster widths
   to skip the hidden suffix when fitting an ellipsis.
 

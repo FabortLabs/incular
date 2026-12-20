@@ -296,19 +296,22 @@ impl Slots {
                 .affines
                 .get(self.current as usize)
                 .is_some_and(Option::is_some)
-                && matches!(
-                    kind,
-                    LayerKind::ClipRect { .. }
-                        | LayerKind::ClipRRect { .. }
-                        | LayerKind::ClipOval { .. }
-                        | LayerKind::ClipRSuperellipse { .. }
-                        | LayerKind::ClipPath { .. }
-                ))
+                && clips(kind))
         {
             self.isolating = self.isolating.wrapping_add(1);
             if self.current != 0 {
                 self.isolated = true;
             }
+        }
+    }
+
+    /// Notes content the walk dropped because its placement cannot be
+    /// represented. Moving the slot through the table could bring that
+    /// content back into view, so the slots being recorded are pinned and
+    /// their next change records the scene again.
+    pub(super) fn note_unplaced(&mut self) {
+        if self.current != 0 {
+            self.isolated = true;
         }
     }
 
@@ -530,6 +533,19 @@ fn same_linear(transform: Transform, recorded: Transform) -> bool {
 fn movable(transform: Transform) -> bool {
     let offset = transform.translation_offset();
     transform.has_drawable_area() && offset.x.is_finite() && offset.y.is_finite()
+}
+
+/// Whether `kind` clips its subtree. Inside an affine slot a clip pins the
+/// slot, as [`Slots::note_layer`] records.
+fn clips(kind: &LayerKind) -> bool {
+    matches!(
+        kind,
+        LayerKind::ClipRect { .. }
+            | LayerKind::ClipRRect { .. }
+            | LayerKind::ClipOval { .. }
+            | LayerKind::ClipRSuperellipse { .. }
+            | LayerKind::ClipPath { .. }
+    )
 }
 
 /// Whether `kind` renders its subtree into a texture of its own, placed
@@ -900,6 +916,27 @@ impl LayerTree {
     /// ancestor isolates its subtree into a texture, no surface partition
     /// lifts part of it elsewhere, and the walk is not recording a
     /// projected or rasterized subtree.
+    /// Whether the subtree below `id` holds a layer that pins an affine
+    /// slot during recording: one that isolates into a texture, or a clip
+    /// (see [`Slots::note_layer`]).
+    fn affine_slot_isolates(&self, id: LayerId) -> bool {
+        let mut pending: Vec<LayerId> = self
+            .layers
+            .get(id.0)
+            .map(|layer| layer.children.clone())
+            .unwrap_or_default();
+        while let Some(child) = pending.pop() {
+            let Some(layer) = self.layers.get(child.0) else {
+                continue;
+            };
+            if isolates(&layer.kind) || clips(&layer.kind) {
+                return true;
+            }
+            pending.extend_from_slice(&layer.children);
+        }
+        false
+    }
+
     fn slot_can_record(&self, id: LayerId) -> bool {
         if self.recording_layer_image
             || self.raster_to_world.is_some()
@@ -984,6 +1021,14 @@ impl LayerTree {
         }
         let index = u32::try_from(self.slots.records.len()).ok()?;
         let affine = state.affine || self.slots.affines[self.slots.current as usize].is_some();
+        if affine && self.affine_slot_isolates(id) {
+            // `note_layer` would pin it at the end of this recording; pin
+            // it now, so this flatten and later ones publish the same scene.
+            if let Some(state) = self.slots.states.get_mut(&id) {
+                state.pinned = true;
+            }
+            return None;
+        }
         let active = *clip;
         let margin = match (*clip, self.slots.overscan) {
             // Content of a translation slot is culled against a clip that
