@@ -51,6 +51,8 @@ pub use warm_up::schedule_frame_microtask;
 pub use warm_up::{WarmUpFrame, flush_frame_microtasks, warm_up_frame_pending};
 
 type FrameCallback = Box<dyn FnOnce(Instant)>;
+// Do not keep a large one-off callback burst in a thread-local buffer.
+const MAX_RETAINED_POST_FRAME_CALLBACKS: usize = 256;
 
 struct FrameCallbackEntry {
     callback: FrameCallback,
@@ -76,6 +78,7 @@ struct Scheduler {
     /// invoking members so new callbacks can be registered or canceled.
     active_frame_callbacks: Vec<TransientBatch>,
     post_frame_callbacks: Vec<FrameCallback>,
+    spare_post_frame_callbacks: Vec<FrameCallback>,
     persistent_callbacks: Vec<Rc<dyn Fn(Instant)>>,
     /// The timestamp remains valid through the last post-frame callback.
     frame_time: Option<Instant>,
@@ -111,6 +114,7 @@ impl Default for Scheduler {
             spare_callbacks: VecDeque::new(),
             active_frame_callbacks: Vec::new(),
             post_frame_callbacks: Vec::new(),
+            spare_post_frame_callbacks: Vec::new(),
             persistent_callbacks: Vec::new(),
             frame_time: None,
             post_frame_active: false,
@@ -846,10 +850,27 @@ pub fn end_frame(raw: Instant) {
     let post = SCHEDULER.with(|scheduler| {
         let mut scheduler = scheduler.borrow_mut();
         scheduler.post_frame_active = true;
-        std::mem::take(&mut scheduler.post_frame_callbacks)
+        if scheduler.post_frame_callbacks.is_empty() {
+            return None;
+        }
+        let spare = std::mem::take(&mut scheduler.spare_post_frame_callbacks);
+        Some(std::mem::replace(
+            &mut scheduler.post_frame_callbacks,
+            spare,
+        ))
     });
-    for callback in post {
-        callback(now);
+    if let Some(mut post) = post {
+        for callback in post.drain(..) {
+            callback(now);
+        }
+        if post.capacity() <= MAX_RETAINED_POST_FRAME_CALLBACKS {
+            SCHEDULER.with(|scheduler| {
+                let mut scheduler = scheduler.borrow_mut();
+                if post.capacity() > scheduler.spare_post_frame_callbacks.capacity() {
+                    scheduler.spare_post_frame_callbacks = post;
+                }
+            });
+        }
     }
     crate::scheduler_debug::end_banner();
 }
