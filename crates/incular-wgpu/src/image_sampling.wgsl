@@ -163,6 +163,12 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
                 // In particular, an edge at x+.5 starts coverage at x+1.
                 coverage_point = floor(p + vec2<f32>(0.5));
                 sample_quad += (coverage_point - p) / physical_size;
+                // Interpolation across a rounded quad can move an exact
+                // nearest-neighbour tie to the next texel. Use the same
+                // center-relative coordinates as antialiased draws.
+                if translation.z < 0. {
+                    inverse = vec4(1. / physical_size.x, 0., 0., 1. / physical_size.y);
+                }
                 options |= 4u;
             } else {
                 let first = physical_scale * rect.xy + translation.xy;
@@ -191,7 +197,7 @@ fn prepare_image_scan(rect: vec4<f32>, affine: vec4<f32>, translation: vec2<f32>
         out.scan_margin = uv_pixel * (1. / 16.);
     }
     out.sample_center = vec2(0.);
-    if antialias || scan.shape != 0u {
+    if any(inverse != vec4<f32>(0.)) {
         out.sample_center = image_device_point(rect.xy + rect.zw * 0.5, affine, translation.xy);
     }
     out.sample_inverse = inverse;
@@ -306,6 +312,8 @@ fn draw_color(input: Out) -> vec4<f32> {
             coverage = hard_convex_quad_coverage(input.position.xy, input.coverage_geometry, input.scan_tail,
                 input.scan_slopes);
         }
+    } else if (input.options & 4u) != 0u && input.sampling.x < 0. {
+        uv = mix(input.source_uv.xy, input.source_uv.zw, sample_point);
     }
     return compose_image_sample(read_image(input, uv), input.opacity, coverage);
 }
