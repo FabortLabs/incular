@@ -23,6 +23,10 @@ cargo nextest run -p incular-tests -E 'test(/^incular_runtime::undo_memory::/)' 
 cargo test -p incular-tests -- incular_text::label_memory          # without nextest
 ```
 
+The Flutter parity tests load Flutter's test fonts from `.tmp/flutter`.
+`python scripts/fetch-test-fixtures.py` downloads the files they read at the
+pinned Flutter tag; CI's `Tests (Linux)` job runs it before the suite.
+
 Tests are named `<crate>::<file>::<test>`, with the crate name in
 snake case (`incular_widgets`) and `examples::<example>` for the examples.
 

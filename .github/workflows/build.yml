@@ -2,7 +2,7 @@ name: Build
 
 # Builds, lints and documents Incular for every platform: desktop (Linux,
 # Windows, macOS) on stable and the MSRV, the browser (wasm32), Android and
-# the iOS device target. Running the examples and taking screenshots,
+# the iOS device target. Runs the test suite on Linux. Running the examples and taking screenshots,
 # including building the iOS simulator bundles, is screenshots.yml.
 
 on:
@@ -66,8 +66,9 @@ jobs:
           cargo clippy -p 'incular-*-example' --bins --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
       - name: Test incular-cli
         # The tool's tests are plain functions over its config and generated
-        # files: no window, GPU or device, so unlike the framework's they run
-        # here. The Android job below builds every example through the tool.
+        # files: no window, GPU or device, so they run on every platform here.
+        # The framework's run in the tests job below. The Android job builds
+        # every example through the tool.
         if: matrix.rust == 'stable'
         run: cargo test -p incular-cli --locked
       - name: Build documentation
@@ -75,6 +76,34 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: cargo doc --workspace --all-features --no-deps --locked
+
+  tests:
+    # Every crate's tests compile into the one incular-tests binary. GPU
+    # tests run on Mesa's software Vulkan driver; the Flutter parity tests
+    # read Flutter's test fonts, fetched at the pinned tag.
+    name: Tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Linux native dependencies
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libwayland-dev libudev-dev libdbus-1-dev mesa-vulkan-drivers
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Fetch Flutter test fixtures
+        run: python scripts/fetch-test-fixtures.py
+      - name: Install cargo-nextest
+        run: cargo install cargo-nextest --locked
+      - name: Run the test suite
+        # One process per test, as crates/incular-tests/README.md advises:
+        # Winit's one event loop per process and the heap counters need it.
+        run: cargo nextest run -p incular-tests --locked --no-fail-fast
 
   android:
     name: Android APKs (arm64-v8a)
