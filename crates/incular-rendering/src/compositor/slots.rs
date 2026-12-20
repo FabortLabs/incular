@@ -483,22 +483,33 @@ impl Slots {
     pub(super) fn table(&mut self) -> Option<Arc<SlotTable>> {
         if self.dirty {
             self.dirty = false;
+            if self.entries.len() <= 1 {
+                self.table = None;
+                return None;
+            }
             let animations = if self.animations.iter().any(Option::is_some) {
-                self.animations.clone()
+                self.animations.as_slice()
             } else {
-                Vec::new()
+                &[]
             };
-            self.table = (self.entries.len() > 1).then(|| {
-                Arc::new(SlotTable::new(
+            let affines = if self.affines.iter().any(Option::is_some) {
+                self.affines.as_slice()
+            } else {
+                &[]
+            };
+            // Edits can cancel before publication. Preserve the revision
+            // so a renderer can skip presenting an identical scene.
+            if !self
+                .table
+                .as_ref()
+                .is_some_and(|table| table.matches(&self.entries, affines, animations))
+            {
+                self.table = Some(Arc::new(SlotTable::new(
                     self.entries.clone(),
-                    if self.affines.iter().any(Option::is_some) {
-                        self.affines.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    animations,
-                ))
-            });
+                    affines.to_vec(),
+                    animations.to_vec(),
+                )));
+            }
         }
         self.table.clone()
     }

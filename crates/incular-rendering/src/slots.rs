@@ -73,6 +73,15 @@ pub struct SlotTable {
 }
 
 impl SlotTable {
+    pub(crate) fn matches(
+        &self,
+        entries: &[SlotEntry],
+        affines: &[Option<Transform>],
+        animations: &[Option<SlotAnimation>],
+    ) -> bool {
+        self.entries == entries && self.affines == affines && self.animations == animations
+    }
+
     /// A table with a fresh revision. `entries[0]` must be the identity.
     pub(crate) fn new(
         entries: Vec<SlotEntry>,

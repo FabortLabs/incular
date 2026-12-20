@@ -92,6 +92,31 @@ fn a_moving_transform_is_promoted_then_moves_through_the_table() {
 }
 
 #[test]
+fn cancelled_slot_edits_preserve_the_presented_frame_key() {
+    let mut list = List::new();
+    let _ = list.scroll_to(5.);
+    let before = list.scroll_to(10.);
+    let key = |scene: &DisplayList| (scene.revision(), scene.slot_table().unwrap().revision());
+    list.tree.update_transform(list.scroll, scrolled(15.));
+    list.tree.update_transform(list.scroll, scrolled(10.));
+    assert_eq!(key(&list.tree.flatten()), key(&before));
+    let start = Instant::now() + Duration::from_secs(60);
+    // An animation changes the frame key even when its starting offset
+    // is identical to the previous placement.
+    assert!(
+        list.tree
+            .animate_transform(list.scroll, scrolled(20.), timing(start, 300))
+    );
+    let animated = list.tree.flatten();
+    assert_ne!(key(&animated), key(&before));
+    assert!(
+        list.tree
+            .animate_transform(list.scroll, scrolled(20.), timing(start, 400))
+    );
+    assert_ne!(key(&list.tree.flatten()), key(&animated));
+}
+
+#[test]
 fn table_moves_report_moved_picture_placements() {
     let mut list = List::new();
     let _ = list.tree.flatten();
