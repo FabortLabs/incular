@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- GPU animations with zero duration now wait for their scheduled start
+  before jumping to the end value.
+
 - Pictures that fell outside the renderer’s numeric range now reappear when
   their transform brings them back into range.
 

@@ -59,7 +59,8 @@ fn slot_motion(slot: u32) -> SlotMotion {
     let end = slot_read(base + 1u);
     let timing = slot_read(base + 2u);
     let elapsed = slot_frame_time() - timing.x;
-    var progress = 1.;
+    // A zero-duration jump still waits for its scheduled start.
+    var progress = step(0., elapsed);
     if (timing.y > 0.) {
       progress = clamp(elapsed / timing.y, 0., 1.);
     }

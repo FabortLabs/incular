@@ -173,7 +173,14 @@ fn slot_motion_matches_the_cpu_evaluation() {
             [0.25, 0.1, 0.25, 1.],
         ]);
     }
-    let Some(motions) = evaluate(&table, 8) else {
+    table.extend(animated(
+        [1., 2., 0.],
+        [9., 9., 0.],
+        2.,
+        0.,
+        SlotCurve::Linear,
+    ));
+    let Some(motions) = evaluate(&table, 9) else {
         return;
     };
 
@@ -199,6 +206,7 @@ fn slot_motion_matches_the_cpu_evaluation() {
     close(motions[2], [1., 2., 1.], "before the start");
     close(motions[3], [9., 9., 1.], "after the end");
     close(motions[4], [9., 9., 1.], "zero duration");
+    close(motions[8], [1., 2., 1.], "before a delayed jump");
     close(motions[5], [5., -5., 0.75], "still");
     close(motions[6], [20., 10., 1.], "linear affine origin");
     close(
