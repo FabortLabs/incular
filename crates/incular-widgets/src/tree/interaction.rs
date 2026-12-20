@@ -5435,37 +5435,45 @@ impl WidgetTree {
         let now = self.animation_now(now);
         let mut changed = self.tick_sliver_viewports_before_layout(now);
         changed |= self.tick_flow_controllers(now);
-        let tickers = self
-            .tracked
-            .compositor_nodes
-            .iter()
-            .filter_map(|&element| {
-                let render = self.elements.get(element.0)?.render;
-                let node = self.renders.get(render.0)?;
-                match node.object.kind() {
-                    RenderKind::AnimationTicker {
-                        controller,
-                        auto_start,
-                        repeat,
-                        revision,
-                        frame,
-                        ..
-                    } => Some((
-                        render,
-                        element,
-                        controller.clone(),
-                        *auto_start,
-                        *repeat,
-                        revision.clone(),
-                        frame.clone(),
-                    )),
-                    _ => None,
-                }
-            })
-            .collect::<Vec<_>>();
-        let mut tickers = tickers;
-        tickers.sort_by_key(|(render, ..)| render.0);
-        for (_, element, controller, auto_start, repeat, revision, frame) in tickers {
+        // Reuse last frame's list. Taking it leaves a nested tick, if a
+        // controller ever caused one, an empty list of its own.
+        let mut tickers = std::mem::take(&mut self.ticker_scratch);
+        tickers.extend(self.tracked.compositor_nodes.iter().filter_map(|&element| {
+            let render = self.elements.get(element.0)?.render;
+            let node = self.renders.get(render.0)?;
+            match node.object.kind() {
+                RenderKind::AnimationTicker {
+                    controller,
+                    auto_start,
+                    repeat,
+                    revision,
+                    frame,
+                    ..
+                } => Some(TickerVisit {
+                    render,
+                    element,
+                    controller: controller.clone(),
+                    auto_start: *auto_start,
+                    repeat: *repeat,
+                    revision: revision.clone(),
+                    frame: frame.clone(),
+                }),
+                _ => None,
+            }
+        }));
+        // Each element has its own render, so the keys are unique and an
+        // unstable sort, which needs no buffer, gives the same order.
+        tickers.sort_unstable_by_key(|ticker| ticker.render.0);
+        for TickerVisit {
+            element,
+            controller,
+            auto_start,
+            repeat,
+            revision,
+            frame,
+            ..
+        } in tickers.drain(..)
+        {
             let muted = self.animation_muted(element);
             if let Some(frame) = frame {
                 if !muted && frame.is_active() && frame.tick(now) {
@@ -5502,6 +5510,7 @@ impl WidgetTree {
                 self.diagnostics.animation_ticks += 1;
             }
         }
+        self.ticker_scratch = tickers;
         changed
     }
 

@@ -177,6 +177,7 @@ impl WidgetTree {
             proxy_repaint_regions: FastHashSet::default(),
             composited_layer_updates: FastHashSet::default(),
             compositor_scratch: Vec::new(),
+            ticker_scratch: Vec::new(),
             lifted_scene: None,
             static_selections: FastHashMap::default(),
             pending_pointer_selection_edges: FastHashMap::default(),
