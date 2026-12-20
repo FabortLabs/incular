@@ -32,6 +32,31 @@ fn reserve_native_ids<N: Eq + std::hash::Hash>(
     reverse.reserve(additional);
 }
 
+fn removed_nodes<T>(
+    tree: &SemanticsTree,
+    previous: &HashMap<SemanticNodeId, T>,
+    synced_removals: Option<u64>,
+) -> Vec<SemanticNodeId> {
+    if previous.is_empty() {
+        return Vec::new();
+    }
+    let Some(detached) = synced_removals.and_then(|count| tree.detachments_since(count)) else {
+        return previous
+            .keys()
+            .copied()
+            .filter(|id| tree.node(*id).is_none())
+            .collect();
+    };
+    // A node may be created, parked and restored several times between
+    // syncs. Retire only published identities that are still absent, once.
+    let mut removed: Vec<_> = detached
+        .filter(|id| tree.node(*id).is_none() && previous.contains_key(id))
+        .collect();
+    removed.sort_unstable_by_key(|id| id.0);
+    removed.dedup();
+    removed
+}
+
 thread_local! {
     // The window keeps its retained nodes while a zero-area surface cannot
     // expose them. Share the empty projection input on this UI thread.
@@ -307,15 +332,11 @@ impl MobileAccessibilityProjection {
             changed.push((native_id, pending));
         }
         changed.sort_unstable_by_key(|&(native_id, _)| native_id);
-        let removed = if !regressed && self.synced_removals == tree.diagnostics().nodes_removed {
-            Vec::new()
-        } else {
-            self.previous
-                .keys()
-                .filter(|id| tree.node(**id).is_none())
-                .copied()
-                .collect::<Vec<_>>()
-        };
+        let removed = removed_nodes(
+            tree,
+            &self.previous,
+            (!regressed && !full).then_some(self.synced_removals),
+        );
         let roots_changed = self.previous_roots != tree.roots();
         if !full && changed.is_empty() && removed.is_empty() && !roots_changed {
             self.synced_revision = Some(revision);
@@ -824,16 +845,11 @@ impl AccessKitProjection {
         } else {
             roots_bounds(tree)
         };
-        let removed: Vec<_> =
-            if !regressed && self.synced_removals == tree.diagnostics().nodes_removed {
-                Vec::new()
-            } else {
-                self.previous
-                    .keys()
-                    .copied()
-                    .filter(|id| tree.node(*id).is_none())
-                    .collect()
-            };
+        let removed = removed_nodes(
+            tree,
+            &self.previous,
+            (!regressed && !full).then_some(self.synced_removals),
+        );
         // The semantic graph is a forest under layout-only widgets: every
         // root must hang off the window node, or AccessKit rejects the
         // update for publishing nodes unreachable from the tree root.

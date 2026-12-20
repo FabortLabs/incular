@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Desktop and mobile accessibility updates now check recent removals through
+  `SemanticsTree::detachments_since`, avoiding a full scan when rows leave a
+  large list. Independent readers can use the same bounded history.
+
 - Unwrapped text with an explicit line cap now uses measured cluster widths
   to skip the hidden suffix when fitting an ellipsis.
 

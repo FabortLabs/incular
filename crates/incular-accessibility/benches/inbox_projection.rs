@@ -45,5 +45,44 @@ fn bench(c: &mut Criterion) {
         b.iter(|| std::hint::black_box(projection.sync(&tree, 1.)))
     });
 }
-criterion_group!(benches, bench);
+
+fn replacement(c: &mut Criterion) {
+    // Replacing one message republishes its section, with a bounded child
+    // list even as the rest of the inbox grows.
+    let mut tree = SemanticsTree::new();
+    let sections: Vec<_> = (0..100)
+        .map(|_| {
+            let rows = (0..100)
+                .map(|_| tree.insert(node("message", vec![])))
+                .collect();
+            tree.insert(node("section", rows))
+        })
+        .collect();
+    let section = sections[50];
+    let root = tree.insert(node("inbox", sections));
+    tree.set_root(Some(root));
+    let replace = |tree: &mut SemanticsTree| {
+        let mut parent = tree.node(section).unwrap().clone();
+        tree.remove(parent.children[20]);
+        parent.children[20] = tree.insert(node("incoming", vec![]));
+        tree.update(section, parent);
+    };
+    let mut desktop = AccessKitProjection::new();
+    desktop.sync(&tree, 1.).unwrap();
+    c.bench_function("inbox/desktop_replace_row", |b| {
+        b.iter(|| {
+            replace(&mut tree);
+            desktop.sync(&tree, 1.).unwrap()
+        })
+    });
+    let mut mobile = MobileAccessibilityProjection::new();
+    mobile.sync(&tree).unwrap();
+    c.bench_function("inbox/mobile_replace_row", |b| {
+        b.iter(|| {
+            replace(&mut tree);
+            mobile.sync(&tree).unwrap()
+        })
+    });
+}
+criterion_group!(benches, bench, replacement);
 criterion_main!(benches);

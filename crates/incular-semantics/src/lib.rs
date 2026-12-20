@@ -8,6 +8,7 @@
 use incular_core::{Arena, ArenaId, Rect};
 use std::{
     cmp::Ordering,
+    collections::VecDeque,
     fmt::Write,
     hash::{Hash, Hasher},
     sync::Arc,
@@ -1039,6 +1040,9 @@ pub struct SemanticsTree {
     parked: usize,
     // Latest content revision per contiguous block of 64 arena slots.
     block_revisions: Vec<u64>,
+    // ID-only history, allocated on the first removal. Each projection
+    // reads at its own pace without keeping detached node data alive.
+    detachments: VecDeque<SemanticNodeId>,
     focused: std::collections::BTreeSet<ArenaId>,
     /// Parentless nodes in logical order. Layout-only ancestors create no
     /// semantic node, so a retained graph can be a forest; the first entry
@@ -1055,6 +1059,7 @@ impl Default for SemanticsTree {
             nodes: Arena::new(),
             parked: 0,
             block_revisions: Vec::new(),
+            detachments: VecDeque::new(),
             focused: Default::default(),
             roots: Vec::new(),
             diagnostics: SemanticsDiagnostics::default(),
@@ -1305,6 +1310,12 @@ impl SemanticsTree {
         if node.state.focused {
             self.focused.remove(&id.0);
         }
+        // Cover typical viewport churn with at most 2 KiB of IDs.
+        const HISTORY_LIMIT: usize = 256;
+        if self.detachments.len() == HISTORY_LIMIT {
+            self.detachments.pop_front();
+        }
+        self.detachments.push_back(id);
         self.diagnostics.nodes_removed += 1;
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         self.roots.retain(|root| *root != id);
@@ -1329,9 +1340,8 @@ impl SemanticsTree {
 
     /// Nodes inserted or changed after graph revision `revision`, in arena
     /// order. A projection last synchronized at `revision` reads these
-    /// instead of copying and comparing the whole tree. Removals are not
-    /// listed; [`SemanticsDiagnostics::nodes_removed`] tells whether any
-    /// happened.
+    /// instead of copying and comparing the whole tree. For removals see
+    /// [`Self::detachments_since`].
     pub fn changed_since(
         &self,
         revision: u64,
@@ -1346,6 +1356,23 @@ impl SemanticsTree {
             })
             .filter(move |(_, retained)| retained.changed_at > revision)
             .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
+    }
+
+    /// IDs removed or parked since a previous [`SemanticsDiagnostics::nodes_removed`]
+    /// count on this tree, in chronological order. Parking and restoring can
+    /// yield duplicate IDs or IDs that are live again. Check [`Self::node`]
+    /// before retiring a published ID.
+    ///
+    /// Returns `None` if the count is ahead of this tree or predates its
+    /// bounded history. In that case check all previously published IDs.
+    pub fn detachments_since(
+        &self,
+        nodes_removed: u64,
+    ) -> Option<impl Iterator<Item = SemanticNodeId> + '_> {
+        let count =
+            usize::try_from(self.diagnostics.nodes_removed.checked_sub(nodes_removed)?).ok()?;
+        let start = self.detachments.len().checked_sub(count)?;
+        Some(self.detachments.range(start..).copied())
     }
 
     #[must_use]

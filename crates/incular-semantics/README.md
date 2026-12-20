@@ -23,6 +23,10 @@ without coupling semantic state to a particular platform or renderer.
 (node/root insertion, removal, property, structure, or geometry updates), not
 for paint work alone. Native projections use it to skip unchanged semantic
 frames without serializing or hashing the entire tree.
+Projections can pair `changed_since(revision)` with
+`detachments_since(nodes_removed)` to check recent removals. The latter
+reads a bounded history of IDs shared by independent readers. When it returns
+`None`, check every previously published ID against the live tree.
 
 Use `SemanticsLabelBuilder` for a small reusable label made from multiple
 phrases. It skips empty parts, defaults to a space separator, and can mark

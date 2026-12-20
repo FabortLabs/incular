@@ -19,6 +19,29 @@ fn node(id: SemanticNodeId) -> SemanticNode {
 }
 
 #[test]
+fn detachment_history_is_bounded_and_preserves_generations_across_wraparound() {
+    let mut tree = SemanticsTree::new();
+    assert_eq!(tree.detachments_since(0).unwrap().count(), 0);
+    assert!(tree.detachments_since(u64::MAX).is_none());
+    let mut removed = Vec::new();
+    for _ in 0..300 {
+        let id = tree.insert(node(placeholder()));
+        tree.remove(id).unwrap();
+        removed.push(id);
+    }
+    assert!(tree.detachments_since(0).is_none());
+    assert_eq!(
+        tree.detachments_since(44).unwrap().collect::<Vec<_>>(),
+        removed[44..]
+    );
+    assert_eq!(
+        tree.detachments_since(298).unwrap().collect::<Vec<_>>(),
+        removed[298..]
+    );
+    assert_eq!(tree.detachments_since(300).unwrap().count(), 0);
+}
+
+#[test]
 fn stale_ids_do_not_address_reused_nodes() {
     let mut tree = SemanticsTree::new();
     let first = tree.insert(node(SemanticNodeId(ArenaId::from_parts(0, 0))));

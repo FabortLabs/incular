@@ -65,6 +65,45 @@ fn removal_reaches_the_projection_without_other_changes() {
 }
 
 #[test]
+fn projections_retire_only_missing_published_ids_even_after_history_overflow() {
+    let (mut tree, root, leaves) = wide_tree();
+    let mut desktop = AccessKitProjection::new();
+    let mut mobile = MobileAccessibilityProjection::new();
+    desktop.sync(&tree, 1.).unwrap();
+    mobile.sync(&tree).unwrap();
+    let kept = leaves[1];
+    let lost = leaves[0];
+    let old = mobile.native_node_id(lost).unwrap();
+    let stable = desktop.native_node_id(kept).unwrap();
+    for id in [kept, lost, lost] {
+        let parked = tree.park(id).unwrap();
+        assert!(tree.restore_parked(id, parked));
+    }
+    assert!(desktop.sync(&tree, 1.).is_none());
+    tree.park(lost).unwrap();
+    tree.update(root, node("root", leaves[1..].to_vec()));
+    let transient = tree.insert(node("unpublished", vec![]));
+    tree.remove(transient);
+    assert_eq!(mobile.sync(&tree).unwrap().removed, [old]);
+    assert_eq!(mobile.semantic_node_id(old), None);
+    desktop.sync(&tree, 1.).unwrap();
+    assert_eq!(desktop.diagnostics().nodes_removed, 1);
+    assert_eq!(desktop.native_node_id(kept), Some(stable));
+
+    let old = mobile.native_node_id(kept).unwrap();
+    tree.remove(kept);
+    tree.update(root, node("root", leaves[2..].to_vec()));
+    for _ in 0..300 {
+        let transient = tree.insert(node("unpublished", vec![]));
+        tree.remove(transient);
+    }
+    assert_eq!(mobile.sync(&tree).unwrap().removed, [old]);
+    desktop.sync(&tree, 1.).unwrap();
+    assert_eq!(desktop.native_node_id(kept), None);
+    assert_eq!(desktop.diagnostics().nodes_removed, 2);
+}
+
+#[test]
 fn mobile_projection_publishes_only_changed_nodes() {
     let (mut tree, _, leaves) = wide_tree();
     let mut projection = MobileAccessibilityProjection::new();
