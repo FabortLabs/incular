@@ -172,6 +172,7 @@ impl WidgetTree {
             layout_child_lists: Vec::new(),
             dynamic_child_scratch: Vec::new(),
             element_id_lists: Vec::new(),
+            spare_sliver_child_ids: Vec::new(),
             spare_hit_index: Cell::new(None),
             spare_child_layers: Vec::new(),
             proxy_repaint_regions: FastHashSet::default(),
