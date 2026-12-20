@@ -4131,6 +4131,12 @@ impl LayerTree {
                     self.flatten_children(id, next, clip, out);
                     return;
                 }
+                if self.cull_bounds(id) == (None, true) {
+                    // Nothing below draws, such as a platform view the host
+                    // places itself: a slot would publish empty markers.
+                    self.flatten_children(id, next, clip, out);
+                    return;
+                }
                 let walk = self.slots.walk();
                 let mut clip = clip;
                 let slot = self.begin_slot(id, world_transform, &mut clip);
