@@ -216,6 +216,27 @@ fn moving_rows(count: usize) -> (LayerTree, Vec<LayerId>) {
 
 fn slots(c: &mut Criterion) {
     let mut group = c.benchmark_group("slots");
+    for (count, active) in [(1, 1), (200, 0), (200, 1), (200, 200)] {
+        let (mut tree, rows) = moving_rows(count);
+        let now = Instant::now() + Duration::from_secs(60);
+        let timing = SlotTiming::linear(now, Duration::from_millis(300));
+        for &row in &rows[..active] {
+            assert!(tree.animate_transform(row, Transform::IDENTITY, timing));
+        }
+        let list = tree.flatten();
+        let table = list.slot_table().unwrap();
+        group.bench_function(format!("schedule_{active}_of_{count}"), |b| {
+            b.iter(|| {
+                let now = std::hint::black_box(now);
+                // UI frame demand, renderer presentation, and host replay.
+                (
+                    std::hint::black_box(&tree).slot_animations_end(),
+                    std::hint::black_box(table).is_animating(now),
+                    table.next_animation_tick(now, Duration::from_millis(16)),
+                )
+            })
+        });
+    }
     for (count, moving, animate) in [
         (1, 1, false),
         (200, 1, false),

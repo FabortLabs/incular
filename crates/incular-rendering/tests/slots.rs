@@ -307,6 +307,41 @@ fn timing(start: Instant, millis: u64) -> SlotTiming {
 }
 
 #[test]
+fn replay_deadlines_preserve_staggered_endpoints_gaps_and_delayed_jumps() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let start = Instant::now() + Duration::from_secs(60);
+    let at = |ms| start + Duration::from_millis(ms);
+    let rows = [(0, 50), (5, 0), (100, 25)].map(|(delay, duration)| {
+        let picture = row_picture(&mut tree, 0);
+        let row = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(row, vec![picture]);
+        assert!(tree.animate_transform(row, scrolled(1.), timing(at(delay), duration)));
+        row
+    });
+    tree.set_children(root, rows.to_vec());
+    tree.set_root(root);
+    let scene = tree.flatten();
+    let table = scene.slot_table().unwrap();
+    let next = |ms| table.next_animation_tick(at(ms), Duration::from_millis(16));
+    assert_eq!(next(0), Some(at(5)));
+    assert_eq!(next(5), Some(at(21)));
+    assert_eq!(next(45), Some(at(50)));
+    assert_eq!(next(50), Some(at(116)));
+    assert_eq!(next(110), Some(at(125)));
+    assert_eq!(next(125), None);
+    assert_eq!(tree.slot_animations_end(), Some(at(125)));
+
+    tree.update_transform(rows[2], scrolled(2.));
+    assert_eq!(tree.slot_animations_end(), Some(at(50)));
+    assert_eq!(
+        tree.flatten().slot_table().unwrap().animations_end(),
+        Some(at(50))
+    );
+    assert_eq!(table.animations_end(), Some(at(125)));
+}
+
+#[test]
 fn an_animated_transform_moves_through_the_table_from_its_first_frame() {
     let mut list = List::new();
     let first = list.tree.flatten();

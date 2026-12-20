@@ -790,6 +790,14 @@ impl LayerTree {
     /// drawn before then show the scene in motion.
     #[must_use]
     pub fn slot_animations_end(&self) -> Option<Instant> {
+        if !self.slots.dirty {
+            return self
+                .slots
+                .table
+                .as_ref()
+                .and_then(|table| table.animations_end());
+        }
+        // A caller can query a retargeted animation before flatten publishes it.
         self.slots
             .animations
             .iter()

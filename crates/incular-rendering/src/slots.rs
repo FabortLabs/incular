@@ -70,6 +70,42 @@ pub struct SlotTable {
     affines: Vec<Option<Transform>>,
     /// Animations by slot, parallel to `entries`; empty when none runs.
     animations: Vec<Option<SlotAnimation>>,
+    schedule: Option<SlotSchedule>,
+}
+
+/// Deadlines shared by the UI, renderer, and presentation worker.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct SlotSchedule {
+    first_start: Instant,
+    first_end: Instant,
+    last_end: Instant,
+}
+
+impl SlotSchedule {
+    fn from_animations(animations: &[Option<SlotAnimation>]) -> Option<Self> {
+        let mut timings = animations
+            .iter()
+            .flatten()
+            .map(|animation| animation.timing);
+        let first = timings.next()?;
+        let end = first.end();
+        let mut schedule = Self {
+            first_start: first.start,
+            first_end: end,
+            last_end: end,
+        };
+        for timing in timings {
+            // Siblings often transition together on one clock.
+            if timing.start == first.start && timing.duration == first.duration {
+                continue;
+            }
+            let end = timing.end();
+            schedule.first_start = schedule.first_start.min(timing.start);
+            schedule.first_end = schedule.first_end.min(end);
+            schedule.last_end = schedule.last_end.max(end);
+        }
+        Some(schedule)
+    }
 }
 
 impl SlotTable {
@@ -92,6 +128,7 @@ impl SlotTable {
         debug_assert!(animations.is_empty() || animations.len() == entries.len());
         Self {
             revision: SlotRevision::next(),
+            schedule: SlotSchedule::from_animations(&animations),
             entries,
             affines,
             animations,
@@ -106,6 +143,7 @@ impl SlotTable {
         animations: &[Option<SlotAnimation>],
     ) {
         self.revision = SlotRevision::next();
+        self.schedule = SlotSchedule::from_animations(animations);
         entries.clone_into(&mut self.entries);
         affines.clone_into(&mut self.affines);
         animations.clone_into(&mut self.animations);
@@ -178,17 +216,24 @@ impl SlotTable {
     /// When the last animation of the table ends, if any animates.
     #[must_use]
     pub fn animations_end(&self) -> Option<Instant> {
-        self.animations
-            .iter()
-            .flatten()
-            .map(|animation| animation.timing.end())
-            .max()
+        self.schedule.map(|schedule| schedule.last_end)
     }
 
     /// Next useful presentation for an independently driven scene. Sleep
     /// through gaps, but never skip an endpoint (including a delayed jump).
     #[must_use]
     pub fn next_animation_tick(&self, now: Instant, cadence: Duration) -> Option<Instant> {
+        let schedule = self.schedule?;
+        if now >= schedule.last_end {
+            return None;
+        }
+        // Before any animation ends, the next tick is the earlier of
+        // the first clock's cadence and any clock's endpoint. Only
+        // staggered endings ever need to search the remaining clocks.
+        if now < schedule.first_end {
+            let start = now.max(schedule.first_start);
+            return Some(start + cadence.min(schedule.first_end.saturating_duration_since(start)));
+        }
         self.animations
             .iter()
             .flatten()
