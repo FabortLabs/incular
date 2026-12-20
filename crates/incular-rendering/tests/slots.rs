@@ -107,9 +107,12 @@ fn a_held_table_keeps_its_entries_when_a_later_move_reuses_storage() {
     drop(fifteen);
     let twenty_five = list.scroll_to(25.);
     let thirty = list.scroll_to(30.);
-    assert_eq!((at(&twenty), at(&twenty_five), at(&thirty)), (-10., -15., -20.));
-    let revisions = [&twenty, &twenty_five, &thirty]
-        .map(|list| list.slot_table().expect("table").revision());
+    assert_eq!(
+        (at(&twenty), at(&twenty_five), at(&thirty)),
+        (-10., -15., -20.)
+    );
+    let revisions =
+        [&twenty, &twenty_five, &thirty].map(|list| list.slot_table().expect("table").revision());
     assert_ne!(revisions[0], revisions[1]);
     assert_ne!(revisions[1], revisions[2]);
     assert_ne!(revisions[0], revisions[2]);
