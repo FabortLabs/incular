@@ -79,6 +79,53 @@ fn list(commands: impl IntoIterator<Item = PaintCommand>) -> DisplayList {
 }
 
 #[test]
+fn replacing_a_picture_rechecks_destination_reads_before_slot_replay() {
+    let Some(mut gpu) = renderer(40, 32) else {
+        return;
+    };
+    let mut tree = LayerTree::new();
+    let bounds = rect(0., 0., 4., 4.);
+    let plain = || list([fill(bounds, Color::WHITE)]);
+    let background = tree.create_picture(plain(), bounds);
+    let marker = tree.create_picture(plain(), bounds);
+    let pan = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(pan, vec![marker]);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![background, pan]);
+    tree.set_root(root);
+    let move_to = |tree: &mut LayerTree, x| {
+        tree.update_transform(pan, Transform::translation(Offset::new(x, 0.)));
+        tree.flatten()
+    };
+    let _ = move_to(&mut tree, 8.);
+    let _ = frame(&mut gpu, &move_to(&mut tree, 10.));
+    let _ = frame(&mut gpu, &move_to(&mut tree, 12.));
+    let replays = gpu.counters().slot_table_frames;
+    assert!(replays > 0);
+    tree.update_picture(
+        background,
+        list([
+            fill(bounds, Color::WHITE),
+            PaintCommand::PushBlend {
+                layer: LayerId::canvas_group(0),
+                mode: BlendMode::Multiply,
+                generation: 1,
+                bounds,
+            },
+            fill(bounds, Color::rgba(0, 0, 255, 255)),
+            PaintCommand::PopEffect,
+        ]),
+        bounds,
+    );
+    for x in [14, 16] {
+        let pixels = frame(&mut gpu, &move_to(&mut tree, x as f32));
+        assert_eq!(pixel(&pixels, 1, 1), BLUE);
+        assert_eq!(pixel(&pixels, x + 1, 1), WHITE);
+        assert_eq!(gpu.counters().slot_table_frames, replays);
+    }
+}
+
+#[test]
 fn an_active_backdrop_reads_the_whole_window_only_without_a_finite_clip() {
     let Some(mut renderer) = renderer(40, 32) else {
         return;

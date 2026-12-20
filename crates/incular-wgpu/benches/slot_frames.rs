@@ -1,0 +1,59 @@
+//! Redraw a retained chart while only its placement changes.
+use criterion::{Criterion, criterion_group, criterion_main};
+use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_platform::PhysicalSize;
+use incular_rendering::{Canvas, DisplayList, LayerTree};
+use incular_wgpu::{FrameOutcome, WgpuRenderer};
+
+fn chart(side: u32) -> [DisplayList; 2] {
+    let mut tree = LayerTree::new();
+    let mut canvas = Canvas::default();
+    for y in 0..side {
+        for x in 0..side {
+            canvas.rect(
+                Rect::from_origin_size(Offset::new(x as f32, y as f32), Size::new(1., 1.)),
+                Color::rgba(x as u8, y as u8, 160, 255),
+            );
+        }
+    }
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(side as f32, side as f32));
+    let picture = tree.create_picture(canvas.finish(), bounds);
+    let pan = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(pan, vec![picture]);
+    tree.set_root(pan);
+    let mut place = |x| {
+        tree.update_transform(pan, Transform::translation(Offset::new(x, 0.)));
+        tree.flatten()
+    };
+    let _ = place(1.);
+    let scenes = [place(2.), place(3.)];
+    assert_eq!(scenes[0].revision(), scenes[1].revision());
+    scenes
+}
+
+fn slot_frames(c: &mut Criterion) {
+    let Ok(mut gpu) = pollster::block_on(WgpuRenderer::new_headless()) else {
+        eprintln!("No GPU renderer available for slot frames");
+        return;
+    };
+    for side in [16, 128, 256] {
+        let scenes = chart(side);
+        gpu.resize(PhysicalSize::new(side + 4, side));
+        gpu.render(&scenes[0], 1.).unwrap();
+        let before = gpu.counters().slot_table_frames;
+        gpu.render(&scenes[1], 1.).unwrap();
+        assert_eq!(gpu.counters().slot_table_frames, before + 1);
+        let mut i = 1;
+        c.bench_function(&format!("slot_frames/chart_{}", side * side), |b| {
+            b.iter(|| {
+                i ^= 1;
+                assert!(matches!(
+                    gpu.render(&scenes[i], 1.).unwrap(),
+                    FrameOutcome::Presented(_)
+                ));
+            });
+        });
+    }
+}
+criterion_group!(benches, slot_frames);
+criterion_main!(benches);

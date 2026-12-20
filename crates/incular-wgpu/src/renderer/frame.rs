@@ -877,7 +877,19 @@ impl WgpuRenderer {
         }
         // Until this frame presents, the surface's contents are not known.
         self.presented_scene = None;
-        let promote_destination = commands_have_destination_blend(list.commands());
+        let lowered = LoweredScene {
+            revision: list.revision(),
+            scale,
+            width: self.config.width,
+            height: self.config.height,
+            textures: self.shared.texture_eviction_revision(),
+        };
+        // Only ordinary window passes retain a lowering. Its immutable
+        // commands were already checked, including all nested pictures.
+        // Reinstall the key only after the frame succeeds.
+        let same_lowering = self.slots.key.take() == Some(lowered);
+        let promote_destination =
+            !same_lowering && commands_have_destination_blend(list.commands());
         let (target_origin, target_width, target_height) =
             if promote_destination && self.background_color.alpha == 0 {
                 destination_composition_scope(list, scale, self.config.width, self.config.height)
@@ -890,16 +902,7 @@ impl WgpuRenderer {
         let prepare_started = incular_core::time::Instant::now();
         // The scene only moved or faded slots since the last lowering: draw
         // its batches again with a new slot table.
-        let lowered = LoweredScene {
-            revision: list.revision(),
-            scale,
-            width: self.config.width,
-            height: self.config.height,
-            textures: self.shared.texture_eviction_revision(),
-        };
-        let reuse = !promote_destination
-            && self.slots.key == Some(lowered)
-            && self.slots.prepare(slots, scale, prepare_started);
+        let reuse = same_lowering && self.slots.prepare(slots, scale, prepare_started);
         let batches = if reuse {
             self.counters.slot_table_frames += 1;
             std::mem::take(&mut self.slots.batches)
@@ -1188,6 +1191,7 @@ impl WgpuRenderer {
         // Keep the batches while a later frame could redraw them with only
         // the slot table changed.
         if scene.is_some()
+            && !promote_destination
             && !has_destination_blend
             && !reconfigure_after_present
             && self.slots.lowered.len() > 1
