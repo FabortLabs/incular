@@ -4037,6 +4037,9 @@ impl LayerTree {
             } => {
                 let Some(world) = world_transform.try_transform_rect_bbox(bounds) else {
                     self.diagnostics.layers_culled += 1;
+                    if !self.slots.is_empty() {
+                        self.slots.note_unplaced();
+                    }
                     return;
                 };
                 if let Some(active) = clip
