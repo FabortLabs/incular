@@ -447,6 +447,44 @@ fn an_animation_inside_an_isolated_group_is_refused() {
 }
 
 #[test]
+fn a_parent_move_updates_every_descendant_and_preserves_a_sibling_animation() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let group = tree.create_transform(Transform::IDENTITY);
+    let [first, second, sibling] = [0, 1, 2].map(|i| {
+        let picture = row_picture(&mut tree, i);
+        let row = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(row, vec![picture]);
+        row
+    });
+    tree.set_children(group, vec![first, second]);
+    tree.set_children(root, vec![group, sibling]);
+    tree.set_root(root);
+    for y in [1., 2.] {
+        for id in [group, first, second, sibling] {
+            tree.update_transform(id, scrolled(y));
+        }
+        let _ = tree.flatten();
+    }
+    let start = Instant::now() + Duration::from_secs(60);
+    assert!(tree.animate_transform(sibling, scrolled(12.), timing(start, 200)));
+    let before = tree.flatten();
+    tree.update_transform(second, scrolled(5.));
+    tree.update_transform(group, scrolled(9.));
+    let after = tree.flatten();
+    assert_eq!(before.revision(), after.revision());
+    let slots = after.slot_table().unwrap();
+    assert_eq!(slots.entry(1).offset.y, -7.);
+    assert_eq!(slots.entry(2).offset.y, -7.);
+    assert_eq!(slots.entry(3).offset.y, -10.);
+    assert_eq!(
+        slots.animation(4),
+        before.slot_table().unwrap().animation(4)
+    );
+    assert_eq!(slots.animation(4).unwrap().end.offset.y, -10.);
+}
+
+#[test]
 fn a_nested_slot_follows_its_parents_animation() {
     let mut list = List::new();
     let slide = list.tree.create_transform(Transform::IDENTITY);

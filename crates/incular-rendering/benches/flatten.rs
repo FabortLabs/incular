@@ -1,8 +1,10 @@
-//! Cost of flattening a retained layer tree after one change: a scrolled
-//! list behind a clip, and a screen of cards under nested effect layers.
+//! Flattening retained scenes after repaints, scrolling, or moving layers.
 use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
+use incular_core::time::{Duration, Instant};
 use incular_core::{Color, Offset, Rect, Size, Transform};
-use incular_rendering::{DisplayList, DropShadowEffect, LayerId, LayerTree, PaintCommand, RRect};
+use incular_rendering::{
+    DisplayList, DropShadowEffect, LayerId, LayerTree, PaintCommand, RRect, SlotTiming,
+};
 
 fn row_rect() -> Rect {
     Rect::from_origin_size(Offset::ZERO, Size::new(400., 40.))
@@ -160,5 +162,63 @@ fn bench(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench);
+fn moving_rows(count: usize) -> (LayerTree, Vec<LayerId>) {
+    let mut tree = LayerTree::new();
+    let rows: Vec<_> = (0..count)
+        .map(|i| {
+            let content = tree.create_picture(picture(i as u8), row_rect());
+            let row = tree.create_transform(Transform::IDENTITY);
+            tree.set_children(row, vec![content]);
+            row
+        })
+        .collect();
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, rows.clone());
+    tree.set_root(root);
+    for x in [1., 2.] {
+        for (i, &row) in rows.iter().enumerate() {
+            tree.update_transform(row, Transform::translation(Offset::new(x, i as f32 * 40.)));
+        }
+        let _ = tree.flatten();
+    }
+    assert_eq!(
+        tree.flatten().slot_table().unwrap().entries().len(),
+        count + 1
+    );
+    (tree, rows)
+}
+
+fn slots(c: &mut Criterion) {
+    let mut group = c.benchmark_group("slots");
+    for (count, moving, animate) in [
+        (1, 1, false),
+        (200, 1, false),
+        (32, 32, false),
+        (200, 200, false),
+        (200, 200, true),
+    ] {
+        let (mut tree, rows) = moving_rows(count);
+        let mut x = 0.;
+        let mode = if animate { "retarget" } else { "move" };
+        group.bench_function(format!("{mode}_{moving}_of_{count}"), |b| {
+            b.iter(|| {
+                x = 1. - x;
+                let timing =
+                    animate.then(|| SlotTiming::linear(Instant::now(), Duration::from_millis(300)));
+                for (i, &row) in rows[..moving].iter().enumerate() {
+                    let transform = Transform::translation(Offset::new(x, i as f32 * 40.));
+                    if let Some(timing) = timing {
+                        assert!(tree.animate_transform(row, transform, timing));
+                    } else {
+                        tree.update_transform(row, transform);
+                    }
+                }
+                tree.flatten()
+            });
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, slots);
 criterion_main!(benches);

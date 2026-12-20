@@ -143,6 +143,9 @@ pub(super) struct Slots {
     affines: Vec<Option<Transform>>,
     /// Animations of the published table, parallel to `records`.
     animations: Vec<Option<SlotAnimation>>,
+    /// Earliest possible end of a running animation. Retargeting can
+    /// leave an earlier deadline here, causing one extra full refresh.
+    next_expiry: Option<Instant>,
     /// Whether `entries` changed since the table was last published.
     dirty: bool,
     /// The published table, shared by every list handed out for it.
@@ -622,7 +625,8 @@ impl LayerTree {
             // Promoted now, or the scene is recorded again anyway.
             return false;
         }
-        self.refresh_slot_entries()
+        let index = state.index as usize;
+        self.refresh_slot_entries(Some(index))
     }
 
     /// What `id` shows at `now`: its own value, or where its running
@@ -763,28 +767,35 @@ impl LayerTree {
             .max()
     }
 
-    /// Recomputes every published entry and animation from the layers'
-    /// current values. Returns false when some slot can no longer be
+    /// Refreshes the changed slot and its descendants, or the whole table
+    /// after recording or animation expiry. Returns false when a slot cannot be
     /// described by the published scene. A slot animation the scene cannot
     /// carry, or that ended, is dropped: the slot shows its end value.
-    fn refresh_slot_entries(&mut self) -> bool {
-        let records = std::mem::take(&mut self.slots.records);
+    fn refresh_slot_entries(&mut self, changed: Option<usize>) -> bool {
         let now = Instant::now();
-        self.slots.animations.clear();
-        self.slots.animations.resize(records.len(), None);
-        let mut fits = true;
-        for (index, record) in records.iter().enumerate().skip(1) {
+        let first = if let Some(index) = changed
+            && self.slots.next_expiry.is_none_or(|end| end > now)
+        {
+            index
+        } else {
+            self.slots.next_expiry = None;
+            0
+        };
+        // Recording visits parents before their descendants in depth-first
+        // order. The first parent outside this range starts another subtree.
+        for (index, record) in self.slots.records.iter().enumerate().skip(first.max(1)) {
+            if index != first && (record.parent as usize) < first {
+                break;
+            }
             let Some((layer, state)) = record
                 .layer
                 .and_then(|layer| Some((layer, self.slots.states.get(&layer)?)))
                 .filter(|(_, state)| !state.pinned)
             else {
-                fits = false;
-                break;
+                return false;
             };
             let Some(active_index) = state.active else {
-                fits = false;
-                break;
+                return false;
             };
             let active = self.slots.active.get(active_index);
             let kind = self.layers.get(layer.0).map(|layer| &layer.kind);
@@ -794,10 +805,7 @@ impl LayerTree {
                     sampling: None,
                 }) => Recorded::Transform(*transform),
                 Some(LayerKind::Opacity { alpha }) => Recorded::Alpha(*alpha),
-                _ => {
-                    fits = false;
-                    break;
-                }
+                _ => return false,
             };
             let parent = record.parent as usize;
             let parent_affine = self.slots.affines[parent]
@@ -826,8 +834,7 @@ impl LayerTree {
                 }
             };
             let Some((end, affine)) = change(current) else {
-                fits = false;
-                break;
+                return false;
             };
             let own = active
                 .animation
@@ -841,10 +848,13 @@ impl LayerTree {
                 slot = compose(parent, inherited, end, None);
             }
             if !record_fits(&self.slots, record, slot) {
-                fits = false;
-                break;
+                return false;
             }
-            if own.is_none() && active.animation.is_some() {
+            if let Some((_, timing)) = own {
+                let end = timing.end();
+                self.slots.next_expiry =
+                    Some(self.slots.next_expiry.map_or(end, |old| old.min(end)));
+            } else if active.animation.is_some() {
                 self.slots.active.get_mut(active_index).animation = None;
             }
             self.slots.affines[index] = affine.map(|delta| {
@@ -864,11 +874,8 @@ impl LayerTree {
             self.slots.entries[index] = slot.0;
             self.slots.animations[index] = slot.1;
         }
-        self.slots.records = records;
-        if fits {
-            self.slots.dirty = true;
-        }
-        fits
+        self.slots.dirty = true;
+        true
     }
 
     /// Whether the next recording can carry an animation of `id`: it may
@@ -1094,6 +1101,7 @@ impl LayerTree {
         self.slots.affines.clear();
         self.slots.affines.push(None);
         self.slots.animations.clear();
+        self.slots.next_expiry = None;
         self.slots.animations.push(None);
         self.slots.records.push(SlotRecord {
             layer: None,
@@ -1132,7 +1140,7 @@ impl LayerTree {
             .any(|index| self.slots.active.get(index).animation.is_some())
         {
             // Recorded at their end values: animations start elsewhere.
-            self.refresh_slot_entries();
+            self.refresh_slot_entries(None);
         }
         self.place_slot_pictures();
     }
