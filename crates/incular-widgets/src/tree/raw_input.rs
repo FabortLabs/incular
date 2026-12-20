@@ -1025,7 +1025,8 @@ impl WidgetTree {
     }
 
     pub(super) fn listener_ids(&self, elements: &[ElementId]) -> Vec<ElementId> {
-        let mut out = Vec::with_capacity(elements.len());
+        // Most hit paths hold no Listener; allocate only for one that does.
+        let mut out = Vec::new();
         for &id in elements {
             if !out.contains(&id)
                 && matches!(self.raw_input_kind(id), Some(RawInputKind::Listener { .. }))
@@ -1100,32 +1101,24 @@ impl WidgetTree {
             PointerPhase::Cancel => |callbacks| &callbacks.on_pointer_cancel,
             PointerPhase::Enter | PointerPhase::Exit => return,
         };
-        let callbacks = route
-            .into_iter()
-            .flat_map(|route| &route.listeners)
-            .filter_map(|entry| {
-                Some((
-                    self.listener_delivery(entry.element, pick)?,
-                    entry.world_to_local.clone(),
-                ))
-            })
-            .collect::<Vec<_>>();
-        for (callback, transform) in callbacks {
-            callback.deliver(event, transform);
+        // Callbacks cannot reach the tree, so deliver while walking the
+        // route instead of collecting the deliveries for every move first.
+        for entry in route.into_iter().flat_map(|route| &route.listeners) {
+            if let Some(callback) = self.listener_delivery(entry.element, pick) {
+                callback.deliver(event, entry.world_to_local.clone());
+            }
         }
         if hover_event {
-            let hovers = self
-                .listener_ids(hit)
-                .into_iter()
-                .filter_map(|id| {
-                    Some((
-                        self.listener_delivery(id, |callbacks| &callbacks.on_pointer_hover)?,
-                        self.listener_hit_transform(id),
-                    ))
-                })
-                .collect::<Vec<_>>();
-            for (callback, transform) in hovers {
-                callback.deliver(event, transform);
+            for (index, &id) in hit.iter().enumerate() {
+                // The first occurrence of a listener on the path delivers.
+                if hit[..index].contains(&id) {
+                    continue;
+                }
+                if let Some(callback) =
+                    self.listener_delivery(id, |callbacks| &callbacks.on_pointer_hover)
+                {
+                    callback.deliver(event, self.listener_hit_transform(id));
+                }
             }
         }
     }
@@ -1259,7 +1252,9 @@ impl WidgetTree {
         // Mouse regions enter the hover sets directly; focus behaviors
         // join through their hovered descendants so nested detectors all
         // track without a second hover map.
-        let mut next = Vec::new();
+        // The list the previous move replaced, emptied, so a steady hover
+        // swaps two buffers instead of allocating one per move.
+        let mut next = std::mem::take(&mut self.input.spare_mouse_hover);
         if event.phase != PointerPhase::Exit {
             next.extend(hit.mouse_hits().filter_map(|hit| {
                 let (element, span) = match hit {
@@ -1290,12 +1285,12 @@ impl WidgetTree {
                 }
             }
         }
-        let previous = if next.is_empty() {
-            self.input.mouse_hover.remove(&key)
+        let (previous, unused) = if next.is_empty() {
+            (self.input.mouse_hover.remove(&key), Some(next))
         } else {
-            self.input.mouse_hover.insert(key, next)
-        }
-        .unwrap_or_default();
+            (self.input.mouse_hover.insert(key, next), None)
+        };
+        let mut previous = previous.or(unused).unwrap_or_default();
         let next = self
             .input
             .mouse_hover
@@ -1348,19 +1343,20 @@ impl WidgetTree {
             behavior.mouse_enter();
         }
         if send_hover && event.phase == PointerPhase::Move && event.buttons == 0 {
-            let hover_callbacks = next
-                .iter()
-                .filter(|entry| entry.span.is_none())
-                .filter_map(|entry| {
-                    self.mouse_region_config(entry.element)
-                        .and_then(|(callbacks, ..)| callbacks.on_hover)
-                        .map(|callback| (callback, entry.world_to_local.as_ref()))
-                })
-                .collect::<Vec<_>>();
-            for (callback, transform) in hover_callbacks {
-                callback(localize_with_transform(transform, event));
+            for entry in next.iter().filter(|entry| entry.span.is_none()) {
+                if let Some(callback) = self
+                    .mouse_region_config(entry.element)
+                    .and_then(|(callbacks, ..)| callbacks.on_hover)
+                {
+                    callback(localize_with_transform(
+                        entry.world_to_local.as_ref(),
+                        event,
+                    ));
+                }
             }
         }
+        previous.clear();
+        self.input.spare_mouse_hover = previous;
     }
 
     fn tap_region_registrations(&self, surface: ElementId) -> Vec<TapRegistration<'_>> {

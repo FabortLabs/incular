@@ -99,6 +99,10 @@ name = "retained_heap"
 harness = false
 
 [[bench]]
+name = "pointer_allocations"
+harness = false
+
+[[bench]]
 name = "hit_test"
 harness = false
 
