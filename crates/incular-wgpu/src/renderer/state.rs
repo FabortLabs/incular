@@ -227,6 +227,10 @@ pub struct WgpuRenderer {
     /// shadow covers every pass, even when the pass boundaries move.
     pub(super) instance_uploaded: [Vec<u8>; 6],
     pub(super) instance_uploaded_to: [Option<wgpu::Buffer>; 6],
+    /// Lengths of the retained window batches' streams at buffer offset
+    /// zero. Lives outside SlotFrame because layer captures temporarily
+    /// replace that frame but write to the same buffers.
+    pub(super) retained_instance_bytes: Option<[u64; 6]>,
     /// Where each stream's next upload goes, and the buffer that offset is
     /// in. Recorded passes are submitted together at the end of a frame
     /// and queue writes land before the submission, so every upload of a
@@ -649,6 +653,7 @@ impl WgpuRenderer {
             instance_gpu_last: [0; 6],
             instance_uploaded: Default::default(),
             instance_uploaded_to: Default::default(),
+            retained_instance_bytes: None,
             instance_cursor: Default::default(),
             commands: Default::default(),
             graph: Default::default(),

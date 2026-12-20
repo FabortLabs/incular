@@ -207,6 +207,9 @@ impl WgpuRenderer {
     /// needs a single submission. `data` comes back empty when it became
     /// the record of what the buffer holds from its start.
     fn append_stream(&mut self, index: usize, data: &mut Vec<u8>) -> u64 {
+        // Any pass, including an independent layer capture, can replace
+        // the bytes a retained window frame would otherwise reuse.
+        self.retained_instance_bytes = None;
         let buffer = self.stream_buffer(index);
         let mut offset = match &self.instance_cursor[index] {
             (Some(held), offset) if held == buffer => *offset,
@@ -239,6 +242,29 @@ impl WgpuRenderer {
         self.instance_cursor[index] = (Some(buffer), end);
         offset
     }
+
+    /// Reuse the exact streams of the same retained batches. Buffer growth
+    /// or a memory trim can invalidate the upload without an intervening draw.
+    pub(super) fn reuse_window_instances(&mut self) -> bool {
+        let Some(lengths) = self.retained_instance_bytes else {
+            return false;
+        };
+        if lengths.iter().enumerate().any(|(index, &len)| {
+            len != 0 && self.instance_uploaded_to[index].as_ref() != Some(self.stream_buffer(index))
+        }) {
+            return false;
+        }
+        for (index, len) in lengths.into_iter().enumerate() {
+            if len != 0 {
+                // Later passes in this submission must append after these draws.
+                self.instance_cursor[index] = (self.instance_uploaded_to[index].clone(), len);
+                self.instance_gpu_peak[index] = self.instance_gpu_peak[index].max(len as usize);
+                self.counters.instance_uploads_reused += 1;
+            }
+        }
+        true
+    }
+
     /// Packs the instance streams of `batches` and uploads each after the
     /// earlier uploads of this frame. Returns where each stream starts, for
     /// [`Self::encode_batches`].

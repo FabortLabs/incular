@@ -5,6 +5,7 @@
 #![cfg(all(not(target_arch = "wasm32"), not(incular_d3d11)))]
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_platform::PhysicalSize;
 use incular_rendering::{DisplayList, LayerTree, PaintCommand};
 use incular_wgpu::WgpuRenderer;
 
@@ -99,16 +100,56 @@ fn assert_rows(name: &str, pixels: &[u8], rows: usize, shift: u8) {
     }
 }
 
-#[test]
-fn reused_instance_uploads_never_show_stale_rows() {
-    let mut gpu = match pollster::block_on(WgpuRenderer::new_headless()) {
-        Ok(renderer) => renderer,
+fn renderer() -> Option<WgpuRenderer> {
+    match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => Some(renderer),
         Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
             eprintln!("No renderer for instance upload reuse: {error}");
-            return;
+            None
         }
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    }
+}
+
+#[test]
+fn a_layer_capture_between_slot_frames_cannot_replace_window_instances() {
+    let Some(mut gpu) = renderer() else { return };
+    gpu.resize(PhysicalSize::new(WIDTH as u32, (ROW * ROWS as f32) as u32));
+    let mut tree = LayerTree::new();
+    let mut list = DisplayList::new();
+    list.push(PaintCommand::Rect {
+        rect: Rect::from_origin_size(Offset::ZERO, Size::new(30., 20.)),
+        color: Color::WHITE,
+    });
+    let picture = tree.create_picture(list, frame());
+    let pan = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(pan, vec![picture]);
+    tree.set_root(pan);
+    let mut place = |x| {
+        tree.update_transform(pan, Transform::translation(Offset::new(x, 0.)));
+        tree.flatten()
     };
+    let _ = place(1.);
+    let scenes = [place(2.), place(3.)];
+    let draw = |gpu: &mut WgpuRenderer, scene: &DisplayList| {
+        gpu.request_capture();
+        gpu.render(scene, 1.).unwrap();
+        gpu.take_capture().unwrap().unwrap().rgba8
+    };
+    let original = draw(&mut gpu, &scenes[0]);
+    let shifted = draw(&mut gpu, &scenes[1]);
+    assert_ne!(pixel(&original, 2, 5), pixel(&shifted, 2, 5));
+    let replays = gpu.counters().slot_table_frames;
+    assert!(replays > 0);
+    let _ = capture(&mut gpu, ROWS, 73);
+    assert!(draw(&mut gpu, &scenes[0]) == original);
+    assert!(draw(&mut gpu, &scenes[1]) == shifted);
+    assert_eq!(gpu.counters().slot_table_frames, replays + 2);
+}
+
+#[test]
+fn reused_instance_uploads_never_show_stale_rows() {
+    let Some(mut gpu) = renderer() else { return };
     let reused_before = gpu.counters().instance_uploads_reused;
     for (name, rows, shift) in [
         ("full", ROWS, 0),

@@ -44,15 +44,25 @@ fn slot_frames(c: &mut Criterion) {
         gpu.render(&scenes[1], 1.).unwrap();
         assert_eq!(gpu.counters().slot_table_frames, before + 1);
         let mut i = 1;
+        let mut prepare_us = 0_u64;
+        let mut frames = 0_u64;
         c.bench_function(&format!("slot_frames/chart_{}", side * side), |b| {
             b.iter(|| {
                 i ^= 1;
-                assert!(matches!(
-                    gpu.render(&scenes[i], 1.).unwrap(),
-                    FrameOutcome::Presented(_)
-                ));
+                let FrameOutcome::Presented(stats) = gpu.render(&scenes[i], 1.).unwrap() else {
+                    panic!("a changed placement must present")
+                };
+                prepare_us += u64::from(stats.prepare_us);
+                frames += 1;
             });
         });
+        if frames > 0 {
+            eprintln!(
+                "{} cells, mean CPU preparation {:.2} us",
+                side * side,
+                prepare_us as f64 / frames as f64
+            );
+        }
     }
 }
 criterion_group!(benches, slot_frames);

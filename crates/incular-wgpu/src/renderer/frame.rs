@@ -987,8 +987,24 @@ impl WgpuRenderer {
                 create_path_instance_buffer(&self.device, self.path_instance_capacity);
         }
         let frame_batches = BatchSpan::from(draws);
-        let frame_bases =
-            self.upload_instance_data(frame_batches, scale, self.target_width, self.target_height);
+        // A reused lowering changes only the slot uniforms. An enclosing
+        // stencil cache can omit different draws, so keep packing that case.
+        let frame_bases = if reuse && retained.is_none() && self.reuse_window_instances() {
+            [0; 6]
+        } else {
+            let remember = retained.is_none()
+                && self.slots.lowered.len() > 1
+                && self.instance_cursor.iter().all(|(_, end)| *end == 0);
+            let bases = self.upload_instance_data(
+                frame_batches,
+                scale,
+                self.target_width,
+                self.target_height,
+            );
+            self.retained_instance_bytes =
+                remember.then(|| self.instance_cursor.each_ref().map(|(_, end)| *end));
+            bases
+        };
         let glyph_reallocated =
             self.counters.glyph_instance_buffer_reallocations != glyph_allocations;
         self.prepare_image_bind_groups(frame_batches);
