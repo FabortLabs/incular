@@ -933,14 +933,29 @@ impl AccessKitProjection {
             self.previous.reserve(changed.len());
         }
         for (_, source) in changed {
-            let semantic = platform_semantic_node(source).into_owned();
-            self.previous.insert(
-                source.id,
-                ProjectedNode {
-                    semantic,
-                    scale_factor,
-                },
-            );
+            let semantic = platform_semantic_node(source);
+            match self.previous.entry(source.id) {
+                Entry::Vacant(entry) => {
+                    entry.insert(ProjectedNode {
+                        semantic: semantic.into_owned(),
+                        scale_factor,
+                    });
+                }
+                Entry::Occupied(mut entry) => {
+                    let old = entry.get_mut();
+                    // The first pass skipped the property comparison when
+                    // geometry changed. Keep the owned strings and buffers
+                    // on a pure scroll or scale update.
+                    if old.scale_factor != scale_factor || old.semantic.bounds != source.bounds {
+                        old.scale_factor = scale_factor;
+                        old.semantic.bounds = source.bounds;
+                        if &old.semantic == semantic.as_ref() {
+                            continue;
+                        }
+                    }
+                    old.semantic = semantic.into_owned();
+                }
+            }
         }
         self.focus = focus;
         self.synced_revision = Some(revision);

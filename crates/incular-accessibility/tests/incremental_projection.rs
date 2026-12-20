@@ -93,6 +93,24 @@ fn desktop_scroll_after_reuse_preserves_native_order_and_counts_bounds_once() {
 }
 
 #[test]
+fn moving_a_node_also_retains_simultaneous_property_changes() {
+    let mut tree = SemanticsTree::new();
+    let id = tree.insert(node("before", vec![]));
+    tree.set_root(Some(id));
+    let mut desktop = AccessKitProjection::new();
+    desktop.sync(&tree, 1.).unwrap();
+    let mut moved = node("after", vec![]);
+    moved.bounds = Rect::default();
+    tree.update(id, moved.clone());
+    desktop.sync(&tree, 1.).unwrap();
+    // Reverting just the label must differ from the retained snapshot.
+    moved.label = Some("before".into());
+    tree.update(id, moved);
+    assert_eq!(published(desktop.sync(&tree, 1.).unwrap()), 1);
+    assert_eq!(desktop.diagnostics().bounds_updates, 1);
+}
+
+#[test]
 fn projections_retire_only_missing_published_ids_even_after_history_overflow() {
     let (mut tree, root, leaves) = wide_tree();
     let mut desktop = AccessKitProjection::new();
