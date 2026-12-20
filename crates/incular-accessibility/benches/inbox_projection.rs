@@ -1,5 +1,4 @@
-//! Projecting an inbox's semantic nodes into the accessibility tree when one
-//! row changed and when nothing changed.
+//! Initial and incremental publication of an inbox's accessibility tree.
 use criterion::{Criterion, criterion_group, criterion_main};
 use incular_accessibility::*;
 use incular_core::{ArenaId, Offset, Rect, Size};
@@ -25,6 +24,12 @@ fn bench(c: &mut Criterion) {
         .collect();
     let root = tree.insert(node("inbox", leaves.clone()));
     tree.set_root(Some(root));
+    c.bench_function("inbox/desktop_initial", |b| {
+        b.iter(|| AccessKitProjection::new().sync(&tree, 1.).unwrap())
+    });
+    c.bench_function("inbox/mobile_initial", |b| {
+        b.iter(|| MobileAccessibilityProjection::new().sync(&tree).unwrap())
+    });
     let mut projection = AccessKitProjection::new();
     projection.sync(&tree, 1.).unwrap();
     c.bench_function("inbox/one_changed", |b| {

@@ -20,6 +20,18 @@ pub use incular_semantics::*;
 
 const HOST_NODE_ID: NodeId = NodeId(0);
 
+// The two ID maps are inverses. On reactivation they can already contain
+// most or all of the tree, and reserve takes an additional count.
+fn reserve_native_ids<N: Eq + std::hash::Hash>(
+    tree_len: usize,
+    forward: &mut HashMap<SemanticNodeId, N>,
+    reverse: &mut HashMap<N, SemanticNodeId>,
+) {
+    let additional = tree_len.saturating_sub(forward.len());
+    forward.reserve(additional);
+    reverse.reserve(additional);
+}
+
 thread_local! {
     // The window keeps its retained nodes while a zero-area surface cannot
     // expose them. Share the empty projection input on this UI thread.
@@ -265,7 +277,14 @@ impl MobileAccessibilityProjection {
             Source(&'a SemanticNode),
             Filtered(Box<SemanticNode>),
         }
-        let mut changed = Vec::new();
+        let mut changed = Vec::with_capacity(if full { tree.len() } else { 0 });
+        if full {
+            reserve_native_ids(
+                tree.len(),
+                &mut self.semantic_to_native,
+                &mut self.native_to_semantic,
+            );
+        }
         for (id, node) in tree.changed_since(since) {
             let Some(native_id) = self.ensure_native_id(id) else {
                 self.active = false;
@@ -305,11 +324,13 @@ impl MobileAccessibilityProjection {
         }
 
         let mut nodes = Vec::with_capacity(changed.len());
-        let mut events = Vec::new();
+        // Full publication emits one ContentChanged event per node.
+        let mut events = Vec::with_capacity(if full { changed.len() } else { 0 });
         // Reclaim old slots before inserting replacements. Keep native
         // mappings until all child lists have been resolved.
         if full {
             self.previous.clear();
+            self.previous.reserve(changed.len());
         } else {
             for id in &removed {
                 self.previous.remove(id);
@@ -776,7 +797,14 @@ impl AccessKitProjection {
         } else {
             self.synced_revision.unwrap_or(0)
         };
-        let mut changed = Vec::new();
+        let mut changed = Vec::with_capacity(if full { tree.len() } else { 0 });
+        if full {
+            reserve_native_ids(
+                tree.len(),
+                &mut self.semantic_to_native,
+                &mut self.native_to_semantic,
+            );
+        }
         for (id, semantic) in tree.changed_since(since) {
             if !self.ensure_native_id(id) {
                 self.force_full_update = true;
@@ -895,6 +923,7 @@ impl AccessKitProjection {
         }
         if full {
             self.previous.clear();
+            self.previous.reserve(changed.len());
         }
         for id in changed {
             let semantic = platform_semantic_node(tree.node(id).expect("changed node is current"))
