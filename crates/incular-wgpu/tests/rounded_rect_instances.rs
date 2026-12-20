@@ -385,6 +385,84 @@ fn gradient_tiles() -> DisplayList {
 }
 
 #[test]
+fn animated_culling_keeps_the_whole_motion_and_allows_curve_overshoot() {
+    use incular_core::time::{Duration, Instant};
+    use incular_rendering::{LayerTree, SlotCurve, SlotTiming};
+    let Some(mut gpu) = renderer("animated culling") else {
+        return;
+    };
+    let mut picture = DisplayList::new();
+    for y in [-100., 10., 275., 320.] {
+        picture.push(PaintCommand::RRect {
+            rrect: RRect::uniform(
+                Rect::from_origin_size(Offset::new(4., y), Size::new(10., 10.)),
+                2.,
+            ),
+            brush: Brush::Solid(Color::WHITE),
+        });
+    }
+    let expected = render(&mut gpu, &picture, 1.);
+    for (curve, skipped) in [
+        (SlotCurve::Linear, 2),
+        (
+            SlotCurve::Cubic {
+                x1: 0.2,
+                y1: 0.,
+                x2: 0.8,
+                y2: 1.,
+            },
+            2,
+        ),
+        (
+            SlotCurve::Cubic {
+                x1: 0.2,
+                y1: 3.,
+                x2: 0.8,
+                y2: 3.,
+            },
+            0,
+        ),
+    ] {
+        let mut tree = LayerTree::new();
+        let bounds = Rect::from_origin_size(Offset::new(0., -100.), Size::new(20., 430.));
+        let content = tree.create_picture(picture.clone(), bounds);
+        let moving = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(moving, vec![content]);
+        tree.set_root(moving);
+        let timing = SlotTiming {
+            start: Instant::now() + Duration::from_secs(60),
+            duration: Duration::from_secs(1),
+            curve,
+        };
+        assert!(tree.animate_transform(
+            moving,
+            Transform::translation(Offset::new(0., -32.)),
+            timing
+        ));
+        let scene = tree.flatten();
+        assert!(render(&mut gpu, &scene, 1.) == expected);
+        for _ in 0..2 {
+            let before = gpu.counters().slot_instances_skipped;
+            assert!(render(&mut gpu, &scene, 1.) == expected);
+            // The row at y=275 only reaches the viewport near the end.
+            assert_eq!(gpu.counters().slot_instances_skipped - before, skipped);
+        }
+        // Retargeting brings the last row into view too.
+        assert!(tree.animate_transform(
+            moving,
+            Transform::translation(Offset::new(0., -128.)),
+            timing
+        ));
+        let before = gpu.counters().slot_instances_skipped;
+        assert!(render(&mut gpu, &tree.flatten(), 1.) == expected);
+        assert_eq!(
+            gpu.counters().slot_instances_skipped - before,
+            skipped.min(1)
+        );
+    }
+}
+
+#[test]
 fn moving_gradients_only_upload_the_slot_and_match_fresh_lowering() {
     use incular_rendering::LayerTree;
     let Some(mut gpu) = renderer("moving gradients") else {

@@ -486,8 +486,11 @@ trims a glyph or rectangle batch to the instances between the first and the
 last that the table places within the batch's scissor
 (`GpuCounters::slot_instances_skipped` counts the rest). Instances follow
 the content's layout, so the trimmed ends are nearly everything outside the
-clip, and finding them tests only the instances skipped. Instances of a
-slot that animates on the GPU are always drawn.
+clip, and finding them tests only the instances skipped. During animation
+replay, a translation can skip instances whose entire motion stays outside
+the scissor. The renderer caches the resulting range for each retained
+batch until its scissor, slot revision or recording changes. Affine motion
+and cubic curves that may overshoot keep the full draw.
 
 On adapters with native multi-draw and nonzero indirect first instances,
 large sparse pixel-snapped text runs can also skip **interior** holes.

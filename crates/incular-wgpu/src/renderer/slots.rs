@@ -13,7 +13,7 @@ use super::*;
 use crate::d3d11 as wgpu;
 use crate::pipelines::{GpuSlot, SLOT_TABLE_SLOTS};
 use incular_core::time::{Duration, Instant};
-use incular_painting::{SceneRevision, SlotCurve, SlotEntry, SlotTable};
+use incular_painting::{SceneRevision, SlotCurve, SlotEntry, SlotRevision, SlotTable};
 
 #[cfg(incular_d3d11)]
 const MAX_PLACEMENTS: usize = SLOT_TABLE_SLOTS;
@@ -176,6 +176,10 @@ pub(super) struct SlotFrame {
     pub(super) batches: Vec<DrawBatch>,
     /// What those batches show.
     pub(super) key: Option<LoweredScene>,
+    /// Swept ranges are valid only while replaying the same immutable
+    /// batches with the same animation endpoints and scissor.
+    replay_revision: Option<SlotRevision>,
+    replay_ranges: HashMap<usize, ([u32; 4], std::ops::Range<u32>)>,
     /// Origin of the animation times the table holds, while one runs.
     epoch: Option<Instant>,
     /// Lowering bakes every slot where the table has it, and stamps no
@@ -200,6 +204,8 @@ impl SlotFrame {
     /// the table has them then, and every slot allows anything until a draw
     /// narrows it.
     pub(super) fn begin_lowering(&mut self, table: Option<&SlotTable>, now: Instant) {
+        self.replay_revision = None;
+        self.replay_ranges.clear();
         self.lowered.clear();
         self.affines.clear();
         self.placements.clear();
@@ -321,6 +327,11 @@ impl SlotFrame {
             self.next.push(gpu);
         }
         self.stamp_time(now);
+        let revision = self.epoch.and_then(|_| table.map(SlotTable::revision));
+        if revision != self.replay_revision {
+            self.replay_revision = revision;
+            self.replay_ranges.clear();
+        }
         true
     }
 
@@ -376,10 +387,19 @@ impl SlotFrame {
     /// runs outside the scissor at either end of a batch skips nearly all
     /// of them, at a cost of one bounds test per skipped instance.
     pub(super) fn reaching<T: SlotPlaced>(
-        &self,
+        &mut self,
         instances: &[T],
         scissor: [u32; 4],
     ) -> std::ops::Range<u32> {
+        // Each retained batch owns its nonempty instance Vec. Its storage
+        // stays put until the next lowering, which clears the cache.
+        let key = instances.as_ptr().addr();
+        if self.replay_revision.is_some()
+            && let Some((clip, range)) = self.replay_ranges.get(&key)
+            && *clip == scissor
+        {
+            return range.clone();
+        }
         let [x, y, width, height] = scissor.map(|value| value as f32);
         let reaches = |instance: &T| {
             // Recorded bounds cannot reject an affine draw: scale can
@@ -390,8 +410,7 @@ impl SlotFrame {
             let Some(slot) = self.next.get(instance.slot() as usize) else {
                 return true;
             };
-            // An animating slot moves along its curve on the GPU.
-            if slot.now[3] != 0. {
+            if slot.now[3] != 0. && self.replay_revision.is_none() {
                 return true;
             }
             let Some(bounds @ [left, top, right, bottom]) = instance.device_bounds() else {
@@ -401,6 +420,24 @@ impl SlotFrame {
                 return true;
             }
             let [dx, dy] = [slot.now[0], slot.now[1]];
+            if slot.now[3] != 0. {
+                // A linear move and a cubic whose control ordinates stay
+                // in [0, 1] cannot overshoot. Test the entire swept box,
+                // including motion that crosses the clip between endpoints.
+                let [ex, ey, _, curve] = slot.end;
+                if slot.now[3] != 1.
+                    || (curve != 0.
+                        && (!(0.0..=1.0).contains(&slot.curve[1])
+                            || !(0.0..=1.0).contains(&slot.curve[3])))
+                    || ![dx, dy, ex, ey].iter().all(|value| value.is_finite())
+                {
+                    return true;
+                }
+                return left + dx.min(ex) < x + width + REACH_MARGIN
+                    && right + dx.max(ex) > x - REACH_MARGIN
+                    && top + dy.min(ey) < y + height + REACH_MARGIN
+                    && bottom + dy.max(ey) > y - REACH_MARGIN;
+            }
             left + dx < x + width + REACH_MARGIN
                 && right + dx > x - REACH_MARGIN
                 && top + dy < y + height + REACH_MARGIN
@@ -414,7 +451,11 @@ impl SlotFrame {
             .iter()
             .rposition(reaches)
             .map_or(start, |last| start + last + 1);
-        start as u32..end as u32
+        let range = start as u32..end as u32;
+        if self.replay_revision.is_some() && range.len() < instances.len() {
+            self.replay_ranges.insert(key, (scissor, range.clone()));
+        }
+        range
     }
 
     /// A backdrop sees the shader's placement, not just the slot number
