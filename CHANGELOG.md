@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A rotated or scaled transform over content that draws nothing, such as an
+  embedded platform view, no longer publishes empty slot markers in the
+  scene (another regression from #56).
+
 - A rotated or scaled layer no longer loses its content after a frame in
   which that content was too large to place, and a rotated or scaled layer
   holding clips now flattens the same on its first frame as on later ones.
