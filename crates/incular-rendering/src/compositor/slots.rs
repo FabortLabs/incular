@@ -1016,6 +1016,15 @@ impl LayerTree {
         }
         let index = u32::try_from(self.slots.records.len()).ok()?;
         let affine = state.affine || self.slots.affines[self.slots.current as usize].is_some();
+        // Host-composited platform views can have a whole chain of
+        // placement layers without any renderer content. With no clip
+        // the normal bounds pass never gets a chance to reject them.
+        if kind == SlotKind::Translation && clip.is_none() {
+            let content = self.cull_bounds(id);
+            if content.cullable && content.bounds.is_none() {
+                return None;
+            }
+        }
         // An affine recording disables viewport culling. A fixed descendant
         // would pin it at the end of that expensive walk. The clip's bounds
         // pass already checked every descendant, including offscreen rows.

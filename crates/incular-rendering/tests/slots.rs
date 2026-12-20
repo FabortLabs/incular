@@ -713,6 +713,25 @@ fn translation_slots_republish_annotations_even_without_new_commands() {
 }
 
 #[test]
+fn placement_only_descendants_do_not_publish_an_empty_affine_slot() {
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let host = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![host]);
+    tree.set_root(root);
+    tree.update_transform(root, Transform::scale(2.));
+    let list = tree.flatten();
+    assert!(list.commands().is_empty());
+    assert!(list.slot_table().is_none());
+
+    let picture = row_picture(&mut tree, 0);
+    tree.set_children(host, vec![picture]);
+    tree.update_transform(root, Transform::scale(3.));
+    assert_eq!(slot_markers(&tree.flatten()), 1);
+    assert_eq!(tree.flattened_pictures().len(), 1);
+}
+
+#[test]
 fn first_zoom_keeps_culling_when_an_offscreen_row_requires_isolation() {
     let mut list = List::new();
     let _ = list.tree.flatten();
