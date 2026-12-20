@@ -20,14 +20,21 @@ fn picture(shade: u8) -> DisplayList {
 }
 
 /// A viewport clip over one scrolled transform holding `rows` placed rows.
-fn scrolled_list(rows: usize) -> (LayerTree, LayerId) {
+fn scrolled_list(rows: usize, faded: bool) -> (LayerTree, LayerId) {
     let mut tree = LayerTree::new();
     let children = (0..rows)
         .map(|index| {
             let picture = tree.create_picture(picture(index as u8), row_rect());
             let placed =
                 tree.create_transform(Transform::translation(Offset::new(0., index as f32 * 40.)));
-            tree.set_children(placed, vec![picture]);
+            let content = if faded {
+                let fade = tree.create_opacity(0.8);
+                tree.set_children(fade, vec![picture]);
+                fade
+            } else {
+                picture
+            };
+            tree.set_children(placed, vec![content]);
             placed
         })
         .collect();
@@ -133,7 +140,7 @@ fn bench(c: &mut Criterion) {
         );
     }
     for rows in [200_usize, 5_000] {
-        let (mut tree, scroll) = scrolled_list(rows);
+        let (mut tree, scroll) = scrolled_list(rows, false);
         let mut offset = 0.;
         group.bench_with_input(BenchmarkId::new("scroll", rows), &rows, |b, _| {
             b.iter(|| {
@@ -141,6 +148,25 @@ fn bench(c: &mut Criterion) {
                 tree.update_transform(scroll, Transform::translation(Offset::new(0., -offset)));
                 std::hint::black_box(tree.flatten())
             });
+        });
+    }
+    // First pinch-zoom after layout. An isolated group needs fixed world
+    // bounds, so even the first scaled frame should keep viewport culling.
+    for faded in [false, true] {
+        let name = if faded { "zoom_faded" } else { "zoom_plain" };
+        group.bench_function(name, |b| {
+            b.iter_batched_ref(
+                || {
+                    let (mut tree, scroll) = scrolled_list(1000, faded);
+                    let _ = tree.flatten();
+                    (tree, scroll)
+                },
+                |(tree, scroll)| {
+                    tree.update_transform(*scroll, Transform::scale(1.1));
+                    tree.flatten()
+                },
+                criterion::BatchSize::PerIteration,
+            );
         });
     }
     for (cards, depth) in [(200_usize, 1_usize), (200, 3), (1_000, 3)] {

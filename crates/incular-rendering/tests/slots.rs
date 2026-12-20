@@ -637,6 +637,29 @@ fn translation_slots_republish_annotations_even_without_new_commands() {
 }
 
 #[test]
+fn first_zoom_keeps_culling_when_an_offscreen_row_requires_isolation() {
+    let mut list = List::new();
+    let _ = list.tree.flatten();
+    let mut rows = list.tree.layer(list.scroll).unwrap().1.to_vec();
+    let fade = list.tree.create_opacity(0.5);
+    let picture = row_picture(&mut list.tree, rows.len());
+    list.tree.set_children(fade, vec![picture]);
+    rows.push(fade);
+    list.tree.set_children(list.scroll, rows);
+    list.tree
+        .update_transform(list.scroll, Transform::scale(2.));
+    let zoom = list.tree.flatten();
+    assert_eq!(slot_markers(&zoom), 0);
+    assert_eq!(list.tree.flattened_pictures().len(), 3);
+    assert!(list.tree.update_opacity(fade, 1.));
+    list.tree
+        .update_transform(list.scroll, Transform::scale(1.5));
+    assert_eq!(slot_markers(&list.tree.flatten()), 1);
+    assert!(list.tree.update_opacity(fade, 0.75));
+    assert_eq!(slot_markers(&list.tree.flatten()), 0);
+}
+
+#[test]
 fn affine_slots_recompute_exact_bounds_annotations_and_nested_offsets() {
     let mut tree = LayerTree::new();
     let row = row_picture(&mut tree, 1);

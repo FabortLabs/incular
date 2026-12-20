@@ -666,7 +666,7 @@ struct Layer {
     repeated_in_parent: bool,
     /// Memoized local bounds of every picture in this subtree, used to cull
     /// whole subtrees during flattening.
-    cull: CullBounds,
+    cull: Option<CullBounds>,
     /// The cull bounds of this layer's children in its own content space,
     /// kept while the children stand still: a container whose transform
     /// moves (a scrolled list) re-derives its bounds without revisiting
@@ -768,8 +768,7 @@ struct ContentCull {
     /// Whether the fields below describe the current children.
     valid: bool,
     /// Union of every child's cull bounds, in this layer's content space.
-    bounds: Option<Rect>,
-    cullable: bool,
+    summary: CullBounds,
     /// In a monotone list the children a clip reaches are one contiguous
     /// run. Its direction can be reversed (a reverse list or RTL row).
     order: Option<ListOrder>,
@@ -852,19 +851,25 @@ fn conservative(rect: Rect) -> Option<Rect> {
 }
 
 /// Local-space bounds of the pictures under one layer. A layer with
-/// [`CullBounds::Known`] has known bounds on all of its descendants, so a
+/// cached bounds has known bounds on all of its descendants, so a
 /// reset walks up only until it reaches a layer that is already unknown.
 #[derive(Clone, Copy, Debug)]
-enum CullBounds {
-    Unknown,
-    Known {
-        bounds: Option<Rect>,
-        /// False when skipping the subtree would change more than its
-        /// pictures: a surface-partition marker or a backdrop sample must
-        /// still reach the output, and follower placement depends on a
-        /// leader outside the subtree.
-        cullable: bool,
-    },
+struct CullBounds {
+    bounds: Option<Rect>,
+    /// False when a partition, backdrop sample or follower still needs a walk.
+    cullable: bool,
+    /// A clip or effect fixes the subtree's placement in world coordinates.
+    fixed_affine: bool,
+}
+
+impl Default for CullBounds {
+    fn default() -> Self {
+        Self {
+            bounds: None,
+            cullable: true,
+            fixed_affine: false,
+        }
+    }
 }
 
 /// Returns the current layer generation and advances the counter.
@@ -1952,7 +1957,7 @@ impl LayerTree {
             color_filter_source_bounded: false,
             parent: None,
             repeated_in_parent: false,
-            cull: CullBounds::Unknown,
+            cull: None,
             content: None,
             changed_at: self.reuse.flattens,
             #[cfg(debug_assertions)]
@@ -2119,7 +2124,7 @@ impl LayerTree {
             self.changed(old);
             self.reset_children_cull_bounds(old);
         }
-        self.reset_cull_bounds(id);
+        self.reset_children_cull_bounds(id);
         // Only a real departure from the attached scene notifies. A
         // reordered child or atomic adoption into another attached parent
         // is still attached after both sides of the change settle.
@@ -2360,8 +2365,7 @@ impl LayerTree {
             return false;
         };
         let LayerKind::Transform {
-            transform,
-            sampling: current,
+            sampling: current, ..
         } = &mut layer.kind
         else {
             return false;
@@ -2369,9 +2373,7 @@ impl LayerTree {
         if *current == sampling {
             return false;
         }
-        let changes_cull = current.is_some() != sampling.is_some()
-            && !transform.has_drawable_area()
-            && transform.to_kurbo().is_finite();
+        let changes_cull = current.is_some() != sampling.is_some();
         *current = sampling;
         layer.generation = next_generation(&mut self.next_generation);
         self.visual_changed(id);
@@ -2635,6 +2637,9 @@ impl LayerTree {
             return false;
         }
         let previous = std::mem::replace(current, alpha);
+        if matches!(layer.kind, LayerKind::Opacity { .. }) && (previous < 1.) != (alpha < 1.) {
+            self.reset_cull_bounds(id);
+        }
         // A slot carries the change to the scene, but the layer changed.
         self.note_change(id);
         if !self.slot_opacity_changed(id, previous) {
@@ -3509,10 +3514,9 @@ impl LayerTree {
             if through_child && let Some(content) = layer.content.as_deref_mut() {
                 content.valid = false;
             }
-            if matches!(layer.cull, CullBounds::Unknown) {
+            if layer.cull.take().is_none() {
                 break;
             }
-            layer.cull = CullBounds::Unknown;
             current = layer.parent;
             through_child = true;
         }
@@ -3521,14 +3525,14 @@ impl LayerTree {
     /// The union of the children's cull bounds in `id`'s content space and
     /// whether all of them are cullable, reusing [`Layer::content`] while
     /// the children are unchanged.
-    fn content_cull_bounds(&mut self, id: LayerId) -> (Option<Rect>, bool) {
+    fn content_cull_bounds(&mut self, id: LayerId) -> CullBounds {
         let Some(layer) = self.layers.get_mut(id.0) else {
-            return (None, true);
+            return CullBounds::default();
         };
         if let Some(content) = layer.content.as_deref()
             && content.valid
         {
-            return (content.bounds, content.cullable);
+            return content.summary;
         }
         // Small containers re-derive from their children's memoized bounds
         // as cheaply as they would read a cache, so only lists keep one.
@@ -3539,6 +3543,7 @@ impl LayerTree {
         });
         let mut bounds = None;
         let mut cullable = true;
+        let mut fixed_affine = false;
         let mut every_child_bounded = true;
         for index in 0.. {
             let Some(child) = self
@@ -3548,9 +3553,10 @@ impl LayerTree {
             else {
                 break;
             };
-            let (child_bounds, child_cullable) = self.cull_bounds(child);
-            cullable &= child_cullable;
-            let Some(child_bounds) = child_bounds else {
+            let child = self.cull_bounds(child);
+            cullable &= child.cullable;
+            fixed_affine |= child.fixed_affine;
+            let Some(child_bounds) = child.bounds else {
                 every_child_bounded = false;
                 continue;
             };
@@ -3564,6 +3570,11 @@ impl LayerTree {
                 None => cullable = false,
             }
         }
+        let summary = CullBounds {
+            bounds,
+            cullable,
+            fixed_affine,
+        };
         if let Some(mut content) = content {
             let order = if cullable && every_child_bounded {
                 ListOrder::detect(&content.children)
@@ -3577,14 +3588,13 @@ impl LayerTree {
             if order.is_none() {
                 content.children.clear();
             }
-            content.bounds = bounds;
-            content.cullable = cullable;
+            content.summary = summary;
             content.valid = true;
             if let Some(layer) = self.layers.get_mut(id.0) {
                 layer.content = Some(content);
             }
         }
-        (bounds, cullable)
+        summary
     }
 
     /// The children of `id` that can reach `clip` when its content is
@@ -3671,13 +3681,14 @@ impl LayerTree {
     /// be culled by them. Picture bounds and transforms are all that move
     /// them, so they are memoized until one of those changes below `id`.
     /// The bounds are conservative: clip shapes are not applied.
-    fn cull_bounds(&mut self, id: LayerId) -> (Option<Rect>, bool) {
+    fn cull_bounds(&mut self, id: LayerId) -> CullBounds {
         let Some(layer) = self.layers.get(id.0) else {
-            return (None, true);
+            return CullBounds::default();
         };
-        if let CullBounds::Known { bounds, cullable } = layer.cull {
-            return (bounds, cullable);
+        if let Some(summary) = layer.cull {
+            return summary;
         }
+        let mut fixed_affine = slots::fixes_placement(&layer.kind, true);
         if let LayerKind::Transform {
             transform,
             sampling,
@@ -3687,11 +3698,13 @@ impl LayerTree {
             // A sampled finite singular transform still records its source
             // stage. It has no visual bounds but cannot skip that recording.
             let cullable = sampling.is_none() || !transform.to_kurbo().is_finite();
-            self.layers.get_mut(id.0).expect("live culling layer").cull = CullBounds::Known {
+            let summary = CullBounds {
                 bounds: None,
                 cullable,
+                fixed_affine,
             };
-            return (None, cullable);
+            self.layers.get_mut(id.0).expect("live culling layer").cull = Some(summary);
+            return summary;
         }
         let own_cullable = layer.surface_partition.is_none()
             && !matches!(
@@ -3713,9 +3726,10 @@ impl LayerTree {
         let mut bounds = own_bounds;
         let mut cullable = own_cullable;
         if !layer.children.is_empty() {
-            let (content_bounds, content_cullable) = self.content_cull_bounds(id);
-            cullable &= content_cullable;
-            if let Some(content_bounds) = content_bounds {
+            let content = self.content_cull_bounds(id);
+            cullable &= content.cullable;
+            fixed_affine |= content.fixed_affine;
+            if let Some(content_bounds) = content.bounds {
                 // The box of the children's union contains every child's
                 // box; the margin covers rounding in the different order.
                 // Larger bounds only cull less, never differently.
@@ -3736,10 +3750,15 @@ impl LayerTree {
                 }
             }
         }
+        let summary = CullBounds {
+            bounds,
+            cullable,
+            fixed_affine,
+        };
         if let Some(layer) = self.layers.get_mut(id.0) {
-            layer.cull = CullBounds::Known { bounds, cullable };
+            layer.cull = Some(summary);
         }
-        (bounds, cullable)
+        summary
     }
 
     fn flatten_layer(
@@ -3811,13 +3830,17 @@ impl LayerTree {
         // A subtree whose pictures all fall outside the active clip emits
         // nothing visible, so it is skipped without visiting its layers.
         if let Some(active) = clip {
-            let (bounds, cullable) = self.cull_bounds(id);
+            let CullBounds {
+                bounds,
+                cullable,
+                fixed_affine,
+            } = self.cull_bounds(id);
             let placed = bounds.and_then(|bounds| world_transform.try_transform_rect_bbox(bounds));
             let outside = match bounds {
                 None => true,
                 Some(_) => placed.is_some_and(|world| !active.intersects(world)),
             };
-            if cullable && outside && !self.slots.affine_candidate(id) {
+            if cullable && outside && (fixed_affine || !self.slots.affine_candidate(id)) {
                 self.diagnostics.layers_culled += 1;
                 self.note_prefetch(id, world_transform, active, placed);
                 return;

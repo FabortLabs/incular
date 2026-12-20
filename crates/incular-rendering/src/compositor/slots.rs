@@ -290,20 +290,12 @@ impl Slots {
 
     /// Notes a layer the walk is about to record inside the current slots.
     pub(super) fn note_layer(&mut self, kind: &LayerKind) {
-        if isolates(kind)
-            || (self
-                .affines
+        if fixes_placement(
+            kind,
+            self.affines
                 .get(self.current as usize)
-                .is_some_and(Option::is_some)
-                && matches!(
-                    kind,
-                    LayerKind::ClipRect { .. }
-                        | LayerKind::ClipRRect { .. }
-                        | LayerKind::ClipOval { .. }
-                        | LayerKind::ClipRSuperellipse { .. }
-                        | LayerKind::ClipPath { .. }
-                ))
-        {
+                .is_some_and(Option::is_some),
+        ) {
             self.note_fixed_content();
         }
     }
@@ -543,6 +535,19 @@ fn isolates(kind: &LayerKind) -> bool {
         | LayerKind::Leader { .. } => false,
         _ => true,
     }
+}
+
+pub(super) fn fixes_placement(kind: &LayerKind, affine: bool) -> bool {
+    isolates(kind)
+        || (affine
+            && matches!(
+                kind,
+                LayerKind::ClipRect { .. }
+                    | LayerKind::ClipRRect { .. }
+                    | LayerKind::ClipOval { .. }
+                    | LayerKind::ClipRSuperellipse { .. }
+                    | LayerKind::ClipPath { .. }
+            ))
 }
 
 /// An alpha a slot can carry: the renderer isolates the group at any value
@@ -982,6 +987,12 @@ impl LayerTree {
         }
         let index = u32::try_from(self.slots.records.len()).ok()?;
         let affine = state.affine || self.slots.affines[self.slots.current as usize].is_some();
+        // An affine recording disables viewport culling. A fixed descendant
+        // would pin it at the end of that expensive walk. The clip's bounds
+        // pass already checked every descendant, including offscreen rows.
+        if affine && clip.is_some() && self.layers.get(id.0)?.cull.is_some_and(|c| c.fixed_affine) {
+            return None;
+        }
         let active = *clip;
         let margin = match (*clip, self.slots.overscan) {
             // Content of a translation slot is culled against a clip that

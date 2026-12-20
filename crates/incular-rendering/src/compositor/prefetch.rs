@@ -207,7 +207,9 @@ impl LayerTree {
         if self.prefetch.len() >= PREFETCH_LIMIT || depth > PREFETCH_DEPTH {
             return;
         }
-        let (bounds, cullable) = self.cull_bounds(id);
+        let super::CullBounds {
+            bounds, cullable, ..
+        } = self.cull_bounds(id);
         let outside = bounds.is_none_or(|bounds| {
             world
                 .try_transform_rect_bbox(bounds)
