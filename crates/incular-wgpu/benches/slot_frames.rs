@@ -79,11 +79,9 @@ fn slot_frames(c: &mut Criterion) {
         });
         let after = gpu.counters();
         let frames = after.slot_table_frames - before.slot_table_frames;
-        if frames != 0 {
-            eprintln!(
-                "{rows} rows, skipped {} instances per frame",
-                (after.slot_instances_skipped - before.slot_instances_skipped) / frames
-            );
+        let skipped = after.slot_instances_skipped - before.slot_instances_skipped;
+        if let Some(per_frame) = skipped.checked_div(frames) {
+            eprintln!("{rows} rows, skipped {per_frame} instances per frame");
         }
     }
     for side in [16, 128, 256] {
