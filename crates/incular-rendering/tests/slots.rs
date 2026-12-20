@@ -92,6 +92,30 @@ fn a_moving_transform_is_promoted_then_moves_through_the_table() {
 }
 
 #[test]
+fn a_held_table_keeps_its_entries_when_a_later_move_reuses_storage() {
+    let mut list = List::new();
+    let _ = list.tree.flatten();
+    list.scroll_to(5.);
+    let at = |list: &DisplayList| list.slot_table().expect("table").entry(1).offset.y;
+    let ten = list.scroll_to(10.);
+    let fifteen = list.scroll_to(15.);
+    // Every earlier list is still held, so this move needs a table of its own.
+    let twenty = list.scroll_to(20.);
+    assert_eq!((at(&ten), at(&fifteen), at(&twenty)), (0., -5., -10.));
+    // Once no list holds the table two moves back, the next move refills it.
+    drop(ten);
+    drop(fifteen);
+    let twenty_five = list.scroll_to(25.);
+    let thirty = list.scroll_to(30.);
+    assert_eq!((at(&twenty), at(&twenty_five), at(&thirty)), (-10., -15., -20.));
+    let revisions = [&twenty, &twenty_five, &thirty]
+        .map(|list| list.slot_table().expect("table").revision());
+    assert_ne!(revisions[0], revisions[1]);
+    assert_ne!(revisions[1], revisions[2]);
+    assert_ne!(revisions[0], revisions[2]);
+}
+
+#[test]
 fn table_moves_report_moved_picture_placements() {
     let mut list = List::new();
     let _ = list.tree.flatten();

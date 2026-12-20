@@ -89,6 +89,25 @@ impl SlotTable {
         }
     }
 
+    /// Replaces the contents with `entries`, `affines` and `animations`
+    /// under a fresh revision, reusing the buffers this table already holds.
+    pub(crate) fn refill(
+        &mut self,
+        entries: &[SlotEntry],
+        affines: &[Option<Transform>],
+        animations: &[Option<SlotAnimation>],
+    ) {
+        debug_assert!(entries.first() == Some(&SlotEntry::IDENTITY));
+        debug_assert!(animations.is_empty() || animations.len() == entries.len());
+        self.revision = SlotRevision::next();
+        self.entries.clear();
+        self.entries.extend_from_slice(entries);
+        self.affines.clear();
+        self.affines.extend_from_slice(affines);
+        self.animations.clear();
+        self.animations.extend_from_slice(animations);
+    }
+
     /// World-space change since recording, including all enclosing slots.
     /// Supply the entry sampled at the desired instant for animated offsets.
     #[must_use]

@@ -147,6 +147,10 @@ pub(super) struct Slots {
     dirty: bool,
     /// The published table, shared by every list handed out for it.
     table: Option<Arc<SlotTable>>,
+    /// The table published before `table`. A presenter keeps only the
+    /// scene on screen, so by the next publish no list holds this one and
+    /// its buffers take the new entries instead of a new allocation.
+    spare: Option<Arc<SlotTable>>,
     /// Flattened pictures inside a slot, as recorded.
     pictures: Vec<SlotPicture>,
     /// Only affine pictures need their original axes. Keep ordinary
@@ -483,22 +487,32 @@ impl Slots {
     pub(super) fn table(&mut self) -> Option<Arc<SlotTable>> {
         if self.dirty {
             self.dirty = false;
-            let animations = if self.animations.iter().any(Option::is_some) {
-                self.animations.clone()
-            } else {
-                Vec::new()
-            };
-            self.table = (self.entries.len() > 1).then(|| {
-                Arc::new(SlotTable::new(
-                    self.entries.clone(),
-                    if self.affines.iter().any(Option::is_some) {
-                        self.affines.clone()
-                    } else {
-                        Vec::new()
-                    },
-                    animations,
-                ))
-            });
+            let previous = self.table.take();
+            if self.entries.len() > 1 {
+                let affines = if self.affines.iter().any(Option::is_some) {
+                    &self.affines[..]
+                } else {
+                    &[]
+                };
+                let animations = if self.animations.iter().any(Option::is_some) {
+                    &self.animations[..]
+                } else {
+                    &[]
+                };
+                let mut spare = self.spare.take();
+                self.table = Some(match spare.as_mut().and_then(Arc::get_mut) {
+                    Some(table) => {
+                        table.refill(&self.entries, affines, animations);
+                        spare.expect("the spare table was just refilled")
+                    }
+                    None => Arc::new(SlotTable::new(
+                        self.entries.clone(),
+                        affines.to_vec(),
+                        animations.to_vec(),
+                    )),
+                });
+            }
+            self.spare = previous;
         }
         self.table.clone()
     }
