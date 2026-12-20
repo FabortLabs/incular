@@ -98,6 +98,19 @@ impl SlotTable {
         }
     }
 
+    /// Reuse an unshared table's buffers for a new publication.
+    pub(crate) fn replace(
+        &mut self,
+        entries: &[SlotEntry],
+        affines: &[Option<Transform>],
+        animations: &[Option<SlotAnimation>],
+    ) {
+        self.revision = SlotRevision::next();
+        entries.clone_into(&mut self.entries);
+        affines.clone_into(&mut self.affines);
+        animations.clone_into(&mut self.animations);
+    }
+
     /// World-space change since recording, including all enclosing slots.
     /// Supply the entry sampled at the desired instant for animated offsets.
     #[must_use]

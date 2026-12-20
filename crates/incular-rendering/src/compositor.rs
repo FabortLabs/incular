@@ -3336,11 +3336,7 @@ impl LayerTree {
         // An identical recording may still cull different neighbours.
         self.publish_prefetch();
         // An identical recording may still carry different slot entries.
-        let table = if self.slots.is_empty() {
-            None
-        } else {
-            self.slots.table()
-        };
+        let table = self.slots.table();
         self.flatten_published.set_slot_table(table);
         self.finish_flatten_spans();
         // Drop the scratch commands (and any resources they share) while

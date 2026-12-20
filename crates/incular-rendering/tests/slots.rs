@@ -92,6 +92,22 @@ fn a_moving_transform_is_promoted_then_moves_through_the_table() {
 }
 
 #[test]
+fn a_slow_reader_keeps_its_original_slot_table_across_buffer_reuse() {
+    let mut list = List::new();
+    let _ = list.scroll_to(5.);
+    let _ = list.scroll_to(10.);
+    let held = list.scroll_to(15.);
+    let original = held.slot_table().unwrap().clone();
+    for y in 16..40 {
+        let next = list.scroll_to(y as f32);
+        let table = next.slot_table().unwrap();
+        assert_ne!(table.revision(), original.revision());
+        assert_eq!(table.entry(1).offset.y, 10. - y as f32);
+    }
+    assert_eq!(held.slot_table(), Some(&original));
+}
+
+#[test]
 fn cancelled_slot_edits_preserve_the_presented_frame_key() {
     let mut list = List::new();
     let _ = list.scroll_to(5.);

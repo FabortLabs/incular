@@ -150,6 +150,8 @@ pub(super) struct Slots {
     dirty: bool,
     /// The published table, shared by every list handed out for it.
     table: Option<Arc<SlotTable>>,
+    /// The preceding frame's table, reusable once readers release it.
+    spare_table: Option<Arc<SlotTable>>,
     /// Flattened pictures inside a slot, as recorded.
     pictures: Vec<SlotPicture>,
     /// Only affine pictures need their original axes. Keep ordinary
@@ -481,12 +483,14 @@ impl Slots {
 
     /// The published table, current with every update.
     pub(super) fn table(&mut self) -> Option<Arc<SlotTable>> {
+        if self.states.is_empty() || self.entries.len() <= 1 {
+            self.dirty = false;
+            self.table = None;
+            self.spare_table = None;
+            return None;
+        }
         if self.dirty {
             self.dirty = false;
-            if self.entries.len() <= 1 {
-                self.table = None;
-                return None;
-            }
             let animations = if self.animations.iter().any(Option::is_some) {
                 self.animations.as_slice()
             } else {
@@ -504,11 +508,17 @@ impl Slots {
                 .as_ref()
                 .is_some_and(|table| table.matches(&self.entries, affines, animations))
             {
-                self.table = Some(Arc::new(SlotTable::new(
-                    self.entries.clone(),
-                    affines.to_vec(),
-                    animations.to_vec(),
-                )));
+                let mut next = self.spare_table.take();
+                if let Some(spare) = next.as_mut().and_then(Arc::get_mut) {
+                    spare.replace(&self.entries, affines, animations);
+                } else {
+                    next = Some(Arc::new(SlotTable::new(
+                        self.entries.clone(),
+                        affines.to_vec(),
+                        animations.to_vec(),
+                    )));
+                }
+                self.spare_table = std::mem::replace(&mut self.table, next);
             }
         }
         self.table.clone()
