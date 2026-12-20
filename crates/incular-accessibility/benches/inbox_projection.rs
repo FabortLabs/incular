@@ -84,5 +84,35 @@ fn replacement(c: &mut Criterion) {
         })
     });
 }
-criterion_group!(benches, bench, replacement);
+
+fn scrolling(c: &mut Criterion) {
+    let mut tree = SemanticsTree::new();
+    let mut rows: Vec<_> = (0..512)
+        .map(|_| tree.insert(node("message", vec![])))
+        .collect();
+    let root = tree.insert(node("inbox", rows.clone()));
+    tree.set_root(Some(root));
+    let mut desktop = AccessKitProjection::new();
+    desktop.sync(&tree, 1.).unwrap();
+    // After some rows have been recycled, native IDs no longer follow
+    // arena order. Moving the viewport still updates every visible box.
+    for row in rows.iter_mut().step_by(3) {
+        tree.remove(*row);
+        *row = tree.insert(node("new message", vec![]));
+    }
+    tree.update(root, node("inbox", rows.clone()));
+    desktop.sync(&tree, 1.).unwrap();
+    let mut offset = 0.;
+    c.bench_function("inbox/desktop_scroll", |b| {
+        b.iter(|| {
+            offset = 1. - offset;
+            for (i, &id) in rows.iter().enumerate() {
+                let origin = Offset::new(0., i as f32 * 12. - offset);
+                tree.update_geometry(id, Rect::from_origin_size(origin, Size::new(20., 10.)), &[]);
+            }
+            desktop.sync(&tree, 1.).unwrap()
+        })
+    });
+}
+criterion_group!(benches, bench, replacement, scrolling);
 criterion_main!(benches);

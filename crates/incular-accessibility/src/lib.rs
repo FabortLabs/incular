@@ -826,19 +826,22 @@ impl AccessKitProjection {
                 &mut self.native_to_semantic,
             );
         }
+        let mut bounds_updates = 0;
         for (id, semantic) in tree.changed_since(since) {
-            if !self.ensure_native_id(id) {
+            let Some(native_id) = self.ensure_native_id(id) else {
                 self.force_full_update = true;
                 return None;
+            };
+            if let Some(old) = self.previous.get(&id) {
+                if old.scale_factor != scale_factor || old.semantic.bounds != semantic.bounds {
+                    bounds_updates += 1;
+                } else if !full && &old.semantic == platform_semantic_node(semantic).as_ref() {
+                    continue;
+                }
             }
-            if full
-                || self.previous.get(&id).is_none_or(|old| {
-                    old.scale_factor != scale_factor
-                        || &old.semantic != platform_semantic_node(semantic).as_ref()
-                })
-            {
-                changed.push(id);
-            }
+            // Resolve all forward child IDs before publishing. Carry the
+            // sort key and the node reference through both subsequent passes.
+            changed.push((native_id, semantic));
         }
         let host_bounds = if zero_surface {
             Some(Rect::from_origin_size(Offset::ZERO, Size::ZERO))
@@ -883,12 +886,11 @@ impl AccessKitProjection {
             self.host = Some(host);
         }
         // Native ids are unique per node, so an unstable sort is deterministic here.
-        changed.sort_unstable_by_key(|id| self.semantic_to_native[id].0);
-        for &id in &changed {
-            let semantic = tree.node(id).expect("changed node is current");
+        changed.sort_unstable_by_key(|&(native_id, _)| native_id.0);
+        for &(native_id, semantic) in &changed {
             nodes.push((
-                self.semantic_to_native[&id],
-                self.accesskit_node(semantic, scale_factor),
+                native_id,
+                self.accesskit_node(native_id, semantic, scale_factor),
             ));
         }
         let focus = tree
@@ -900,19 +902,8 @@ impl AccessKitProjection {
             .diagnostics
             .focus_updates
             .wrapping_add(u64::from(focus != old_focus));
-        self.diagnostics.bounds_updates = self.diagnostics.bounds_updates.wrapping_add(
-            changed
-                .iter()
-                .filter(|id| {
-                    self.previous.get(id).is_some_and(|old| {
-                        tree.node(**id).is_some_and(|semantic| {
-                            old.semantic.bounds != semantic.bounds
-                                || old.scale_factor != scale_factor
-                        })
-                    })
-                })
-                .count() as u64,
-        );
+        self.diagnostics.bounds_updates =
+            self.diagnostics.bounds_updates.wrapping_add(bounds_updates);
         if full {
             self.diagnostics.full_tree_updates = self.diagnostics.full_tree_updates.wrapping_add(1);
             self.diagnostics.nodes_published = self
@@ -941,11 +932,10 @@ impl AccessKitProjection {
             self.previous.clear();
             self.previous.reserve(changed.len());
         }
-        for id in changed {
-            let semantic = platform_semantic_node(tree.node(id).expect("changed node is current"))
-                .into_owned();
+        for (_, source) in changed {
+            let semantic = platform_semantic_node(source).into_owned();
             self.previous.insert(
-                id,
+                source.id,
                 ProjectedNode {
                     semantic,
                     scale_factor,
@@ -1137,18 +1127,17 @@ impl AccessKitProjection {
         Some(SemanticActionRequest { node, action })
     }
 
-    fn ensure_native_id(&mut self, node: SemanticNodeId) -> bool {
-        let Entry::Vacant(entry) = self.semantic_to_native.entry(node) else {
-            return true;
-        };
-        let native = NodeId(self.next_native_id);
-        let Some(next_native_id) = self.next_native_id.checked_add(1) else {
-            return false;
-        };
-        self.next_native_id = next_native_id;
-        entry.insert(native);
-        self.native_to_semantic.insert(native, node);
-        true
+    fn ensure_native_id(&mut self, node: SemanticNodeId) -> Option<NodeId> {
+        match self.semantic_to_native.entry(node) {
+            Entry::Occupied(entry) => Some(*entry.get()),
+            Entry::Vacant(entry) => {
+                let native = NodeId(self.next_native_id);
+                self.next_native_id = self.next_native_id.checked_add(1)?;
+                entry.insert(native);
+                self.native_to_semantic.insert(native, node);
+                Some(native)
+            }
+        }
     }
 
     fn host_node(&self, host: &HostProjection) -> Node {
@@ -1166,8 +1155,12 @@ impl AccessKitProjection {
         node
     }
 
-    fn accesskit_node(&self, semantic: &SemanticNode, scale_factor: f64) -> Node {
-        let native_id = self.semantic_to_native[&semantic.id];
+    fn accesskit_node(
+        &self,
+        native_id: NodeId,
+        semantic: &SemanticNode,
+        scale_factor: f64,
+    ) -> Node {
         let mut node = Node::new(map_role(
             semantic.role,
             semantic.state.obscured,

@@ -65,6 +65,34 @@ fn removal_reaches_the_projection_without_other_changes() {
 }
 
 #[test]
+fn desktop_scroll_after_reuse_preserves_native_order_and_counts_bounds_once() {
+    let (mut tree, root, mut leaves) = wide_tree();
+    let mut desktop = AccessKitProjection::new();
+    desktop.sync(&tree, 1.).unwrap();
+    tree.remove(leaves[0]);
+    leaves[0] = tree.insert(node("replacement", vec![]));
+    tree.update(root, node("root", leaves.clone()));
+    desktop.sync(&tree, 1.).unwrap();
+    assert_eq!(desktop.diagnostics().bounds_updates, 0);
+    for &id in &leaves {
+        tree.update_geometry(id, Rect::default(), &[]);
+    }
+    let patch = desktop.sync(&tree, 1.).unwrap().into_accesskit();
+    assert_eq!(patch.nodes.len(), leaves.len());
+    assert!(patch.nodes.is_sorted_by_key(|(native, _)| native.0));
+    assert_eq!(
+        patch.nodes.last().unwrap().0.0,
+        desktop.native_node_id(leaves[0]).unwrap()
+    );
+    assert_eq!(desktop.diagnostics().bounds_updates, 200);
+    desktop.sync(&tree, 2.).unwrap();
+    assert_eq!(desktop.diagnostics().bounds_updates, 401);
+    desktop.activate();
+    desktop.sync(&tree, 2.).unwrap();
+    assert_eq!(desktop.diagnostics().bounds_updates, 401);
+}
+
+#[test]
 fn projections_retire_only_missing_published_ids_even_after_history_overflow() {
     let (mut tree, root, leaves) = wide_tree();
     let mut desktop = AccessKitProjection::new();
