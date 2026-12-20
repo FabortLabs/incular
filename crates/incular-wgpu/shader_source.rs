@@ -179,7 +179,7 @@ pub fn with_soft_clip(name: &str, base: String, native_d3d11: bool, web: bool) -
         ("", "color * weight")
     } else if matches!(
         name,
-        "vertex_mesh_shader" | "image_shader" | "filtered_image_shader"
+        "rect_shader" | "vertex_mesh_shader" | "image_shader" | "filtered_image_shader"
     ) {
         (include_str!("src/clip_math.wgsl"), "color * weight")
     } else {

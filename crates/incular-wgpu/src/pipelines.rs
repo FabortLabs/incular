@@ -912,7 +912,7 @@ pub(crate) fn pipeline_contracts() -> Vec<PipelineContract> {
             shader: RECT_SHADER,
             resources: ResourceSet::None,
             streams: VertexStreams::RectInstances,
-            blend: ColorBlend::StraightAlpha,
+            blend: ColorBlend::PremultipliedAlpha,
             stencil: StencilRequirement::ContentEqualKeep,
             color_writes: wgpu::ColorWrites::ALL,
         },
