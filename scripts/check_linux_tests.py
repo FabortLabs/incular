@@ -30,8 +30,9 @@ def failures(report: Path) -> dict[tuple[str, str], str]:
 
 
 def run(directory: Path, names=()):
-    target = Path(os.environ["CARGO_TARGET_DIR"])
-    report = target / "nextest" / PROFILE / "results.xml"
+    # Nextest writes reports relative to its workspace even when both
+    # checkouts share Cargo's compiled artifacts via CARGO_TARGET_DIR.
+    report = directory / "target" / "nextest" / PROFILE / "results.xml"
     report.unlink(missing_ok=True)
     command = [
         "cargo", "test-all", "--locked", "--no-fail-fast", "--status-level", "fail",
