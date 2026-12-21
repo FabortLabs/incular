@@ -88,6 +88,34 @@ fn zero_thickness_static_dashes_paint_finite_hairlines() {
 }
 
 #[test]
+fn decorations_cross_line_breaks_and_skip_unstyled_lines() {
+    let red = Color::rgba(255, 0, 0, 255);
+    let blue_line = style(TextDecorationStyle::Solid, 1.);
+    let content = TextSpan::new("plain\n")
+        .child(TextSpan::new("M\nM  \n").style(blue_line.clone()))
+        .child(TextSpan::new("plain\n"))
+        .child(TextSpan::new("M").style(blue_line.decoration_color(red)));
+    let display = paint(Text::rich(content).text_direction(TextDirection::Ltr));
+    let bars: Vec<_> = display
+        .expanded()
+        .commands()
+        .iter()
+        .filter_map(|cmd| match cmd {
+            PaintCommand::Rect { rect, color } if *color == BLUE || *color == red => {
+                Some((*color, *rect))
+            }
+            _ => None,
+        })
+        .collect();
+    let [(BLUE, first), (BLUE, second), (last_color, last)] = bars.as_slice() else {
+        panic!("expected three decoration bars, got {bars:?}");
+    };
+    assert_eq!(*last_color, red);
+    near(first.size.width, second.size.width);
+    assert!(last.origin.y - second.origin.y > 1.5 * (second.origin.y - first.origin.y));
+}
+
+#[test]
 fn rich_decorations_are_limited_to_the_owning_span() {
     let content = TextSpan::new("No ")
         .child(TextSpan::new("line").style(style(TextDecorationStyle::Solid, 1.)))

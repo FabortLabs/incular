@@ -99,6 +99,10 @@ name = "frame"
 harness = false
 
 [[bench]]
+name = "rich_text_paint"
+harness = false
+
+[[bench]]
 name = "retained_heap"
 harness = false
 

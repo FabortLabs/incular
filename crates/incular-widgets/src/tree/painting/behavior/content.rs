@@ -1023,7 +1023,10 @@ fn push_line_decorations(
     metrics: &mut DecorationMetricsCache,
 ) {
     let end = line.decoration_end(text);
-    for run in runs {
+    // Flattened spans and editable decorations are ordered by source byte,
+    // even when the glyphs on a line are in a different visual order.
+    let first = runs.partition_point(|run| run.range.end <= line.start());
+    for run in runs[first..].iter().take_while(|run| run.range.start < end) {
         let range = run.range.start..run.range.end.min(end);
         push_text_decoration(cache, line, range, &run.style, metrics);
     }
