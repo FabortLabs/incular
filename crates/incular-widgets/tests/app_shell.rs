@@ -2021,7 +2021,10 @@ fn platform_menu_bindings_track_in_place_updates_nesting_and_removal() {
     // An unrelated environment scope is not a menu.
     let mut tree = incular_widgets::internal::WidgetTree::new();
     let root = tree
-        .mount(Widget::environment_scope(PlainScope, SizedBox::shrink().into()))
+        .mount(Widget::environment_scope(
+            PlainScope,
+            SizedBox::shrink().into(),
+        ))
         .expect("mount plain scope");
     let layout = |tree: &mut incular_widgets::internal::WidgetTree| {
         tree.layout(incular_config::Constraints::tight(Size::new(10., 10.)))
@@ -2047,7 +2050,10 @@ fn platform_menu_bindings_track_in_place_updates_nesting_and_removal() {
         bar(
             "Outer",
             PlatformMenuBar::with_delegate(
-                [PlatformMenu::with_items("Inner", [PlatformMenuItem::new("Open")])],
+                [PlatformMenu::with_items(
+                    "Inner",
+                    [PlatformMenuItem::new("Open")],
+                )],
                 SizedBox::shrink(),
                 Rc::new(NoopPlatformMenuDelegate),
             )
@@ -2060,8 +2066,11 @@ fn platform_menu_bindings_track_in_place_updates_nesting_and_removal() {
 
     // Turning the outer element back into a plain scope drops it and its
     // nested bar.
-    tree.update(root, Widget::environment_scope(PlainScope, SizedBox::shrink().into()))
-        .expect("update menu bar into a plain scope");
+    tree.update(
+        root,
+        Widget::environment_scope(PlainScope, SizedBox::shrink().into()),
+    )
+    .expect("update menu bar into a plain scope");
     layout(&mut tree);
     assert!(tree.platform_menu_bindings().is_empty());
 }
