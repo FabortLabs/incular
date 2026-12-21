@@ -24,6 +24,16 @@ cargo nextest run -p incular-tests -E 'test(/^incular_runtime::undo_memory::/)' 
 cargo test -p incular-tests -- incular_text::label_memory          # without nextest
 ```
 
+The Flutter parity tests load Flutter's test fonts from `.tmp/flutter`.
+`python scripts/fetch-test-fixtures.py` downloads the files they read at the
+pinned Flutter tag. The Linux CI job runs it before `cargo test-all`.
+
+On pushes and pull requests, the Linux job reruns failing tests at the
+previous branch tip or PR base on the same runner. It lists identical
+assertion failures in the job summary. New or changed failures, crashes,
+timeouts and build errors fail the job. A manual Build run and local
+`cargo test-all` require every executed test to pass.
+
 Tests are named `<crate>::<file>::<test>`, with the crate name in
 snake case (`incular_widgets`) and `examples::<example>` for the examples.
 

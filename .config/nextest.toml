@@ -17,3 +17,6 @@ gpu = { max-threads = 2 }
 [[profile.default.overrides]]
 filter = 'test(/^incular(_wgpu|_desktop|_host|_linux|_macos|_windows)?::/)'
 test-group = "gpu"
+
+[profile.linux-ci.junit]
+path = "results.xml"
