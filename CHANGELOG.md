@@ -5,6 +5,13 @@ a version and date when publishing.
 
 ## Unreleased
 
+- WGPU now samples the intended image and texel when several images share
+  a draw, including nearest-neighbor samples on exact texel boundaries.
+  Solid rectangles also match isolated rendering under nested opacity.
+
+- Transforms around host-composited platform views no longer emit empty
+  animation slots when the framework has nothing else to paint.
+
 - GPU animations with zero duration now wait for their scheduled start
   before jumping to the end value.
 
