@@ -968,14 +968,20 @@ impl MeasuredExtentIndex {
         }
         let (chunk_index, local) = state.locate(index).unwrap_or((state.chunks.len(), 0));
         let mut remaining = count;
+        // Rows after the insertion point in its chunk, when they must follow
+        // more new rows than fit in that chunk.
+        let mut displaced = None;
         if let Some(chunk) = state.chunks.get_mut(chunk_index) {
             let take = remaining.min(EXTENT_CHUNK_SIZE);
             chunk.values.splice(
                 local..local,
                 std::iter::repeat_n(ExtentSample::UNMEASURED, take),
             );
-            chunk.rebuild();
             remaining -= take;
+            if remaining > 0 {
+                displaced = Some(chunk.values.split_off(local + take));
+            }
+            chunk.rebuild();
         }
         let mut insert_at = if chunk_index < state.chunks.len() {
             chunk_index + 1
@@ -989,6 +995,15 @@ impl MeasuredExtentIndex {
                 .insert(insert_at, ExtentChunk::unmeasured(take));
             insert_at += 1;
             remaining -= take;
+        }
+        if let Some(values) = displaced.filter(|values| !values.is_empty()) {
+            let mut chunk = ExtentChunk {
+                values,
+                measured_sum: 0.,
+                measured: 0,
+            };
+            chunk.rebuild();
+            state.chunks.insert(insert_at, chunk);
         }
         // Split only touched/oversize chunks; all other chunk work remains bounded.
         let mut cursor = chunk_index.saturating_sub(1);
