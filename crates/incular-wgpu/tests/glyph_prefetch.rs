@@ -766,7 +766,11 @@ mod images {
         let Some(mut cold) = super::renderer::renderer() else {
             return;
         };
+        let mut single = DisplayList::new();
         let (mut tree, scroll, images) = with_rows(|i, list, handle| {
+            if i == 0 {
+                single = list.clone();
+            }
             if i != 2 {
                 return;
             }
@@ -791,6 +795,12 @@ mod images {
         });
         let scene = tree.flatten();
         let late = PrefetchBudget::until(incular_core::time::Instant::now());
+        // The first two ordinary images can share a descriptor table. After
+        // scrolling, the ordinary image beside the tint draws alone. Prime
+        // that pipeline in both renderers to isolate the filtered variant.
+        for renderer in [&mut cold, &mut gpu] {
+            renderer.render_with_budget(&single, 1., late).unwrap();
+        }
         cold.render_with_budget(&scene, 1., late).unwrap();
         gpu.render_with_budget(&scene, 1., super::renderer::generous_budget())
             .unwrap();
