@@ -410,10 +410,12 @@ impl WidgetTree {
     #[doc(hidden)]
     #[must_use]
     pub fn platform_menu_bindings(&self) -> Vec<crate::platform_widgets::PlatformMenuBinding> {
-        self.elements
+        self.tracked
+            .platform_menus
             .iter()
-            .filter_map(|(_, element)| {
-                element
+            .filter_map(|id| {
+                self.elements
+                    .get(id.0)?
                     .environment_override
                     .as_deref()?
                     .value
