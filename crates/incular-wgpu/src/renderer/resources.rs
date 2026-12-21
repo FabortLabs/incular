@@ -1147,8 +1147,8 @@ impl WgpuRenderer {
                         },
                     ],
                 });
-                if let Some(entry) = self.image_cache.get_mut(image) {
-                    entry.resource.bind_groups.insert(*sampling, bind_group);
+                if let Some(resource) = self.image_cache.resource_mut(image) {
+                    resource.bind_groups.insert(*sampling, bind_group);
                 }
             }
         }

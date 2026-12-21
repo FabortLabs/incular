@@ -131,15 +131,15 @@ impl WgpuRenderer {
                 .as_ref()
                 .is_none_or(|mips| !Arc::ptr_eq(mips, shared))
         {
-            let entry = self.image_cache.get_mut(&id).expect("image just looked up");
-            entry.resource.mips = Some(Arc::clone(shared));
+            let resource = self
+                .image_cache
+                .resource_mut(&id)
+                .expect("image just looked up");
+            resource.mips = Some(Arc::clone(shared));
             // Another window may have won publication while this renderer
             // was recording its own local conversion. Drop bindings for
             // that conversion when adopting the shared result.
-            entry
-                .resource
-                .bind_groups
-                .remove(&ImageSampling::LinearMipmap);
+            resource.bind_groups.remove(&ImageSampling::LinearMipmap);
             self.counters.shared_image_mip_hits += 1;
             return Some(levels - 1);
         }
@@ -182,8 +182,11 @@ impl WgpuRenderer {
             bytes,
             shared: Default::default(),
         });
-        let entry = self.image_cache.get_mut(&id).expect("image just looked up");
-        entry.resource.mips = Some(Arc::clone(&conversion));
+        let resource = self
+            .image_cache
+            .resource_mut(&id)
+            .expect("image just looked up");
+        resource.mips = Some(Arc::clone(&conversion));
         self.pending_image_mips.push(PendingImageMip {
             id,
             source,

@@ -745,3 +745,74 @@ fn removing_an_entry_releases_its_bytes_and_signals_reclamation() {
     assert_eq!(evicted.len(), 1);
     assert_eq!(evicted[0].id, kept);
 }
+
+#[test]
+fn synced_clients_prune_again_after_any_eviction_or_stale_admission() {
+    let mut shared = SharedTextureCache::with_limits(SharedTextureBudget::new(2, u64::MAX));
+    let mut client = RendererImageCache::new();
+    let (a, b, c) = (image_id(151), image_id(152), image_id(153));
+    for (id, generation) in [(a, 1), (b, 2)] {
+        shared.admit(id, 100, generation, &DEAD);
+        client.insert(
+            id,
+            test_texture(),
+            LocalImageRetention::Shared { generation },
+            1,
+        );
+    }
+    assert!(client.sync_with_shared(&mut shared).1.is_empty());
+    assert!(client.sync_with_shared(&mut shared).1.is_empty());
+
+    // Another window's admission evicts `a` (least recently used) after
+    // this client last checked: the next sync drops it.
+    assert!(client.record_use(b, 2));
+    let _ = client.sync_with_shared(&mut shared);
+    assert_eq!(shared.admit(c, 100, 3, &DEAD).len(), 1);
+    assert_eq!(client.sync_with_shared(&mut shared).1, vec![a]);
+    assert!(!client.contains(&a) && client.contains(&b));
+
+    // A removal and readmission under a new generation is caught too.
+    assert!(shared.remove(b));
+    shared.admit(b, 100, 4, &DEAD);
+    assert_eq!(client.sync_with_shared(&mut shared).1, vec![b]);
+
+    // An entry admitted locally with a generation the owner no longer has
+    // is dropped on the next sync, with no eviction in between.
+    client.insert(
+        b,
+        test_texture(),
+        LocalImageRetention::Shared { generation: 2 },
+        5,
+    );
+    assert_eq!(client.sync_with_shared(&mut shared).1, vec![b]);
+
+    // So is one whose retention was rewritten in place.
+    client.insert(
+        c,
+        test_texture(),
+        LocalImageRetention::Shared { generation: 3 },
+        6,
+    );
+    assert!(client.sync_with_shared(&mut shared).1.is_empty());
+    client.get_mut(&c).expect("retained").retention =
+        LocalImageRetention::Shared { generation: 99 };
+    assert_eq!(client.sync_with_shared(&mut shared).1, vec![c]);
+
+    // A check against one owner says nothing about another with the same
+    // eviction revision.
+    let mut first = SharedTextureCache::with_limits(SharedTextureBudget::new(2, u64::MAX));
+    let second = SharedTextureCache::<incular_image::ImageId>::with_limits(
+        SharedTextureBudget::new(2, u64::MAX),
+    );
+    let mut moved = RendererImageCache::new();
+    first.admit(a, 100, 1, &DEAD);
+    moved.insert(
+        a,
+        test_texture(),
+        LocalImageRetention::Shared { generation: 1 },
+        1,
+    );
+    assert!(moved.sync_with_shared(&mut first).1.is_empty());
+    assert_eq!(first.eviction_revision(), second.eviction_revision());
+    assert_eq!(moved.reclaim_stale(&second).len(), 1);
+}
