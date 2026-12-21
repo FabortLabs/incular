@@ -1025,10 +1025,10 @@ impl LayerTree {
                 return None;
             }
         }
-        // An affine recording disables viewport culling. A fixed descendant
-        // would pin it at the end of that expensive walk. The clip's bounds
-        // pass already checked every descendant, including offscreen rows.
-        if affine && clip.is_some() && self.layers.get(id.0)?.cull.is_some_and(|c| c.fixed_affine) {
+        // A fixed descendant would pin an affine recording after the walk.
+        // Check the cached subtree summary even without a viewport clip so
+        // the first recording and subsequent recordings agree.
+        if affine && self.layers.get(id.0)?.cull.is_some_and(|c| c.fixed_affine) {
             return None;
         }
         let active = *clip;

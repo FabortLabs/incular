@@ -125,3 +125,35 @@ fn synchronous_rescheduling_keeps_the_origin_after_the_callback_has_yielded() {
     );
     assert_eq!(transient_callback_count(), 0);
 }
+
+#[test]
+fn post_frame_callback_batches_keep_order_and_defer_new_callbacks() {
+    use incular_animation::scheduler::add_post_frame_callback;
+    use std::{cell::RefCell, rc::Rc};
+
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let now = incular_core::time::Instant::now();
+    for round in 0..4 {
+        for callback in 0..4 {
+            let trace = Rc::clone(&trace);
+            add_post_frame_callback(move |_| {
+                trace.borrow_mut().push((round, callback));
+                if callback == 0 {
+                    add_post_frame_callback(move |_| trace.borrow_mut().push((round, 4)));
+                }
+            });
+        }
+        incular_animation::scheduler::begin_frame(now);
+        incular_animation::scheduler::end_frame(now);
+        let trace = trace.borrow();
+        let start = if round == 0 { 0 } else { round * 5 - 1 };
+        let mut expected = vec![(round, 0), (round, 1), (round, 2), (round, 3)];
+        if round > 0 {
+            expected.insert(0, (round - 1, 4));
+        }
+        assert_eq!(trace[start..], expected);
+    }
+    incular_animation::scheduler::begin_frame(now);
+    incular_animation::scheduler::end_frame(now);
+    assert_eq!(trace.borrow().last(), Some(&(3, 4)));
+}

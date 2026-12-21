@@ -1246,6 +1246,10 @@ pub(super) struct VariableExtentRenderSliver {
     reflow_prefix_probe: Option<usize>,
     /// Scratch list of kept-alive rows outside the window, reused per layout.
     kept: Vec<usize>,
+    /// Scratch row edges of the materialized range and of one kept-alive
+    /// row, reused per layout.
+    edges: Vec<f32>,
+    kept_edges: Vec<f32>,
     /// First child from the last materialized range, not a kept-alive child
     /// parked outside that range.
     leading_anchor: Option<VariableLeadingAnchor>,
@@ -1298,6 +1302,8 @@ impl VariableExtentRenderSliver {
             reflow_prefix_first: None,
             reflow_prefix_probe: None,
             kept: Vec::new(),
+            edges: Vec::new(),
+            kept_edges: Vec::new(),
             leading_anchor: None,
             reentered_leading_range: None,
         }
@@ -1710,15 +1716,23 @@ impl RenderSliver for VariableExtentRenderSliver {
         kept.sort_unstable();
         let split = kept.partition_point(|index| *index < range.start);
         let mut children = Vec::with_capacity(kept.len() + range.len());
+        let mut kept_edges = std::mem::take(&mut self.kept_edges);
         for &index in &kept[..split] {
-            let edges = self.index.offsets_for_range(index..index + 1);
-            let mut child =
-                self.variable_child_layout(index, edges[0] + bias, edges[1] + bias, constraints);
+            self.index
+                .offsets_for_range_into(index..index + 1, &mut kept_edges);
+            let mut child = self.variable_child_layout(
+                index,
+                kept_edges[0] + bias,
+                kept_edges[1] + bias,
+                constraints,
+            );
             child.placement = SliverChildPlacement::Parked;
             children.push(child);
         }
         // Both edges of every materialized row, from one walk of the index.
-        let offsets = self.index.offsets_for_range(range.clone());
+        let mut offsets = std::mem::take(&mut self.edges);
+        self.index
+            .offsets_for_range_into(range.clone(), &mut offsets);
         let first = range.start;
         if !range.is_empty() {
             let offset = offsets[0] + bias;
@@ -1804,13 +1818,20 @@ impl RenderSliver for VariableExtentRenderSliver {
             children.push(child);
         }
         for &index in &kept[split..] {
-            let edges = self.index.offsets_for_range(index..index + 1);
-            let mut child =
-                self.variable_child_layout(index, edges[0] + bias, edges[1] + bias, constraints);
+            self.index
+                .offsets_for_range_into(index..index + 1, &mut kept_edges);
+            let mut child = self.variable_child_layout(
+                index,
+                kept_edges[0] + bias,
+                kept_edges[1] + bias,
+                constraints,
+            );
             child.placement = SliverChildPlacement::Parked;
             children.push(child);
         }
         self.kept = kept;
+        self.edges = offsets;
+        self.kept_edges = kept_edges;
         SliverLayout {
             geometry: SliverGeometry::from_scroll_extent(constraints, scroll_extent),
             children,
@@ -5457,8 +5478,8 @@ impl SequenceRenderSliver {
                     }
                 }
             }
-            children.reserve(layout.children.len());
-            for mut child in layout.children {
+            let mut sliver_children = layout.children;
+            for child in &mut sliver_children {
                 child.id = SliverChildId::scoped(sliver_index, child.id);
                 if self.main_axis_group
                     && !geometry.visible
@@ -5483,7 +5504,13 @@ impl SequenceRenderSliver {
                 child.offset = f64::from(sliver_paint_offset) + child.offset
                     - f64::from(local_scroll)
                     + f64::from(constraints.scroll_offset);
-                children.push(child);
+            }
+            if children.is_empty() {
+                // Adopt the first sliver's list: a viewport over one sliver
+                // keeps its rows where that sliver laid them out.
+                children = sliver_children;
+            } else {
+                children.append(&mut sliver_children);
             }
 
             max_paint_offset =

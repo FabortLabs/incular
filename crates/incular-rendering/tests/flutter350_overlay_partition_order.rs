@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use incular_core::{Color, Offset, Rect, Size};
-use incular_rendering::{DisplayList, PaintCommand, SurfacePartitionId};
+use incular_rendering::{DisplayList, PaintCommand, PictureCacheHints, SurfacePartitionId};
 
 fn partition(i: u32) -> SurfacePartitionId {
     SurfacePartitionId::from_parts(i, 1)
@@ -142,4 +142,68 @@ fn hoisted_controller_popup_paints_in_its_parent_scope_with_world_placement() {
     assert!(active.is_empty());
     assert_eq!(transforms, [Transform::IDENTITY]);
     assert_eq!(clips, 0);
+}
+
+#[test]
+fn ordering_without_recorded_partitions_reuses_the_retained_scene() {
+    use std::collections::HashSet;
+
+    let mut scene = DisplayList::new();
+    for _ in 0..2_000 {
+        rect(&mut scene, Color::BLACK);
+    }
+    let order = HashMap::from([(partition(1), 10), (partition(2), 20)]);
+    let hoisted = HashSet::from([partition(2)]);
+    let hints = PictureCacheHints::new(true, false);
+    scene.set_picture_cache_hints(hints);
+    for lifted in [
+        scene.clone().lift_surface_partitions_with_order(&order),
+        scene
+            .clone()
+            .lift_surface_partitions_with_hoisted_order(&order, &hoisted),
+    ] {
+        assert!(lifted.shares_buffer(&scene));
+        assert_eq!(lifted.commands(), scene.commands());
+        assert_eq!(lifted.picture_cache_hints(), PictureCacheHints::NONE);
+    }
+    assert_eq!(
+        scene
+            .clone()
+            .lift_surface_partitions()
+            .picture_cache_hints(),
+        hints
+    );
+    assert_eq!(scene.len(), 2_000);
+}
+
+#[test]
+fn appending_and_reusing_recordings_tracks_partition_presence() {
+    let mut popup = DisplayList::new();
+    popup.push(PaintCommand::PushSurfacePartition { id: partition(1) });
+    rect(&mut popup, Color::WHITE);
+    popup.push(PaintCommand::PopSurfacePartition);
+    let mut scene = DisplayList::new();
+    scene.extend_from(&popup);
+    rect(&mut scene, Color::BLACK);
+
+    let order = HashMap::from([(partition(1), 10), (partition(2), 20)]);
+    let raised = scene.clone().lift_surface_partitions_with_order(&order);
+    assert!(!raised.shares_buffer(&scene));
+    assert!(matches!(
+        raised.commands().first(),
+        Some(PaintCommand::Rect {
+            color: Color::BLACK,
+            ..
+        })
+    ));
+
+    scene.clear();
+    rect(&mut scene, Color::BLACK);
+    rect(&mut scene, Color::WHITE);
+    assert!(
+        scene
+            .clone()
+            .lift_surface_partitions_with_order(&order)
+            .shares_buffer(&scene)
+    );
 }

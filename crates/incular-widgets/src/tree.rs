@@ -2119,6 +2119,17 @@ impl MouseHoverEntry {
 
 /// Per-pointer and per-gesture interaction state, kept apart from the
 /// element and render arenas it refers to by id.
+/// One animation ticker as `tick_controllers` found it this frame.
+struct TickerVisit {
+    render: RenderObjectId,
+    element: ElementId,
+    controller: AnimationController,
+    auto_start: bool,
+    repeat: Option<bool>,
+    revision: Rc<Cell<u64>>,
+    frame: Option<FrameDelegate>,
+}
+
 #[derive(Default)]
 struct InputState {
     gesture_arena: GestureArena,
@@ -2142,6 +2153,8 @@ struct InputState {
     /// The most recent hit-transform for each hovered annotation. Exits
     /// are delivered in its previous local coordinates, even after layout.
     mouse_hover: HashMap<GestureArenaKey, Vec<MouseHoverEntry>>,
+    /// An emptied hover list kept for the next move to fill.
+    spare_mouse_hover: Vec<MouseHoverEntry>,
     hover_hit_revision: u64,
     consumed_tap_pointers: HashSet<GestureArenaKey>,
     pointer_captures: HashMap<GestureArenaKey, ElementId>,
@@ -2364,6 +2377,9 @@ pub struct WidgetTree {
     dynamic_child_scratch: Vec<reconciliation::DynamicChildScratch>,
     /// Spare element-ID lists for child reconciliation.
     element_id_lists: Vec<Vec<ElementId>>,
+    /// The emptied copy of a sliver viewport's previous child IDs, which
+    /// the next `reconcile_sliver_children` fills.
+    spare_sliver_child_ids: Vec<SliverChildId>,
     /// The last child hit index an invalidation dropped, whose buffers the
     /// next index built reuses.
     spare_hit_index: Cell<Option<Box<hit_index::ChildHitIndex>>>,
@@ -2380,6 +2396,9 @@ pub struct WidgetTree {
         Rc<RenderKind>,
         crate::render_object::RenderLayers,
     )>,
+    /// Animation tickers `tick_controllers` advances, kept so an animation
+    /// frame does not collect and sort a fresh list of them.
+    ticker_scratch: Vec<TickerVisit>,
     /// The last flattened scene that held popups, and the same scene with
     /// them lifted above everything else. Empty while no popup is open.
     lifted_scene: Option<(

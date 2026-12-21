@@ -142,6 +142,8 @@ impl SlotTable {
         affines: &[Option<Transform>],
         animations: &[Option<SlotAnimation>],
     ) {
+        debug_assert!(entries.first() == Some(&SlotEntry::IDENTITY));
+        debug_assert!(animations.is_empty() || animations.len() == entries.len());
         self.revision = SlotRevision::next();
         self.schedule = SlotSchedule::from_animations(animations);
         entries.clone_into(&mut self.entries);

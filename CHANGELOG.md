@@ -9,18 +9,21 @@ a version and date when publishing.
   a draw, including nearest-neighbor samples on exact texel boundaries.
   Solid rectangles also match isolated rendering under nested opacity.
 
-- Transforms around host-composited platform views no longer emit empty
-  animation slots when the framework has nothing else to paint.
-
 - GPU animations with zero duration now wait for their scheduled start
   before jumping to the end value.
-
-- Pictures that fell outside the renderer’s numeric range now reappear when
-  their transform brings them back into range.
 
 - Desktop and mobile accessibility updates now check recent removals through
   `SemanticsTree::detachments_since`, avoiding a full scan when rows leave a
   large list. Independent readers can use the same bounded history.
+
+- A rotated or scaled transform over content that draws nothing, such as an
+  embedded platform view, no longer publishes empty slot markers in the
+  scene (another regression from #56).
+
+- A rotated or scaled layer no longer loses its content after a frame in
+  which that content was too large to place, and a rotated or scaled layer
+  holding clips now flattens the same on its first frame as on later ones.
+  Both regressed with the GPU transform tables (#56).
 
 - Unwrapped text with an explicit line cap now uses measured cluster widths
   to skip the hidden suffix when fitting an ellipsis.

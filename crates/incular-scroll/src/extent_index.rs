@@ -461,8 +461,9 @@ impl MeasuredExtentState {
     /// extent to a running sum instead of summing its chunk again. The sum
     /// accumulates in the order the single lookup adds it, so every value is
     /// bit-identical to the lookup's.
-    fn offsets_for_range(&self, range: std::ops::Range<usize>) -> Vec<f32> {
-        let mut out = Vec::with_capacity(range.len() + 1);
+    fn offsets_for_range(&self, range: std::ops::Range<usize>, out: &mut Vec<f32>) {
+        out.clear();
+        out.reserve(range.len() + 1);
         let len = self.len();
         if let Some(sparse) = &self.sparse {
             let mut offset = self.offset_for_index(range.start);
@@ -490,7 +491,7 @@ impl MeasuredExtentState {
                 }));
             }
             out.resize(range.len() + 1, clamped_offset(offset));
-            return out;
+            return;
         }
         // Restart at chunk boundaries to preserve the prefix sum order.
         let mut index = range.start;
@@ -513,7 +514,6 @@ impl MeasuredExtentState {
                 clamped_offset(self.extent_prefix(self.chunks.len())),
             );
         }
-        out
     }
 }
 
@@ -726,11 +726,19 @@ impl MeasuredExtentIndex {
     /// this walks the rows once instead of looking every edge up on its own.
     #[must_use]
     pub fn offsets_for_range(&self, range: std::ops::Range<usize>) -> Vec<f32> {
+        let mut offsets = Vec::new();
+        self.offsets_for_range_into(range, &mut offsets);
+        offsets
+    }
+
+    /// [`Self::offsets_for_range`] into `out`, replacing what it holds. A
+    /// layout that keeps `out` between passes reuses its allocation.
+    pub fn offsets_for_range_into(&self, range: std::ops::Range<usize>, out: &mut Vec<f32>) {
         self.metrics
             .index_to_offset
             .set(self.metrics.index_to_offset.get() + 1);
         let range = range.start..range.end.max(range.start);
-        self.state.borrow().offsets_for_range(range)
+        self.state.borrow().offsets_for_range(range, out);
     }
 
     /// Returns the row containing `offset`, clamped to the final row.

@@ -66,6 +66,10 @@ image = { workspace = true }
 proptest = { workspace = true }
 
 [[bench]]
+name = "animation_allocations"
+harness = false
+
+[[bench]]
 name = "reconciliation"
 harness = false
 
@@ -99,7 +103,15 @@ name = "retained_heap"
 harness = false
 
 [[bench]]
+name = "pointer_allocations"
+harness = false
+
+[[bench]]
 name = "hit_test"
+harness = false
+
+[[bench]]
+name = "scroll_allocations"
 harness = false
 
 [[bench]]

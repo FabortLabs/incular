@@ -13,7 +13,7 @@ use icu_segmenter::GraphemeClusterSegmenter;
 pub use incular_assets::FontId;
 use incular_assets::{FontBytes, FontHandle};
 use incular_config::TextDirection;
-use incular_core::fast_hash::{FastHashMap, FastHashSet};
+use incular_core::fast_hash::FastHashMap;
 use incular_core::{Color, Offset, Rect, Size};
 use incular_rendering::{GlyphPosition, GlyphRun};
 use parley::{
@@ -120,17 +120,18 @@ impl TextLine {
             spans.push((self.offset, self.offset));
         }
         spans.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let mut merged: Vec<(f32, f32)> = Vec::with_capacity(spans.len());
-        for (left, right) in spans {
-            if let Some(last) = merged.last_mut()
-                && left <= last.1
-            {
-                last.1 = last.1.max(right);
+        let mut merged = 0;
+        for read in 0..spans.len() {
+            let (left, right) = spans[read];
+            if merged != 0 && left <= spans[merged - 1].1 {
+                spans[merged - 1].1 = spans[merged - 1].1.max(right);
             } else {
-                merged.push((left, right));
+                spans[merged] = (left, right);
+                merged += 1;
             }
         }
-        merged
+        spans.truncate(merged);
+        spans
     }
 }
 
@@ -1952,9 +1953,9 @@ impl TextEngine {
         }
         if lines.is_empty() {
             lines.push(TextLine {
-                runs: Arc::new([]),
-                glyphs: Arc::new([]),
-                clusters: Arc::new([]),
+                runs: Arc::default(),
+                glyphs: Arc::default(),
+                clusters: Arc::default(),
                 width: 0.,
                 visible_advance: 0.,
                 hanging_advance: 0.,
@@ -1988,9 +1989,9 @@ impl TextEngine {
                 .unwrap_or_default(),
             line_carets: OnceLock::new(),
             overflowed,
-            color_runs: Arc::new([]),
+            color_runs: Arc::default(),
             backgrounds: (!backgrounds.is_empty()).then(|| backgrounds.into()),
-            placeholders: Arc::new([]),
+            placeholders: Arc::default(),
             discretionary_advances: None,
             selection_strut: options.strut,
             strut_content_metrics: strut_content_metrics.map(Arc::from),
@@ -2504,9 +2505,9 @@ impl TextEngine {
                 _ => 0.0,
             };
             for line in Arc::make_mut(&mut translated.lines) {
-                line.runs = Arc::new([]);
-                line.glyphs = Arc::new([]);
-                line.clusters = Arc::new([]);
+                line.runs = Arc::default();
+                line.glyphs = Arc::default();
+                line.clusters = Arc::default();
                 line.width = 0.0;
                 line.visible_advance = 0.;
                 line.offset = offset;
@@ -2528,7 +2529,9 @@ impl TextEngine {
     fn translate_layout(&mut self, layout: &Layout<()>, text: &str) -> TextLayout {
         let mut lines = Vec::with_capacity(layout.len());
         let mut font_runs = Vec::new();
-        let mut used_fonts = FastHashSet::default();
+        // A line rarely falls back to more than a few fonts: a short list
+        // counts them without a hash table per layout.
+        let mut used_fonts = smallvec::SmallVec::<[FontId; 4]>::new();
         // First glyph run decides the primary font; resolve its handle before
         // the mutable translation loop so borrowck stays trivial.
         let primary_handle = layout
@@ -2754,7 +2757,9 @@ impl TextEngine {
                 if Some(font_id) != primary {
                     self.diagnostics.fallback_runs += 1;
                 }
-                used_fonts.insert(font_id);
+                if !used_fonts.contains(&font_id) {
+                    used_fonts.push(font_id);
+                }
                 self.diagnostics.shaping_runs += 1;
 
                 positions.clear();
@@ -2842,9 +2847,9 @@ impl TextEngine {
 
         if lines.is_empty() {
             lines.push(TextLine {
-                runs: Arc::new([]),
-                glyphs: Arc::new([]),
-                clusters: Arc::new([]),
+                runs: Arc::default(),
+                glyphs: Arc::default(),
+                clusters: Arc::default(),
                 width: 0.0,
                 visible_advance: 0.0,
                 hanging_advance: 0.0,
@@ -2879,9 +2884,14 @@ impl TextEngine {
             caret_positions: OnceLock::new(),
             line_carets: OnceLock::new(),
             overflowed: false,
-            color_runs: Arc::new([]),
+            color_runs: Arc::default(),
             backgrounds: None,
-            placeholders: placeholders.into(),
+            placeholders: if placeholders.is_empty() {
+                // An empty Arc slice shares one static allocation.
+                Arc::default()
+            } else {
+                placeholders.into()
+            },
             discretionary_advances: None,
             selection_strut: None,
             strut_content_metrics: None,
@@ -3001,7 +3011,7 @@ fn color_runs(runs: &[StyledTextRun]) -> Arc<[TextColorRun]> {
             && pair[0].style.effective_foreground_blend()
                 == pair[1].style.effective_foreground_blend()
     }) {
-        return Arc::new([]);
+        return Arc::default();
     }
     runs.iter()
         .filter(|run| !run.range.is_empty())
@@ -3443,31 +3453,25 @@ fn snap_line_boxes(translated: &mut TextLayout, boxes: &[LineBox]) {
         // Stored glyph y is negative layout space, as in `layout_document`.
         // The shift goes into the glyph offsets, not the run origin, and a
         // one-run line keeps sharing its glyphs with its paint run.
-        let shifted = |glyphs: &[GlyphPosition]| -> Arc<[GlyphPosition]> {
-            glyphs
-                .iter()
-                .map(|glyph| {
-                    let mut shifted = *glyph;
-                    shifted.offset.y -= shift;
-                    shifted
-                })
-                .collect()
+        let shift_glyphs = |glyphs: &mut Arc<[GlyphPosition]>| {
+            // A freshly translated line owns its glyphs: shift them in place.
+            for glyph in Arc::make_mut(glyphs) {
+                glyph.offset.y -= shift;
+            }
         };
         let shared = line.runs.len() == 1 && Arc::ptr_eq(&line.glyphs, &line.runs[0].glyphs);
-        line.runs = line
-            .runs
-            .iter()
-            .map(|run| {
-                let mut moved = (**run).clone();
-                moved.glyphs = shifted(&run.glyphs);
-                Arc::new(moved)
-            })
-            .collect();
-        line.glyphs = if shared {
-            line.runs[0].glyphs.clone()
+        if shared {
+            // Release the line's handle so the run's glyphs are unique.
+            line.glyphs = Arc::default();
+        }
+        for run in Arc::make_mut(&mut line.runs) {
+            shift_glyphs(&mut Arc::make_mut(run).glyphs);
+        }
+        if shared {
+            line.glyphs = line.runs[0].glyphs.clone();
         } else {
-            shifted(&line.glyphs)
-        };
+            shift_glyphs(&mut line.glyphs);
+        }
     }
     translated.metrics.size.height = top;
     translated.metrics.baseline = translated.lines[0].baseline;
