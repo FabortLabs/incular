@@ -242,6 +242,21 @@ fn shaped_cluster_advances_include_spacing_and_terminal_carets() {
 }
 
 #[test]
+fn a_late_cluster_can_bridge_already_merged_intervals() {
+    let line = synthetic_line(&[
+        (0, 1, 0., 4.),
+        (1, 2, 4., 8.),
+        (2, 3, 12., 16.),
+        (3, 4, 16., 20.),
+        (4, 5, 8., 12.),
+        (5, 6, 9., 11.),
+    ]);
+    assert_eq!(line.selection_spans(0, 4), vec![(0., 8.), (12., 20.)]);
+    assert_eq!(line.selection_spans(0, 6), vec![(0., 20.)]);
+    assert_eq!(line.selection_spans(2, 6), vec![(8., 20.)]);
+}
+
+#[test]
 fn compaction_preserves_out_of_order_overlaps_and_disjoint_visual_ranges() {
     let line = synthetic_line(&[
         (0, 1, 32., 40.),

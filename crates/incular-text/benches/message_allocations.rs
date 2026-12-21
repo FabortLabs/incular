@@ -49,9 +49,30 @@ fn main() {
     }
     let message = "A message with enough words to wrap onto multiple lines. ".repeat(100);
     let before = CALLS.load(Relaxed);
-    std::hint::black_box(engine.layout_with_options(&message, &style, options));
+    let layout = std::hint::black_box(engine.layout_with_options(&message, &style, options));
     println!(
         "wrapped_message_allocations={}",
         CALLS.load(Relaxed) - before
     );
+    let before = CALLS.load(Relaxed);
+    for line in layout.lines.iter() {
+        std::hint::black_box(line.selection_spans(0, message.len()));
+    }
+    println!(
+        "wrapped_selection_allocations={}",
+        CALLS.load(Relaxed) - before
+    );
+
+    let unwrapped = engine.layout_with_options(
+        &message,
+        &style,
+        TextLayoutOptions::new(None, TextAlign::Start),
+    );
+    let before = CALLS.load(Relaxed);
+    let spans = unwrapped.lines[0].selection_spans(0, message.len());
+    println!(
+        "single_line_selection_allocations={}",
+        CALLS.load(Relaxed) - before
+    );
+    println!("single_line_selection_capacity={}", spans.capacity());
 }

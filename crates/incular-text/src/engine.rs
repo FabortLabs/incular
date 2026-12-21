@@ -107,30 +107,39 @@ impl TextLine {
         if start >= end {
             return Vec::new();
         }
-        let mut spans: Vec<(f32, f32)> = self
-            .clusters
-            .iter()
-            .filter(|span| {
-                let range = span.range();
-                span.left < span.right && range.start < end && start < range.end
-            })
-            .map(|span| (span.left, span.right))
-            .collect();
+        // Most lines tile in visual order. Extend the current interval as
+        // we go so a long selection never buffers every individual cluster.
+        let mut spans: Vec<(f32, f32)> = Vec::new();
+        let mut ordered = true;
+        for span in self.clusters.iter() {
+            let range = span.range();
+            if !(span.left < span.right && range.start < end && start < range.end) {
+                continue;
+            }
+            if let Some(last) = spans.last_mut() {
+                if span.left.total_cmp(&last.0).is_lt() {
+                    ordered = false;
+                } else if span.left <= last.1 {
+                    last.1 = last.1.max(span.right);
+                    continue;
+                }
+            }
+            spans.push((span.left, span.right));
+        }
         if spans.is_empty() && self.start == self.end && start <= self.start && self.end <= end {
             spans.push((self.offset, self.offset));
         }
-        spans.sort_by(|left, right| left.0.total_cmp(&right.0));
-        let mut merged = 0;
-        for read in 0..spans.len() {
-            let (left, right) = spans[read];
-            if merged != 0 && left <= spans[merged - 1].1 {
-                spans[merged - 1].1 = spans[merged - 1].1.max(right);
-            } else {
-                spans[merged] = (left, right);
-                merged += 1;
-            }
+        if !ordered {
+            // Out-of-order clusters can bridge gaps between earlier intervals.
+            spans.sort_by(|left, right| left.0.total_cmp(&right.0));
+            spans.dedup_by(|next, last| {
+                if next.0 > last.1 {
+                    return false;
+                }
+                last.1 = last.1.max(next.1);
+                true
+            });
         }
-        spans.truncate(merged);
         spans
     }
 }
