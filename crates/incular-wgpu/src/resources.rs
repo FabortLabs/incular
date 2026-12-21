@@ -615,6 +615,11 @@ pub struct RendererImageCache<K, R> {
     /// the revision, and a generation changes only through removal and
     /// readmission), so every retained entry is still current.
     pruned_at: Option<(u64, u64)>,
+    /// Ids whose use flag went up this frame, so a frame's sync costs the
+    /// textures it drew, not every retained one.
+    /// May name entries removed or replaced since; draining skips any id
+    /// whose current entry carries no use flag.
+    used: Vec<K>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -628,6 +633,7 @@ impl<K, R> Default for RendererImageCache<K, R> {
         Self {
             entries: HashMap::new(),
             pruned_at: None,
+            used: Vec::new(),
         }
     }
 }
@@ -716,7 +722,9 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
     pub fn record_use(&mut self, id: K, frame: u64) -> bool {
         if let Some((_, state)) = self.entries.get_mut(&id) {
             state.last_used_frame = frame;
-            state.used_this_frame = true;
+            if !std::mem::replace(&mut state.used_this_frame, true) {
+                self.used.push(id);
+            }
             true
         } else {
             false
@@ -732,7 +740,7 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
             // Admission may already be stale against the shared owner.
             self.pruned_at = None;
         }
-        self.entries.insert(
+        let replaced = self.entries.insert(
             id,
             (
                 RendererImageEntry {
@@ -745,19 +753,53 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
                 },
             ),
         );
+        if !replaced.is_some_and(|(_, state)| state.used_this_frame) {
+            self.used.push(id);
+            // Entries removed and readmitted while no sync runs leave stale
+            // ids behind; rebuild the list from the flags before it outgrows
+            // the map.
+            if self.used.len() > 2 * self.entries.len() + 64 {
+                self.used = self
+                    .entries
+                    .iter()
+                    .filter(|(_, (_, state))| state.used_this_frame)
+                    .map(|(id, _)| *id)
+                    .collect();
+            }
+        }
     }
 
     /// Takes this frame's used `(id, retention)` pairs, clearing use flags.
     /// Deduplicated by construction: an id drawn many times appears once.
     pub fn drain_frame_use(&mut self) -> Vec<(K, LocalImageRetention)> {
         let mut used = Vec::new();
-        for (id, (entry, state)) in self.entries.iter_mut() {
-            if state.used_this_frame {
-                state.used_this_frame = false;
-                used.push((*id, entry.retention));
+        self.drain_frame_use_with(|id, retention| used.push((id, retention)));
+        used
+    }
+
+    /// Visits this frame's used `(id, retention)` pairs, clearing use flags,
+    /// without walking unused entries (unless most were used) or allocating.
+    fn drain_frame_use_with(&mut self, mut visit: impl FnMut(K, LocalImageRetention)) {
+        // When most entries were drawn, one pass over the map beats a
+        // lookup per id.
+        if self.used.len() * 2 > self.entries.len() {
+            self.used.clear();
+            for (id, (entry, state)) in &mut self.entries {
+                if std::mem::replace(&mut state.used_this_frame, false) {
+                    visit(*id, entry.retention);
+                }
+            }
+            return;
+        }
+        for id in self.used.drain(..) {
+            // An id evicted, or evicted and readmitted, since its use was
+            // recorded resolves to the current entry; its flag dedupes it.
+            if let Some((entry, state)) = self.entries.get_mut(&id)
+                && std::mem::replace(&mut state.used_this_frame, false)
+            {
+                visit(id, entry.retention);
             }
         }
-        used
     }
 
     /// Drops shared-backed entries whose generation differs or is gone,
@@ -835,13 +877,13 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
     /// counted re-upload), so the system converges instead of sticking.
     pub fn sync_with_shared(&mut self, shared: &mut SharedTextureCache<K>) -> (usize, Vec<K>) {
         let mut refreshed = 0;
-        for (id, retention) in self.drain_frame_use() {
+        self.drain_frame_use_with(|id, retention| {
             if let LocalImageRetention::Shared { generation } = retention
                 && shared.touch(id, generation)
             {
                 refreshed += 1;
             }
-        }
+        });
         let pruned: Vec<K> = self
             .reclaim_stale(shared)
             .into_iter()
