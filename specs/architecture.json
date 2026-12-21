@@ -814,7 +814,7 @@
       "evidence": "crates/incular-tests/README.md",
       "default_api_class": "application",
       "owner": "The workspace test binary: every crate's integration tests and the examples' tests, linked once.",
-      "support": "Development only; run with `cargo nextest run -p incular-tests` (or `cargo test -p incular-tests`).",
+      "support": "Development only. Run all integration and private unit tests with `cargo test-all`.",
       "allowed_dependencies": [
         "incular-core",
         "incular-devtools",

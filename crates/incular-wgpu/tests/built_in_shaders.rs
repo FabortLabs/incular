@@ -197,7 +197,7 @@ fn validate_shader_model_5(stem: &str, module: &naga::Module) {
 
     let path = Path::new(env!("OUT_DIR")).join(format!("{stem}.hlsl"));
     let original = std::fs::read(path).unwrap();
-    let shader = native_shaders::ALL_SHADERS
+    let shader = native_shaders::tests::ALL_SHADERS
         .iter()
         .find(|(name, _)| *name == stem)
         .unwrap_or_else(|| panic!("missing native shader record: {stem}"))
@@ -249,7 +249,7 @@ fn validate_shader_model_5(stem: &str, module: &naga::Module) {
         let embedded = shader.precompiled(&name, profile);
         assert_eq!(
             embedded.is_some(),
-            native_shaders::HAS_FXC,
+            native_shaders::tests::HAS_FXC,
             "{stem}.{}: shader must include its FXC artifact exactly when built on Windows",
             entry.name
         );

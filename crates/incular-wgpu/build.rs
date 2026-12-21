@@ -173,13 +173,14 @@ fn main() {
     }
     #[cfg(feature = "d3d11")]
     if native {
-        writeln!(
-            native_bindings,
-            "#[cfg(test)]\n#[allow(dead_code, reason = \"used by the integration tests\")]\npub(crate) const HAS_FXC: bool = {};\n\
-#[cfg(test)]\n#[allow(dead_code, reason = \"used by the integration tests\")]\npub(crate) const ALL_SHADERS: &[(&str, Shader)] = &[\n{native_test_bindings}];",
-            cfg!(windows)
+        fs::write(
+            output.join("d3d11_shader_manifest.rs"),
+            format!(
+                "pub(crate) const HAS_FXC: bool = {};\npub(crate) const ALL_SHADERS: &[(&str, Shader)] = &[\n{native_test_bindings}];",
+                cfg!(windows)
+            ),
         )
-        .expect("write to String");
+        .expect("write D3D11 shader manifest");
         fs::write(output.join("d3d11_shaders.rs"), native_bindings)
             .expect("write D3D11 shader bindings");
     }

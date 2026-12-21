@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 use super::*;
 use incular_rendering::LayerTree;
 use incular_text::{TextAlign, TextEngine, TextStyle};

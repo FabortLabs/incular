@@ -19,7 +19,6 @@ CARGO_INCREMENTAL = "0"
 RUST_TEST_THREADS = "1"
 
 [alias]
-# Every crate's integration tests are one binary, `incular-tests`; see its
-# README. Nextest runs each test in its own process, as separate binaries did.
+# One shared integration suite plus the owners of private unit tests.
 # Narrow a run with a filter: `cargo test-all -E 'test(/^incular_widgets::/)'`.
-test-all = "nextest run -p incular-tests"
+test-all = "nextest run -p incular-tests -p incular-host -p incular-runtime -p incular-text -p incular-wgpu -p incular-issue-tracker-example"

@@ -122,3 +122,11 @@ Rust API; prefer `pub(crate)` when external visibility is unnecessary.
 
 Any new dependency edge must update `../specs/architecture.json` and pass the
 architecture contract tests.
+
+## Test boundaries
+
+The shared `incular-tests` binary exercises public integration behavior. A
+private-state check can access the owning module's internals through a
+test-gated path declaration pointing to `tests/unit/`. This keeps test
+implementations out of production files and avoids public diagnostic hooks
+solely for testing. The `cargo test-all` alias runs both types of checks.

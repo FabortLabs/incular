@@ -138,16 +138,20 @@ plans and audits are input, not authority.
   - `crates/incular/tests/` for workspace integration tests;
   - `examples/<example>/tests/` for example tests.
 
-  All of them compile into **one test binary**, the `incular-tests` package.
+  All integration tests compile into **one test binary**, the `incular-tests` package.
   Every crate sets `autotests = false` and lists its test files in
   `tests/mod.rs`, which `crates/incular-tests/tests/main.rs` mounts. A new test
   file needs a `#[path = "<file>.rs"] mod <file>;` line in its crate's
   `tests/mod.rs`; `registration.rs` fails if one is missing. See
   [crates/incular-tests/README.md](crates/incular-tests/README.md).
 
-  Never add `#[cfg(test)]` modules, test helpers or test-only implementations
-  under `src/` or beside an example's `main.rs`. Tests exercise the public
-  surface the way a real caller would.
+  Exercise the public surface as a real caller would. Tests that need private
+  state (for example GPU command buffers) live in the owner's `tests/unit/`.
+  Only an out-of-line declaration with `#[cfg(test)]`, an explicit `#[path]`
+  to that directory and `mod tests;` may mount them from production code.
+  Never put inline tests, test helpers or test-only implementations under
+  `src/` or beside an example's `main.rs`. Include the owning package in the
+  `test-all` alias so the private checks actually run.
 
 ## Platform facts
 
@@ -208,8 +212,7 @@ doc link fails CI even when everything else passes. Changes under `docs/`
 also need `npm run lint` and `npm run types:check` in `docs/`, which the
 Documentation workflow runs.
 
-Every test is in the one `incular-tests` binary, so building it once covers
-any filter; filters only choose what runs. Tests are named
+The shared `incular-tests` binary covers all integration filters. Tests are named
 `<crate>::<file>::<test>` (`incular_widgets::retained::...`,
 `examples::counter::...`).
 
@@ -218,8 +221,9 @@ any filter; filters only choose what runs. Tests are named
   `test(/^incular_widgets::retained::/)` for one file. Also run the crates that
   directly depend on an API whose behavior changed, and `incular::` when facade
   or cross-crate wiring changed.
-- **Full suite:** `cargo nextest run -p incular-tests` (alias
-  `cargo test-all`). Run it when:
+- For a package with private unit tests, also run `cargo nextest run -p <package>`.
+- **Full suite:** `cargo test-all` runs the integration suite and private unit
+  tests. Run it when:
   - shared behavior many crates rely on changed (core types, runtime
     scheduling, the widget tree, layout or rendering semantics);
   - you're preparing a release; or

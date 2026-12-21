@@ -327,5 +327,6 @@ impl WgpuRenderer {
     }
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(test)]
+#[path = "../../tests/unit/indirect_glyphs.rs"]
 mod tests;

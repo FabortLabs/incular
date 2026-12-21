@@ -6,7 +6,7 @@
 | --- | --- |
 | Ownership | The workspace test binary: every crate's integration tests and the examples' tests, linked once. |
 | API class | application; this package only hosts tests and is never published. |
-| Support | Development only; run with `cargo nextest run -p incular-tests` (or `cargo test -p incular-tests`). |
+| Support | Development only. Run all integration and private unit tests with `cargo test-all`. |
 
 Each crate keeps its integration tests in `crates/<crate>/tests/`, next to
 the code they exercise. Every crate sets `autotests = false` and lists its
@@ -17,7 +17,8 @@ instead of one per test file (about 2,400 before this crate existed).
 ## Running tests
 
 ```text
-cargo nextest run -p incular-tests                                  # everything
+cargo test-all                                                       # integrations and private units
+cargo nextest run -p incular-tests                                  # shared integration suite
 cargo nextest run -p incular-tests -E 'test(/^incular_widgets::/)'  # one crate
 cargo nextest run -p incular-tests -E 'test(/^incular_runtime::undo_memory::/)'  # one file
 cargo test -p incular-tests -- incular_text::label_memory          # without nextest
@@ -33,6 +34,12 @@ stays isolated. `cargo test` runs them in one process, one at a time
 (`RUST_TEST_THREADS=1` in `.cargo/config.toml`).
 
 ## Adding a test file
+
+Prefer integration tests. When a check needs private implementation state,
+keep it in the owner's `tests/unit/` and use a test-gated `#[path]` module
+declaration in the owning Rust module. Cargo compiles those files in the
+owner's unit target. Include that package in the `test-all` alias. This
+keeps private renderer buffers and cache internals out of the public API.
 
 1. Create `crates/<crate>/tests/<file>.rs`.
 2. Add `#[path = "<file>.rs"] mod <file>;` to that crate's `tests/mod.rs`.
