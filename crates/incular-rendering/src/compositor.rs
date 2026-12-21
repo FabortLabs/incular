@@ -21,7 +21,6 @@ use std::fmt::Write as _;
 use std::{
     any::{Any, TypeId},
     cell::RefCell,
-    collections::HashMap,
     rc::{Rc, Weak},
     sync::Arc,
 };
@@ -341,15 +340,15 @@ impl LeaderPublications {
     }
 }
 
-/// One reachable leader layer snapshotted for the resolution pass, in
-/// paint order. The snapshot carries everything publication needs so the
-/// pass never holds layer borrows across recursive resolution.
-struct LeaderRecord {
-    id: LayerId,
-    link: LayerLink,
-    size: Size,
-    publisher: PublisherIdentity,
-    generation: u64,
+/// Scratch scales with reachable leaders and active dependency depth.
+/// The scene already owns the parent links for all other layers.
+#[derive(Default)]
+struct LeaderPass {
+    leaders: Vec<(LayerId, LayerLink)>,
+    states: FastHashMap<LayerId, PublishState>,
+    chain: Vec<LayerId>,
+    #[cfg(debug_assertions)]
+    seen: FastHashSet<*const RefCell<LeaderPublications>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -948,9 +947,9 @@ pub struct LayerTree {
     /// Live annotated-region layers; the per-frame annotation pass is
     /// skipped entirely while there are none.
     annotation_layers: usize,
-    /// Live leader layers; leader publication and its two layer walks are
-    /// skipped entirely while there are none.
+    /// Only scenes with linked targets need publication scratch.
     leader_layers: usize,
+    leader_pass: Option<Box<LeaderPass>>,
     /// Live follower layers, used to decide when to resolve follower state.
     follower_layers: usize,
     /// Flutter's impossible self-dependency: a leader is inside a follower
@@ -1048,6 +1047,7 @@ impl LayerTree {
             memo_passes: 0,
             annotation_layers: 0,
             leader_layers: 0,
+            leader_pass: None,
             follower_layers: 0,
             #[cfg(debug_assertions)]
             leader_inside_follower: false,
@@ -2029,6 +2029,9 @@ impl LayerTree {
             } = &layer.kind
             {
                 link.clear_if_owned_by(publisher);
+                if self.leader_layers == 0 {
+                    self.leader_pass = None;
+                }
             }
             self.diagnostics.layers -= 1;
             if layer.surface_partition.is_some() {
@@ -4678,17 +4681,15 @@ impl LayerTree {
         }
     }
 
-    fn clear_link_states(&self, id: LayerId) {
-        let Some(layer) = self.layers.get(id.0) else {
-            return;
-        };
-        if let LayerKind::Leader { link, .. } = &layer.kind {
-            link.clear_publication(&self.scope);
+    // A retained subtree can become the scene root while still attached
+    // to a former parent. Its publication frame begins at that root.
+    fn scene_parent(&self, id: LayerId) -> Option<LayerId> {
+        if Some(id) == self.root {
+            return None;
         }
-        for child in layer.children.iter() {
-            self.clear_link_states(*child);
-        }
+        self.layers.get(id.0)?.parent
     }
+
     /// Whether a leader is enclosed by a follower of the same link.
     /// Acyclic forward links between siblings are intentionally supported.
     #[must_use]
@@ -4733,7 +4734,6 @@ impl LayerTree {
             return;
         }
         if let Some(root) = self.root {
-            self.clear_link_states(root);
             self.publish_resolved_leaders(root);
         }
     }
@@ -4747,82 +4747,58 @@ impl LayerTree {
     /// unpublished for its followers to treat as unlinked.
     fn publish_resolved_leaders(&mut self, root: LayerId) {
         self.diagnostics.leader_publish_passes += 1;
-        let mut parents = HashMap::new();
-        let mut leaders = Vec::new();
-        self.collect_publish_state(root, &mut parents, &mut leaders);
-        if leaders.is_empty() {
-            return;
-        }
+        let mut pass = self.leader_pass.take().unwrap_or_default();
+        self.collect_leaders(root, &mut pass.leaders);
         #[cfg(debug_assertions)]
-        if leaders.len() > 1 {
-            let mut seen = std::collections::HashSet::new();
-            self.duplicate_leader_link = leaders
+        if pass.leaders.len() > 1 {
+            self.duplicate_leader_link = pass
+                .leaders
                 .iter()
-                .any(|leader| !seen.insert(Rc::as_ptr(&leader.link.0)));
+                .any(|(_, link)| !pass.seen.insert(Rc::as_ptr(&link.0)));
+            pass.seen.clear();
         }
         #[cfg(debug_assertions)]
         if self.follower_layers > 0 {
-            self.leader_inside_follower = leaders.iter().any(|leader| {
-                let mut parent = parents.get(&leader.id);
+            self.leader_inside_follower = pass.leaders.iter().any(|(leader, link)| {
+                let mut parent = self.scene_parent(*leader);
                 while let Some(id) = parent {
                     if self.layers.get(id.0).is_some_and(|ancestor| {
                         matches!(
                             &ancestor.kind,
-                            LayerKind::Follower(follower) if follower.link == leader.link
+                            LayerKind::Follower(follower) if &follower.link == link
                         )
                     }) {
                         return true;
                     }
-                    parent = parents.get(id);
+                    parent = self.scene_parent(id);
                 }
                 false
             });
         }
-        let mut states = HashMap::new();
-        let mut published = 0;
-        for index in 0..leaders.len() {
-            published += self.ensure_published(index, &leaders, &parents, &mut states) as u64;
+        for index in 0..pass.leaders.len() {
+            self.diagnostics.leaders_published +=
+                self.ensure_published(pass.leaders[index].0, &mut pass) as u64;
         }
-        self.diagnostics.leaders_published += published;
+        pass.leaders.clear();
+        pass.states.clear();
+        self.leader_pass = Some(pass);
     }
-    fn collect_publish_state(
-        &self,
-        id: LayerId,
-        parents: &mut HashMap<LayerId, LayerId>,
-        leaders: &mut Vec<LeaderRecord>,
-    ) {
+
+    fn collect_leaders(&self, id: LayerId, leaders: &mut Vec<(LayerId, LayerLink)>) {
         let Some(layer) = self.layers.get(id.0) else {
             return;
         };
-        if let LayerKind::Leader {
-            link,
-            size,
-            publisher,
-            ..
-        } = &layer.kind
-        {
-            leaders.push(LeaderRecord {
-                id,
-                link: link.clone(),
-                size: *size,
-                publisher: publisher.clone(),
-                generation: layer.generation,
-            });
+        if let LayerKind::Leader { link, .. } = &layer.kind {
+            link.clear_publication(&self.scope);
+            leaders.push((id, link.clone()));
         }
-        for child in layer.children.iter() {
-            parents.entry(*child).or_insert(id);
-            self.collect_publish_state(*child, parents, leaders);
+        for &child in &layer.children {
+            self.collect_leaders(child, leaders);
         }
     }
-    fn ensure_published(
-        &self,
-        index: usize,
-        leaders: &[LeaderRecord],
-        parents: &HashMap<LayerId, LayerId>,
-        states: &mut HashMap<LayerId, PublishState>,
-    ) -> bool {
-        let id = leaders[index].id;
-        match states.get(&id) {
+
+    fn ensure_published(&self, id: LayerId, pass: &mut LeaderPass) -> bool {
+        match pass.states.get(&id) {
             Some(PublishState::Published) => return true,
             Some(PublishState::Unresolvable) => return false,
             // A dependency cycle: the revisit reports failure so the
@@ -4831,27 +4807,41 @@ impl LayerTree {
             // own outcome, so a leader whose only dependent is itself
             // resolves through the unlinked-follower rule below.
             Some(PublishState::InProgress) => {
-                states.insert(id, PublishState::Unresolvable);
+                pass.states.insert(id, PublishState::Unresolvable);
                 return false;
             }
             None => {}
         }
-        states.insert(id, PublishState::InProgress);
-        let published = match self.leader_context(index, leaders, parents, states) {
-            Some(world) => {
-                let record = &leaders[index];
-                record.link.publish(
-                    &self.scope,
-                    record.publisher.clone(),
-                    world,
-                    record.size,
-                    record.generation,
-                );
-                true
-            }
-            None => false,
-        };
-        states.insert(
+        pass.states.insert(id, PublishState::InProgress);
+        // A nested follower can resolve another leader while walking
+        // this chain. Each call owns just its suffix, even on a cull.
+        let base = pass.chain.len();
+        let world = self.leader_context(id, pass);
+        pass.chain.truncate(base);
+        if let Some(world) = world {
+            let layer = self
+                .layers
+                .get(id.0)
+                .expect("collected leader is still live");
+            let LayerKind::Leader {
+                link,
+                publisher,
+                size,
+                ..
+            } = &layer.kind
+            else {
+                unreachable!("only leaders are collected for publication")
+            };
+            link.publish(
+                &self.scope,
+                publisher.clone(),
+                world,
+                *size,
+                layer.generation,
+            );
+        }
+        let published = world.is_some();
+        pass.states.insert(
             id,
             if published {
                 PublishState::Published
@@ -4869,20 +4859,17 @@ impl LayerTree {
     /// hidden followers, emptied clips, singular inversions — resolves
     /// to nothing so the leader stays unpublished exactly where flatten
     /// would never visit it.
-    fn leader_context(
-        &self,
-        index: usize,
-        leaders: &[LeaderRecord],
-        parents: &HashMap<LayerId, LayerId>,
-        states: &mut HashMap<LayerId, PublishState>,
-    ) -> Option<Transform> {
-        let mut chain = vec![leaders[index].id];
-        while let Some(parent) = chain.last().and_then(|id| parents.get(id)) {
-            chain.push(*parent);
+    fn leader_context(&self, id: LayerId, pass: &mut LeaderPass) -> Option<Transform> {
+        let base = pass.chain.len();
+        let mut current = Some(id);
+        while let Some(node) = current {
+            pass.chain.push(node);
+            current = self.scene_parent(node);
         }
         let mut world = Transform::IDENTITY;
         let mut clip: Option<Rect> = None;
-        for node in chain.iter().rev() {
+        for index in (base..pass.chain.len()).rev() {
+            let node = pass.chain[index];
             let layer = self.layers.get(node.0)?;
             match &layer.kind {
                 LayerKind::Transform { transform, .. } => {
@@ -4908,9 +4895,9 @@ impl LayerTree {
                         // Publish the dependency first: a nested leader
                         // waits for its ancestor follower's link, trying
                         // candidates in paint order until one publishes.
-                        for dependency in 0..leaders.len() {
-                            if leaders[dependency].link == *link {
-                                self.ensure_published(dependency, leaders, parents, states);
+                        for dependency in 0..pass.leaders.len() {
+                            if pass.leaders[dependency].1 == *link {
+                                self.ensure_published(pass.leaders[dependency].0, pass);
                                 if self.leader_placement(link).is_some() {
                                     break;
                                 }

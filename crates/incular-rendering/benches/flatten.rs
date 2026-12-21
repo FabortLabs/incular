@@ -3,7 +3,7 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_core::time::{Duration, Instant};
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
-    DisplayList, DropShadowEffect, LayerId, LayerTree, PaintCommand, RRect, SlotTiming,
+    DisplayList, DropShadowEffect, LayerId, LayerLink, LayerTree, PaintCommand, RRect, SlotTiming,
 };
 
 fn row_rect() -> Rect {
@@ -267,5 +267,36 @@ fn slots(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, slots);
+/// Semantics publishes overlay anchors before paint, even in scenes where
+/// only one row among many is linked to a follower.
+fn leaders(c: &mut Criterion) {
+    let mut group = c.benchmark_group("leaders");
+    for (count, linked) in [(1, 1), (1000, 1), (1000, 200)] {
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let rows = (0..count)
+            .map(|i| {
+                let row =
+                    tree.create_transform(Transform::translation(Offset::new(0., i as f32 * 40.)));
+                let mut content = tree.create_picture(picture(i as u8), row_rect());
+                if i % (count / linked) == 0 {
+                    let anchor = tree.create_leader(LayerLink::new(), row_rect().size);
+                    tree.set_children(anchor, vec![content]);
+                    content = anchor;
+                }
+                tree.set_children(row, vec![content]);
+                row
+            })
+            .collect();
+        tree.set_children(root, rows);
+        tree.set_root(root);
+        tree.publish_leader_links();
+        group.bench_function(format!("publish_{linked}_of_{count}"), |b| {
+            b.iter(|| tree.publish_leader_links());
+        });
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, slots, leaders);
 criterion_main!(benches);

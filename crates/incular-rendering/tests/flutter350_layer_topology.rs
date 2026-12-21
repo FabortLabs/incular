@@ -426,6 +426,39 @@ fn shared_link_placements_are_independent_and_expire_with_their_trees() {
 }
 
 #[test]
+fn publishing_nested_leaders_stops_at_the_selected_scene_root() {
+    use incular_rendering::{FollowerLayer, LayerAnchor, LayerLink};
+
+    let mut tree = LayerTree::new();
+    let [target, nested] = std::array::from_fn(|_| LayerLink::new());
+    let outer = tree.create_transform(Transform::translation(Offset::new(100., 0.)));
+    let inner = tree.create_transform(Transform::translation(Offset::new(10., 0.)));
+    let anchor = tree.create_leader_at(target.clone(), unit().size, Offset::new(2., 0.));
+    let follower = tree.create_follower(FollowerLayer {
+        link: target,
+        show_when_unlinked: false,
+        offset: Offset::new(0., 4.),
+        target_anchor: LayerAnchor::TOP_LEFT,
+        follower_anchor: LayerAnchor::TOP_LEFT,
+        size: unit().size,
+    });
+    let child = tree.create_leader_at(nested.clone(), unit().size, Offset::new(1., 0.));
+    tree.set_children(outer, vec![inner]);
+    // Resolve the dependency while the nested leader's chain is active.
+    tree.set_children(inner, vec![follower, anchor]);
+    tree.set_children(follower, vec![child]);
+
+    for (root, x) in [(outer, 113.), (inner, 13.), (outer, 113.)] {
+        tree.set_root(root);
+        tree.publish_leader_links();
+        assert_eq!(
+            nested.leader_transform(),
+            Some(Transform::translation(Offset::new(x, 4.)))
+        );
+    }
+}
+
+#[test]
 fn a_nested_follower_publication_can_read_coordinates_on_dirty_and_clean_scenes() {
     use incular_rendering::{
         FollowerLayer, LayerAnchor, LayerLink, resolve_linked_follower_world_transform,
