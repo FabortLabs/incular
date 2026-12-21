@@ -96,6 +96,7 @@ default-features = false
 
 [dependencies.incular-segmenter]
 path = "../../crates/incular-segmenter"
+version = "0.1.6"
 optional = true
 default-features = false
 
