@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Headless WGPU renderers now compile pipelines on demand or during explicit
+  warm-up. Opening a native window still precompiles common pipelines.
+
 - WGPU now samples the intended image and texel when several images share
   a draw, including nearest-neighbor samples on exact texel boundaries.
   Solid rectangles also match isolated rendering under nested opacity.

@@ -95,6 +95,7 @@ fn bare_renderer_runs_no_warm_up_until_one_is_explicitly_requested() {
     assert_eq!(cold.draw_calls, 0);
     assert_eq!(cold.offscreen_render_passes, 0);
     assert_eq!(cold.total_pipeline_creations(), 0);
+    assert_eq!(renderer.shared_context().diagnostics().pipeline_count, 0);
 
     let captured = Rc::new(Cell::new(None));
     let warm = ShaderWarmUp::new(|canvas| {
@@ -112,5 +113,6 @@ fn bare_renderer_runs_no_warm_up_until_one_is_explicitly_requested() {
     assert_eq!(captured.get(), Some(([245, 101, 23, 255], [0, 0, 0, 0])));
     let warmed = renderer.counters();
     assert!(warmed.rectangle_pipeline_creations > cold.rectangle_pipeline_creations);
+    assert!(renderer.shared_context().diagnostics().pipeline_count > 0);
     assert_eq!(warmed.frames, 0, "warm-up must not present a window frame");
 }

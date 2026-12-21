@@ -350,6 +350,8 @@ impl WgpuRenderer {
             None => {
                 let created =
                     create_shared_pipeline_resources(&device, &queue, config.format).await?;
+                #[cfg(not(any(incular_d3d11, target_arch = "wasm32")))]
+                created.warm_window_pipelines();
                 shared.register_pipeline_resources(config.format, created);
                 shared
                     .pipeline_resources(config.format)

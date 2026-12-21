@@ -109,11 +109,12 @@ reproducer, startup tradeoff, applicability and measured remaining memory gap.
 
 Pipelines compile and validate on first use, once per shared target format.
 Unused effects and blend variants therefore do not allocate shader/pipeline
-objects. On wgpu backends the pipelines every frame draws with (rectangles, text,
-images, paths, composites) start compiling on worker threads when a target
-format's resources are created, so a window's first frame waits for the
-slowest of them rather than their sum. Other first uses can still incur
-compilation latency; validation errors are labeled
+objects. When a native window creates the shared resources for a format,
+wgpu starts compiling common rectangle, text, image, path and composite
+pipelines on worker threads. Headless renderers compile on demand or during
+explicit shader warm-up, so a short capture can finish without leaving
+window warm-up workers running. First use can incur compilation latency.
+Validation errors are labeled
 `RendererError::PipelineCreation` values and are cached along with successes.
 Pipeline diagnostics count compiled objects, not the number of descriptors.
 
