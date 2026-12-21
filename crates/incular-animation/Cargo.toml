@@ -28,8 +28,13 @@ incular-core = { workspace = true }
 futures-core = { workspace = true }
 
 [dev-dependencies]
+criterion = { workspace = true }
 futures-util = { workspace = true }
 tokio = { workspace = true }
+
+[[bench]]
+name = "spring_ticks"
+harness = false
 
 [[bench]]
 name = "notification_allocations"

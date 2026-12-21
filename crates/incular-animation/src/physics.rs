@@ -417,6 +417,23 @@ impl SpringSimulation {
             t,
         )
     }
+
+    /// Evaluate one frame, testing both tolerances before rounding to f32.
+    #[inline]
+    pub(crate) fn sample(&self, t: Duration) -> (f32, f32, bool) {
+        let (displacement, velocity) = self.solution(t);
+        let done = near_zero_f64(displacement, f64::from(self.tolerance.distance))
+            && near_zero_f64(velocity, f64::from(self.tolerance.velocity));
+        if self.snap_to_end && done {
+            (self.end, 0., true)
+        } else {
+            (
+                (f64::from(self.end) + displacement) as f32,
+                velocity as f32,
+                done,
+            )
+        }
+    }
 }
 
 impl Simulation for SpringSimulation {
@@ -425,24 +442,16 @@ impl Simulation for SpringSimulation {
     }
 
     fn position(&self, t: Duration) -> f32 {
-        if self.snap_to_end && self.is_done(t) {
-            return self.end;
-        }
-        (f64::from(self.end) + self.solution(t).0) as f32
+        self.sample(t).0
     }
 
     fn velocity(&self, t: Duration) -> f32 {
-        if self.snap_to_end && self.is_done(t) {
-            return 0.0;
-        }
-        self.solution(t).1 as f32
+        self.sample(t).1
     }
 
     /// Flutter `SpringSimulation.isDone`: strictly within both tolerances.
     fn is_done(&self, t: Duration) -> bool {
-        let (displacement, velocity) = self.solution(t);
-        near_zero_f64(displacement, f64::from(self.tolerance.distance))
-            && near_zero_f64(velocity, f64::from(self.tolerance.velocity))
+        self.sample(t).2
     }
 
     fn tolerance(&self) -> Tolerance {
@@ -484,11 +493,8 @@ impl Simulation for ScrollSpringSimulation {
     }
 
     fn position(&self, t: Duration) -> f32 {
-        if self.inner.is_done(t) {
-            self.inner.end
-        } else {
-            self.inner.position(t)
-        }
+        let (position, _, done) = self.inner.sample(t);
+        if done { self.inner.end } else { position }
     }
 
     fn velocity(&self, t: Duration) -> f32 {

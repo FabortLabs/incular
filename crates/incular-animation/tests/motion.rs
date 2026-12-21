@@ -3,7 +3,8 @@
 use std::time::Duration;
 
 use incular_animation::{
-    Channel, Curve, Keyframes, MotionValue, Spring, Transition, TransitionKind, ms, secs,
+    Channel, Curve, Keyframes, MotionValue, Simulation, Spring, SpringSimulation, Tolerance,
+    Transition, TransitionKind, ms, secs,
 };
 use incular_core::time::Instant;
 
@@ -113,6 +114,41 @@ fn spring_retarget_keeps_velocity() {
     run(&value, now, 200);
     assert!((value.get() + 100.).abs() < 0.01);
     assert!(!value.is_animating());
+}
+
+#[test]
+fn delayed_spring_matches_the_analytic_solution_through_settlement() {
+    for damping in [10., 20., 30.] {
+        let spring = Spring::physical(1., 100., damping);
+        let value = MotionValue::new(-10.);
+        value.set_velocity(25.);
+        value.animate_to(80., &Transition::spring(spring).delay(ms(20)));
+        let raw = SpringSimulation::new(
+            spring.description(),
+            -10.,
+            80.,
+            25.,
+            Tolerance::new(1e-3, ms(1), 1e-2),
+        );
+        let start = Instant::now();
+        value.tick(start);
+        value.tick(start + ms(19));
+        assert_eq!((value.get(), value.velocity()), (-10., 25.));
+        for frame in 0..400 {
+            let t = ms(16 * frame);
+            value.tick(start + ms(20) + t);
+            assert_eq!(value.is_animating(), !raw.is_done(t));
+            if !value.is_animating() {
+                assert_eq!((value.get(), value.velocity()), (80., 0.));
+                break;
+            }
+            assert_eq!(
+                (value.get(), value.velocity()),
+                (raw.position(t), raw.velocity(t))
+            );
+        }
+        assert!(!value.is_animating());
+    }
 }
 
 #[test]

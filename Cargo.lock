@@ -2248,6 +2248,7 @@ dependencies = [
 name = "incular-animation"
 version = "0.1.6"
 dependencies = [
+ "criterion",
  "futures-core",
  "futures-util",
  "incular-core",

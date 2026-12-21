@@ -18,7 +18,7 @@ use std::{
 
 use incular_core::time::Instant;
 
-use crate::{Curve, Simulation, SpringDescription, SpringSimulation, Tolerance};
+use crate::{Curve, SpringDescription, SpringSimulation, Tolerance};
 
 /// `Duration::from_millis`, for terse motion code: `Transition::ease(ms(200))`.
 #[must_use]
@@ -442,7 +442,6 @@ enum Active {
     },
     Spring {
         simulation: SpringSimulation,
-        to: f32,
         delay: Duration,
         start: Option<Instant>,
     },
@@ -706,7 +705,6 @@ impl MotionValue {
                 .with_snap_to_end(true);
                 *self.0.active.borrow_mut() = Some(Active::Spring {
                     simulation,
-                    to: target,
                     delay,
                     start: None,
                 });
@@ -779,7 +777,6 @@ impl MotionValue {
             }
             Active::Spring {
                 simulation,
-                to,
                 delay,
                 start,
             } => {
@@ -788,12 +785,7 @@ impl MotionValue {
                 if elapsed < *delay {
                     (before, self.0.velocity.get(), false)
                 } else {
-                    let t = elapsed - *delay;
-                    if simulation.is_done(t) {
-                        (*to, 0., true)
-                    } else {
-                        (simulation.position(t), simulation.velocity(t), false)
-                    }
+                    simulation.sample(elapsed - *delay)
                 }
             }
             Active::Keys {
