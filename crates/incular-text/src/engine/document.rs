@@ -192,20 +192,19 @@ impl TextGeometry for TextDocumentLayout {
         let Some(slot) = self.slot_for_line(line).filter(|_| line < self.line_count) else {
             return &[];
         };
-        let lines = self
-            .line_carets
-            .get_or_init(|| (0..self.line_count).map(|_| OnceLock::new()).collect());
-        lines[line].get_or_init(|| {
-            slot.layout
-                .line_caret_positions(line - slot.first_line)
-                .iter()
-                .map(|position| TextCaretPosition {
-                    offset: position.offset + slot.byte,
-                    line,
-                    ..*position
-                })
-                .collect()
-        })
+        self.line_carets
+            .get_or_init(|| LineCaretStops::new(self.line_count))
+            .get_or_init(line, || {
+                slot.layout
+                    .line_caret_positions(line - slot.first_line)
+                    .iter()
+                    .map(|position| TextCaretPosition {
+                        offset: position.offset + slot.byte,
+                        line,
+                        ..*position
+                    })
+                    .collect()
+            })
     }
 }
 

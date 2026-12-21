@@ -270,3 +270,27 @@ fn shared_snapshot_edges_preserve_unicode_breaks_and_repeated_text() {
         initial_starts
     );
 }
+
+#[test]
+fn caret_stops_of_long_documents_match_in_any_access_order() {
+    // Long enough that stops are kept in pages, with a partial last page.
+    let text = document(1_100);
+    let style = TextStyle::default();
+    for width in [None, Some(240.)] {
+        let document = TextEngine::new().layout_paragraphs(&text, &style, options(width));
+        let whole = TextEngine::new().layout_with_options(&text, &style, options(width));
+        let count = document.line_count();
+        assert!(count > 1_024, "{count} lines");
+        // Last line first, then around page edges, then everything backwards.
+        let probe = [count - 1, 0, 63, 64, 65, 127, 128, count / 2, count - 2];
+        for line in probe.into_iter().chain((0..count).rev()) {
+            let stops = document.line_caret_positions(line);
+            assert_eq!(stops, whole.line_caret_positions(line), "line {line}");
+            let text_line = document.get_line(line).expect("line in range");
+            assert!(!stops.is_empty());
+            assert!(stops.iter().all(|stop| stop.line == line
+                && (text_line.start()..=text_line.caret_end()).contains(&stop.offset)));
+        }
+        assert!(document.line_caret_positions(count).is_empty());
+    }
+}
