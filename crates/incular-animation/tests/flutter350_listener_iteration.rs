@@ -157,3 +157,47 @@ fn a_throwing_listener_is_reported_without_skipping_other_callbacks() {
         controller.clear_listener_error_handler();
     }
 }
+
+#[test]
+fn nested_dispatch_uses_new_membership_without_rewriting_the_outer_snapshot() {
+    let controller = controller();
+    let trace = Rc::new(RefCell::new(Vec::new()));
+    let removed = Rc::new(Cell::new(0));
+    controller.add_listener({
+        let nested = controller.clone();
+        let trace = Rc::clone(&trace);
+        let removed = Rc::clone(&removed);
+        move |value| {
+            trace.borrow_mut().push(("first", value));
+            if value == 0.25 {
+                assert!(nested.remove_listener(removed.get()));
+                nested.add_listener({
+                    let trace = Rc::clone(&trace);
+                    move |value| trace.borrow_mut().push(("added", value))
+                });
+                nested.set_value(0.5);
+            }
+        }
+    });
+    removed.set(controller.add_listener({
+        let trace = Rc::clone(&trace);
+        move |value| trace.borrow_mut().push(("removed", value))
+    }));
+    controller.add_listener({
+        let trace = Rc::clone(&trace);
+        move |value| trace.borrow_mut().push(("kept", value))
+    });
+
+    controller.set_value(0.25);
+    assert_eq!(
+        *trace.borrow(),
+        [
+            ("first", 0.25),
+            ("first", 0.5),
+            ("kept", 0.5),
+            ("added", 0.5),
+            ("kept", 0.25),
+        ],
+    );
+    controller.dispose();
+}
