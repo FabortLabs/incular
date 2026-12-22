@@ -2565,7 +2565,7 @@ impl TextEngine {
             // normal break opportunities and intrinsic word widths.
             builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::BreakWord));
         }
-        for_each_style_property(style, |property| builder.push_default(property));
+        for_each_style_property(style, None, |property| builder.push_default(property));
         if runs.len() > 1 && !has_boxes {
             // Parley treats the ranged builder's root style as a CSS strut
             // on every line. A Flutter paragraph instead measures the runs
@@ -2583,9 +2583,10 @@ impl TextEngine {
         }
         // Each styled run overrides the paragraph defaults over its own bytes,
         // so per-span size, weight, family and line height shape and measure
-        // as Flutter's `TextSpan` tree does.
+        // as Flutter's `TextSpan` tree does. Runs do not overlap, so what a
+        // run shares with the paragraph is in effect already.
         for run in runs {
-            for_each_style_property(&run.style, |property| {
+            for_each_style_property(&run.style, Some(style), |property| {
                 builder.push(property, run.range.clone());
             });
         }
@@ -3276,34 +3277,61 @@ fn shaping_language(style: &TextStyle) -> Option<parley::style::Language> {
 }
 
 /// The shaping properties of one style, applied to the whole paragraph or to
-/// one styled byte range.
-fn for_each_style_property<'a>(style: &'a TextStyle, mut push: impl FnMut(StyleProperty<'a, ()>)) {
-    push(StyleProperty::FontFamily(TextEngine::font_stack(style)));
-    push(StyleProperty::FontSize(style.size.max(0.0)));
-    push(StyleProperty::FontWeight(ParleyFontWeight::new(
-        style.weight.0 as f32,
-    )));
-    push(StyleProperty::FontStyle(match style.style {
-        FontStyle::Normal => parley::FontStyle::Normal,
-        FontStyle::Italic => parley::FontStyle::Italic,
-    }));
+/// one styled byte range. A range leaves out those it shares with `base`, the
+/// style of the whole paragraph: Parley resolves each property and splits its
+/// style runs around it, and spans often differ in nothing but color.
+fn for_each_style_property<'a>(
+    style: &'a TextStyle,
+    base: Option<&TextStyle>,
+    mut push: impl FnMut(StyleProperty<'a, ()>),
+) {
+    let differs =
+        |shared: fn(&TextStyle, &TextStyle) -> bool| base.is_none_or(|base| !shared(style, base));
+    if differs(|a, b| a.family == b.family && a.fallback_families == b.fallback_families) {
+        push(StyleProperty::FontFamily(TextEngine::font_stack(style)));
+    }
+    if differs(|a, b| a.size == b.size) {
+        push(StyleProperty::FontSize(style.size.max(0.0)));
+    }
+    if differs(|a, b| a.weight == b.weight) {
+        push(StyleProperty::FontWeight(ParleyFontWeight::new(
+            style.weight.0 as f32,
+        )));
+    }
+    if differs(|a, b| a.style == b.style) {
+        push(StyleProperty::FontStyle(match style.style {
+            FontStyle::Normal => parley::FontStyle::Normal,
+            FontStyle::Italic => parley::FontStyle::Italic,
+        }));
+    }
     // Each run carries its effective locale, including None. Leaving a
     // missing value unset would inherit the first run's language because
     // the ranged builder uses that run for the paragraph defaults.
-    push(StyleProperty::Locale(shaping_language(style)));
-    push(StyleProperty::LetterSpacing(style.letter_spacing));
-    push(StyleProperty::WordSpacing(effective_word_spacing(style)));
-    if let Some(settings) = &style.font_variations {
+    if differs(|a, b| a.locale == b.locale) {
+        push(StyleProperty::Locale(shaping_language(style)));
+    }
+    if differs(|a, b| a.letter_spacing == b.letter_spacing) {
+        push(StyleProperty::LetterSpacing(style.letter_spacing));
+    }
+    if differs(|a, b| effective_word_spacing(a) == effective_word_spacing(b)) {
+        push(StyleProperty::WordSpacing(effective_word_spacing(style)));
+    }
+    if let Some(settings) = &style.font_variations
+        && differs(|a, b| a.font_variations == b.font_variations)
+    {
         push(StyleProperty::FontVariations(
             parley::FontVariations::Source(Cow::Borrowed(settings)),
         ));
     }
-    if let Some(settings) = &style.font_features {
+    if let Some(settings) = &style.font_features
+        && differs(|a, b| a.font_features == b.font_features)
+    {
         push(StyleProperty::FontFeatures(parley::FontFeatures::Source(
             Cow::Borrowed(settings),
         )));
     }
     if let Some(line_height) = style.line_height
+        && differs(|a, b| a.line_height == b.line_height && a.size == b.size)
         && let Some(parley_lh) = line_height.to_parley(style.size)
     {
         push(StyleProperty::LineHeight(parley_lh));
