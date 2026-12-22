@@ -169,9 +169,13 @@ impl TrackerInner {
 
     /// Creates a consumer that lives as long as a context for it.
     fn new_consumer(self: &Rc<Self>) -> Rc<ConsumerOwner> {
+        self.own_consumer(ConsumerId::new())
+    }
+
+    fn own_consumer(self: &Rc<Self>, id: ConsumerId) -> Rc<ConsumerOwner> {
         Rc::new(ConsumerOwner {
             tracker: Rc::downgrade(self),
-            id: ConsumerId::new(),
+            id,
         })
     }
 
@@ -646,7 +650,16 @@ pub struct ConsumerId(u64);
 impl ConsumerId {
     #[must_use]
     pub fn new() -> Self {
-        Self(NEXT_CONSUMER.next())
+        // The odd identities are left for `BuildContext::for_paired_consumer`.
+        Self(NEXT_CONSUMER.next() << 1)
+    }
+
+    /// The first consumer of the pair this one belongs to, or itself. A host
+    /// that files both consumers of an element needs only this entry.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn first_of_pair(self) -> Self {
+        Self(self.0 & !1)
     }
 
     #[must_use]
@@ -744,6 +757,20 @@ impl BuildContext {
     pub fn for_related_consumer(&self) -> Self {
         Self {
             consumer: self.tracker().new_consumer(),
+            environment: self.environment.clone(),
+        }
+    }
+
+    /// Like [`Self::for_related_consumer`], with an identity whose
+    /// [`ConsumerId::first_of_pair`] is the consumer of `first`. A consumer
+    /// is paired at most once.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn for_paired_consumer(&self, first: &Self) -> Self {
+        let first = first.consumer.id;
+        debug_assert_eq!(first, first.first_of_pair(), "pairs do not nest");
+        Self {
+            consumer: self.tracker().own_consumer(ConsumerId(first.0 | 1)),
             environment: self.environment.clone(),
         }
     }

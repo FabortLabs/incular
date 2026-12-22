@@ -823,7 +823,13 @@ impl WidgetTree {
             (false, Some(current)) => current.moved_to(parent),
         };
         let mut build = place(&parent_build, current.map(|(build, _)| build));
-        let mut render = place(&parent_render, current.map(|(_, render)| render));
+        let mut render = match current {
+            Some((_, render)) => place(&parent_render, Some(render)),
+            None if boundary => parent_render
+                .boundary_for_consumer()
+                .for_paired_consumer(&build),
+            None => parent_render.for_paired_consumer(&build),
+        };
         if boundary {
             // Framework parent-data work stays local to this retained tree
             // even if the application resets its inherited values here.
@@ -1488,10 +1494,13 @@ impl WidgetTree {
         self.register_global_key(id, &widget);
         self.retrack(id);
         self.sync_custom_painter_repaint(RenderObjectId(render));
+        debug_assert_eq!(
+            render_context.consumer_id().first_of_pair(),
+            build_context.consumer_id(),
+            "one entry finds both consumers of an element"
+        );
         self.inherited_consumers
             .insert(build_context.consumer_id(), id);
-        self.inherited_consumers
-            .insert(render_context.consumer_id(), id);
         if let WidgetKind::SelectionListener { notifier, .. } = widget.kind() {
             notifier.register();
         }
@@ -1590,7 +1599,7 @@ impl WidgetTree {
         // branches queued for the next normal frame.
         let dirty = self.dependency_root.take_dirty_consumers_where(|consumer| {
             self.inherited_consumers
-                .get(&consumer)
+                .get(&consumer.first_of_pair())
                 .is_some_and(|&target| target != owner && self.is_inclusive_ancestor(owner, target))
         });
         self.apply_dirty_consumers(dirty);
@@ -1627,7 +1636,7 @@ impl WidgetTree {
         &self,
         consumer: ConsumerId,
     ) -> Option<(ElementId, InheritedDependencyKind)> {
-        let id = *self.inherited_consumers.get(&consumer)?;
+        let id = *self.inherited_consumers.get(&consumer.first_of_pair())?;
         let element = self.elements.get(id.0)?;
         let kind = if consumer == element.build_context.consumer_id() {
             InheritedDependencyKind::Build
@@ -5580,11 +5589,9 @@ impl WidgetTree {
                         }
                     }
                     let build_consumer = element.build_context.consumer_id();
-                    let render_consumer = element.render_context.consumer_id();
                     element.build_context.clear_dependencies();
                     element.render_context.clear_dependencies();
                     self.inherited_consumers.remove(&build_consumer);
-                    self.inherited_consumers.remove(&render_consumer);
                     if let Some(effect) = element
                         .auxiliary_state
                         .as_ref()

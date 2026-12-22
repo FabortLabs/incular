@@ -2426,6 +2426,8 @@ pub struct WidgetTree {
     /// render child list of the element being synced.
     child_list_scratch: (Vec<RenderObjectId>, Vec<RenderObjectId>),
     automatic_keep_alives: crate::advanced_slivers::AutomaticKeepAliveQueue,
+    /// The element behind each consumer. The render consumer of an element is
+    /// paired with its build consumer and found through that entry.
     inherited_consumers: FastHashMap<ConsumerId, ElementId>,
     environment: RuntimeEnvironment,
     overlay_portal_leases: FastHashMap<ElementId, crate::navigation_scopes::PortalControllerLease>,
