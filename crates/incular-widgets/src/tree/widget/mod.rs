@@ -49,6 +49,10 @@ struct WidgetAllocation {
     is_container: bool,
     // A focus-bound raw registration survives a temporarily absent callback.
     is_raw_keyboard_listener: bool,
+    /// A lazy list wraps each row in an implied automatic keep-alive. Kept
+    /// here, not in the semantic properties: a row that sets none of those
+    /// would need a whole record for this one flag.
+    implicit_keep_alive_scope: bool,
     #[cfg(feature = "devtools")]
     inspector_source: Option<&'static std::panic::Location<'static>>,
     #[cfg(feature = "devtools")]

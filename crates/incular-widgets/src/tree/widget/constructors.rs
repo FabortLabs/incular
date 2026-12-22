@@ -19,6 +19,7 @@ impl Widget {
                 widget_type: Cell::new(None),
                 is_container: false,
                 is_raw_keyboard_listener: false,
+                implicit_keep_alive_scope: false,
                 #[cfg(feature = "devtools")]
                 inspector_source: None,
                 #[cfg(feature = "devtools")]
@@ -279,7 +280,8 @@ impl Widget {
         self.node().semantics.is_some()
     }
 
-    /// Whether both descriptors carry equal semantic and focus metadata.
+    /// Whether both descriptors carry equal semantic, focus and keep-alive
+    /// metadata.
     ///
     /// Most descriptors set none, and two absent or shared records are equal
     /// without visiting their fields. Comparing through
@@ -287,11 +289,12 @@ impl Widget {
     /// default against itself, once per child on every rebuild.
     #[must_use]
     pub(crate) fn same_semantic_properties(&self, other: &Self) -> bool {
-        match (&self.node().semantics, &other.node().semantics) {
-            (None, None) => true,
-            (Some(left), Some(right)) if Rc::ptr_eq(left, right) => true,
-            _ => self.semantic_properties() == other.semantic_properties(),
-        }
+        self.has_implicit_keep_alive_scope() == other.has_implicit_keep_alive_scope()
+            && match (&self.node().semantics, &other.node().semantics) {
+                (None, None) => true,
+                (Some(left), Some(right)) if Rc::ptr_eq(left, right) => true,
+                _ => self.semantic_properties() == other.semantic_properties(),
+            }
     }
 
     /// Arranges mergeable child semantics without rebuilding their visuals.
@@ -471,13 +474,13 @@ impl Widget {
     /// kind, dimensions or key (especially a descendant GlobalKey).
     pub(crate) fn with_implicit_keep_alive_scope(mut self) -> Self {
         if !self.semantic_properties().automatic_keep_alive_scope {
-            self.semantic_properties_mut().implicit_keep_alive_scope = true;
+            Rc::make_mut(&mut self.node).implicit_keep_alive_scope = true;
         }
         self
     }
 
     pub(crate) fn has_implicit_keep_alive_scope(&self) -> bool {
-        self.semantic_properties().implicit_keep_alive_scope
+        self.node.implicit_keep_alive_scope
     }
 
     pub(crate) fn with_automatic_keep_alive_request(mut self, keep_alive: bool) -> Self {
