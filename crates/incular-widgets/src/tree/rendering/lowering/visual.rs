@@ -1,10 +1,9 @@
 use super::super::super::*;
 use super::super::{
     environment_text_scaler, physical_text_align, resolve_text_style, shared_text_style,
-    text_field_style,
+    text_field_style, text_overrides,
 };
 use crate::environment::DefaultTextParagraph;
-use crate::tree::context::RuntimeLineHeightScaleFactorOverride;
 pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> RenderKind {
     match widget.kind() {
         WidgetKind::Box { size, color } => RenderKind::Box {
@@ -141,7 +140,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
             let (defaults, mut resolved_style) = if uses_ambient {
                 (
                     context.depend::<DefaultTextParagraph>().unwrap_or_default(),
-                    shared_text_style(style, context, Some(scaler)),
+                    shared_text_style(style, context, scaler, true),
                 )
             } else {
                 // Raw RichText already specifies next-to-engine spans.
@@ -153,7 +152,8 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 };
                 (DefaultTextParagraph::default(), scaled)
             };
-            if resolved_style.locale.is_none()
+            if !uses_ambient
+                && resolved_style.locale.is_none()
                 && let Some(locale) =
                     crate::Localizations::maybe_locale_of(&BuildContext::new(context))
             {
@@ -233,11 +233,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                 // an unset size is SkParagraph's 14.
                 strut: strut.as_ref().map(|strut| {
                     let mut strut = (**strut).clone();
-                    if uses_ambient
-                        && let Some(height) = context
-                            .depend::<crate::tree::context::RuntimeLineHeightScaleFactorOverride>()
-                            .and_then(|value| value.0)
-                    {
+                    if uses_ambient && let Some(height) = text_overrides(context).line_height {
                         strut.height = Some(height);
                     }
                     strut.font_size = Some(scaler.scale(strut.font_size.unwrap_or(14.)));
@@ -247,7 +243,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         }
         WidgetKind::SelectableText { text, style, align } => RenderKind::SelectableText {
             text: text.clone(),
-            style: shared_text_style(style, context, Some(environment_text_scaler(context))),
+            style: shared_text_style(style, context, environment_text_scaler(context), false),
             align: *align,
         },
         WidgetKind::SelectionArea { .. } => RenderKind::SelectionArea,
@@ -346,10 +342,7 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
                     });
                     strut.font_size = strut.font_size.map(|size| scaler.scale(size));
                     let font_size = strut.font_size.unwrap_or(style.size);
-                    if let Some(height) = context
-                        .depend::<RuntimeLineHeightScaleFactorOverride>()
-                        .and_then(|value| value.0)
-                    {
+                    if let Some(height) = text_overrides(context).line_height {
                         strut.height = Some(height);
                     } else if strut.height.is_none() {
                         strut.height = match style.line_height {

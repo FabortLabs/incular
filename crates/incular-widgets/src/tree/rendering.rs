@@ -1,5 +1,6 @@
 //! Widget-to-render lowering and renderer-independent visual helpers.
 
+use super::context::RuntimeTextOverrides;
 use super::*;
 
 mod lowering;
@@ -25,45 +26,43 @@ impl WidgetKind {
     }
 }
 
+pub(super) fn text_overrides(context: &DependencyContext) -> RuntimeTextOverrides {
+    context.depend::<RuntimeTextOverrides>().unwrap_or_default()
+}
+
 pub(super) fn resolve_text_style<'a>(
     style: &'a TextStyle,
     context: &DependencyContext,
 ) -> std::borrow::Cow<'a, TextStyle> {
+    apply_ambient_style(
+        style,
+        context.depend_shared::<TextStyle>().as_deref(),
+        text_overrides(context),
+    )
+}
+
+fn apply_ambient_style<'a>(
+    style: &'a TextStyle,
+    ambient: Option<&TextStyle>,
+    overrides: RuntimeTextOverrides,
+) -> std::borrow::Cow<'a, TextStyle> {
     // With no ambient `DefaultTextStyle` the style resolves on its own; its
     // unset size is already Flutter's `kDefaultFontSize` (`WidgetDefaults`).
-    let mut resolved = context
-        .depend_shared::<TextStyle>()
-        .map_or(std::borrow::Cow::Borrowed(style), |default| {
-            std::borrow::Cow::Owned(default.merge(style))
-        });
+    let mut resolved = ambient.map_or(std::borrow::Cow::Borrowed(style), |ambient| {
+        std::borrow::Cow::Owned(ambient.merge(style))
+    });
     // Flutter's `Text` and `EditableText` apply the platform's bold-text
     // preference and text-spacing overrides over the effective style.
-    use super::context::{
-        RuntimeBoldText, RuntimeLetterSpacingOverride, RuntimeLineHeightScaleFactorOverride,
-        RuntimeWordSpacingOverride,
-    };
-    if context
-        .depend::<RuntimeBoldText>()
-        .is_some_and(|bold| bold.0)
-    {
+    if overrides.bold {
         resolved = std::borrow::Cow::Owned(resolved.into_owned().bold());
     }
-    if let Some(factor) = context
-        .depend::<RuntimeLineHeightScaleFactorOverride>()
-        .and_then(|value| value.0)
-    {
+    if let Some(factor) = overrides.line_height {
         resolved = std::borrow::Cow::Owned(resolved.into_owned().line_height_multiplier(factor));
     }
-    if let Some(spacing) = context
-        .depend::<RuntimeLetterSpacingOverride>()
-        .and_then(|value| value.0)
-    {
+    if let Some(spacing) = overrides.letter_spacing {
         resolved = std::borrow::Cow::Owned(resolved.into_owned().letter_spacing(spacing));
     }
-    if let Some(spacing) = context
-        .depend::<RuntimeWordSpacingOverride>()
-        .and_then(|value| value.0)
-    {
+    if let Some(spacing) = overrides.word_spacing {
         resolved = std::borrow::Cow::Owned(resolved.into_owned().word_spacing(Some(spacing)));
     }
     resolved
@@ -93,19 +92,98 @@ pub(super) fn text_field_style(
     (resolved, input_font_size)
 }
 
+/// The nearest localization scope, as `Localizations` provides it.
+type LocalizationScope = (
+    incular_config::Locale,
+    Rc<dyn incular_config::LocalizationCatalog>,
+);
+
+/// A style resolved for one text, with everything it was resolved from. The
+/// weak references keep the addresses they are compared by from being reused.
+struct ResolvedTextStyle {
+    style: std::sync::Weak<TextStyle>,
+    ambient: Option<std::rc::Weak<TextStyle>>,
+    localization: Option<std::rc::Weak<LocalizationScope>>,
+    overrides: RuntimeTextOverrides,
+    scaler: TextScaler,
+    resolved: std::sync::Weak<TextStyle>,
+}
+
+thread_local! {
+    /// The styles resolved last. Labels that state no style of their own all
+    /// resolve the same one, and share it instead of holding a copy each.
+    static RESOLVED_TEXT_STYLES: RefCell<std::collections::VecDeque<ResolvedTextStyle>> =
+        const { RefCell::new(std::collections::VecDeque::new()) };
+}
+const MAX_RESOLVED_TEXT_STYLES: usize = 4;
+
+/// Resolves `style` against its scopes and scales it. A `localized` style
+/// without a locale takes the one of the nearest localization scope.
 fn shared_text_style(
     style: &Arc<TextStyle>,
     context: &DependencyContext,
-    scaler: Option<TextScaler>,
+    scaler: TextScaler,
+    localized: bool,
 ) -> Arc<TextStyle> {
-    let resolved = resolve_text_style(style, context);
-    let size = scaler.map_or(resolved.size, |scaler| scaler.scale(resolved.size));
-    if matches!(resolved, std::borrow::Cow::Borrowed(_)) && size.to_bits() == style.size.to_bits() {
+    fn is_same<T: ?Sized>(known: &Option<std::rc::Weak<T>>, value: &Option<Rc<T>>) -> bool {
+        known.as_ref().map(std::rc::Weak::as_ptr) == value.as_ref().map(Rc::as_ptr)
+    }
+
+    let ambient = context.depend_shared::<TextStyle>();
+    let overrides = text_overrides(context);
+    let states_locale = style.locale.is_some()
+        || style.inherit && ambient.as_ref().is_some_and(|style| style.locale.is_some());
+    let localization = (localized && !states_locale)
+        .then(|| context.depend_shared::<LocalizationScope>())
+        .flatten();
+
+    // Only the text that built a style of its own holds it: nothing to share.
+    let is_shared = Arc::strong_count(style) > 1;
+    if is_shared
+        && let Some(known) = RESOLVED_TEXT_STYLES.with_borrow(|styles| {
+            styles
+                .iter()
+                .find(|known| {
+                    known.style.as_ptr() == Arc::as_ptr(style)
+                        && is_same(&known.ambient, &ambient)
+                        && is_same(&known.localization, &localization)
+                        && known.overrides == overrides
+                        && known.scaler == scaler
+                })
+                .and_then(|known| known.resolved.upgrade())
+        })
+    {
+        return known;
+    }
+
+    let resolved = apply_ambient_style(style, ambient.as_deref(), overrides);
+    let size = scaler.scale(resolved.size);
+    if matches!(resolved, std::borrow::Cow::Borrowed(_))
+        && size.to_bits() == style.size.to_bits()
+        && localization.is_none()
+    {
         return Arc::clone(style);
     }
     let mut resolved = resolved.into_owned();
     resolved.size = size;
-    Arc::new(resolved)
+    if let Some(scope) = &localization {
+        resolved.locale = Some(scope.0.to_string());
+    }
+    let resolved = Arc::new(resolved);
+    if is_shared {
+        RESOLVED_TEXT_STYLES.with_borrow_mut(|styles| {
+            styles.truncate(MAX_RESOLVED_TEXT_STYLES - 1);
+            styles.push_front(ResolvedTextStyle {
+                style: Arc::downgrade(style),
+                ambient: ambient.as_ref().map(Rc::downgrade),
+                localization: localization.as_ref().map(Rc::downgrade),
+                overrides,
+                scaler,
+                resolved: Arc::downgrade(&resolved),
+            });
+        });
+    }
+    resolved
 }
 
 /// Carries a compositor transition across a declarative rebuild when a

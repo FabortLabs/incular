@@ -78,7 +78,7 @@ struct RuntimeInvertColors(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeOnOffSwitchLabels(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RuntimeBoldText(pub(super) bool);
+struct RuntimeBoldText(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeSupportsAnnounce(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,13 +86,46 @@ struct RuntimeNavigationMode(incular_config::NavigationMode);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeSupportsShowingSystemContextMenu(bool);
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RuntimeLineHeightScaleFactorOverride(pub(super) Option<f32>);
+struct RuntimeLineHeightScaleFactorOverride(Option<f32>);
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RuntimeLetterSpacingOverride(pub(super) Option<f32>);
+struct RuntimeLetterSpacingOverride(Option<f32>);
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RuntimeWordSpacingOverride(pub(super) Option<f32>);
+struct RuntimeWordSpacingOverride(Option<f32>);
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct RuntimeParagraphSpacingOverride(Option<f32>);
+
+/// The platform's adjustments to a text style. Every text reads all of them,
+/// so they are also published together: one dependency instead of four.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct RuntimeTextOverrides {
+    pub(super) bold: bool,
+    pub(super) line_height: Option<f32>,
+    pub(super) letter_spacing: Option<f32>,
+    pub(super) word_spacing: Option<f32>,
+}
+
+impl From<&RuntimeEnvironment> for RuntimeTextOverrides {
+    fn from(environment: &RuntimeEnvironment) -> Self {
+        Self {
+            bold: environment.bold_text,
+            line_height: environment.line_height_scale_factor_override,
+            letter_spacing: environment.letter_spacing_override,
+            word_spacing: environment.word_spacing_override,
+        }
+    }
+}
+
+/// Publishes the text adjustments of `next` if they differ from `previous`.
+fn update_text_overrides(
+    context: &DependencyContext,
+    previous: &RuntimeEnvironment,
+    next: &RuntimeEnvironment,
+) {
+    let overrides = RuntimeTextOverrides::from(next);
+    if RuntimeTextOverrides::from(previous) != overrides {
+        context.set(overrides);
+    }
+}
 
 // Flutter's `MediaQuery.xOf` aspects. Each environment scope that installs a
 // `RuntimeEnvironment` also installs one of these per field, so a reader
@@ -171,6 +204,10 @@ macro_rules! media_query_aspects {
                     TypeId::of::<MediaQueryDisableAnimations>(),
                     Rc::new(MediaQueryDisableAnimations(environment.animations_disabled())),
                 ),
+                (
+                    TypeId::of::<RuntimeTextOverrides>(),
+                    Rc::new(RuntimeTextOverrides::from(environment)),
+                ),
                 $(
                     (TypeId::of::<$wrapper>(), Rc::new($wrapper(environment.$field.clone()))),
                 )*
@@ -204,6 +241,7 @@ macro_rules! media_query_aspects {
                     Rc::new(MediaQueryDisableAnimations(next.animations_disabled())),
                 );
             }
+            update_text_overrides(context, previous, next);
             $(
                 if previous.$field != next.$field {
                     context.set_erased(
@@ -1660,6 +1698,7 @@ pub(super) fn install_runtime_environment(
             environment.paragraph_spacing_override,
         )),
     );
+    context.set(RuntimeTextOverrides::from(environment));
 }
 
 pub(super) fn update_runtime_environment(
@@ -1723,6 +1762,7 @@ pub(super) fn update_runtime_environment(
     replace_if_changed!(letter_spacing_override, RuntimeLetterSpacingOverride);
     replace_if_changed!(word_spacing_override, RuntimeWordSpacingOverride);
     replace_if_changed!(paragraph_spacing_override, RuntimeParagraphSpacingOverride);
+    update_text_overrides(context, previous, next);
 }
 
 type InheritedUpdateCondition = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
