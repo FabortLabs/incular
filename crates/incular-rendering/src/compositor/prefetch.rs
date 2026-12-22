@@ -207,15 +207,13 @@ impl LayerTree {
         if self.prefetch.len() >= PREFETCH_LIMIT || depth > PREFETCH_DEPTH {
             return;
         }
-        let super::CullBounds {
-            bounds, cullable, ..
-        } = self.cull_bounds(id);
-        let outside = bounds.is_none_or(|bounds| {
+        let cull = self.cull_bounds(id);
+        let outside = cull.bounds().is_none_or(|bounds| {
             world
                 .try_transform_rect_bbox(bounds)
                 .is_none_or(|placed| !near.intersects(placed))
         });
-        if cullable && outside {
+        if cull.cullable && outside {
             return;
         }
         let Some(layer) = self.layers.get(id.0) else {

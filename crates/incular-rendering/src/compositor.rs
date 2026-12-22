@@ -851,20 +851,35 @@ fn conservative(rect: Rect) -> Option<Rect> {
 /// reset walks up only until it reaches a layer that is already unknown.
 #[derive(Clone, Copy, Debug)]
 struct CullBounds {
-    bounds: Option<Rect>,
+    /// The bounds, while `bounded`; see [`Self::bounds`]. Every layer keeps
+    /// one of these, and an `Option` would widen it by a word.
+    rect: Rect,
+    bounded: bool,
     /// False when a partition, backdrop sample or follower still needs a walk.
     cullable: bool,
     /// A clip or effect fixes the subtree's placement in world coordinates.
     fixed_affine: bool,
 }
 
+impl CullBounds {
+    fn new(bounds: Option<Rect>, cullable: bool, fixed_affine: bool) -> Self {
+        Self {
+            rect: bounds.unwrap_or_default(),
+            bounded: bounds.is_some(),
+            cullable,
+            fixed_affine,
+        }
+    }
+
+    /// `None` for a subtree that paints nothing.
+    fn bounds(&self) -> Option<Rect> {
+        self.bounded.then_some(self.rect)
+    }
+}
+
 impl Default for CullBounds {
     fn default() -> Self {
-        Self {
-            bounds: None,
-            cullable: true,
-            fixed_affine: false,
-        }
+        Self::new(None, true, false)
     }
 }
 
@@ -3579,7 +3594,7 @@ impl LayerTree {
             let child = self.cull_bounds(child);
             cullable &= child.cullable;
             fixed_affine |= child.fixed_affine;
-            let Some(child_bounds) = child.bounds else {
+            let Some(child_bounds) = child.bounds() else {
                 every_child_bounded = false;
                 continue;
             };
@@ -3593,11 +3608,7 @@ impl LayerTree {
                 None => cullable = false,
             }
         }
-        let summary = CullBounds {
-            bounds,
-            cullable,
-            fixed_affine,
-        };
+        let summary = CullBounds::new(bounds, cullable, fixed_affine);
         if let Some(mut content) = content {
             let order = if cullable && every_child_bounded {
                 ListOrder::detect(&content.children)
@@ -3721,11 +3732,7 @@ impl LayerTree {
             // A sampled finite singular transform still records its source
             // stage. It has no visual bounds but cannot skip that recording.
             let cullable = sampling.is_none() || !transform.to_kurbo().is_finite();
-            let summary = CullBounds {
-                bounds: None,
-                cullable,
-                fixed_affine,
-            };
+            let summary = CullBounds::new(None, cullable, fixed_affine);
             self.layers.get_mut(id.0).expect("live culling layer").cull = Some(summary);
             return summary;
         }
@@ -3752,7 +3759,7 @@ impl LayerTree {
             let content = self.content_cull_bounds(id);
             cullable &= content.cullable;
             fixed_affine |= content.fixed_affine;
-            if let Some(content_bounds) = content.bounds {
+            if let Some(content_bounds) = content.bounds() {
                 // The box of the children's union contains every child's
                 // box; the margin covers rounding in the different order.
                 // Larger bounds only cull less, never differently.
@@ -3773,11 +3780,7 @@ impl LayerTree {
                 }
             }
         }
-        let summary = CullBounds {
-            bounds,
-            cullable,
-            fixed_affine,
-        };
+        let summary = CullBounds::new(bounds, cullable, fixed_affine);
         if let Some(layer) = self.layers.get_mut(id.0) {
             layer.cull = Some(summary);
         }
@@ -3856,17 +3859,14 @@ impl LayerTree {
         // A subtree whose pictures all fall outside the active clip emits
         // nothing visible, so it is skipped without visiting its layers.
         if let Some(active) = clip {
-            let CullBounds {
-                bounds,
-                cullable,
-                fixed_affine,
-            } = self.cull_bounds(id);
+            let cull = self.cull_bounds(id);
+            let bounds = cull.bounds();
             let placed = bounds.and_then(|bounds| world_transform.try_transform_rect_bbox(bounds));
             let outside = match bounds {
                 None => true,
                 Some(_) => placed.is_some_and(|world| !active.intersects(world)),
             };
-            if cullable && outside && (fixed_affine || !self.slots.affine_candidate(id)) {
+            if cull.cullable && outside && (cull.fixed_affine || !self.slots.affine_candidate(id)) {
                 self.diagnostics.layers_culled += 1;
                 self.note_prefetch(id, world_transform, active, placed);
                 return;

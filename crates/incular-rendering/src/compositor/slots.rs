@@ -1021,7 +1021,7 @@ impl LayerTree {
         // the normal bounds pass never gets a chance to reject them.
         if kind == SlotKind::Translation && clip.is_none() {
             let content = self.cull_bounds(id);
-            if content.cullable && content.bounds.is_none() {
+            if content.cullable && content.bounds().is_none() {
                 return None;
             }
         }
