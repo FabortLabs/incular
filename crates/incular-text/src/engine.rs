@@ -1187,6 +1187,9 @@ pub struct TextEngine {
     /// file (the Task 15 root cause of ~500 KB retained per shaped string
     /// and a full-file memcpy plus full-file hash per glyph run).
     font_handles: FastHashMap<(usize, usize, u32), FontHandle>,
+    /// Handles of the variable font instances shaped last, most recent
+    /// first; see [`Self::font_instance`].
+    font_instances: Vec<FontHandle>,
     font_context: FontContext,
     system_fonts: bool,
     system_font_revision: u64,
@@ -1227,6 +1230,10 @@ pub struct TextEngine {
 /// a label more than copying a shape that is retained; for longer text it is
 /// the other way round, and it moves its own buffers into the pool.
 const RECYCLED_SHAPE_BYTES: usize = 256;
+
+/// Variable font instances whose handles are shared: the weights and optical
+/// sizes on a screen.
+const FONT_INSTANCES: usize = 16;
 
 /// Compositions retained for carrying paragraphs into the next edit: a few
 /// fields or editor groups can be edited alternately.
@@ -1333,6 +1340,7 @@ impl TextEngine {
         Self {
             instance_id: IDS.next(),
             font_handles: FastHashMap::default(),
+            font_instances: Vec::new(),
             font_context: FontContext {
                 collection: if system_fonts {
                     system_font_collection()
@@ -1452,6 +1460,7 @@ impl TextEngine {
         };
         self.layout_context = LayoutContext::new();
         self.font_handles.clear();
+        self.font_instances.clear();
         for font in &self.registered_fonts {
             Self::insert_font(
                 &mut self.font_context,
@@ -2874,6 +2883,26 @@ impl TextEngine {
         font_handle(self, font)
     }
 
+    /// The handle of `face` at the normalized `coordinates`, which are not
+    /// all zero. The runs of one instance share its location, so a label in a
+    /// variable font does not allocate one, and the glyph caches recognize it
+    /// without comparing coordinates.
+    fn font_instance(&mut self, face: FontHandle, coordinates: &[i16]) -> FontHandle {
+        let end = coordinates.iter().rposition(|&value| value != 0);
+        let coordinates = &coordinates[..end.map_or(0, |end| end + 1)];
+        let known = self.font_instances.iter().position(|known| {
+            known.id() == face.id() && known.location().coordinates() == coordinates
+        });
+        if let Some(index) = known {
+            self.font_instances[..=index].rotate_right(1);
+        } else {
+            let location = incular_assets::FontLocation::from_normalized_coordinates(coordinates);
+            self.font_instances.truncate(FONT_INSTANCES - 1);
+            self.font_instances.insert(0, face.with_location(location));
+        }
+        self.font_instances[0].clone()
+    }
+
     fn translate_layout(
         &mut self,
         layout: &Layout<()>,
@@ -3106,9 +3135,7 @@ impl TextEngine {
                 if coords.iter().any(|&coord| coord.to_bits() != 0) {
                     let bits: smallvec::SmallVec<[i16; 4]> =
                         coords.iter().map(|coord| coord.to_bits()).collect();
-                    font = font.with_location(
-                        incular_assets::FontLocation::from_normalized_coordinates(&bits),
-                    );
+                    font = self.font_instance(font, &bits);
                 }
                 let font_id = font.id();
                 if Some(font_id) != primary {
