@@ -1181,8 +1181,8 @@ pub struct TextEngine {
     /// Width-independent single-line layouts keyed without their width; see
     /// `retained_layout`.
     unwrapped: LayoutPool<WidthFreeLayout>,
-    /// Shaped Parley layouts of paragraphs that wrapped, keyed without their
-    /// width; see `shape_raw`.
+    /// Shaped Parley layouts of paragraphs that wrapped or whose intrinsic
+    /// widths were measured, keyed without their width; see `shape_raw`.
     shaped: LayoutPool<ShapedParagraph>,
     /// Small MRU of font-only strut metrics. Repeated edits use the same
     /// template glyph metrics rather than reshaping it on each layout.
@@ -1596,10 +1596,30 @@ impl TextEngine {
         // Keep the paragraph's soft word breaks, but never impose a viewport.
         // Inline boxes participate in the same break scan as shaped glyphs.
         debug_assert!(self.placeholders.is_empty());
-        self.placeholders.extend_from_slice(placeholders);
-        let layout = self.shape_paragraph(text, style, Some(0.), Some(direction), runs, None);
-        self.placeholders.clear();
-        let widths = layout.calculate_content_widths();
+        // The layout that follows a measurement breaks the same shape, and
+        // the other axis or a later pass measures it again.
+        let mut key = (runs.is_empty() && placeholders.is_empty())
+            .then(|| self.shaping_key(text, style, true, Some(direction)));
+        let shaped = match key.as_mut().and_then(|key| self.shaped.take(key)) {
+            Some(shaped) => {
+                self.diagnostics.shapes_reused += 1;
+                shaped
+            }
+            None => {
+                self.placeholders.extend_from_slice(placeholders);
+                let layout =
+                    self.shape_paragraph(text, style, Some(0.), Some(direction), runs, None);
+                self.placeholders.clear();
+                ShapedParagraph {
+                    layout,
+                    natural_width: None,
+                }
+            }
+        };
+        let widths = shaped.layout.calculate_content_widths();
+        if let Some(key) = key {
+            self.shaped.put(key, shaped);
+        }
         TextIntrinsicWidths {
             min: widths.min,
             max: widths.max,
@@ -2542,28 +2562,12 @@ impl TextEngine {
         // Do not even construct a key for transient or styled input.
         // The key owns text and should never receive an ephemeral character.
         let mut shaping_key = (retain_shaping && runs.is_empty() && self.placeholders.is_empty())
-            .then(|| {
-                LayoutKey::new(
-                    text,
-                    style,
-                    TextLayoutOptions {
-                        max_width: wrap_width.map(|_| 1.),
-                        align: TextAlign::Start,
-                        text_direction: options.text_direction,
-                        soft_wrap: true,
-                        max_lines: None,
-                        overflow: TextOverflow::Visible,
-                        height_behavior: TextHeightBehavior::default(),
-                        strut: None,
-                    },
-                    self.generation,
-                )
-            });
+            .then(|| self.shaping_key(text, style, wrap_width.is_some(), options.text_direction));
         let reused = shaping_key.as_mut().and_then(|key| self.shaped.take(key));
         let (mut layout, natural_width) = match reused {
             Some(shaped) => {
                 self.diagnostics.shapes_reused += 1;
-                (shaped.layout, Some(shaped.natural_width))
+                (shaped.layout, shaped.natural_width)
             }
             None => (
                 self.shape_paragraph(text, style, wrap_width, options.text_direction, runs, None),
@@ -2597,11 +2601,37 @@ impl TextEngine {
                 key,
                 ShapedParagraph {
                     layout,
-                    natural_width: translated.natural_width,
+                    natural_width: Some(translated.natural_width),
                 },
             );
         }
         translated
+    }
+
+    /// The key of a shaped paragraph: everything shaping reads, which leaves
+    /// out the width, but not whether there is one to wrap at.
+    fn shaping_key<'a>(
+        &self,
+        text: &'a str,
+        style: &'a TextStyle,
+        wraps: bool,
+        text_direction: Option<TextDirection>,
+    ) -> LayoutKey<'a> {
+        LayoutKey::new(
+            text,
+            style,
+            TextLayoutOptions {
+                max_width: wraps.then_some(1.),
+                align: TextAlign::Start,
+                text_direction,
+                soft_wrap: true,
+                max_lines: None,
+                overflow: TextOverflow::Visible,
+                height_behavior: TextHeightBehavior::default(),
+                strut: None,
+            },
+            self.generation,
+        )
     }
 
     /// Breaks a shaped paragraph into the lines `options` ask for.

@@ -95,16 +95,17 @@ impl RetainedBytes for Layout<()> {
     }
 }
 
-/// A shaped paragraph that wrapped, with the width it takes unwrapped: a new
-/// width breaks it again, which leaves the natural width as it is.
+/// A shaped paragraph, with the width it takes unwrapped once a layout has
+/// measured it: a new width breaks the paragraph again, which leaves its
+/// natural width as it is.
 pub(super) struct ShapedParagraph {
     pub(super) layout: Layout<()>,
-    pub(super) natural_width: f32,
+    pub(super) natural_width: Option<f32>,
 }
 
 impl RetainedBytes for ShapedParagraph {
     fn retained_bytes(&self, key: &LayoutKey<'_>) -> usize {
-        size_of::<f32>() + self.layout.retained_bytes(key)
+        size_of::<Option<f32>>() + self.layout.retained_bytes(key)
     }
 }
 

@@ -1,3 +1,4 @@
+use incular_config::TextDirection;
 use incular_core::Color;
 use incular_text::{
     FontFamily, FontVariation, TextAffinity, TextAlign, TextEditingController, TextEngine,
@@ -210,6 +211,30 @@ fn natural_width_is_the_unwrapped_width_of_wrapped_and_capped_text() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn a_layout_reuses_the_shape_its_intrinsic_widths_were_measured_from() {
+    let style = TextStyle::default();
+    let direction = TextDirection::Ltr;
+    let options = TextLayoutOptions::new(Some(150.), TextAlign::Start).text_direction(direction);
+    for text in ["a label", "words that wrap over several lines"] {
+        let mut engine = TextEngine::new();
+        let measured = engine.intrinsic_widths(text, &style, direction);
+        let layout = engine.layout_with_options(text, &style, options);
+        assert_eq!(engine.diagnostics().shapes_reused, 1, "{text}");
+        assert_eq!(engine.intrinsic_widths(text, &style, direction), measured);
+
+        let mut fresh = TextEngine::new();
+        let expected = fresh.layout_with_options(text, &style, options);
+        assert_eq!(layout.lines.len(), expected.lines.len());
+        assert_eq!(layout.metrics, expected.metrics);
+        assert_eq!(layout.natural_width(), expected.natural_width());
+        for (left, right) in layout.lines.iter().zip(expected.lines.iter()) {
+            assert_eq!(left.glyphs.as_ref(), right.glyphs.as_ref());
+        }
+        assert_eq!(fresh.intrinsic_widths(text, &style, direction), measured);
     }
 }
 
