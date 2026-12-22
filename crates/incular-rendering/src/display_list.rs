@@ -1026,6 +1026,18 @@ impl DisplayList {
         }
         commands.push(command);
     }
+    /// Records `picture` under `transform`, as every picture of a flattened
+    /// scene is. The three commands go in together, so the shared buffer is
+    /// checked for other owners once rather than for each of them.
+    pub(crate) fn push_placed_picture(&mut self, transform: Transform, picture: PictureRef) {
+        let picture = PaintCommand::Picture { picture };
+        self.note_command(&picture);
+        self.commands_mut().extend([
+            PaintCommand::PushTransform { transform },
+            picture,
+            PaintCommand::PopTransform,
+        ]);
+    }
     pub fn extend_from(&mut self, other: &Self) {
         if other.is_empty() {
             return;
