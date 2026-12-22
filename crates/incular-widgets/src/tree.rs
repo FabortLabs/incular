@@ -500,7 +500,7 @@ pub struct Element {
     /// A retained Focus attempts autofocus once per attachment.
     did_autofocus: bool,
     /// Which [`TrackedElements`] indexes hold this element, one bit each.
-    tracked: u16,
+    tracked: u32,
     /// DevTools-only instrumentation. Zero cost in production builds.
     #[cfg(feature = "devtools")]
     pub dev: ElementDevData,
@@ -2667,6 +2667,13 @@ fn flatten_focus_group(
     }
 }
 
+/// How one element affects the tickers below it.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct TickerGate {
+    mutes: bool,
+    forces_frames: bool,
+}
+
 /// Elements visited by per-frame refresh passes, so those passes cost the
 /// number of such elements instead of the size of the tree. Ordered sets keep
 /// arena order, which is the order the passes observe.
@@ -2682,6 +2689,9 @@ struct TrackedElements {
     /// The `compositor_nodes` that can have an animation to tick before
     /// layout: usually a few among many transforms, clips and effects.
     animated_nodes: BTreeSet<ElementId>,
+    /// Elements that mute the tickers below them or make them ask for
+    /// frames. Usually none, so a ticker need not look through its ancestors.
+    ticker_gates: BTreeSet<ElementId>,
     /// `CompositedTransformFollower` render objects, whose semantics follow
     /// a leader placed elsewhere in the tree.
     followers: BTreeSet<ElementId>,
@@ -2746,17 +2756,17 @@ struct TrackedElements {
 
 impl TrackedElements {
     /// The `scroll_views` and `notification_listeners` bits of `membership`.
-    const NOTIFICATION_INPUTS: u16 = (1 << 3) | (1 << 8);
+    const NOTIFICATION_INPUTS: u32 = (1 << 3) | (1 << 8);
     /// The `compositor_nodes` bit of `membership`.
-    const COMPOSITOR_NODE: u16 = 1;
+    const COMPOSITOR_NODE: u32 = 1;
     /// The `stateful_layout_builders` bit of `membership`.
-    const STATEFUL_LAYOUT_BUILDER: u16 = 1 << 6;
+    const STATEFUL_LAYOUT_BUILDER: u32 = 1 << 6;
 
     /// Files `id` in the indexes its widget and render object belong to and
     /// returns its membership, one bit per index. Only indexes whose
     /// membership differs from `element.tracked` are touched, so mounting or
     /// updating an ordinary element costs no index operation at all.
-    fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u16 {
+    fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u32 {
         if element
             .widget
             .environment_value::<incular_config::ContentSensitivity>()
@@ -2862,13 +2872,14 @@ impl TrackedElements {
             13 => &mut self.action_owners,
             14 => &mut self.tap_region_surfaces,
             15 => &mut self.tap_regions,
-            _ => unreachable!("membership has sixteen bits"),
+            16 => &mut self.ticker_gates,
+            _ => unreachable!("membership has seventeen bits"),
         }
     }
 
     /// The indexes an element belongs to, one bit each as in
     /// [`Self::index_mut`].
-    fn membership(element: &Element, render: &RenderKind) -> u16 {
+    fn membership(element: &Element, render: &RenderKind) -> u32 {
         let by_render = match render {
             RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. } => {
                 Self::COMPOSITOR_NODE | 1 << 3
@@ -2944,7 +2955,38 @@ impl TrackedElements {
         let portal =
             scope.is_some_and(|scope| scope.value.is::<crate::transient::TransientPortalMarker>());
         let blocks = element.widget.semantic_properties().block_previous_siblings;
-        by_render | by_widget | u16::from(portal) << 10 | u16::from(blocks) << 11
+        let gates = Self::ticker_gate(element.widget.kind()) != TickerGate::default();
+        by_render
+            | by_widget
+            | u32::from(portal) << 10
+            | u32::from(blocks) << 11
+            | u32::from(gates) << 16
+    }
+
+    /// What a widget of this kind does to the tickers below it: a hidden
+    /// subtree that keeps no animations, or an explicit `TickerMode`.
+    fn ticker_gate(kind: &WidgetKind) -> TickerGate {
+        match kind {
+            WidgetKind::Visibility {
+                visible: false,
+                hidden,
+                ..
+            } => TickerGate {
+                mutes: !hidden.animation,
+                forces_frames: false,
+            },
+            WidgetKind::LayoutBuilder {
+                environment: Some(scope),
+                ..
+            } => scope
+                .value
+                .downcast_ref::<crate::environment::TickerModeScope>()
+                .map_or_else(TickerGate::default, |mode| TickerGate {
+                    mutes: !mode.enabled,
+                    forces_frames: mode.force_frames,
+                }),
+            _ => TickerGate::default(),
+        }
     }
 
     /// Whether a compositor node can tick an animation of its own. The kinds
@@ -2970,7 +3012,7 @@ impl TrackedElements {
 
     /// Drops `id` from every index; `tracked` is its recorded membership.
     /// An element filed nowhere, as most are, costs nothing.
-    fn untrack(&mut self, id: ElementId, tracked: u16) {
+    fn untrack(&mut self, id: ElementId, tracked: u32) {
         if !self.semantic_order_inputs.is_empty() && self.semantic_order_inputs.remove(&id) {
             self.semantic_order_epoch += 1;
         }

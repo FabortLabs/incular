@@ -5656,45 +5656,24 @@ impl WidgetTree {
         )
     }
 
-    pub(super) fn animation_muted(&self, mut id: ElementId) -> bool {
-        while let Some(element) = self.elements.get(id.0) {
-            if matches!(element.widget.kind(),
-                WidgetKind::Visibility { visible: false, hidden, .. } if !hidden.animation)
-            {
-                return true;
-            }
-            // Explicit TickerMode scopes carry their local gate. Visiting
-            // the ancestors folds the same gates as TickerMode::of.
-            if let WidgetKind::LayoutBuilder {
-                environment: Some(scope),
-                ..
-            } = element.widget.kind()
-                && let Some(mode) = scope
-                    .value
-                    .downcast_ref::<crate::environment::TickerModeScope>()
-                && !mode.enabled
-            {
-                return true;
-            }
-            let Some(parent) = element.parent else {
-                return false;
-            };
-            id = parent;
-        }
-        false
+    /// Whether an ancestor mutes the tickers of `id`. Visiting the ancestors
+    /// folds the same gates as `TickerMode::of`.
+    pub(super) fn animation_muted(&self, id: ElementId) -> bool {
+        self.gated_by_ancestor(id, |gate| gate.mutes)
     }
 
-    fn animation_forces_frames(&self, mut id: ElementId) -> bool {
+    fn animation_forces_frames(&self, id: ElementId) -> bool {
+        self.gated_by_ancestor(id, |gate| gate.forces_frames)
+    }
+
+    fn gated_by_ancestor(&self, mut id: ElementId, gates: impl Fn(TickerGate) -> bool) -> bool {
+        // Every ticker asks on every frame. Without a gate in the tree there
+        // is nothing to find above it.
+        if self.tracked.ticker_gates.is_empty() {
+            return false;
+        }
         while let Some(element) = self.elements.get(id.0) {
-            if let WidgetKind::LayoutBuilder {
-                environment: Some(scope),
-                ..
-            } = element.widget.kind()
-                && scope
-                    .value
-                    .downcast_ref::<crate::environment::TickerModeScope>()
-                    .is_some_and(|mode| mode.force_frames)
-            {
+            if gates(TrackedElements::ticker_gate(element.widget.kind())) {
                 return true;
             }
             let Some(parent) = element.parent else {
