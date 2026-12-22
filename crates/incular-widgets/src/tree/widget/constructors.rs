@@ -1405,6 +1405,17 @@ impl Widget {
         Self::scope_value(InheritedScopeValue::new(value), child)
     }
 
+    /// Publishes a value whose readers hear only about a different one, as
+    /// most of Flutter's inherited widgets do. A parent that rebuilds with an
+    /// equal value leaves them alone.
+    #[must_use]
+    pub(crate) fn compared_environment_scope<T: Any + PartialEq>(
+        value: Rc<T>,
+        child: Self,
+    ) -> Self {
+        Self::scope_value(InheritedScopeValue::from_comparable(value), child)
+    }
+
     /// Publishes an inherited value with a caller-supplied notification policy.
     /// Like Flutter's `InheritedWidget.updateShouldNotify`, the policy compares
     /// the previous and replacement values. Returning false keeps existing

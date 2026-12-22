@@ -409,7 +409,10 @@ impl From<IconTheme> for Widget {
     fn from(value: IconTheme) -> Self {
         let child = value.child.clone();
         let snapshot = value.data.clone();
-        Widget::environment_scope(value, child).with_theme_capture::<IconTheme>(move |child| {
+        Widget::environment_scope_with_notification(value, child, |previous, next| {
+            previous.data != next.data
+        })
+        .with_theme_capture::<IconTheme>(move |child| {
             IconTheme::from_data(snapshot.clone(), child).into()
         })
     }

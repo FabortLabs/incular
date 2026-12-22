@@ -69,6 +69,11 @@ a version and date when publishing.
   again. Widgets with new closures still update, so share a callback to have
   its widgets skipped.
 
+- `Directionality`, `MediaQuery`, `DefaultTextStyle`, `IconTheme`,
+  `ScrollConfiguration` and `ControlThemeScope` tell the widgets that read
+  them only about a different value, as in Flutter. Every rebuild around one
+  used to update all of its readers.
+
 - Rebuilding a parent whose children did not change takes about 9% less time:
   each child is compared before anything is prepared for its update, and
   children keyed by rising numbers need no hash set to rule out duplicates.

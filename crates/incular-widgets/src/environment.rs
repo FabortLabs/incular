@@ -201,7 +201,10 @@ impl MediaQuery {
         data.text_scale = scaler.factor();
         Self::new(
             data,
-            Widget::environment_scope(crate::tree::MediaQueryTextScale(scaler), child.into()),
+            Widget::compared_environment_scope(
+                Rc::new(crate::tree::MediaQueryTextScale(scaler)),
+                child.into(),
+            ),
         )
         .into()
     }
@@ -575,7 +578,7 @@ fn normalize_media_query(data: RuntimeEnvironment) -> RuntimeEnvironment {
 
 impl From<MediaQuery> for Widget {
     fn from(value: MediaQuery) -> Self {
-        Widget::environment_scope(value.data, value.child)
+        Widget::compared_environment_scope(Rc::new(value.data), value.child)
     }
 }
 
@@ -871,7 +874,7 @@ impl Directionality {
 
 impl From<Directionality> for Widget {
     fn from(value: Directionality) -> Self {
-        Widget::environment_scope(value.text_direction, value.child)
+        Widget::compared_environment_scope(Rc::new(value.text_direction), value.child)
     }
 }
 
@@ -1008,9 +1011,9 @@ impl From<DefaultTextStyle> for Widget {
         let paragraph = value.paragraph;
         let style = Rc::new(value.style);
         let snapshot = style.clone();
-        Widget::environment_scope(
-            paragraph,
-            Widget::shared_environment_scope(style, value.child),
+        Widget::compared_environment_scope(
+            Rc::new(paragraph),
+            Widget::compared_environment_scope(style, value.child),
         )
         .with_theme_capture::<DefaultTextStyle>(move |child| {
             DefaultTextStyle::new((*snapshot).clone(), child)
@@ -1176,7 +1179,7 @@ impl ScrollConfiguration {
 
 impl From<ScrollConfiguration> for Widget {
     fn from(value: ScrollConfiguration) -> Self {
-        Widget::environment_scope(value.behavior, value.child)
+        Widget::compared_environment_scope(Rc::new(value.behavior), value.child)
     }
 }
 

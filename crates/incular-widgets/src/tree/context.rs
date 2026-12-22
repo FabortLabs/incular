@@ -1804,6 +1804,15 @@ impl InheritedScopeValue {
         scope
     }
 
+    /// Tells the readers of the previous value only about a different one.
+    pub(super) fn from_comparable<T: Any + PartialEq>(value: Rc<T>) -> Self {
+        let mut scope = Self::from_shared(value);
+        scope.update_condition = Some(Rc::new(|previous, next| {
+            previous.downcast_ref::<T>() != next.downcast_ref::<T>()
+        }));
+        scope
+    }
+
     pub(super) fn notifies_from(&self, previous: &Self) -> bool {
         self.update_condition
             .as_ref()
