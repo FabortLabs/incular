@@ -215,6 +215,9 @@ const TEXTURE_RECENT_EVICTIONS: usize = 16;
 /// [`Self::end_frame`]).
 #[derive(Debug)]
 pub struct SharedTextureCache<K> {
+    /// Distinguishes this owner's eviction revisions from another's, so a
+    /// renderer cache can tell which owner it last pruned against.
+    instance: u64,
     /// Hard ceiling assigned by the device, independent of local growth.
     grant: u64,
     /// The configured limits, before adaptive growth.
@@ -257,7 +260,9 @@ impl<K> SharedTextureCache<K> {
 
     #[must_use]
     pub fn with_limits(limits: SharedTextureBudget) -> Self {
+        static INSTANCES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         Self {
+            instance: INSTANCES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             grant: u64::MAX,
             base: limits,
             scale: AdaptiveBudget::new(100),
@@ -604,6 +609,12 @@ pub struct RendererImageEntry<R> {
 #[derive(Clone, Debug)]
 pub struct RendererImageCache<K, R> {
     entries: HashMap<K, (RendererImageEntry<R>, LocalImageUse)>,
+    /// The shared owner and eviction revision of the last generation prune,
+    /// cleared by anything that could add a stale entry. While it matches,
+    /// no shared entry was dropped or replaced since (every removal bumps
+    /// the revision, and a generation changes only through removal and
+    /// readmission), so every retained entry is still current.
+    pruned_at: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -616,6 +627,7 @@ impl<K, R> Default for RendererImageCache<K, R> {
     fn default() -> Self {
         Self {
             entries: HashMap::new(),
+            pruned_at: None,
         }
     }
 }
@@ -648,9 +660,20 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
         self.entries.get(id).map(|(entry, _)| entry)
     }
 
+    /// Mutable access to the whole entry, retention included, so the next
+    /// sync checks generations again.
     #[must_use]
     pub fn get_mut(&mut self, id: &K) -> Option<&mut RendererImageEntry<R>> {
+        self.pruned_at = None;
         self.entries.get_mut(id).map(|(entry, _)| entry)
+    }
+
+    /// Mutable access to an entry's resource, keeping its retention.
+    #[must_use]
+    pub fn resource_mut(&mut self, id: &K) -> Option<&mut R> {
+        self.entries
+            .get_mut(id)
+            .map(|(entry, _)| &mut entry.resource)
     }
 
     pub(crate) fn charged_bytes(&self, charge: impl Fn(&RendererImageEntry<R>) -> u64) -> u64 {
@@ -705,6 +728,10 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
     /// admission, so later syncs can prove the entry still names it;
     /// bypassed entries carry [`LocalImageRetention::Bypassed`].
     pub fn insert(&mut self, id: K, resource: R, retention: LocalImageRetention, frame: u64) {
+        if retention != LocalImageRetention::Bypassed {
+            // Admission may already be stale against the shared owner.
+            self.pruned_at = None;
+        }
         self.entries.insert(
             id,
             (
@@ -770,7 +797,13 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
     /// shared churn moves on. Safe on idle clients for the same reason as
     /// [`Self::prune_stale`].
     pub fn reclaim_stale(&mut self, shared: &SharedTextureCache<K>) -> Vec<(K, R)> {
-        self.prune_stale(&|id| shared.generation(id))
+        let stamp = (shared.instance, shared.eviction_revision);
+        if self.pruned_at == Some(stamp) {
+            return Vec::new();
+        }
+        let dropped = self.prune_stale(&|id| shared.generation(id));
+        self.pruned_at = Some(stamp);
+        dropped
     }
 
     /// Drops entries unused for more than `max_unused_frames`, returning
@@ -810,7 +843,7 @@ impl<K: Copy + Eq + Hash, R> RendererImageCache<K, R> {
             }
         }
         let pruned: Vec<K> = self
-            .prune_stale(&|id| shared.generation(id))
+            .reclaim_stale(shared)
             .into_iter()
             .map(|(id, _)| id)
             .collect();
