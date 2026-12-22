@@ -345,7 +345,9 @@ static NEXT_WINDOW_GENERATION: IdGenerator = IdGenerator::starting_at(0);
 pub(crate) struct WindowSlot {
     pub(crate) generation: u32,
     pub(crate) reserved: bool,
-    pub(crate) record: Option<WindowRecord>,
+    /// Boxed because every event and frame takes the record out of the
+    /// registry and puts it back; inline that moves over 30 KiB each way.
+    pub(crate) record: Option<Box<WindowRecord>>,
 }
 
 #[derive(Default)]
@@ -385,11 +387,11 @@ impl WindowRegistry {
     pub(crate) fn insert(&mut self, id: WindowId, record: WindowRecord) {
         let slot = &mut self.slots[id.index() as usize];
         debug_assert!(slot.reserved && slot.generation == id.generation());
-        slot.record = Some(record);
+        slot.record = Some(Box::new(record));
         self.windows_created += 1;
     }
 
-    pub(crate) fn take(&mut self, id: WindowId) -> Option<WindowRecord> {
+    pub(crate) fn take(&mut self, id: WindowId) -> Option<Box<WindowRecord>> {
         self.slots
             .get_mut(id.index() as usize)
             .filter(|slot| slot.reserved && slot.generation == id.generation())?
@@ -397,14 +399,14 @@ impl WindowRegistry {
             .take()
     }
 
-    pub(crate) fn restore(&mut self, id: WindowId, record: WindowRecord) {
+    pub(crate) fn restore(&mut self, id: WindowId, record: Box<WindowRecord>) {
         let slot = &mut self.slots[id.index() as usize];
         debug_assert!(slot.reserved && slot.generation == id.generation());
         debug_assert!(slot.record.is_none());
         slot.record = Some(record);
     }
 
-    pub(crate) fn close(&mut self, id: WindowId) -> Option<WindowRecord> {
+    pub(crate) fn close(&mut self, id: WindowId) -> Option<Box<WindowRecord>> {
         let slot = self
             .slots
             .get_mut(id.index() as usize)
@@ -441,7 +443,7 @@ impl WindowRegistry {
             .get(id.index() as usize)
             .filter(|slot| slot.reserved && slot.generation == id.generation())?
             .record
-            .as_ref()
+            .as_deref()
     }
 
     pub(crate) fn get_mut(&mut self, id: WindowId) -> Option<&mut WindowRecord> {
@@ -449,7 +451,7 @@ impl WindowRegistry {
             .get_mut(id.index() as usize)
             .filter(|slot| slot.reserved && slot.generation == id.generation())?
             .record
-            .as_mut()
+            .as_deref_mut()
     }
 
     pub(crate) fn visible_count(&self) -> usize {
