@@ -1179,13 +1179,14 @@ impl LayerTree {
         self.slots.dirty = true;
     }
 
-    /// Keeps the placements a structural flatten recorded, so moves can
-    /// report them again, and reports those the clip shows.
+    /// Keeps the placements a structural flatten recorded, for
+    /// [`Self::flattened_pictures`] to place where their slots are.
     pub(super) fn finish_slot_pictures(&mut self) {
-        self.slots.recorded_pictures.clear();
-        self.slots
-            .recorded_pictures
-            .extend_from_slice(&self.flattened_pictures);
+        std::mem::swap(
+            &mut self.slots.recorded_pictures,
+            &mut self.flattened_pictures,
+        );
+        self.flattened_pictures.clear();
         if self
             .slots
             .states
@@ -1196,24 +1197,26 @@ impl LayerTree {
             // Recorded at their end values: animations start elsewhere.
             self.refresh_slot_entries(None);
         }
-        self.place_slot_pictures();
     }
 
-    /// Reports the recorded placements with every slot at its current
-    /// offset, leaving out slot content that only the overscan reaches.
-    fn place_slot_pictures(&mut self) {
+    /// The recorded placements with every slot where the published table
+    /// puts it, leaving out slot content that only the overscan reaches.
+    pub(super) fn place_slot_pictures(&self) -> Vec<FlattenedPicture> {
         let slots = &self.slots;
+        let table = self.flatten_published.slot_table();
         let moved = |rect: Rect, slot: u32| {
-            Rect::from_origin_size(rect.origin + slots.entries[slot as usize].offset, rect.size)
+            let offset = table.map_or(Offset::ZERO, |table| table.entry(slot).offset);
+            Rect::from_origin_size(rect.origin + offset, rect.size)
         };
-        self.flattened_pictures.clear();
+        let mut placed = Vec::with_capacity(slots.recorded_pictures.len());
         let mut moves = slots.pictures.iter().peekable();
         for (index, recorded) in slots.recorded_pictures.iter().enumerate() {
             let Some(slotted) = moves.next_if(|picture| picture.index == index) else {
-                self.flattened_pictures.push(*recorded);
+                placed.push(*recorded);
                 continue;
             };
-            let world_bounds = if let Some(placement) = slots.affines[slotted.slot as usize] {
+            let affine = table.and_then(|table| table.affine(slotted.slot));
+            let world_bounds = if let Some(placement) = affine {
                 let Some(bounds) = placement
                     .then(slots.worlds[slotted.world])
                     .try_transform_rect_bbox(recorded.local_bounds)
@@ -1228,20 +1231,14 @@ impl LayerTree {
                 .active_clip
                 .map(|clip| moved(clip, slotted.clip_slot));
             if active_clip.is_none_or(|clip| clip.intersects(world_bounds)) {
-                self.flattened_pictures.push(FlattenedPicture {
+                placed.push(FlattenedPicture {
                     world_bounds,
                     active_clip,
                     ..*recorded
                 });
             }
         }
-    }
-
-    /// Applies the moved slots to what the last flatten reported: picture
-    /// placements and annotation regions.
-    pub(super) fn publish_slot_moves(&mut self) {
-        self.place_slot_pictures();
-        self.publish_annotations();
+        placed
     }
 }
 

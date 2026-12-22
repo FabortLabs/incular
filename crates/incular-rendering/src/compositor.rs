@@ -20,7 +20,7 @@ use incular_core::{Arena, ArenaId, Matrix4, Offset, Rect, Size, Transform};
 use std::fmt::Write as _;
 use std::{
     any::{Any, TypeId},
-    cell::RefCell,
+    cell::{OnceCell, RefCell},
     rc::{Rc, Weak},
     sync::Arc,
 };
@@ -937,6 +937,8 @@ pub struct LayerTree {
     #[cfg(debug_assertions)]
     debug_creators: FastHashMap<LayerId, LayerDebugCreator>,
     flattened_pictures: Vec<FlattenedPicture>,
+    /// The placements of a scene with slots, worked out when first read.
+    placed_pictures: OnceCell<Vec<FlattenedPicture>>,
     annotation_scene: AnnotationScene,
     annotation_options: FastHashMap<LayerId, AnnotationSearchOptions>,
     next_generation: u64,
@@ -1042,6 +1044,7 @@ impl LayerTree {
             #[cfg(debug_assertions)]
             debug_creators: FastHashMap::default(),
             flattened_pictures: Vec::new(),
+            placed_pictures: OnceCell::new(),
             annotation_scene: AnnotationScene::default(),
             annotation_options: FastHashMap::default(),
             next_generation: 1,
@@ -3037,7 +3040,12 @@ impl LayerTree {
     /// call. This keeps coordinate diagnostics out of the renderer hot path.
     #[must_use]
     pub fn flattened_pictures(&self) -> &[FlattenedPicture] {
-        &self.flattened_pictures
+        if self.reuse.slotted {
+            self.placed_pictures
+                .get_or_init(|| self.place_slot_pictures())
+        } else {
+            &self.flattened_pictures
+        }
     }
     #[must_use]
     pub fn flattened_annotations(&self) -> &[FlattenedAnnotation] {
@@ -3274,14 +3282,10 @@ impl LayerTree {
             self.publish_leader_links();
             if self.slots.is_dirty() {
                 // Only slots moved: the commands stand, the table changes.
-                // Spans of a scene that recorded slots point into the
-                // placements as recorded, which moving the slots leaves as
-                // they are. Otherwise they point into the placements this
-                // rewrites.
-                if !self.reuse.slotted {
-                    self.forget_flatten_spans();
-                }
-                self.publish_slot_moves();
+                // Spans point into the placements as recorded, which moving
+                // the slots leaves as they are.
+                self.placed_pictures.take();
+                self.publish_annotations();
                 let table = self.slots.table();
                 self.flatten_published.set_slot_table(table);
             }

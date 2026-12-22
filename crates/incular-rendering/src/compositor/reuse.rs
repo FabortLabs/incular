@@ -136,8 +136,8 @@ pub(super) struct FlattenReuse {
     sparse: Vec<Option<Box<[Option<Span>; MEMO_PAGE_SLOTS]>>>,
     /// The picture placements of the last flatten.
     previous_pictures: Vec<FlattenedPicture>,
-    /// Whether the last flatten's placements, as spans recorded them, are
-    /// the slots' recorded placements rather than the published ones.
+    /// Whether the last flatten kept its placements, as spans recorded
+    /// them, with the slots that move them.
     pub(super) slotted: bool,
     outer: Outer,
 }
@@ -421,6 +421,7 @@ impl LayerTree {
     /// Starts a structural flatten, which records spans and copies those of
     /// the last flatten that can still be found.
     pub(super) fn begin_flatten_spans(&mut self) {
+        self.placed_pictures.take();
         if std::mem::take(&mut self.reuse.slotted) {
             std::mem::swap(
                 self.slots.recorded_pictures_mut(),
