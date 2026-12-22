@@ -1456,6 +1456,7 @@ impl WidgetTree {
             dirty: DirtyFlags::NONE,
             scrolling_state: None,
             auxiliary_state,
+            builder_state: None,
             build_context: build_context.clone(),
             render_context: render_context.clone(),
             environment_override: environment_override.map(Box::new),
@@ -2271,10 +2272,8 @@ impl WidgetTree {
                 (slot, next) => *slot = next.map(Box::new),
             }
             element.environment_boundary = new_boundary;
-            if (environment_topology_changed || environment_value_changed)
-                && let Some(auxiliary) = element.auxiliary_state.as_mut()
-            {
-                auxiliary.layout_builder_constraints = None;
+            if environment_topology_changed || environment_value_changed {
+                element.expire_layout_builder_child();
             }
             element.dirty.remove(DirtyFlags::BUILD);
         }
@@ -4130,10 +4129,21 @@ impl WidgetTree {
                 )
         });
         let element = self.element_live_mut(element_id, "layout-builder element must remain live");
-        let auxiliary = element.auxiliary_state_mut();
-        auxiliary.layout_builder_constraints = Some(constraints);
-        auxiliary.layout_builder_revision = revision_value;
-        auxiliary.last_visible_content_sensitivity = confirmed;
+        let built = LayoutBuilderState {
+            constraints: Some(constraints),
+            revision: revision_value,
+        };
+        match &mut element.builder_state {
+            Some(state) => **state = built,
+            state => *state = Some(Box::new(built)),
+        }
+        if confirmed.is_some() {
+            element
+                .auxiliary_state_mut()
+                .last_visible_content_sensitivity = confirmed;
+        } else if let Some(auxiliary) = element.auxiliary_state.as_mut() {
+            auxiliary.last_visible_content_sensitivity = None;
+        }
         Ok(())
     }
 

@@ -692,10 +692,10 @@ impl WidgetTree {
         self.preview_layout_reports.clear();
         for element in std::mem::take(&mut self.pending_preview_error_cards) {
             if let Some(node) = self.elements.get_mut(element.0)
-                && let Some(state) = node.auxiliary_state.as_mut()
+                && let Some(state) = node.auxiliary_state.as_ref()
                 && state.preview_layout_failure.is_some()
             {
-                state.layout_builder_constraints = None;
+                node.expire_layout_builder_child();
                 let render = node.render;
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
@@ -3478,7 +3478,7 @@ impl WidgetTree {
             if let Some(state) = element.auxiliary_state.as_mut()
                 && state.preview_layout_failure.take().is_some()
             {
-                state.layout_builder_constraints = None;
+                element.expire_layout_builder_child();
                 retries.push(element.render);
             }
         }

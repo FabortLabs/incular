@@ -486,6 +486,10 @@ pub struct Element {
     pub dirty: DirtyFlags,
     scrolling_state: Option<Box<ElementScrollingState>>,
     auxiliary_state: Option<Box<ElementAuxiliaryState>>,
+    /// Set once a layout builder has built its child. Apart from
+    /// `auxiliary_state`, which few elements need: every component is a
+    /// builder.
+    builder_state: Option<Box<LayoutBuilderState>>,
     /// Dependency owner used while this element materializes a builder.
     build_context: DependencyContext,
     /// Separate dependency owner used by render lowering so rebuilding a
@@ -633,8 +637,6 @@ struct ElementAuxiliaryState {
     spell_check_refresh_on_enable: bool,
     #[cfg(debug_assertions)]
     unavailable_spell_check_notice: Option<Rc<()>>,
-    layout_builder_constraints: Option<Constraints>,
-    layout_builder_revision: u64,
     dependency_effect: Option<Box<DependencyEffectState>>,
     preview_layout_failure: Option<crate::widget_previews::PreviewLayoutFailure>,
     indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
@@ -642,6 +644,13 @@ struct ElementAuxiliaryState {
     /// Tracked only while debug allocation observers exist at mount time.
     #[cfg(debug_assertions)]
     allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+/// What the current child of a layout builder was built from.
+struct LayoutBuilderState {
+    /// `None` when the child is stale and has to be built again.
+    constraints: Option<Constraints>,
+    revision: u64,
 }
 
 struct DependencyEffectState {
@@ -661,24 +670,31 @@ impl Element {
     }
 
     fn reset_layout_builder_state(&mut self) {
-        if let Some(state) = self.auxiliary_state.as_mut() {
+        if let Some(state) = self.builder_state.as_mut() {
             LAYOUT_BUILDER_RESETS.set(LAYOUT_BUILDER_RESETS.get().wrapping_add(1));
-            state.layout_builder_constraints = None;
-            state.layout_builder_revision = 0;
+            state.constraints = None;
+            state.revision = 0;
+        }
+        if let Some(state) = self.auxiliary_state.as_mut() {
             state.preview_layout_failure = None;
         }
     }
 
+    /// Makes the next layout build the child again, at the same revision.
+    fn expire_layout_builder_child(&mut self) {
+        if let Some(state) = self.builder_state.as_mut() {
+            state.constraints = None;
+        }
+    }
+
     fn layout_builder_constraints(&self) -> Option<Constraints> {
-        self.auxiliary_state
-            .as_ref()
-            .and_then(|state| state.layout_builder_constraints)
+        self.builder_state.as_ref()?.constraints
     }
 
     fn layout_builder_revision(&self) -> u64 {
-        self.auxiliary_state
+        self.builder_state
             .as_ref()
-            .map_or(0, |state| state.layout_builder_revision)
+            .map_or(0, |state| state.revision)
     }
 
     fn sliver_child_ids(&self) -> &[SliverChildId] {
