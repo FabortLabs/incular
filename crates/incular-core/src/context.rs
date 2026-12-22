@@ -50,15 +50,40 @@ enum ObservedSources {
 impl ObservedSources {
     const MAX_FEW: usize = 32;
 
-    fn record(&mut self, source: &DependencySource, observer: &SubscriptionObserver) {
+    /// Registers `source`, or keeps the registration `collection` found from
+    /// the consumer's last build.
+    fn record(
+        &mut self,
+        source: &DependencySource,
+        observer: &SubscriptionObserver,
+        collection: Option<&mut Collection>,
+    ) {
         let address = source.address();
         if let Self::Few(entries) = self {
-            if entries.iter().any(|entry| entry.address() == address) {
+            let read = collection.as_ref().map_or(entries.len(), |open| open.read);
+            // A rebuild usually reads the same sources in the same order.
+            let next = entries.get(read);
+            let known = if next.is_some_and(|entry| entry.address() == address) {
+                Some(read)
+            } else {
+                entries.iter().position(|entry| entry.address() == address)
+            };
+            if known.is_some_and(|index| index < read) {
                 return;
             }
-            if entries.len() < Self::MAX_FEW {
-                entries.push(observer.register(source));
+            if known.is_some() || read < Self::MAX_FEW {
+                let index = known.unwrap_or_else(|| {
+                    entries.push(observer.register(source));
+                    entries.len() - 1
+                });
+                if let Some(open) = collection {
+                    entries.swap(read, index);
+                    open.read += 1;
+                }
                 return;
+            }
+            if let Some(open) = collection {
+                open.unread.extend(entries.drain(read..));
             }
             let entries = entries.drain(..);
             *self = Self::Many(entries.map(|entry| (entry.address(), entry)).collect());
@@ -70,17 +95,22 @@ impl ObservedSources {
         }
     }
 
-    fn contains(&self, source: &DependencySource) -> bool {
-        let address = source.address();
+    /// Whether the source at `address` is among the first `read` entries of a
+    /// list, or in the table.
+    fn contains(&self, address: usize, read: usize) -> bool {
         match self {
-            Self::Few(entries) => entries.iter().any(|entry| entry.address() == address),
+            Self::Few(entries) => entries
+                .iter()
+                .take(read)
+                .any(|entry| entry.address() == address),
             Self::Many(entries) => entries.contains_key(&address),
         }
     }
 
-    fn len(&self) -> usize {
+    /// Counts the entries [`Self::contains`] considers.
+    fn count(&self, read: usize) -> usize {
         match self {
-            Self::Few(entries) => entries.len(),
+            Self::Few(entries) => entries.len().min(read),
             Self::Many(entries) => entries.len(),
         }
     }
@@ -93,8 +123,32 @@ impl ObservedSources {
     }
 }
 
+/// A consumer's build in progress. Its registrations from the build before
+/// stay in place, and the ones this build does not read again are dropped at
+/// its end.
+struct Collection {
+    consumer: ConsumerId,
+    /// How many leading entries of [`ObservedSources::Few`] were read so far.
+    read: usize,
+    /// Unread registrations moved out when the list became a table.
+    unread: Vec<SourceRegistration>,
+}
+
+/// Ends the innermost [`Collection`] of `consumer`, on unwinding too.
+struct CollectionGuard<'a> {
+    tracker: &'a TrackerInner,
+    consumer: ConsumerId,
+}
+impl Drop for CollectionGuard<'_> {
+    fn drop(&mut self) {
+        self.tracker.finish_collection(self.consumer);
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct TrackerInner {
+    /// Builds in progress, innermost last.
+    collections: RefCell<Vec<Collection>>,
     dependencies: RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
     // Pinned inherited subscriptions survive a rebuild of the same element,
     // but are cleared on context rebind or unmount. Only opt-in readers pay
@@ -162,7 +216,7 @@ impl TrackerInner {
         let weak = Rc::downgrade(self);
         let origin = Rc::downgrade(environment);
         let current = Cell::new(initial);
-        let observer = SubscriptionObserver::new(consumer, move || {
+        let observer = SubscriptionObserver::new(consumer, move |_| {
             let Some(environment) = origin.upgrade() else {
                 return;
             };
@@ -175,26 +229,43 @@ impl TrackerInner {
         });
         let mut sources = ObservedSources::Few(smallvec::SmallVec::new());
         for &key in keys {
-            sources.record(&self.environment_source(key), &observer);
+            sources.record(&self.environment_source(key), &observer, None);
         }
         entries.push((projection, ConsumerSubscriptions { observer, sources }));
     }
 
     pub(crate) fn record_source(self: &Rc<Self>, consumer: ConsumerId, source: DependencySource) {
-        self.record_source_in(&self.dependencies, consumer, &source);
-    }
-
-    fn record_source_in(
-        self: &Rc<Self>,
-        subscriptions: &RefCell<FastHashMap<ConsumerId, ConsumerSubscriptions>>,
-        consumer: ConsumerId,
-        source: &DependencySource,
-    ) {
-        let mut subscriptions = subscriptions.borrow_mut();
+        let mut subscriptions = self.dependencies.borrow_mut();
         let subscriptions = subscriptions.entry(consumer).or_insert_with(|| {
             let weak = Rc::downgrade(self);
             ConsumerSubscriptions {
-                observer: SubscriptionObserver::new(consumer, move || {
+                observer: SubscriptionObserver::new(consumer, move |source| {
+                    if let Some(tracker) = weak.upgrade()
+                        && !tracker.is_unread(consumer, source)
+                    {
+                        tracker.mark_dirty(consumer);
+                    }
+                }),
+                sources: ObservedSources::Few(smallvec::SmallVec::new()),
+            }
+        });
+        let mut collections = self.collections.borrow_mut();
+        let open = collections
+            .iter_mut()
+            .rev()
+            .find(|open| open.consumer == consumer);
+        subscriptions
+            .sources
+            .record(&source, &subscriptions.observer, open);
+    }
+
+    /// Records a source that stays observed across rebuilds.
+    fn pin_source(self: &Rc<Self>, consumer: ConsumerId, source: &DependencySource) {
+        let mut subscriptions = self.pinned_sources.borrow_mut();
+        let subscriptions = subscriptions.entry(consumer).or_insert_with(|| {
+            let weak = Rc::downgrade(self);
+            ConsumerSubscriptions {
+                observer: SubscriptionObserver::new(consumer, move |_| {
                     if let Some(tracker) = weak.upgrade() {
                         tracker.mark_dirty(consumer);
                     }
@@ -204,8 +275,27 @@ impl TrackerInner {
         });
         subscriptions
             .sources
-            .record(source, &subscriptions.observer);
+            .record(source, &subscriptions.observer, None);
     }
+
+    /// How many sources the running build of `consumer` has read, if one is.
+    fn read_so_far(&self, consumer: ConsumerId) -> Option<usize> {
+        let collections = self.collections.borrow();
+        let open = collections.iter().rfind(|open| open.consumer == consumer);
+        open.map(|open| open.read)
+    }
+
+    /// Whether `source` is registered only from the build before the running
+    /// one, which has not read it.
+    fn is_unread(&self, consumer: ConsumerId, source: usize) -> bool {
+        self.read_so_far(consumer).is_some_and(|read| {
+            self.dependencies
+                .borrow()
+                .get(&consumer)
+                .is_none_or(|group| !group.sources.contains(source, read))
+        })
+    }
+
     fn retain_inherited(self: &Rc<Self>, consumer: ConsumerId, dependency: DependencyKey) {
         let mut retained = self.retained_inherited.borrow_mut();
         let keys = retained.entry(consumer).or_default();
@@ -216,8 +306,34 @@ impl TrackerInner {
         self.record(consumer, dependency);
     }
 
-    fn recollect(self: &Rc<Self>, consumer: ConsumerId) {
-        self.clear_sources(consumer);
+    /// Starts collecting what a build of `consumer` reads.
+    fn recollect(self: &Rc<Self>, consumer: ConsumerId) -> CollectionGuard<'_> {
+        self.dirty.borrow_mut().remove(&consumer);
+        self.clear_projections(consumer);
+        let table = {
+            let mut dependencies = self.dependencies.borrow_mut();
+            let is_table = |group: &mut ConsumerSubscriptions| {
+                group.observer.renew();
+                matches!(group.sources, ObservedSources::Many(_))
+            };
+            dependencies
+                .get_mut(&consumer)
+                .is_some_and(is_table)
+                .then(|| dependencies.remove(&consumer))
+                .flatten()
+        };
+        if let Some(subscriptions) = table {
+            self.release_sources(subscriptions);
+        }
+        self.collections.borrow_mut().push(Collection {
+            consumer,
+            read: 0,
+            unread: Vec::new(),
+        });
+        let guard = CollectionGuard {
+            tracker: self,
+            consumer,
+        };
         if !self.retained_inherited.borrow().is_empty() {
             let retained = self.retained_inherited.borrow();
             if let Some(keys) = retained.get(&consumer) {
@@ -225,6 +341,44 @@ impl TrackerInner {
                     self.record(consumer, key);
                 }
             }
+        }
+        guard
+    }
+
+    /// Drops the registrations the finished build did not read again.
+    fn finish_collection(&self, consumer: ConsumerId) {
+        let mut unread = smallvec::SmallVec::<[SourceRegistration; 4]>::new();
+        {
+            let mut collections = self.collections.borrow_mut();
+            let innermost = collections
+                .iter()
+                .rposition(|open| open.consumer == consumer)
+                .expect("every collection ends once");
+            let mut finished = collections.remove(innermost);
+            unread.extend(finished.unread.drain(..));
+            let mut dependencies = self.dependencies.borrow_mut();
+            let mut read = 0;
+            if let Some(group) = dependencies.get_mut(&consumer)
+                && let ObservedSources::Few(entries) = &mut group.sources
+            {
+                unread.extend(entries.drain(finished.read..));
+                read = entries.len();
+                if read == 0 {
+                    dependencies.remove(&consumer);
+                } else if entries.spilled() && entries.capacity() / 4 > read {
+                    entries.shrink_to_fit();
+                }
+            }
+            // An outer build of the same consumer continues after this one.
+            for outer in &mut *collections {
+                if outer.consumer == consumer {
+                    outer.read = read;
+                    unread.extend(outer.unread.drain(..));
+                }
+            }
+        }
+        for registration in unread {
+            self.release_source(registration);
         }
     }
 
@@ -240,9 +394,23 @@ impl TrackerInner {
 
     fn clear_sources(&self, consumer: ConsumerId) {
         self.dirty.borrow_mut().remove(&consumer);
+        let mut unread = Vec::new();
+        for open in &mut *self.collections.borrow_mut() {
+            if open.consumer == consumer {
+                open.read = 0;
+                unread.append(&mut open.unread);
+            }
+        }
+        for registration in unread {
+            self.release_source(registration);
+        }
         if let Some(subscriptions) = self.dependencies.borrow_mut().remove(&consumer) {
             self.release_sources(subscriptions);
         }
+        self.clear_projections(consumer);
+    }
+
+    fn clear_projections(&self, consumer: ConsumerId) {
         if let Some(groups) = self.inherited_projections.borrow_mut().remove(&consumer) {
             for (_, subscriptions) in groups {
                 self.release_sources(subscriptions);
@@ -252,13 +420,17 @@ impl TrackerInner {
 
     fn release_sources(&self, subscriptions: ConsumerSubscriptions) {
         drop(subscriptions.observer);
-        subscriptions.sources.into_each(|registration| {
-            if let Some(id) = registration.release()
-                && let Some(key) = self.source_keys.borrow_mut().remove(&id)
-            {
-                self.sources.borrow_mut().remove(&key);
-            }
-        });
+        subscriptions
+            .sources
+            .into_each(|registration| self.release_source(registration));
+    }
+
+    fn release_source(&self, registration: SourceRegistration) {
+        if let Some(id) = registration.release()
+            && let Some(key) = self.source_keys.borrow_mut().remove(&id)
+        {
+            self.sources.borrow_mut().remove(&key);
+        }
     }
     fn invalidate(&self, dependency: DependencyKey) {
         let source = self.sources.borrow().get(&dependency).cloned();
@@ -271,15 +443,17 @@ impl TrackerInner {
         let Some(source) = sources.get(&key) else {
             return false;
         };
+        let source = source.address();
+        let read = self.read_so_far(consumer).unwrap_or(usize::MAX);
         self.dependencies
             .borrow()
             .get(&consumer)
-            .is_some_and(|group| group.sources.contains(source))
+            .is_some_and(|group| group.sources.contains(source, read))
             || self
                 .pinned_sources
                 .borrow()
                 .get(&consumer)
-                .is_some_and(|group| group.sources.contains(source))
+                .is_some_and(|group| group.sources.contains(source, usize::MAX))
             || self
                 .inherited_projections
                 .borrow()
@@ -287,28 +461,32 @@ impl TrackerInner {
                 .is_some_and(|groups| {
                     groups
                         .iter()
-                        .any(|(_, group)| group.sources.contains(source))
+                        .any(|(_, group)| group.sources.contains(source, usize::MAX))
                 })
     }
 
     fn dependency_count(&self, consumer: ConsumerId) -> usize {
+        let read = self.read_so_far(consumer).unwrap_or(usize::MAX);
         let direct = self
             .dependencies
             .borrow()
             .get(&consumer)
-            .map_or(0, |group| group.sources.len());
+            .map_or(0, |group| group.sources.count(read));
         direct
             + self
                 .pinned_sources
                 .borrow()
                 .get(&consumer)
-                .map_or(0, |group| group.sources.len())
+                .map_or(0, |group| group.sources.count(usize::MAX))
             + self
                 .inherited_projections
                 .borrow()
                 .get(&consumer)
                 .map_or(0, |groups| {
-                    groups.iter().map(|(_, group)| group.sources.len()).sum()
+                    groups
+                        .iter()
+                        .map(|(_, group)| group.sources.count(usize::MAX))
+                        .sum()
                 })
     }
     fn mark_dirty(&self, consumer: ConsumerId) {
@@ -853,14 +1031,9 @@ impl BuildContext {
     #[doc(hidden)]
     pub fn retain_inherited_source(&self, source: &DependencySource) {
         with_active_scope(|scope| {
-            scope
-                .tracker
-                .record_source_in(&scope.tracker.pinned_sources, scope.consumer, source);
+            scope.tracker.pin_source(scope.consumer, source);
         })
-        .unwrap_or_else(|| {
-            self.tracker()
-                .record_source_in(&self.tracker().pinned_sources, self.consumer, source);
-        });
+        .unwrap_or_else(|| self.tracker().pin_source(self.consumer, source));
     }
 
     /// Observes inherited values from nearest to farthest until the predicate
@@ -995,7 +1168,7 @@ impl BuildContext {
     /// Clears old dependencies, enters the build scope, and invokes the
     /// callback. This is the normal runtime integration point.
     pub fn build<R>(&self, callback: impl FnOnce(&BuildContext) -> R) -> R {
-        self.tracker().recollect(self.consumer);
+        let _collection = self.tracker().recollect(self.consumer);
         let _guard = self.enter();
         callback(self)
     }
@@ -1003,7 +1176,7 @@ impl BuildContext {
     /// Runs a closure in a fresh dependency collection. Use [`BuildContext::build`]
     /// when the callback needs the context as an argument.
     pub fn run<R>(&self, callback: impl FnOnce() -> R) -> R {
-        self.tracker().recollect(self.consumer);
+        let _collection = self.tracker().recollect(self.consumer);
         let _guard = self.enter();
         callback()
     }

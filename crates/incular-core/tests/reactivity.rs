@@ -122,6 +122,38 @@ fn rebuilding_during_dispatch_cancels_all_previous_source_edges() {
 }
 
 #[test]
+fn a_rebuild_during_dispatch_waits_for_the_next_notification() {
+    use incular_core::{BuildContext, reactivity::DependencySource};
+    let source = DependencySource::default();
+    let context = BuildContext::new();
+    let read = {
+        let source = source.clone();
+        move |context: &BuildContext| {
+            context.run(|| {
+                source.track();
+            });
+        }
+    };
+    let _earlier = source.subscribe((), {
+        let (context, read) = (context.clone(), read.clone());
+        move || read(&context)
+    });
+    read(&context);
+    source.notify();
+    assert!(!context.is_dirty(), "it already read the new value");
+    let nested = DependencySource::default();
+    let _outer = nested.subscribe((), {
+        let source = source.clone();
+        move || source.notify()
+    });
+    nested.notify();
+    assert!(!context.is_dirty());
+    drop(_earlier);
+    nested.notify();
+    assert!(context.take_dirty());
+}
+
+#[test]
 fn inherited_chain_stops_at_first_rejection_but_retains_providers_already_seen() {
     #[derive(Clone, Copy)]
     struct Visible(bool);
@@ -374,4 +406,85 @@ fn a_consumer_of_many_sources_observes_each_once() {
             assert_eq!(context.take_dirty(), index < count);
         }
     }
+}
+
+#[test]
+fn a_rebuild_observes_only_what_it_has_read() {
+    let context = BuildContext::new();
+    let sources: Vec<_> = (0..3).map(|_| DependencySource::default()).collect();
+    let track_all = || {
+        for source in &sources {
+            source.track();
+        }
+    };
+    context.run(track_all);
+    context.run(|| {
+        assert_eq!(context.dependency_count(), 0);
+        // The build before read every source; this one has read none yet.
+        sources[2].notify();
+        assert!(!context.is_dirty());
+        sources[2].track();
+        sources[2].track();
+        assert_eq!(context.dependency_count(), 1);
+        sources[0].notify();
+        assert!(!context.is_dirty());
+        sources[2].notify();
+        assert!(context.is_dirty());
+        sources[0].track();
+    });
+    assert!(context.take_dirty());
+    let subscribers: Vec<_> = sources.iter().map(|it| it.subscriber_count()).collect();
+    assert_eq!(subscribers, [1, 0, 1]);
+    sources[1].notify();
+    assert!(!context.is_dirty());
+}
+
+#[test]
+fn a_rebuild_that_unwinds_or_nests_keeps_only_its_own_reads() {
+    let context = BuildContext::new();
+    let sources: Vec<_> = (0..40).map(|_| DependencySource::default()).collect();
+    let observed = || {
+        let counts = sources.iter().enumerate();
+        counts
+            .filter(|(_, source)| source.subscriber_count() > 0)
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>()
+    };
+    context.run(|| {
+        sources[..3]
+            .iter()
+            .for_each(|source| assert!(source.track()))
+    });
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        context.run(|| {
+            sources[1].track();
+            std::panic::resume_unwind(Box::new(()));
+        });
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(observed(), [1]);
+
+    // The inner build starts over; the outer one goes on after it.
+    context.run(|| {
+        sources[1].track();
+        context.run(|| sources[4].track());
+        sources[5].track();
+    });
+    assert_eq!(observed(), [4, 5]);
+
+    // Clearing in the middle of a build forgets what was read before.
+    context.run(|| {
+        sources[5].track();
+        context.clear_dependencies();
+        sources[6].track();
+    });
+    assert_eq!(observed(), [6]);
+
+    // Growing into a table drops the unread registration too.
+    context.run(|| {
+        sources[7..]
+            .iter()
+            .for_each(|source| assert!(source.track()))
+    });
+    assert_eq!(observed(), (7..40).collect::<Vec<_>>());
 }

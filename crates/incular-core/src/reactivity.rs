@@ -21,26 +21,35 @@ fn next_id() -> u64 {
 /// stored inline behind this trait, so an edge is a single allocation; a
 /// retained tree holds several per element.
 trait Observe {
-    fn active(&self) -> &Cell<bool>;
+    /// The notifications this observer is told about are numbered above
+    /// this; `u64::MAX` once it is gone.
+    fn since(&self) -> &Cell<u64>;
     fn metadata(&self) -> &dyn Any;
-    fn invalidate(&self);
+    /// `source` is the notifying source's [`DependencySource::address`].
+    fn invalidate(&self, source: usize);
 }
 struct Observer<M, F> {
-    active: Cell<bool>,
+    since: Cell<u64>,
     metadata: M,
     invalidate: F,
 }
-impl<M: Any, F: Fn()> Observe for Observer<M, F> {
-    fn active(&self) -> &Cell<bool> {
-        &self.active
+impl<M: Any, F: Fn(usize)> Observe for Observer<M, F> {
+    fn since(&self) -> &Cell<u64> {
+        &self.since
     }
     fn metadata(&self) -> &dyn Any {
         &self.metadata
     }
-    fn invalidate(&self) {
-        (self.invalidate)();
+    fn invalidate(&self, source: usize) {
+        (self.invalidate)(source);
     }
 }
+
+thread_local! {
+    /// The number of the latest notification on this thread.
+    static NOTIFICATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
 struct SourceInner {
     id: u64,
     observers: RefCell<Observers>,
@@ -153,7 +162,7 @@ impl DependencySource {
 
     /// The returned token owns the edge. Metadata is diagnostic identity only.
     pub fn subscribe(&self, metadata: impl Any, invalidate: impl Fn() + 'static) -> Subscription {
-        let observer = SubscriptionObserver::new(metadata, invalidate);
+        let observer = SubscriptionObserver::new(metadata, move |_| invalidate());
         let registration = observer.register(self);
         Subscription {
             _observer: observer,
@@ -180,15 +189,21 @@ impl DependencySource {
     #[must_use]
     pub fn notify_collecting_panics(&self) -> Vec<Box<dyn Any + Send + 'static>> {
         let mut failures = Vec::new();
-        self.for_each_active(|observer| {
-            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| observer.invalidate())) {
+        let source = self.address();
+        let number = NOTIFICATIONS.with(|latest| {
+            latest.set(latest.get() + 1);
+            latest.get()
+        });
+        self.for_each_active(number, |observer| {
+            if let Err(panic) = catch_unwind(AssertUnwindSafe(|| observer.invalidate(source))) {
                 failures.push(panic);
             }
         });
         failures
     }
 
-    fn for_each_active(&self, mut visit: impl FnMut(&dyn Observe)) {
+    /// Visits the observers that wait for notification `number`.
+    fn for_each_active(&self, number: u64, mut visit: impl FnMut(&dyn Observe)) {
         let mut observers = self.0.observers.borrow_mut();
         let mut snapshot = match &mut *observers {
             Observers::Indexed(None) => return,
@@ -196,7 +211,7 @@ impl DependencySource {
                 let observer = weak.upgrade();
                 drop(observers);
                 if let Some(observer) = observer
-                    && observer.active().get()
+                    && observer.since().get() < number
                 {
                     visit(observer.as_ref());
                 }
@@ -214,7 +229,7 @@ impl DependencySource {
         // references before borrowing the registry again, even on removal.
         drop(observers);
         for observer in snapshot.drain(..) {
-            if observer.active().get() {
+            if observer.since().get() < number {
                 visit(observer.as_ref());
             }
         }
@@ -237,7 +252,7 @@ impl DependencySource {
     /// Returns only live subscriber metadata of the requested host-owned type.
     pub fn subscribers<T: Any + Clone>(&self) -> Vec<T> {
         let mut subscribers = Vec::new();
-        self.for_each_active(|observer| {
+        self.for_each_active(u64::MAX, |observer| {
             if let Some(metadata) = observer.metadata().downcast_ref::<T>() {
                 subscribers.push(metadata.clone());
             }
@@ -268,13 +283,19 @@ pub struct Subscription {
 /// this owner disables even notifications already snapshotted by a source.
 pub(crate) struct SubscriptionObserver(Rc<dyn Observe>);
 impl SubscriptionObserver {
-    pub(crate) fn new(metadata: impl Any, invalidate: impl Fn() + 'static) -> Self {
+    pub(crate) fn new(metadata: impl Any, invalidate: impl Fn(usize) + 'static) -> Self {
         Self(Rc::new(Observer {
-            active: Cell::new(true),
+            since: Cell::new(0),
             metadata,
             invalidate,
         }))
     }
+    /// Starts another observation period with the same registrations.
+    /// Notifications already being delivered belong to the previous one.
+    pub(crate) fn renew(&self) {
+        self.0.since().set(NOTIFICATIONS.with(Cell::get));
+    }
+
     pub(crate) fn register(&self, source: &DependencySource) -> SourceRegistration {
         let id = next_id();
         source
@@ -290,7 +311,7 @@ impl SubscriptionObserver {
 }
 impl Drop for SubscriptionObserver {
     fn drop(&mut self) {
-        self.0.active().set(false);
+        self.0.since().set(u64::MAX);
     }
 }
 pub(crate) struct SourceRegistration {
