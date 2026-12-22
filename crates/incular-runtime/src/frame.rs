@@ -4756,13 +4756,13 @@ impl Runtime {
         hits: impl Iterator<Item = (RawPointerEvent, PointerHitTest)>,
     ) {
         let window = self.gesture_window();
-        let now = self.input_now();
+        let mut now = None;
         for (sample, hit) in hits {
             let event = RawPointerEvent {
                 local_position: sample.position,
                 delta: Offset::ZERO,
                 local_delta: Offset::ZERO,
-                time: now,
+                time: *now.get_or_insert_with(|| self.input_now()),
                 ..sample
             };
             self.tree.refresh_mouse_hover_in_window(window, event, &hit);
@@ -7878,14 +7878,13 @@ impl Runtime {
         self.dispatch_semantics_debugger_actions();
         let tooltip_timers_live = self.tree.pump_tooltip_timers(now);
         self.flush_text_editing_callback_errors();
-        let runtime_messages = message_span.elapsed_us();
+        let (runtime_messages, build_span) = message_span.lap();
         drop(message_guard);
         let _auxiliary_views = self
             .default_auxiliary_host
             .as_ref()
             .map(|host| host.enter_frame());
         let before = self.tree.diagnostics();
-        let build_span = profiling::PhaseSpan::start();
         // Flutter settles queued requests for existing attachments before
         // build moves their contexts. A retained GlobalKey move can then
         // carry that focus to the new scope.
@@ -7965,9 +7964,8 @@ impl Runtime {
             self.validate_ime_composition();
         }
         self.prune_handlers();
-        let build = build_span.elapsed_us();
+        let (build, layout_span) = build_span.lap();
         let text_long_press_live = self.pump_text_long_press(now);
-        let layout_span = profiling::PhaseSpan::start();
         let focus_attachments_before_layout = self.tree.pending_focus_attachment_revision();
         let active_password_echo = self
             .focused
@@ -8101,8 +8099,7 @@ impl Runtime {
         self.sync_semantic_clipboard();
         self.sync_platform_view_semantics();
         self.tree.try_update_semantics()?;
-        let semantics = semantics_span.elapsed_us();
-        let paint_span = profiling::PhaseSpan::start();
+        let (semantics, paint_span) = semantics_span.lap();
         let display_list = self.tree.try_paint()?;
         #[cfg(debug_assertions)]
         let display_list = {

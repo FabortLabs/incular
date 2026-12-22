@@ -299,6 +299,13 @@ impl PhaseSpan {
             .try_into()
             .unwrap_or(u32::MAX)
     }
+    /// Ends this phase where the next one starts, with a single clock read.
+    #[must_use]
+    pub fn lap(self) -> (u32, Self) {
+        let next = Self::start();
+        let elapsed = next.started.saturating_duration_since(self.started);
+        (elapsed.as_micros().try_into().unwrap_or(u32::MAX), next)
+    }
 }
 
 /// Renderer-reported metrics for exactly one presented or skipped frame.
