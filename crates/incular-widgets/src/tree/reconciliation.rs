@@ -4531,10 +4531,15 @@ impl WidgetTree {
         // first so an inner listener gets first refusal, matching bubbling up
         // through Flutter's notification tree.
         listeners.sort_by_key(|(_, _, depth)| std::cmp::Reverse(*depth));
+        let leading = if listeners.is_empty() {
+            FastHashSet::default()
+        } else {
+            self.elements_leading_to_scroll_sources()
+        };
         let mut sources = Vec::new();
         let mut work = Vec::new();
         for (listener, callback, _) in listeners {
-            self.collect_scroll_sources(listener, 0, &mut sources, &mut work);
+            self.collect_scroll_sources(listener, &leading, &mut sources, &mut work);
             let subscriptions = sources
                 .drain(..)
                 .map(|(controller, depth, viewport)| {
@@ -5391,15 +5396,40 @@ impl WidgetTree {
         }
     }
 
-    pub(super) fn collect_scroll_sources(
+    /// Every element that can be a scroll source, and all of their ancestors.
+    fn elements_leading_to_scroll_sources(&self) -> FastHashSet<ElementId> {
+        let mut leading = FastHashSet::default();
+        for &source in self
+            .tracked
+            .scroll_views
+            .iter()
+            .chain(&self.tracked.advanced_scrollers)
+        {
+            let mut current = Some(source);
+            while let Some(id) = current
+                && leading.insert(id)
+            {
+                current = self.parent(id);
+            }
+        }
+        leading
+    }
+
+    /// The scroll positions at and below `listener` in tree order, each with
+    /// the number of viewports between them. The walk enters only `leading`
+    /// elements: a listener often wraps a whole page, and lazy lists refresh
+    /// it for every row they mount.
+    fn collect_scroll_sources(
         &self,
-        id: ElementId,
-        viewport_depth: usize,
+        listener: ElementId,
+        leading: &FastHashSet<ElementId>,
         out: &mut Vec<(ScrollController, usize, ElementId)>,
         work: &mut Vec<(ElementId, usize)>,
     ) {
         work.clear();
-        work.push((id, viewport_depth));
+        if leading.contains(&listener) {
+            work.push((listener, 0));
+        }
         while let Some((current, depth)) = work.pop() {
             let Some(element) = self.elements.get(current.0) else {
                 continue;
@@ -5435,6 +5465,7 @@ impl WidgetTree {
                     .iter()
                     .rev()
                     .copied()
+                    .filter(|child| leading.contains(child))
                     .map(|child| (child, next_depth)),
             );
         }
