@@ -114,6 +114,40 @@ fn single_line_layout_is_reused_across_widths_it_fits() {
 }
 
 #[test]
+fn an_overflowing_unwrapped_line_is_still_a_cache_hit() {
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let options = TextLayoutOptions::new(Some(20.), TextAlign::Start)
+        .soft_wrap(false)
+        .overflow(TextOverflow::Visible);
+    let first = engine.layout_with_options("a label wider than its box", &style, options);
+    assert!(first.metrics.size.width > 20.);
+    let before = engine.diagnostics();
+    let second = engine.layout_with_options("a label wider than its box", &style, options);
+    assert!(Arc::ptr_eq(&first, &second));
+    let after = engine.diagnostics();
+    assert_eq!(after.cache_hits - before.cache_hits, 1);
+    assert_eq!(after.cache_misses, before.cache_misses);
+}
+
+#[test]
+fn a_width_independent_label_is_retained_once() {
+    let mut engine = TextEngine::new();
+    let style = TextStyle::default();
+    let label = engine.layout("a short label", &style, Some(300.), TextAlign::Start);
+    let retained = engine.cache_bytes();
+    // The engine holds the layout once, beside the handle returned here.
+    assert_eq!(Arc::strong_count(&label), 2);
+    for width in [Some(310.), None, Some(300.)] {
+        engine.layout("a short label", &style, width, TextAlign::Start);
+    }
+    assert_eq!(engine.cache_bytes(), retained);
+    let hits = engine.diagnostics().cache_hits;
+    engine.layout("a short label", &style, Some(300.), TextAlign::Start);
+    assert_eq!(engine.diagnostics().cache_hits - hits, 1);
+}
+
+#[test]
 fn rewrapping_a_shaped_paragraph_matches_a_fresh_layout() {
     let style = TextStyle::default();
     let paragraph = "A paragraph long enough to wrap over several lines at each of the widths used here, mixing words, numbers 12345 and punctuation.";

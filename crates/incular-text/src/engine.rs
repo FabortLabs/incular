@@ -30,7 +30,7 @@ use inline::{
     shaped_placeholder_text,
 };
 pub use inline::{TextPlaceholder, TextPlaceholderBox, TextStrut};
-use pool::{DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool};
+use pool::{DEFAULT_CACHE_BYTE_BUDGET, LAYOUT_CACHE_CAPACITY, LayoutPool, WidthFreeLayout};
 
 use std::{
     borrow::Cow,
@@ -1071,10 +1071,11 @@ pub struct TextEngine {
     generation: u64,
     /// Count of thread application fonts already registered here.
     application_fonts: usize,
+    /// Layouts that hold only for the width they were laid out at.
     cache: LayoutPool,
     /// Width-independent single-line layouts keyed without their width; see
-    /// `shape_or_reuse`.
-    unwrapped: LayoutPool,
+    /// `retained_layout`.
+    unwrapped: LayoutPool<WidthFreeLayout>,
     /// Shaped Parley layouts of paragraphs that wrapped, keyed without their
     /// width; see `shape_raw`.
     shaped: LayoutPool<Layout<()>>,
@@ -1098,13 +1099,14 @@ pub struct TextEngine {
 /// fields or editor groups can be edited alternately.
 const COMPOSED_DOCUMENTS: usize = 4;
 
-/// The finished-layout pool's half of the engine's byte budget.
-const fn cache_share(budget: usize) -> usize {
-    budget / 2
+/// The share of the engine's byte budget for each of the two finished-layout
+/// pools: width-independent lines, and layouts tied to one width.
+const fn finished_share(budget: usize) -> usize {
+    budget / 8 * 3
 }
 
-/// The width-independent and shaped pools' quarter each of the budget.
-const fn minor_share(budget: usize) -> usize {
+/// The shaped pool's quarter of the budget.
+const fn shaped_share(budget: usize) -> usize {
     budget / 4
 }
 
@@ -1214,9 +1216,9 @@ impl TextEngine {
             layout_context: LayoutContext::new(),
             generation: 1,
             application_fonts: 0,
-            cache: LayoutPool::new(cache_share(DEFAULT_CACHE_BYTE_BUDGET)),
-            unwrapped: LayoutPool::new(minor_share(DEFAULT_CACHE_BYTE_BUDGET)),
-            shaped: LayoutPool::new(minor_share(DEFAULT_CACHE_BYTE_BUDGET)),
+            cache: LayoutPool::new(finished_share(DEFAULT_CACHE_BYTE_BUDGET)),
+            unwrapped: LayoutPool::new(finished_share(DEFAULT_CACHE_BYTE_BUDGET)),
+            shaped: LayoutPool::new(shaped_share(DEFAULT_CACHE_BYTE_BUDGET)),
             strut_font_metrics: Vec::new(),
             cache_byte_budget: DEFAULT_CACHE_BYTE_BUDGET,
             documents: Vec::new(),
@@ -1265,22 +1267,21 @@ impl TextEngine {
     }
 
     /// Bounds the approximate bytes retained by the layout pools, evicting
-    /// least recently used layouts beyond it. Half goes to finished layouts
-    /// and a quarter each to width-independent lines and shaped wrapping
-    /// paragraphs. The paragraphs of a document being composed are exempt,
+    /// least recently used layouts beyond it. Three eighths each go to
+    /// width-independent lines and to layouts tied to one width, and a
+    /// quarter to shaped wrapping paragraphs. The paragraphs of a document being composed are exempt,
     /// so a long file is never reshaped on each edit.
     pub fn set_cache_byte_budget(&mut self, bytes: usize) {
         self.cache_byte_budget = bytes;
-        self.cache.set_byte_budget(cache_share(bytes));
-        self.unwrapped.set_byte_budget(minor_share(bytes));
-        self.shaped.set_byte_budget(minor_share(bytes));
+        self.cache.set_byte_budget(finished_share(bytes));
+        self.unwrapped.set_byte_budget(finished_share(bytes));
+        self.shaped.set_byte_budget(shaped_share(bytes));
         if bytes == 0 {
             self.strut_font_metrics.clear();
         }
     }
 
-    /// Approximate bytes the layout pools retain now. Layouts shared between
-    /// pools are counted by each, so this is an upper bound.
+    /// Approximate bytes the layout pools retain now.
     #[must_use]
     pub const fn cache_bytes(&self) -> usize {
         self.cache.bytes() + self.unwrapped.bytes() + self.shaped.bytes()
@@ -1723,20 +1724,7 @@ impl TextEngine {
         if document {
             return self.layout_document(text, style, options);
         }
-        let mut key = LayoutKey::new(text, style, options, self.generation);
-        if let Some(layout) = self.cache.get(&key) {
-            self.diagnostics.cache_hits += 1;
-            return layout;
-        }
-        self.diagnostics.cache_misses += 1;
-        let (layout, reused) = self.shape_or_reuse(text, style, options, &mut key);
-        // `unwrapped` already serves a reused layout at every width it fits;
-        // retaining it under this width too copied each label's text on
-        // every resize.
-        if !reused {
-            self.cache.put(key, layout.clone());
-        }
-        layout
+        self.retained_layout(text, style, options).0
     }
 
     /// Shapes short-lived display text without looking it up or retaining it
@@ -1756,46 +1744,85 @@ impl TextEngine {
         Arc::new(self.shape_and_wrap_with_ellipsis(text, style, options, &[], "\u{2026}", false))
     }
 
-    /// Shapes `text`, or returns a layout shaped for the same text at another
-    /// width when that layout is provably identical at this one.
+    /// The retained layout of `text`, shaped on a miss, and whether it was
+    /// already retained for this width.
     ///
     /// A single unclipped line whose alignment offset is zero is independent
     /// of the width it was shaped against, as long as it still fits: nothing
     /// wraps and start alignment in a left-to-right paragraph never moves it.
     /// Window resizes and flex measurement give labels new widths every
-    /// frame; without this each such change reshaped every label.
-    ///
-    /// `key` is the caller's key for `text` at this width, whose lookup just
-    /// missed. The width-free lookup reuses it with its width cleared rather
-    /// than building a second key, which cloned the style's shared font
-    /// names for every label on each resize; it is restored before returning.
-    ///
-    /// Also returns whether the layout was reused from another width.
-    fn shape_or_reuse(
+    /// frame; without the width-free pool each such change reshaped every
+    /// label. Such a layout is retained there only: a second entry under its
+    /// width copied every label's text and key.
+    fn retained_layout(
         &mut self,
         text: &str,
         style: &TextStyle,
         options: TextLayoutOptions,
-        key: &mut LayoutKey<'_>,
     ) -> (Arc<TextLayout>, bool) {
-        let width = key.width.take();
-        let reused = self.unwrapped.get(key).filter(|layout| {
+        let fits = |layout: &TextLayout| {
             options
                 .max_width
                 .is_none_or(|width| layout.metrics.size.width <= width)
-        });
-        let result = if let Some(layout) = reused {
-            self.diagnostics.width_reuses += 1;
-            (layout, true)
-        } else {
-            let layout = Arc::new(self.shape_and_wrap(text, style, options, &[]));
-            if width_independent(&layout, options) {
-                self.unwrapped.put(key.clone(), layout.clone());
-            }
-            (layout, false)
         };
-        key.width = width;
-        result
+        let mut key = LayoutKey::new(text, style, options, self.generation);
+        let width = key.width;
+        if may_be_width_independent(options) {
+            key.width = None;
+            let retained = self.unwrapped.get_with(&key, |retained| {
+                fits(&retained.layout).then(|| {
+                    let same = std::mem::replace(&mut retained.width, width) == width;
+                    (retained.layout.clone(), same)
+                })
+            });
+            if let Some((layout, same)) = retained.flatten() {
+                if same {
+                    self.diagnostics.cache_hits += 1;
+                } else {
+                    self.diagnostics.cache_misses += 1;
+                    self.diagnostics.width_reuses += 1;
+                }
+                return (layout, same);
+            }
+            key.width = width;
+        }
+        if let Some(layout) = self.cache.get(&key) {
+            self.diagnostics.cache_hits += 1;
+            return (layout, true);
+        }
+        self.diagnostics.cache_misses += 1;
+        let layout = Arc::new(self.shape_and_wrap(text, style, options, &[]));
+        // An overflowing line would fail `fits` on the next request too, so it
+        // is kept under its width instead.
+        if width_independent(&layout, options) && fits(&layout) {
+            key.width = None;
+            self.unwrapped.put(
+                key,
+                WidthFreeLayout {
+                    layout: layout.clone(),
+                    width,
+                },
+            );
+        } else {
+            self.cache.put(key, layout.clone());
+        }
+        (layout, false)
+    }
+
+    /// The retained layout of one paragraph of a document.
+    fn document_paragraph(
+        &mut self,
+        paragraph: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+    ) -> Arc<TextLayout> {
+        let (layout, hit) = self.retained_layout(paragraph, style, options);
+        if hit {
+            self.diagnostics.parley_layouts_reused += 1;
+        } else {
+            self.diagnostics.paragraphs_reshaped += 1;
+        }
+        layout
     }
 
     /// Grows the retained pool so `paragraphs` fit beside the base pool. A
@@ -1898,18 +1925,7 @@ impl TextEngine {
                 line_height,
                 overflowed,
             });
-            let mut key = LayoutKey::new(paragraph, style, paragraph_options, self.generation);
-            let paragraph_layout = if let Some(existing) = self.cache.get(&key) {
-                self.diagnostics.parley_layouts_reused += 1;
-                self.diagnostics.cache_hits += 1;
-                existing
-            } else {
-                self.diagnostics.paragraphs_reshaped += 1;
-                self.diagnostics.cache_misses += 1;
-                let (built, _) = self.shape_or_reuse(paragraph, style, paragraph_options, &mut key);
-                self.cache.put(key, built.clone());
-                built
-            };
+            let paragraph_layout = self.document_paragraph(paragraph, style, paragraph_options);
             if let Some(carets) = &mut document_carets {
                 let line_start = lines.len();
                 let paragraph_carets = paragraph_layout
@@ -3215,13 +3231,18 @@ fn common_prefix_len(left: &str, right: &str) -> usize {
     prefix
 }
 
-/// Whether `layout` lays out identically at every width it fits: one
-/// unclipped line, start-aligned in a left-to-right paragraph, unshifted.
-fn width_independent(layout: &TextLayout, options: TextLayoutOptions) -> bool {
+/// Whether text laid out with `options` can be [`width_independent`].
+fn may_be_width_independent(options: TextLayoutOptions) -> bool {
     matches!(
         options.align,
         TextAlign::Start | TextAlign::Left | TextAlign::Justify
     ) && options.text_direction != Some(TextDirection::Rtl)
+}
+
+/// Whether `layout` lays out identically at every width it fits: one
+/// unclipped line, start-aligned in a left-to-right paragraph, unshifted.
+fn width_independent(layout: &TextLayout, options: TextLayoutOptions) -> bool {
+    may_be_width_independent(options)
         && !layout.overflowed
         && layout.lines.len() == 1
         && layout.lines[0].offset == 0.0

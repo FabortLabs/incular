@@ -42,7 +42,7 @@ pub(super) trait RetainedBytes {
 
 impl RetainedBytes for Arc<TextLayout> {
     fn retained_bytes(&self, _key: &LayoutKey<'_>) -> usize {
-        // Shared allocations (the same layout in two pools, or in a document)
+        // Shared allocations (a layout also held by a document or a widget)
         // are counted by each holder, so the total is an upper bound.
         let layout = &**self;
         let mut bytes = size_of::<TextLayout>()
@@ -72,6 +72,20 @@ impl RetainedBytes for Arc<TextLayout> {
             bytes += carets.len() * size_of::<TextCaretPosition>();
         }
         bytes
+    }
+}
+
+/// A layout that is the same at every width it fits, with the width it was
+/// last requested at.
+#[derive(Clone)]
+pub(super) struct WidthFreeLayout {
+    pub(super) layout: Arc<TextLayout>,
+    pub(super) width: Option<u32>,
+}
+
+impl RetainedBytes for WidthFreeLayout {
+    fn retained_bytes(&self, key: &LayoutKey<'_>) -> usize {
+        size_of::<Option<u32>>() + self.layout.retained_bytes(key)
     }
 }
 
@@ -158,6 +172,15 @@ impl<V: RetainedBytes> LayoutPool<V> {
     where
         V: Clone,
     {
+        self.get_with(key, |value| value.clone())
+    }
+
+    /// Reads the entry in place, marking it most recently used.
+    pub(super) fn get_with<R>(
+        &mut self,
+        key: &LayoutKey<'_>,
+        read: impl FnOnce(&mut V) -> R,
+    ) -> Option<R> {
         self.window_lookups = self.window_lookups.saturating_add(1);
         let entries = self.entries.as_mut()?;
         let hash = key_hash(key);
@@ -169,7 +192,7 @@ impl<V: RetainedBytes> LayoutPool<V> {
                 entry.window = self.window;
                 self.window_touched = self.window_touched.saturating_add(1);
             }
-            return Some(entry.value.clone());
+            return Some(read(&mut entry.value));
         }
         self.note_miss(hash);
         None

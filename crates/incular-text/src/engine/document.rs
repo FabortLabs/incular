@@ -347,18 +347,7 @@ impl TextEngine {
             let fragment = snapshot.slice(byte_start..paragraph_end);
             let paragraph = fragment.as_ref();
             self.diagnostics.paragraphs_considered += 1;
-            let mut key = LayoutKey::new(paragraph, style, paragraph_options, self.generation);
-            let layout = if let Some(existing) = self.cache.get(&key) {
-                self.diagnostics.parley_layouts_reused += 1;
-                self.diagnostics.cache_hits += 1;
-                existing
-            } else {
-                self.diagnostics.paragraphs_reshaped += 1;
-                self.diagnostics.cache_misses += 1;
-                let (built, _) = self.shape_or_reuse(paragraph, style, paragraph_options, &mut key);
-                self.cache.put(key, built.clone());
-                built
-            };
+            let layout = self.document_paragraph(paragraph, style, paragraph_options);
             let (y, first_line) = (height, line_count);
             height += layout.metrics.size.height;
             line_count += layout.lines.len();
