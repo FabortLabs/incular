@@ -291,7 +291,7 @@ impl WidgetTree {
         if tree != self.tree_id() {
             return None;
         }
-        let raw = ArenaId::from_parts(slot, generation);
+        let raw = ArenaId::try_from_parts(slot, generation)?;
         self.dev_elements().get(raw).map(|_| ElementId(raw))
     }
 

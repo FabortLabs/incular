@@ -1,18 +1,42 @@
 //! Safe generational storage used by retained framework trees.
 
-use std::fmt;
+use std::{fmt, num::NonZeroU32};
 
 /// Stable slot identity. A removed slot increments its generation before reuse.
+///
+/// An `Option` of an id is as small as the id. Retained trees store many
+/// optional parents, owners and layers.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ArenaId {
     index: u32,
-    generation: u32,
+    /// One more than the generation, so zero is free to mean "no id".
+    generation: NonZeroU32,
 }
 
 impl ArenaId {
+    /// The highest generation an id can carry. No arena hands it out, so an
+    /// id with it never resolves.
+    pub const MAX_GENERATION: u32 = u32::MAX - 1;
+
+    /// # Panics
+    ///
+    /// Panics if `generation` is above [`Self::MAX_GENERATION`]. Use
+    /// [`Self::try_from_parts`] for parts read from outside the process.
     #[must_use]
     pub const fn from_parts(index: u32, generation: u32) -> Self {
-        Self { index, generation }
+        Self::try_from_parts(index, generation).expect("arena generation out of range")
+    }
+
+    /// `None` if `generation` is above [`Self::MAX_GENERATION`].
+    #[must_use]
+    pub const fn try_from_parts(index: u32, generation: u32) -> Option<Self> {
+        if generation > Self::MAX_GENERATION {
+            return None;
+        }
+        Some(Self {
+            index,
+            generation: NonZeroU32::MIN.saturating_add(generation),
+        })
     }
 
     #[must_use]
@@ -23,30 +47,31 @@ impl ArenaId {
     /// Slot generation, bumped on removal so reused slots are distinguishable.
     #[must_use]
     pub const fn generation(self) -> u32 {
-        self.generation
+        self.generation.get() - 1
     }
 }
 
 impl fmt::Debug for ArenaId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "ArenaId({}, {})", self.index, self.generation)
+        write!(f, "ArenaId({}, {})", self.index, self.generation())
     }
 }
 
 const PAGE_SLOTS: usize = 256;
 
 struct Slot<T> {
-    generation: u32,
+    /// Encoded as in [`ArenaId`].
+    generation: NonZeroU32,
     value: Option<T>,
 }
 
 // Keep generations inline with live values on the lookup path. An empty
 // page can shed its payload without renumbering any slot or changing the
-// free list (including slots permanently retired at u32::MAX).
+// free list (including slots permanently retired at the last generation).
 struct Page<T> {
     slots: Vec<Slot<T>>,
     live: usize,
-    generations: Option<Box<[u32]>>,
+    generations: Option<Box<[NonZeroU32]>>,
 }
 
 impl<T> Page<T> {
@@ -106,7 +131,10 @@ impl<T> Arena<T> {
             debug_assert!(slot.value.is_none());
             slot.value = Some(value);
             self.len += 1;
-            ArenaId::from_parts(index, slot.generation)
+            ArenaId {
+                index,
+                generation: slot.generation,
+            }
         } else {
             let index = u32::try_from(self.slot_count).expect("arena identity space exhausted");
             if self.slot_count.is_multiple_of(PAGE_SLOTS) {
@@ -123,7 +151,7 @@ impl<T> Arena<T> {
             // Even an all-retired partial tail can be parked.
             page.activate();
             page.slots.push(Slot {
-                generation: 0,
+                generation: NonZeroU32::MIN,
                 value: Some(value),
             });
             self.slot_count += 1;
@@ -163,7 +191,8 @@ impl<T> Arena<T> {
             return None;
         }
         let value = slot.value.take()?;
-        if let Some(next_generation) = slot.generation.checked_add(1) {
+        let next_generation = slot.generation.saturating_add(1);
+        if next_generation != NonZeroU32::MAX {
             slot.generation = next_generation;
             self.free.push(id.index);
         }
@@ -226,10 +255,11 @@ impl<T> Arena<T> {
             .filter_map(|(index, slot)| {
                 slot.value.as_ref().map(|value| {
                     (
-                        ArenaId::from_parts(
-                            u32::try_from(index).expect("arena index was validated on insertion"),
-                            slot.generation,
-                        ),
+                        ArenaId {
+                            index: u32::try_from(index)
+                                .expect("arena index was validated on insertion"),
+                            generation: slot.generation,
+                        },
                         value,
                     )
                 })
@@ -251,10 +281,11 @@ impl<T> Arena<T> {
                 let generation = slot.generation;
                 slot.value.as_mut().map(|value| {
                     (
-                        ArenaId::from_parts(
-                            u32::try_from(index).expect("arena index was validated on insertion"),
+                        ArenaId {
+                            index: u32::try_from(index)
+                                .expect("arena index was validated on insertion"),
                             generation,
-                        ),
+                        },
                         value,
                     )
                 })

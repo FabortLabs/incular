@@ -110,3 +110,14 @@ fn reactivated_warm_page_survives_another_page_emptying() {
     assert_eq!(arena.get(renewed), Some(&123));
     assert_eq!(arena.iter().next(), Some((renewed, &123)));
 }
+
+#[test]
+fn an_optional_id_is_as_small_as_an_id() {
+    assert_eq!(size_of::<Option<ArenaId>>(), size_of::<ArenaId>());
+    let last = ArenaId::from_parts(u32::MAX, ArenaId::MAX_GENERATION);
+    assert_eq!(last.index(), u32::MAX);
+    assert_eq!(last.generation(), ArenaId::MAX_GENERATION);
+    assert_eq!(ArenaId::try_from_parts(0, u32::MAX), None);
+    assert!(ArenaId::from_parts(3, 1) > ArenaId::from_parts(3, 0));
+    assert_eq!(format!("{:?}", ArenaId::from_parts(3, 1)), "ArenaId(3, 1)");
+}

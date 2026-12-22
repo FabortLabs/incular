@@ -59,7 +59,7 @@ impl LayerId {
     #[doc(hidden)]
     #[must_use]
     pub const fn canvas_group(index: u32) -> Self {
-        Self(ArenaId::from_parts(index, u32::MAX))
+        Self(ArenaId::from_parts(index, ArenaId::MAX_GENERATION))
     }
 
     /// Stable numeric form (`generation << 32 | index`) for diagnostics that

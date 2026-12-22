@@ -5670,7 +5670,7 @@ impl WidgetTree {
         if tree != self.tree_id || parts.next().is_some() {
             return None;
         }
-        let id = ElementId(incular_core::ArenaId::from_parts(index, generation));
+        let id = ElementId(incular_core::ArenaId::try_from_parts(index, generation)?);
         self.flutter_handwriting_eligible(id).then_some(id)
     }
 
