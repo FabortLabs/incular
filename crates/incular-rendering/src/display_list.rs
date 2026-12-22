@@ -1045,11 +1045,13 @@ impl DisplayList {
     pub(crate) fn push_placed_picture(&mut self, transform: Transform, picture: PictureRef) {
         let picture = PaintCommand::Picture { picture };
         self.note_command(&picture);
-        self.commands_mut().extend([
-            PaintCommand::PushTransform { transform },
-            picture,
-            PaintCommand::PopTransform,
-        ]);
+        let commands = self.commands_mut();
+        commands.reserve(3);
+        // Written in place: extending from an array would build all three
+        // commands on the stack first.
+        commands.push(PaintCommand::PushTransform { transform });
+        commands.push(picture);
+        commands.push(PaintCommand::PopTransform);
     }
     pub fn extend_from(&mut self, other: &Self) {
         if other.is_empty() {
