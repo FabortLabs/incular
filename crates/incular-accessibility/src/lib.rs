@@ -14,6 +14,7 @@ use incular_core::{Offset, Rect, Size, fast_hash::FastHashMap};
 use std::{
     borrow::Cow,
     collections::{HashSet, hash_map::Entry},
+    sync::Arc,
 };
 
 pub use incular_semantics::*;
@@ -178,7 +179,8 @@ pub struct MobileAccessibilityEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub struct MobileAccessibilityNode {
     pub native_id: u64,
-    pub semantic: SemanticNode,
+    /// Shared with the projection, which compares the next sync with it.
+    pub semantic: Arc<SemanticNode>,
     pub children: Vec<u64>,
 }
 
@@ -220,7 +222,7 @@ impl MobileAccessibilityUpdate {
 pub struct MobileAccessibilityProjection {
     semantic_to_native: FastHashMap<SemanticNodeId, u64>,
     native_to_semantic: FastHashMap<u64, SemanticNodeId>,
-    previous: FastHashMap<SemanticNodeId, SemanticNode>,
+    previous: FastHashMap<SemanticNodeId, Arc<SemanticNode>>,
     previous_roots: Vec<SemanticNodeId>,
     synced_revision: Option<u64>,
     /// The tree's removal count at the last sync.
@@ -423,14 +425,18 @@ impl MobileAccessibilityProjection {
                     ..
                 }]
             );
-            if only_moved && let Some(old) = self.previous.get_mut(&id) {
-                old.bounds = semantic.bounds;
+            let published = if only_moved && let Some(old) = self.previous.get_mut(&id) {
+                // Copies nothing once the bridge has dropped the last update.
+                Arc::make_mut(old).bounds = semantic.bounds;
+                Arc::clone(old)
             } else {
-                self.previous.insert(id, semantic.as_ref().clone());
-            }
+                let node = Arc::new(semantic.into_owned());
+                self.previous.insert(id, Arc::clone(&node));
+                node
+            };
             nodes.push(MobileAccessibilityNode {
                 native_id,
-                semantic: mobile_semantic_node(semantic),
+                semantic: mobile_semantic_node(&published),
                 children,
             });
         }
@@ -514,7 +520,7 @@ impl MobileAccessibilityProjection {
         if let Some(value) = adjusted
             && let Some(semantic) = self.previous.get_mut(&node)
         {
-            semantic.value = Some(value);
+            Arc::make_mut(semantic).value = Some(value);
             if !self.optimistic_values.contains(&native_id) {
                 self.optimistic_values.push(native_id);
             }
@@ -550,7 +556,7 @@ impl MobileAccessibilityProjection {
             };
             nodes.push(MobileAccessibilityNode {
                 native_id,
-                semantic: mobile_semantic_node(Cow::Borrowed(semantic)),
+                semantic: mobile_semantic_node(semantic),
                 children: semantic
                     .children
                     .iter()
@@ -615,10 +621,10 @@ fn platform_semantic_node(node: &SemanticNode) -> Cow<'_, SemanticNode> {
 
 /// Keeps clear-text password values inside the retained runtime while making
 /// the mobile projection safe to hand to a native accessibility tree.
-fn mobile_semantic_node(node: Cow<'_, SemanticNode>) -> SemanticNode {
-    let mut node = node.into_owned();
-    if node.state.obscured {
-        node.value = None;
+fn mobile_semantic_node(node: &Arc<SemanticNode>) -> Arc<SemanticNode> {
+    let mut node = Arc::clone(node);
+    if node.state.obscured && node.value.is_some() {
+        Arc::make_mut(&mut node).value = None;
     }
     node
 }
