@@ -354,3 +354,29 @@ fn web_projection_receives_hit_test_policy_updates_at_unchanged_bounds() {
         assert_eq!(changed.nodes[0].semantic.state.hit_test_behavior, policy);
     }
 }
+
+#[test]
+fn a_mobile_update_tells_moved_nodes_from_changed_ones() {
+    let (mut tree, _, leaves) = wide_tree();
+    let mut mobile = MobileAccessibilityProjection::new();
+    let first = mobile.sync(&tree).unwrap();
+    assert!(first.nodes_and_moves().all(|(_, only_moved)| !only_moved));
+
+    for (index, &leaf) in leaves[..3].iter().enumerate() {
+        let mut next = tree.node(leaf).unwrap().clone();
+        if index != 1 {
+            next.bounds = Rect::from_origin_size(Offset::new(0.0, 99.0), next.bounds.size);
+        }
+        if index != 0 {
+            next.label = Some("changed".into());
+        }
+        assert!(tree.update(leaf, next));
+    }
+    let update = mobile.sync(&tree).unwrap();
+    let moves: Vec<_> = update
+        .nodes_and_moves()
+        .map(|(node, only_moved)| (node.native_id, only_moved))
+        .collect();
+    let id = |index: usize| mobile.native_node_id(leaves[index]).unwrap();
+    assert_eq!(moves, [(id(0), true), (id(1), false), (id(2), false)]);
+}

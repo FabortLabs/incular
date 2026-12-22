@@ -192,7 +192,26 @@ pub struct MobileAccessibilityUpdate {
     pub roots: Vec<u64>,
     pub nodes: Vec<MobileAccessibilityNode>,
     pub removed: Vec<u64>,
+    /// What changed about each of `nodes`, in the order of `nodes`.
     pub events: Vec<MobileAccessibilityEvent>,
+}
+
+impl MobileAccessibilityUpdate {
+    /// Each of `nodes`, with whether nothing but its bounds changed. A bridge
+    /// can then move the native element it has instead of rewriting it, as in
+    /// every frame of a scroll.
+    pub fn nodes_and_moves(&self) -> impl Iterator<Item = (&MobileAccessibilityNode, bool)> {
+        let mut events = self.events.iter().peekable();
+        self.nodes.iter().map(move |node| {
+            let mut kinds = 0;
+            let mut only_moved = true;
+            while let Some(event) = events.next_if(|event| event.native_id == node.native_id) {
+                kinds += 1;
+                only_moved &= event.kind == MobileAccessibilityEventKind::BoundsChanged;
+            }
+            (node, only_moved && kinds != 0)
+        })
+    }
 }
 
 /// Incremental, generation-safe semantic projection for mobile screen-reader

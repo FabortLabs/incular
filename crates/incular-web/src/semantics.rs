@@ -65,7 +65,7 @@ struct Page {
 struct WindowSemantics {
     canvas: web_sys::HtmlCanvasElement,
     /// Created when semantics are enabled.
-    host: Option<web_sys::HtmlElement>,
+    host: Option<Host>,
     nodes: HashMap<u64, NodeElement>,
     roots: Vec<u64>,
     named_nodes: HashSet<u64>,
@@ -73,8 +73,23 @@ struct WindowSemantics {
     aria_owners: HashSet<u64>,
 }
 
+/// The element around a window's nodes. It listens for all of them, so a node
+/// that scrolls into view costs no closures.
+struct Host {
+    element: web_sys::HtmlElement,
+    _listeners: HostListeners,
+}
+
+struct HostListeners {
+    _click: Closure<dyn FnMut(web_sys::Event)>,
+    _focus: Closure<dyn FnMut(web_sys::Event)>,
+    _key: Closure<dyn FnMut(web_sys::KeyboardEvent)>,
+}
+
 struct NodeElement {
     element: web_sys::HtmlElement,
+    /// The children the element was last given, in order.
+    children: Vec<u64>,
     tag: &'static str,
     /// The bounds the element's style was last written with.
     bounds: Rect,
@@ -114,7 +129,7 @@ pub(crate) fn register(window: WindowId, canvas: web_sys::HtmlCanvasElement) {
 pub(crate) fn unregister(window: WindowId) {
     let removed = PAGE.with_borrow_mut(|page| page.windows.remove(&window));
     if let Some(host) = removed.and_then(|semantics| semantics.host) {
-        host.remove();
+        host.element.remove();
     }
 }
 
@@ -196,12 +211,18 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
     let focus = PAGE.with_borrow_mut(|page| {
         let semantics = page.windows.get_mut(&window)?;
         if semantics.host.is_none() {
-            semantics.host = create_host(&document);
+            semantics.host = create_host(&document, window);
         }
-        let host = semantics.host.clone()?;
+        let host = semantics.host.as_ref()?.element.clone();
         place_host(&host, &semantics.canvas);
-        for node in &update.nodes {
-            apply_node(&document, window, semantics, node);
+        // Scrolling moves many nodes and changes few. A moved node keeps its
+        // attributes and children.
+        let mut changed = Vec::new();
+        for (node, only_moved) in update.nodes_and_moves() {
+            if !(only_moved && move_node(semantics, node)) {
+                apply_node(&document, window, semantics, node);
+                changed.push(node);
+            }
         }
         for native_id in &update.removed {
             semantics.named_nodes.remove(native_id);
@@ -212,10 +233,13 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
         }
         // Children are ordered after every changed node exists. A node no
         // longer listed by its parent leaves it.
-        for node in &update.nodes {
+        for node in &changed {
             let Some(parent) = semantics.nodes.get(&node.native_id) else {
                 continue;
             };
+            if parent.children == node.children {
+                continue;
+            }
             let listed = node
                 .children
                 .iter()
@@ -237,6 +261,9 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
             for child in &listed {
                 let _ = parent.element.append_child(child);
             }
+            if let Some(parent) = semantics.nodes.get_mut(&node.native_id) {
+                parent.children.clone_from(&node.children);
+            }
         }
         // Roots are supplied in framework order, not native ID order.
         // In particular, reordering named siblings must not change their
@@ -249,9 +276,11 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
                 let _ = host.append_child(&node.element);
             }
         }
-        semantics.roots = update.roots;
+        semantics.roots.clone_from(&update.roots);
         refresh_named_traversal(window, semantics);
-        announce_innermost_text_inputs(&host);
+        if !changed.is_empty() || !update.removed.is_empty() {
+            announce_innermost_text_inputs(&host);
+        }
         let focused = semantics
             .nodes
             .values()
@@ -267,7 +296,7 @@ pub(crate) fn publish(window: WindowId, update: MobileAccessibilityUpdate) {
 
 /// Wraps the host in a `transform`, which makes it the containing block of
 /// its fixed-position descendants: node bounds are window coordinates.
-fn create_host(document: &web_sys::Document) -> Option<web_sys::HtmlElement> {
+fn create_host(document: &web_sys::Document, window: WindowId) -> Option<Host> {
     let host = document
         .create_element("div")
         .ok()?
@@ -276,13 +305,73 @@ fn create_host(document: &web_sys::Document) -> Option<web_sys::HtmlElement> {
     let _ = host.set_attribute(OWNER_ATTRIBUTE, "host");
     let _ = host.set_attribute("style", HOST_STYLE);
     document.body()?.append_child(&host).ok()?;
-    Some(host)
+    let listeners = HostListeners::attach(&host, window);
+    Some(Host {
+        element: host,
+        _listeners: listeners,
+    })
+}
+
+impl HostListeners {
+    fn attach(host: &web_sys::HtmlElement, window: WindowId) -> Self {
+        let click = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            let Some(native_id) = event_node(&event) else {
+                return;
+            };
+            event.prevent_default();
+            event.stop_propagation();
+            // Activating a text field focuses it.
+            if !request(window, native_id, SemanticAction::Activate) {
+                request(window, native_id, SemanticAction::Focus);
+            }
+        });
+        let _ = host.add_event_listener_with_callback("click", click.as_ref().unchecked_ref());
+        let focus = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
+            if let Some(native_id) = event_node(&event) {
+                request(window, native_id, SemanticAction::Focus);
+            }
+        });
+        // Focus does not bubble, but an ancestor can capture it.
+        let _ = host.add_event_listener_with_callback_and_bool(
+            "focus",
+            focus.as_ref().unchecked_ref(),
+            true,
+        );
+        let key = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
+            move |event: web_sys::KeyboardEvent| {
+                if let Some(native_id) = event_node(&event) {
+                    forward_key(window, native_id, &event);
+                }
+            },
+        );
+        for kind in ["keydown", "keyup"] {
+            let _ = host.add_event_listener_with_callback(kind, key.as_ref().unchecked_ref());
+        }
+        Self {
+            _click: click,
+            _focus: focus,
+            _key: key,
+        }
+    }
+}
+
+/// The node whose own element an event was dispatched to.
+fn event_node(event: &web_sys::Event) -> Option<u64> {
+    event
+        .target()?
+        .dyn_ref::<web_sys::Element>()?
+        .get_attribute(OWNER_ATTRIBUTE)?
+        .parse()
+        .ok()
 }
 
 pub(crate) fn refresh_canvas_placement(window: WindowId) {
     let placement = PAGE.with_borrow(|page| {
         let semantics = page.windows.get(&window)?;
-        Some((semantics.host.as_ref()?.clone(), semantics.canvas.clone()))
+        Some((
+            semantics.host.as_ref()?.element.clone(),
+            semantics.canvas.clone(),
+        ))
     });
     if let Some((host, canvas)) = placement {
         place_host(&host, &canvas);
@@ -387,6 +476,31 @@ fn semantic_dom_id(window: WindowId, native_id: u64) -> String {
     format!("incular-a11y-{}-{native_id}", u64::from(window))
 }
 
+/// Rewrites the place of a node nothing else changed about. Returns whether
+/// it has an element.
+fn move_node(semantics: &mut WindowSemantics, node: &MobileAccessibilityNode) -> bool {
+    let Some(existing) = semantics.nodes.get_mut(&node.native_id) else {
+        return false;
+    };
+    let from = std::mem::replace(&mut existing.bounds, node.semantic.bounds);
+    write_bounds(&existing.element, from, existing.bounds);
+    true
+}
+
+fn write_bounds(element: &web_sys::HtmlElement, from: Rect, to: Rect) {
+    let style = element.style();
+    for (name, from, to) in [
+        ("left", from.origin.x, to.origin.x),
+        ("top", from.origin.y, to.origin.y),
+        ("width", from.size.width.max(0.0), to.size.width.max(0.0)),
+        ("height", from.size.height.max(0.0), to.size.height.max(0.0)),
+    ] {
+        if from != to {
+            let _ = style.set_property(name, &format!("{to}px"));
+        }
+    }
+}
+
 fn apply_node(
     document: &web_sys::Document,
     window: WindowId,
@@ -442,6 +556,11 @@ fn apply_node(
             ),
         );
     }
+    // An element made for a changed kind took over the children of the last.
+    let children = semantics
+        .nodes
+        .remove(&node.native_id)
+        .map_or_else(Vec::new, |old| old.children);
     let state = &semantic.state;
     let role = role.or(state.platform_view_id.is_some().then_some("group"));
     set_or_remove(&element, "role", role);
@@ -601,6 +720,7 @@ fn apply_node(
             focus_target: state.focused && !state.editable,
             traversal_links: state.traversal_links.clone(),
             platform_view_id: state.platform_view_id,
+            children,
         },
     );
 }
@@ -618,31 +738,6 @@ fn create_node_element(
         .ok()?;
     let _ = element.set_attribute(OWNER_ATTRIBUTE, &native_id.to_string());
     let _ = element.set_attribute("id", &semantic_dom_id(window, native_id));
-    let on_click = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
-        event.prevent_default();
-        event.stop_propagation();
-        // Activating a text field focuses it.
-        if !request(window, native_id, SemanticAction::Activate) {
-            request(window, native_id, SemanticAction::Focus);
-        }
-    });
-    let _ = element.add_event_listener_with_callback("click", on_click.as_ref().unchecked_ref());
-    on_click.forget();
-    let on_focus = Closure::<dyn FnMut(web_sys::Event)>::new(move |event: web_sys::Event| {
-        // Only the element itself, not focus bubbling from a descendant.
-        if event.target() == event.current_target() {
-            request(window, native_id, SemanticAction::Focus);
-        }
-    });
-    let _ = element.add_event_listener_with_callback("focus", on_focus.as_ref().unchecked_ref());
-    on_focus.forget();
-    for kind in ["keydown", "keyup"] {
-        let forward = Closure::<dyn FnMut(web_sys::KeyboardEvent)>::new(
-            move |event: web_sys::KeyboardEvent| forward_key(window, native_id, &event),
-        );
-        let _ = element.add_event_listener_with_callback(kind, forward.as_ref().unchecked_ref());
-        forward.forget();
-    }
     Some(element)
 }
 
@@ -711,9 +806,6 @@ fn request(window: WindowId, native_id: u64, action: SemanticAction) -> bool {
 /// Hands a key press on a semantic element to the window's canvas, where
 /// Winit and the application handle it.
 fn forward_key(window: WindowId, native_id: u64, event: &web_sys::KeyboardEvent) {
-    if event.target() != event.current_target() {
-        return;
-    }
     let Some((canvas, activates)) = PAGE.with_borrow(|page| {
         let semantics = page.windows.get(&window)?;
         let activates = semantics
