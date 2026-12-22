@@ -198,7 +198,11 @@ pub(crate) fn recycle(mut batches: Vec<DrawBatch>) {
     let _ = SPARES.try_with(|cell| {
         let mut scope = cell.borrow_mut();
         let Some(spares) = scope.as_mut() else { return };
-        for batch in batches.drain(..) {
+        // Last first: spares are taken from the end, so each batch of a
+        // similar next frame gets the vector its predecessor sized. In list
+        // order a small batch would draw a large vector and the large one
+        // grow another, until every spare held the largest batch.
+        for batch in batches.drain(..).rev() {
             match batch {
                 DrawBatch::Rectangles { instances, .. } => {
                     keep(&mut spares.rectangles, &mut spares.payload_bytes, instances)
