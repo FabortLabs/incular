@@ -23,6 +23,10 @@ pub struct WindowSurface {
 }
 struct SwapChain {
     chain: IDXGISwapChain1,
+    /// Buffer zero with its view. Direct3D 11 rotates the images of a flip
+    /// swapchain behind this one object, so it serves every frame until the
+    /// next resize, which it must not outlive.
+    buffer: Option<Texture>,
     _composition: Composition,
     width: u32,
     height: u32,
@@ -140,6 +144,7 @@ impl WindowSurface {
                 composition.Commit()?;
                 Ok(SwapChain {
                     chain,
+                    buffer: None,
                     _composition: Composition {
                         _device: composition,
                         _target: target,
@@ -151,6 +156,7 @@ impl WindowSurface {
             }
         };
         if let Some(existing) = state.as_mut() {
+            existing.buffer = None;
             // SAFETY: the presentation code releases acquired buffers before reconfiguration.
             if unsafe {
                 existing.chain.ResizeBuffers(
@@ -189,18 +195,25 @@ impl WindowSurface {
         }
     }
     pub fn get_current_texture(&self) -> CurrentSurfaceTexture {
-        let state = self.state.lock().expect("swapchain lock");
-        let Some(state) = state.as_ref() else {
+        let mut state = self.state.lock().expect("swapchain lock");
+        let Some(state) = state.as_mut() else {
             return CurrentSurfaceTexture::Lost;
         };
-        // SAFETY: buffer zero is the current render target of the flip swapchain.
-        match unsafe { state.chain.GetBuffer(0) } {
-            Ok(raw) => CurrentSurfaceTexture::Success(SurfaceTexture {
-                texture: Texture::surface(raw, state.width, state.height),
-                chain: state.chain.clone(),
-            }),
-            Err(_) => CurrentSurfaceTexture::Lost,
-        }
+        let texture = match &state.buffer {
+            Some(texture) => texture.clone(),
+            // SAFETY: buffer zero is the current render target of the flip swapchain.
+            None => match unsafe { state.chain.GetBuffer(0) } {
+                Ok(raw) => state
+                    .buffer
+                    .insert(Texture::surface(raw, state.width, state.height))
+                    .clone(),
+                Err(_) => return CurrentSurfaceTexture::Lost,
+            },
+        };
+        CurrentSurfaceTexture::Success(SurfaceTexture {
+            texture,
+            chain: state.chain.clone(),
+        })
     }
 }
 #[derive(Debug)]

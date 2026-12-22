@@ -22,6 +22,9 @@ pub struct Texture {
     pub(super) height: u32,
     pub(super) format: TextureFormat,
     usage: TextureUsages,
+    /// The render target view of a window's back buffer, which every frame
+    /// draws into. Other textures keep their views with their owners.
+    target: Option<ID3D11RenderTargetView>,
 }
 impl Eq for Texture {}
 impl std::hash::Hash for Texture {
@@ -37,21 +40,27 @@ impl TextureView {
 }
 impl Texture {
     pub(super) fn surface(raw: ID3D11Texture2D, width: u32, height: u32) -> Self {
-        Self {
+        let mut texture = Self {
             raw,
             width,
             height,
             format: TextureFormat::Bgra8Unorm,
             usage: TextureUsages::RENDER_ATTACHMENT,
-        }
+            target: None,
+        };
+        texture.target = texture.create_view(&Default::default()).rtv;
+        texture
     }
     pub fn create_view(&self, _: &::wgpu::TextureViewDescriptor<'_>) -> TextureView {
         let mut v = TextureView {
             texture: self.clone(),
             srv: None,
-            rtv: None,
+            rtv: self.target.clone(),
             dsv: None,
         };
+        if v.rtv.is_some() {
+            return v;
+        }
         // SAFETY: each view matches its texture's creation flags and uses the native format.
         unsafe {
             let dev = self.raw.GetDevice().expect("live texture has a device");
@@ -190,6 +199,7 @@ impl Device {
             height: desc.Height,
             format: d.format,
             usage: d.usage,
+            target: None,
         }
     }
     fn allocate_buffer(&self, size: u64, usage: BufferUsages, initial: Option<&[u8]>) -> Buffer {
