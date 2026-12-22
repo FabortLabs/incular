@@ -14,7 +14,8 @@ pub(crate) struct OffscreenTarget {
 /// The targets of a destination-reading composition. Backdrop filters copy
 /// what they read out of `first`, so a scope with backdrops alone never
 /// needs `second`; it is allocated by the first blend that samples the
-/// destination and must therefore write into another texture.
+/// destination, which reads a copy of the pixels it covers from there while
+/// it writes into `first`. The composition always ends in `first`.
 pub(crate) struct DestinationTargets {
     pub(crate) first: OffscreenTarget,
     pub(crate) second: Option<OffscreenTarget>,
@@ -36,17 +37,6 @@ impl OffscreenTarget {
 impl DestinationTargets {
     pub(crate) fn bytes(&self) -> usize {
         self.first.bytes() + self.second.as_ref().map_or(0, OffscreenTarget::bytes)
-    }
-
-    /// The target holding the composition after rendering.
-    pub(crate) fn current(&self, current_first: bool) -> &OffscreenTarget {
-        if current_first {
-            &self.first
-        } else {
-            self.second
-                .as_ref()
-                .expect("a flipped composition has its alternate target")
-        }
     }
 }
 

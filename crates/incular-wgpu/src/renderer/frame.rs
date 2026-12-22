@@ -329,13 +329,18 @@ impl WgpuRenderer {
         }
     }
 
-    pub(super) fn copy_color_texture(
+    /// Copies `region` of `source` to the same place in `destination`.
+    fn copy_color_region(
         &mut self,
         source: &OffscreenTarget,
         destination: &OffscreenTarget,
-        width: u32,
-        height: u32,
+        region: PixelRect,
     ) {
+        let origin = wgpu::Origin3d {
+            x: region.x,
+            y: region.y,
+            z: 0,
+        };
         let mut encoder = self.command_encoder();
         self.graph
             .transfer(&source.color_view, &destination.color_view);
@@ -343,18 +348,18 @@ impl WgpuRenderer {
             wgpu::TexelCopyTextureInfo {
                 texture: &source._color,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::TexelCopyTextureInfo {
                 texture: &destination._color,
                 mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
+                origin,
                 aspect: wgpu::TextureAspect::All,
             },
             wgpu::Extent3d {
-                width,
-                height,
+                width: region.width,
+                height: region.height,
                 depth_or_array_layers: 1,
             },
         );
@@ -409,11 +414,12 @@ impl WgpuRenderer {
     }
 
     /// Renders an ordered stream that contains destination-reading blend
-    /// batches using two sampleable composition targets.  Each segment is
-    /// painted into the current target, copied to the alternate target before
-    /// a blend draw, and the blend shader samples the untouched current target.
-    /// This keeps the read and write textures distinct while preserving
-    /// painter order and clip/stencil state.
+    /// batches using two sampleable composition targets.  Every segment is
+    /// painted into the first target.  Before a blend draw, the pixels it can
+    /// cover are copied to the alternate target, and the blend shader samples
+    /// them there.  This keeps the read and write textures distinct while
+    /// preserving painter order and clip/stencil state, and a small blend
+    /// never copies the rest of the frame.
     pub(super) fn render_destination_batches(
         &mut self,
         batches: &[DrawBatch],
@@ -422,8 +428,7 @@ impl WgpuRenderer {
         height: u32,
         targets: &mut DestinationTargets,
         clear: wgpu::Color,
-    ) -> Result<(bool, u32, u32, u32), RendererError> {
-        let mut current_first = true;
+    ) -> Result<(u32, u32, u32), RendererError> {
         let mut first_pass = true;
         let mut segment_start = 0_usize;
         let mut draw_calls = 0_u32;
@@ -465,7 +470,7 @@ impl WgpuRenderer {
             // the first clear, including before a snapshot, is mandatory.
             if first_pass || !painted.is_empty() {
                 let segment = BatchSpan::new(&active_stencils, painted);
-                let current = targets.current(current_first);
+                let current = &targets.first;
                 self.prepare_batch_capacity(segment);
                 let bases = self.upload_instance_data(segment, scale, width, height);
                 self.prepare_image_bind_groups(segment);
@@ -507,7 +512,7 @@ impl WgpuRenderer {
             {
                 // The target as painted so far is the backdrop. A later
                 // batch restores the filtered copy or the isolated group.
-                let current = targets.current(current_first).clone();
+                let current = targets.first.clone();
                 self.execute_backdrop(
                     *layer,
                     *sample,
@@ -530,7 +535,7 @@ impl WgpuRenderer {
             if let DrawBatch::Blend { clip, instance, .. } = batch
                 && instance.options[3] == PRECISE_OPACITY_RESTORE
             {
-                let current = targets.current(current_first).clone();
+                let current = targets.first.clone();
                 let (draws, text, copied) = self.render_precise_opacity_restore(
                     batch,
                     *clip,
@@ -546,32 +551,32 @@ impl WgpuRenderer {
                 continue;
             }
 
-            let second = self.destination_alternate(targets);
-            let (current, alternate) = if current_first {
-                (targets.first.clone(), second)
-            } else {
-                (second, targets.first.clone())
+            let Some(region) = blend_region(batch, scale, width, height) else {
+                segment_start = index + 1;
+                continue;
             };
-            self.copy_color_texture(&current, &alternate, width, height);
+            let current = targets.first.clone();
+            let alternate = self.destination_alternate(targets);
+            self.copy_color_region(&current, &alternate, region);
             let blend_segment = BatchSpan::new(&active_stencils, std::slice::from_ref(batch));
             self.prepare_batch_capacity(blend_segment);
             let bases = self.upload_instance_data(blend_segment, scale, width, height);
             self.prepare_image_bind_groups(blend_segment);
             let current_view = current.color_view.clone();
             let alternate_view = alternate.color_view.clone();
-            let alternate_stencil =
+            let current_stencil =
                 self.offscreen_stencil(targets.width, targets.height, blend_segment);
             let mut encoder = self.command_encoder();
             let (draws, text) = self.encode_batches(
                 &mut encoder,
-                &alternate_view,
-                alternate_stencil.as_ref(),
+                &current_view,
+                current_stencil.as_ref(),
                 blend_segment,
                 width,
                 height,
                 scale,
                 wgpu::Color::TRANSPARENT,
-                Some(&current_view),
+                Some(&alternate_view),
                 true,
                 bases,
             )?;
@@ -579,15 +584,14 @@ impl WgpuRenderer {
             draw_calls += draws;
             text_draw_calls += text;
             passes += 1;
-            current_first = !current_first;
             segment_start = index + 1;
         }
 
         if !first_pass && segment_start == batches.len() {
-            return Ok((current_first, draw_calls, text_draw_calls, passes));
+            return Ok((draw_calls, text_draw_calls, passes));
         }
         let trailing = BatchSpan::new(&active_stencils, &batches[segment_start..]);
-        let current = targets.current(current_first);
+        let current = &targets.first;
         self.prepare_batch_capacity(trailing);
         let bases = self.upload_instance_data(trailing, scale, width, height);
         self.prepare_image_bind_groups(trailing);
@@ -611,7 +615,7 @@ impl WgpuRenderer {
         draw_calls += draws;
         text_draw_calls += text;
         passes += 1;
-        Ok((current_first, draw_calls, text_draw_calls, passes))
+        Ok((draw_calls, text_draw_calls, passes))
     }
 
     /// Renders the byte-exact restoration in place. Only the receiving
@@ -1073,7 +1077,7 @@ impl WgpuRenderer {
                 height: target_height,
                 last_used_frame: self.counters.frames,
             };
-            let (_, draws, text, passes) = self.render_destination_batches(
+            let (draws, text, passes) = self.render_destination_batches(
                 &batches,
                 scale,
                 target_width,
@@ -1102,7 +1106,7 @@ impl WgpuRenderer {
                 &mut targets,
                 self.scene_background_clear(),
             );
-            let (current_first, draws, text, passes) = match rendered {
+            let (draws, text, passes) = match rendered {
                 Ok(result) => result,
                 Err(error) => {
                     self.destination_targets = Some(targets);
@@ -1111,7 +1115,7 @@ impl WgpuRenderer {
             };
             self.counters.full_frame_intermediate_passes += 1;
             self.counters.offscreen_render_passes += u64::from(passes);
-            let final_target = targets.current(current_first).clone();
+            let final_target = targets.first.clone();
             self.destination_targets = Some(targets);
             self.note_destination_target_bytes();
             let present_draw = self.present_composition_target(
@@ -1281,4 +1285,28 @@ impl WgpuRenderer {
                 - before.total_pipeline_creations()) as u32,
         }))
     }
+}
+
+/// The pixels a blend that samples the destination can cover, and so read:
+/// its quad within its clip, or `None` when no pixel is. The margin covers
+/// rounding of the quad's edges and a filtered read at a pixel's center.
+fn blend_region(batch: &DrawBatch, scale: f32, width: u32, height: u32) -> Option<PixelRect> {
+    let DrawBatch::Blend { clip, instance, .. } = batch else {
+        return None;
+    };
+    let visible = clip_device_region(*clip, scale, width, height)?;
+    let [x, y, w, h] = instance.rect;
+    let across = |x: f32| (x + 1.) * 0.5 * width as f32;
+    let down = |y: f32| (1. - y) * 0.5 * height as f32;
+    // Float casts saturate, so an edge outside the target lands on its rim.
+    let x0 = ((across(x).floor() - 1.) as u32).max(visible.x.saturating_sub(1));
+    let y0 = ((down(y).floor() - 1.) as u32).max(visible.y.saturating_sub(1));
+    let x1 = ((across(x + w).ceil() + 1.) as u32).min((visible.right() + 1).min(width));
+    let y1 = ((down(y + h).ceil() + 1.) as u32).min((visible.bottom() + 1).min(height));
+    (x1 > x0 && y1 > y0).then(|| PixelRect {
+        x: x0,
+        y: y0,
+        width: x1 - x0,
+        height: y1 - y0,
+    })
 }

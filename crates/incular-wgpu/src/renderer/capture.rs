@@ -365,20 +365,11 @@ impl WgpuRenderer {
             wgpu::Color::TRANSPARENT,
         );
         crate::batch_vecs::recycle(batches);
-        let (current_first, ..) = result?;
-        if current_first {
-            if let Some(second) = targets.second.take() {
-                self.offscreen_target_pool.recycle(second);
-            }
-            Ok(targets.first)
-        } else {
-            let output = targets
-                .second
-                .take()
-                .expect("completed destination pass has a target");
-            self.offscreen_target_pool.recycle(targets.first);
-            Ok(output)
+        result?;
+        if let Some(second) = targets.second.take() {
+            self.offscreen_target_pool.recycle(second);
         }
+        Ok(targets.first)
     }
 
     #[cfg(incular_d3d11)]

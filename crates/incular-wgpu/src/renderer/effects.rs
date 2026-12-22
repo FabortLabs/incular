@@ -134,7 +134,7 @@ impl WgpuRenderer {
         if batches.iter().any(batch_reads_destination) {
             // Nested destination reads use the same composition graph as the
             // presentation path. No texture is sampled while it is being
-            // rendered: a blend writes the alternate while reading this one.
+            // rendered: a blend reads its backdrop from a copy in the alternate.
             let Some(output) = self
                 .offscreen_cache
                 .get(&layer)
@@ -146,9 +146,9 @@ impl WgpuRenderer {
             // backdrops copy what they read out of it, so a group with
             // backdrops alone renders in place with no other texture. Only
             // a blend that samples the destination takes an alternate from
-            // the pool, and the result is copied back if it ended there.
+            // the pool.
             let mut targets = DestinationTargets {
-                first: output.clone(),
+                first: output,
                 second: None,
                 width,
                 height,
@@ -162,13 +162,10 @@ impl WgpuRenderer {
                 &mut targets,
                 wgpu::Color::TRANSPARENT,
             );
-            if let Ok((false, ..)) = rendered {
-                self.copy_color_texture(targets.current(false), &output, width, height);
-            }
             if let Some(second) = targets.second.take() {
                 self.offscreen_target_pool.recycle(second);
             }
-            let (_, _, _, passes) = rendered?;
+            let (_, _, passes) = rendered?;
             self.counters.offscreen_render_passes += u64::from(passes);
             return Ok(());
         }
