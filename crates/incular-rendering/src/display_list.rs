@@ -1144,13 +1144,11 @@ impl DisplayList {
     ) -> (Self, std::collections::HashMap<SurfacePartitionId, Self>) {
         // A host splits every frame's list, and nearly every frame has no
         // popup in it: such a list is its own parent, shared rather than
-        // copied command by command.
-        if !self.commands().iter().any(|command| {
-            matches!(
-                command,
-                PaintCommand::PushSurfacePartition { .. } | PaintCommand::PopSurfacePartition
-            )
-        }) {
+        // copied command by command. The recorded flag spares it the search
+        // too.
+        if self.command_flags & PARTITION_PUSH_COMMAND == 0
+            || !self.commands().iter().any(is_partition_push)
+        {
             return (self.clone(), std::collections::HashMap::new());
         }
         let mut parent = Self::new();
