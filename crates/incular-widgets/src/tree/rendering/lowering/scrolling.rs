@@ -94,16 +94,16 @@ pub(super) fn lower_scrolling(widget: &Widget, context: &DependencyContext) -> R
             let text_direction = context
                 .depend::<TextDirection>()
                 .unwrap_or(TextDirection::Ltr);
-            let mut style = *style;
+            let mut style = Rc::clone(style);
             if style.padding.is_none() {
                 let insets = context
                     .depend::<crate::tree::context::RuntimeSafeInsets>()
                     .map_or(EdgeInsets::ZERO, |padding| padding.0);
-                style.padding = Some(insets.into());
+                Rc::make_mut(&mut style).padding = Some(insets.into());
             }
             RenderKind::RawScrollbar {
                 controller: controller.clone(),
-                style: Rc::new(style),
+                style,
                 shape: shape.clone(),
                 notification_snapshot: notification_snapshot.clone(),
                 text_direction,

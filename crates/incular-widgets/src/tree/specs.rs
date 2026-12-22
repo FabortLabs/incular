@@ -1343,7 +1343,8 @@ pub(crate) enum WidgetKind {
     },
     RawScrollbar {
         controller: ScrollController,
-        style: RawScrollbarStyle,
+        /// Shared, not inline: it would make every other widget larger.
+        style: Rc<RawScrollbarStyle>,
         cursor: Option<crate::advanced_scrolling::ScrollbarCursor>,
         shape: Option<crate::advanced_scrolling::raw_scrollbar::ScrollbarThumbShape>,
         notification_snapshot:

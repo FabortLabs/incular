@@ -1915,7 +1915,7 @@ impl Widget {
             key: None,
             kind: WidgetKind::RawScrollbar {
                 controller,
-                style,
+                style: Rc::new(style),
                 cursor,
                 shape,
                 notification_snapshot,
