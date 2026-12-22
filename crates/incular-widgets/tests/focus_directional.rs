@@ -80,6 +80,44 @@ fn focus_scope_traverses_in_reading_order_by_default() {
 }
 
 #[test]
+fn mixed_direction_rows_are_read_run_by_run_in_every_band() {
+    // Two right-to-left controls, then two left-to-right ones, on each of
+    // several rows registered bottom row first.
+    let rows = 12_u16;
+    let controls = (0..rows).rev().flat_map(|row| {
+        [0_u16, 30, 60, 90].map(|left| {
+            let direction = if left < 60 {
+                TextDirection::Rtl
+            } else {
+                TextDirection::Ltr
+            };
+            Widget::from(
+                Positioned::new(Directionality::new(
+                    direction,
+                    button(u64::from(row * 100 + left + 1), 20., 20.),
+                ))
+                .left(f32::from(left))
+                .top(f32::from(row) * 25.),
+            )
+        })
+    });
+    let tree = mount_and_layout(
+        FocusScope::new(Stack::new(controls.collect::<Vec<_>>())).into(),
+        Constraints::tight(Size::new(200., 400.)),
+    );
+    let order: Vec<_> = tree
+        .focusable_elements()
+        .into_iter()
+        .map(|id| tree.element_bounds(id).expect("mounted control").origin)
+        .map(|origin| (origin.y, origin.x))
+        .collect();
+    let expected: Vec<_> = (0..rows)
+        .flat_map(|row| [30., 0., 60., 90.].map(|left| (f32::from(row) * 25., left)))
+        .collect();
+    assert_eq!(order, expected);
+}
+
+#[test]
 fn focus_scope_widget_order_keeps_registration_order() {
     let scope = FocusScope::new(Stack::new(vec![
         Widget::from(Positioned::new(button(1, 20., 20.)).top(40.)),

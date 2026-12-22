@@ -145,7 +145,7 @@ pub(super) fn sort_members(tree: &WidgetTree, members: &mut Vec<FocusTraversalMe
         return;
     }
 
-    let mut unplaced: Vec<_> = std::mem::take(members)
+    let mut entries: Vec<_> = std::mem::take(members)
         .into_iter()
         .map(|member| {
             let bounds = member.representative_bounds();
@@ -159,10 +159,13 @@ pub(super) fn sort_members(tree: &WidgetTree, members: &mut Vec<FocusTraversalMe
             }
         })
         .collect();
-    unplaced.sort_by(|a, b| a.bounds.origin.y.total_cmp(&b.bounds.origin.y));
-    members.reserve(unplaced.len());
-    while !unplaced.is_empty() {
-        let pick = pick_top_band(&unplaced);
-        members.push(unplaced.remove(pick).member);
+    entries.sort_by(|a, b| a.bounds.origin.y.total_cmp(&b.bounds.origin.y));
+    // Place members in the buffer itself: the pick is always in the leading
+    // band, so moving it to the front of the unplaced rest shifts only the
+    // band members before it, however many rows follow.
+    for placed in 0..entries.len() {
+        let pick = pick_top_band(&entries[placed..]);
+        entries[placed..=placed + pick].rotate_right(1);
     }
+    members.extend(entries.into_iter().map(|entry| entry.member));
 }

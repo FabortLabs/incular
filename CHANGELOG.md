@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Building the focus order of a large group of controls that mixes reading
+  directions no longer copies the group for every directional run. With
+  10,000 members it takes 11 ms instead of 132 ms.
+
 - Inserting more than 256 rows into the middle of a measured extent index
   (`MeasuredExtentIndex::insert`) no longer moves the measured rows that
   followed the insertion point ahead of some of the new rows, which gave

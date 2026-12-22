@@ -120,6 +120,7 @@ harness = false
 
 [[bench]]
 name = "platform_menu_scan"
+name = "focus_order"
 harness = false
 
 [[bench]]
