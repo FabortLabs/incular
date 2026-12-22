@@ -403,6 +403,9 @@ impl WgpuRenderer {
         else {
             unreachable!("joined_batch returns a batch `joins` accepted");
         };
+        if more.capacity() == 0 {
+            *more = crate::batch_vecs::paths();
+        }
         more.push(*instance);
         joined_bounds.extend(bounds);
     }

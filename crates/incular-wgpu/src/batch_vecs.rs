@@ -13,7 +13,7 @@
 
 use std::{cell::RefCell, marker::PhantomData, rc::Rc};
 
-use crate::pipelines::{GpuGlyphInstance, GpuImageInstance, GpuRRectInstance};
+use crate::pipelines::{GpuGlyphInstance, GpuImageInstance, GpuPathInstance, GpuRRectInstance};
 use crate::{DrawBatch, RectangleInstance};
 
 /// Spare vectors kept per kind: more than any frame here has batches of one
@@ -33,6 +33,8 @@ pub(crate) struct Spares {
     glyphs: Vec<Vec<GpuGlyphInstance>>,
     images: Vec<Vec<GpuImageInstance>>,
     rrects: Vec<Vec<GpuRRectInstance>>,
+    /// Instances joined to a path batch after its own.
+    paths: Vec<Vec<GpuPathInstance>>,
     lines: Vec<Vec<[f32; 4]>>,
 }
 
@@ -86,6 +88,7 @@ impl Spares {
             + metadata_bytes(&self.glyphs)
             + metadata_bytes(&self.images)
             + metadata_bytes(&self.rrects)
+            + metadata_bytes(&self.paths)
             + metadata_bytes(&self.lines)
     }
 
@@ -112,6 +115,7 @@ impl Spares {
             trim(&mut self.glyphs, &mut remaining);
             trim(&mut self.images, &mut remaining);
             trim(&mut self.rrects, &mut remaining);
+            trim(&mut self.paths, &mut remaining);
             trim(&mut self.lines, &mut remaining);
             self.payload_bytes = IDLE_PAYLOAD_BYTES - remaining;
         }
@@ -176,6 +180,11 @@ pub(crate) fn rrects(instance: GpuRRectInstance) -> Vec<GpuRRectInstance> {
     first(|spares| &mut spares.rrects, instance)
 }
 
+/// An empty vector for the instances that join a path batch.
+pub(crate) fn paths() -> Vec<GpuPathInstance> {
+    take(|spares| &mut spares.paths)
+}
+
 /// An empty vector for a text batch's line boxes.
 pub(crate) fn lines() -> Vec<[f32; 4]> {
     take(|spares| &mut spares.lines)
@@ -209,6 +218,9 @@ pub(crate) fn recycle(mut batches: Vec<DrawBatch>) {
                 }
                 DrawBatch::RoundedRects { instances, .. } => {
                     keep(&mut spares.rrects, &mut spares.payload_bytes, instances)
+                }
+                DrawBatch::Path { more, .. } | DrawBatch::StencilPath { more, .. } => {
+                    keep(&mut spares.paths, &mut spares.payload_bytes, more)
                 }
                 _ => {}
             }
