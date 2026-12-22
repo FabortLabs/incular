@@ -14,7 +14,7 @@ use std::{
 
 static NEXT_CONSUMER: IdGenerator = IdGenerator::new();
 static NEXT_ENVIRONMENT: IdGenerator = IdGenerator::new();
-use crate::fast_hash::{FastHashMap, FastHashSet};
+use crate::fast_hash::{FastBuildHasher, FastHashMap, FastHashSet};
 use crate::reactivity::{
     DependencySource, SourceRegistration, SubscriptionObserver, TrackingGuard,
 };
@@ -525,10 +525,84 @@ impl Drop for ConsumerOwner {
     }
 }
 
+/// The values one [`Environment`] provides, by type.
+///
+/// Most scopes provide a single value, and a read walks every scope up to the
+/// provider. Comparing a few types in place is cheaper than probing a table
+/// in another allocation at each of them.
+enum InheritedValues {
+    Few(smallvec::SmallVec<[(TypeId, Rc<dyn Any>); 1]>),
+    Many(FastHashMap<TypeId, Rc<dyn Any>>),
+}
+
+impl Default for InheritedValues {
+    fn default() -> Self {
+        Self::Few(smallvec::SmallVec::new())
+    }
+}
+
+impl InheritedValues {
+    const MAX_FEW: usize = 4;
+
+    fn get(&self, type_id: TypeId) -> Option<&Rc<dyn Any>> {
+        match self {
+            Self::Few(entries) => entries
+                .iter()
+                .find_map(|(key, value)| (*key == type_id).then_some(value)),
+            Self::Many(entries) => entries.get(&type_id),
+        }
+    }
+
+    fn contains(&self, type_id: TypeId) -> bool {
+        self.get(type_id).is_some()
+    }
+
+    /// Stores `value` and returns the one it replaces.
+    fn insert(&mut self, type_id: TypeId, value: Rc<dyn Any>) -> Option<Rc<dyn Any>> {
+        if let Self::Few(entries) = self {
+            if let Some((_, stored)) = entries.iter_mut().find(|(key, _)| *key == type_id) {
+                return Some(std::mem::replace(stored, value));
+            }
+            if entries.len() < Self::MAX_FEW {
+                entries.push((type_id, value));
+                return None;
+            }
+        }
+        self.reserve(1).insert(type_id, value)
+    }
+
+    fn remove(&mut self, type_id: TypeId) -> Option<Rc<dyn Any>> {
+        match self {
+            Self::Few(entries) => {
+                let index = entries.iter().position(|(key, _)| *key == type_id)?;
+                Some(entries.swap_remove(index).1)
+            }
+            Self::Many(entries) => entries.remove(&type_id),
+        }
+    }
+
+    /// The values as a table with room for `additional` more.
+    fn reserve(&mut self, additional: usize) -> &mut FastHashMap<TypeId, Rc<dyn Any>> {
+        if let Self::Few(entries) = self {
+            let mut table = FastHashMap::with_capacity_and_hasher(
+                entries.len() + additional,
+                FastBuildHasher::default(),
+            );
+            table.extend(entries.drain(..));
+            *self = Self::Many(table);
+        }
+        let Self::Many(table) = self else {
+            unreachable!("a short list became a table above");
+        };
+        table.reserve(additional);
+        table
+    }
+}
+
 struct Environment {
     id: u64,
     parent: Option<Rc<Environment>>,
-    values: RefCell<FastHashMap<TypeId, Rc<dyn Any>>>,
+    values: RefCell<InheritedValues>,
     revision: Cell<u64>,
     // Drop after values so the notifier outlives this inherited scope.
     tracker: Rc<TrackerInner>,
@@ -556,10 +630,13 @@ impl Environment {
     }
 
     fn lookup(&self, type_id: TypeId) -> Option<(u64, Rc<dyn Any>)> {
-        if let Some(value) = self.values.borrow().get(&type_id) {
-            return Some((self.id, value.clone()));
+        let mut environment = self;
+        loop {
+            if let Some(value) = environment.values.borrow().get(type_id) {
+                return Some((environment.id, value.clone()));
+            }
+            environment = environment.parent.as_deref()?;
         }
-        self.parent.as_deref()?.lookup(type_id)
     }
 }
 
@@ -752,7 +829,9 @@ impl BuildContext {
     pub fn set_erased_all(&self, values: &[(TypeId, Rc<dyn Any>)]) {
         {
             let mut stored = self.environment.values.borrow_mut();
-            stored.reserve(values.len());
+            if values.len() > InheritedValues::MAX_FEW {
+                stored.reserve(values.len());
+            }
             for (type_id, value) in values {
                 stored.insert(*type_id, value.clone());
             }
@@ -809,7 +888,7 @@ impl BuildContext {
             .environment
             .values
             .borrow()
-            .get(&type_id)
+            .get(type_id)
             .and_then(|old| old.downcast_ref::<T>())
             .is_none_or(|old| old != &value);
         if changed {
@@ -825,7 +904,7 @@ impl BuildContext {
             .environment
             .values
             .borrow_mut()
-            .remove(&type_id)
+            .remove(type_id)
             .is_some();
         if removed {
             self.environment
@@ -896,10 +975,10 @@ impl BuildContext {
         let mut result = None;
         while let Some(environment) = current {
             let values = environment.values.borrow();
-            if values.contains_key(&stop) {
+            if values.contains(stop) {
                 break;
             }
-            if let Some(value) = values.get(&target)
+            if let Some(value) = values.get(target)
                 && let Ok(value) = value.clone().downcast::<T>()
             {
                 result = Some((environment.id, value));
@@ -1009,7 +1088,7 @@ impl BuildContext {
         let type_id = TypeId::of::<T>();
         let mut current = Some(self.environment.as_ref());
         while let Some(environment) = current {
-            let value = environment.values.borrow().get(&type_id).cloned();
+            let value = environment.values.borrow().get(type_id).cloned();
             if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
                 let track = || {
                     let key = DependencyKey::Environment {
@@ -1065,7 +1144,7 @@ impl BuildContext {
         };
         while let Some(environment) = current {
             outermost = environment;
-            let value = environment.values.borrow().get(&type_id).cloned();
+            let value = environment.values.borrow().get(type_id).cloned();
             if let Some(value) = value.and_then(|value| value.downcast::<T>().ok()) {
                 observed_provider = true;
                 observe(environment.id);
@@ -1101,7 +1180,7 @@ impl BuildContext {
             if let Some(value) = environment
                 .values
                 .borrow()
-                .get(&type_id)
+                .get(type_id)
                 .and_then(|value| value.downcast_ref::<T>())
             {
                 keys.push(DependencyKey::Environment {
@@ -1118,7 +1197,7 @@ impl BuildContext {
             while let Some(environment) = current {
                 let values = environment.values.borrow();
                 if values
-                    .get(&type_id)
+                    .get(type_id)
                     .and_then(|value| value.downcast_ref::<T>())
                     .is_some_and(|value| !enabled(value))
                 {
