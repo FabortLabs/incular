@@ -2820,7 +2820,7 @@ impl WidgetTree {
         let old_middle = &previous[start..old_end];
         let desired_middle = &desired[start..new_end];
         // Track original positions to detect genuine moves (Task 15 counter).
-        let mut keyed: HashMap<Key, (ElementId, usize)> = HashMap::new();
+        let mut keyed: FastHashMap<Key, (ElementId, usize)> = FastHashMap::default();
         let mut unkeyed_ids: Vec<(ElementId, usize)> = Vec::new();
         let any_keys = old_middle.iter().any(|id| {
             self.elements
@@ -2829,6 +2829,7 @@ impl WidgetTree {
         }) || desired_middle.iter().any(|w| w.key().is_some());
         if any_keys {
             self.diagnostics.key_maps_built += 1;
+            keyed.reserve(old_middle.len());
             for (position, id) in old_middle.iter().enumerate() {
                 if let Some(key) = self
                     .elements
@@ -3679,7 +3680,7 @@ impl WidgetTree {
         // Transaction-local keyed index over retained widget keys. Each
         // old element is filed once and keyed moves pop, so an old
         // element is handed out at most once without rescanning.
-        let mut keyed_index: FastHashMap<Key, Vec<ElementId>> = FastHashMap::default();
+        let mut keyed_index: FastHashMap<Key, KeyedElements> = FastHashMap::default();
         for id in old_children.iter().copied() {
             if let Some(key) = self
                 .elements
@@ -3697,7 +3698,7 @@ impl WidgetTree {
         if !keyed_index.is_empty() {
             self.diagnostics.key_maps_built += 1;
             self.diagnostics.key_map_entries +=
-                keyed_index.values().map(Vec::len).sum::<usize>() as u64;
+                keyed_index.values().map(KeyedElements::len).sum::<usize>() as u64;
         }
         // Old positions for move detection below. One linear pass; every
         // reuse below then classifies in O(1).
@@ -3830,7 +3831,7 @@ impl WidgetTree {
     /// discarded element unmounts below.
     fn take_keyed_move(
         &mut self,
-        index: &mut FastHashMap<Key, Vec<ElementId>>,
+        index: &mut FastHashMap<Key, KeyedElements>,
         widget: &Widget,
     ) -> Option<ElementId> {
         let key = widget.key()?;
@@ -6251,6 +6252,10 @@ impl WidgetTree {
         }
     }
 }
+
+/// The old elements with one widget key. Sibling keys are unique, so there is
+/// rarely more than one.
+type KeyedElements = smallvec::SmallVec<[ElementId; 1]>;
 
 /// What a widget requires from an ambient `Directionality`.
 struct DirectionNeed {
