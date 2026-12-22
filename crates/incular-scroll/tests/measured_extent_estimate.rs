@@ -422,6 +422,72 @@ fn dense_measurements_preserve_all_finite_values_and_reject_nonfinite_samples() 
 }
 
 #[test]
+fn edits_of_non_uniform_chunks_match_a_vector_of_rows() {
+    // Interior insertions leave chunks of uneven length; removals and moves
+    // then edit those chunks in place.
+    let index = MeasuredExtentIndex::new(1_500, 20.);
+    assert!(index.set_alternating_unmeasured_estimate(20., 3.));
+    let mut rows: Vec<Option<f32>> = vec![None; 1_500];
+    for i in (0..1_500).step_by(5) {
+        let exact = (i % 37) as f32 * 0.5;
+        assert!(index.set_measured_extent(i, exact));
+        rows[i] = Some(exact);
+    }
+    let check = |rows: &[Option<f32>]| {
+        assert_eq!(index.len(), rows.len());
+        let mut edge = 0.;
+        for (i, &value) in rows.iter().enumerate() {
+            assert_eq!(
+                index.measured_extent(i).map(f32::to_bits),
+                value.map(f32::to_bits),
+                "row {i}"
+            );
+            assert_eq!(index.offset_for_index(i), edge, "row {i}");
+            let extent = value.unwrap_or(if i % 2 == 0 { 20. } else { 3. });
+            if extent > 0. {
+                assert_eq!(index.index_at_offset(edge + extent / 2.), Some(i));
+            }
+            edge += extent;
+        }
+        assert_eq!(index.total_extent(), edge);
+    };
+    // A deterministic mix of edits, each followed by a full comparison.
+    let mut seed = 0x2545_f491_u32;
+    let mut next = |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        seed as usize % bound
+    };
+    for step in 0..120 {
+        let len = rows.len();
+        match step % 4 {
+            0 => {
+                let at = next(len + 1);
+                let count = 1 + next(700);
+                index.insert(at, count);
+                rows.splice(at..at, std::iter::repeat_n(None, count));
+            }
+            1 => {
+                let start = next(len);
+                let end = (start + 1 + next(600)).min(len);
+                index.remove(start..end);
+                rows.drain(start..end);
+            }
+            _ => {
+                let (from, to) = (next(len), next(len));
+                assert_eq!(index.move_item(from, to), from != to);
+                if from != to {
+                    let row = rows.remove(from);
+                    rows.insert(to, row);
+                }
+            }
+        }
+        check(&rows);
+    }
+}
+
+#[test]
 fn inserting_more_than_a_chunk_inside_one_keeps_the_rows_after_it_in_order() {
     for (at, count) in [(5, 300), (100, 257), (250, 1_000), (0, 513)] {
         let index = MeasuredExtentIndex::new(600, 20.);

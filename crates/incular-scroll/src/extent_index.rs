@@ -419,6 +419,61 @@ impl MeasuredExtentState {
         (chunk, index - before as usize)
     }
 
+    /// Removes rows `start..end` (non-empty, in range) from the chunks they
+    /// fall in, dropping chunks left empty and joining small neighbours. Other
+    /// chunks are untouched, so a removal costs the rows it covers, not the
+    /// whole index. The caller rebuilds the trees.
+    fn remove_from_chunks(&mut self, start: usize, end: usize) {
+        let (mut chunk, mut local) = self.locate_in_range(start);
+        let mut left = end - start;
+        while left > 0 {
+            let values = &mut self.chunks[chunk].values;
+            let take = (values.len() - local).min(left);
+            values.drain(local..local + take);
+            left -= take;
+            if values.is_empty() {
+                self.chunks.remove(chunk);
+            } else {
+                self.chunks[chunk].rebuild();
+                chunk += 1;
+            }
+            local = 0;
+        }
+        // `chunk` now follows the edit: join what is left on either side.
+        self.join_with_previous(chunk);
+        self.join_with_previous(chunk.saturating_sub(1));
+    }
+
+    /// Joins `chunk` onto the one before it when both fit in one, so
+    /// scattered removals cannot leave a long list in ever smaller chunks.
+    fn join_with_previous(&mut self, chunk: usize) {
+        if chunk == 0
+            || chunk >= self.chunks.len()
+            || self.chunks[chunk - 1].values.len() + self.chunks[chunk].values.len()
+                > EXTENT_CHUNK_SIZE
+        {
+            return;
+        }
+        let next = self.chunks.remove(chunk);
+        let previous = &mut self.chunks[chunk - 1];
+        previous.values.extend_from_slice(&next.values);
+        previous.rebuild();
+    }
+
+    /// Chunk and slot of row `index`, counting chunk lengths directly, for
+    /// use between a chunk edit and the tree rebuild. `index` may equal the
+    /// row count: it then names the end of the last chunk.
+    fn locate_by_scan(&self, mut index: usize) -> (usize, usize) {
+        for (chunk, values) in self.chunks.iter().enumerate() {
+            let len = values.values.len();
+            if index < len || chunk + 1 == self.chunks.len() {
+                return (chunk, index);
+            }
+            index -= len;
+        }
+        unreachable!("a moved row leaves at least one chunk")
+    }
+
     /// Extent of the rows of `chunk` before slot `local`.
     fn chunk_prefix(&self, chunk: usize, local: usize) -> f64 {
         // Within a chunk, a uniform f32 estimate times the row count is
@@ -1059,24 +1114,7 @@ impl MeasuredExtentIndex {
             state.structure_revision += 1;
             return;
         }
-        let mut flattened = state
-            .chunks
-            .iter()
-            .flat_map(|chunk| chunk.values.iter().copied())
-            .collect::<Vec<_>>();
-        flattened.drain(start..end);
-        state.chunks = flattened
-            .chunks(EXTENT_CHUNK_SIZE)
-            .map(|values| {
-                let mut chunk = ExtentChunk {
-                    values: values.to_vec(),
-                    measured_sum: 0.,
-                    measured: 0,
-                };
-                chunk.rebuild();
-                chunk
-            })
-            .collect();
+        state.remove_from_chunks(start, end);
         state.rebuild_trees();
         state.revision += 1;
         state.structure_revision += 1;
@@ -1155,25 +1193,24 @@ impl MeasuredExtentIndex {
             state.structure_revision += 1;
             return true;
         }
-        let mut flattened = state
-            .chunks
-            .iter()
-            .flat_map(|chunk| chunk.values.iter().copied())
-            .collect::<Vec<_>>();
-        let value = flattened.remove(from);
-        flattened.insert(to, value);
-        state.chunks = flattened
-            .chunks(EXTENT_CHUNK_SIZE)
-            .map(|values| {
-                let mut chunk = ExtentChunk {
-                    values: values.to_vec(),
-                    measured_sum: 0.,
-                    measured: 0,
-                };
-                chunk.rebuild();
-                chunk
-            })
-            .collect();
+        let (chunk, local) = state.locate_in_range(from);
+        let value = state.chunks[chunk].values[local];
+        state.remove_from_chunks(from, from + 1);
+        // The count tree still describes the chunks before the removal.
+        let (chunk, local) = state.locate_by_scan(to);
+        state.chunks[chunk].values.insert(local, value);
+        if state.chunks[chunk].values.len() > EXTENT_CHUNK_SIZE * 2 {
+            // Bound chunk size as insertion does.
+            let tail = state.chunks[chunk].values.split_off(EXTENT_CHUNK_SIZE);
+            let mut next = ExtentChunk {
+                values: tail,
+                measured_sum: 0.,
+                measured: 0,
+            };
+            next.rebuild();
+            state.chunks.insert(chunk + 1, next);
+        }
+        state.chunks[chunk].rebuild();
         state.rebuild_trees();
         state.revision += 1;
         state.structure_revision += 1;
