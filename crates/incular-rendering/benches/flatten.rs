@@ -189,6 +189,49 @@ fn bench(c: &mut Criterion) {
     group.finish();
 }
 
+/// Several labels repaint in one frame among static siblings, as when a few
+/// counters tick. `held` keeps the previous frame alive, as a slow presenter
+/// does, so nothing can be replaced in place.
+fn repaints(c: &mut Criterion) {
+    let mut group = c.benchmark_group("repaints");
+    for count in [100_usize, 10_000] {
+        let mut tree = LayerTree::new();
+        let labels: Vec<LayerId> = (0..count)
+            .map(|i| tree.create_picture(picture(i as u8), row_rect()))
+            .collect();
+        let rows = labels.iter().enumerate().map(|(i, &label)| {
+            let place = Transform::translation(Offset::new(0., i as f32 * 40.));
+            let row = tree.create_transform(place);
+            tree.set_children(row, vec![label]);
+            row
+        });
+        let rows = rows.collect();
+        let root = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(root, rows);
+        tree.set_root(root);
+        let mut shade = 0_u8;
+        for changed in [0_usize, 1, 2, 8, 100] {
+            for held in [false, true] {
+                let name = if held { "held_" } else { "" };
+                group.bench_function(format!("{name}{changed}_of_{count}"), |b| {
+                    let mut last = None;
+                    b.iter(|| {
+                        shade = shade.wrapping_add(1);
+                        for i in 0..changed {
+                            let id = labels[i * (count / changed)];
+                            tree.update_picture(id, picture(shade), row_rect());
+                        }
+                        let list = tree.flatten();
+                        last = held.then_some(list);
+                    });
+                    drop(last);
+                });
+            }
+        }
+    }
+    group.finish();
+}
+
 fn moving_rows(count: usize) -> (LayerTree, Vec<LayerId>) {
     let mut tree = LayerTree::new();
     let rows: Vec<_> = (0..count)
@@ -378,5 +421,5 @@ fn anchored(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, slots, leaders, anchored);
+criterion_group!(benches, bench, repaints, slots, leaders, anchored);
 criterion_main!(benches);

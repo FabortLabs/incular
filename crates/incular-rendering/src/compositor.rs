@@ -1094,7 +1094,7 @@ impl LayerTree {
     }
 
     fn invalidate_scene(&mut self) {
-        self.reuse.single_repaint = None;
+        self.forget_repaints();
         self.scene_dirty = true;
         self.annotations_dirty = true;
     }
@@ -2234,9 +2234,7 @@ impl LayerTree {
         if let Some(layer) = self.layers.get_mut(id.0) {
             layer.generation = next_generation(&mut self.next_generation);
         }
-        let only = !moved && (!self.scene_dirty || self.reuse.single_repaint == Some(id));
-        self.visual_changed(id);
-        self.reuse.single_repaint = only.then_some(id);
+        self.note_repaint(id, moved);
         self.diagnostics.picture_layers_repainted += 1;
         if moved {
             self.reset_cull_bounds(id);
@@ -3267,9 +3265,7 @@ impl LayerTree {
             }
             self.partition_scratch = markers;
         }
-        if let Some(id) = self.reuse.single_repaint.take()
-            && self.patch_published_picture(id)
-        {
+        if self.patch_published_pictures() {
             self.scene_dirty = false;
         }
         if !self.scene_dirty {

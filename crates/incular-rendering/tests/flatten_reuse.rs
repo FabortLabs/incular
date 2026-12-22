@@ -578,3 +578,101 @@ fn viewport_jumps_and_repaints_match_full_walks_across_span_pages() {
         assert_eq!(commands, repainted.len());
     }
 }
+
+/// Rows of three pictures in clips and transforms, as a list places them.
+/// Each picture is given its color, or nothing to draw, and its bounds.
+fn picture_rows(
+    contents: &[(Option<Color>, Rect)],
+    clips: &[Rect],
+) -> (LayerTree, Vec<LayerId>, Vec<LayerId>) {
+    let mut tree = LayerTree::new();
+    let pictures: Vec<_> = contents
+        .iter()
+        .map(|&(color, bounds)| tree.create_picture(color.map(picture).unwrap_or_default(), bounds))
+        .collect();
+    let mut rows = Vec::new();
+    let mut clip_ids = Vec::new();
+    for (index, (chunk, &rect)) in pictures.chunks(3).zip(clips).enumerate() {
+        let clip = tree.create_clip_rect(rect);
+        tree.set_children(clip, chunk.to_vec());
+        let place = Transform::translation(Offset::new(0., index as f32 * 20.));
+        let placed = tree.create_transform(place);
+        tree.set_children(placed, vec![clip]);
+        clip_ids.push(clip);
+        rows.push(placed);
+    }
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, rows);
+    tree.set_root(root);
+    (tree, pictures, clip_ids)
+}
+
+#[test]
+fn several_repaints_replace_only_their_pictures_or_fall_back_together() {
+    let half = Rect::from_origin_size(Offset::ZERO, Size::new(50., 20.));
+    let mut contents = vec![(Some(Color::WHITE), row()); 600];
+    let mut clips = vec![row(); 200];
+    let (mut tree, pictures, clip_ids) = picture_rows(&contents, &clips);
+    let mut shade = 0_u8;
+    // A few repaints, frames of every size around the most that are
+    // replaced in place, and everything at once.
+    for count in [1, 2, 8, 100, 255, 256, 257, 600] {
+        for besides in ["nothing", "reader", "emptied", "moved", "clipped"] {
+            // Undo the last round's other change, then publish.
+            contents[7] = (Some(Color::WHITE), row());
+            contents[8] = (Some(Color::WHITE), row());
+            clips[1] = row();
+            tree.update_picture(pictures[7], picture(Color::WHITE), row());
+            tree.update_picture(pictures[8], picture(Color::WHITE), row());
+            tree.update_clip(clip_ids[1], row());
+            let before = tree.flatten();
+            let buffer = before.commands().as_ptr();
+            let expanded = before.expanded();
+            let held = (besides == "reader").then_some(before);
+
+            shade = shade.wrapping_add(1);
+            let color = Color::rgba(shade, 90, 12, 255);
+            for i in 0..count {
+                let index = (i * 7) % pictures.len();
+                contents[index].0 = Some(color);
+                tree.update_picture(pictures[index], picture(Color::BLACK), row());
+                tree.update_picture(pictures[index], picture(color), row());
+            }
+            match besides {
+                "emptied" => {
+                    contents[7].0 = None;
+                    tree.update_picture(pictures[7], DisplayList::new(), row());
+                }
+                "moved" => {
+                    contents[8] = (Some(color), half);
+                    tree.update_picture(pictures[8], picture(color), half);
+                }
+                "clipped" => {
+                    clips[1] = half;
+                    tree.update_clip(clip_ids[1], half);
+                }
+                _ => {}
+            }
+            let copied = tree.diagnostics().layers_reused;
+            let list = tree.flatten();
+            let walked = tree.diagnostics().layers_reused != copied;
+            let in_place = !walked && list.commands().as_ptr() == buffer;
+            if count < 200 {
+                assert_eq!(in_place, besides == "nothing", "{count}, {besides}");
+            }
+            if let Some(held) = held {
+                assert_eq!(held.expanded(), expanded, "a held frame was rewritten");
+            }
+            let (mut fresh, ..) = picture_rows(&contents, &clips);
+            assert_eq!(
+                list.expanded(),
+                fresh.flatten().expanded(),
+                "{count}, {besides}"
+            );
+            assert_eq!(
+                tree.flattened_pictures().len(),
+                fresh.flattened_pictures().len()
+            );
+        }
+    }
+}

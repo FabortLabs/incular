@@ -875,35 +875,52 @@ impl DisplayList {
         self.revision = None;
     }
 
-    /// Replace just the reference in an ordinary flattened picture span.
-    /// Keep both the command count and the list's resource flags exact.
-    pub(crate) fn patch_picture(
+    /// Whether no other list shares this one's recorded commands.
+    pub(crate) fn is_unshared(&mut self) -> bool {
+        self.commands
+            .as_mut()
+            .is_some_and(|commands| Arc::get_mut(commands).is_some())
+    }
+
+    /// Replaces just the references in ordinary flattened picture spans,
+    /// `ranges`, with the lists `next` holds for their layers. Changes
+    /// nothing and returns false unless every one can be replaced with the
+    /// command count and the list's resource flags kept exact. A list some
+    /// reader still holds is never changed.
+    pub(crate) fn patch_pictures<'a>(
         &mut self,
-        range: std::ops::Range<usize>,
-        id: crate::LayerId,
-        next: &Arc<Self>,
+        ranges: &[(std::ops::Range<usize>, crate::LayerId)],
+        next: impl Fn(crate::LayerId) -> Option<&'a Arc<Self>>,
     ) -> bool {
-        if next.is_empty() || next.has_pictures() || next.has_layer_images() {
-            return false;
-        }
         let Some(commands) = self.commands.as_mut().and_then(Arc::get_mut) else {
             return false;
         };
-        let Some(
-            [
-                PaintCommand::PushTransform { .. },
-                PaintCommand::Picture { picture },
-                PaintCommand::PopTransform,
-            ],
-        ) = commands.get_mut(range)
-        else {
-            return false;
-        };
-        if picture.layer != id || picture.list.has_layer_images() {
+        let replaceable = ranges.iter().all(|(range, id)| {
+            matches!(
+                commands.get(range.clone()),
+                Some([
+                    PaintCommand::PushTransform { .. },
+                    PaintCommand::Picture { picture },
+                    PaintCommand::PopTransform,
+                ]) if picture.layer == *id && !picture.list.has_layer_images()
+            ) && next(*id).is_some_and(|next| {
+                !next.is_empty() && !next.has_pictures() && !next.has_layer_images()
+            })
+        });
+        if !replaceable {
             return false;
         }
-        if !picture.list.same_commands(next) {
-            *picture = PictureRef::new(next.clone(), id);
+        let mut changed = false;
+        for (range, id) in ranges {
+            if let (PaintCommand::Picture { picture }, Some(next)) =
+                (&mut commands[range.start + 1], next(*id))
+                && !picture.list.same_commands(next)
+            {
+                *picture = PictureRef::new(next.clone(), *id);
+                changed = true;
+            }
+        }
+        if changed {
             self.revision = Some(SceneRevision::next());
         }
         true
