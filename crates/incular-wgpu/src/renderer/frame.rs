@@ -858,20 +858,17 @@ impl WgpuRenderer {
         }
         let scale = normalized_scale(scale_factor);
         // The surface already shows this exact scene at this scale: skip
-        // lowering, uploads, encoding and presentation entirely. Retained
-        // layer images can change pixels under one list, and a capture
-        // needs a frame to read back, so both always render.
+        // lowering, uploads, encoding and presentation entirely. That holds
+        // for retained layer images too, which are immutable recordings. A
+        // capture needs a frame to read back, so it always renders.
         let slots = list.slot_table();
-        let scene = list
-            .revision()
-            .filter(|_| !list.has_layer_images())
-            .map(|revision| {
-                (
-                    revision,
-                    scale,
-                    slots.map(incular_painting::SlotTable::revision),
-                )
-            });
+        let scene = list.revision().map(|revision| {
+            (
+                revision,
+                scale,
+                slots.map(incular_painting::SlotTable::revision),
+            )
+        });
         if scene.is_some() && scene == self.presented_scene && !self.capture_requested {
             return Ok(FrameOutcome::Unchanged);
         }

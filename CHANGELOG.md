@@ -5,6 +5,9 @@ a version and date when publishing.
 
 ## Unreleased
 
+- An unchanged frame showing a retained layer image, as a snapshot widget
+  draws, is no longer rendered and presented again.
+
 - Frames in which several labels or other pictures repaint in place, up to
   256 of them, now update just those in the retained scene. Two repaints
   among 10,000 siblings took 1.4 ms and now take under 1 Âµs.

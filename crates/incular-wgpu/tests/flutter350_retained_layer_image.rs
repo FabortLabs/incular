@@ -3,8 +3,9 @@
 use std::sync::Arc;
 
 use incular_core::{Color, Offset, Rect, Size, Transform};
+use incular_platform::PhysicalSize;
 use incular_rendering::{DisplayList, LayerImageScene, LayerTree, PaintCommand};
-use incular_wgpu::{CapturedFrame, WgpuRenderer};
+use incular_wgpu::{CapturedFrame, FrameOutcome, WgpuRenderer};
 
 fn pixel(image: &CapturedFrame, x: u32, y: u32) -> [u8; 4] {
     let index = (4 * (y * image.width + x)) as usize;
@@ -85,4 +86,63 @@ fn immutable_layer_image_draws_at_multiple_destinations_with_one_gpu_raster() {
     drop(source);
     renderer.render(&DisplayList::new(), 1.).unwrap();
     assert_eq!(renderer.owned_layer_image_count(), 0);
+}
+
+#[test]
+fn an_unchanged_scene_holding_a_layer_image_is_presented_once() {
+    let mut renderer = match pollster::block_on(WgpuRenderer::new_headless()) {
+        Ok(renderer) => renderer,
+        Err(error) if std::env::var_os("INCULAR_WGPU_REQUIRE_GPU").is_none() => {
+            eprintln!("No renderer for retained layer image: {error}");
+            return;
+        }
+        Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
+    };
+    renderer.resize(PhysicalSize::new(32, 32));
+    let bounds = rect(0., 0., 16., 16.);
+    let holding = |color| {
+        let fill = PaintCommand::Rect {
+            rect: bounds,
+            color,
+        };
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::LayerImage {
+            image: Arc::new(scene([fill], bounds, 1.)),
+            destination: bounds,
+        });
+        list
+    };
+    let red = Color::rgba(255, 0, 0, 255);
+    let blue = Color::rgba(0, 0, 255, 255);
+    let mut tree = LayerTree::new();
+    let picture = tree.create_picture(holding(red), bounds);
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, vec![picture]);
+    tree.set_root(root);
+    let drawn = |renderer: &mut WgpuRenderer, list: &DisplayList| {
+        !matches!(renderer.render(list, 1.).unwrap(), FrameOutcome::Unchanged)
+    };
+
+    let first = tree.flatten();
+    assert!(first.has_layer_images() && first.revision().is_some());
+    assert!(drawn(&mut renderer, &first));
+    let frames = renderer.counters().frames;
+    for _ in 0..3 {
+        assert!(!drawn(&mut renderer, &tree.flatten()));
+    }
+    assert_eq!(renderer.counters().frames, frames);
+    renderer.request_capture();
+    assert!(drawn(&mut renderer, &first));
+    let shown = renderer.take_capture().unwrap().unwrap();
+    assert_eq!(pixel(&shown, 8, 8), [255, 0, 0, 255]);
+
+    // Another recording is another scene, though everything else matches.
+    tree.update_picture(picture, holding(blue), bounds);
+    let second = tree.flatten();
+    renderer.request_capture();
+    assert!(drawn(&mut renderer, &second));
+    let shown = renderer.take_capture().unwrap().unwrap();
+    assert_eq!(pixel(&shown, 8, 8), [0, 0, 255, 255]);
+    assert!(!drawn(&mut renderer, &second));
+    assert!(drawn(&mut renderer, &first));
 }
