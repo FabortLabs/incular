@@ -62,6 +62,10 @@ a version and date when publishing.
 - Labels that state no style of their own share the one they inherit instead
   of merging and keeping a copy each.
 
+- Rebuilding a parent whose children did not change takes about 9% less time:
+  each child is compared before anything is prepared for its update, and
+  children keyed by rising numbers need no hash set to rule out duplicates.
+
 - Rebuilding a component no longer goes through the bookkeeping of a lazy
   list. Inherited scopes keep their values in place and one environment
   instead of two.
