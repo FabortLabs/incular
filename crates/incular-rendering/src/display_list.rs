@@ -932,14 +932,27 @@ impl DisplayList {
                 .get_or_insert_with(|| std::sync::Arc::new(Vec::new())),
         )
     }
+    /// Equality of two lists whose first `matched` commands are known to be
+    /// the same.
+    pub(crate) fn same_scene(&self, other: &Self, matched: usize) -> bool {
+        self.picture_cache_hints == other.picture_cache_hints
+            && self.len() == other.len()
+            && self.same_range(other, matched..self.len())
+            && self.retired_opacity_sources() == other.retired_opacity_sources()
+    }
     /// Whether both lists record the same commands. Lists sharing one
     /// buffer are equal without being read.
     pub(crate) fn same_commands(&self, other: &Self) -> bool {
-        if self.shares_buffer(other) {
-            return true;
-        }
+        self.shares_buffer(other)
+            || (self.len() == other.len() && self.same_range(other, 0..self.len()))
+    }
+    /// Whether both lists hold `range`, with the same commands in it.
+    pub(crate) fn same_range(&self, other: &Self, range: std::ops::Range<usize>) -> bool {
         let (a, b) = (self.commands(), other.commands());
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| a.same_as(b))
+        match (a.get(range.clone()), b.get(range)) {
+            (Some(a), Some(b)) => a.iter().zip(b).all(|(a, b)| a.same_as(b)),
+            _ => false,
+        }
     }
     /// Whether both lists are views of one command buffer: clones of each
     /// other that neither has recorded into since. Two empty lists share

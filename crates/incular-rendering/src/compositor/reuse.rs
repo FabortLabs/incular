@@ -153,6 +153,9 @@ pub(super) struct FlattenReuse {
     published: u32,
     /// Results kept by flattens before this one are forgotten.
     floor: u64,
+    /// Commands at the start of the flatten in progress known to equal the
+    /// published ones, or `None` once the two are known to differ.
+    matched: Option<u32>,
     /// Depth of [`LayerTree::begin_unrecorded`] parts the walk is inside.
     unrecorded: u32,
     /// Blocks are 32 bits so that spans stay small; long before they run
@@ -181,6 +184,7 @@ impl Default for FlattenReuse {
             elided: 0,
             active: false,
             published: 0,
+            matched: Some(0),
             next_block: 1,
             unrecorded: 0,
             floor: 0,
@@ -501,6 +505,7 @@ impl LayerTree {
         self.reuse.culled = self.diagnostics.layers_culled;
         self.reuse.elided = self.diagnostics.identity_placements_elided;
         self.reuse.active = true;
+        self.reuse.matched = Some(0);
         let block = self.reuse.next_block();
         self.reuse.outer = Outer {
             block,
@@ -666,6 +671,9 @@ impl LayerTree {
             [placement] => self.flattened_pictures.push(*placement),
             placements => self.flattened_pictures.extend_from_slice(placements),
         }
+        if at.commands == commands_start {
+            self.note_copied_in_place(commands_start, span.commands, out);
+        }
         if span.slots != 0 {
             self.slots.copy_pictures(
                 pictures,
@@ -682,6 +690,28 @@ impl LayerTree {
         moved.commands.0 = commands_start - outer.commands;
         moved.pictures.0 = pictures_start - outer.pictures;
         true
+    }
+
+    /// Notes `commands` commands copied from the published list to the same
+    /// place `start` in `out`, so that [`Self::republishes`] need not read
+    /// them. What was recorded since the previous such copy is compared
+    /// here.
+    #[inline(always)]
+    fn note_copied_in_place(&mut self, start: u32, commands: u32, out: &DisplayList) {
+        let Some(matched) = self.reuse.matched else {
+            return;
+        };
+        let same = matched == start
+            || out.same_range(&self.flatten_published, matched as usize..start as usize);
+        self.reuse.matched = same.then_some(start + commands);
+    }
+
+    /// Whether `out`, just recorded by a structural flatten, equals the
+    /// published list.
+    pub(super) fn republishes(&self, out: &DisplayList) -> bool {
+        self.reuse
+            .matched
+            .is_some_and(|matched| out.same_scene(&self.flatten_published, matched as usize))
     }
 
     #[inline(always)]

@@ -3353,7 +3353,7 @@ impl LayerTree {
         self.publish_annotations();
         self.scene_dirty = false;
         self.flatten_len_hint = out.len();
-        if out != self.flatten_published || self.flatten_published.revision().is_none() {
+        if !self.republishes(&out) || self.flatten_published.revision().is_none() {
             // Publish the freshly recorded buffer itself and record the
             // next flatten into the retired one: no copy of the scene, and
             // both buffers keep their capacity once the previous frame's
