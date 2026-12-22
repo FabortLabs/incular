@@ -651,11 +651,14 @@ pub(super) fn first_duplicate_widget_key<'a>(
     // and uses the fast hasher: keys come from the application, like the
     // other element-keyed maps.
     const INLINE: usize = 8;
+    let widgets = widgets.into_iter();
+    let (siblings, most) = widgets.size_hint();
+    if most.is_some_and(|most| most < 2) {
+        return None;
+    }
     let mut inline: [Option<&Key>; INLINE] = [None; INLINE];
     let mut count = 0;
     let mut spilled: Option<FastHashSet<&Key>> = None;
-    let widgets = widgets.into_iter();
-    let siblings = widgets.size_hint().0;
     for key in widgets.filter_map(Widget::key) {
         if let Some(set) = spilled.as_mut() {
             if !set.insert(key) {

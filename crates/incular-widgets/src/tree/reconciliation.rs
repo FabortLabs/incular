@@ -1396,7 +1396,10 @@ impl WidgetTree {
                     ..Default::default()
                 })
             });
-        self.check_widget_child_keys(None, &widget)?;
+        // As in an update, a validated descriptor had its keys checked.
+        if !widget.validation_cached(true) {
+            self.check_widget_child_keys(None, &widget, widget.children_refs())?;
+        }
         let layers = RenderLayers::create(&mut self.compositor, widget.kind());
         let (kind, insets) = render_context.build(|context| render_configuration(&widget, context));
         // A new render starts out needing paint.
@@ -2072,7 +2075,7 @@ impl WidgetTree {
         // and any later change to the descriptor clears that cache. Checking
         // again would hash every key of a long keyed list twice per rebuild.
         if !widget.validation_cached(true) {
-            self.check_widget_child_keys(Some(id), widget)?;
+            self.check_widget_child_keys(Some(id), widget, widget.children_refs())?;
         }
         let render = self
             .element_live(id, "retained element must remain live")
@@ -5719,6 +5722,7 @@ impl WidgetTree {
         &self,
         parent: Option<ElementId>,
         widget: &Widget,
+        siblings: WidgetChildren<'_>,
     ) -> Result<(), TreeError> {
         if let WidgetKind::Table {
             columns,
@@ -5747,7 +5751,7 @@ impl WidgetTree {
             }
             Ok(())
         } else {
-            self.check_keys_borrowed(parent, Some(widget), widget.children_refs())
+            self.check_keys_borrowed(parent, Some(widget), siblings)
         }
     }
 
@@ -5933,11 +5937,16 @@ impl WidgetTree {
                     reason: "baseline alignment requires a text baseline".into(),
                 });
             }
-            self.check_widget_child_keys(parent.filter(|_| static_parent.is_none()), current)?;
+            let children = current.children_refs();
+            self.check_widget_child_keys(
+                parent.filter(|_| static_parent.is_none()),
+                current,
+                children,
+            )?;
             // A leaf has no later validation work to wait for. Complete it
             // here instead of pushing and dispatching a Finish entry; fresh
             // wide trees should not pay a second work-loop visit per leaf.
-            if current.children_refs().is_empty()
+            if children.is_empty()
                 && !matches!(
                     current.kind(),
                     WidgetKind::LayoutBuilder {
@@ -5985,7 +5994,7 @@ impl WidgetTree {
             // Descendants do not have retained IDs yet. Keep the actual
             // incoming parent descriptor, and pop children in declaration
             // order so diagnostics list the first claimant first.
-            for child in current.children_refs().into_iter().rev() {
+            for child in children.into_iter().rev() {
                 push(Entry::Visit(child, Some(current), direction));
             }
         }

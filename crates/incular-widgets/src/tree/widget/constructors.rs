@@ -14,6 +14,7 @@ impl Widget {
             node: Some(Rc::new(WidgetAllocation {
                 node,
                 validation: Cell::new(0),
+                widget_type: Cell::new(None),
                 is_container: false,
                 is_raw_keyboard_listener: false,
                 #[cfg(feature = "devtools")]
@@ -98,6 +99,7 @@ impl Widget {
         // This also covers mutation while uniquely owned: Rc::make_mut need
         // not clone, but changing keys, kind or children invalidates validation.
         allocation.validation.set(0);
+        allocation.widget_type.set(None);
         &mut allocation.node
     }
 
@@ -2808,7 +2810,16 @@ impl Widget {
                 || self.autofill_action().is_some() == other.autofill_action().is_some())
     }
     pub(in crate::tree) fn type_(&self) -> WidgetType {
-        self.kind().structure().widget_type
+        let cache = &self
+            .node
+            .as_ref()
+            .expect("live widget descriptor handle")
+            .widget_type;
+        cache.get().unwrap_or_else(|| {
+            let widget_type = self.kind().structure().widget_type;
+            cache.set(Some(widget_type));
+            widget_type
+        })
     }
     /// Shallow child view for reconciliation. Deep per-child clones were the
     /// measured allocation fire on wide trees (Task 15); reconciliation only

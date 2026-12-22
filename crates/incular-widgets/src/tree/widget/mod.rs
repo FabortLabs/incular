@@ -40,6 +40,9 @@ pub(crate) struct WidgetNode {
 struct WidgetAllocation {
     node: WidgetNode,
     validation: Cell<u8>,
+    /// [`WidgetType`] of the kind once something asked. Every reconciliation
+    /// compares types several times.
+    widget_type: Cell<Option<WidgetType>>,
     // Public diagnostic identity for a composition lowered to another kind.
     is_container: bool,
     // A focus-bound raw registration survives a temporarily absent callback.

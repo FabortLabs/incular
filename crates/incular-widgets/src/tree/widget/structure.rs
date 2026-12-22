@@ -2668,6 +2668,7 @@ pub(crate) enum ChildShape {
 
 /// Allocation-free borrowed view of the ordinary declarative child edges of a
 /// widget descriptor.
+#[derive(Clone, Copy)]
 pub(crate) enum WidgetChildren<'a> {
     None,
     Optional(Option<&'a Widget>),
