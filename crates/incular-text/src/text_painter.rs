@@ -407,7 +407,8 @@ impl TextLayout {
             return None;
         }
         if style == BoxHeightStyle::Strut {
-            return self.selection_strut.map(|strut| {
+            return self.strut.as_ref().map(|lines| {
+                let strut = &lines.strut;
                 (
                     line.baseline - strut.box_ascent,
                     strut.box_ascent + strut.box_descent,
@@ -421,7 +422,7 @@ impl TextLayout {
         if style == BoxHeightStyle::Max {
             return Some((top, bottom - top));
         }
-        let spacing = match self.selection_strut {
+        let spacing = match self.strut.as_ref().map(|lines| &lines.strut) {
             Some(strut) if strut.force => strut.box_ascent - strut.raw_ascent,
             Some(strut) => line.ascent - line.unscaled_ascent.max(strut.raw_ascent),
             None => line.ascent - line.unscaled_ascent,
@@ -1352,13 +1353,11 @@ impl TextPainter {
                 .map(|(i, line)| {
                     let content = measured
                         .shaped
-                        .strut_content_metrics
-                        .as_deref()
-                        .and_then(|content| content.get(i).copied());
+                        .strut
+                        .as_ref()
+                        .and_then(|lines| Some((*lines.content.get(i)?, &lines.strut)));
                     let (baseline, ascent, descent, unscaled_ascent, height) =
-                        if let (Some((ascent, descent)), Some(strut)) =
-                            (content, measured.shaped.selection_strut)
-                        {
+                        if let Some(((ascent, descent), strut)) = content {
                             // Flutter reports the run extents, but its public
                             // baseline is derived from the rounded layout box.
                             let box_descent = if strut.force {

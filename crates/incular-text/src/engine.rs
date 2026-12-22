@@ -450,11 +450,18 @@ pub struct TextLayout {
     /// Signed paint-only advances by visual line. A negative advance
     /// denotes a marker on the left of an RTL source edge.
     pub(crate) discretionary_advances: Option<Arc<Vec<(usize, f32)>>>,
-    pub(crate) selection_strut: Option<TextStrut>,
-    /// Line ascent/descent before strut expands or replaces the layout box.
-    /// Only strut paragraphs need to retain a separate metrics projection.
-    pub(crate) strut_content_metrics: Option<Arc<[(f32, f32)]>>,
+    /// Boxed, because few layouts have a strut.
+    pub(crate) strut: Option<Box<StrutLines>>,
     pub(crate) selection_run_heights: SelectionRunHeights,
+}
+
+/// What a layout with a strut keeps about its lines.
+#[derive(Clone, Debug)]
+pub(crate) struct StrutLines {
+    pub(crate) strut: TextStrut,
+    /// Each line's ascent and descent before the strut expanded or replaced
+    /// its box. Empty for text with inline boxes.
+    pub(crate) content: Box<[(f32, f32)]>,
 }
 
 /// The explicit line heights of a text's runs. Plain text has at most one.
@@ -2030,7 +2037,7 @@ impl TextEngine {
         let mut lines: Vec<TextLine> = Vec::new();
         let mut font_runs = Vec::new();
         let mut backgrounds = Vec::new();
-        let mut strut_content_metrics = options.strut.is_some().then(Vec::new);
+        let mut strut_content = Vec::new();
         let mut starts = Vec::new();
         let mut state = ParagraphStart {
             byte: 0,
@@ -2052,11 +2059,8 @@ impl TextEngine {
             let previous = &self.documents[index];
             state = previous.starts[carried];
             lines.extend_from_slice(&previous.lines[..state.line]);
-            if let (Some(out), Some(previous)) = (
-                &mut strut_content_metrics,
-                previous.layout.strut_content_metrics.as_deref(),
-            ) {
-                out.extend_from_slice(&previous[..state.line]);
+            if let Some(strut) = &previous.layout.strut {
+                strut_content.extend_from_slice(&strut.content[..state.line]);
             }
             font_runs.extend_from_slice(&previous.font_runs[..state.font_run]);
             if let Some(retained) = previous.layout.backgrounds.as_deref() {
@@ -2113,11 +2117,8 @@ impl TextEngine {
                     shifted
                 }));
             }
-            if let (Some(out), Some(metrics)) = (
-                &mut strut_content_metrics,
-                paragraph_layout.strut_content_metrics.as_deref(),
-            ) {
-                out.extend_from_slice(metrics);
+            if let Some(strut) = &paragraph_layout.strut {
+                strut_content.extend_from_slice(&strut.content);
             }
             for (line_index, line) in paragraph_layout.lines.iter().enumerate() {
                 // Exact-size iterators collect straight into `Arc<[T]>` with
@@ -2224,8 +2225,12 @@ impl TextEngine {
             backgrounds: (!backgrounds.is_empty()).then(|| backgrounds.into()),
             placeholders: Arc::default(),
             discretionary_advances: None,
-            selection_strut: options.strut,
-            strut_content_metrics: strut_content_metrics.map(Arc::from),
+            strut: options.strut.map(|strut| {
+                Box::new(StrutLines {
+                    strut,
+                    content: strut_content.into(),
+                })
+            }),
             selection_run_heights: selection_run_heights(text, style, &[], options.height_behavior),
         };
         // Same horizontal-overflow policy as `shape_and_wrap` for unwrapped
@@ -2796,20 +2801,22 @@ impl TextEngine {
             ..
         } = options;
         let mut translated = self.translate_layout(layout, text, line_limit);
-        translated.selection_strut = strut;
         translated.selection_run_heights =
             selection_run_heights(text, style, runs, height_behavior);
         translated.color_runs = color_runs(runs);
         let mut boxes = line_boxes(layout);
         boxes.truncate(translated.lines.len());
-        if strut.is_some() && translated.placeholders.is_empty() {
-            translated.strut_content_metrics = Some(
+        translated.strut = strut.map(|strut| {
+            let content = if translated.placeholders.is_empty() {
                 boxes
                     .iter()
                     .map(|line| (line.baseline - line.top, line.bottom - line.baseline))
-                    .collect(),
-            );
-        }
+                    .collect()
+            } else {
+                Box::default()
+            };
+            Box::new(StrutLines { strut, content })
+        });
         if matches!(
             style.line_height,
             Some(LineHeight::Multiplier(_) | LineHeight::Absolute(_))
@@ -3247,8 +3254,7 @@ impl TextEngine {
                 placeholders.into()
             },
             discretionary_advances: None,
-            selection_strut: None,
-            strut_content_metrics: None,
+            strut: None,
             selection_run_heights: SelectionRunHeights::new(),
         };
         if has_join_controls(text) {
@@ -3568,10 +3574,10 @@ fn clipped_layout(mut layout: TextLayout, limit: usize) -> TextLayout {
     layout.retained_source_end = lines
         .last()
         .map_or(0, |line| line.end.min(layout.retained_source_end));
-    if let Some(metrics) = &mut layout.strut_content_metrics
-        && metrics.len() > lines.len()
+    if let Some(strut) = &mut layout.strut
+        && strut.content.len() > lines.len()
     {
-        *metrics = Arc::from(&metrics[..lines.len()]);
+        strut.content = Box::from(&strut.content[..lines.len()]);
     }
     layout.lines = lines;
     layout.line_carets = OnceLock::new();
