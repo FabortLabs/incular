@@ -452,49 +452,40 @@ impl AutomaticKeepAliveQueue {
 }
 
 /// An implied delegate wrapper uses the child's existing element and key.
-pub(crate) struct ImplicitAutomaticKeepAlive {
-    scope: ListenerState,
-    handlers: Rc<[NotificationHandler]>,
-    // Only rows that actually request retention create a registry and a
-    // watcher. A dispatcher retained past unmount holds just a weak pointer.
-    _registry: Rc<OnceCell<(KeepAliveRegistry, KeepAliveWatch)>>,
-}
+///
+/// Only rows that actually request retention create a registry and a watcher.
+/// The handler owns them, and dropping this scope detaches the handler, so a
+/// dispatcher retained past unmount keeps neither alive.
+pub(crate) struct ImplicitAutomaticKeepAlive(ListenerState);
 
 impl ImplicitAutomaticKeepAlive {
     pub(crate) fn new(queue: &AutomaticKeepAliveQueue, id: ConsumerId) -> Self {
-        let registry = Rc::new(OnceCell::new());
-        let weak = Rc::downgrade(&registry);
+        let registration: OnceCell<(KeepAliveRegistry, KeepAliveWatch)> = OnceCell::new();
         let pending = Rc::downgrade(&queue.0);
         let handler = NotificationHandler::new(move |notification: &KeepAliveNotification| {
-            if let Some(registration) = weak.upgrade() {
-                let (registry, _) = registration.get_or_init(|| {
-                    let registry = KeepAliveRegistry::new();
-                    let watch =
-                        registry.watch(AutomaticKeepAliveQueue::listener_for(pending.clone(), id));
-                    (registry, watch)
-                });
-                registry.dispatch(notification.clone());
-            }
+            let (registry, _) = registration.get_or_init(|| {
+                let registry = KeepAliveRegistry::new();
+                let watch =
+                    registry.watch(AutomaticKeepAliveQueue::listener_for(pending.clone(), id));
+                (registry, watch)
+            });
+            registry.dispatch(notification.clone());
             false
         });
-        Self {
-            scope: ListenerState::new(),
-            handlers: Rc::from([handler]),
-            _registry: registry,
-        }
+        Self(ListenerState::with_handler(handler))
     }
 
     pub(crate) fn inherit(
         &self,
         context: &incular_core::BuildContext,
     ) -> incular_core::BuildContext {
-        self.scope.inherit(context, self.handlers.clone())
+        self.0.inherit(context)
     }
 }
 
 impl Drop for ImplicitAutomaticKeepAlive {
     fn drop(&mut self) {
-        self.scope.detach();
+        self.0.detach();
     }
 }
 

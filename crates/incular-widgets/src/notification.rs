@@ -112,13 +112,32 @@ impl NotificationHandler {
 /// One listener in the bubbling chain. Its handlers and parent are
 /// refreshed on every build of the listener, so a dispatcher captured by a
 /// descendant always reaches the current callbacks.
+///
+/// Descendants inherit the node itself, so the scope of a rebuilt listener
+/// holds the same value as before.
 struct ListenerNode {
-    handlers: RefCell<Rc<[NotificationHandler]>>,
+    handlers: RefCell<Handlers>,
     parent: RefCell<Option<Rc<ListenerNode>>>,
 }
 
-/// The inherited link to the nearest listener.
-struct ListenerScope(Rc<ListenerNode>);
+/// The handlers of one listener. Every row of a lazy list is a listener with
+/// a single handler, which needs no list of its own.
+#[derive(Clone)]
+enum Handlers {
+    None,
+    One(NotificationHandler),
+    Many(Rc<[NotificationHandler]>),
+}
+
+impl Handlers {
+    fn as_slice(&self) -> &[NotificationHandler] {
+        match self {
+            Self::None => &[],
+            Self::One(handler) => std::slice::from_ref(handler),
+            Self::Many(handlers) => handlers,
+        }
+    }
+}
 
 /// Flutter's `Notification.dispatch(context)`, captured from a
 /// [`BuildContext`] so a notification can be sent later, for example during
@@ -134,9 +153,7 @@ impl NotificationDispatcher {
     #[must_use]
     pub fn of(context: &BuildContext<'_>) -> Self {
         Self {
-            nearest: context
-                .find_shared::<ListenerScope>()
-                .map(|scope| scope.0.clone()),
+            nearest: context.find_shared::<ListenerNode>(),
         }
     }
 
@@ -180,7 +197,7 @@ impl NotificationDispatcher {
                 break;
             }
             let handlers = current.handlers.borrow().clone();
-            for handler in handlers.iter() {
+            for handler in handlers.as_slice() {
                 if handler.notify(notification, layout_change.as_ref()) {
                     return true;
                 }
@@ -209,8 +226,17 @@ pub(crate) struct ListenerState(Rc<ListenerNode>);
 
 impl ListenerState {
     pub(crate) fn new() -> Self {
+        Self::with_handlers(Handlers::None)
+    }
+
+    /// A listener whose only handler never changes; see [`Self::inherit`].
+    pub(crate) fn with_handler(handler: NotificationHandler) -> Self {
+        Self::with_handlers(Handlers::One(handler))
+    }
+
+    fn with_handlers(handlers: Handlers) -> Self {
         Self(Rc::new(ListenerNode {
-            handlers: RefCell::new(Rc::from([])),
+            handlers: RefCell::new(handlers),
             parent: RefCell::new(None),
         }))
     }
@@ -221,11 +247,9 @@ impl ListenerState {
         handlers: Rc<[NotificationHandler]>,
         child: Widget,
     ) -> Widget {
-        *self.0.handlers.borrow_mut() = handlers;
-        *self.0.parent.borrow_mut() = context
-            .find_shared::<ListenerScope>()
-            .map(|scope| scope.0.clone());
-        Widget::shared_environment_scope(Rc::new(ListenerScope(self.0.clone())), child)
+        self.0.handlers.replace(Handlers::Many(handlers));
+        self.0.parent.replace(context.find_shared::<ListenerNode>());
+        Widget::shared_environment_scope(self.0.clone(), child)
     }
 
     /// A listener which is parent data on an existing element has no
@@ -234,18 +258,14 @@ impl ListenerState {
     pub(crate) fn inherit(
         &self,
         context: &incular_core::BuildContext,
-        handlers: Rc<[NotificationHandler]>,
     ) -> incular_core::BuildContext {
-        *self.0.handlers.borrow_mut() = handlers;
-        *self.0.parent.borrow_mut() = context
-            .read_shared::<ListenerScope>()
-            .map(|scope| scope.0.clone());
-        context.provide(ListenerScope(self.0.clone()))
+        self.0.parent.replace(context.read_shared::<ListenerNode>());
+        context.provide_erased(TypeId::of::<ListenerNode>(), self.0.clone())
     }
 
     pub(crate) fn detach(&self) {
-        self.0.handlers.replace(Rc::from([]));
-        self.0.parent.borrow_mut().take();
+        self.0.handlers.replace(Handlers::None);
+        self.0.parent.replace(None);
     }
 }
 
