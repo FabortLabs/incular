@@ -324,3 +324,54 @@ fn environment_values_drop_before_dirty_notifier_captures() {
     drop(scope);
     assert_eq!(*order.borrow(), ["environment", "notifier"]);
 }
+
+#[test]
+fn many_observers_keep_registration_order_through_scattered_removals() {
+    let source = DependencySource::default();
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let subscribe = |id: usize| {
+        let calls = calls.clone();
+        source.subscribe(id, move || calls.borrow_mut().push(id))
+    };
+    let mut held: Vec<_> = (0..100).map(|id| (id, subscribe(id))).collect();
+    // Removes from the front, back and middle, with additions in between.
+    let mut next = 100;
+    for step in 0..95 {
+        let at = [0, held.len() - 1, held.len() / 2][step % 3];
+        drop(held.remove(at));
+        if step % 10 == 0 {
+            held.push((next, subscribe(next)));
+            next += 1;
+        }
+        let expected: Vec<_> = held.iter().map(|(id, _)| *id).collect();
+        assert_eq!(source.subscriber_count(), expected.len());
+        assert_eq!(source.subscribers::<usize>(), expected);
+        calls.borrow_mut().clear();
+        source.notify();
+        assert_eq!(*calls.borrow(), expected);
+    }
+    held.clear();
+    assert_eq!(source.subscriber_count(), 0);
+    let one = subscribe(next);
+    assert_eq!(source.subscribers::<usize>(), [next]);
+    drop(one);
+}
+
+#[test]
+fn a_consumer_of_many_sources_observes_each_once() {
+    let context = BuildContext::new();
+    let sources: Vec<_> = (0..200).map(|_| DependencySource::default()).collect();
+    for count in [31, 32, 33, 200, 5] {
+        context.run(|| {
+            for source in sources[..count].iter().chain(&sources[..count]) {
+                source.track();
+            }
+        });
+        assert_eq!(context.dependency_count(), count);
+        for (index, source) in sources.iter().enumerate() {
+            assert_eq!(source.subscriber_count(), usize::from(index < count));
+            source.notify();
+            assert_eq!(context.take_dirty(), index < count);
+        }
+    }
+}

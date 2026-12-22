@@ -7,7 +7,6 @@ use crate::IdGenerator;
 use std::{
     any::Any,
     cell::{Cell, Ref, RefCell, RefMut},
-    collections::BTreeMap,
     marker::PhantomData,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     rc::{Rc, Weak},
@@ -47,6 +46,12 @@ struct SourceInner {
     observers: RefCell<Observers>,
 }
 
+impl SourceInner {
+    fn is_unobserved(&self) -> bool {
+        matches!(&*self.observers.borrow(), Observers::Indexed(None))
+    }
+}
+
 // Only allocate an ordered index and dispatch storage for multiple consumers.
 // Indexed(None) represents the empty registry without a third discriminant,
 // keeping the enum the size of the inline registration.
@@ -55,9 +60,34 @@ enum Observers {
     Indexed(Option<Box<ObserverGroup>>),
 }
 
+/// Registration ids only grow, so appending keeps `entries` in order and a
+/// removal finds its entry by binary search. A removed entry keeps its id
+/// until the dead ones outnumber the live ones.
 struct ObserverGroup {
-    entries: BTreeMap<u64, Weak<dyn Observe>>,
+    entries: Vec<(u64, Option<Weak<dyn Observe>>)>,
+    live: usize,
     spare: Vec<Rc<dyn Observe>>,
+}
+
+impl ObserverGroup {
+    fn remove(&mut self, id: u64) {
+        let Ok(index) = self.entries.binary_search_by_key(&id, |(id, _)| *id) else {
+            return;
+        };
+        if self.entries[index].1.take().is_none() {
+            return;
+        }
+        self.live -= 1;
+        if self.entries.len() > self.live * 2 {
+            self.entries.retain(|(_, observer)| observer.is_some());
+            if self.entries.capacity() / 4 > self.live {
+                self.entries.shrink_to(self.live * 2);
+            }
+        }
+        if self.spare.capacity() / 4 > self.live {
+            self.spare = Vec::new();
+        }
+    }
 }
 
 impl Observers {
@@ -65,14 +95,17 @@ impl Observers {
         match self {
             Self::Indexed(None) => *self = Self::One(id, observer),
             Self::One(first, previous) => {
-                let entries = BTreeMap::from([(*first, previous.clone()), (id, observer)]);
+                let entries = vec![(*first, Some(previous.clone())), (id, Some(observer))];
                 *self = Self::Indexed(Some(Box::new(ObserverGroup {
                     entries,
+                    live: 2,
                     spare: Vec::new(),
                 })));
             }
             Self::Indexed(Some(group)) => {
-                group.entries.insert(id, observer);
+                debug_assert!(group.entries.last().is_none_or(|(last, _)| *last < id));
+                group.entries.push((id, Some(observer)));
+                group.live += 1;
             }
         }
     }
@@ -81,13 +114,14 @@ impl Observers {
         match self {
             Self::One(first, _) if *first == id => *self = Self::Indexed(None),
             Self::Indexed(Some(group)) => {
-                group.entries.remove(&id);
-                if group.entries.len() == 1 {
-                    let (first, observer) =
-                        group.entries.pop_first().expect("one observer remains");
+                group.remove(id);
+                if group.live == 1 {
+                    let (first, observer) = group
+                        .entries
+                        .drain(..)
+                        .find_map(|(id, observer)| Some((id, observer?)))
+                        .expect("one observer remains");
                     *self = Self::One(first, observer);
-                } else if group.spare.capacity() / 4 > group.entries.len() {
-                    group.spare = Vec::new();
                 }
             }
             _ => {}
@@ -110,6 +144,11 @@ impl DependencySource {
     #[must_use]
     pub fn id(&self) -> u64 {
         self.0.id
+    }
+
+    /// The address [`SourceRegistration::address`] reports for this source.
+    pub(crate) fn address(&self) -> usize {
+        Rc::as_ptr(&self.0).addr()
     }
 
     /// The returned token owns the edge. Metadata is diagnostic identity only.
@@ -165,8 +204,9 @@ impl DependencySource {
             }
             Observers::Indexed(Some(group)) => {
                 let mut snapshot = std::mem::take(&mut group.spare);
-                snapshot.reserve(group.entries.len());
-                snapshot.extend(group.entries.values().filter_map(Weak::upgrade));
+                snapshot.reserve(group.live);
+                let live = group.entries.iter().filter_map(|(_, entry)| entry.as_ref());
+                snapshot.extend(live.filter_map(Weak::upgrade));
                 snapshot
             }
         };
@@ -180,7 +220,7 @@ impl DependencySource {
         }
         if let Observers::Indexed(Some(group)) = &mut *self.0.observers.borrow_mut()
             && snapshot.capacity() > group.spare.capacity()
-            && snapshot.capacity() / 4 <= group.entries.len()
+            && snapshot.capacity() / 4 <= group.live
         {
             group.spare = snapshot;
         }
@@ -190,7 +230,7 @@ impl DependencySource {
         match &*self.0.observers.borrow() {
             Observers::Indexed(None) => 0,
             Observers::One(..) => 1,
-            Observers::Indexed(Some(group)) => group.entries.len(),
+            Observers::Indexed(Some(group)) => group.live,
         }
     }
 
@@ -256,6 +296,22 @@ impl Drop for SubscriptionObserver {
 pub(crate) struct SourceRegistration {
     id: u64,
     source: Weak<SourceInner>,
+}
+impl SourceRegistration {
+    /// Identifies the registered source. The registration keeps the
+    /// address from being reused, even after the source itself is gone.
+    pub(crate) fn address(&self) -> usize {
+        self.source.as_ptr().addr()
+    }
+
+    /// Removes the edge. Returns the source's id if nothing observes it now.
+    pub(crate) fn release(self) -> Option<u64> {
+        let source = self.source.upgrade();
+        drop(self);
+        source
+            .filter(|source| source.is_unobserved())
+            .map(|source| source.id)
+    }
 }
 impl Drop for SourceRegistration {
     fn drop(&mut self) {

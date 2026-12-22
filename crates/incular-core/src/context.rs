@@ -39,37 +39,42 @@ struct ConsumerSubscriptions {
 
 type Projections = smallvec::SmallVec<[(TypeId, ConsumerSubscriptions); 1]>;
 
-type SourceEntry = (u64, SourceRegistration);
-
+/// The sources one consumer observes, told apart by address. A text element
+/// alone reads a dozen inherited values, so scan a compact list before paying
+/// for a hash table.
 enum ObservedSources {
-    Few(smallvec::SmallVec<[SourceEntry; 1]>),
-    Many(FastHashMap<u64, SourceRegistration>),
+    Few(smallvec::SmallVec<[SourceRegistration; 2]>),
+    Many(FastHashMap<usize, SourceRegistration>),
 }
 
 impl ObservedSources {
+    const MAX_FEW: usize = 32;
+
     fn record(&mut self, source: &DependencySource, observer: &SubscriptionObserver) {
-        let id = source.id();
+        let address = source.address();
         if let Self::Few(entries) = self {
-            if entries.iter().any(|(key, _)| *key == id) {
+            if entries.iter().any(|entry| entry.address() == address) {
                 return;
             }
-            if entries.len() < 8 {
-                entries.push((id, observer.register(source)));
+            if entries.len() < Self::MAX_FEW {
+                entries.push(observer.register(source));
                 return;
             }
-            *self = Self::Many(entries.drain(..).collect());
+            let entries = entries.drain(..);
+            *self = Self::Many(entries.map(|entry| (entry.address(), entry)).collect());
         }
         if let Self::Many(entries) = self {
             entries
-                .entry(id)
+                .entry(address)
                 .or_insert_with(|| observer.register(source));
         }
     }
 
-    fn contains(&self, source: u64) -> bool {
+    fn contains(&self, source: &DependencySource) -> bool {
+        let address = source.address();
         match self {
-            Self::Few(entries) => entries.iter().any(|(id, _)| *id == source),
-            Self::Many(entries) => entries.contains_key(&source),
+            Self::Few(entries) => entries.iter().any(|entry| entry.address() == address),
+            Self::Many(entries) => entries.contains_key(&address),
         }
     }
 
@@ -80,10 +85,10 @@ impl ObservedSources {
         }
     }
 
-    fn into_each(self, mut remove: impl FnMut(SourceEntry)) {
+    fn into_each(self, remove: impl FnMut(SourceRegistration)) {
         match self {
-            Self::Few(entries) => entries.into_iter().for_each(&mut remove),
-            Self::Many(entries) => entries.into_iter().for_each(remove),
+            Self::Few(entries) => entries.into_iter().for_each(remove),
+            Self::Many(entries) => entries.into_values().for_each(remove),
         }
     }
 }
@@ -247,17 +252,11 @@ impl TrackerInner {
 
     fn release_sources(&self, subscriptions: ConsumerSubscriptions) {
         drop(subscriptions.observer);
-        let mut sources = self.sources.borrow_mut();
-        let mut keys = self.source_keys.borrow_mut();
-        subscriptions.sources.into_each(|(id, registration)| {
-            drop(registration);
-            if let Some(key) = keys.get(&id).copied()
-                && sources
-                    .get(&key)
-                    .is_some_and(|source| source.subscriber_count() == 0)
+        subscriptions.sources.into_each(|registration| {
+            if let Some(id) = registration.release()
+                && let Some(key) = self.source_keys.borrow_mut().remove(&id)
             {
-                sources.remove(&key);
-                keys.remove(&id);
+                self.sources.borrow_mut().remove(&key);
             }
         });
     }
@@ -268,7 +267,8 @@ impl TrackerInner {
         }
     }
     fn observes_environment(&self, consumer: ConsumerId, key: DependencyKey) -> bool {
-        let Some(source) = self.sources.borrow().get(&key).map(DependencySource::id) else {
+        let sources = self.sources.borrow();
+        let Some(source) = sources.get(&key) else {
             return false;
         };
         self.dependencies
