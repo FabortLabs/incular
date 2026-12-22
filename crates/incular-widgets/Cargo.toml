@@ -120,6 +120,9 @@ harness = false
 
 [[bench]]
 name = "platform_menu_scan"
+harness = false
+
+[[bench]]
 name = "focus_order"
 harness = false
 
@@ -141,6 +144,10 @@ harness = false
 
 [[bench]]
 name = "idle_motion"
+harness = false
+
+[[bench]]
+name = "compositor_visits"
 harness = false
 
 [[bench]]

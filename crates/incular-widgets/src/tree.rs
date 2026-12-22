@@ -2677,6 +2677,11 @@ fn flatten_focus_group(
 struct TrackedElements {
     /// Render kinds `update_compositor` acts on; keep in sync with its match.
     compositor_nodes: BTreeSet<ElementId>,
+    /// `compositor_nodes` in render arena order, the order a frame visits
+    /// them. Rebuilt when `compositor_order_stale`; an element keeps its
+    /// render object for life, so only membership can change it.
+    compositor_order: Vec<(RenderObjectId, ElementId)>,
+    compositor_order_stale: bool,
     /// `CompositedTransformFollower` render objects, whose semantics follow
     /// a leader placed elsewhere in the tree.
     followers: BTreeSet<ElementId>,
@@ -2742,6 +2747,8 @@ struct TrackedElements {
 impl TrackedElements {
     /// `scroll_views` and `notification_listeners` slots in `track` below.
     const NOTIFICATION_INPUTS: u16 = (1 << 3) | (1 << 8);
+    /// The `compositor_nodes` slot in `track` below.
+    const COMPOSITOR_NODE: u16 = 1;
     /// The `stateful_layout_builders` slot in `track` below.
     const STATEFUL_LAYOUT_BUILDER: u16 = 1 << 6;
 
@@ -2964,6 +2971,9 @@ impl TrackedElements {
         if (tracked | element.tracked) & Self::NOTIFICATION_INPUTS != 0 {
             self.notification_subscriptions_dirty = true;
         }
+        if (tracked ^ element.tracked) & Self::COMPOSITOR_NODE != 0 {
+            self.compositor_order_stale = true;
+        }
         // Re-filing a stateful builder may swap its revision cell.
         if (tracked | element.tracked) & Self::STATEFUL_LAYOUT_BUILDER != 0 {
             self.stateful_revisions_stale = true;
@@ -2998,6 +3008,9 @@ impl TrackedElements {
         if tracked != 0 {
             if tracked & Self::STATEFUL_LAYOUT_BUILDER != 0 {
                 self.stateful_revisions_stale = true;
+            }
+            if tracked & Self::COMPOSITOR_NODE != 0 {
+                self.compositor_order_stale = true;
             }
             // Includes both sources and listeners. Conservatively invalidate
             // for other indexed removals too; ordinary leaves are covered by

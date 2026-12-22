@@ -5736,6 +5736,26 @@ impl WidgetTree {
         self.sample_compositor_layers(now)
     }
 
+    /// Re-sorts the compositor visit order after a membership change.
+    fn refresh_compositor_order(&mut self) {
+        if !std::mem::take(&mut self.tracked.compositor_order_stale) {
+            return;
+        }
+        let tracked = &mut self.tracked;
+        tracked.compositor_order.clear();
+        tracked.compositor_order.extend(
+            tracked
+                .compositor_nodes
+                .iter()
+                .filter_map(|&element| Some((self.elements.get(element.0)?.render, element))),
+        );
+        // Render ids are unique, so an in-place sort keeps the order and
+        // needs no merge buffer.
+        tracked
+            .compositor_order
+            .sort_unstable_by_key(|(render, _)| render.0);
+    }
+
     fn sample_compositor_layers(&mut self, now: Instant) -> Result<(bool, bool), TreeError> {
         let _span = tracing::info_span!("incular.composite").entered();
         let _phase_guard = self.guard_phase_root(FramePhase::Compositor);
@@ -5745,22 +5765,19 @@ impl WidgetTree {
             .and_then(|root| self.devtools_trace_begin_element(root, TracePhase::Composite));
         // Only compositor-dynamic nodes do work here; visit them in render
         // arena order.
-        // The visit list is rebuilt every frame into one retained buffer.
+        self.refresh_compositor_order();
+        // The handles are taken anew every frame, into one retained buffer.
         let mut nodes = std::mem::take(&mut self.compositor_scratch);
         nodes.clear();
-        nodes.extend(self.tracked.compositor_nodes.iter().filter_map(|&element| {
-            let render = self.elements.get(element.0)?.render;
-            let node = self.renders.get(render.0)?;
-            Some((
-                render,
-                element,
-                node.object.shared_kind(),
-                node.object.layers.clone(),
-            ))
-        }));
-        // Render ids are unique, so an in-place sort keeps the order and
-        // needs no merge buffer.
-        nodes.sort_unstable_by_key(|(render, ..)| render.0);
+        nodes.extend(
+            self.tracked
+                .compositor_order
+                .iter()
+                .filter_map(|&(render, element)| {
+                    let object = &self.renders.get(render.0)?.object;
+                    Some((render, element, object.shared_kind(), object.layers.clone()))
+                }),
+        );
         let mut changed = self.flush_sliver_reclips();
         let mut focus_geometry_changed = false;
         let mut hover_geometry_changed = changed;
