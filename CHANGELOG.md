@@ -41,6 +41,35 @@ a version and date when publishing.
   list or a moving layer now updates only that picture instead of walking the
   scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.
 
+- Scrolling while assistive technology listens takes about half the CPU time
+  per frame: rows that only moved keep their reading order, and plain layout
+  widgets skip the semantic pass. The desktop, mobile and web accessibility
+  adapters keep a few bytes per node instead of a second copy of the tree.
+
+- Web: accessibility elements that only moved are repositioned instead of
+  rewritten, and one set of listeners serves all of them. Four closures leaked
+  for every element that was removed.
+
+- Mounting text that wraps, or is cut by an ellipsis or a line cap, takes
+  about 40% less time. It was shaped and laid out twice, once only to learn
+  its natural width, which `TextLayout::natural_width` now returns.
+
+- Labels that state no style of their own share the one they inherit instead
+  of merging and keeping a copy each.
+
+- Rebuilding a component no longer goes through the bookkeeping of a lazy
+  list, and mounting makes a quarter fewer allocations. Inherited scopes keep
+  their values in place and one environment instead of two.
+
+- Widgets that blend with what is below them copy only the area they cover
+  before drawing, not the whole window.
+
+- Native D3D11 records only the state that a draw changes.
+
+- `SemanticsTree::exported_since` and `MobileAccessibilityUpdate::nodes_and_moves`
+  let an accessibility adapter skip changes no platform receives and tell
+  moved nodes from changed ones.
+
 - Animations, transforms and opacities that have settled no longer rewrite
   their layers on every frame. 100 settled nodes take 2.6 µs instead of
   7.6 µs.
