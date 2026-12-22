@@ -246,6 +246,9 @@ impl WidgetTree {
         self.mark_render_dirty(parent_render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
         self.element_live_mut(id, "detached element must remain live")
             .parent = None;
+        // Listeners reach the scroll views below them by ancestry. Mounting
+        // or removing either one refreshes them; a move does neither.
+        self.tracked.notification_subscriptions_dirty = true;
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, None);
         true
@@ -423,6 +426,7 @@ impl WidgetTree {
     ) -> Result<(), TreeError> {
         self.element_live_mut(id, "retaken element must remain live")
             .parent = Some(parent);
+        self.tracked.notification_subscriptions_dirty = true;
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, Some(parent));
         self.reparent_autofill_subtree(id);

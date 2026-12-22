@@ -6178,10 +6178,6 @@ impl WidgetTree {
                 self.hosted_focus_chain.dirty = true;
                 self.hosted_scope_membership_dirty = true;
             }
-            // Every retained topology change passes through here, including
-            // lazy materialization, global-key moves and finished exits.
-            // A departing child kept in the list retains its subscriptions.
-            self.tracked.notification_subscriptions_dirty = true;
             self.mark_child_list_semantics(render, &previous_children, &render_children);
         }
         // Reused between calls: the compositor hands back a spare list.

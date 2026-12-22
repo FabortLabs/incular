@@ -2821,8 +2821,10 @@ struct TrackedElements {
 }
 
 impl TrackedElements {
-    /// The `scroll_views` and `notification_listeners` bits of `membership`.
-    const NOTIFICATION_INPUTS: u32 = (1 << 3) | (1 << 8);
+    /// The `scroll_views`, `advanced_scrollers` and `notification_listeners`
+    /// bits of `membership`: every source and every listener of scroll
+    /// notifications.
+    const NOTIFICATION_INPUTS: u32 = (1 << 3) | (1 << 5) | (1 << 8);
     /// The `compositor_nodes` bit of `membership`.
     const COMPOSITOR_NODE: u32 = 1;
     /// The `stateful_layout_builders` bit of `membership`.
@@ -3108,10 +3110,9 @@ impl TrackedElements {
                 self.compositor_order_stale = true;
                 self.animated_nodes.remove(&id);
             }
-            // Includes both sources and listeners. Conservatively invalidate
-            // for other indexed removals too; ordinary leaves are covered by
-            // the retained child-list change in `sync_render_children`.
-            self.notification_subscriptions_dirty = true;
+            if tracked & Self::NOTIFICATION_INPUTS != 0 {
+                self.notification_subscriptions_dirty = true;
+            }
             let mut left = tracked;
             while left != 0 {
                 self.index_mut(left.trailing_zeros()).remove(&id);
