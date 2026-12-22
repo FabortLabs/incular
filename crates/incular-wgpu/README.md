@@ -45,9 +45,10 @@ through Direct3D 11 and DirectComposition. Layout, glyph caches, paint batching,
 clip stencils, effects and multi-window resource ownership are shared with WGPU.
 The build translates each built-in shader to Shader Model 5 HLSL and, on a
 Windows build host, compiles every entry point to bytecode with the system
-FXC, the way Impeller compiles its shaders offline. Apps then create
-pipelines without compiling anything. Builds from other hosts embed only the
-HLSL and compile each shader on first use.
+FXC, the way Impeller compiles its shaders offline. Apps embed only that
+bytecode, compressed: they create pipelines without compiling anything, and do
+not load `d3dcompiler_47.dll`. Builds from other hosts embed only the HLSL and
+compile each shader on first use.
 Enable the facade's `dx12`, `vulkan` or `gl` feature to use WGPU on Windows.
 DevTools enables the WGPU DX12 path for GPU timestamp profiling. On DX12,
 when no `dxcompiler.dll` sits beside the executable or on `PATH` and

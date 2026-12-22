@@ -868,6 +868,10 @@ pub(crate) enum StencilRequirement {
 pub(crate) struct PipelineContract {
     pub(crate) class: PipelineClass,
     pub(crate) label: &'static str,
+    #[cfg_attr(
+        all(incular_d3d11, not(incular_runtime_fxc)),
+        expect(dead_code, reason = "embedded bytecode needs no module")
+    )]
     pub(crate) shader_module_label: &'static str,
     #[cfg(not(incular_d3d11))]
     pub(crate) shader: &'static [u8],

@@ -1,4 +1,4 @@
-use super::{bytes, compile};
+use super::compile;
 use crate::d3d11::shaders::tests::{ALL_SHADERS, HAS_FXC};
 
 #[test]
@@ -15,11 +15,11 @@ fn builtin_hlsl_fallback_preserves_the_fxc_inputs_and_outputs() {
                 !shader.stages().is_empty(),
                 "{name}: no embedded FXC stages"
             );
-            for &(entry, profile, expected) in shader.stages() {
+            for &(entry, profile, _) in shader.stages() {
                 let fresh = compile(&source, entry, profile).expect("FXC validates shader");
-                assert_eq!(shader.precompiled(entry, profile), Some(expected));
+                let embedded = shader.precompiled(entry, profile);
                 assert!(
-                    bytes(&fresh) == expected,
+                    embedded.as_ref() == Some(&fresh),
                     "{name}:{entry:?}: FXC bytecode changed"
                 );
                 stages += 1;

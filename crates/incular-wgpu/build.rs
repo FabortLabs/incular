@@ -23,6 +23,7 @@ use std::{
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(incular_d3d11)");
+    println!("cargo:rustc-check-cfg=cfg(incular_runtime_fxc)");
     println!("cargo:rustc-check-cfg=cfg(incular_precompiled)");
     let web = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let native = env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
@@ -32,6 +33,10 @@ fn main() {
             .all(|name| env::var_os(format!("CARGO_FEATURE_{name}")).is_none());
     if native {
         println!("cargo:rustc-cfg=incular_d3d11");
+        // Only a build host without FXC leaves compiling to the app.
+        if cfg!(not(windows)) {
+            println!("cargo:rustc-cfg=incular_runtime_fxc");
+        }
     }
     // wgpu's DX12 backend runs on Windows unless native Direct3D 11 replaces it.
     #[cfg(feature = "dx12")]
@@ -360,10 +365,10 @@ fn precompile(
         let code = fxc::compile(hlsl.as_bytes(), &entry_name, &fxc_profile)
             .unwrap_or_else(|error| panic!("{name}::{entry}: {error}"));
         let file = format!("{name}.{entry}.dxbc");
-        fs::write(output.join(&file), code).expect("write D3D11 bytecode");
+        write_payload(output, &file, &code);
         writeln!(
             table,
-            r#"        (c"{entry}", c"{profile}", include_bytes!(concat!(env!("OUT_DIR"), "/{file}"))),"#
+            r#"        (c"{entry}", c"{profile}", include_bytes!(concat!(env!("OUT_DIR"), "/{file}.deflate"))),"#
         )
         .expect("write to String");
     }

@@ -1,15 +1,16 @@
 use super::Device;
 use crate::pipelines::{PipelineContract, color_target_state, depth_stencil_state, stream_layouts};
 use ::wgpu::{BlendFactor, StencilOperation, TextureFormat, VertexFormat, VertexStepMode};
-use std::{ffi::CStr, sync::Arc};
+#[cfg(any(test, incular_runtime_fxc))]
+use std::ffi::CStr;
+use std::sync::Arc;
 use windows::{
-    Win32::Graphics::{
-        Direct3D::{Fxc::D3DCompile, ID3DBlob},
-        Direct3D11::*,
-        Dxgi::Common::*,
-    },
+    Win32::Graphics::{Direct3D11::*, Dxgi::Common::*},
     core::{PCSTR, Result},
 };
+// Naming `D3DCompile` makes every app load the 4.5 MB compiler DLL at startup.
+#[cfg(any(test, incular_runtime_fxc))]
+use windows::Win32::Graphics::Direct3D::{Fxc::D3DCompile, ID3DBlob};
 
 #[derive(Clone, Debug)]
 pub struct RenderPipeline(pub(super) Arc<Pipeline>);
@@ -23,29 +24,13 @@ pub(super) struct Pipeline {
     pub raster: ID3D11RasterizerState,
     pub strides: [u32; 2],
 }
-/// A shader stage's bytecode: built into the binary, or compiled at runtime
-/// when the build host had no FXC.
-#[derive(Clone, Debug)]
-pub(super) enum ShaderCode {
-    Precompiled(&'static [u8]),
-    Compiled(ID3DBlob),
-}
-impl ShaderCode {
-    fn bytes(&self) -> &[u8] {
-        match self {
-            Self::Precompiled(code) => code,
-            Self::Compiled(blob) => bytes(blob),
-        }
-    }
-}
-/// The bytecode of `entry` in `src`: the build-time copy, else FXC now.
-fn shader_code(shader: super::shaders::Shader, entry: &CStr, profile: &CStr) -> Result<ShaderCode> {
-    if let Some(code) = shader.precompiled(entry, profile) {
-        return Ok(ShaderCode::Precompiled(code));
-    }
-    compile(&shader.source(), entry, profile).map(ShaderCode::Compiled)
-}
-fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<ID3DBlob> {
+/// Compiled vertex and pixel shaders by module label and vertex entry point.
+#[cfg(incular_runtime_fxc)]
+pub(super) type ShaderCache =
+    std::collections::HashMap<(&'static str, &'static str), (Vec<u8>, Vec<u8>)>;
+
+#[cfg(any(test, incular_runtime_fxc))]
+fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<Vec<u8>> {
     let mut code = None;
     let mut message = None;
     // SAFETY: compiler reads the supplied full source slice; C strings and out pointers remain valid through the call.
@@ -71,8 +56,9 @@ fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<ID3DBlob> {
         let diagnostics = String::from_utf8_lossy(bytes(&message));
         windows::core::Error::new(error.code(), diagnostics.trim_end_matches('\0'))
     })?;
-    Ok(code.expect("compiled shader bytecode"))
+    Ok(bytes(&code.expect("compiled shader bytecode")).to_vec())
 }
+#[cfg(any(test, incular_runtime_fxc))]
 fn bytes(blob: &ID3DBlob) -> &[u8] {
     // SAFETY: ID3DBlob owns the contiguous immutable compiler output for the duration of this borrow.
     unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
@@ -100,29 +86,39 @@ impl Device {
             .map(|pipeline| RenderPipeline(Arc::new(pipeline)))
             .map_err(|error| error.to_string())
     }
+    /// The bytecode of the contract's vertex and pixel shaders.
+    fn shader_code(&self, c: &PipelineContract) -> Result<(Vec<u8>, Vec<u8>)> {
+        let vertex_entry = c.streams.vertex_entry();
+        let vertex_name = std::ffi::CString::new(vertex_entry).expect("entry point name");
+        let stages = [(&*vertex_name, c"vs_5_0"), (c"fs_main", c"ps_5_0")];
+        #[cfg(not(incular_runtime_fxc))]
+        let [vertex, pixel] = stages.map(|(entry, profile)| {
+            c.shader
+                .precompiled(entry, profile)
+                .expect("the build compiles every entry point")
+        });
+        #[cfg(incular_runtime_fxc)]
+        let (vertex, pixel) = {
+            let mut shaders = self.0.shaders.lock().expect("shader cache");
+            match shaders.entry((c.shader_module_label, vertex_entry)) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let source = c.shader.source();
+                    let [vertex, pixel] =
+                        stages.map(|(entry, profile)| compile(&source, entry, profile));
+                    entry.insert((vertex?, pixel?)).clone()
+                }
+            }
+        };
+        Ok((vertex, pixel))
+    }
     fn create_pipeline(
         &self,
         c: &PipelineContract,
         fmt: TextureFormat,
         stenciled: bool,
     ) -> Result<Pipeline> {
-        let (vs_code, ps_code) = {
-            let mut shaders = self.0.shaders.lock().expect("shader cache");
-            let vertex_entry = c.streams.vertex_entry();
-            match shaders.entry((c.shader_module_label, vertex_entry)) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
-                std::collections::hash_map::Entry::Vacant(entry) => entry
-                    .insert((
-                        shader_code(
-                            c.shader,
-                            &std::ffi::CString::new(vertex_entry).expect("entry point name"),
-                            c"vs_5_0",
-                        )?,
-                        shader_code(c.shader, c"fs_main", c"ps_5_0")?,
-                    ))
-                    .clone(),
-            }
-        };
+        let (vs_code, ps_code) = self.shader_code(c)?;
         let mut elements = vec![];
         let mut strides = [0; 2];
         for (slot, stream) in stream_layouts(c.streams).into_iter().enumerate() {
@@ -205,9 +201,9 @@ impl Device {
         let dev = &self.0.raw;
         // SAFETY: descriptor arrays, shader blobs and all COM out parameters remain valid for their creation calls.
         unsafe {
-            dev.CreateVertexShader(vs_code.bytes(), None, Some(&mut vs))?;
-            dev.CreatePixelShader(ps_code.bytes(), None, Some(&mut ps))?;
-            dev.CreateInputLayout(&elements, vs_code.bytes(), Some(&mut input))?;
+            dev.CreateVertexShader(&vs_code, None, Some(&mut vs))?;
+            dev.CreatePixelShader(&ps_code, None, Some(&mut ps))?;
+            dev.CreateInputLayout(&elements, &vs_code, Some(&mut input))?;
             dev.CreateBlendState(&blend_desc, Some(&mut blend))?;
             dev.CreateDepthStencilState(&ds_desc, Some(&mut depth))?;
             dev.CreateRasterizerState(&rs_desc, Some(&mut raster))?;

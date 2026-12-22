@@ -5,6 +5,7 @@ use std::{env, fs};
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(incular_d3d11)");
+    println!("cargo::rustc-check-cfg=cfg(incular_runtime_fxc)");
     // `incular-wgpu` decides whether it runs on native Direct3D 11; its tests
     // gate on the same `incular_d3d11` cfg.
     if env::var("DEP_INCULAR_WGPU_D3D11").as_deref() == Ok("1") {

@@ -40,11 +40,14 @@ executables, Xcode/DXC compile latency, or native GPU execution.
 
 ## Default Windows D3D11 fallback
 
-The D3D11-only backend now looks up precompiled FXC bytecode in each shader's
-small entry-point and profile table. A hit never reads or decompresses the
-fallback. When the Windows target was built on a non-Windows host, the table
-is empty and the original Shader Model 5 HLSL is inflated on demand before
-calling FXC. The same fallback also handles a missing stage on a native build.
+The D3D11-only backend embeds what the build host could prepare. With FXC (a
+Windows host), that is each entry point's bytecode, compressed on its own and
+inflated when a pipeline is created; the HLSL and the runtime compiler are
+left out, so the app does not load `d3dcompiler_47.dll`. From any other host,
+it is the compressed Shader Model 5 HLSL, compiled with FXC on first use.
+
+The 41 stages take 88,581 bytes instead of 386,796, and dropping the unused
+HLSL saves another 91,671.
 
 For the Windows x64 target's D3D11 shader layout, the generator emits 19 HLSL
 payloads. Comparing independent baseline and candidate generators, all 19
