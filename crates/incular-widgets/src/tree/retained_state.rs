@@ -48,20 +48,62 @@ pub(crate) trait RetainedState: Any {
 type BuilderFactory = dyn Fn(Rc<RetainedSlot>) -> Rc<super::context::LayoutBuilderCallback>;
 type RetainedDrySize = dyn Fn(Constraints) -> Option<Size>;
 
-pub(crate) struct RetainedSlot {
+/// What a slot does with its state, the same for every slot of one state
+/// type.
+struct SlotBehavior {
     type_id: TypeId,
+    rebind: fn(&Rc<dyn Any>, Rc<Cell<u64>>),
+    dispose: Option<fn(&dyn Any)>,
+    attachment_changed: Option<fn(&dyn Any, bool)>,
+    rebuild_before_layout: bool,
+    rebuild_on_reactivation: bool,
+    flush_dependencies_after_build: bool,
+}
+
+impl SlotBehavior {
+    const fn of<S: RetainedState>() -> &'static Self {
+        const {
+            &Self {
+                type_id: TypeId::of::<S>(),
+                rebind: |value, revision| {
+                    if let Some(state) = value.downcast_ref::<S>() {
+                        state.rebind_revision(revision);
+                    }
+                },
+                dispose: if S::DISPOSE_ON_UNMOUNT {
+                    Some(|value| {
+                        if let Some(state) = value.downcast_ref::<S>() {
+                            state.dispose();
+                        }
+                    })
+                } else {
+                    None
+                },
+                attachment_changed: if S::HAS_ATTACHMENT_HOOK {
+                    Some(|value, attached| {
+                        if let Some(state) = value.downcast_ref::<S>() {
+                            state.attachment_changed(attached);
+                        }
+                    })
+                } else {
+                    None
+                },
+                rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
+                rebuild_on_reactivation: S::REBUILD_ON_REACTIVATION,
+                flush_dependencies_after_build: S::FLUSH_DEPENDENCIES_AFTER_BUILD,
+            }
+        }
+    }
+}
+
+pub(crate) struct RetainedSlot {
+    behavior: &'static SlotBehavior,
     value: RefCell<Option<Rc<dyn Any>>>,
     #[cfg(debug_assertions)]
     allocation: RefCell<Option<Rc<incular_core::memory::allocations::ObjectLifetime>>>,
     revision: Rc<Cell<u64>>,
-    rebind: fn(&Rc<dyn Any>, Rc<Cell<u64>>),
-    dispose: Option<fn(&dyn Any)>,
-    attachment_changed: Option<fn(&dyn Any, bool)>,
     factory: Option<Rc<BuilderFactory>>,
     dry_size: OnceCell<Rc<RetainedDrySize>>,
-    rebuild_before_layout: bool,
-    rebuild_on_reactivation: bool,
-    flush_dependencies_after_build: bool,
 }
 
 impl Drop for RetainedSlot {
@@ -91,31 +133,13 @@ impl Drop for RetainedSlot {
 impl RetainedSlot {
     pub(crate) fn new<S: RetainedState>(revision: Rc<Cell<u64>>) -> Self {
         Self {
-            type_id: TypeId::of::<S>(),
+            behavior: SlotBehavior::of::<S>(),
             value: RefCell::new(None),
             #[cfg(debug_assertions)]
             allocation: RefCell::new(None),
             revision,
-            dispose: S::DISPOSE_ON_UNMOUNT.then_some(|value| {
-                if let Some(state) = value.downcast_ref::<S>() {
-                    state.dispose();
-                }
-            }),
-            attachment_changed: S::HAS_ATTACHMENT_HOOK.then_some(|value, attached| {
-                if let Some(state) = value.downcast_ref::<S>() {
-                    state.attachment_changed(attached);
-                }
-            }),
             factory: None,
             dry_size: OnceCell::new(),
-            rebuild_before_layout: S::REBUILD_BEFORE_LAYOUT,
-            rebuild_on_reactivation: S::REBUILD_ON_REACTIVATION,
-            flush_dependencies_after_build: S::FLUSH_DEPENDENCIES_AFTER_BUILD,
-            rebind: |value, revision| {
-                if let Some(state) = value.downcast_ref::<S>() {
-                    state.rebind_revision(revision);
-                }
-            },
         }
     }
 
@@ -131,26 +155,20 @@ impl RetainedSlot {
     ) -> Option<(Rc<Self>, Rc<super::context::LayoutBuilderCallback>)> {
         let factory = self.factory.as_ref()?;
         let slot = Rc::new(Self {
-            type_id: self.type_id,
+            behavior: self.behavior,
             value: RefCell::new(None),
             #[cfg(debug_assertions)]
             allocation: RefCell::new(None),
             revision: Rc::new(Cell::new(0)),
-            rebind: self.rebind,
-            dispose: self.dispose,
-            attachment_changed: self.attachment_changed,
             factory: Some(factory.clone()),
             dry_size: self.dry_size.clone(),
-            rebuild_before_layout: self.rebuild_before_layout,
-            rebuild_on_reactivation: self.rebuild_on_reactivation,
-            flush_dependencies_after_build: self.flush_dependencies_after_build,
         });
         let builder = factory(slot.clone());
         Some((slot, builder))
     }
 
     pub(crate) fn rebuild_before_layout(&self) -> bool {
-        self.rebuild_before_layout
+        self.behavior.rebuild_before_layout
     }
 
     pub(crate) fn set_dry_size(&self, measure: impl Fn(Constraints) -> Option<Size> + 'static) {
@@ -163,15 +181,15 @@ impl RetainedSlot {
     }
 
     pub(crate) fn rebuild_on_reactivation(&self) -> bool {
-        self.rebuild_on_reactivation
+        self.behavior.rebuild_on_reactivation
     }
 
     pub(crate) fn flush_dependencies_after_build(&self) -> bool {
-        self.flush_dependencies_after_build
+        self.behavior.flush_dependencies_after_build
     }
 
     pub(crate) fn is_state<S: RetainedState>(&self) -> bool {
-        self.type_id == TypeId::of::<S>()
+        self.behavior.type_id == TypeId::of::<S>()
     }
 
     pub(crate) fn revision(&self) -> Rc<Cell<u64>> {
@@ -183,7 +201,7 @@ impl RetainedSlot {
     }
 
     pub(crate) fn mounted<T: Any>(&self) -> Option<Rc<T>> {
-        if self.type_id != TypeId::of::<T>() {
+        if self.behavior.type_id != TypeId::of::<T>() {
             return None;
         }
         self.value.borrow().as_ref()?.clone().downcast().ok()
@@ -214,7 +232,7 @@ impl RetainedSlot {
     }
 
     pub(crate) fn dispose(&self) {
-        if let Some(dispose) = self.dispose {
+        if let Some(dispose) = self.behavior.dispose {
             let value = self.value.borrow_mut().take();
             if let Some(value) = value {
                 dispose(&*value);
@@ -223,7 +241,7 @@ impl RetainedSlot {
     }
 
     pub(crate) fn change_attachment(&self, attached: bool) {
-        let Some(hook) = self.attachment_changed else {
+        let Some(hook) = self.behavior.attachment_changed else {
             return;
         };
         let value = self.value.borrow().clone();
@@ -250,13 +268,13 @@ impl RetainedSlot {
     /// Takes over `previous`'s state when it is of the same type and this
     /// slot has none yet.
     pub(crate) fn adopt(&self, previous: &Self) {
-        if self.type_id != previous.type_id || self.value.borrow().is_some() {
+        if self.behavior.type_id != previous.behavior.type_id || self.value.borrow().is_some() {
             return;
         }
         let Some(state) = previous.value.borrow().clone() else {
             return;
         };
-        (self.rebind)(&state, self.revision.clone());
+        (self.behavior.rebind)(&state, self.revision.clone());
         *self.value.borrow_mut() = Some(state);
         #[cfg(debug_assertions)]
         self.allocation
