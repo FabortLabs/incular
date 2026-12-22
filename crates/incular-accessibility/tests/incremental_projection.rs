@@ -125,7 +125,10 @@ fn projections_retire_only_missing_published_ids_even_after_history_overflow() {
         let parked = tree.park(id).unwrap();
         assert!(tree.restore_parked(id, parked));
     }
-    assert!(desktop.sync(&tree, 1.).is_none());
+    // The tree cannot tell what changed in a node while it was parked, so both
+    // are published again, under the IDs they had.
+    assert_eq!(published(desktop.sync(&tree, 1.).unwrap()), 2);
+    assert_eq!(desktop.native_node_id(kept).unwrap(), stable);
     tree.park(lost).unwrap();
     tree.update(root, node("root", leaves[1..].to_vec()));
     let transient = tree.insert(node("unpublished", vec![]));

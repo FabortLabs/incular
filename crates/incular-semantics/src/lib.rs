@@ -1027,10 +1027,21 @@ pub struct SemanticsDiagnostics {
     pub revisions: u64,
 }
 
+/// Whether two different states are equal but for their tags, which are left
+/// in place.
+fn differ_only_in_tags(old: &mut SemanticState, new: &mut SemanticState) -> bool {
+    let tags = (std::mem::take(&mut old.tags), std::mem::take(&mut new.tags));
+    let same = old == new;
+    (old.tags, new.tags) = tags;
+    same
+}
+
 /// A retained node and the graph revision that last inserted or changed it.
 struct RetainedNode {
     node: Option<SemanticNode>,
     changed_at: u64,
+    /// The last such revision that changed more than framework tags.
+    exported_at: u64,
 }
 
 /// Retained semantic arena. IDs are generational, so stale platform actions
@@ -1152,6 +1163,7 @@ impl SemanticsTree {
         let id = SemanticNodeId(self.nodes.insert(RetainedNode {
             node: Some(node),
             changed_at: self.diagnostics.revisions,
+            exported_at: self.diagnostics.revisions,
         }));
         self.nodes
             .get_mut(id.0)
@@ -1170,22 +1182,26 @@ impl SemanticsTree {
         id
     }
 
-    pub fn update(&mut self, id: SemanticNodeId, node: SemanticNode) -> bool {
+    pub fn update(&mut self, id: SemanticNodeId, mut node: SemanticNode) -> bool {
         let Some(retained) = self.nodes.get_mut(id.0) else {
             return false;
         };
         let Some(old) = &mut retained.node else {
             return false;
         };
-        let properties_changed = old.role != node.role
+        let geometry_changed = old.bounds != node.bounds;
+        let content_changed = old.role != node.role
             || old.label != node.label
             || old.value != node.value
             || old.description != node.description
-            || old.state != node.state
             || old.actions != node.actions
             || old.children != node.children;
-        let geometry_changed = old.bounds != node.bounds;
+        let state_changed = old.state != node.state;
+        let properties_changed = content_changed || state_changed;
         if properties_changed || geometry_changed {
+            let exported = geometry_changed
+                || content_changed
+                || !differ_only_in_tags(&mut old.state, &mut node.state);
             if old.state.focused != node.state.focused {
                 if node.state.focused {
                     self.focused.insert(id.0);
@@ -1199,6 +1215,9 @@ impl SemanticsTree {
             self.diagnostics.nodes_updated += 1;
             self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
             retained.changed_at = self.diagnostics.revisions;
+            if exported {
+                retained.exported_at = retained.changed_at;
+            }
             self.block_revisions[id.0.index() as usize / 64] = retained.changed_at;
         }
         if properties_changed {
@@ -1261,6 +1280,7 @@ impl SemanticsTree {
         self.diagnostics.nodes_updated += 1;
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         retained.changed_at = self.diagnostics.revisions;
+        retained.exported_at = retained.changed_at;
         self.block_revisions[id.0.index() as usize / 64] = retained.changed_at;
         true
     }
@@ -1301,6 +1321,7 @@ impl SemanticsTree {
         self.diagnostics.nodes_created += 1;
         self.diagnostics.revisions = self.diagnostics.revisions.wrapping_add(1);
         slot.changed_at = self.diagnostics.revisions;
+        slot.exported_at = slot.changed_at;
         self.block_revisions[id.0.index() as usize / 64] = slot.changed_at;
         slot.node = Some(SemanticNode { id, ..node });
         true
@@ -1355,6 +1376,25 @@ impl SemanticsTree {
                     .iter_slots(block * 64..(block * 64).saturating_add(64))
             })
             .filter(move |(_, retained)| retained.changed_at > revision)
+            .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
+    }
+
+    /// Like [`Self::changed_since`], without nodes in which only framework
+    /// tags changed. Tags never reach a platform, so its projection need not
+    /// keep what it published to find that nothing else did.
+    pub fn exported_since(
+        &self,
+        revision: u64,
+    ) -> impl Iterator<Item = (SemanticNodeId, &SemanticNode)> {
+        self.block_revisions
+            .iter()
+            .enumerate()
+            .filter(move |(_, latest)| **latest > revision)
+            .flat_map(|(block, _)| {
+                self.nodes
+                    .iter_slots(block * 64..(block * 64).saturating_add(64))
+            })
+            .filter(move |(_, retained)| retained.exported_at > revision)
             .filter_map(|(id, retained)| Some((SemanticNodeId(id), retained.node.as_ref()?)))
     }
 

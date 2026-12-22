@@ -661,10 +661,45 @@ impl NativeAccessibilityUpdate {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
-struct ProjectedNode {
-    semantic: SemanticNode,
-    scale_factor: f64,
+/// What a published node still has to answer: whether it moved since, and
+/// which of the actions it advertised a native request may name.
+struct PublishedNode {
+    bounds: Rect,
+    role: Role,
+    has_scroll_metrics: bool,
+    /// One bit per [`SemanticActionKind`].
+    actions: u32,
+    custom_actions: Box<[CustomSemanticsActionId]>,
+    /// The value, where a native selection counts its characters.
+    selectable_text: Option<Box<str>>,
+}
+
+impl PublishedNode {
+    fn new(node: &SemanticNode) -> Self {
+        let mut actions = node
+            .actions
+            .iter()
+            .fold(0, |actions, &action| actions | 1 << action as u32);
+        if node.supports_action(SemanticActionKind::ShowOnScreen) {
+            actions |= 1 << SemanticActionKind::ShowOnScreen as u32;
+        }
+        let mut published = Self {
+            bounds: node.bounds,
+            role: node.role,
+            has_scroll_metrics: node.state.scroll_metrics.is_some(),
+            actions,
+            custom_actions: node.state.custom_actions.clone(),
+            selectable_text: None,
+        };
+        if published.supports(SemanticActionKind::SetSelection) {
+            published.selectable_text = node.value.as_deref().map(Box::from);
+        }
+        published
+    }
+
+    const fn supports(&self, action: SemanticActionKind) -> bool {
+        self.actions & (1 << action as u32) != 0
+    }
 }
 
 /// The native window node: it parents every semantic root.
@@ -681,7 +716,7 @@ struct HostProjection {
 pub struct AccessKitProjection {
     semantic_to_native: FastHashMap<SemanticNodeId, NodeId>,
     native_to_semantic: FastHashMap<NodeId, SemanticNodeId>,
-    previous: FastHashMap<SemanticNodeId, ProjectedNode>,
+    previous: FastHashMap<SemanticNodeId, PublishedNode>,
     host: Option<HostProjection>,
     /// Native focus published by the last update.
     focus: NodeId,
@@ -826,19 +861,24 @@ impl AccessKitProjection {
                 &mut self.native_to_semantic,
             );
         }
+        let removed = removed_nodes(
+            tree,
+            &self.previous,
+            (!regressed && !full).then_some(self.synced_removals),
+        );
+        if full {
+            self.previous
+                .reserve(tree.len().saturating_sub(self.previous.len()));
+        }
         let mut bounds_updates = 0;
-        for (id, semantic) in tree.changed_since(since) {
+        for (id, semantic) in tree.exported_since(since) {
             let Some(native_id) = self.ensure_native_id(id) else {
                 self.force_full_update = true;
                 return None;
             };
-            if let Some(old) = self.previous.get(&id) {
-                if old.scale_factor != scale_factor || old.semantic.bounds != semantic.bounds {
-                    bounds_updates += 1;
-                } else if !full && &old.semantic == platform_semantic_node(semantic).as_ref() {
-                    continue;
-                }
-            }
+            let old = self.previous.insert(id, PublishedNode::new(semantic));
+            bounds_updates +=
+                u64::from(old.is_some_and(|old| rescaled || old.bounds != semantic.bounds));
             // Resolve all forward child IDs before publishing. Carry the
             // sort key and the node reference through both subsequent passes.
             changed.push((native_id, semantic));
@@ -848,11 +888,6 @@ impl AccessKitProjection {
         } else {
             roots_bounds(tree)
         };
-        let removed = removed_nodes(
-            tree,
-            &self.previous,
-            (!regressed && !full).then_some(self.synced_removals),
-        );
         // The semantic graph is a forest under layout-only widgets: every
         // root must hang off the window node, or AccessKit rejects the
         // update for publishing nodes unreachable from the tree root.
@@ -928,35 +963,6 @@ impl AccessKitProjection {
                 self.native_to_semantic.remove(&native);
             }
         }
-        if full {
-            self.previous.clear();
-            self.previous.reserve(changed.len());
-        }
-        for (_, source) in changed {
-            let semantic = platform_semantic_node(source);
-            match self.previous.entry(source.id) {
-                Entry::Vacant(entry) => {
-                    entry.insert(ProjectedNode {
-                        semantic: semantic.into_owned(),
-                        scale_factor,
-                    });
-                }
-                Entry::Occupied(mut entry) => {
-                    let old = entry.get_mut();
-                    // The first pass skipped the property comparison when
-                    // geometry changed. Keep the owned strings and buffers
-                    // on a pure scroll or scale update.
-                    if old.scale_factor != scale_factor || old.semantic.bounds != source.bounds {
-                        old.scale_factor = scale_factor;
-                        old.semantic.bounds = source.bounds;
-                        if &old.semantic == semantic.as_ref() {
-                            continue;
-                        }
-                    }
-                    old.semantic = semantic.into_owned();
-                }
-            }
-        }
         self.focus = focus;
         self.synced_revision = Some(revision);
         self.synced_removals = tree.diagnostics().nodes_removed;
@@ -1002,16 +1008,16 @@ impl AccessKitProjection {
             return None;
         };
         let action = match request.action {
-            Action::Click if supports(&projected.semantic, SemanticActionKind::Activate) => {
+            Action::Click if projected.supports(SemanticActionKind::Activate) => {
                 Some(SemanticAction::Activate)
             }
-            Action::CustomAction if supports(&projected.semantic, SemanticActionKind::Custom) => {
+            Action::CustomAction if projected.supports(SemanticActionKind::Custom) => {
                 match request.data.as_ref() {
                     Some(ActionData::CustomAction(raw)) => u32::try_from(*raw)
                         .ok()
                         .map(CustomSemanticsActionId)
                         .filter(|id| {
-                            projected.semantic.state.custom_actions.contains(id)
+                            projected.custom_actions.contains(id)
                                 && CustomSemanticsAction::get_action(*id)
                                     .is_some_and(|action| action.label().is_some())
                         })
@@ -1019,11 +1025,11 @@ impl AccessKitProjection {
                     _ => None,
                 }
             }
-            Action::Focus if supports(&projected.semantic, SemanticActionKind::Focus) => {
+            Action::Focus if projected.supports(SemanticActionKind::Focus) => {
                 Some(SemanticAction::Focus)
             }
             Action::ScrollLeft | Action::ScrollRight | Action::ScrollUp | Action::ScrollDown
-                if projected.semantic.state.scroll_metrics.is_some() =>
+                if projected.has_scroll_metrics =>
             {
                 let action = match request.action {
                     Action::ScrollUp => SemanticAction::ScrollDown,
@@ -1032,22 +1038,18 @@ impl AccessKitProjection {
                     Action::ScrollRight => SemanticAction::ScrollLeft,
                     _ => unreachable!("matched native scroll directions"),
                 };
-                supports(&projected.semantic, action.kind()).then_some(action)
+                projected.supports(action.kind()).then_some(action)
             }
-            Action::ScrollLeft if supports(&projected.semantic, SemanticActionKind::ScrollLeft) => {
+            Action::ScrollLeft if projected.supports(SemanticActionKind::ScrollLeft) => {
                 Some(SemanticAction::ScrollLeft)
             }
-            Action::ScrollRight
-                if supports(&projected.semantic, SemanticActionKind::ScrollRight) =>
-            {
+            Action::ScrollRight if projected.supports(SemanticActionKind::ScrollRight) => {
                 Some(SemanticAction::ScrollRight)
             }
-            Action::ScrollUp if supports(&projected.semantic, SemanticActionKind::ScrollUp) => {
+            Action::ScrollUp if projected.supports(SemanticActionKind::ScrollUp) => {
                 Some(SemanticAction::ScrollUp)
             }
-            Action::SetScrollOffset
-                if supports(&projected.semantic, SemanticActionKind::ScrollToOffset) =>
-            {
+            Action::SetScrollOffset if projected.supports(SemanticActionKind::ScrollToOffset) => {
                 match request.data.as_ref() {
                     Some(ActionData::SetScrollOffset(point))
                         if point.x.is_finite() && point.y.is_finite() =>
@@ -1060,35 +1062,31 @@ impl AccessKitProjection {
                     _ => None,
                 }
             }
-            Action::ScrollDown if supports(&projected.semantic, SemanticActionKind::ScrollDown) => {
+            Action::ScrollDown if projected.supports(SemanticActionKind::ScrollDown) => {
                 Some(SemanticAction::ScrollDown)
             }
-            Action::ScrollDown
-                if supports(&projected.semantic, SemanticActionKind::ScrollForward) =>
-            {
+            Action::ScrollDown if projected.supports(SemanticActionKind::ScrollForward) => {
                 Some(SemanticAction::ScrollForward)
             }
-            Action::ScrollUp
-                if supports(&projected.semantic, SemanticActionKind::ScrollBackward) =>
-            {
+            Action::ScrollUp if projected.supports(SemanticActionKind::ScrollBackward) => {
                 Some(SemanticAction::ScrollBackward)
             }
             // Retain the logical fallback for real scroll containers, but
             // never turn a withdrawn custom arrow into a different callback.
             Action::ScrollRight
-                if matches!(projected.semantic.role, Role::ScrollView | Role::List)
-                    && supports(&projected.semantic, SemanticActionKind::ScrollForward) =>
+                if matches!(projected.role, Role::ScrollView | Role::List)
+                    && projected.supports(SemanticActionKind::ScrollForward) =>
             {
                 Some(SemanticAction::ScrollForward)
             }
             Action::ScrollLeft
-                if matches!(projected.semantic.role, Role::ScrollView | Role::List)
-                    && supports(&projected.semantic, SemanticActionKind::ScrollBackward) =>
+                if matches!(projected.role, Role::ScrollView | Role::List)
+                    && projected.supports(SemanticActionKind::ScrollBackward) =>
             {
                 Some(SemanticAction::ScrollBackward)
             }
             Action::SetValue | Action::ReplaceSelectedText
-                if supports(&projected.semantic, SemanticActionKind::SetText) =>
+                if projected.supports(SemanticActionKind::SetText) =>
             {
                 match request.data.as_ref() {
                     Some(ActionData::Value(value)) => {
@@ -1097,15 +1095,13 @@ impl AccessKitProjection {
                     _ => None,
                 }
             }
-            Action::SetTextSelection
-                if supports(&projected.semantic, SemanticActionKind::SetSelection) =>
-            {
+            Action::SetTextSelection if projected.supports(SemanticActionKind::SetSelection) => {
                 match request.data.as_ref() {
                     Some(ActionData::SetTextSelection(selection))
                         if selection.anchor.node == request.target_node
                             && selection.focus.node == request.target_node =>
                     {
-                        let text = projected.semantic.value.as_deref().unwrap_or_default();
+                        let text = projected.selectable_text.as_deref().unwrap_or_default();
                         Some(SemanticAction::SetSelection {
                             base: utf8_offset(text, selection.anchor.character_index),
                             extent: utf8_offset(text, selection.focus.character_index),
@@ -1114,21 +1110,19 @@ impl AccessKitProjection {
                     _ => None,
                 }
             }
-            Action::Increment if supports(&projected.semantic, SemanticActionKind::Increment) => {
+            Action::Increment if projected.supports(SemanticActionKind::Increment) => {
                 Some(SemanticAction::Increment)
             }
-            Action::Decrement if supports(&projected.semantic, SemanticActionKind::Decrement) => {
+            Action::Decrement if projected.supports(SemanticActionKind::Decrement) => {
                 Some(SemanticAction::Decrement)
             }
-            Action::Expand if supports(&projected.semantic, SemanticActionKind::Expand) => {
+            Action::Expand if projected.supports(SemanticActionKind::Expand) => {
                 Some(SemanticAction::Expand)
             }
-            Action::Collapse if supports(&projected.semantic, SemanticActionKind::Collapse) => {
+            Action::Collapse if projected.supports(SemanticActionKind::Collapse) => {
                 Some(SemanticAction::Collapse)
             }
-            Action::ScrollIntoView
-                if supports(&projected.semantic, SemanticActionKind::ShowOnScreen) =>
-            {
+            Action::ScrollIntoView if projected.supports(SemanticActionKind::ShowOnScreen) => {
                 Some(SemanticAction::ShowOnScreen)
             }
             _ => None,

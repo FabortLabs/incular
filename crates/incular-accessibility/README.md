@@ -26,9 +26,11 @@ identity; stale requests are rejected before runtime dispatch.
 The projection observes `SemanticsTree::revision()`. If the revision did not
 change, it neither walks nor hashes/serializes the tree and reports an
 unchanged-semantic skip. On native activation it emits one complete tree. On a
-changed revision it compares retained nodes, publishing only changed/new nodes
-and the changed structural ancestors needed by AccessKit; removals are expressed
-through the changed parent relationship. Incular bounds are logical and are
+changed revision it asks the tree which nodes changed (`exported_since`),
+publishing only changed/new nodes and the changed structural ancestors needed by
+AccessKit; removals are expressed through the changed parent relationship. It
+keeps no copy of what it published, only each node's bounds and the actions a
+native request may name. Incular bounds are logical and are
 multiplied by the owning window's DPI scale exactly once for AccessKit's
 physical window coordinate convention.
 

@@ -89,3 +89,5 @@ When tracking changes to one `SemanticsTree`, save both `revision()` and
 for recent removals. A node can be detached more than once and restored.
 Retire a published ID only once and only if `tree.node(id)` is still absent.
 If `detachments_since` returns `None`, check all previously published IDs.
+`exported_since` is `changed_since` without the nodes in which only framework
+tags changed, which no platform receives.

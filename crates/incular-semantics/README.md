@@ -27,6 +27,8 @@ Projections can pair `changed_since(revision)` with
 `detachments_since(nodes_removed)` to check recent removals. The latter
 reads a bounded history of IDs shared by independent readers. When it returns
 `None`, check every previously published ID against the live tree.
+A projection that leaves out framework tags reads `exported_since` instead,
+which skips nodes in which only tags changed.
 
 Use `SemanticsLabelBuilder` for a small reusable label made from multiple
 phrases. It skips empty parts, defaults to a space separator, and can mark
