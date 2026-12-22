@@ -1580,7 +1580,7 @@ impl DesktopHost {
                 let selected = self
                     .transient_context()
                     .synchronize_transient_hosts(target, id, &snapshots);
-                let (_, detached) = list.detach_surface_partitions(&selected);
+                let (parent_list, detached) = list.detach_surface_partitions(&selected);
                 let mut failed = Vec::new();
                 let mut ready = std::mem::take(&mut self.ready_transient_partitions);
                 ready.clear();
@@ -1624,7 +1624,12 @@ impl DesktopHost {
                 }
                 self.transient_context()
                     .publish_transient_presentations(id, &snapshots);
-                let (parent_list, _) = list.detach_surface_partitions(&ready);
+                // Without a failed host the first split is already the answer.
+                let parent_list = if ready == selected {
+                    parent_list
+                } else {
+                    list.detach_surface_partitions(&ready).0
+                };
                 self.ready_transient_partitions = ready;
 
                 let Some(state) = self.windows.get_mut(&native_id) else {
