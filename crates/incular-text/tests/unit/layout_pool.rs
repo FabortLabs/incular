@@ -10,7 +10,7 @@ fn lazy_pool_allocates_only_for_accepted_entries_and_actual_evictions() {
     assert!(pool.reserve(LAYOUT_CACHE_CAPACITY.get() + 1));
     assert_eq!(pool.capacity(), LAYOUT_CACHE_CAPACITY.get() + 1);
     assert!(pool.get(&key("first")).is_none());
-    assert!(pool.take(&key("first")).is_none());
+    assert!(pool.take(&mut key("first")).is_none());
     pool.put(key("first"), Layout::new());
     pool.clear();
     assert!(pool.entries.is_none());
@@ -26,10 +26,10 @@ fn lazy_pool_allocates_only_for_accepted_entries_and_actual_evictions() {
 
     pool.put(key("second"), Layout::new());
     assert!(pool.evicted.is_some());
-    assert!(pool.take(&key("first")).is_none());
+    assert!(pool.take(&mut key("first")).is_none());
     assert_eq!(pool.capacity(), 2);
     assert_eq!(pool.growths, 1);
-    assert!(pool.take(&key("second")).is_some());
+    assert!(pool.take(&mut key("second")).is_some());
     assert_eq!(pool.bytes(), 0);
     assert!(pool.evicted.is_some());
     pool.shrink(1);

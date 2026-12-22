@@ -199,7 +199,9 @@ impl<V: RetainedBytes> LayoutPool<V> {
     }
 
     /// Removes and returns the entry, for values used mutably and put back.
-    pub(super) fn take(&mut self, key: &LayoutKey<'_>) -> Option<V> {
+    /// `key` takes over the entry's own text, so [`Self::put`] need not copy
+    /// the paragraph again.
+    pub(super) fn take(&mut self, key: &mut LayoutKey<'_>) -> Option<V> {
         self.window_lookups = self.window_lookups.saturating_add(1);
         let entries = self.entries.as_mut()?;
         let hash = key_hash(key);
@@ -213,6 +215,7 @@ impl<V: RetainedBytes> LayoutPool<V> {
             self.window_touched = self.window_touched.saturating_add(1);
         }
         self.bytes -= entry.bytes;
+        key.text = entry.key.text;
         Some(entry.value)
     }
 

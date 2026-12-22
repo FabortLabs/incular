@@ -2473,7 +2473,7 @@ impl TextEngine {
         // width re-breaks it instead of shaping it again.
         // Do not even construct a key for transient or styled input.
         // The key owns text and should never receive an ephemeral character.
-        let shaping_key = (retain_shaping
+        let mut shaping_key = (retain_shaping
             && runs.is_empty()
             && self.placeholders.is_empty()
             && shaping_boundary.is_none())
@@ -2494,7 +2494,7 @@ impl TextEngine {
                 self.generation,
             )
         });
-        let reused = shaping_key.as_ref().and_then(|key| self.shaped.take(key));
+        let reused = shaping_key.as_mut().and_then(|key| self.shaped.take(key));
         let mut layout = match reused {
             Some(layout) => {
                 self.diagnostics.shapes_reused += 1;
