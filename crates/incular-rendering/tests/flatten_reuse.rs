@@ -210,7 +210,7 @@ fn reapplied_partition_markers_keep_the_list() {
 }
 
 #[test]
-fn a_scene_with_a_follower_is_resolved_on_every_flatten() {
+fn a_follower_is_resolved_when_its_leader_appears() {
     let mut scene = Scene::new();
     let link = LayerLink::new();
     let follower = scene.tree.create_follower(FollowerLayer {
@@ -228,8 +228,7 @@ fn a_scene_with_a_follower_is_resolved_on_every_flatten() {
         .set_children(scene.root, vec![scene.opacity, follower]);
     let unlinked = scene.tree.flatten();
 
-    // The leader lives in the same tree here, but a link is shared state:
-    // it may equally be published from elsewhere between two flattens.
+    // The follower itself did not change, only what its link leads to.
     let leader = scene.tree.create_leader(link, Size::new(10., 10.));
     let moved = scene
         .tree

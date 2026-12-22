@@ -344,7 +344,10 @@ impl LeaderPublications {
 /// The scene already owns the parent links for all other layers.
 #[derive(Default)]
 struct LeaderPass {
+    /// Reachable leaders in paint order, kept until the topology or a
+    /// leader's link changes ([`LayerTree::forget_leader_order`]).
     leaders: Vec<(LayerId, LayerLink)>,
+    collected: bool,
     states: FastHashMap<LayerId, PublishState>,
     chain: Vec<LayerId>,
     #[cfg(debug_assertions)]
@@ -950,8 +953,9 @@ pub struct LayerTree {
     /// Only scenes with linked targets need publication scratch.
     leader_layers: usize,
     leader_pass: Option<Box<LeaderPass>>,
-    /// Live follower layers, used to decide when to resolve follower state.
-    follower_layers: usize,
+    /// Live follower layers. Where one lands depends on its leader, so
+    /// every structural flatten walks the path to each again.
+    followers: FastHashSet<LayerId>,
     /// Flutter's impossible self-dependency: a leader is inside a follower
     /// that needs this same link before it can paint its child.
     #[cfg(debug_assertions)]
@@ -1048,7 +1052,7 @@ impl LayerTree {
             annotation_layers: 0,
             leader_layers: 0,
             leader_pass: None,
-            follower_layers: 0,
+            followers: FastHashSet::default(),
             #[cfg(debug_assertions)]
             leader_inside_follower: false,
             #[cfg(debug_assertions)]
@@ -1096,9 +1100,9 @@ impl LayerTree {
     }
 
     fn publish_annotations(&mut self) {
-        // Linked geometry can change outside this tree. Always republish it
-        // after leader resolution, even if only a picture changed locally.
-        if !self.annotations_dirty && self.leader_layers == 0 && self.follower_layers == 0 {
+        // A visual change such as a leader fading out completely moves the
+        // followers of its link, and the annotations inside them.
+        if !self.annotations_dirty && self.followers.is_empty() {
             return;
         }
         let mut annotations = std::mem::take(&mut self.annotation_scene);
@@ -1377,6 +1381,7 @@ impl LayerTree {
             return;
         }
         self.invalidate_scene();
+        self.forget_leader_order();
         if let Some(previous) = self.root.replace(root)
             && self.leader_layers != 0
         {
@@ -1940,12 +1945,13 @@ impl LayerTree {
         })
     }
     pub fn create_follower(&mut self, follower: FollowerLayer) -> LayerId {
-        self.insert(LayerKind::Follower(follower))
+        let id = self.insert(LayerKind::Follower(follower));
+        self.followers.insert(id);
+        id
     }
     fn insert(&mut self, kind: LayerKind) -> LayerId {
         self.annotation_layers += usize::from(matches!(kind, LayerKind::AnnotatedRegion { .. }));
         self.leader_layers += usize::from(matches!(kind, LayerKind::Leader { .. }));
-        self.follower_layers += usize::from(matches!(kind, LayerKind::Follower(_)));
         self.invalidate_scene();
         let generation = next_generation(&mut self.next_generation);
         let id = LayerId(self.layers.insert(Layer {
@@ -2016,7 +2022,8 @@ impl LayerTree {
             // Removal still needed this layer's published span to blank its
             // commands. Release the slot only after that lookup.
             self.reuse.remove(id);
-            self.follower_layers -= usize::from(matches!(layer.kind, LayerKind::Follower(_)));
+            self.followers.remove(&id);
+            self.forget_leader_order();
             self.annotation_layers -=
                 usize::from(matches!(layer.kind, LayerKind::AnnotatedRegion { .. }));
             self.leader_layers -= usize::from(matches!(layer.kind, LayerKind::Leader { .. }));
@@ -2075,6 +2082,7 @@ impl LayerTree {
         let mut previous = std::mem::replace(&mut layer.children, children);
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
+        self.forget_leader_order();
         let mut potentially_detached = Vec::new();
         for &child_id in &previous {
             if let Some(child) = self.layers.get_mut(child_id.0)
@@ -2974,6 +2982,7 @@ impl LayerTree {
         *current_size = size;
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
+        self.forget_leader_order();
         true
     }
     pub fn update_leader_size(&mut self, id: LayerId, size: Size) -> bool {
@@ -3121,7 +3130,7 @@ impl LayerTree {
     }
 
     fn annotation_subtree(&self, layer: LayerId) -> AnnotationScene {
-        let origin = (self.follower_layers > 0)
+        let origin = (!self.followers.is_empty())
             .then(|| self.layer_parent_world_transform(layer))
             .flatten()
             .and_then(|to_world| Some((to_world, to_world.inverse()?)));
@@ -3202,7 +3211,7 @@ impl LayerTree {
         let old_matrix_stages = std::mem::take(&mut self.matrix_stages);
         let old_raster_to_world = self.raster_to_world;
         let diagnostics = self.diagnostics;
-        if self.follower_layers > 0 {
+        if !self.followers.is_empty() {
             // A leader's publication belongs to the containing scene,
             // even if only its follower is in the recording. Map that
             // placement back into the crop without moving either layer.
@@ -3239,8 +3248,8 @@ impl LayerTree {
     pub fn flatten(&mut self) -> DisplayList {
         // Nothing changed since the last flatten: the published list, the
         // picture placements and the annotations all still describe the
-        // scene. Leader and follower layers resolve through link state
-        // that lives outside this tree, so scenes holding one always walk.
+        // scene. Followers resolve only through what this tree's leaders
+        // publish, so linked scenes are no exception.
         if self.partitions_touched {
             self.partitions_touched = false;
             let mut markers = std::mem::take(&mut self.partition_scratch);
@@ -3263,7 +3272,10 @@ impl LayerTree {
         {
             self.scene_dirty = false;
         }
-        if !self.scene_dirty && self.leader_layers == 0 && self.follower_layers == 0 {
+        if !self.scene_dirty {
+            // A link shared with another tree reports whichever tree
+            // published last, so publish even an unchanged scene.
+            self.publish_leader_links();
             if self.slots.is_dirty() {
                 // Only slots moved: the commands stand, the table changes.
                 // Spans of a scene that recorded slots point into the
@@ -3302,10 +3314,18 @@ impl LayerTree {
         // The scratch buffer is gone while a reader still holds the list it
         // was published as; size its replacement from the previous scene.
         out.reserve_total(self.flatten_len_hint);
-        // Leaders and followers place content from state outside the
-        // subtree being walked, so their scenes are walked whole. Spans
-        // inside slots are keyed by the slot walk state they start in.
-        self.begin_flatten_spans(self.leader_layers == 0 && self.follower_layers == 0);
+        // A follower is placed by a leader outside the subtree being
+        // walked. Marking it changed walks it, and every effect around
+        // it, against the leaders this frame publishes. Spans inside slots
+        // are keyed by the slot walk state they start in.
+        if !self.followers.is_empty() {
+            let followers = std::mem::take(&mut self.followers);
+            for &follower in &followers {
+                self.note_change(follower);
+            }
+            self.followers = followers;
+        }
+        self.begin_flatten_spans();
         if let Some(root) = self.root {
             // Leader publication runs as its own pass before any follower
             // resolves, so flatten order cannot strand a follower behind
@@ -4748,7 +4768,14 @@ impl LayerTree {
     fn publish_resolved_leaders(&mut self, root: LayerId) {
         self.diagnostics.leader_publish_passes += 1;
         let mut pass = self.leader_pass.take().unwrap_or_default();
-        self.collect_leaders(root, &mut pass.leaders);
+        if !pass.collected {
+            pass.leaders.clear();
+            self.collect_leaders(root, &mut pass.leaders);
+            pass.collected = true;
+        }
+        for (_, link) in &pass.leaders {
+            link.clear_publication(&self.scope);
+        }
         #[cfg(debug_assertions)]
         if pass.leaders.len() > 1 {
             self.duplicate_leader_link = pass
@@ -4758,7 +4785,7 @@ impl LayerTree {
             pass.seen.clear();
         }
         #[cfg(debug_assertions)]
-        if self.follower_layers > 0 {
+        if !self.followers.is_empty() {
             self.leader_inside_follower = pass.leaders.iter().any(|(leader, link)| {
                 let mut parent = self.scene_parent(*leader);
                 while let Some(id) = parent {
@@ -4779,9 +4806,17 @@ impl LayerTree {
             self.diagnostics.leaders_published +=
                 self.ensure_published(pass.leaders[index].0, &mut pass) as u64;
         }
-        pass.leaders.clear();
         pass.states.clear();
         self.leader_pass = Some(pass);
+    }
+
+    /// Drops the collected leader list after a change to which leaders are
+    /// reachable, to their paint order or to their links.
+    fn forget_leader_order(&mut self) {
+        if let Some(pass) = &mut self.leader_pass {
+            pass.leaders.clear();
+            pass.collected = false;
+        }
     }
 
     fn collect_leaders(&self, id: LayerId, leaders: &mut Vec<(LayerId, LayerLink)>) {
@@ -4789,7 +4824,6 @@ impl LayerTree {
             return;
         };
         if let LayerKind::Leader { link, .. } = &layer.kind {
-            link.clear_publication(&self.scope);
             leaders.push((id, link.clone()));
         }
         for &child in &layer.children {
@@ -5162,11 +5196,10 @@ impl LayerTree {
                             ^ u64::from(size.width.to_bits()).rotate_left(9)
                             ^ u64::from(size.height.to_bits()).rotate_left(15);
                     }
-                    LayerKind::Leader {
-                        link, size, offset, ..
-                    } => {
+                    LayerKind::Leader { size, offset, .. } => {
+                        // Not where its link publishes it: that moves
+                        // followers, never what the leader itself draws.
                         value = value.rotate_left(13)
-                            ^ link.source_generation_in(&self.scope)
                             ^ u64::from(size.width.to_bits()).rotate_left(9)
                             ^ u64::from(size.height.to_bits()).rotate_left(15)
                             ^ u64::from(offset.x.to_bits()).rotate_left(21)

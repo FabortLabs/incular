@@ -5,6 +5,10 @@ a version and date when publishing.
 
 ## Unreleased
 
+- A window showing an anchored popup, tooltip or menu no longer walks its
+  whole scene on every frame. Unchanged frames reuse the last scene, and
+  frames that move the anchor walk only what changed.
+
 - Building the focus order of a large group of controls that mixes reading
   directions no longer copies the group for every directional run. With
   10,000 members it takes 11 ms instead of 132 ms.

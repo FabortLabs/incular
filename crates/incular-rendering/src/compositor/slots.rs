@@ -651,7 +651,7 @@ impl LayerTree {
             || state.pinned
             || self.scene_dirty
             || self.leader_layers != 0
-            || self.follower_layers != 0
+            || !self.followers.is_empty()
         {
             // Promoted now, or the scene is recorded again anyway.
             return false;
@@ -936,7 +936,7 @@ impl LayerTree {
         if self.recording_layer_image
             || self.raster_to_world.is_some()
             || self.leader_layers != 0
-            || self.follower_layers != 0
+            || !self.followers.is_empty()
         {
             return false;
         }

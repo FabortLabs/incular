@@ -3,7 +3,8 @@ use criterion::{BenchmarkId, Criterion, criterion_group, criterion_main};
 use incular_core::time::{Duration, Instant};
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
-    DisplayList, DropShadowEffect, LayerId, LayerLink, LayerTree, PaintCommand, RRect, SlotTiming,
+    DisplayList, DropShadowEffect, FollowerLayer, LayerAnchor, LayerId, LayerLink, LayerTree,
+    PaintCommand, RRect, SlotTiming,
 };
 
 fn row_rect() -> Rect {
@@ -298,5 +299,84 @@ fn leaders(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, bench, slots, leaders);
+/// `rows` visible rows with a popup anchored to the first when `linked`.
+/// Returns the first row, the last picture and the popup's picture.
+fn anchored_popup(rows: usize, linked: bool) -> (LayerTree, [LayerId; 3]) {
+    let mut tree = LayerTree::new();
+    let link = LayerLink::new();
+    let mut last = None;
+    let mut children = Vec::new();
+    for index in 0..rows {
+        let mut content = tree.create_picture(picture(index as u8), row_rect());
+        last = Some(content);
+        if linked && index == 0 {
+            let anchor = tree.create_leader(link.clone(), row_rect().size);
+            tree.set_children(anchor, vec![content]);
+            content = anchor;
+        }
+        let row =
+            tree.create_transform(Transform::translation(Offset::new(0., index as f32 * 40.)));
+        tree.set_children(row, vec![content]);
+        children.push(row);
+    }
+    let first = children[0];
+    let popup = tree.create_picture(picture(9), row_rect());
+    children.push(if linked {
+        let follower = tree.create_follower(FollowerLayer {
+            link,
+            show_when_unlinked: false,
+            offset: Offset::ZERO,
+            target_anchor: LayerAnchor::new(0., 1.),
+            follower_anchor: LayerAnchor::TOP_LEFT,
+            size: row_rect().size,
+        });
+        tree.set_children(follower, vec![popup]);
+        follower
+    } else {
+        popup
+    });
+    let root = tree.create_transform(Transform::IDENTITY);
+    tree.set_children(root, children);
+    tree.set_root(root);
+    let _ = tree.flatten();
+    (tree, [first, last.expect("a row"), popup])
+}
+
+/// Frames of a scene with an open anchored popup, and the same scene
+/// without the link.
+fn anchored(c: &mut Criterion) {
+    let mut group = c.benchmark_group("anchored");
+    for rows in [10, 200, 5000] {
+        for linked in [true, false] {
+            let name = |frame: &str| {
+                let scene = if linked { "linked" } else { "plain" };
+                format!("{scene}_{frame}_{rows}")
+            };
+            let (mut tree, [first, last, popup]) = anchored_popup(rows, linked);
+            group.bench_function(name("unchanged"), |b| b.iter(|| tree.flatten()));
+            let mut shade = 0_u8;
+            for (frame, target) in [("repaint_row", last), ("repaint_popup", popup)] {
+                group.bench_function(name(frame), |b| {
+                    b.iter(|| {
+                        shade = shade.wrapping_add(1);
+                        tree.update_picture(target, picture(shade), row_rect());
+                        tree.flatten()
+                    });
+                });
+            }
+            let mut x = 0.;
+            group.bench_function(name("move_anchor"), |b| {
+                b.iter(|| {
+                    x = 1. - x;
+                    // Rotation keeps the unlinked control out of a slot.
+                    tree.update_transform(first, Transform::rotation(x * 0.01));
+                    tree.flatten()
+                });
+            });
+        }
+    }
+    group.finish();
+}
+
+criterion_group!(benches, bench, slots, leaders, anchored);
 criterion_main!(benches);

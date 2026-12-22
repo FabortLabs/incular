@@ -34,6 +34,10 @@ enum Op {
     Shadow(usize, f32),
     Rotate(usize),
     Remove(usize),
+    Anchor(f32),
+    Relink(usize),
+    RepaintPopup(usize, u8),
+    Unlink(usize),
 }
 
 /// A clipped viewport over two groups of rows; each row is a placed
@@ -48,6 +52,17 @@ struct Scene {
     fades: Vec<LayerId>,
     pictures: Vec<LayerId>,
     shadows: Vec<Option<LayerId>>,
+    links: Option<Links>,
+}
+
+/// A leader over row 4 with a popup following it, and a leader inside that
+/// popup with a second popup following that one. The first popup sits in a
+/// drop shadow, which describes itself from its whole subtree.
+struct Links {
+    links: [LayerLink; 2],
+    leader: LayerId,
+    followers: [LayerId; 2],
+    popups: [LayerId; 2],
 }
 
 impl Scene {
@@ -101,7 +116,53 @@ impl Scene {
             fades,
             pictures,
             shadows,
+            links: None,
         }
+    }
+
+    /// The same scene with [`Links`] over it.
+    fn linked() -> Self {
+        let mut scene = Self::new();
+        let tree = &mut scene.tree;
+        let links = [LayerLink::new(), LayerLink::new()];
+        let leader = tree.create_leader(links[0].clone(), row_rect().size);
+        tree.set_children(leader, vec![scene.pictures[4]]);
+        let clip = tree.create_clip_rrect(RRect::new(row_rect(), CornerRadii::uniform(4.)));
+        tree.set_children(clip, vec![leader]);
+        tree.set_children(scene.fades[4], vec![clip]);
+        let popups = [
+            tree.create_picture(picture(200), row_rect()),
+            tree.create_picture(picture(210), row_rect()),
+        ];
+        let followers = [0, 1].map(|index| {
+            tree.create_follower(FollowerLayer {
+                link: links[index].clone(),
+                show_when_unlinked: index == 1,
+                offset: Offset::new(3., 0.),
+                target_anchor: LayerAnchor::new(0., 1.),
+                follower_anchor: LayerAnchor::TOP_LEFT,
+                size: row_rect().size,
+            })
+        });
+        let nested = tree.create_leader(links[1].clone(), row_rect().size);
+        tree.set_children(nested, vec![popups[0]]);
+        tree.set_children(followers[0], vec![nested]);
+        tree.set_children(followers[1], vec![popups[1]]);
+        let shadow = tree.create_drop_shadow(DropShadowEffect::new(
+            Offset::new(0., 2.),
+            3.,
+            Color::rgba(0, 0, 0, 80),
+        ));
+        tree.set_children(shadow, vec![followers[0]]);
+        // The nested popup paints first: it must still see its leader.
+        tree.set_children(scene.root, vec![scene.viewport, followers[1], shadow]);
+        scene.links = Some(Links {
+            links,
+            leader,
+            followers,
+            popups,
+        });
+        scene
     }
 
     fn apply(&mut self, op: Op) {
@@ -176,6 +237,23 @@ impl Scene {
                 tree.set_children(self.groups[group], children);
                 tree.remove(self.placed[row]);
             }
+            Op::Anchor(x) => {
+                let links = self.links.as_ref().expect("linked scene");
+                tree.update_leader_offset(links.leader, Offset::new(x, 0.));
+            }
+            Op::Relink(link) => {
+                // The other link has no reachable leader, or two of them.
+                let links = self.links.as_ref().expect("linked scene");
+                tree.update_leader(links.leader, links.links[link].clone(), row_rect().size);
+            }
+            Op::RepaintPopup(popup, shade) => {
+                let links = self.links.as_ref().expect("linked scene");
+                tree.update_picture(links.popups[popup], picture(shade), row_rect());
+            }
+            Op::Unlink(popup) => {
+                let links = self.links.as_ref().expect("linked scene");
+                tree.remove(links.followers[popup]);
+            }
         }
     }
 }
@@ -195,7 +273,11 @@ fn published(tree: &mut LayerTree) -> (DisplayList, Vec<FlattenedPicture>, u64) 
 /// Applies `ops` one flatten at a time, comparing each flatten with a
 /// tree that replays the same changes and walks the whole scene once.
 fn assert_matches_full_walks(ops: &[Op]) -> u64 {
-    let mut scene = Scene::new();
+    assert_scene_matches_full_walks(Scene::new, ops)
+}
+
+fn assert_scene_matches_full_walks(build: fn() -> Scene, ops: &[Op]) -> u64 {
+    let mut scene = build();
     let _ = scene.tree.flatten();
     let mut reused = 0;
     for (step, op) in ops.iter().enumerate() {
@@ -206,7 +288,7 @@ fn assert_matches_full_walks(ops: &[Op]) -> u64 {
         let incremental = published(&mut scene.tree);
         reused += scene.tree.diagnostics().layers_reused - before;
 
-        let mut fresh = Scene::new();
+        let mut fresh = build();
         for op in &ops[..=step] {
             fresh.apply(*op);
             fresh.tree.mark_layer_needs_composition(fresh.root);
@@ -303,4 +385,109 @@ fn pseudo_random_changes_publish_what_full_walks_do() {
         });
     }
     assert!(assert_matches_full_walks(&ops) > 0);
+}
+
+#[test]
+fn a_linked_scene_copies_every_row_a_repaint_leaves_alone() {
+    let mut scene = Scene::linked();
+    let _ = scene.tree.flatten();
+    let before = scene.tree.diagnostics().layers_reused;
+    scene.apply(Op::Repaint(7, 200));
+    let _ = scene.tree.flatten();
+    // The other group and the repainted row's eleven siblings, as without
+    // links, and the content of each popup, which did not move.
+    assert_eq!(scene.tree.diagnostics().layers_reused - before, 14);
+}
+
+#[test]
+fn followers_land_where_a_full_walk_puts_them_when_only_the_leader_moves() {
+    let ops = [
+        Op::Move(4, 100.),
+        Op::Repaint(8, 10),
+        Op::Anchor(7.),
+        Op::RepaintPopup(0, 11),
+        Op::RepaintPopup(1, 12),
+        Op::Rotate(0),
+        // Hidden, clipped away and scrolled back leaders.
+        Op::Fade(4, 0.),
+        Op::Repaint(9, 13),
+        Op::Fade(4, 1.),
+        Op::Move(4, 5000.),
+        Op::Move(4, 20.),
+        Op::Viewport(0.),
+        Op::Viewport(200.),
+        // Topology and link changes.
+        Op::Reorder(0),
+        Op::Regroup(4),
+        Op::Relink(1),
+        Op::Move(4, 60.),
+        Op::Relink(0),
+        Op::Unlink(1),
+        Op::Move(4, 80.),
+        Op::Remove(4),
+        Op::Repaint(2, 14),
+        Op::Unlink(0),
+        Op::Repaint(2, 15),
+        Op::Move(3, 40.),
+        Op::Move(3, 60.),
+        Op::Move(3, 80.),
+    ];
+    assert!(assert_scene_matches_full_walks(Scene::linked, &ops) > 0);
+}
+
+#[test]
+fn pseudo_random_changes_to_a_linked_scene_publish_what_full_walks_do() {
+    let mut state = 0x9e37_79b9_u32;
+    let mut next = |bound: usize| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        state as usize % bound
+    };
+    let mut ops = Vec::new();
+    for _ in 0..120 {
+        // Half the changes land on the anchored row.
+        let row = [4, next(ROWS)][next(2)];
+        ops.push(match next(10) {
+            0 => Op::Repaint(row, next(256) as u8),
+            1 => Op::Fade(row, [0., 0.6, 1.][next(3)]),
+            2 => Op::Viewport([60., 200., 500.][next(3)]),
+            3 => Op::Reorder(next(2)),
+            4 => Op::Regroup(row),
+            5 => Op::Anchor(next(20) as f32),
+            6 => Op::Relink(next(2)),
+            7 => Op::RepaintPopup(next(2), next(256) as u8),
+            8 => Op::Rotate(next(2)),
+            _ => Op::Move(row, next(30) as f32 * ROW),
+        });
+    }
+    assert!(assert_scene_matches_full_walks(Scene::linked, &ops) > 0);
+}
+
+/// The unchanged frame and the in-place repaint skip the walk, so they are
+/// compared without the forced root change the oracle above makes.
+#[test]
+fn linked_frames_that_skip_the_walk_match_a_full_walk() {
+    let mut scene = Scene::linked();
+    let _ = scene.tree.flatten();
+    let ops = [
+        Op::Anchor(5.),
+        Op::RepaintPopup(1, 30),
+        Op::Fade(4, 0.),
+        Op::Fade(4, 0.5),
+        Op::Repaint(6, 31),
+        Op::RepaintPopup(0, 32),
+        Op::Move(4, 160.),
+    ];
+    for op in ops {
+        scene.apply(op);
+        let changed = published(&mut scene.tree);
+        let unchanged = published(&mut scene.tree);
+        scene.tree.forget_flatten_reuse();
+        let walked = published(&mut scene.tree);
+        assert!(changed.0.commands() == walked.0.commands(), "{op:?}");
+        assert!(unchanged.0.commands() == walked.0.commands(), "{op:?}");
+        assert_eq!(changed.1, walked.1, "{op:?}");
+        assert_eq!(unchanged.1, walked.1, "{op:?}");
+    }
 }

@@ -20,15 +20,15 @@
 //! ([`FlattenReuse::keeps`]), so an effect on the path to a change does not
 //! walk its unchanged descendants to describe itself either.
 //!
-//! Spans are recorded only by [`LayerTree::flatten`] while the scene has no
-//! leaders or followers, whose output depends on state outside the subtree
-//! being walked. Inside a slot, a span is keyed by the slot walk state it
-//! starts in as well ([`SlotContext`]), and a span whose walk began a slot is
-//! never copied, since its commands name the slot by table index. Spans of
-//! a slotted scene point into the placements as recorded, before slot
-//! offsets moved them, so moving slots keeps them. Anything that rewrites
-//! the published output or those placements outside a walk forgets every
-//! span ([`LayerTree::forget_flatten_spans`]).
+//! Spans are recorded only by [`LayerTree::flatten`]. A follower's output
+//! depends on its leader, outside the subtree being walked, so each flatten
+//! marks every follower changed first. Inside a slot, a span is keyed by the
+//! slot walk state it starts in as well ([`SlotContext`]), and a span whose
+//! walk began a slot is never copied, since its commands name the slot by
+//! table index. Spans of a slotted scene point into the placements as
+//! recorded, before slot offsets moved them, so moving slots keeps them.
+//! Anything that rewrites the published output or those placements outside a
+//! walk forgets every span ([`LayerTree::forget_flatten_spans`]).
 
 use super::*;
 
@@ -304,8 +304,6 @@ impl LayerTree {
     /// keys for isolated effects). Never mutate a frame held by a reader.
     pub(super) fn patch_published_picture(&mut self, id: LayerId) -> bool {
         if !self.slots.is_empty()
-            || self.leader_layers != 0
-            || self.follower_layers != 0
             || !self.flatten_published.retired_opacity_sources().is_empty()
             || !self.flatten_published.prefetch_pictures().is_empty()
         {
@@ -337,7 +335,8 @@ impl LayerTree {
                                 coverage: ClipCoverage::HardEdge,
                                 ..
                             }
-                            | LayerKind::AnnotatedRegion { .. },
+                            | LayerKind::AnnotatedRegion { .. }
+                            | LayerKind::Leader { .. },
                         _
                     ))
                 )
@@ -369,9 +368,9 @@ impl LayerTree {
         self.reuse.floor = self.reuse.flattens;
     }
 
-    /// Starts a structural flatten: spans are recorded when `active`, and
-    /// copied from the last flatten when its spans can still be found.
-    pub(super) fn begin_flatten_spans(&mut self, active: bool) {
+    /// Starts a structural flatten, which records spans and copies those of
+    /// the last flatten that can still be found.
+    pub(super) fn begin_flatten_spans(&mut self) {
         if std::mem::take(&mut self.reuse.slotted) {
             std::mem::swap(
                 self.slots.recorded_pictures_mut(),
@@ -387,14 +386,14 @@ impl LayerTree {
         let published = std::mem::take(&mut self.reuse.published);
         self.reuse.culled = self.diagnostics.layers_culled;
         self.reuse.elided = self.diagnostics.identity_placements_elided;
-        self.reuse.active = active;
+        self.reuse.active = true;
         let block = self.reuse.next_block();
         self.reuse.outer = Outer {
             block,
             layer: None,
             commands: 0,
             pictures: 0,
-            previous: (active && published != 0).then_some(Located {
+            previous: (published != 0).then_some(Located {
                 block: published,
                 commands: 0,
                 pictures: 0,
@@ -404,9 +403,7 @@ impl LayerTree {
 
     /// Ends a structural flatten whose output is now published.
     pub(super) fn finish_flatten_spans(&mut self) {
-        if self.reuse.active {
-            self.reuse.published = self.reuse.outer.block;
-        }
+        self.reuse.published = self.reuse.outer.block;
         self.reuse.culled = self.diagnostics.layers_culled - self.reuse.culled;
         self.reuse.elided = self.diagnostics.identity_placements_elided - self.reuse.elided;
         self.reuse.active = false;
