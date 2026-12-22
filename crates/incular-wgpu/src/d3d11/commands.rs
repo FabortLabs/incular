@@ -221,17 +221,24 @@ impl CommandEncoder {
             context: &self.context,
             pipeline: None,
             bindings: None,
+            samplers: Default::default(),
             vertices: Default::default(),
             stale_vertices: [false; 2],
             reference: 0,
         }
     }
 }
+/// Sampler registers a pass remembers; binding another is never skipped.
+const SAMPLER_REGISTERS: usize = 4;
+
 pub struct Pass<'a> {
     context: &'a ID3D11DeviceContext1,
     pipeline: Option<Arc<super::pipeline::Pipeline>>,
     /// The group set last, while binding it again would change nothing.
     bindings: Option<BindGroup>,
+    /// The sampler in each register, by address: the context keeps a bound
+    /// sampler alive, so an address names nothing else meanwhile.
+    samplers: [Option<*mut std::ffi::c_void>; SAMPLER_REGISTERS],
     reference: u32,
     vertices: [(Option<ID3D11Buffer>, u32); 2],
     /// Streams whose buffer, offset or stride changed since the last draw.
@@ -343,9 +350,19 @@ impl Pass<'_> {
                     Binding::Texture(v) => self
                         .context
                         .PSSetShaderResources(*slot, Some(std::slice::from_ref(&v.srv))),
-                    Binding::Sampler(s) => self
-                        .context
-                        .PSSetSamplers(*slot, Some(std::slice::from_ref(&s.0))),
+                    Binding::Sampler(s) => {
+                        // Direct3D hands out one object for equal samplers,
+                        // so text and images mostly alternate textures only.
+                        let sampler = s.0.as_ref().map(Interface::as_raw);
+                        if let Some(bound) = self.samplers.get_mut(*slot as usize) {
+                            if sampler.is_some() && *bound == sampler {
+                                continue;
+                            }
+                            *bound = sampler;
+                        }
+                        self.context
+                            .PSSetSamplers(*slot, Some(std::slice::from_ref(&s.0)));
+                    }
                     Binding::Uniform(b, offset, size, dyn_index) => {
                         let address = offset + dyn_index.map_or(0, |i| offsets[i]);
                         debug_assert!(address + size <= b.size);
