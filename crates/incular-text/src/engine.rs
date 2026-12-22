@@ -315,8 +315,62 @@ impl ClusterPosition {
     }
 }
 
-/// One lazily derived caret-stop list per laid-out line.
-type LineCaretStops = Arc<[OnceLock<Arc<[TextCaretPosition]>>]>;
+/// One lazily derived caret-stop list per laid-out line. A long layout
+/// keeps them in pages of [`Self::PAGE`] lines, so the first caret placed
+/// in a long document allocates one slot per page and one page, not a slot
+/// for every line; a short one keeps a slot per line, one lookup away.
+#[derive(Clone, Debug)]
+pub(crate) enum LineCaretStops {
+    Flat(Arc<[CaretStopSlot]>),
+    Paged(Arc<CaretStopPages>),
+}
+
+#[derive(Debug)]
+pub(crate) struct CaretStopPages {
+    pages: Box<[OnceLock<Box<[CaretStopSlot]>>]>,
+    lines: usize,
+}
+
+type CaretStopSlot = OnceLock<Arc<[TextCaretPosition]>>;
+
+impl LineCaretStops {
+    const PAGE: usize = 64;
+    /// Up to this many lines, slots for every line cost less than paging.
+    const FLAT_LINES: usize = 16 * Self::PAGE;
+
+    pub(crate) fn new(lines: usize) -> Self {
+        if lines <= Self::FLAT_LINES {
+            Self::Flat((0..lines).map(|_| OnceLock::new()).collect())
+        } else {
+            Self::Paged(Arc::new(CaretStopPages {
+                pages: (0..lines.div_ceil(Self::PAGE))
+                    .map(|_| OnceLock::new())
+                    .collect(),
+                lines,
+            }))
+        }
+    }
+
+    /// The stops of `line`, derived by `derive` on first use. `line` must
+    /// be below the line count given to [`Self::new`].
+    pub(crate) fn get_or_init(
+        &self,
+        line: usize,
+        derive: impl FnOnce() -> Arc<[TextCaretPosition]>,
+    ) -> &[TextCaretPosition] {
+        let slot = match self {
+            Self::Flat(slots) => &slots[line],
+            Self::Paged(paged) => {
+                let CaretStopPages { pages, lines } = &**paged;
+                let page = line / Self::PAGE;
+                let page_lines = Self::PAGE.min(lines - page * Self::PAGE);
+                &pages[page].get_or_init(|| (0..page_lines).map(|_| OnceLock::new()).collect())
+                    [line % Self::PAGE]
+            }
+        };
+        slot.get_or_init(derive)
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct TextLayout {
@@ -668,17 +722,13 @@ impl TextLayout {
         if line >= self.lines.len() {
             return &[];
         }
-        let lines = self.line_carets.get_or_init(|| {
-            (0..self.lines.len())
-                .map(|_| OnceLock::new())
-                .collect::<Vec<_>>()
-                .into()
-        });
-        lines[line].get_or_init(|| {
-            let mut positions = Vec::new();
-            self.push_line_caret_positions(line, &mut positions);
-            positions.into()
-        })
+        self.line_carets
+            .get_or_init(|| LineCaretStops::new(self.lines.len()))
+            .get_or_init(line, || {
+                let mut positions = Vec::new();
+                self.push_line_caret_positions(line, &mut positions);
+                positions.into()
+            })
     }
 
     fn derive_caret_positions(&self) -> Arc<[TextCaretPosition]> {
