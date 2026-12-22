@@ -2610,8 +2610,12 @@ impl TextEngine {
     }
 
     fn translate_layout(&mut self, layout: &Layout<()>, text: &str) -> TextLayout {
-        let mut lines = Vec::with_capacity(layout.len());
-        let mut font_runs = Vec::new();
+        // Most layouts are one line in one font. Collect the pieces that are
+        // copied into shared slices inline, so such a label allocates only
+        // what it retains.
+        let mut lines = smallvec::SmallVec::<[TextLine; 1]>::with_capacity(layout.len());
+        let mut font_runs = smallvec::SmallVec::<[FontRunDebug; 2]>::new();
+        let mut runs = smallvec::SmallVec::<[Arc<GlyphRun>; 4]>::new();
         // A line rarely falls back to more than a few fonts: a short list
         // counts them without a hash table per layout.
         let mut used_fonts = smallvec::SmallVec::<[FontId; 4]>::new();
@@ -2694,7 +2698,6 @@ impl TextEngine {
                     .sum()
             });
             let mut next_box = 0;
-            let mut runs: Vec<Arc<GlyphRun>> = Vec::new();
             let mut glyphs = Vec::new();
             let mut caret_end = range.start;
             // Walk Parley's visual cluster advances once for the whole line.
@@ -2905,7 +2908,9 @@ impl TextEngine {
                 glyphs.into()
             };
             lines.push(TextLine {
-                runs: runs.into(),
+                // Clear the scratch list below: each run has one owner again
+                // before the line boxes shift its glyphs in place.
+                runs: runs.iter().cloned().collect(),
                 glyphs,
                 clusters: cluster_spans,
                 width: metrics.advance,
@@ -2925,6 +2930,7 @@ impl TextEngine {
                 caret_end,
                 end: range.end,
             });
+            runs.clear();
             placeholders.extend(line_boxes);
         }
 
@@ -2955,13 +2961,16 @@ impl TextEngine {
             .next()
             .map_or(0.0, |line| line.metrics().line_height);
         let mut translated = TextLayout {
-            lines: lines.into(),
+            lines: match lines.into_inner() {
+                Ok(line) => Arc::from(line),
+                Err(lines) => lines.into_vec().into(),
+            },
             metrics: TextMetrics {
                 size: Size::new(layout.width(), layout.height()),
                 baseline,
                 line_height,
             },
-            font_runs: font_runs.into(),
+            font_runs: font_runs.iter().cloned().collect(),
             font_run_index: OnceLock::new(),
             retained_source_end: text.len(),
             caret_positions: OnceLock::new(),
@@ -3425,7 +3434,7 @@ struct LineBox {
 }
 
 /// Parley's unrounded line boxes, one per line.
-fn line_boxes(layout: &Layout<()>) -> Vec<LineBox> {
+fn line_boxes(layout: &Layout<()>) -> smallvec::SmallVec<[LineBox; 4]> {
     layout
         .lines()
         .map(|line| {
