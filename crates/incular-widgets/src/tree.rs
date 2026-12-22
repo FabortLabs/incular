@@ -669,6 +669,18 @@ impl Element {
             .get_or_insert_with(|| Box::new(ElementAuxiliaryState::default()))
     }
 
+    /// Whether an overscroll indicator of this scroll view is animating.
+    fn overscroll_animating(&self) -> bool {
+        self.auxiliary_state.as_ref().is_some_and(|state| {
+            let grid = state.grid_overscroll_indicators.iter();
+            state
+                .overscroll_indicator
+                .iter()
+                .chain(grid.flat_map(|pair| pair.iter().flatten()))
+                .any(|registration| registration.indicator.is_animating())
+        })
+    }
+
     fn reset_layout_builder_state(&mut self) {
         if let Some(state) = self.builder_state.as_mut() {
             LAYOUT_BUILDER_RESETS.set(LAYOUT_BUILDER_RESETS.get().wrapping_add(1));

@@ -5393,14 +5393,13 @@ impl WidgetTree {
     fn tick_controllers(&mut self, now: Instant) -> bool {
         // Idle frames allocate nothing: look for a controller with work first.
         let busy = self.tracked.animated_nodes.iter().any(|&element| {
-            self.scroll_overscroll_animating(element)
+            let Some(element) = self.elements.get(element.0) else {
+                return false;
+            };
+            element.overscroll_animating()
                 || self
-                    .grid_overscroll_indicators(element)
-                    .any(|indicator| indicator.is_animating())
-                || self
-                    .elements
-                    .get(element.0)
-                    .and_then(|element| self.renders.get(element.render.0))
+                    .renders
+                    .get(element.render.0)
                     .is_some_and(|node| match node.object.kind() {
                         RenderKind::AnimationTicker {
                             controller,
@@ -5635,15 +5634,6 @@ impl WidgetTree {
             .into_iter()
             .flat_map(|pair| pair.iter().flatten())
             .map(|registration| registration.indicator.as_ref())
-    }
-
-    /// Whether a scroll element's overscroll indicator is animating.
-    fn scroll_overscroll_animating(&self, element: ElementId) -> bool {
-        self.elements
-            .get(element.0)
-            .and_then(|element| element.auxiliary_state.as_ref())
-            .and_then(|auxiliary| auxiliary.overscroll_indicator.as_ref())
-            .is_some_and(|registration| registration.indicator.is_animating())
     }
 
     /// The ticker policy at an owner, independent of its animated descendants.
