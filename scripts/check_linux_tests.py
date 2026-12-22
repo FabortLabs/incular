@@ -11,8 +11,23 @@ ROOT = Path(__file__).resolve().parents[1]
 PROFILE = "linux-ci"
 
 
-def failures(report: Path) -> dict[tuple[str, str], str]:
-    """Compare the failing test, panic location and message, excluding the PID."""
+def quote_source(panic: str, directory: Path) -> str:
+    """Name the panic location by its code, which edits above it do not move."""
+    location = re.match(r"(.+?):(\d+)(?::\d+)?:?\n", panic)
+    if location is None:
+        return panic
+    try:
+        lines = (directory / location[1]).read_text(encoding="utf-8").splitlines()
+    except OSError:  # Such as a location inside the standard library.
+        return panic
+    start = int(location[2]) - 1
+    # An assertion often spans lines and starts with a bare `assert_eq!(`.
+    code = " ".join(line.strip() for line in lines[start:start + 3])
+    return f"{location[1]}: {code}\n{panic[location.end():]}" if code else panic
+
+
+def failures(report: Path, directory: Path = ROOT) -> dict[tuple[str, str], str]:
+    """Compare the failing test, panicking code and message, excluding the PID."""
     root = ET.parse(report).getroot()
     found = {}
     for case in root.iter("testcase"):
@@ -23,7 +38,7 @@ def failures(report: Path) -> dict[tuple[str, str], str]:
         panic = (failure.text or "").partition(" panicked at ")[2]
         if not panic or failure.get("type") != "test failure with exit code 101":
             raise RuntimeError(f"Unexpected termination in {name}")
-        found[name] = panic
+        found[name] = quote_source(panic, directory)
     if not found or root.get("errors") != "0" or len(found) != int(root.attrib["failures"]):
         raise RuntimeError("Incomplete or invalid failure report")
     return found
@@ -45,7 +60,7 @@ def run(directory: Path, names=()):
         return {}
     if result.returncode != 100:  # nextest reserves 100 for a failed test run.
         result.check_returncode()
-    return failures(report)
+    return failures(report, directory)
 
 
 def compare(current, previous, summary) -> int:

@@ -9,12 +9,12 @@ from unittest.mock import patch
 from scripts import check_linux_tests as ci
 
 
-def report(pid=1, message="wrong pixel", kind="test failure with exit code 101"):
+def report(pid=1, message="wrong pixel", kind="test failure with exit code 101", line=8):
     return io.StringIO(f"""
     <testsuites failures="1" errors="0">
         <testsuite name="suite">
             <testcase classname="suite" name="renders">
-                <failure type="{kind}">thread 'renders' ({pid}) panicked at tests/pixel.rs:8:
+                <failure type="{kind}">thread 'renders' ({pid}) panicked at tests/pixel.rs:{line}:5:
 {message}</failure>
             </testcase>
         </testsuite>
@@ -48,6 +48,20 @@ class LinuxRegressionTests(unittest.TestCase):
         self.assertEqual(ci.compare(current, {}, summary), 1)
         self.assertEqual(ci.compare(current, ci.failures(report(message="new")), summary), 1)
         self.assertEqual(ci.compare(current, {("other", "renders"): "wrong pixel"}, summary), 1)
+
+    def test_a_failure_is_known_by_its_code_not_its_line_number(self):
+        with tempfile.TemporaryDirectory() as temp:
+            def failure(name, source, line):
+                path = Path(temp) / name / "tests" / "pixel.rs"
+                path.parent.mkdir(parents=True)
+                path.write_text(source, encoding="utf-8")
+                return ci.failures(report(line=line), Path(temp) / name)
+
+            base = failure("base", "\n\n    assert!(red);\n}\n", 3)
+            moved = failure("moved", "    assert!(red);\n}\n", 1)
+            other = failure("other", "\n\n    assert!(blue);\n}\n", 3)
+            self.assertEqual(ci.compare(moved, base, io.StringIO()), 0)
+            self.assertEqual(ci.compare(other, base, io.StringIO()), 1)
 
     def test_unexpected_termination_and_incomplete_results_are_errors(self):
         with self.assertRaises(RuntimeError):
