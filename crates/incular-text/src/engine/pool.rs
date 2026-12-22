@@ -218,9 +218,7 @@ impl<V: RetainedBytes> LayoutPool<V> {
         }
         let hash = key_hash(&key);
         let capacity = self.capacity;
-        let entries = self
-            .entries
-            .get_or_insert_with(|| LruCache::with_hasher(capacity, KeyHashes::default()));
+        let entries = self.entries.get_or_insert_with(|| growing_lru(capacity));
         self.bytes += bytes;
         let entry = Entry {
             key: key.into_owned(),
@@ -234,7 +232,7 @@ impl<V: RetainedBytes> LayoutPool<V> {
             // the working set did not fit.
             if !entries.contains(&evicted) {
                 self.evicted
-                    .get_or_insert_with(|| LruCache::with_hasher(capacity, KeyHashes::default()))
+                    .get_or_insert_with(|| growing_lru(capacity))
                     .put(evicted, ());
             }
         }
@@ -372,21 +370,30 @@ impl<V: RetainedBytes> LayoutPool<V> {
         while self.bytes > self.byte_budget && self.len() > self.pinned {
             self.pop_lru();
         }
+        // Memory pressure empties a pool this way: give its tables back too.
+        if self.len() == 0 {
+            self.clear();
+        }
     }
 
     pub(super) fn clear(&mut self) {
-        if let Some(entries) = &mut self.entries {
-            entries.clear();
-        }
-        if let Some(evicted) = &mut self.evicted {
-            evicted.clear();
-        }
+        self.entries = None;
+        self.evicted = None;
         self.bytes = 0;
     }
 }
 
 /// The pools' maps are keyed by [`key_hash`] values, already well mixed.
 type KeyHashes = FastBuildHasher;
+
+/// An LRU of up to `capacity` entries whose table grows with its contents.
+/// `LruCache::with_hasher` allocates slots for the whole capacity up front:
+/// 70 KB for each base pool, however few labels an application shows.
+fn growing_lru<V>(capacity: NonZeroUsize) -> LruCache<u64, V, KeyHashes> {
+    let mut entries = LruCache::unbounded_with_hasher(KeyHashes::default());
+    entries.resize(capacity);
+    entries
+}
 
 /// Hashes a key for the pool's index. A document layout hashes every
 /// paragraph on each edit, so this uses the fast hasher: SipHash took about

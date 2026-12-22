@@ -64,3 +64,22 @@ fn decay_prunes_an_old_tail_without_narrowing_capacity_or_pinned_retention() {
     assert_eq!(pool.len(), 3);
     assert!(pool.get(&key("hot")).is_some());
 }
+
+#[test]
+fn an_emptied_pool_gives_its_tables_back() {
+    let mut pool = LayoutPool::<Layout<()>>::new(usize::MAX);
+    let style = TextStyle::default();
+    let key = |text| LayoutKey::new(text, &style, TextLayoutOptions::default(), 1);
+    pool.put(key("first"), Layout::new());
+    pool.set_byte_budget(0);
+    assert!(pool.entries.is_none());
+    assert_eq!(pool.bytes(), 0);
+
+    pool.set_byte_budget(usize::MAX);
+    pool.put(key("second"), Layout::new());
+    assert!(pool.get(&key("second")).is_some());
+    assert!(
+        pool.entries.as_ref().unwrap().cap() == LAYOUT_CACHE_CAPACITY,
+        "a pool that grows its table still bounds its entries"
+    );
+}
