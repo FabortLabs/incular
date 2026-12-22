@@ -318,27 +318,27 @@ fn editor_selection_edge(
             range.start >= start && range.end <= end && span.left < span.right
         });
         let edge = spans.next()?;
-        let mut x = match (first, edge.rtl) {
+        let mut x = match (first, edge.is_rtl()) {
             (true, false) | (false, true) => edge.left,
             _ => edge.right,
         };
         // For RTL the outer edge of the box is the opposite edge of one
         // cluster, so continue through the remaining contiguous clusters.
-        if edge.rtl {
+        if edge.is_rtl() {
             for next in spans {
                 let (adjacent, outward) = if first {
                     (next.left, next.right)
                 } else {
                     (next.right, next.left)
                 };
-                if !next.rtl || (adjacent - x).abs() > 1e-3 {
+                if !next.is_rtl() || (adjacent - x).abs() > 1e-3 {
                     break;
                 }
                 x = outward;
             }
         }
         let height = line.shaped().height;
-        let direction = if edge.rtl {
+        let direction = if edge.is_rtl() {
             TextDirection::Rtl
         } else {
             TextDirection::Ltr
@@ -2128,7 +2128,7 @@ impl WidgetTree {
                         .lines
                         .first()
                         .and_then(|line| line.clusters.iter().min_by_key(|cluster| cluster.start))
-                        .is_some_and(|cluster| cluster.rtl) =>
+                        .is_some_and(|cluster| cluster.is_rtl()) =>
                 {
                     TextDirection::Rtl
                 }
@@ -6544,7 +6544,7 @@ pub(super) fn text_field_caret_geometry_with_origin(
                     })
             })
             .map_or(field.text_direction == TextDirection::Rtl, |cluster| {
-                cluster.rtl
+                cluster.is_rtl()
             });
         let edge = slot.rect.origin.x + if rtl { slot.rect.size.width } else { 0. };
         let edge = if rtl && origin == CaretOrigin::Painted {
@@ -6590,7 +6590,7 @@ pub(super) fn text_field_caret_geometry_with_origin(
                     affinity == incular_text::TextAffinity::Downstream || byte == line.start();
                 line.clusters().find_map(|cluster| {
                     let range = cluster.range();
-                    let (anchor, x) = match (leading, cluster.rtl) {
+                    let (anchor, x) = match (leading, cluster.is_rtl()) {
                         (true, false) => (range.start, cluster.left),
                         (true, true) => (range.start, cluster.right - field.cursor_width),
                         (false, false) => (range.end, cluster.right),
@@ -6635,7 +6635,10 @@ fn selection_box_on_line(
     });
     let mut edge = runs.next()?;
     for cluster in runs {
-        if cluster.rtl == edge.rtl && cluster.left <= edge.right && edge.left <= cluster.right {
+        if cluster.is_rtl() == edge.is_rtl()
+            && cluster.left <= edge.right
+            && edge.left <= cluster.right
+        {
             edge.left = edge.left.min(cluster.left);
             edge.right = edge.right.max(cluster.right);
         } else if last {

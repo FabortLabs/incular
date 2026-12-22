@@ -315,15 +315,15 @@ impl TextLayout {
         let Some(first) = spaces.next() else {
             return;
         };
-        let rtl = first.rtl;
-        let (mut left, mut right, mut end) = (first.left, first.right, first.end as usize);
+        let rtl = first.is_rtl();
+        let (mut left, mut right, mut end) = (first.left, first.right, first.end() as usize);
         for cluster in spaces {
-            if cluster.rtl != rtl || cluster.end as usize > space_end {
+            if cluster.is_rtl() != rtl || cluster.end() as usize > space_end {
                 return;
             }
             left = left.min(cluster.left);
             right = right.max(cluster.right);
-            end = end.max(cluster.end as usize);
+            end = end.max(cluster.end() as usize);
         }
         let width = (right - left).max(0.);
         if end != space_end || width <= 0. {
@@ -447,12 +447,8 @@ impl TextLayout {
                 .iter()
                 .filter_map(|cluster| {
                     let begin = map(cluster.start as usize) as u32;
-                    let end = map(cluster.end as usize) as u32;
-                    (end > begin).then_some(crate::TextClusterSpan {
-                        start: begin,
-                        end,
-                        ..*cluster
-                    })
+                    let end = map(cluster.end() as usize) as u32;
+                    (end > begin).then(|| cluster.with_source(begin..end))
                 })
                 .collect();
         }

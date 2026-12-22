@@ -334,7 +334,7 @@ impl TextLayout {
                         (tight_top, tight_height)
                     }
                 });
-                let direction = if span.rtl {
+                let direction = if span.is_rtl() {
                     TextDirection::Rtl
                 } else {
                     TextDirection::Ltr
@@ -573,7 +573,7 @@ impl TextLayout {
                     }
                 })
                 .map_or(paragraph_rtl && !line.clusters.is_empty(), |cluster| {
-                    cluster.rtl
+                    cluster.is_rtl()
                 });
             (
                 stop.map_or_else(
@@ -1179,13 +1179,13 @@ impl TextPainter {
                 .iter()
                 .flat_map(|line| line.clusters.iter())
                 .find(|cluster| {
-                    cluster.start as usize == start && cluster.end as usize <= self.plain.len()
+                    cluster.start as usize == start && cluster.end() as usize <= self.plain.len()
                 })
                 .map(|cluster| UnpaintedMarkerCaret {
                     start,
-                    end: cluster.end as usize,
+                    end: cluster.end() as usize,
                     advance: (cluster.right - cluster.left).abs(),
-                    rtl: cluster.rtl,
+                    rtl: cluster.is_rtl(),
                 })
         })
         .flatten();
@@ -1681,7 +1681,7 @@ fn paint_discretionary_hyphens(
             .iter()
             .rev()
             .find(|cluster| cluster.range().start <= byte && cluster.range().end >= byte);
-        let rtl = edge.is_some_and(|cluster| cluster.rtl);
+        let rtl = edge.is_some_and(|cluster| cluster.is_rtl());
         let hyphen = engine.layout_with_options(
             "\u{2010}",
             style,

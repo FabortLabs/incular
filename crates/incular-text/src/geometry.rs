@@ -251,11 +251,10 @@ impl<'a> TextLineRef<'a> {
         &self,
     ) -> impl ExactSizeIterator<Item = TextClusterSpan> + DoubleEndedIterator + 'a {
         let byte = self.byte as u32;
-        self.line.clusters.iter().map(move |span| TextClusterSpan {
-            start: span.start + byte,
-            end: span.end + byte,
-            ..*span
-        })
+        self.line
+            .clusters
+            .iter()
+            .map(move |span| span.shifted(byte))
     }
 
     /// Visual x-intervals covered by a half-open byte range of the laid-out

@@ -236,7 +236,7 @@ fn multiline_transient_boxes_keep_first_suffix_grapheme_geometry() {
         .flat_map(|line| {
             line.clusters
                 .iter()
-                .filter(|c| c.start == 6 && c.end == 7)
+                .filter(|c| c.start == 6 && c.end() == 7)
                 .map(move |c| (c.left, c.right, line.top))
         })
         .collect();
@@ -254,7 +254,7 @@ fn multiline_transient_boxes_keep_first_suffix_grapheme_geometry() {
                 line.top,
                 line.clusters
                     .iter()
-                    .map(|c| (c.start, c.end, c.left, c.right))
+                    .map(|c| (c.start, c.end(), c.left, c.right))
                     .collect::<Vec<_>>()
             ))
             .collect::<Vec<_>>()

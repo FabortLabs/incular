@@ -37,5 +37,6 @@ fn cluster_spans_cost_no_more_than_glyphs() {
         size_of::<TextClusterSpan>(),
         size_of::<GlyphPosition>()
     );
+    assert_eq!(size_of::<TextClusterSpan>(), 16);
     assert!(size_of::<TextClusterSpan>() <= size_of::<GlyphPosition>());
 }

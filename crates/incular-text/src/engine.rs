@@ -64,23 +64,67 @@ pub struct TextIntrinsicWidths {
 /// they still own caret stops; selection ignores them.
 ///
 /// Byte offsets are `u32`, like [`GlyphPosition::cluster`]: a line keeps
-/// one span per cluster, and `usize` offsets made spans cost more than the
-/// glyphs they cover.
+/// one span per cluster, a document one per character.
 #[derive(Clone, Copy, Debug)]
 pub struct TextClusterSpan {
     pub start: u32,
-    pub end: u32,
+    /// The end offset, with [`Self::RTL`] set in a right-to-left run: a
+    /// separate flag would take four bytes of every span.
+    end_and_direction: u32,
     pub left: f32,
     pub right: f32,
-    /// Whether the cluster belongs to a right-to-left run.
-    pub rtl: bool,
 }
 
 impl TextClusterSpan {
+    const RTL: u32 = 1 << 31;
+
+    /// A cluster covering `source` between `left` and `right`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `source` ends at 2 GiB or beyond.
+    #[must_use]
+    pub const fn new(source: std::ops::Range<u32>, left: f32, right: f32, rtl: bool) -> Self {
+        assert!(source.end < Self::RTL, "text beyond 2 GiB");
+        Self {
+            start: source.start,
+            end_and_direction: if rtl {
+                source.end | Self::RTL
+            } else {
+                source.end
+            },
+            left,
+            right,
+        }
+    }
+
+    /// The end of the covered source bytes.
+    #[must_use]
+    pub const fn end(&self) -> u32 {
+        self.end_and_direction & !Self::RTL
+    }
+
+    /// Whether the cluster belongs to a right-to-left run.
+    #[must_use]
+    pub const fn is_rtl(&self) -> bool {
+        self.end_and_direction & Self::RTL != 0
+    }
+
+    /// The same cluster covering other source bytes.
+    #[must_use]
+    pub const fn with_source(&self, source: std::ops::Range<u32>) -> Self {
+        Self::new(source, self.left, self.right, self.is_rtl())
+    }
+
+    /// The same cluster in a text its own starts `bytes` into.
+    pub(crate) const fn shifted(&self, bytes: u32) -> Self {
+        self.with_source(self.start + bytes..self.end() + bytes)
+    }
+
     /// The covered source bytes.
     #[must_use]
     pub const fn range(&self) -> std::ops::Range<usize> {
-        self.start as usize..self.end as usize
+        self.start as usize..self.end() as usize
     }
 }
 
@@ -758,12 +802,12 @@ impl TextLayout {
         let first = positions.len();
         for cluster in line.clusters.iter() {
             let range = cluster.range();
-            let (left, right) = if cluster.rtl {
+            let (left, right) = if cluster.is_rtl() {
                 (range.end, range.start)
             } else {
                 (range.start, range.end)
             };
-            let (left_affinity, right_affinity) = if cluster.rtl {
+            let (left_affinity, right_affinity) = if cluster.is_rtl() {
                 (TextAffinity::Upstream, TextAffinity::Downstream)
             } else {
                 (TextAffinity::Downstream, TextAffinity::Upstream)
@@ -1997,13 +2041,7 @@ impl TextEngine {
                     clusters: line
                         .clusters
                         .iter()
-                        .map(|span| TextClusterSpan {
-                            start: span.start + byte_start as u32,
-                            end: span.end + byte_start as u32,
-                            left: span.left,
-                            right: span.right,
-                            rtl: span.rtl,
-                        })
+                        .map(|span| span.shifted(byte_start as u32))
                         .collect(),
                     width: line.width,
                     visible_advance: line.visible_advance,
@@ -2891,12 +2929,9 @@ impl TextEngine {
             let cluster_spans: Arc<[TextClusterSpan]> = clusters
                 .positions
                 .iter()
-                .map(|position| TextClusterSpan {
-                    start: position.range.start as u32,
-                    end: position.range.end as u32,
-                    left: position.left,
-                    right: position.right,
-                    rtl: position.rtl,
+                .map(|position| {
+                    let source = position.range.start as u32..position.range.end as u32;
+                    TextClusterSpan::new(source, position.left, position.right, position.rtl)
                 })
                 .collect();
             // The common one-run line has exactly the same positioned glyphs
@@ -3008,17 +3043,13 @@ impl TextEngine {
                         if matches!(character, '\u{200C}' | '\u{200D}') {
                             let end = span.start + offset as u32;
                             if start < end {
-                                visible.push(TextClusterSpan {
-                                    start,
-                                    end,
-                                    ..*span
-                                });
+                                visible.push(span.with_source(start..end));
                             }
                             start = end + character.len_utf8() as u32;
                         }
                     }
-                    if start < span.end {
-                        visible.push(TextClusterSpan { start, ..*span });
+                    if start < span.end() {
+                        visible.push(span.with_source(start..span.end()));
                     }
                 }
                 line.clusters = visible.into();
@@ -3327,7 +3358,7 @@ fn fitting_source_end(line: &TextLine, max_width: f32) -> usize {
             if width > max_width {
                 break;
             }
-            end = span.end as usize;
+            end = span.end() as usize;
         }
         end
     }

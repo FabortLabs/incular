@@ -42,7 +42,7 @@ fn assert_same_geometry(document: &impl TextGeometry, whole: &impl TextGeometry)
         );
         let spans = |line: TextLineRef<'_>| {
             line.clusters()
-                .map(|span| (span.start, span.end, span.left, span.right))
+                .map(|span| (span.start, span.end(), span.left, span.right))
                 .collect::<Vec<_>>()
         };
         assert_eq!(spans(left), spans(right));

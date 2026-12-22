@@ -17,13 +17,7 @@ fn synthetic_line(spans: &[(u32, u32, f32, f32)]) -> TextLine {
         glyphs: Arc::new([]),
         clusters: spans
             .iter()
-            .map(|(start, end, left, right)| TextClusterSpan {
-                start: *start,
-                end: *end,
-                left: *left,
-                right: *right,
-                rtl: false,
-            })
+            .map(|&(start, end, left, right)| TextClusterSpan::new(start..end, left, right, false))
             .collect(),
         width: 40.,
         visible_advance: 40.,
@@ -277,4 +271,16 @@ fn compaction_preserves_out_of_order_overlaps_and_disjoint_visual_ranges() {
         line.selection_spans(2, 7),
         vec![(0., 9.), (15., 27.), (36., 44.)],
     );
+}
+
+#[test]
+fn a_cluster_keeps_its_direction_and_source_apart() {
+    for rtl in [false, true] {
+        let cluster = TextClusterSpan::new(3..7, 1., 2., rtl);
+        assert_eq!((cluster.range(), cluster.end()), (3..7, 7));
+        assert_eq!(cluster.is_rtl(), rtl);
+        let moved = cluster.with_source(10..12);
+        assert_eq!((moved.range(), moved.is_rtl()), (10..12, rtl));
+        assert_eq!((moved.left, moved.right), (1., 2.));
+    }
 }

@@ -13,6 +13,12 @@ a version and date when publishing.
   use `context.moved_to(&place)`. `BuildContext::for_consumer` is gone; use
   `BuildContext::new`.
 
+- **Breaking (`incular-text`):** `TextClusterSpan` takes 16 bytes instead of
+  20, which every character of a document or code editor saves. Build one
+  with `TextClusterSpan::new(start..end, left, right, rtl)`, change its bytes
+  with `with_source`, and read `end()` and `is_rtl()` instead of the `end`
+  and `rtl` fields.
+
 - Repainting a label or other picture in a window that also holds a scrolled
   list or a moving layer now updates only that picture instead of walking the
   scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.

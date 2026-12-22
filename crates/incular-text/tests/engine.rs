@@ -582,8 +582,8 @@ mod document_contracts {
                 left.clusters
                     .iter()
                     .zip(right.clusters.iter())
-                    .all(|(a, b)| (a.start, a.end, a.left, a.right)
-                        == (b.start, b.end, b.left, b.right))
+                    .all(|(a, b)| (a.start, a.end(), a.left, a.right)
+                        == (b.start, b.end(), b.left, b.right))
             );
         }
     }
