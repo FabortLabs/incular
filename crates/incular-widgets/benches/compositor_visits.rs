@@ -43,6 +43,10 @@ fn bench(c: &mut Criterion) {
                 });
             });
         }
+        // Every frame first looks for controllers to tick, moving or not.
+        group.bench_function(format!("tick_idle/{count}"), |b| {
+            b.iter(|| tree.tick_animations(Instant::now()));
+        });
         // High-churn control: a row leaves or returns before every pass.
         if count > 1 {
             let mut full = true;

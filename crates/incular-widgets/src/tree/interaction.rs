@@ -5392,7 +5392,7 @@ impl WidgetTree {
 
     fn tick_controllers(&mut self, now: Instant) -> bool {
         // Idle frames allocate nothing: look for a controller with work first.
-        let busy = self.tracked.compositor_nodes.iter().any(|&element| {
+        let busy = self.tracked.animated_nodes.iter().any(|&element| {
             self.scroll_overscroll_animating(element)
                 || self
                     .grid_overscroll_indicators(element)
@@ -5438,7 +5438,7 @@ impl WidgetTree {
         // Reuse last frame's list. Taking it leaves a nested tick, if a
         // controller ever caused one, an empty list of its own.
         let mut tickers = std::mem::take(&mut self.ticker_scratch);
-        tickers.extend(self.tracked.compositor_nodes.iter().filter_map(|&element| {
+        tickers.extend(self.tracked.animated_nodes.iter().filter_map(|&element| {
             let render = self.elements.get(element.0)?.render;
             let node = self.renders.get(render.0)?;
             match node.object.kind() {
@@ -5516,7 +5516,7 @@ impl WidgetTree {
 
     fn tick_flow_controllers(&mut self, now: Instant) -> bool {
         let mut ticks = 0;
-        for &element in &self.tracked.compositor_nodes {
+        for &element in &self.tracked.animated_nodes {
             let Some(node) = self
                 .elements
                 .get(element.0)
@@ -5556,7 +5556,7 @@ impl WidgetTree {
     fn tick_sliver_viewports_before_layout(&mut self, now: Instant) -> bool {
         let mut viewports = self
             .tracked
-            .compositor_nodes
+            .animated_nodes
             .iter()
             .filter_map(|&element| {
                 let render = self.elements.get(element.0)?.render;

@@ -2682,6 +2682,9 @@ struct TrackedElements {
     /// render object for life, so only membership can change it.
     compositor_order: Vec<(RenderObjectId, ElementId)>,
     compositor_order_stale: bool,
+    /// The `compositor_nodes` that can have an animation to tick before
+    /// layout: usually a few among many transforms, clips and effects.
+    animated_nodes: BTreeSet<ElementId>,
     /// `CompositedTransformFollower` render objects, whose semantics follow
     /// a leader placed elsewhere in the tree.
     followers: BTreeSet<ElementId>,
@@ -2974,11 +2977,37 @@ impl TrackedElements {
         if (tracked ^ element.tracked) & Self::COMPOSITOR_NODE != 0 {
             self.compositor_order_stale = true;
         }
+        if tracked & Self::COMPOSITOR_NODE != 0 && Self::may_animate(render) {
+            self.animated_nodes.insert(id);
+        } else if (tracked | element.tracked) & Self::COMPOSITOR_NODE != 0 {
+            self.animated_nodes.remove(&id);
+        }
         // Re-filing a stateful builder may swap its revision cell.
         if (tracked | element.tracked) & Self::STATEFUL_LAYOUT_BUILDER != 0 {
             self.stateful_revisions_stale = true;
         }
         tracked
+    }
+
+    /// Whether a compositor node can tick an animation of its own. The kinds
+    /// that only place or paint what they are given never do.
+    fn may_animate(render: &RenderKind) -> bool {
+        !matches!(
+            render,
+            RenderKind::Translate { .. }
+                | RenderKind::Transform { .. }
+                | RenderKind::Scale { .. }
+                | RenderKind::Affine { .. }
+                | RenderKind::Rotation { .. }
+                | RenderKind::FittedBox { .. }
+                | RenderKind::Opacity { .. }
+                | RenderKind::Blur { .. }
+                | RenderKind::DropShadow { .. }
+                | RenderKind::ColorFiltered { .. }
+                | RenderKind::Blend { .. }
+                | RenderKind::ShaderMask { .. }
+                | RenderKind::BackdropFilter { .. }
+        )
     }
 
     /// Drops `id` from every index; `tracked` is its recorded membership.
@@ -3011,6 +3040,7 @@ impl TrackedElements {
             }
             if tracked & Self::COMPOSITOR_NODE != 0 {
                 self.compositor_order_stale = true;
+                self.animated_nodes.remove(&id);
             }
             // Includes both sources and listeners. Conservatively invalidate
             // for other indexed removals too; ordinary leaves are covered by
