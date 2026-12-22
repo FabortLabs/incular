@@ -1,6 +1,8 @@
-use incular_core::{Offset, Rect, Size};
+use incular_core::{Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use incular_rendering::{DisplayList, ImageSampling, LayerKind, LayerTree, PaintCommand};
+use incular_rendering::{
+    BlendMode, DisplayList, ImageSampling, LayerKind, LayerTree, PaintCommand,
+};
 use std::sync::Arc;
 
 #[test]
@@ -118,4 +120,47 @@ fn an_unshared_picture_is_repainted_in_place_between_empty_and_recorded() {
         first,
         "emptying and refilling an unshared recording keeps it in place"
     );
+}
+
+#[test]
+fn a_scene_knows_when_a_shared_picture_may_read_the_destination() {
+    let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(16., 16.));
+    let plain = |width: f32| {
+        let mut list = DisplayList::new();
+        list.push(PaintCommand::Rect {
+            rect: Rect::from_origin_size(Offset::ZERO, Size::new(width, 4.)),
+            color: incular_core::Color::BLACK,
+        });
+        list
+    };
+    let mut blended = DisplayList::new();
+    blended.push(PaintCommand::CanvasColor {
+        color: incular_core::Color::BLACK,
+        blend_mode: BlendMode::Multiply,
+    });
+    assert!(!plain(1.).may_read_destination());
+    assert!(blended.may_read_destination());
+
+    let mut tree = LayerTree::new();
+    let root = tree.create_transform(Transform::IDENTITY);
+    let first = tree.create_picture(plain(1.), bounds);
+    let second = tree.create_picture(plain(2.), bounds);
+    tree.set_children(root, vec![first, second]);
+    tree.set_root(root);
+    assert!(!tree.flatten().may_read_destination());
+
+    // A repaint with the same bounds may patch the published scene.
+    assert!(tree.update_picture_if_changed(second, &blended, bounds));
+    let scene = tree.flatten();
+    assert!(scene.may_read_destination());
+    assert!(scene.expanded().may_read_destination());
+
+    // A repaint elsewhere copies the picture along with its flag.
+    drop(scene);
+    let wider = Rect::from_origin_size(Offset::ZERO, Size::new(32., 16.));
+    assert!(tree.update_picture_if_changed(first, &plain(20.), wider));
+    assert!(tree.flatten().may_read_destination());
+
+    blended.clear();
+    assert!(!blended.may_read_destination());
 }

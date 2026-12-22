@@ -885,8 +885,9 @@ impl WgpuRenderer {
         // commands were already checked, including all nested pictures.
         // Reinstall the key only after the frame succeeds.
         let same_lowering = self.slots.key.take() == Some(lowered);
-        let promote_destination =
-            !same_lowering && commands_have_destination_blend(list.commands());
+        let promote_destination = !same_lowering
+            && list.may_read_destination()
+            && commands_have_destination_blend(list.commands());
         let (target_origin, target_width, target_height) =
             if promote_destination && self.background_color.alpha == 0 {
                 destination_composition_scope(list, scale, self.config.width, self.config.height)

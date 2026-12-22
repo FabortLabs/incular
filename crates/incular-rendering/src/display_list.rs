@@ -784,6 +784,8 @@ const PICTURE_COMMAND: u8 = 1 << 1;
 // Conservative: blanking command ranges may remove the last partition.
 const PARTITION_PUSH_COMMAND: u8 = 1 << 2;
 const PARTITION_INSIDE_PICTURE: u8 = 1 << 3;
+// Conservative: whether the mode or clip really reads it is for the renderer.
+const DESTINATION_COMMAND: u8 = 1 << 4;
 
 impl DisplayList {
     #[must_use]
@@ -917,6 +919,7 @@ impl DisplayList {
                 && !picture.list.same_commands(next)
             {
                 *picture = PictureRef::new(next.clone(), *id);
+                self.command_flags |= next.command_flags & DESTINATION_COMMAND;
                 changed = true;
             }
         }
@@ -1019,16 +1022,7 @@ impl DisplayList {
         commands.reserve_exact(total.saturating_sub(commands.len()));
     }
     pub fn push(&mut self, command: PaintCommand) {
-        match &command {
-            PaintCommand::LayerImage { .. } => self.command_flags |= LAYER_IMAGE_COMMAND,
-            PaintCommand::PushSurfacePartition { .. } => {
-                self.command_flags |= PARTITION_PUSH_COMMAND
-            }
-            PaintCommand::Picture { picture } => {
-                self.note_picture_commands(picture);
-            }
-            _ => {}
-        }
+        self.note_command(&command);
         let commands = self.commands_mut();
         if commands.len() == commands.capacity() {
             // Retained pictures usually hold one or two commands. Doubling
@@ -1059,27 +1053,40 @@ impl DisplayList {
             return true;
         }
         for command in commands {
-            match command {
-                PaintCommand::LayerImage { .. } => self.command_flags |= LAYER_IMAGE_COMMAND,
-                PaintCommand::PushSurfacePartition { .. } => {
-                    self.command_flags |= PARTITION_PUSH_COMMAND
-                }
-                PaintCommand::Picture { picture } => {
-                    self.note_picture_commands(picture);
-                }
-                _ => {}
-            }
+            self.note_command(command);
         }
         self.commands_mut().extend_from_slice(commands);
         true
     }
 
-    fn note_picture_commands(&mut self, picture: &PictureRef) {
-        let flags = picture.display_list().command_flags;
-        self.command_flags |= PICTURE_COMMAND | (flags & LAYER_IMAGE_COMMAND);
-        if flags & PARTITION_PUSH_COMMAND != 0 {
-            self.command_flags |= PARTITION_INSIDE_PICTURE;
-        }
+    fn note_command(&mut self, command: &PaintCommand) {
+        self.command_flags |= match command {
+            PaintCommand::LayerImage { .. } => LAYER_IMAGE_COMMAND,
+            PaintCommand::PushSurfacePartition { .. } => PARTITION_PUSH_COMMAND,
+            PaintCommand::PushBlend { .. }
+            | PaintCommand::CanvasColor { .. }
+            | PaintCommand::CanvasShader { .. }
+            | PaintCommand::PushBackdropFilter { .. } => DESTINATION_COMMAND,
+            PaintCommand::Picture { picture } => {
+                let flags = picture.list.command_flags;
+                let inside = if flags & PARTITION_PUSH_COMMAND != 0 {
+                    PARTITION_INSIDE_PICTURE
+                } else {
+                    0
+                };
+                PICTURE_COMMAND | inside | (flags & (LAYER_IMAGE_COMMAND | DESTINATION_COMMAND))
+            }
+            _ => 0,
+        };
+    }
+
+    /// Whether this list, or a picture it shares, holds a command that can
+    /// read what is already drawn: a blend group, a color or shader drawn
+    /// with a blend mode, or a backdrop filter. `false` is exact, so a
+    /// renderer need not look through the commands; `true` is conservative.
+    #[must_use]
+    pub fn may_read_destination(&self) -> bool {
+        self.command_flags & DESTINATION_COMMAND != 0
     }
 
     /// Whether this list shares any picture ([`PaintCommand::Picture`]).
