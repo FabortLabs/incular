@@ -2100,3 +2100,93 @@ fn reconnecting_an_installed_platform_menu_sends_nothing_until_it_changes() {
     );
     assert!(replacement.snapshot.borrow().is_some());
 }
+
+#[test]
+fn platform_menu_bindings_track_in_place_updates_nesting_and_removal() {
+    #[derive(Clone)]
+    struct PlainScope;
+    fn bar(label: &str, child: Widget) -> Widget {
+        PlatformMenuBar::new(
+            [PlatformMenu::with_items(
+                label,
+                [PlatformMenuItem::new("Open").id("open")],
+            )],
+            child,
+        )
+        .into()
+    }
+    let labels = |tree: &incular_widgets::internal::WidgetTree| {
+        tree.platform_menu_bindings()
+            .iter()
+            .map(|binding| {
+                // One delegate per binding: a delegate holds one owner.
+                let delegate = Rc::new(PlatformMenuState::default());
+                let _ = binding.connect(delegate.clone());
+                delegate
+                    .snapshot
+                    .borrow()
+                    .as_ref()
+                    .expect("connected binding installs its menus")
+                    .menus[0]
+                    .label
+                    .clone()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // An unrelated environment scope is not a menu.
+    let mut tree = incular_widgets::internal::WidgetTree::new();
+    let root = tree
+        .mount(Widget::environment_scope(
+            PlainScope,
+            SizedBox::shrink().into(),
+        ))
+        .expect("mount plain scope");
+    let layout = |tree: &mut incular_widgets::internal::WidgetTree| {
+        tree.layout(incular_config::Constraints::tight(Size::new(10., 10.)))
+            .expect("layout builds the retained children");
+    };
+    layout(&mut tree);
+    assert!(tree.platform_menu_bindings().is_empty());
+
+    // The same element turns into a menu bar in place, then gains a nested
+    // bar; bindings come outermost first.
+    tree.update(root, bar("Outer", SizedBox::shrink().into()))
+        .expect("update scope into a menu bar");
+    layout(&mut tree);
+    assert_eq!(labels(&tree), ["Outer"]);
+    tree.update(root, bar("Outer", bar("Inner", SizedBox::shrink().into())))
+        .expect("nest a second menu bar");
+    layout(&mut tree);
+    assert_eq!(labels(&tree), ["Outer", "Inner"]);
+
+    // An explicitly delegated bar is mounted but not auto-connected.
+    tree.update(
+        root,
+        bar(
+            "Outer",
+            PlatformMenuBar::with_delegate(
+                [PlatformMenu::with_items(
+                    "Inner",
+                    [PlatformMenuItem::new("Open")],
+                )],
+                SizedBox::shrink(),
+                Rc::new(NoopPlatformMenuDelegate),
+            )
+            .into(),
+        ),
+    )
+    .expect("switch the inner bar to an explicit delegate");
+    layout(&mut tree);
+    assert_eq!(labels(&tree), ["Outer"]);
+
+    // Turning the outer element back into a plain scope drops it and its
+    // nested bar.
+    tree.update(
+        root,
+        Widget::environment_scope(PlainScope, SizedBox::shrink().into()),
+    )
+    .expect("update menu bar into a plain scope");
+    layout(&mut tree);
+    assert!(tree.platform_menu_bindings().is_empty());
+}

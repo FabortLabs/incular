@@ -119,6 +119,10 @@ name = "hit_test"
 harness = false
 
 [[bench]]
+name = "platform_menu_scan"
+harness = false
+
+[[bench]]
 name = "scroll_allocations"
 harness = false
 
