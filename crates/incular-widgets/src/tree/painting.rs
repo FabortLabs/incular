@@ -1005,7 +1005,7 @@ impl WidgetTree {
                 root: self
                     .compositor
                     .create_transform(incular_core::Transform::IDENTITY),
-                popup_layers: std::collections::HashMap::new(),
+                popup_layers: FastHashMap::default(),
             })
         });
         let mut children = vec![self.render_live(root, "live view root").object.layers.root];

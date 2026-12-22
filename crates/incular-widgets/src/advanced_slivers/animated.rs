@@ -4,6 +4,7 @@ use crate::{
     SliverSafeArea, tree::Key,
 };
 use incular_config::Clip;
+use incular_core::fast_hash::FastHashMap;
 
 const DEFAULT_ANIMATION_DURATION: Duration = Duration::from_millis(300);
 const DEFAULT_ITEM_EXTENT: f32 = 48.0;
@@ -764,8 +765,8 @@ pub(crate) struct AnimatedCollectionRenderSliver {
     scale_list_extents: bool,
     entries: Vec<AnimatedItem>,
     index: MeasuredExtentIndex,
-    measured_extents: HashMap<u64, f32>,
-    positions_by_id: HashMap<u64, usize>,
+    measured_extents: FastHashMap<u64, f32>,
+    positions_by_id: FastHashMap<u64, usize>,
     structure_revision: u64,
     estimated_extent: f32,
 }
@@ -796,8 +797,8 @@ impl AnimatedCollectionRenderSliver {
             scale_list_extents,
             entries: Vec::new(),
             index: MeasuredExtentIndex::new(count, DEFAULT_ITEM_EXTENT),
-            measured_extents: HashMap::new(),
-            positions_by_id: HashMap::new(),
+            measured_extents: FastHashMap::default(),
+            positions_by_id: FastHashMap::default(),
             structure_revision: 0,
             estimated_extent: DEFAULT_ITEM_EXTENT,
         }

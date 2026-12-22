@@ -2133,38 +2133,38 @@ struct TickerVisit {
 #[derive(Default)]
 struct InputState {
     gesture_arena: GestureArena,
-    active_gestures: HashMap<GestureArenaKey, ActiveGesture>,
+    active_gestures: FastHashMap<GestureArenaKey, ActiveGesture>,
     editor_force_selections: Option<Rc<RefCell<Vec<EditorForceSelection>>>>,
-    active_trackpad_gestures: HashMap<GestureArenaKey, ActiveTrackpadGesture>,
-    active_pan_zoom: HashMap<GestureArenaKey, pan_zoom::ActivePanZoom>,
+    active_trackpad_gestures: FastHashMap<GestureArenaKey, ActiveTrackpadGesture>,
+    active_pan_zoom: FastHashMap<GestureArenaKey, pan_zoom::ActivePanZoom>,
     shared_drags: HashMap<
         (u64, ElementId, incular_gestures::DragAxis),
         incular_gestures::MonodragGestureRecognizer,
     >,
-    raw_recognizers: HashMap<ElementId, HashMap<TypeId, Box<dyn GestureRecognizer>>>,
+    raw_recognizers: FastHashMap<ElementId, FastHashMap<TypeId, Box<dyn GestureRecognizer>>>,
     layout_gesture_factories:
-        HashMap<ElementId, Vec<incular_gestures::ErasedGestureRecognizerFactory>>,
-    raw_gesture_streams: HashMap<GestureArenaKey, ActiveRawGesture>,
-    raw_pointer_routes: HashMap<GestureArenaKey, RawPointerRoute>,
+        FastHashMap<ElementId, Vec<incular_gestures::ErasedGestureRecognizerFactory>>,
+    raw_gesture_streams: FastHashMap<GestureArenaKey, ActiveRawGesture>,
+    raw_pointer_routes: FastHashMap<GestureArenaKey, RawPointerRoute>,
     /// Global and per-pointer observers, created only by explicit callers.
     pointer_router: OnceCell<incular_gestures::PointerRouter>,
     /// The previous raw position of each pointer, for Flutter's `delta`.
-    raw_pointer_positions: HashMap<GestureArenaKey, Offset>,
+    raw_pointer_positions: FastHashMap<GestureArenaKey, Offset>,
     /// The most recent hit-transform for each hovered annotation. Exits
     /// are delivered in its previous local coordinates, even after layout.
-    mouse_hover: HashMap<GestureArenaKey, Vec<MouseHoverEntry>>,
+    mouse_hover: FastHashMap<GestureArenaKey, Vec<MouseHoverEntry>>,
     /// An emptied hover list kept for the next move to fill.
     spare_mouse_hover: Vec<MouseHoverEntry>,
     hover_hit_revision: u64,
-    consumed_tap_pointers: HashSet<GestureArenaKey>,
-    pointer_captures: HashMap<GestureArenaKey, ElementId>,
-    active_drags: HashMap<GestureArenaKey, ActiveDrag>,
+    consumed_tap_pointers: FastHashSet<GestureArenaKey>,
+    pointer_captures: FastHashMap<GestureArenaKey, ElementId>,
+    active_drags: FastHashMap<GestureArenaKey, ActiveDrag>,
     active_external_drop: Option<ActiveExternalDrop>,
-    scale_gestures: HashMap<ElementId, ScaleGestureDetector>,
-    mounted_tap_contacts: HashMap<ElementId, MountedTapContacts>,
+    scale_gestures: FastHashMap<ElementId, ScaleGestureDetector>,
+    mounted_tap_contacts: FastHashMap<ElementId, MountedTapContacts>,
     /// First-tap records per widget, carried across presses for double taps.
-    tap_memories: HashMap<ElementId, Rc<Cell<incular_gestures::TapMemory>>>,
-    paragraph_tap_memories: HashMap<ElementId, HashMap<usize, ParagraphTapMemory>>,
+    tap_memories: FastHashMap<ElementId, Rc<Cell<incular_gestures::TapMemory>>>,
+    paragraph_tap_memories: FastHashMap<ElementId, FastHashMap<usize, ParagraphTapMemory>>,
     deferred_single_taps: Vec<DeferredSingleTap>,
     /// In-flight overlay thumb drag, if any. No manual `Drop` needed: the
     /// drag's activity token aborts silently when still current, matching
@@ -2177,7 +2177,7 @@ struct InputState {
     /// recognizer competes), so at most one entry per key. Entries leave
     /// on stream teardown, member loss, fling transfer, and unmount;
     /// tree drop aborts any remainder silently through the tokens.
-    scroll_brackets: HashMap<GestureArenaKey, ScrollBracket>,
+    scroll_brackets: FastHashMap<GestureArenaKey, ScrollBracket>,
     /// Scroll updates requesting blur, drained after retained input completes.
     keyboard_dismissals: Option<Rc<RefCell<Vec<ElementId>>>>,
     scroll_contact_groups: HashMap<(u64, u64), scroll_contacts::ScrollContactGroup>,
@@ -2426,10 +2426,12 @@ pub struct WidgetTree {
     inherited_consumers: FastHashMap<ConsumerId, (ElementId, InheritedDependencyKind)>,
     environment: RuntimeEnvironment,
     overlay_portal_leases: FastHashMap<ElementId, crate::navigation_scopes::PortalControllerLease>,
-    transient_placements:
-        HashMap<crate::transient::TransientSurfaceId, crate::transient::RetainedTransientPlacement>,
+    transient_placements: FastHashMap<
+        crate::transient::TransientSurfaceId,
+        crate::transient::RetainedTransientPlacement,
+    >,
     native_transient_bounds: Option<Rect>,
-    native_transient_presentations: HashSet<crate::transient::TransientSurfaceId>,
+    native_transient_presentations: FastHashSet<crate::transient::TransientSurfaceId>,
     /// Popup roots filled by a view or measured Overlay. The empty part of
     /// this surface never claims pointer hits.
     layout_overlay_popups: FastHashSet<RenderObjectId>,

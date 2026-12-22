@@ -2851,7 +2851,7 @@ impl WidgetTree {
                 next.push(self.mount_element(Some(parent), (*widget).clone())?);
             }
         }
-        let mut kept = std::collections::HashSet::new();
+        let mut kept = FastHashSet::default();
         for (position, id) in old_middle.iter().enumerate() {
             if !used[position] {
                 if departures == Departures::Retain && self.defer_exit(*id) {

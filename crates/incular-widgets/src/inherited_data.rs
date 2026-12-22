@@ -11,7 +11,9 @@ use std::{
     rc::Rc,
 };
 
-use incular_core::{ConsumerId, Key, KeyHandle, reactivity::DependencySource};
+use incular_core::{
+    ConsumerId, Key, KeyHandle, fast_hash::FastHashMap, reactivity::DependencySource,
+};
 
 use crate::tree::RetainedState;
 use crate::{BuildContext, Widget};
@@ -285,7 +287,7 @@ struct ModelDependent<A> {
 
 struct ModelCell<M: InheritedModelData> {
     model: RefCell<Option<Rc<M>>>,
-    dependents: RefCell<HashMap<ConsumerId, ModelDependent<M::Aspect>>>,
+    dependents: RefCell<FastHashMap<ConsumerId, ModelDependent<M::Aspect>>>,
     sweep_at: Cell<usize>,
 }
 
@@ -322,7 +324,7 @@ impl<M: InheritedModelData> ModelCell<M> {
         dependents.insert(id, ModelDependent { source, interest });
     }
 
-    fn sweep(&self, dependents: &mut HashMap<ConsumerId, ModelDependent<M::Aspect>>) {
+    fn sweep(&self, dependents: &mut FastHashMap<ConsumerId, ModelDependent<M::Aspect>>) {
         dependents.retain(|_, dependent| dependent.source.subscriber_count() != 0);
         self.sweep_at
             .set(Self::MIN_SWEEP.max(dependents.len().saturating_mul(2)));
@@ -420,7 +422,7 @@ impl<M: InheritedModelData> From<InheritedModel<M>> for Widget {
                 ModelState::<M>(Rc::new(ModelScope {
                     cell: ModelCell {
                         model: RefCell::new(None),
-                        dependents: RefCell::new(HashMap::new()),
+                        dependents: RefCell::default(),
                         sweep_at: Cell::new(ModelCell::<M>::MIN_SWEEP),
                     },
                 }))

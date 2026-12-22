@@ -3,6 +3,7 @@ use crate::scheduler_counters;
 use crate::tasks;
 use incular_config::RuntimeEnvironment;
 use incular_core::IdGenerator;
+use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use incular_widgets::internal::ElementId;
 #[cfg(feature = "devtools")]
 use incular_widgets::internal::InvalidationCause;
@@ -13,7 +14,7 @@ use std::any::{Any, TypeId};
 use std::cell::Cell;
 use std::{
     cell::RefCell,
-    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
+    collections::{VecDeque, hash_map::Entry},
     rc::{Rc, Weak},
     sync::atomic::Ordering,
 };
@@ -182,22 +183,22 @@ struct OwnedNodes {
 
 pub(crate) struct ReactiveQueue {
     pub(crate) root: ReactiveRootId,
-    pub(crate) queued: HashSet<ElementId>,
+    pub(crate) queued: FastHashSet<ElementId>,
     pub(crate) order: VecDeque<ElementId>,
-    pub(crate) queued_nodes: HashSet<ReactiveNodeId>,
+    pub(crate) queued_nodes: FastHashSet<ReactiveNodeId>,
     pub(crate) node_order: VecDeque<ReactiveNodeId>,
-    nodes: HashMap<ReactiveNodeId, RegisteredNode>,
+    nodes: FastHashMap<ReactiveNodeId, RegisteredNode>,
     /// Effects are disposed with their retained owner. Memos can be shared
     /// across elements and do not participate in this index.
-    owned_nodes: HashMap<ElementId, OwnedNodes>,
-    pub(crate) dependencies: HashMap<ElementId, Vec<TrackedDependency>>,
+    owned_nodes: FastHashMap<ElementId, OwnedNodes>,
+    pub(crate) dependencies: FastHashMap<ElementId, Vec<TrackedDependency>>,
     /// Focus-scope subscriptions registered by builders. Keeping the token in
     /// the same lifetime bucket as signal dependencies makes unmount and
     /// rebuild cleanup deterministic rather than leaking callbacks into a
     /// long-lived scope node.
-    pub(crate) focus_scopes: HashMap<ElementId, Vec<FocusScopeSubscription>>,
+    pub(crate) focus_scopes: FastHashMap<ElementId, Vec<FocusScopeSubscription>>,
     #[cfg(feature = "devtools")]
-    pub(crate) causes: HashMap<ElementId, Vec<InvalidationCause>>,
+    pub(crate) causes: FastHashMap<ElementId, Vec<InvalidationCause>>,
 }
 impl Drop for ReactiveQueue {
     fn drop(&mut self) {
@@ -209,16 +210,16 @@ impl ReactiveQueue {
     pub(crate) fn new() -> Rc<RefCell<Self>> {
         Rc::new(RefCell::new(Self {
             root: NEXT_REACTIVE_ROOT.next(),
-            queued: HashSet::new(),
+            queued: FastHashSet::default(),
             order: VecDeque::new(),
-            queued_nodes: HashSet::new(),
+            queued_nodes: FastHashSet::default(),
             node_order: VecDeque::new(),
-            nodes: HashMap::new(),
-            owned_nodes: HashMap::new(),
-            dependencies: HashMap::new(),
-            focus_scopes: HashMap::new(),
+            nodes: FastHashMap::default(),
+            owned_nodes: FastHashMap::default(),
+            dependencies: FastHashMap::default(),
+            focus_scopes: FastHashMap::default(),
             #[cfg(feature = "devtools")]
-            causes: HashMap::new(),
+            causes: FastHashMap::default(),
         }))
     }
 

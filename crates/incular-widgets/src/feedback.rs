@@ -2,11 +2,11 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     rc::{Rc, Weak},
 };
 
 use incular_config::TargetPlatform;
+use incular_core::fast_hash::FastHashMap;
 use incular_platform::{HapticFeedbackType, SemanticsEvent, SystemSound, SystemSoundType};
 use incular_semantics::SemanticNodeId;
 
@@ -16,7 +16,7 @@ use crate::{
 };
 
 #[derive(Default)]
-pub(crate) struct FeedbackTargets(RefCell<HashMap<ElementId, Weak<FeedbackTarget>>>);
+pub(crate) struct FeedbackTargets(RefCell<FastHashMap<ElementId, Weak<FeedbackTarget>>>);
 
 pub(crate) struct FeedbackTarget {
     mounted: Cell<bool>,

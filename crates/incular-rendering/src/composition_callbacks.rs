@@ -2,11 +2,11 @@
 
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
     rc::{Rc, Weak},
 };
 
 use crate::LayerId;
+use incular_core::fast_hash::FastHashMap;
 
 struct Callback {
     active: Cell<bool>,
@@ -72,14 +72,14 @@ impl FlutterCompositionCallbackRemover {
 #[derive(Default)]
 struct FlutterCallbacks {
     next_id: Cell<u64>,
-    entries: RefCell<HashMap<u64, Rc<Callback>>>,
+    entries: RefCell<FastHashMap<u64, Rc<Callback>>>,
 }
 
 #[derive(Default)]
 pub(crate) struct CompositionObservers {
-    entries: HashMap<LayerId, Vec<Weak<Callback>>>,
+    entries: FastHashMap<LayerId, Vec<Weak<Callback>>>,
     // Allocate the extra ownership table only for the explicit API.
-    flutter: HashMap<LayerId, Rc<FlutterCallbacks>>,
+    flutter: FastHashMap<LayerId, Rc<FlutterCallbacks>>,
 }
 
 impl CompositionObservers {

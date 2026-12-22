@@ -1,7 +1,5 @@
 //! Retained routing for raw pointer widgets.
 
-use std::collections::HashSet;
-
 use crate::gestures::HitTestBehavior;
 use incular_core::PointerPhase;
 use incular_gestures::{
@@ -777,7 +775,7 @@ impl WidgetTree {
         let next_types = factories
             .iter()
             .map(ErasedGestureRecognizerFactory::type_id)
-            .collect::<HashSet<_>>();
+            .collect::<FastHashSet<_>>();
         let streams_with_removed_recognizers = self
             .input
             .raw_gesture_streams
@@ -798,8 +796,8 @@ impl WidgetTree {
             .raw_recognizers
             .remove(&element)
             .unwrap_or_default();
-        let mut next = std::collections::HashMap::new();
-        let mut seen = HashSet::new();
+        let mut next = FastHashMap::default();
+        let mut seen = FastHashSet::default();
         for factory in factories {
             if !seen.insert(factory.type_id()) {
                 continue;
@@ -827,7 +825,7 @@ impl WidgetTree {
         &mut self,
         key: GestureArenaKey,
         element: ElementId,
-        next_types: &HashSet<std::any::TypeId>,
+        next_types: &FastHashSet<std::any::TypeId>,
     ) {
         let Some(active) = self.input.raw_gesture_streams.get_mut(&key) else {
             return;

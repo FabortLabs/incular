@@ -25,6 +25,7 @@ use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
 use incular_core::IdGenerator;
+use incular_core::fast_hash::FastHashMap;
 use incular_core::time::Instant;
 use incular_core::{
     Code, HardwareKeyOrigin, ImeEvent, InputEvent, KeyboardEvent, Offset, PRIMARY_POINTER_BUTTON,
@@ -388,10 +389,10 @@ pub struct Runtime {
     debug_deterministic_cursor: bool,
     #[cfg(debug_assertions)]
     debug_view_paint: crate::debug_view_paint::DebugViewPaint,
-    pub(crate) pending: HashMap<ElementId, Widget>,
+    pub(crate) pending: FastHashMap<ElementId, Widget>,
     pub(crate) order: VecDeque<ElementId>,
     pub(crate) reactive: Rc<RefCell<ReactiveQueue>>,
-    pub(crate) builders: HashMap<ElementId, Box<dyn FnMut() -> Widget>>,
+    pub(crate) builders: FastHashMap<ElementId, Box<dyn FnMut() -> Widget>>,
     pub(crate) handlers: HashMap<ActionId, Rc<dyn Fn()>>,
     /// Set when handlers were bound or elements unmounted, so the next
     /// prune scans the tree for live actions; otherwise none can be stale.
@@ -483,7 +484,7 @@ pub struct Runtime {
     caret_reveal_after_inset_growth: bool,
     ime_composition: Option<ImeCompositionOwner>,
     pub(crate) browser_text_input: bool,
-    pub(crate) text_histories: HashMap<ElementId, UndoHistoryController>,
+    pub(crate) text_histories: FastHashMap<ElementId, UndoHistoryController>,
     text_history_time: Option<Instant>,
     text_history_epoch: Option<(u64, u64)>,
     pub(crate) text_input_commands: VecDeque<TextInputCommand>,
@@ -493,7 +494,7 @@ pub struct Runtime {
     live_text_start: Option<Rc<LiveTextStart>>,
     process_text_actions: Vec<incular_platform::ProcessTextAction>,
     process_text_requests: Vec<incular_platform::ProcessTextRequest>,
-    pending_process_text: HashMap<u64, PendingProcessText>,
+    pending_process_text: FastHashMap<u64, PendingProcessText>,
     /// The style the app or an annotation asked for; `None` until one does.
     pub(crate) system_ui_overlay_style: Option<SystemUiOverlayStyle>,
     /// The style the host last received, so an unchanged style is not sent again.
@@ -562,7 +563,7 @@ pub struct Runtime {
     pub(crate) environment_generation: u64,
     pub(crate) environment_dependencies: Rc<Cell<EnvironmentFields>>,
     pub(crate) application_root: Option<ElementId>,
-    pub(crate) owner_scopes: HashMap<ElementId, TaskScope>,
+    pub(crate) owner_scopes: FastHashMap<ElementId, TaskScope>,
     pub(crate) window_id: Option<WindowId>,
     pub(crate) window_scope: TaskScope,
     pub(crate) window_manager: Option<WindowManager>,
@@ -808,10 +809,10 @@ impl Runtime {
             tree,
             pending_platform_menu_intents,
             system_sound,
-            pending: HashMap::new(),
+            pending: FastHashMap::default(),
             order: VecDeque::new(),
             reactive,
-            builders: HashMap::new(),
+            builders: FastHashMap::default(),
             handlers,
             handlers_stale: false,
             live_action_scratch: HashSet::new(),
@@ -885,7 +886,7 @@ impl Runtime {
             caret_reveal_after_inset_growth: false,
             ime_composition: None,
             browser_text_input: cfg!(target_arch = "wasm32"),
-            text_histories: HashMap::new(),
+            text_histories: FastHashMap::default(),
             text_history_time: None,
             text_history_epoch: None,
             text_input_commands: VecDeque::new(),
@@ -895,7 +896,7 @@ impl Runtime {
             live_text_start: None,
             process_text_actions: Vec::new(),
             process_text_requests: Vec::new(),
-            pending_process_text: HashMap::new(),
+            pending_process_text: FastHashMap::default(),
             system_ui_overlay_style: None,
             system_ui_overlay_style_applied: None,
             undo_manager_commands: VecDeque::new(),
@@ -954,7 +955,7 @@ impl Runtime {
             environment_generation: 0,
             environment_dependencies: Rc::new(Cell::new(EnvironmentFields::empty())),
             application_root: None,
-            owner_scopes: HashMap::new(),
+            owner_scopes: FastHashMap::default(),
             window_id,
             window_scope,
             window_manager,
@@ -5317,7 +5318,7 @@ impl Runtime {
 
     fn mounted_text_history<'histories>(
         tree: &WidgetTree,
-        histories: &'histories mut HashMap<ElementId, UndoHistoryController>,
+        histories: &'histories mut FastHashMap<ElementId, UndoHistoryController>,
         field: ElementId,
         clock: Instant,
         android: bool,

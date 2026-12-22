@@ -28,7 +28,7 @@ impl Default for WidgetTree {
 
 pub(super) struct DetachedOverlayCompositor {
     pub(super) root: incular_rendering::LayerId,
-    pub(super) popup_layers: HashMap<ElementId, (ElementId, incular_rendering::LayerId)>,
+    pub(super) popup_layers: FastHashMap<ElementId, (ElementId, incular_rendering::LayerId)>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -195,9 +195,9 @@ impl WidgetTree {
             inherited_consumers: FastHashMap::default(),
             environment,
             overlay_portal_leases: FastHashMap::default(),
-            transient_placements: HashMap::new(),
+            transient_placements: FastHashMap::default(),
             native_transient_bounds: None,
-            native_transient_presentations: HashSet::new(),
+            native_transient_presentations: FastHashSet::default(),
             layout_overlay_popups: FastHashSet::default(),
             projected_view_overlay_roots: FastHashSet::default(),
             view_space_overlay_roots: FastHashSet::default(),
@@ -581,7 +581,7 @@ impl WidgetTree {
         &mut self,
         ids: impl IntoIterator<Item = TransientSurfaceId>,
     ) -> bool {
-        let next = ids.into_iter().collect::<HashSet<_>>();
+        let next = ids.into_iter().collect::<FastHashSet<_>>();
         if self.native_transient_presentations == next {
             return false;
         }

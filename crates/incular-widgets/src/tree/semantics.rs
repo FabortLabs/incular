@@ -5006,7 +5006,7 @@ impl WidgetTree {
     #[doc(hidden)]
     pub fn semantic_inspector_geometry(
         &self,
-    ) -> std::collections::HashMap<SemanticNodeId, (Rect, CoreTransform)> {
+    ) -> FastHashMap<SemanticNodeId, (Rect, CoreTransform)> {
         self.semantic_ids
             .iter()
             .filter_map(|(&element, &id)| {

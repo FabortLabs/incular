@@ -6,13 +6,13 @@
 //! is stored only in the corresponding closed [`RenderFeatureState`] variant.
 
 use std::{
-    collections::HashMap,
     ops::{Deref, DerefMut},
     rc::Rc,
     sync::Arc,
 };
 
 use incular_config::Constraints;
+use incular_core::fast_hash::FastHashMap;
 use incular_core::{DirtyFlags, Offset, Size};
 use incular_text::{
     BoxHeightStyle, BoxWidthStyle, TextDocumentLayout, TextGeometry, TextLayout, TextPainterBox,
@@ -386,7 +386,7 @@ pub(crate) struct RenderTwoDimensionalState {
     pub(crate) layout: Option<TwoDimensionalViewportLayout<Widget>>,
     // Requests follow the mounted element rather than its current vicinity,
     // so a keyed reorder cannot give the request to another cell.
-    pub(crate) keep_alive: HashMap<ElementId, u8>,
+    pub(crate) keep_alive: FastHashMap<ElementId, u8>,
     restoration: Option<GridRestorationBinding>,
     pub(crate) descendant_restoration: Option<Rc<crate::navigation::RestorationEnvironment>>,
     pub(crate) scrollable_scope: Option<Rc<crate::TwoDimensionalScrollableState>>,

@@ -5,6 +5,7 @@ use crate::{
     tree::RetainedState,
 };
 use incular_core::ConsumerId;
+use incular_core::fast_hash::FastHashMap;
 use std::cell::{Cell, OnceCell};
 
 /// A disposable descendant keep-alive handle.
@@ -126,9 +127,9 @@ impl KeepAliveNotification {
 type KeepAliveChange = Rc<dyn Fn(bool)>;
 
 struct KeepAliveRegistryState {
-    clients: HashMap<u64, (KeepAliveHandle, u64)>,
+    clients: FastHashMap<u64, (KeepAliveHandle, u64)>,
     revision: u64,
-    watchers: HashMap<u64, KeepAliveChange>,
+    watchers: FastHashMap<u64, KeepAliveChange>,
 }
 
 impl KeepAliveRegistryState {
@@ -163,9 +164,9 @@ impl KeepAliveRegistry {
     pub fn new() -> Self {
         Self {
             state: Rc::new(RefCell::new(KeepAliveRegistryState {
-                clients: HashMap::new(),
+                clients: FastHashMap::default(),
                 revision: 0,
-                watchers: HashMap::new(),
+                watchers: FastHashMap::default(),
             })),
         }
     }
@@ -413,7 +414,7 @@ impl From<AutomaticKeepAlive> for Widget {
     }
 }
 
-type PendingKeepAlives = RefCell<HashMap<ConsumerId, bool>>;
+type PendingKeepAlives = RefCell<FastHashMap<ConsumerId, bool>>;
 
 /// One sparse queue per tree. Only a first acquisition or last release
 /// changes parent data; inactive rows do not participate in frame work.
@@ -425,7 +426,7 @@ impl AutomaticKeepAliveQueue {
         self.0.borrow().is_empty()
     }
 
-    pub(crate) fn take(&self) -> HashMap<ConsumerId, bool> {
+    pub(crate) fn take(&self) -> FastHashMap<ConsumerId, bool> {
         std::mem::take(&mut *self.0.borrow_mut())
     }
 

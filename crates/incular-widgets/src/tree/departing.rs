@@ -3,7 +3,8 @@
 //! semantics) until the exit settles, then leaves for real. Re-inserting its
 //! key mid-exit revives it.
 
-use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use incular_core::fast_hash::FastHashSet;
+use std::{cell::RefCell, rc::Rc};
 
 use super::{ElementId, FrameDelegate, WidgetKind, WidgetTree};
 
@@ -14,7 +15,7 @@ const SPINE_DEPTH: usize = 24;
 #[derive(Default)]
 pub(super) struct Departures {
     /// Removed elements whose exit is playing.
-    pub(super) active: HashSet<ElementId>,
+    pub(super) active: FastHashSet<ElementId>,
     /// Departures whose exit settled, drained before the next layout.
     pub(super) done: Rc<RefCell<Vec<ElementId>>>,
 }
@@ -96,7 +97,7 @@ impl WidgetTree {
     /// their previous positions.
     pub(super) fn place_departing(
         previous: &[ElementId],
-        kept: &HashSet<ElementId>,
+        kept: &FastHashSet<ElementId>,
         next: &mut Vec<ElementId>,
     ) {
         for (index, id) in previous.iter().enumerate() {

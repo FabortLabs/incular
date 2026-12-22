@@ -11,7 +11,7 @@ use std::collections::HashMap;
 #[derive(Default)]
 pub(super) struct SliverLayerScopes {
     layers: HashMap<(SliverLayerKey, usize), LayerId>,
-    listeners: HashMap<u64, Subscription>,
+    listeners: FastHashMap<u64, Subscription>,
 }
 
 impl SliverLayerScopes {

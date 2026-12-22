@@ -1937,10 +1937,10 @@ pub(super) struct AnimatedExtentRenderSliver {
     index: MeasuredExtentIndex,
     entries: Vec<AnimatedListEntrySnapshot>,
     spare_entries: Vec<AnimatedListEntrySnapshot>,
-    position_by_id: HashMap<u64, usize>,
+    position_by_id: FastHashMap<u64, usize>,
     positions: Vec<usize>,
-    base_extents: HashMap<u64, f32>,
-    widgets: HashMap<u64, (AnimatedItem, Widget)>,
+    base_extents: FastHashMap<u64, f32>,
+    widgets: FastHashMap<u64, (AnimatedItem, Widget)>,
     structure_revision: u64,
     estimated_extent: f32,
 }
@@ -1969,8 +1969,8 @@ impl AnimatedExtentRenderSliver {
             entries,
             spare_entries: Vec::new(),
             positions: Vec::new(),
-            base_extents: HashMap::new(),
-            widgets: HashMap::new(),
+            base_extents: FastHashMap::default(),
+            widgets: FastHashMap::default(),
             structure_revision: u64::MAX,
             estimated_extent: estimated_extent.max(1.),
         }
@@ -2033,7 +2033,7 @@ impl AnimatedExtentRenderSliver {
         if structure_revision != self.structure_revision {
             self.remap_keyed_rows(&next);
             self.index = MeasuredExtentIndex::new(next.len(), self.estimated_extent);
-            let live: std::collections::HashSet<u64> = next.iter().map(|entry| entry.id).collect();
+            let live: FastHashSet<u64> = next.iter().map(|entry| entry.id).collect();
             self.base_extents.retain(|id, _| live.contains(id));
             self.widgets.retain(|id, _| live.contains(id));
             self.position_by_id.clear();
