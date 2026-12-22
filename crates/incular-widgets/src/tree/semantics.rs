@@ -379,6 +379,18 @@ pub(super) struct SemanticVisit {
     sliver_window: Option<SemanticSliverWindow>,
 }
 
+/// How an element passes its walk on to its children. The rest of their
+/// [`SemanticVisit`] is the same whether or not the element has a node.
+struct ChildVisits {
+    parent: u32,
+    collection: Option<SemanticCollectionContext>,
+    inherited_tags: Option<Rc<ChildTagScope>>,
+    force_content: bool,
+    force_bounds: bool,
+    /// Enter only the children on the path to a mark.
+    only_marked: bool,
+}
+
 /// What the pass collected for one element.
 #[expect(
     clippy::large_enum_variant,
@@ -1797,8 +1809,11 @@ impl WidgetTree {
                     .position(|child| *child == element)
                     .map(|slot| (parent, slot))
             });
-        let cached_bounds = (sliver_window.is_some() || semantic_bounds_clip.is_some())
-            .then(|| self.semantic_bounds(render_id, world, child_world, needs_projection));
+        // A viewport can give its direct child an index, and so a node.
+        let transparent = direct_sliver.is_none() && never_has_semantic_node(entry);
+        let cached_bounds = (!transparent
+            && (sliver_window.is_some() || semantic_bounds_clip.is_some()))
+        .then(|| self.semantic_bounds(render_id, world, child_world, needs_projection));
         let mut outside_semantic_scope = false;
         if let Some(mut window) = sliver_window {
             let layout_box =
@@ -1937,7 +1952,7 @@ impl WidgetTree {
             && is_label_gesture_detector(entry.widget.kind()))
         .then(|| self.gesture_label(element))
         .flatten();
-        let own_text_merge = if joins_text_merge || outside_semantic_scope {
+        let own_text_merge = if transparent || joins_text_merge || outside_semantic_scope {
             SemanticTextMerge::None
         } else if let Some((gesture, label, _)) = gesture_label {
             SemanticTextMerge::GestureLabel { gesture, label }
@@ -2003,6 +2018,42 @@ impl WidgetTree {
         let joins_focus_annotation =
             merges_focus_labels && !self.focus_semantics_boundary(element, entry);
         let child_merges_focus_labels = focus_annotation.is_some() || joins_focus_annotation;
+        let visit_children = |work: &mut Vec<SemanticVisit>, visits: ChildVisits| {
+            work.extend(
+                self.semantic_children(element, entry)
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .filter(|&(_, &child)| !visits.only_marked || self.semantics_marked(child))
+                    .map(|(index, &child)| {
+                        // A sliver anchor's own children come first; the
+                        // grouped ones after them sit in the viewport's
+                        // space, beside the anchor.
+                        let own = index < entry.children.len();
+                        SemanticVisit {
+                            element: child,
+                            parent: visits.parent,
+                            collection: visits.collection,
+                            locale_scope,
+                            inherited_tags: visits.inherited_tags.clone(),
+                            force_content: visits.force_content,
+                            force_bounds: visits.force_bounds,
+                            subtree_focus_blocked: child_focus_blocked,
+                            parent_text_merge: child_text_merge,
+                            merges_focus_labels: child_merges_focus_labels,
+                            needs_projection: projected_children,
+                            viewport_clip: child_viewport_clip,
+                            semantic_bounds_clip: child_bounds_clip,
+                            sliver_window: if own {
+                                child_sliver_window
+                            } else {
+                                sliver_window
+                            },
+                            parent_world: if own { child_world } else { parent_world },
+                        }
+                    }),
+            );
+        };
         let retained = retained_id.is_some();
         if !scope.content && retained && !outside_semantic_scope {
             let next_tag_scope = ChildTagScope::for_children(None, entry, true);
@@ -2028,37 +2079,16 @@ impl WidgetTree {
                 // The node only lies on the path to a marked one: its bounds
                 // and its child list stand, and only its marked children
                 // are entered.
-                work.extend(
-                    self.semantic_children(element, entry)
-                        .iter()
-                        .enumerate()
-                        .rev()
-                        .filter(|&(_, &child)| self.semantics_marked(child))
-                        .map(|(index, &child)| SemanticVisit {
-                            element: child,
-                            parent: RETAINED_LIST,
-                            collection: None,
-                            locale_scope,
-                            inherited_tags: next_tag_scope.clone(),
-                            force_content: false,
-                            force_bounds: false,
-                            subtree_focus_blocked: child_focus_blocked,
-                            parent_text_merge: child_text_merge,
-                            merges_focus_labels: child_merges_focus_labels,
-                            needs_projection: projected_children,
-                            viewport_clip: child_viewport_clip,
-                            semantic_bounds_clip: child_bounds_clip,
-                            sliver_window: if index < entry.children.len() {
-                                child_sliver_window
-                            } else {
-                                sliver_window
-                            },
-                            parent_world: if index < entry.children.len() {
-                                child_world
-                            } else {
-                                parent_world
-                            },
-                        }),
+                visit_children(
+                    work,
+                    ChildVisits {
+                        parent: RETAINED_LIST,
+                        collection: None,
+                        inherited_tags: next_tag_scope,
+                        force_content: false,
+                        force_bounds: false,
+                        only_marked: true,
+                    },
                 );
                 return;
             }
@@ -2078,37 +2108,16 @@ impl WidgetTree {
                         || !semantic_clip_overlaps(clip, bounds)
                 }),
             });
-            let this_parent = (out.len() - 1) as u32;
-            work.extend(
-                self.semantic_children(element, entry)
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .map(|(index, &child)| SemanticVisit {
-                        element: child,
-                        parent: this_parent,
-                        collection: None,
-                        locale_scope,
-                        inherited_tags: next_tag_scope.clone(),
-                        force_content: regroups,
-                        force_bounds: scope.bounds_below || regroups,
-                        subtree_focus_blocked: child_focus_blocked,
-                        parent_text_merge: child_text_merge,
-                        merges_focus_labels: child_merges_focus_labels,
-                        needs_projection: projected_children,
-                        viewport_clip: child_viewport_clip,
-                        semantic_bounds_clip: child_bounds_clip,
-                        sliver_window: if index < entry.children.len() {
-                            child_sliver_window
-                        } else {
-                            sliver_window
-                        },
-                        parent_world: if index < entry.children.len() {
-                            child_world
-                        } else {
-                            parent_world
-                        },
-                    }),
+            visit_children(
+                work,
+                ChildVisits {
+                    parent: (out.len() - 1) as u32,
+                    collection: None,
+                    inherited_tags: next_tag_scope,
+                    force_content: regroups,
+                    force_bounds: scope.bounds_below || regroups,
+                    only_marked: false,
+                },
             );
             return;
         }
@@ -2162,6 +2171,22 @@ impl WidgetTree {
                 item_index,
                 set_size,
             });
+        }
+        if transparent && !retained {
+            visit_children(
+                work,
+                ChildVisits {
+                    parent: semantic_parent,
+                    collection,
+                    inherited_tags,
+                    force_content: scope.subtree_content,
+                    force_bounds: scope.bounds_below,
+                    only_marked: semantic_parent == RETAINED_LIST
+                        && !scope.subtree_content
+                        && !scope.bounds_below,
+                },
+            );
+            return;
         }
         let properties = entry.widget.semantic_properties();
         let (mut role, mut default_label, mut value, mut state, mut actions) = match entry
@@ -2918,45 +2943,21 @@ impl WidgetTree {
             role.is_some(),
         );
         let regroups = self.regroups_sliver_semantics(entry);
-        // Below a retained child list a clean child has nothing to lend.
-        let only_marked = this_parent == RETAINED_LIST
-            && !scope.subtree_content
-            && !scope.bounds_below
-            && !regroups;
-        work.extend(
-            self.semantic_children(element, entry)
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(|&(_, &child)| !only_marked || self.semantics_marked(child))
-                .map(|(index, &child)| SemanticVisit {
-                    element: child,
-                    parent: this_parent,
-                    collection: child_collection,
-                    locale_scope,
-                    inherited_tags: next_tag_scope.clone(),
-                    force_content: scope.subtree_content || regroups,
-                    force_bounds: scope.bounds_below || regroups,
-                    subtree_focus_blocked: child_focus_blocked,
-                    parent_text_merge: child_text_merge,
-                    merges_focus_labels: child_merges_focus_labels,
-                    needs_projection: projected_children,
-                    viewport_clip: child_viewport_clip,
-                    semantic_bounds_clip: child_bounds_clip,
-                    sliver_window: if index < entry.children.len() {
-                        child_sliver_window
-                    } else {
-                        sliver_window
-                    },
-                    // A sliver anchor's own children come first; the
-                    // grouped ones after them sit in the viewport's space,
-                    // beside the anchor.
-                    parent_world: if index < entry.children.len() {
-                        child_world
-                    } else {
-                        parent_world
-                    },
-                }),
+        visit_children(
+            work,
+            ChildVisits {
+                parent: this_parent,
+                collection: child_collection,
+                inherited_tags: next_tag_scope,
+                force_content: scope.subtree_content || regroups,
+                force_bounds: scope.bounds_below || regroups,
+                // Below a retained child list a clean child has nothing to
+                // lend.
+                only_marked: this_parent == RETAINED_LIST
+                    && !scope.subtree_content
+                    && !scope.bounds_below
+                    && !regroups,
+            },
         );
     }
 
@@ -6260,6 +6261,29 @@ fn keeps_explicit_child_nodes(entry: &Element) -> bool {
         .explicit
         .as_ref()
         .is_some_and(|explicit| explicit.state.explicit_child_nodes)
+}
+
+/// Whether `entry` only lays out or paints its children, so it can have no
+/// node wherever it is and whatever is below it. Most elements are such
+/// wrappers. The kinds are those `collect_semantics_inner` gives a role
+/// without semantic properties, or lets merge what is below them.
+fn never_has_semantic_node(entry: &Element) -> bool {
+    !entry.widget.has_semantic_properties()
+        && !matches!(
+            entry.widget.kind(),
+            WidgetKind::Button(_)
+                | WidgetKind::Gesture { .. }
+                | WidgetKind::IndexedSemantics { .. }
+                | WidgetKind::ListWheelScrollView { .. }
+                | WidgetKind::RawInput { .. }
+                | WidgetKind::Scroll { .. }
+                | WidgetKind::SelectableText { .. }
+                | WidgetKind::SliverViewport { .. }
+                | WidgetKind::Table { .. }
+                | WidgetKind::Text { .. }
+                | WidgetKind::TextField(_)
+                | WidgetKind::TwoDimensionalScrollView { .. }
+        )
 }
 
 fn absorbs_descendant_semantics(entry: &Element) -> bool {

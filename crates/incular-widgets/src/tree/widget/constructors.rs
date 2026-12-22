@@ -273,6 +273,12 @@ impl Widget {
             .unwrap_or(SemanticProperties::EMPTY)
     }
 
+    /// Whether any semantic or focus metadata was ever set on this widget.
+    #[must_use]
+    pub(crate) fn has_semantic_properties(&self) -> bool {
+        self.node().semantics.is_some()
+    }
+
     /// Whether both descriptors carry equal semantic and focus metadata.
     ///
     /// Most descriptors set none, and two absent or shared records are equal
