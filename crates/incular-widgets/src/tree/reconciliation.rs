@@ -1311,6 +1311,13 @@ impl WidgetTree {
                             .children
                             .push(id);
                     }
+                    if !children.is_empty() {
+                        // Growing by one push at a time would start at four
+                        // places, and most elements have a single child.
+                        self.element_live_mut(id, "mounted element must remain live")
+                            .children
+                            .reserve_exact(children.len());
+                    }
                     work.push(MountWork::Finish(id));
                     work.extend(children.drain(..).rev().map(|widget| MountWork::Create {
                         parent: Some(id),
@@ -6031,7 +6038,9 @@ impl WidgetTree {
             let changed = node.children != render_children;
             if changed {
                 previous_children.clone_from(&node.children);
-                node.children.clone_from(&render_children);
+                node.children.clear();
+                node.children.reserve_exact(render_children.len());
+                node.children.extend_from_slice(&render_children);
                 if let crate::render_object::RenderFeatureState::Flow(order) =
                     &mut node.object.feature
                 {
