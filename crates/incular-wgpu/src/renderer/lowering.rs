@@ -3971,6 +3971,7 @@ impl WgpuRenderer {
         // Clip-only command streams (or an effect around no child) have no
         // pixels to isolate: allocate no target and submit no pass for them.
         if !keep_transparent && !batches_have_content(&batches) {
+            crate::batch_vecs::recycle(batches);
             return Ok(false);
         }
         if let Some((mask, placement)) = mask {
@@ -4021,8 +4022,9 @@ impl WgpuRenderer {
             .counters
             .offscreen_peak_cached_bytes
             .max(self.counters.offscreen_cached_bytes);
-        self.render_cached_batches(&batches, scale, width, height, layer)?;
-        Ok(true)
+        let rendered = self.render_cached_batches(&batches, scale, width, height, layer);
+        crate::batch_vecs::recycle(batches);
+        rendered.map(|()| true)
     }
 }
 
