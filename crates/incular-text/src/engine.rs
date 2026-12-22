@@ -1216,9 +1216,10 @@ pub struct TextEngine {
     placeholders: Vec<TextPlaceholder>,
 }
 
-/// The longest text whose shaping buffers an engine keeps for the next
-/// paragraph.
-const RECYCLED_SHAPE_BYTES: usize = 4096;
+/// The longest text shaped into the engine's own buffers. Growing them costs
+/// a label more than copying a shape that is retained; for longer text it is
+/// the other way round, and it moves its own buffers into the pool.
+const RECYCLED_SHAPE_BYTES: usize = 256;
 
 /// Compositions retained for carrying paragraphs into the next edit: a few
 /// fields or editor groups can be edited alternately.
@@ -1632,7 +1633,7 @@ impl TextEngine {
             widths
         } else {
             self.placeholders.extend_from_slice(placeholders);
-            let mut layout = std::mem::take(&mut self.shape_buffers);
+            let mut layout = self.take_shape_buffers(text);
             self.shape_paragraph(
                 &mut layout,
                 text,
@@ -1643,17 +1644,8 @@ impl TextEngine {
                 None,
             );
             self.placeholders.clear();
-            if let Some(key) = key {
-                self.shaped.put(
-                    key,
-                    ShapedParagraph {
-                        layout: layout.clone(),
-                        natural_width: None,
-                    },
-                );
-            }
             let widths = layout.calculate_content_widths();
-            self.recycle_shape(layout, text);
+            self.retire_shape(key, layout, None, text);
             widths
         };
         TextIntrinsicWidths {
@@ -2438,7 +2430,7 @@ impl TextEngine {
             .collect();
         let mut candidate = String::with_capacity(end + marker.len());
         let mut shaped = if retain_shaping {
-            std::mem::take(&mut self.shape_buffers)
+            self.take_shape_buffers(text)
         } else {
             Layout::new()
         };
@@ -2473,7 +2465,7 @@ impl TextEngine {
                 let layout =
                     self.finish_layout(&shaped, &candidate, style, options, &clipped_runs, limit);
                 if retain_shaping {
-                    self.recycle_shape(shaped, &candidate);
+                    self.retire_shape(None, shaped, None, text);
                 }
                 return TextLayout {
                     overflowed: true,
@@ -2501,16 +2493,50 @@ impl TextEngine {
         }
     }
 
-    /// Keeps a shaped paragraph's buffers for the next one. A label is shaped
-    /// only to be translated, and Parley fills about a dozen vectors on the
-    /// way. A retained shape is a copy of them, without their spare capacity.
+    /// The buffers to shape `text` into; see [`Self::retire_shape`].
+    fn take_shape_buffers(&mut self, text: &str) -> Layout<()> {
+        if text.len() <= RECYCLED_SHAPE_BYTES {
+            std::mem::take(&mut self.shape_buffers)
+        } else {
+            Layout::new()
+        }
+    }
+
+    /// Retains the shape of `text` under `key`, if any, and the buffers it is
+    /// in for the next label: that is shaped only to be translated, and Parley
+    /// fills about a dozen vectors on the way.
     ///
     /// The buffers still hold the glyphs of `text`, so a transient secret
     /// must not end up here.
-    fn recycle_shape(&mut self, layout: Layout<()>, text: &str) {
-        if text.len() <= RECYCLED_SHAPE_BYTES {
-            self.shape_buffers = layout;
+    fn retire_shape(
+        &mut self,
+        key: Option<LayoutKey<'_>>,
+        layout: Layout<()>,
+        natural_width: Option<f32>,
+        text: &str,
+    ) {
+        if text.len() > RECYCLED_SHAPE_BYTES {
+            if let Some(key) = key {
+                self.shaped.put(
+                    key,
+                    ShapedParagraph {
+                        layout,
+                        natural_width,
+                    },
+                );
+            }
+            return;
         }
+        if let Some(key) = key {
+            self.shaped.put(
+                key,
+                ShapedParagraph {
+                    layout: layout.clone(),
+                    natural_width,
+                },
+            );
+        }
+        self.shape_buffers = layout;
     }
 
     /// Shapes `text` into an unbroken Parley layout, replacing `layout`.
@@ -2645,7 +2671,7 @@ impl TextEngine {
             (shaped.layout, shaped.natural_width)
         } else {
             let mut layout = if retain_shaping {
-                std::mem::take(&mut self.shape_buffers)
+                self.take_shape_buffers(text)
             } else {
                 Layout::new()
             };
@@ -2683,20 +2709,18 @@ impl TextEngine {
                     .fold(0., f32::max)
             }
         };
-        let retained = |layout| ShapedParagraph {
-            layout,
-            natural_width: Some(translated.natural_width),
-        };
-        match shaping_key.filter(|_| several) {
-            Some(key) if !fresh => self.shaped.put(key, retained(layout)),
-            key => {
-                if let Some(key) = key {
-                    self.shaped.put(key, retained(layout.clone()));
-                }
-                if fresh && retain_shaping {
-                    self.recycle_shape(layout, text);
-                }
-            }
+        let natural_width = Some(translated.natural_width);
+        let key = shaping_key.filter(|_| several);
+        if fresh && retain_shaping {
+            self.retire_shape(key, layout, natural_width, text);
+        } else if let Some(key) = key {
+            self.shaped.put(
+                key,
+                ShapedParagraph {
+                    layout,
+                    natural_width,
+                },
+            );
         }
         translated
     }
