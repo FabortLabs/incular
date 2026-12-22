@@ -69,7 +69,18 @@ a version and date when publishing.
 - Widgets that blend with what is below them copy only the area they cover
   before drawing, not the whole window.
 
-- Native D3D11 records only the state that a draw changes.
+- Native D3D11 records only the state that a draw changes, and binds a
+  sampler only when it is another one.
+
+- Rows of a lazy list mount with fewer allocations and keep less memory, and
+  rows that scroll in or out below a `NotificationListener` no longer renew
+  every scroll subscription.
+
+- Grayscale images decode into one buffer instead of two, and text in one
+  instance of a variable font shares the instance's axis location.
+
+- `FontHandle::face_index` is no longer a `const fn`; font handles share
+  their face and take half the memory.
 
 - `SemanticsTree::exported_since` and `MobileAccessibilityUpdate::nodes_and_moves`
   let an accessibility adapter skip changes no platform receives and tell
