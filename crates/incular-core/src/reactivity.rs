@@ -79,6 +79,19 @@ struct ObserverGroup {
 }
 
 impl ObserverGroup {
+    fn push(&mut self, id: u64, observer: Weak<dyn Observe>) {
+        debug_assert!(self.entries.last().is_none_or(|(last, _)| *last < id));
+        // A source every element reads (a theme, the text direction) keeps
+        // its list for as long as the window lives. Doubling would leave up
+        // to half of it empty.
+        let capacity = self.entries.capacity();
+        if self.entries.len() == capacity && capacity >= 64 {
+            self.entries.reserve_exact(capacity / 4);
+        }
+        self.entries.push((id, Some(observer)));
+        self.live += 1;
+    }
+
     fn remove(&mut self, id: u64) {
         let Ok(index) = self.entries.binary_search_by_key(&id, |(id, _)| *id) else {
             return;
@@ -112,9 +125,7 @@ impl Observers {
                 })));
             }
             Self::Indexed(Some(group)) => {
-                debug_assert!(group.entries.last().is_none_or(|(last, _)| *last < id));
-                group.entries.push((id, Some(observer)));
-                group.live += 1;
+                group.push(id, observer);
             }
         }
     }
