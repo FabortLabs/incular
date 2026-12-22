@@ -339,10 +339,48 @@ impl ChildTagScope {
     }
 }
 
-/// One element waiting to be visited by the semantics pass.
+/// The elements waiting to be visited by the semantics pass, last first.
+#[derive(Default)]
+pub(super) struct SemanticVisits {
+    /// Each element with the index of its context.
+    pending: Vec<(ElementId, u32)>,
+    contexts: Vec<VisitContext>,
+}
+
+impl SemanticVisits {
+    fn clear(&mut self) {
+        self.pending.clear();
+        self.contexts.clear();
+    }
+
+    fn push(&mut self, element: ElementId, context: VisitContext) {
+        self.pending.push((element, self.contexts.len() as u32));
+        self.contexts.push(context);
+    }
+
+    /// Queues children that share `context`, in reverse of `children`.
+    fn push_all(&mut self, children: impl Iterator<Item = ElementId>, context: VisitContext) {
+        let queued = self.pending.len();
+        let index = self.contexts.len() as u32;
+        self.pending.extend(children.map(|child| (child, index)));
+        if self.pending.len() != queued {
+            self.contexts.push(context);
+        }
+    }
+
+    /// Takes the last queued element. Contexts above its own belonged to
+    /// elements that were queued after it and are done.
+    fn pop(&mut self) -> Option<(ElementId, &VisitContext)> {
+        let (element, context) = self.pending.pop()?;
+        self.contexts.truncate(context as usize + 1);
+        Some((element, &self.contexts[context as usize]))
+    }
+}
+
+/// What an element's walk passes on to the elements it queues. Siblings
+/// share one, so queueing a child copies only its id.
 #[derive(Clone)]
-pub(super) struct SemanticVisit {
-    element: ElementId,
+struct VisitContext {
     /// Index in `builds` of the nearest collected semantic ancestor, or
     /// `TOP_LEVEL`.
     parent: u32,
@@ -380,7 +418,7 @@ pub(super) struct SemanticVisit {
 }
 
 /// How an element passes its walk on to its children. The rest of their
-/// [`SemanticVisit`] is the same whether or not the element has a node.
+/// [`VisitContext`] is the same whether or not the element has a node.
 struct ChildVisits {
     parent: u32,
     collection: Option<SemanticCollectionContext>,
@@ -549,7 +587,7 @@ impl AttachedNodes {
 /// allocates only for those nodes.
 #[derive(Default)]
 pub(super) struct SemanticsScratch {
-    visits: Vec<SemanticVisit>,
+    visits: SemanticVisits,
     builds: Vec<Collected>,
     /// Child ids of the node being written.
     child_ids: Vec<SemanticNodeId>,
@@ -602,8 +640,8 @@ impl SemanticsScratch {
         if self.builds.capacity() > keep * 2 {
             self.builds.shrink_to(keep);
         }
-        if self.visits.capacity() > keep * 2 {
-            self.visits.shrink_to(keep);
+        if self.visits.pending.capacity() > keep * 2 {
+            self.visits.pending.shrink_to(keep);
         }
     }
 }
@@ -1014,23 +1052,25 @@ impl WidgetTree {
                 ancestor = widget.parent;
             }
             if !excluded {
-                visits.push(SemanticVisit {
-                    element: entry.popup,
-                    parent: TOP_LEVEL,
-                    collection: None,
-                    locale_scope: None,
-                    inherited_tags: None,
-                    force_content: true,
-                    force_bounds: true,
-                    subtree_focus_blocked: false,
-                    parent_text_merge: SemanticTextMerge::None,
-                    merges_focus_labels: false,
-                    parent_world: entry.parent_world,
-                    needs_projection: false,
-                    viewport_clip: None,
-                    semantic_bounds_clip: None,
-                    sliver_window: None,
-                });
+                visits.push(
+                    entry.popup,
+                    VisitContext {
+                        parent: TOP_LEVEL,
+                        collection: None,
+                        locale_scope: None,
+                        inherited_tags: None,
+                        force_content: true,
+                        force_bounds: true,
+                        subtree_focus_blocked: false,
+                        parent_text_merge: SemanticTextMerge::None,
+                        merges_focus_labels: false,
+                        parent_world: entry.parent_world,
+                        needs_projection: false,
+                        viewport_clip: None,
+                        semantic_bounds_clip: None,
+                        sliver_window: None,
+                    },
+                );
             }
         }
         // Layout-only ancestors give the graph no root node, so the top-level
@@ -1045,37 +1085,38 @@ impl WidgetTree {
                 "semantic root render must remain live",
             )
             .semantics_dirty;
-        *top_level_retained = !full && visits.is_empty() && !root_dirty.any_content();
-        visits.push(SemanticVisit {
-            element: root,
-            parent: if *top_level_retained {
-                RETAINED_LIST
-            } else {
-                TOP_LEVEL
+        *top_level_retained = !full && visits.pending.is_empty() && !root_dirty.any_content();
+        visits.push(
+            root,
+            VisitContext {
+                parent: if *top_level_retained {
+                    RETAINED_LIST
+                } else {
+                    TOP_LEVEL
+                },
+                collection: None,
+                locale_scope: None,
+                inherited_tags: None,
+                force_content: full,
+                force_bounds: full,
+                subtree_focus_blocked: false,
+                parent_text_merge: SemanticTextMerge::None,
+                merges_focus_labels: false,
+                parent_world: CoreTransform::IDENTITY,
+                needs_projection: false,
+                viewport_clip: None,
+                semantic_bounds_clip: None,
+                sliver_window: None,
             },
-            collection: None,
-            locale_scope: None,
-            inherited_tags: None,
-            force_content: full,
-            force_bounds: full,
-            subtree_focus_blocked: false,
-            parent_text_merge: SemanticTextMerge::None,
-            merges_focus_labels: false,
-            parent_world: CoreTransform::IDENTITY,
-            needs_projection: false,
-            viewport_clip: None,
-            semantic_bounds_clip: None,
-            sliver_window: None,
-        });
+        );
         // Set when a node below a retained child list turns out to have
         // appeared or disappeared. Marks never announce that (see
         // `SemanticsDirty::is_content_scope`), so it is only a guard: the
         // graph is then collected whole instead of being left inconsistent.
         let mut inconsistent = false;
-        while let Some(visit) = visits.pop() {
+        while let Some((element, visit)) = visits.pop() {
             self.diagnostics.semantics_visits += 1;
-            let entry =
-                self.element_live(visit.element, "semantic traversal element must remain live");
+            let entry = self.element_live(element, "semantic traversal element must remain live");
             if !visit.force_content
                 && !visit.force_bounds
                 && !self
@@ -1083,7 +1124,7 @@ impl WidgetTree {
                     .subtree_needs_semantics
             {
                 if visit.parent != RETAINED_LIST {
-                    self.retained_semantic_edges(visit.element, visit.parent, edges, retained);
+                    self.retained_semantic_edges(element, visit.parent, edges, retained);
                 }
                 continue;
             }
@@ -1095,11 +1136,7 @@ impl WidgetTree {
                     .render_live(render, "semantic render must remain live")
                     .semantics_dirty
                     .has_descendant_content()
-                && self.shares_descendant_content(
-                    visit.element,
-                    entry,
-                    visit.subtree_focus_blocked,
-                );
+                && self.shares_descendant_content(element, entry, visit.subtree_focus_blocked);
             let merges_inline = entry.widget.semantic_properties().merge_inline_paragraph;
             let node = self.render_live_mut(render, "semantic render must remain live");
             let dirty = node.semantics_dirty;
@@ -1118,7 +1155,7 @@ impl WidgetTree {
                 moved: dirty.bounds_below(),
                 clean_below: !dirty.has_descendant_bounds() && !dirty.has_descendant_content(),
             };
-            self.collect_semantics_inner(visit, scope, builds, edges, visits, &mut inconsistent);
+            self.collect_semantics_inner(element, scope, builds, edges, visits, &mut inconsistent);
         }
         if inconsistent && !full {
             debug_assert!(
@@ -1775,23 +1812,24 @@ impl WidgetTree {
         }
     }
 
-    /// Collects `visit.element`'s semantic node, if any, and queues its
+    /// Collects the semantic node, if any, of `element`, which was just taken
+    /// from `work`, and queues its
     /// semantic children in reverse so they pop in logical order.
     fn collect_semantics_inner(
         &self,
-        visit: SemanticVisit,
+        element: ElementId,
         scope: VisitScope,
         out: &mut Vec<Collected>,
         edges: &mut Vec<(u32, u32, ElementId)>,
-        work: &mut Vec<SemanticVisit>,
+        work: &mut SemanticVisits,
         inconsistent: &mut bool,
     ) {
-        let SemanticVisit {
-            element,
+        let context = work.contexts.last().expect("the visit has a context");
+        let inherited_tags = context.inherited_tags.clone();
+        let VisitContext {
             parent: semantic_parent,
             collection,
             locale_scope,
-            inherited_tags,
             parent_world,
             needs_projection,
             subtree_focus_blocked,
@@ -1801,7 +1839,7 @@ impl WidgetTree {
             mut semantic_bounds_clip,
             mut sliver_window,
             ..
-        } = visit;
+        } = *context;
         let _node_guard = self.guard_element(FramePhase::Semantics, element);
         let entry = self.element_live(element, "semantic traversal element must remain live");
         if self.semantics_hidden(entry) {
@@ -2097,41 +2135,42 @@ impl WidgetTree {
         let joins_focus_annotation =
             merges_focus_labels && !self.focus_semantics_boundary(element, entry);
         let child_merges_focus_labels = focus_annotation.is_some() || joins_focus_annotation;
-        let visit_children = |work: &mut Vec<SemanticVisit>, visits: ChildVisits| {
-            work.extend(
-                self.semantic_children(element, entry)
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .filter(|&(_, &child)| !visits.only_marked || self.semantics_marked(child))
-                    .map(|(index, &child)| {
-                        // A sliver anchor's own children come first; the
-                        // grouped ones after them sit in the viewport's
-                        // space, beside the anchor.
-                        let own = index < entry.children.len();
-                        SemanticVisit {
-                            element: child,
-                            parent: visits.parent,
-                            collection: visits.collection,
-                            locale_scope,
-                            inherited_tags: visits.inherited_tags.clone(),
-                            force_content: visits.force_content,
-                            force_bounds: visits.force_bounds,
-                            subtree_focus_blocked: child_focus_blocked,
-                            parent_text_merge: child_text_merge,
-                            merges_focus_labels: child_merges_focus_labels,
-                            needs_projection: projected_children,
-                            viewport_clip: child_viewport_clip,
-                            semantic_bounds_clip: child_bounds_clip,
-                            sliver_window: if own {
-                                child_sliver_window
-                            } else {
-                                sliver_window
-                            },
-                            parent_world: if own { child_world } else { parent_world },
-                        }
-                    }),
-            );
+        let visit_children = |work: &mut SemanticVisits, visits: ChildVisits| {
+            let children = self.semantic_children(element, entry);
+            if children.is_empty() {
+                return;
+            }
+            // A sliver anchor's own children come first; the grouped ones
+            // after them sit in the viewport's space, beside the anchor.
+            let (own, grouped) = children.split_at(children.len().min(entry.children.len()));
+            let entered = |child: &ElementId| !visits.only_marked || self.semantics_marked(*child);
+            let context = VisitContext {
+                parent: visits.parent,
+                collection: visits.collection,
+                locale_scope,
+                inherited_tags: visits.inherited_tags,
+                force_content: visits.force_content,
+                force_bounds: visits.force_bounds,
+                subtree_focus_blocked: child_focus_blocked,
+                parent_text_merge: child_text_merge,
+                merges_focus_labels: child_merges_focus_labels,
+                needs_projection: projected_children,
+                viewport_clip: child_viewport_clip,
+                semantic_bounds_clip: child_bounds_clip,
+                sliver_window: child_sliver_window,
+                parent_world: child_world,
+            };
+            if !grouped.is_empty() {
+                work.push_all(
+                    grouped.iter().rev().copied().filter(entered),
+                    VisitContext {
+                        sliver_window,
+                        parent_world,
+                        ..context.clone()
+                    },
+                );
+            }
+            work.push_all(own.iter().rev().copied().filter(entered), context);
         };
         let retained = retained_id.is_some();
         // Being placed or scrolled anew carries the children along, but a new
