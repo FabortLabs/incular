@@ -2390,12 +2390,7 @@ pub struct WidgetTree {
     composited_layer_updates: FastHashSet<RenderObjectId>,
     /// Visit list of `update_compositor`, kept so a frame does not allocate
     /// one entry per compositor-driven node.
-    compositor_scratch: Vec<(
-        RenderObjectId,
-        ElementId,
-        Rc<RenderKind>,
-        crate::render_object::RenderLayers,
-    )>,
+    compositor_scratch: Vec<(RenderObjectId, ElementId)>,
     /// Animation tickers `tick_controllers` advances, kept so an animation
     /// frame does not collect and sort a fresh list of them.
     ticker_scratch: Vec<TickerVisit>,

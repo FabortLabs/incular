@@ -878,6 +878,11 @@ impl OpacityController {
         }
     }
 
+    /// Whether a fade is waiting for the compositor.
+    pub(super) fn has_gpu_fade(&self) -> bool {
+        self.gpu_fade.get().is_some()
+    }
+
     /// Takes the fade waiting for the compositor.
     pub(super) fn take_gpu_fade(&self) -> Option<GpuFade> {
         self.gpu_fade.take()

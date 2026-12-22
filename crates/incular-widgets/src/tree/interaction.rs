@@ -5756,6 +5756,132 @@ impl WidgetTree {
             .sort_unstable_by_key(|(render, _)| render.0);
     }
 
+    /// The transform and resampling the content layer of a transform render
+    /// takes from its configuration, controller and size, or `None` for
+    /// other kinds and a fitted box without a child.
+    fn compositor_transform(
+        &self,
+        node: &RenderNode,
+    ) -> Option<(CoreTransform, Option<incular_rendering::ImageSampling>)> {
+        let sampling = incular_rendering::FilterQuality::matrix_sampling;
+        Some(match *node.object.kind() {
+            RenderKind::Translate { ref controller } => {
+                (CoreTransform::translation(controller.offset()), None)
+            }
+            RenderKind::Transform {
+                transform,
+                origin,
+                alignment,
+                fraction,
+                ref slot,
+                filter_quality,
+                ..
+            } => (
+                resolve_transform(
+                    slot.as_ref()
+                        .map_or(transform, crate::custom_layout::FlowSlot::transform),
+                    origin,
+                    alignment,
+                    fraction,
+                    node.size,
+                    self.transform_child_size(node),
+                ),
+                filter_quality.map(sampling),
+            ),
+            RenderKind::Affine { ref controller } => (controller.parts().resolve(node.size), None),
+            // Flutter's scale and rotation transitions apply the filter
+            // quality only while the animation runs.
+            RenderKind::Scale {
+                ref controller,
+                origin,
+                filter_quality,
+            } => (
+                transform_around(CoreTransform::scale(controller.scale()), origin, node.size),
+                filter_quality
+                    .filter(|_| controller.is_active())
+                    .map(sampling),
+            ),
+            RenderKind::Rotation {
+                ref controller,
+                origin,
+                alignment,
+                filter_quality,
+            } => (
+                transform_around_alignment(
+                    CoreTransform::rotation(controller.radians()),
+                    origin,
+                    alignment,
+                    node.size,
+                ),
+                filter_quality
+                    .filter(|_| controller.is_active())
+                    .map(sampling),
+            ),
+            RenderKind::FittedBox { fit, alignment, .. } => {
+                let child =
+                    self.render_live(*node.children.first()?, "retained render must remain live");
+                (
+                    fitted_transform(child.size, node.size, fit, alignment),
+                    None,
+                )
+            }
+            _ => return None,
+        })
+    }
+
+    /// Whether visiting `node` would change nothing: no controller runs and
+    /// its layer already holds the value the visit would write. Kinds whose
+    /// visit does more than that always answer `false`.
+    fn compositor_settled(&self, node: &RenderNode) -> bool {
+        let layers = &node.object.layers;
+        let running = match *node.object.kind() {
+            RenderKind::Translate { ref controller } => controller.is_active(),
+            RenderKind::Scale { ref controller, .. } => controller.is_active(),
+            RenderKind::Rotation { ref controller, .. } => controller.is_active(),
+            RenderKind::Transform { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::FittedBox { .. } => false,
+            RenderKind::Opacity {
+                alpha,
+                ref controller,
+            } => {
+                let alpha = match controller {
+                    Some(controller) if controller.is_active() || controller.has_gpu_fade() => {
+                        return false;
+                    }
+                    Some(controller) => controller.opacity(),
+                    None => alpha,
+                };
+                let alpha = incular_rendering::flutter_layer_opacity(alpha);
+                return match layers.opacity() {
+                    // A fully transparent fade has no layer at all.
+                    None => alpha == 0.,
+                    Some(layer) => {
+                        alpha != 0.
+                            && matches!(
+                                self.compositor.layer(layer),
+                                Some((incular_painting::LayerKind::Opacity { alpha: current }, _)) if *current == alpha
+                            )
+                    }
+                };
+            }
+            _ => return false,
+        };
+        if running {
+            return false;
+        }
+        let Some(content) = layers.content() else {
+            return true;
+        };
+        self.compositor_transform(node).is_none_or(|(transform, sampling)| {
+            matches!(
+                self.compositor.layer(content),
+                Some((incular_painting::LayerKind::Transform { transform: current, sampling: resampled }, _))
+                    if *current == transform && *resampled == sampling
+            )
+        })
+    }
+
     fn sample_compositor_layers(&mut self, now: Instant) -> Result<(bool, bool), TreeError> {
         let _span = tracing::info_span!("incular.composite").entered();
         let _phase_guard = self.guard_phase_root(FramePhase::Compositor);
@@ -5766,24 +5892,24 @@ impl WidgetTree {
         // Only compositor-dynamic nodes do work here; visit them in render
         // arena order.
         self.refresh_compositor_order();
-        // The handles are taken anew every frame, into one retained buffer.
+        // A visit can lay out and remount, so iterate over a copy of the order.
         let mut nodes = std::mem::take(&mut self.compositor_scratch);
         nodes.clear();
-        nodes.extend(
-            self.tracked
-                .compositor_order
-                .iter()
-                .filter_map(|&(render, element)| {
-                    let object = &self.renders.get(render.0)?.object;
-                    Some((render, element, object.shared_kind(), object.layers.clone()))
-                }),
-        );
+        nodes.extend_from_slice(&self.tracked.compositor_order);
         let mut changed = self.flush_sliver_reclips();
         let mut focus_geometry_changed = false;
         let mut hover_geometry_changed = changed;
         changed |= self.flush_custom_painter_repaints();
         let mut active = false;
-        for (_render, element, kind, layers) in nodes.drain(..) {
+        for (_render, element) in nodes.drain(..) {
+            let Some(node) = self.renders.get(_render.0) else {
+                continue;
+            };
+            if self.compositor_settled(node) {
+                continue;
+            }
+            let kind = node.object.shared_kind();
+            let layers = node.object.layers.clone();
             // Hidden subtrees stop ticking; explicit controller changes still
             // reach their layers.
             // Resolved on first use: it walks the ancestors, and only a node
@@ -6101,165 +6227,37 @@ impl WidgetTree {
                     }
                     active |= controller.is_active() && ticking!();
                 }
-                RenderKind::Translate { ref controller } => {
-                    if controller.is_active() && ticking!() && controller.tick(now) {
-                        self.diagnostics.animation_ticks += 1;
+                RenderKind::Translate { .. }
+                | RenderKind::Transform { .. }
+                | RenderKind::Affine { .. }
+                | RenderKind::Scale { .. }
+                | RenderKind::Rotation { .. }
+                | RenderKind::FittedBox { .. } => {
+                    macro_rules! tick {
+                        ($controller:expr) => {{
+                            if $controller.is_active() && ticking!() && $controller.tick(now) {
+                                self.diagnostics.animation_ticks += 1;
+                            }
+                            active |= $controller.is_active() && ticking!();
+                        }};
                     }
-                    active |= controller.is_active() && ticking!();
+                    match *kind {
+                        RenderKind::Translate { ref controller } => tick!(controller),
+                        RenderKind::Scale { ref controller, .. } => tick!(controller),
+                        RenderKind::Rotation { ref controller, .. } => tick!(controller),
+                        _ => {}
+                    }
                     // Layout placement lives on `layer`; the inner retained
                     // transform carries only the compositor-only movement.
+                    let node = self.render_live(_render, "retained render must remain live");
                     if let Some(content) = layers.content()
-                        && self.compositor.update_transform(
-                            content,
-                            CoreTransform::translation(controller.offset()),
-                        )
+                        && let Some((transform, sampling)) = self.compositor_transform(node)
                     {
-                        changed = true;
-                        self.diagnostics.compositor_only_updates += 1;
-                    }
-                }
-                RenderKind::Transform {
-                    transform,
-                    origin,
-                    alignment,
-                    fraction,
-                    ref slot,
-                    filter_quality,
-                    ..
-                } => {
-                    let transform = slot
-                        .as_ref()
-                        .map_or(transform, crate::custom_layout::FlowSlot::transform);
-                    if let Some(content) = layers.content() {
-                        let (bounds_size, child_size) = {
-                            let node =
-                                self.render_live(_render, "retained render must remain live");
-                            (node.size, self.transform_child_size(node))
-                        };
-                        if self.compositor.update_transform(
-                            content,
-                            resolve_transform(
-                                transform,
-                                origin,
-                                alignment,
-                                fraction,
-                                bounds_size,
-                                child_size,
-                            ),
-                        ) {
+                        if self.compositor.update_transform(content, transform) {
                             changed = true;
                             self.diagnostics.compositor_only_updates += 1;
                         }
-                        changed |= self.compositor.update_transform_sampling(
-                            content,
-                            filter_quality.map(incular_rendering::FilterQuality::matrix_sampling),
-                        );
-                    }
-                }
-                RenderKind::Affine { ref controller } => {
-                    if let Some(content) = layers.content() {
-                        let size = self
-                            .render_live(_render, "retained render must remain live")
-                            .size;
-                        if self
-                            .compositor
-                            .update_transform(content, controller.parts().resolve(size))
-                        {
-                            changed = true;
-                            self.diagnostics.compositor_only_updates += 1;
-                        }
-                    }
-                }
-                RenderKind::Scale {
-                    ref controller,
-                    origin,
-                    filter_quality,
-                } => {
-                    if controller.is_active() && ticking!() && controller.tick(now) {
-                        self.diagnostics.animation_ticks += 1;
-                    }
-                    active |= controller.is_active() && ticking!();
-                    if let Some(content) = layers.content() {
-                        let size = self
-                            .render_live(_render, "retained render must remain live")
-                            .size;
-                        if self.compositor.update_transform(
-                            content,
-                            transform_around(
-                                CoreTransform::scale(controller.scale()),
-                                origin,
-                                size,
-                            ),
-                        ) {
-                            changed = true;
-                            self.diagnostics.compositor_only_updates += 1;
-                        }
-                        // Flutter's scale and rotation transitions apply the
-                        // filter quality only while the animation runs.
-                        changed |= self.compositor.update_transform_sampling(
-                            content,
-                            filter_quality
-                                .filter(|_| controller.is_active())
-                                .map(incular_rendering::FilterQuality::matrix_sampling),
-                        );
-                    }
-                }
-                RenderKind::Rotation {
-                    ref controller,
-                    origin,
-                    alignment,
-                    filter_quality,
-                } => {
-                    if controller.is_active() && ticking!() && controller.tick(now) {
-                        self.diagnostics.animation_ticks += 1;
-                    }
-                    active |= controller.is_active() && ticking!();
-                    if let Some(content) = layers.content() {
-                        let size = self
-                            .render_live(_render, "retained render must remain live")
-                            .size;
-                        if self.compositor.update_transform(
-                            content,
-                            transform_around_alignment(
-                                CoreTransform::rotation(controller.radians()),
-                                origin,
-                                alignment,
-                                size,
-                            ),
-                        ) {
-                            changed = true;
-                            self.diagnostics.compositor_only_updates += 1;
-                        }
-                        // Flutter's scale and rotation transitions apply the
-                        // filter quality only while the animation runs.
-                        changed |= self.compositor.update_transform_sampling(
-                            content,
-                            filter_quality
-                                .filter(|_| controller.is_active())
-                                .map(incular_rendering::FilterQuality::matrix_sampling),
-                        );
-                    }
-                }
-                RenderKind::FittedBox { fit, alignment, .. } => {
-                    if let (Some(content), Some(&child)) = (
-                        layers.content(),
-                        self.render_live(_render, "retained render must remain live")
-                            .children
-                            .first(),
-                    ) {
-                        let size = self
-                            .render_live(_render, "retained render must remain live")
-                            .size;
-                        let child_size = self
-                            .render_live(child, "retained render must remain live")
-                            .size;
-                        if self.compositor.update_transform(
-                            content,
-                            fitted_transform(child_size, size, fit, alignment),
-                        ) {
-                            changed = true;
-                            self.diagnostics.compositor_only_updates += 1;
-                        }
+                        changed |= self.compositor.update_transform_sampling(content, sampling);
                     }
                 }
                 RenderKind::Opacity {
