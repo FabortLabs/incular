@@ -186,33 +186,40 @@ pub(super) fn merge_sibling_path_clips(
     if merged.is_empty() {
         return;
     }
-    let mut source = std::mem::take(batches);
+    let mut source = std::mem::replace(batches, crate::batch_vecs::batch_list());
     batches.reserve(source.len());
     let mut next = 0;
     for runs in &merged {
         let first = runs[0];
         batches.extend(source[next..first.start].iter_mut().map(take));
-        let instances: Vec<GpuPathInstance> = runs
-            .iter()
-            .map(|run| match &source[run.start] {
+        let mask = |source: &[DrawBatch], clip, increment| {
+            let instance = |run: &ClipRun| match &source[run.start] {
                 DrawBatch::StencilPath { instance, .. } => *instance,
                 _ => unreachable!("a clip run starts with its mask"),
-            })
-            .collect();
-        let mask = |clip, increment| DrawBatch::StencilPath {
-            clip,
-            key: first.key,
-            instance: instances[0],
-            more: instances[1..].to_vec(),
-            increment,
+            };
+            let mut more = crate::batch_vecs::paths();
+            more.extend(runs[1..].iter().map(instance));
+            DrawBatch::StencilPath {
+                clip,
+                key: first.key,
+                instance: instance(&first),
+                more,
+                increment,
+            }
         };
-        batches.push(mask(first.parent, true));
+        batches.push(mask(&source, first.parent, true));
         for run in runs {
             batches.extend(source[run.start + 1..run.end].iter_mut().map(take));
         }
         let depth = stencil_depth(first.parent) + 1;
-        batches.push(mask(with_stencil_depth(first.parent, depth), false));
+        batches.push(mask(
+            &source,
+            with_stencil_depth(first.parent, depth),
+            false,
+        ));
         next = runs.last().expect("first run").end + 1;
     }
     batches.extend(source[next..].iter_mut().map(take));
+    // Only its allocation is left to reuse.
+    crate::batch_vecs::recycle(source);
 }
