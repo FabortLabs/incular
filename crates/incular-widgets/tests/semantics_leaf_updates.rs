@@ -6,7 +6,7 @@ use incular_config::Constraints;
 use incular_core::Size;
 use incular_semantics::SemanticNodeId;
 use incular_widgets::internal::WidgetTree;
-use incular_widgets::{Column, Directionality, Text, TextDirection, Widget};
+use incular_widgets::{Column, Directionality, Padding, Text, TextDirection, Widget};
 
 const ROWS: usize = 200;
 
@@ -79,4 +79,54 @@ fn an_emptied_and_restored_label_matches_a_fresh_tree() {
     assert_eq!(labels(&tree), labels(&mounted(list(Some("")))));
     update_row(&mut tree, "back");
     assert_eq!(labels(&tree), labels(&mounted(list(Some("back")))));
+}
+
+/// Rows of nested layout wrappers, described from scratch every time.
+fn wrapped_list(changed: &str, extra: bool) -> Widget {
+    let label = |text: String| Text::new(text).text_direction(TextDirection::Ltr);
+    let mut rows: Vec<Widget> = (0..ROWS)
+        .map(|index| {
+            let status = if index == 7 { changed } else { "same" };
+            let mut lines: Vec<Widget> = vec![
+                label(format!("row {index}")).into(),
+                Padding::all(2., label(status.to_owned())).into(),
+            ];
+            if extra && index == 7 {
+                lines.insert(1, label("extra".to_owned()).into());
+            }
+            Padding::all(4., Column::new(lines)).into()
+        })
+        .collect();
+    if extra {
+        rows.swap(2, 3);
+    }
+    Directionality::new(TextDirection::Ltr, Column::new(rows)).into()
+}
+
+#[test]
+fn a_rebuilt_page_collects_only_what_changed() {
+    let mut tree = mounted(wrapped_list("before", false));
+    let root = tree.root().expect("root");
+    let mut rebuild = |changed: &str, extra: bool| {
+        tree.update(root, wrapped_list(changed, extra))
+            .expect("update");
+        let before = tree.diagnostics().semantics_visits;
+        frame(&mut tree);
+        assert_eq!(
+            labels(&tree),
+            labels(&mounted(wrapped_list(changed, extra)))
+        );
+        tree.diagnostics().semantics_visits - before
+    };
+
+    let visits = rebuild("after", false);
+    assert!(
+        visits < ROWS as u64 + 10,
+        "one changed label entered {visits} elements, more than each row's first"
+    );
+    // A line that appears, a label that empties and one that comes back.
+    rebuild("after", true);
+    rebuild("", true);
+    rebuild("again", true);
+    rebuild("again", false);
 }

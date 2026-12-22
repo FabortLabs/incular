@@ -74,6 +74,12 @@ a version and date when publishing.
   them only about a different value, as in Flutter. Every rebuild around one
   used to update all of its readers.
 
+- A rebuild that passes through layout widgets, builders and unchanged scopes
+  collects the semantics of what changed below them, not of the whole page.
+  With assistive technology listening, changing one text in a page of 30
+  rows takes about 0.14 ms instead of 0.39 ms together with the two entries
+  above.
+
 - Rebuilding a parent whose children did not change takes about 9% less time:
   each child is compared before anything is prepared for its update, and
   children keyed by rising numbers need no hash set to rule out duplicates.

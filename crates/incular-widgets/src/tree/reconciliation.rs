@@ -29,6 +29,27 @@ pub(super) fn editable_overlay_child_layer(
     Some(renders.get(tail.0)?.object.layers.root)
 }
 
+/// Whether a widget only builds, places, sizes or decorates its children, so
+/// that apart from its semantic properties and an inherited value it provides
+/// it says nothing about their semantics.
+fn is_layout_wrapper(kind: &WidgetKind) -> bool {
+    matches!(
+        kind,
+        WidgetKind::LayoutBuilder { .. }
+            | WidgetKind::Padding { .. }
+            | WidgetKind::Align { .. }
+            | WidgetKind::Constrained { .. }
+            | WidgetKind::Limited { .. }
+            | WidgetKind::AspectRatio { .. }
+            | WidgetKind::Decorated { .. }
+            | WidgetKind::Flex { .. }
+            | WidgetKind::Flexible { .. }
+            | WidgetKind::Wrap { .. }
+            | WidgetKind::Stack { .. }
+            | WidgetKind::Positioned { .. }
+    )
+}
+
 fn uses_primary_scope(kind: &RenderKind) -> bool {
     matches!(
         kind,
@@ -2036,6 +2057,12 @@ impl WidgetTree {
                 (None, None) => false,
                 _ => false,
             };
+        // Asked once: an application may supply the comparison.
+        let environment_notifies = environment_value_changed
+            && match (&old_override, &new_override) {
+                (Some(old), Some(new)) => new.notifies_from(old),
+                _ => true,
+            };
         #[cfg(feature = "devtools")]
         let property_changes = crate::devtools_props::diff_properties(old.kind(), widget.kind());
         debug_assert_eq!(
@@ -2193,9 +2220,10 @@ impl WidgetTree {
         // The render object takes the new kind over, then shares it.
         let stored_kind;
         let equal_kind;
+        let same_configuration = *old_kind == new_kind;
         // A first or last child can change the required compositor
         // attachment without changing the render object's properties.
-        let new_kind: &RenderKind = if *old_kind != new_kind
+        let new_kind: &RenderKind = if !same_configuration
             || !self
                 .render_live(render, "updated render must remain live")
                 .object
@@ -2324,21 +2352,30 @@ impl WidgetTree {
         // lists. Otherwise one changed label in a long list re-collects
         // every sibling. Should the node appear or disappear after all, the
         // pass notices and collects the graph whole.
-        let in_place = std::mem::discriminant(old.kind()) == std::mem::discriminant(widget.kind())
-            && old.same_semantic_properties(widget)
-            && self.semantic_ids.contains_key(&id)
-            && self
-                .element_live(id, "updated element must remain live")
-                .children
-                .is_empty();
-        self.mark_render_semantics(
-            render,
-            if in_place {
-                SemanticsDirty::Node
-            } else {
-                SemanticsDirty::Subtree
-            },
-        );
+        //
+        // A layout wrapper, or a builder or scope with an equal value, that
+        // says the same about itself only leads to a change below it. That change marks its own place, as does a child
+        // list that differs, so the other children keep their nodes.
+        let same_semantics = old.same_semantic_properties(widget);
+        let same_scope = !environment_topology_changed && !environment_notifies;
+        if !(same_semantics && same_configuration && same_scope && is_layout_wrapper(widget.kind()))
+        {
+            let in_place = same_semantics
+                && std::mem::discriminant(old.kind()) == std::mem::discriminant(widget.kind())
+                && self.semantic_ids.contains_key(&id)
+                && self
+                    .element_live(id, "updated element must remain live")
+                    .children
+                    .is_empty();
+            self.mark_render_semantics(
+                render,
+                if in_place {
+                    SemanticsDirty::Node
+                } else {
+                    SemanticsDirty::Subtree
+                },
+            );
+        }
         if old.semantic_properties().block_previous_siblings
             != widget.semantic_properties().block_previous_siblings
             && let Some(parent) = self
@@ -2454,17 +2491,18 @@ impl WidgetTree {
                         .expect("value change retains a scope"),
                 )
             };
-            let notify = old_override
-                .as_ref()
-                .is_none_or(|previous| scope.notifies_from(previous));
             let contexts = super::context::distinct_scopes(&build_context, &render_context);
-            if notify && let Some(previous) = old_override.as_ref() {
+            if environment_notifies && let Some(previous) = old_override.as_ref() {
                 for context in contexts.clone() {
                     super::context::update_scope_aspects(context, previous, &scope);
                 }
             }
             for context in contexts {
-                context.replace_erased(scope.value_type(), scope.value.clone(), notify);
+                context.replace_erased(
+                    scope.value_type(),
+                    scope.value.clone(),
+                    environment_notifies,
+                );
             }
             self.apply_inherited_invalidations();
         }
