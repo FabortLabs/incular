@@ -7,6 +7,9 @@
 mod bind_layouts;
 #[cfg(feature = "dx12")]
 mod dxil;
+#[cfg(all(windows, feature = "d3d11"))]
+#[path = "src/d3d11/fxc.rs"]
+mod fxc;
 #[cfg(feature = "metal")]
 mod metallib;
 #[cfg(any(feature = "dx12", feature = "metal"))]
@@ -139,13 +142,17 @@ fn main() {
             let mut precompiled = String::new();
             precompile(&output, name, &hlsl, &entries, &mut precompiled);
             let binding = name.to_ascii_uppercase();
+            // The app holds only what it can use; see `incular_runtime_fxc`.
+            let field = if cfg!(windows) {
+                format!("stages: &[\n{precompiled}    ]")
+            } else {
+                format!(
+                    r#"source: include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl.deflate"))"#
+                )
+            };
             writeln!(
                 native_bindings,
-                r#"pub(crate) const {binding}: Shader = Shader::new(
-    include_bytes!(concat!(env!("OUT_DIR"), "/{name}.hlsl.deflate")),
-    &[
-{precompiled}    ],
-);"#
+                "pub(crate) const {binding}: Shader = Shader {{\n    {field},\n}};"
             )
             .expect("write D3D11 shader binding");
             writeln!(native_test_bindings, r#"    ("{name}", {binding}),"#)
@@ -181,8 +188,7 @@ fn main() {
         fs::write(
             output.join("d3d11_shader_manifest.rs"),
             format!(
-                "pub(crate) const HAS_FXC: bool = {};\npub(crate) const ALL_SHADERS: &[(&str, Shader)] = &[\n{native_test_bindings}];",
-                cfg!(windows)
+                "pub(crate) const ALL_SHADERS: &[(&str, Shader)] = &[\n{native_test_bindings}];"
             ),
         )
         .expect("write D3D11 shader manifest");
@@ -374,85 +380,4 @@ fn precompile(
     }
     #[cfg(not(windows))]
     let _ = (output, name, hlsl, entries, table);
-}
-
-/// A minimal binding to the system FXC (`d3dcompiler_47.dll`), the same
-/// compiler the renderer calls at runtime.
-#[cfg(all(windows, feature = "d3d11"))]
-mod fxc {
-    use std::ffi::{CStr, c_void};
-
-    #[repr(C)]
-    struct BlobVtbl {
-        _query_interface: usize,
-        _add_ref: usize,
-        release: unsafe extern "system" fn(*mut Blob) -> u32,
-        buffer_pointer: unsafe extern "system" fn(*mut Blob) -> *mut c_void,
-        buffer_size: unsafe extern "system" fn(*mut Blob) -> usize,
-    }
-    #[repr(C)]
-    struct Blob {
-        vtbl: *const BlobVtbl,
-    }
-
-    #[link(name = "d3dcompiler")]
-    unsafe extern "system" {
-        #[allow(clippy::too_many_arguments)]
-        fn D3DCompile(
-            source: *const c_void,
-            source_len: usize,
-            source_name: *const i8,
-            defines: *const c_void,
-            include: *mut c_void,
-            entry: *const i8,
-            target: *const i8,
-            flags1: u32,
-            flags2: u32,
-            code: *mut *mut Blob,
-            errors: *mut *mut Blob,
-        ) -> i32;
-    }
-
-    /// Copies a blob's bytes and releases it.
-    fn take(blob: *mut Blob) -> Vec<u8> {
-        // SAFETY: `blob` is a live ID3DBlob returned by D3DCompile; its
-        // buffer stays valid until the Release below.
-        unsafe {
-            let vtbl = &*(*blob).vtbl;
-            let data = (vtbl.buffer_pointer)(blob).cast::<u8>();
-            let bytes = std::slice::from_raw_parts(data, (vtbl.buffer_size)(blob)).to_vec();
-            (vtbl.release)(blob);
-            bytes
-        }
-    }
-
-    pub(crate) fn compile(source: &[u8], entry: &CStr, profile: &CStr) -> Result<Vec<u8>, String> {
-        let (mut code, mut errors) = (std::ptr::null_mut(), std::ptr::null_mut());
-        // SAFETY: the source slice and C strings outlive the call, and the
-        // out pointers are valid. Flags are 0, as in the renderer.
-        let result = unsafe {
-            D3DCompile(
-                source.as_ptr().cast(),
-                source.len(),
-                std::ptr::null(),
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                entry.as_ptr(),
-                profile.as_ptr(),
-                0,
-                0,
-                &mut code,
-                &mut errors,
-            )
-        };
-        let messages = (!errors.is_null()).then(|| take(errors));
-        if result < 0 || code.is_null() {
-            let text = messages.map(|m| String::from_utf8_lossy(&m).into_owned());
-            return Err(format!(
-                "D3DCompile failed ({result:#x}): {}",
-                text.unwrap_or_default()
-            ));
-        }
-        Ok(take(code))
-    }
 }

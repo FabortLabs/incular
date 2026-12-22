@@ -190,20 +190,32 @@ fn validate_on_gpu(device: &wgpu::Device, name: &str, module: naga::Module) {
     }
 }
 
+/// The bytecode the app holds for one stage; none where it compiles its own.
+#[cfg(incular_d3d11)]
+fn embedded(
+    shader: native_shaders::Shader,
+    entry: &std::ffi::CStr,
+    profile: &std::ffi::CStr,
+) -> Option<Vec<u8>> {
+    #[cfg(not(incular_runtime_fxc))]
+    return shader.precompiled(entry, profile);
+    #[cfg(incular_runtime_fxc)]
+    {
+        let _ = (shader, entry, profile);
+        None
+    }
+}
+
 #[cfg(incular_d3d11)]
 fn validate_shader_model_5(stem: &str, module: &naga::Module) {
-    use std::ffi::CString;
-    use windows::{Win32::Graphics::Direct3D::Fxc::D3DCompile, core::PCSTR};
+    use native_shaders::tests;
 
-    let path = Path::new(env!("OUT_DIR")).join(format!("{stem}.hlsl"));
-    let original = std::fs::read(path).unwrap();
-    let shader = native_shaders::tests::ALL_SHADERS
+    let shader = tests::ALL_SHADERS
         .iter()
         .find(|(name, _)| *name == stem)
         .unwrap_or_else(|| panic!("missing native shader record: {stem}"))
         .1;
-    let source = shader.source();
-    assert_eq!(source, original, "{stem}: FXC fallback source changed");
+    let source = tests::fallback_source(stem);
     for entry in &module.entry_points {
         let profile = match entry.stage {
             naga::ShaderStage::Vertex => c"vs_5_0",
@@ -211,58 +223,19 @@ fn validate_shader_model_5(stem: &str, module: &naga::Module) {
             naga::ShaderStage::Compute => c"cs_5_0",
             stage => panic!("unsupported native shader stage {stage:?}"),
         };
-        let name = CString::new(entry.name.as_str()).unwrap();
-        let mut bytecode = None;
-        let mut diagnostics = None;
-        // SAFETY: The source and C strings outlive the call. Both output
-        // pointers reference valid local COM option slots.
-        let result = unsafe {
-            D3DCompile(
-                source.as_ptr().cast(),
-                source.len(),
-                PCSTR::null(),
-                None,
-                None,
-                PCSTR(name.as_ptr().cast()),
-                PCSTR(profile.as_ptr().cast()),
-                0,
-                0,
-                &mut bytecode,
-                Some(&mut diagnostics),
-            )
-        };
-        if let Err(error) = result {
-            let message = diagnostics.as_ref().map(|blob| {
-                // SAFETY: This COM blob owns the complete diagnostic byte
-                // buffer and stays alive until the diagnostic is reported.
-                let bytes = unsafe {
-                    std::slice::from_raw_parts(
-                        blob.GetBufferPointer().cast::<u8>(),
-                        blob.GetBufferSize(),
-                    )
-                };
-                String::from_utf8_lossy(bytes)
-            });
-            panic!("{stem}.{}: {error} {message:?}", entry.name);
-        }
-        let bytecode = bytecode.expect("successful FXC compile returns bytecode");
-        let embedded = shader.precompiled(&name, profile);
+        let name = std::ffi::CString::new(entry.name.as_str()).unwrap();
+        let fresh = tests::fxc::compile(&source, &name, profile)
+            .unwrap_or_else(|error| panic!("{stem}.{}: {error}", entry.name));
+        let embedded = embedded(shader, &name, profile);
         assert_eq!(
             embedded.is_some(),
-            native_shaders::tests::HAS_FXC,
+            cfg!(not(incular_runtime_fxc)),
             "{stem}.{}: shader must include its FXC artifact exactly when built on Windows",
             entry.name
         );
         if let Some(embedded) = embedded {
-            // SAFETY: the COM blob owns the bytes for the duration of the comparison.
-            let bytes = unsafe {
-                std::slice::from_raw_parts(
-                    bytecode.GetBufferPointer().cast::<u8>(),
-                    bytecode.GetBufferSize(),
-                )
-            };
             assert!(
-                bytes == embedded,
+                fresh == embedded,
                 "{stem}.{}: precompiled vs fallback FXC mismatch",
                 entry.name
             );

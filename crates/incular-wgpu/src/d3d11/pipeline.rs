@@ -1,16 +1,11 @@
 use super::Device;
 use crate::pipelines::{PipelineContract, color_target_state, depth_stencil_state, stream_layouts};
 use ::wgpu::{BlendFactor, StencilOperation, TextureFormat, VertexFormat, VertexStepMode};
-#[cfg(any(test, incular_runtime_fxc))]
-use std::ffi::CStr;
 use std::sync::Arc;
 use windows::{
     Win32::Graphics::{Direct3D11::*, Dxgi::Common::*},
     core::{PCSTR, Result},
 };
-// Naming `D3DCompile` makes every app load the 4.5 MB compiler DLL at startup.
-#[cfg(any(test, incular_runtime_fxc))]
-use windows::Win32::Graphics::Direct3D::{Fxc::D3DCompile, ID3DBlob};
 
 #[derive(Clone, Debug)]
 pub struct RenderPipeline(pub(super) Arc<Pipeline>);
@@ -29,40 +24,6 @@ pub(super) struct Pipeline {
 pub(super) type ShaderCache =
     std::collections::HashMap<(&'static str, &'static str), (Vec<u8>, Vec<u8>)>;
 
-#[cfg(any(test, incular_runtime_fxc))]
-fn compile(src: &[u8], entry: &CStr, profile: &CStr) -> Result<Vec<u8>> {
-    let mut code = None;
-    let mut message = None;
-    // SAFETY: compiler reads the supplied full source slice; C strings and out pointers remain valid through the call.
-    let result = unsafe {
-        D3DCompile(
-            src.as_ptr().cast(),
-            src.len(),
-            PCSTR::null(),
-            None,
-            None,
-            PCSTR(entry.as_ptr().cast()),
-            PCSTR(profile.as_ptr().cast()),
-            0,
-            0,
-            &mut code,
-            Some(&mut message),
-        )
-    };
-    result.map_err(|error| {
-        let Some(message) = message else {
-            return error;
-        };
-        let diagnostics = String::from_utf8_lossy(bytes(&message));
-        windows::core::Error::new(error.code(), diagnostics.trim_end_matches('\0'))
-    })?;
-    Ok(bytes(&code.expect("compiled shader bytecode")).to_vec())
-}
-#[cfg(any(test, incular_runtime_fxc))]
-fn bytes(blob: &ID3DBlob) -> &[u8] {
-    // SAFETY: ID3DBlob owns the contiguous immutable compiler output for the duration of this borrow.
-    unsafe { std::slice::from_raw_parts(blob.GetBufferPointer().cast(), blob.GetBufferSize()) }
-}
 fn factor(f: BlendFactor) -> D3D11_BLEND {
     match f {
         BlendFactor::One => D3D11_BLEND_ONE,
@@ -104,8 +65,11 @@ impl Device {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.get().clone(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
                     let source = c.shader.source();
-                    let [vertex, pixel] =
-                        stages.map(|(entry, profile)| compile(&source, entry, profile));
+                    let [vertex, pixel] = stages.map(|(entry, profile)| {
+                        super::fxc::compile(&source, entry, profile).map_err(|message| {
+                            windows::core::Error::new(windows::Win32::Foundation::E_FAIL, message)
+                        })
+                    });
                     entry.insert((vertex?, pixel?)).clone()
                 }
             }
@@ -219,7 +183,3 @@ impl Device {
         })
     }
 }
-
-#[cfg(test)]
-#[path = "../../tests/unit/d3d11_pipeline.rs"]
-mod tests;

@@ -13,6 +13,8 @@ use windows::core::Interface;
 use crate::RendererError;
 
 pub use ::wgpu::*;
+#[cfg(incular_runtime_fxc)]
+mod fxc;
 mod surface;
 pub use surface::{CurrentSurfaceTexture, Surface, SurfaceTexture};
 mod resources;
