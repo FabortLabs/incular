@@ -21,10 +21,11 @@
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use std::collections::HashMap;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 
 use super::*;
 use crate::render_passes::EffectFootprint;
+use incular_core::fast_hash::FastHasher;
 
 /// Device pixels added around a draw's computed bounds: the analytic edge
 /// ramp of a rounded rectangle and float rounding both stay inside it.
@@ -85,7 +86,7 @@ impl WgpuRenderer {
         // different clip curves, parents, or analytic scan data.
         #[cfg(not(incular_d3d11))]
         let soft_clips = {
-            let mut hash = DefaultHasher::new();
+            let mut hash = FastHasher::default();
             hash.write(bytemuck::cast_slice(&self.soft_clips));
             hash.finish()
         };
@@ -124,7 +125,7 @@ impl WgpuRenderer {
                 incular_painting::BackdropSample::Shared(first) => captures.get_mut(first),
             };
             let end = capture.as_ref().map_or(index, |source| source.end);
-            let mut hasher = DefaultHasher::new();
+            let mut hasher = FastHasher::default();
             (width, height, scale.to_bits(), self.device_generation).hash(&mut hasher);
             [clear.r, clear.g, clear.b, clear.a]
                 .map(f64::to_bits)
@@ -233,7 +234,7 @@ impl WgpuRenderer {
         {
             return None;
         }
-        let mut hash = DefaultHasher::new();
+        let mut hash = FastHasher::default();
         (
             width,
             height,
@@ -250,7 +251,7 @@ impl WgpuRenderer {
             height,
             #[cfg(not(incular_d3d11))]
             soft_clips: {
-                let mut h = DefaultHasher::new();
+                let mut h = FastHasher::default();
                 h.write(bytemuck::cast_slice(&self.soft_clips));
                 h.finish()
             },
@@ -264,7 +265,7 @@ impl WgpuRenderer {
 
     fn collect_footprint(
         &self,
-        hash: &mut DefaultHasher,
+        hash: &mut FastHasher,
         batches: &[DrawBatch],
         source: &BackdropSource<'_>,
     ) -> Option<EffectFootprint> {
@@ -296,8 +297,8 @@ impl WgpuRenderer {
         source: &BackdropSource<'_>,
         mut record: impl FnMut(u64, PixelRect),
     ) {
-        let hasher = &mut DefaultHasher::new();
-        let mut emit = |hash: &DefaultHasher, clip, bounds: Option<[f32; 4]>| {
+        let hasher = &mut FastHasher::default();
+        let mut emit = |hash: &FastHasher, clip, bounds: Option<[f32; 4]>| {
             let scissor = clip_device_region(clip, source.scale, source.width, source.height)
                 .unwrap_or(source.region);
             let mut rect = intersect(scissor, source.region).unwrap_or(source.region);
@@ -342,7 +343,7 @@ impl WgpuRenderer {
                     !bounds.iter().all(|v| v.is_finite()) || bounds_touch(bounds, region)
                 })
         };
-        let composite = |hasher: &mut DefaultHasher, instance: &GpuCompositeInstance| {
+        let composite = |hasher: &mut FastHasher, instance: &GpuCompositeInstance| {
             hasher.write(bytemuck::bytes_of(instance));
             if instance.slot != 0 {
                 self.slots.hash_placement(instance.slot, hasher);
@@ -670,7 +671,7 @@ struct Header {
 
 impl Header {
     /// Writes the header once; true the time it is written.
-    fn write(&mut self, hasher: &mut DefaultHasher) -> bool {
+    fn write(&mut self, hasher: &mut FastHasher) -> bool {
         if self.written {
             return false;
         }
@@ -686,7 +687,7 @@ impl Header {
     }
 }
 
-fn hash_clip(hasher: &mut DefaultHasher, clip: ClipState) {
+fn hash_clip(hasher: &mut FastHasher, clip: ClipState) {
     let rect_bits = |clip: ClipRect| {
         [
             clip.rect.origin.x,
@@ -704,7 +705,7 @@ fn hash_clip(hasher: &mut DefaultHasher, clip: ClipState) {
     }
 }
 
-fn hash_pixel_rect(hasher: &mut DefaultHasher, rect: PixelRect) {
+fn hash_pixel_rect(hasher: &mut FastHasher, rect: PixelRect) {
     (rect.x, rect.y, rect.width, rect.height).hash(hasher);
 }
 
