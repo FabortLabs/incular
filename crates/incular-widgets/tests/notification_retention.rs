@@ -344,6 +344,39 @@ fn lazy_materialization_adds_sources_and_expiry_removes_them() {
 }
 
 #[test]
+fn mounting_rows_without_sources_keeps_existing_registrations() {
+    let outer = ScrollController::new();
+    let items = SliverFixedExtentList::new(100, 100., |index| {
+        Widget::box_(Size::new(100., 100.), Color::WHITE).with_key(Key::Value(index as u64))
+    });
+    let view: Widget = CustomScrollView::new([Box::new(items) as Box<dyn Sliver>])
+        .controller(outer.clone())
+        .cache_extent(0.)
+        .into();
+    let events = Events::default();
+    let (mut tree, _) = mounted(listen(view, "widget", &events));
+    let direct_events = events.clone();
+    let _direct = outer.add_listener(move |notification| {
+        if notification.kind == ScrollNotificationType::Update {
+            direct_events
+                .borrow_mut()
+                .push(("direct", notification.depth));
+        }
+        false
+    });
+    assert_eq!(tree.element_with_key(&Key::Value(50)), None);
+
+    assert!(outer.jump_to(5_000.));
+    tree.layout(constraints()).expect("new lazy window");
+    assert!(tree.element_with_key(&Key::Value(50)).is_some());
+    assert_eq!(tree.element_with_key(&Key::Value(0)), None);
+    events.borrow_mut().clear();
+    assert!(outer.jump_to(5_100.));
+    // A second registration would have put the widget's listener last.
+    assert_eq!(*events.borrow(), [("widget", 0), ("direct", 0)]);
+}
+
+#[test]
 fn departing_source_stays_subscribed_until_exit_and_can_revive() {
     let controller = ScrollController::new();
     let events = Events::default();
