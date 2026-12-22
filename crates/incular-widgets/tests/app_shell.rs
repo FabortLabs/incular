@@ -1986,6 +1986,122 @@ fn platform_menu_diagnostics_describe_the_model_not_the_visual_child() {
 }
 
 #[test]
+fn reconnecting_an_installed_platform_menu_sends_nothing_until_it_changes() {
+    #[derive(Default)]
+    struct Counting {
+        inner: PlatformMenuState,
+        sent: RefCell<u32>,
+    }
+    impl PlatformMenuDelegate for Counting {
+        fn acquire(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
+            self.inner.acquire(owner)
+        }
+        fn set_menus(
+            &self,
+            owner: MenuOwnerId,
+            snapshot: PlatformMenuSnapshot,
+        ) -> PlatformMenuUpdate {
+            *self.sent.borrow_mut() += 1;
+            self.inner.set_menus(owner, snapshot)
+        }
+        fn clear_menus(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
+            self.inner.clear_menus(owner)
+        }
+        fn release(&self, owner: MenuOwnerId) -> PlatformMenuUpdate {
+            self.inner.release(owner)
+        }
+    }
+    fn bar(label: &str) -> PlatformMenuBar {
+        PlatformMenuBar::new(
+            [PlatformMenu::with_items(
+                label,
+                [PlatformMenuItem::new("Open").id("open")],
+            )],
+            SizedBox::shrink(),
+        )
+    }
+    let counting = Rc::new(Counting::default());
+    let delegate: Rc<dyn PlatformMenuDelegate> = counting.clone();
+    let sent = || *counting.sent.borrow();
+    let label = || {
+        counting
+            .inner
+            .snapshot
+            .borrow()
+            .as_ref()
+            .expect("installed")
+            .menus[0]
+            .label
+            .clone()
+    };
+
+    let mut tree = incular_widgets::internal::WidgetTree::new();
+    let file = bar("File");
+    // The mounted element keeps this controller across rebuilds.
+    let controller = file.controller();
+    let root = tree.mount(file.into()).expect("mount menu bar");
+    let binding =
+        |tree: &incular_widgets::internal::WidgetTree| tree.platform_menu_bindings().remove(0);
+    assert_eq!(
+        binding(&tree).connect(delegate.clone()),
+        Ok(PlatformMenuUpdate::Applied)
+    );
+    assert_eq!(sent(), 1);
+    for _ in 0..3 {
+        assert_eq!(
+            binding(&tree).connect(delegate.clone()),
+            Ok(PlatformMenuUpdate::Unchanged)
+        );
+    }
+    assert_eq!(sent(), 1, "an unchanged bar is not sent again");
+
+    // A rebuilt model is installed by reconciliation, then stays settled.
+    tree.update(root, bar("Document").into())
+        .expect("rebuild menu bar");
+    assert_eq!((sent(), label()), (2, "Document".to_owned()));
+    assert_eq!(
+        binding(&tree).connect(delegate.clone()),
+        Ok(PlatformMenuUpdate::Unchanged)
+    );
+    assert_eq!(sent(), 2);
+
+    // Anything that replaces the installed tree makes the next turn install
+    // the bar again.
+    let _ = controller.detach();
+    assert_eq!(
+        binding(&tree).connect(delegate.clone()),
+        Ok(PlatformMenuUpdate::Applied)
+    );
+    assert_eq!((sent(), label()), (3, "Document".to_owned()));
+
+    // A second bar rejected while the first owns the application menu
+    // retries on every turn and installs once the owner lets go.
+    let mut other = incular_widgets::internal::WidgetTree::new();
+    other.mount(bar("Other").into()).expect("mount second bar");
+    let other_binding = || other.platform_menu_bindings().remove(0);
+    for _ in 0..2 {
+        assert_eq!(
+            other_binding().connect(delegate.clone()),
+            Ok(PlatformMenuUpdate::RejectedOwnedByOther)
+        );
+    }
+    drop(tree);
+    assert_eq!(
+        other_binding().connect(delegate.clone()),
+        Ok(PlatformMenuUpdate::Applied)
+    );
+    assert_eq!(label(), "Other");
+
+    // A new delegate gets the tree even though nothing else changed.
+    let replacement = Rc::new(PlatformMenuState::default());
+    assert_eq!(
+        other_binding().connect(replacement.clone()),
+        Ok(PlatformMenuUpdate::Applied)
+    );
+    assert!(replacement.snapshot.borrow().is_some());
+}
+
+#[test]
 fn platform_menu_bindings_track_in_place_updates_nesting_and_removal() {
     #[derive(Clone)]
     struct PlainScope;

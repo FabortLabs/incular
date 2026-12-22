@@ -111,6 +111,10 @@ name = "pointer_allocations"
 harness = false
 
 [[bench]]
+name = "platform_menu_sync"
+harness = false
+
+[[bench]]
 name = "hit_test"
 harness = false
 

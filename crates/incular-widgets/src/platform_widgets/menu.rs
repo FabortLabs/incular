@@ -715,6 +715,9 @@ struct PlatformMenuBarInner {
     owner: MenuOwnerId,
     delegate: Rc<dyn PlatformMenuDelegate>,
     state: RefCell<PlatformMenuBarState>,
+    /// Bumped by every install and detach, so a binding can tell whether
+    /// anything replaced the tree it last installed.
+    revision: std::cell::Cell<u64>,
     intent_sink: RefCell<Option<PlatformMenuIntentSink>>,
 }
 
@@ -758,6 +761,7 @@ impl PlatformMenuBarController {
                     callbacks: MenuCallbackSet::default(),
                     last_update: None,
                 }),
+                revision: std::cell::Cell::new(0),
                 intent_sink: RefCell::default(),
             }),
         }
@@ -785,6 +789,7 @@ impl PlatformMenuBarController {
         menus: &[PlatformMenu],
     ) -> Result<PlatformMenuUpdate, PlatformMenuBuildError> {
         let (snapshot, callbacks) = build_snapshot(menus, true)?;
+        self.bump_revision();
         let had_installed = self.inner.state.borrow().installed.is_some();
         if self.inner.state.borrow().installed.as_ref() == Some(&snapshot) {
             // Callback-only changes are intentionally committed even when the
@@ -851,6 +856,7 @@ impl PlatformMenuBarController {
 
     /// Clears native menus while keeping this controller reusable.
     pub fn detach(&self) -> PlatformMenuUpdate {
+        self.bump_revision();
         let update = self.inner.delegate.clear_menus(self.inner.owner);
         let _ = self
             .inner
@@ -865,6 +871,10 @@ impl PlatformMenuBarController {
         }
         report_menu_mutation_failure(update, "clearing menus");
         update
+    }
+
+    fn bump_revision(&self) {
+        self.inner.revision.set(self.inner.revision.get() + 1);
     }
 
     /// Dispatches a native command to the retained callback or focus intent.
@@ -1084,6 +1094,11 @@ struct PlatformMenuBindingState {
     menus: Rc<[PlatformMenu]>,
     auto_connect_native_delegate: bool,
     explicit_delegate: Option<Rc<dyn PlatformMenuDelegate>>,
+    /// The menus and controller revision of this binding's last accepted
+    /// [`PlatformMenuBinding::connect`]. While both still hold and the same
+    /// delegate is bound, reconnecting would rebuild an identical snapshot
+    /// only to find it unchanged.
+    connected: Option<(Rc<[PlatformMenu]>, u64)>,
 }
 
 impl PlatformMenuBinding {
@@ -1110,6 +1125,7 @@ impl PlatformMenuBinding {
                 menus: menus.into(),
                 auto_connect_native_delegate,
                 explicit_delegate,
+                connected: None,
             })),
             _lease: lease,
         }
@@ -1191,12 +1207,27 @@ impl PlatformMenuBinding {
                 .last_update()
                 .unwrap_or(PlatformMenuUpdate::NoOpUnsupported));
         }
-        if self.delegate.is_bound() && !self.delegate.is_bound_to(&delegate) {
+        if self.delegate.is_bound_to(&delegate) {
+            let state = self.state.borrow();
+            if state.connected.as_ref().is_some_and(|(menus, revision)| {
+                Rc::ptr_eq(menus, &state.menus) && *revision == self.controller.inner.revision.get()
+            }) {
+                return Ok(PlatformMenuUpdate::Unchanged);
+            }
+        } else if self.delegate.is_bound() {
             let _ = self.controller.detach();
         }
         let _ = self.delegate.bind(delegate);
         let menus = Rc::clone(&self.state.borrow().menus);
-        self.controller.install(&menus)
+        let update = self.controller.install(&menus)?;
+        // Only an accepted tree is final: a rejected owner, for example one
+        // whose window lost the application menu, retries on every turn.
+        self.state.borrow_mut().connected = matches!(
+            update,
+            PlatformMenuUpdate::Applied | PlatformMenuUpdate::Unchanged
+        )
+        .then(|| (menus, self.controller.inner.revision.get()));
+        Ok(update)
     }
 }
 
