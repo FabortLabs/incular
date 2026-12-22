@@ -186,6 +186,11 @@ impl WidgetTree {
         }
     }
 
+    /// Whether `id` is the element registered under `widget`'s global key.
+    fn owns_global_key(&self, id: ElementId, widget: &Widget) -> bool {
+        global_key(widget).is_some_and(|key| self.global_keys.elements.get(&key) == Some(&id))
+    }
+
     pub(super) fn previous_descendant_layout_size(
         &self,
         ancestor: ElementId,
@@ -445,23 +450,22 @@ impl WidgetTree {
             return;
         }
         if !self.global_keys.elements.is_empty() {
-            let candidates: Vec<ElementId> = self
-                .global_keys
-                .elements
-                .values()
-                .copied()
-                .filter(|candidate| self.is_inclusive_ancestor(id, *candidate))
-                .collect();
-            // Park only outermost ones; nested keyed elements travel inside.
-            let outermost: Vec<ElementId> = candidates
-                .iter()
-                .copied()
-                .filter(|candidate| {
-                    !candidates.iter().any(|other| {
-                        other != candidate && self.is_inclusive_ancestor(*other, *candidate)
-                    })
-                })
-                .collect();
+            // Look for keys inside the subtree rather than for the subtree
+            // above every key: it is about to be visited anyway, while the
+            // keys are those of the whole window. Only outermost keyed
+            // elements park; nested ones travel inside.
+            let mut outermost = Vec::new();
+            let mut work = vec![id];
+            while let Some(next) = work.pop() {
+                let Some(element) = self.elements.get(next.0) else {
+                    continue;
+                };
+                if self.owns_global_key(next, &element.widget) {
+                    outermost.push(next);
+                } else {
+                    work.extend(element.children.iter().rev().copied());
+                }
+            }
             for parked in outermost {
                 self.note_parked_autofill_ancestor(parked);
                 self.detach_from_parent(parked);
