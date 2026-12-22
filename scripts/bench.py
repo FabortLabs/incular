@@ -120,6 +120,18 @@ def bench_command(target: dict) -> list[str]:
     return command
 
 
+def build_env() -> dict:
+    """The environment to build a checkout in, without a shared target directory.
+
+    Cargo names a workspace crate's artifacts by its path inside the workspace
+    and tells whether they are current by file times. A second checkout that
+    builds into the same directory therefore links crates of the first one.
+    """
+    env = dict(os.environ)
+    env.pop("CARGO_TARGET_DIR", None)
+    return env
+
+
 def cargo_bench(target: dict, extra: list[str], env: dict) -> subprocess.CompletedProcess:
     command = bench_command(target)
     if extra:
@@ -301,7 +313,7 @@ def run(args: argparse.Namespace) -> int:
         selected = [(key, target) for key, target in selected if key in chosen]
     for key, target in selected:
         report["targets"].append(key)
-        env = dict(os.environ)
+        env = build_env()
         started = time.monotonic()
         if target["kind"] == "timing":
             home = out / "criterion" / target["package"] / target["name"]
@@ -385,10 +397,10 @@ INDEPENDENT_CASES = {
 
 
 def prepare_bench(root: Path, target: dict, directory: Path) -> tuple[Path, Path]:
-    """Snapshot Cargo's actual executable before the shared target dir is reused."""
+    """Snapshot Cargo's actual executable, so that nothing rebuilds it between passes."""
     command = [*bench_command(target), "--no-run", "--message-format=json-render-diagnostics"]
     print("+", " ".join(command), flush=True)
-    output = subprocess.check_output(command, cwd=root, text=True)
+    output = subprocess.check_output(command, cwd=root, env=build_env(), text=True)
     artifacts = [
         event for event in map(json.loads, output.splitlines())
         if event.get("reason") == "compiler-artifact" and event.get("executable")

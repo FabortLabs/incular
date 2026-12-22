@@ -17,6 +17,28 @@ def measurement(ns):
     return {"ns": ns, "low": ns * 0.99, "high": ns * 1.01}
 
 
+class BuildEnvironmentTests(unittest.TestCase):
+    def test_checkouts_never_build_into_a_shared_target_directory(self):
+        built = []
+
+        def execute(command, **options):
+            built.append(options["env"])
+            return subprocess.CompletedProcess(command, 0, "")
+
+        target = {"package": "incular-text", "name": "text_layout", "features": []}
+        with patch.dict(bench.os.environ, {"CARGO_TARGET_DIR": "shared", "CARGO_TERM_COLOR": "never"}):
+            with patch.object(bench.subprocess, "run", side_effect=execute):
+                bench.cargo_bench(target, [], bench.build_env())
+            with patch.object(bench.subprocess, "check_output", side_effect=lambda command, **options:
+                              execute(command, **options).stdout):
+                with self.assertRaises(RuntimeError):
+                    bench.prepare_bench(Path("base"), target, Path("unused"))
+        self.assertEqual(len(built), 2)
+        for env in built:
+            self.assertNotIn("CARGO_TARGET_DIR", env)
+            self.assertEqual(env["CARGO_TERM_COLOR"], "never")
+
+
 class ConfirmationTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -52,10 +74,11 @@ class ConfirmationTests(unittest.TestCase):
              contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             return bench.compare(self.args)
 
-    def build(self, command, *, cwd, text):
+    def build(self, command, *, cwd, env, text):
+        self.assertNotIn("CARGO_TARGET_DIR", env)
         self.events.append(("build", cwd.name))
         self.assertIn("--no-run", command)
-        # Cargo can publish both revisions at one path in the shared target dir.
+        # A later build may replace the executable at the path Cargo reports.
         binary = self.root / "shared"
         binary.write_text("identical" if self.same_binary else cwd.name)
         return json.dumps({
@@ -90,7 +113,7 @@ class ConfirmationTests(unittest.TestCase):
             ("build", "base"), ("build", "head"), ("run", "base"),
             ("run", "head"), ("run", "head"), ("run", "base"),
         ])
-        self.assertIn("+20.0%", self.args.summary.read_text())
+        self.assertIn("+20.0%", self.args.summary.read_text(encoding="utf-8"))
         for command in self.runs:
             self.assertTrue(re.search(command[-1], self.case))
             self.assertFalse(re.search(command[-1], "cold_scripts/aX1"))
@@ -102,7 +125,7 @@ class ConfirmationTests(unittest.TestCase):
     def test_equal_executable_bytes_do_not_exempt_a_runtime_regression(self):
         self.same_binary = True
         self.assertEqual(self.compare(), 1)
-        self.assertIn("+20.0%", self.args.summary.read_text())
+        self.assertIn("+20.0%", self.args.summary.read_text(encoding="utf-8"))
 
     def test_custom_threshold_preserved(self):
         self.args.threshold = 25
@@ -118,12 +141,12 @@ class ConfirmationTests(unittest.TestCase):
     def test_clock_drift_cancels(self):
         self.values = [100, 120, 144, 172.8]
         self.assertEqual(self.compare(), 0)
-        self.assertIn("not repeated", self.args.summary.read_text())
+        self.assertIn("not repeated", self.args.summary.read_text(encoding="utf-8"))
 
     def test_drift_does_not_mask_real_slowdown(self):
         self.values = [100, 120 * 1.15, 144 * 1.15, 172.8, 115, 100, 100, 115]
         self.assertEqual(self.compare(), 1)
-        self.assertIn("+15.0%", self.args.summary.read_text())
+        self.assertIn("+15.0%", self.args.summary.read_text(encoding="utf-8"))
 
     def test_split_pairs_get_one_opposite_order_block(self):
         self.values = [100, 130, 100, 100, 100, 100, 100, 100]
@@ -131,17 +154,17 @@ class ConfirmationTests(unittest.TestCase):
         self.assertEqual([side for action, side in self.events if action == "run"], [
             "base", "head", "head", "base", "head", "base", "base", "head",
         ])
-        self.assertIn("+6.8%", self.args.summary.read_text())
+        self.assertIn("+6.8%", self.args.summary.read_text(encoding="utf-8"))
 
     def test_split_pairs_cannot_discard_the_original_slowdown(self):
         self.values = [100, 150, 100, 100, 100, 100, 100, 100]
         self.assertEqual(self.compare(), 1)
-        self.assertIn("+10.7%", self.args.summary.read_text())
+        self.assertIn("+10.7%", self.args.summary.read_text(encoding="utf-8"))
 
     def test_count_growth_still_fails(self):
         self.values = [100] * 4
         self.assertEqual(self.compare(allocation=True), 1)
-        self.assertIn("🔴 more", self.args.summary.read_text())
+        self.assertIn("🔴 more", self.args.summary.read_text(encoding="utf-8"))
 
     def test_unknown_or_stateful_benchmark_runs_in_full(self):
         self.key = "incular-wgpu/clipped_frames"
@@ -154,14 +177,14 @@ class ConfirmationTests(unittest.TestCase):
         out.mkdir()
         (out / "base.json").write_text('{"timing":{}}')
         self.assertEqual(self.compare(), 1)
-        self.assertIn("missing confirmation result", self.args.summary.read_text())
+        self.assertIn("missing confirmation result", self.args.summary.read_text(encoding="utf-8"))
 
     def test_failed_process_is_not_noise(self):
         self.values = [100, 100, None]
         self.assertEqual(self.compare(), 1)
-        self.assertIn("Confirmation failed", self.args.summary.read_text())
+        self.assertIn("Confirmation failed", self.args.summary.read_text(encoding="utf-8"))
 
     def test_invalid_timing_is_not_noise(self):
         self.values = [100, 0]
         self.assertEqual(self.compare(), 1)
-        self.assertIn("invalid confirmation result", self.args.summary.read_text())
+        self.assertIn("invalid confirmation result", self.args.summary.read_text(encoding="utf-8"))

@@ -51,10 +51,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  # Each checkout builds into its own target directory: Cargo would take
+  # crates the head build compiled for current ones of the base.
   CARGO_TERM_COLOR: always
-  # Both checkouts share one target directory, so the base build reuses
-  # every dependency the head build compiled.
-  CARGO_TARGET_DIR: ${{ github.workspace }}/target
 
 jobs:
   shard:
