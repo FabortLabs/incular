@@ -919,7 +919,7 @@ impl DisplayList {
                 && !picture.list.same_commands(next)
             {
                 *picture = PictureRef::new(next.clone(), *id);
-                self.command_flags |= next.command_flags & DESTINATION_COMMAND;
+                self.command_flags |= next.flags_as_picture();
                 changed = true;
             }
         }
@@ -1052,8 +1052,12 @@ impl DisplayList {
         if commands.is_empty() {
             return true;
         }
-        for command in commands {
-            self.note_command(command);
+        // The range holds nothing `other` did not note. A copied row of a long
+        // list seldom has anything new to say, so its pictures stay unread.
+        if other.command_flags & !self.command_flags != 0 {
+            for command in commands {
+                self.note_command(command);
+            }
         }
         self.commands_mut().extend_from_slice(commands);
         true
@@ -1067,17 +1071,20 @@ impl DisplayList {
             | PaintCommand::CanvasColor { .. }
             | PaintCommand::CanvasShader { .. }
             | PaintCommand::PushBackdropFilter { .. } => DESTINATION_COMMAND,
-            PaintCommand::Picture { picture } => {
-                let flags = picture.list.command_flags;
-                let inside = if flags & PARTITION_PUSH_COMMAND != 0 {
-                    PARTITION_INSIDE_PICTURE
-                } else {
-                    0
-                };
-                PICTURE_COMMAND | inside | (flags & (LAYER_IMAGE_COMMAND | DESTINATION_COMMAND))
-            }
+            PaintCommand::Picture { picture } => picture.list.flags_as_picture(),
             _ => 0,
         };
+    }
+
+    /// The flags of a list that shares this one as a picture.
+    const fn flags_as_picture(&self) -> u8 {
+        let inside = if self.command_flags & PARTITION_PUSH_COMMAND != 0 {
+            PARTITION_INSIDE_PICTURE
+        } else {
+            0
+        };
+        let carried = self.command_flags & (LAYER_IMAGE_COMMAND | DESTINATION_COMMAND);
+        PICTURE_COMMAND | inside | carried
     }
 
     /// Whether this list, or a picture it shares, holds a command that can
