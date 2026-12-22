@@ -1274,15 +1274,14 @@ impl WidgetTree {
         enum MountWork {
             Create {
                 parent: Option<ElementId>,
-                widget: Box<Widget>,
+                widget: Widget,
             },
             Finish(ElementId),
         }
 
-        let mut work = vec![MountWork::Create {
-            parent,
-            widget: Box::new(widget),
-        }];
+        let mut work = vec![MountWork::Create { parent, widget }];
+        // The children of the widget being mounted, on their way to `work`.
+        let mut children = Vec::new();
         let mut root = None;
         while let Some(next) = work.pop() {
             match next {
@@ -1302,12 +1301,8 @@ impl WidgetTree {
                     }
                     self.claim_global_key(&widget)?;
                     super::editable_overlays::prepare(&mut widget, None);
-                    let children = widget
-                        .children_refs()
-                        .into_iter()
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let id = self.mount_element_node(parent, *widget)?;
+                    children.extend(widget.children_refs().into_iter().cloned());
+                    let id = self.mount_element_node(parent, widget)?;
                     if root.is_none() {
                         root = Some(id);
                     }
@@ -1317,12 +1312,10 @@ impl WidgetTree {
                             .push(id);
                     }
                     work.push(MountWork::Finish(id));
-                    for child in children.into_iter().rev() {
-                        work.push(MountWork::Create {
-                            parent: Some(id),
-                            widget: Box::new(child),
-                        });
-                    }
+                    work.extend(children.drain(..).rev().map(|widget| MountWork::Create {
+                        parent: Some(id),
+                        widget,
+                    }));
                 }
                 MountWork::Finish(id) => {
                     self.refresh_indexed_visibility(id);
