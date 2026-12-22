@@ -2098,9 +2098,12 @@ impl WidgetTree {
         #[cfg(feature = "devtools")]
         let mut work_reasons: (Option<String>, Option<String>, Option<String>) = (None, None, None);
         let mut layer_structure_changed = false;
+        // The render object takes the new kind over, then shares it.
+        let stored_kind;
+        let equal_kind;
         // A first or last child can change the required compositor
         // attachment without changing the render object's properties.
-        if *old_kind != new_kind
+        let new_kind: &RenderKind = if *old_kind != new_kind
             || !self
                 .render_live(render, "updated render must remain live")
                 .object
@@ -2129,11 +2132,13 @@ impl WidgetTree {
             {
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
-            let invalidation = self.update_render_kind(
-                render,
-                new_kind.clone(),
-                "updated render must remain live",
-            );
+            let invalidation =
+                self.update_render_kind(render, new_kind, "updated render must remain live");
+            stored_kind = self
+                .render_live(render, "updated render must remain live")
+                .object
+                .shared_kind();
+            let new_kind = &*stored_kind;
             #[cfg(debug_assertions)]
             if layer_structure_changed {
                 self.register_layer_debug_creator(id, widget);
@@ -2146,15 +2151,15 @@ impl WidgetTree {
                 (node.object.layers.clone(), node.size)
             };
             let content_transform = self.content_transform(render);
-            layers.update_from_kind(&mut self.compositor, &new_kind, size, content_transform);
+            layers.update_from_kind(&mut self.compositor, new_kind, size, content_transform);
             #[cfg(debug_assertions)]
             if matches!(new_kind, RenderKind::ImageFilterChain { .. }) {
                 self.register_layer_debug_creator(id, widget);
             }
-            if let Some(alpha) = super::painting::effective_opacity(&new_kind) {
+            if let Some(alpha) = super::painting::effective_opacity(new_kind) {
                 self.update_render_opacity(render, alpha);
             }
-            self.resume_geometry_paint(render, &new_kind);
+            self.resume_geometry_paint(render, new_kind);
             if matches!(new_kind, RenderKind::FittedBox { .. }) {
                 self.sync_fitted_clip(render);
             }
@@ -2164,7 +2169,7 @@ impl WidgetTree {
                     axis,
                     reverse,
                     ..
-                } = &new_kind
+                } = new_kind
                 {
                     self.sync_single_child_scroll_clip(
                         render,
@@ -2192,10 +2197,13 @@ impl WidgetTree {
                 }
                 self.mark_render_dirty(render, DirtyFlags::LAYOUT | DirtyFlags::PAINT, true);
             }
-        }
+            new_kind
+        } else {
+            equal_kind = new_kind;
+            &equal_kind
+        };
         #[cfg(debug_assertions)]
-        if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(&new_kind)
-        {
+        if self.debug_paint_clip_shapes && super::debug_clip_shapes::is_debug_clip_proxy(new_kind) {
             // The child or clip mode can change without a normal picture repaint.
             self.invalidate_debug_clip_shape(render);
         }
@@ -2306,11 +2314,11 @@ impl WidgetTree {
             next.reconcile_highlights_from(previous);
         }
         let visibility_changed = matches!(
-            (&*old_kind, &new_kind),
+            (&*old_kind, new_kind),
             (RenderKind::Visibility { visible: before, .. },
              RenderKind::Visibility { visible: after, .. }) if before != after
         );
-        let indexed_selection_change = match (&*old_kind, &new_kind) {
+        let indexed_selection_change = match (&*old_kind, new_kind) {
             (
                 RenderKind::IndexedStack { index: before, .. },
                 RenderKind::IndexedStack { index: after, .. },
@@ -2318,7 +2326,7 @@ impl WidgetTree {
             _ => None,
         };
         let decoration_order_changed = matches!(
-            (&*old_kind, &new_kind),
+            (&*old_kind, new_kind),
             (RenderKind::Decorated { paint_position: before, .. },
              RenderKind::Decorated { paint_position: after, .. }) if before != after
         );
@@ -2326,7 +2334,7 @@ impl WidgetTree {
             self.sync_render_children(id);
         }
         if super::painting::is_repaint_boundary(&old_kind)
-            != super::painting::is_repaint_boundary(&new_kind)
+            != super::painting::is_repaint_boundary(new_kind)
         {
             // Re-record the enclosing paint region as well as the content
             // moving into or out of an independent composited layer.
@@ -2336,7 +2344,7 @@ impl WidgetTree {
             self.queue_proxy_repaint(render);
         }
         if environment_topology_changed
-            || uses_primary_scope(&old_kind) != uses_primary_scope(&new_kind)
+            || uses_primary_scope(&old_kind) != uses_primary_scope(new_kind)
             || (environment_value_changed && widget.has_implicit_keep_alive_scope())
         {
             self.rebind_inherited_subtree(id, false);
