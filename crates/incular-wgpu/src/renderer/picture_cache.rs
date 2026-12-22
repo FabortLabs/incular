@@ -469,7 +469,7 @@ impl WgpuRenderer {
         scale: f32,
         batches: &mut Vec<DrawBatch>,
     ) -> Result<bool, RendererError> {
-        let Some(kept) = self.picture_batches.kept.get(key) else {
+        let Some(mut kept) = self.picture_batches.kept.get_mut(key) else {
             return Ok(false);
         };
         // The window's binding of each page must still be the generation
@@ -486,31 +486,25 @@ impl WgpuRenderer {
             self.picture_batches.kept.remove(key);
             return Ok(false);
         }
-        let kept = self
-            .picture_batches
-            .kept
-            .get_mut(key)
-            .expect("kept picture");
         kept.used = self.counters.frames;
         self.frame_pinned_glyph_pages
             .extend(kept.pages.iter().map(|(page, _)| *page));
-        let images = std::mem::take(&mut kept.images);
-        let reach = kept.reach;
-        let mut ensured = Ok(());
-        for image in &images {
-            ensured = self.ensure_gpu_image(image);
-            if ensured.is_err() {
-                break;
-            }
+        // Uploading an image needs the whole renderer. Few text pictures hold
+        // one, and the others are looked up just once.
+        if !kept.images.is_empty() {
+            let images = std::mem::take(&mut kept.images);
+            let ensured = images
+                .iter()
+                .try_for_each(|image| self.ensure_gpu_image(image));
+            kept = self
+                .picture_batches
+                .kept
+                .get_mut(key)
+                .expect("kept picture");
+            kept.images = images;
+            ensured?;
         }
-        let kept = self
-            .picture_batches
-            .kept
-            .get_mut(key)
-            .expect("kept picture");
-        kept.images = images;
-        ensured?;
-        if let Some(reach) = reach
+        if let Some(reach) = kept.reach
             && self.lowering_slot != 0
         {
             self.slots.note(self.lowering_slot, reach);
