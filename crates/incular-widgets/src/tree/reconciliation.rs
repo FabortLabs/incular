@@ -1755,9 +1755,20 @@ impl WidgetTree {
         widget: &Widget,
     ) -> Result<bool, TreeError> {
         self.claim_global_key(widget)?;
+        // Most children of a rebuilt parent come back unchanged: compare
+        // before taking a copy and preparing to recurse. Binding callbacks
+        // cannot make a different widget equal, since it hands out new action
+        // ids. A platform menu is compared once it has its retained binding.
+        let retains_menu = self.platform_menu_marker(id).is_some();
+        if !retains_menu && self.skip_unchanged_update(id, widget)? {
+            return Ok(false);
+        }
         let mut widget = widget.clone();
-        let platform_menu_reconciliation =
-            self.prepare_platform_menu_reconciliation(id, &mut widget);
+        let platform_menu_reconciliation = if retains_menu {
+            self.prepare_platform_menu_reconciliation(id, &mut widget)
+        } else {
+            None
+        };
         let handlers = &mut self.pending_handlers;
         let next = &mut self.next_action;
         widget.bind_callbacks(&mut |callback| {
@@ -1766,13 +1777,32 @@ impl WidgetTree {
             handlers.push((action, callback));
             action
         });
-        let result = with_recursive_tree_stack(|| self.update_existing_inner(id, &widget));
+        let result = with_recursive_tree_stack(|| {
+            if retains_menu {
+                self.update_existing_inner(id, &widget)
+            } else {
+                self.apply_changed_update(id, &widget)
+            }
+        });
         if result.is_ok()
             && let Some((retained, incoming)) = platform_menu_reconciliation
         {
             retained.reconcile_from(&incoming);
         }
         result
+    }
+
+    /// The binding a mounted platform menu scope retains, if `id` is one.
+    fn platform_menu_marker(
+        &self,
+        id: ElementId,
+    ) -> Option<&crate::platform_widgets::PlatformMenuRetainedMarker> {
+        self.elements
+            .get(id.0)?
+            .environment_override
+            .as_deref()?
+            .value
+            .downcast_ref()
     }
 
     fn prepare_platform_menu_reconciliation(
@@ -1783,16 +1813,13 @@ impl WidgetTree {
         crate::platform_widgets::PlatformMenuBinding,
         crate::platform_widgets::PlatformMenuBinding,
     )> {
+        let retained = self.platform_menu_marker(id)?.binding.clone();
         let old_scope = self
             .elements
             .get(id.0)
             .and_then(|element| element.environment_override.as_deref().cloned())?;
-        let old_marker = old_scope
-            .value
-            .downcast_ref::<crate::platform_widgets::PlatformMenuRetainedMarker>()?;
         let new_marker =
             widget.environment_value::<crate::platform_widgets::PlatformMenuRetainedMarker>()?;
-        let retained = old_marker.binding.clone();
         let incoming = new_marker.binding.clone();
         if let WidgetKind::LayoutBuilder { environment, .. } = widget.kind_mut() {
             *environment = Some(old_scope);
@@ -1805,29 +1832,47 @@ impl WidgetTree {
         id: ElementId,
         widget: &Widget,
     ) -> Result<bool, TreeError> {
+        if self.skip_unchanged_update(id, widget)? {
+            return Ok(false);
+        }
+        self.apply_changed_update(id, widget)
+    }
+
+    /// Retains the element and everything below it if `widget` describes what
+    /// it already shows, and returns whether it does.
+    ///
+    /// Compares only this descriptor and shared immediate child handles.
+    /// Structural equality of independently rebuilt descendants can recurse
+    /// through thousands of nodes and repeat that work at every ancestor.
+    /// A fresh wrapper around cached children can still skip its whole
+    /// subtree without entering those descendants.
+    fn skip_unchanged_update(&mut self, id: ElementId, widget: &Widget) -> Result<bool, TreeError> {
+        let element = self
+            .elements
+            .get_mut(id.0)
+            .ok_or(TreeError::MissingElement(id))?;
+        if !element.widget.can_skip_update(widget) {
+            return Ok(false);
+        }
+        // This update satisfies only this element's build request. Dirty
+        // descendants and independently scheduled layout work remain live.
+        #[cfg(feature = "devtools")]
+        element.widget.set_inspector_source(
+            widget.inspector_source(),
+            widget.inspector_source_is_framework(),
+        );
+        element.dirty.remove(DirtyFlags::BUILD);
+        self.diagnostics.identical_child_bailouts += 1;
+        Ok(true)
+    }
+
+    /// Updates an element whose new descriptor differs from its current one.
+    fn apply_changed_update(&mut self, id: ElementId, widget: &Widget) -> Result<bool, TreeError> {
         let _node_guard = self.guard_element(FramePhase::Build, id);
-        // Compare only this descriptor and shared immediate child handles.
-        // Structural equality of independently rebuilt descendants can recurse
-        // through thousands of nodes and repeat that work at every ancestor.
-        // A fresh wrapper around cached children can still skip its whole
-        // subtree without entering those descendants.
         let current = self
             .elements
             .get(id.0)
             .ok_or(TreeError::MissingElement(id))?;
-        if current.widget.can_skip_update(widget) {
-            // This update satisfies only this element's build request. Dirty
-            // descendants and independently scheduled layout work remain live.
-            let element = self.element_live_mut(id, "skipped element must remain live");
-            #[cfg(feature = "devtools")]
-            element.widget.set_inspector_source(
-                widget.inspector_source(),
-                widget.inspector_source_is_framework(),
-            );
-            element.dirty.remove(DirtyFlags::BUILD);
-            self.diagnostics.identical_child_bailouts += 1;
-            return Ok(false);
-        }
         let old_excluded = current.widget.semantic_properties().sliver_scroll_excluded;
         let new_excluded = widget.semantic_properties().sliver_scroll_excluded;
         if old_excluded != new_excluded
