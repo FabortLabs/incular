@@ -969,16 +969,20 @@ impl BuildContext {
     /// Reads a value and records the environment lookup as a dependency.
     #[must_use]
     pub fn depend<T: Any + Clone>(&self) -> Option<T> {
-        self.record_environment(TypeId::of::<T>());
-        self.read()
+        self.depend_shared::<T>().map(|value| (*value).clone())
     }
 
     /// Reads a shared inherited value while recording the dependency without
     /// cloning the value itself.
     #[must_use]
     pub fn depend_shared<T: Any>(&self) -> Option<Rc<T>> {
-        self.record_environment(TypeId::of::<T>());
-        self.read_shared()
+        let type_id = TypeId::of::<T>();
+        let Some((environment, value)) = self.lookup_value(type_id) else {
+            self.record_environment_at(self.environment.id, type_id);
+            return None;
+        };
+        self.record_environment_at(environment, type_id);
+        value.downcast().ok()
     }
 
     /// Visits matching ancestor providers from nearest to farthest and
