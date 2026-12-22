@@ -947,7 +947,7 @@ impl LayerTree {
                 break;
             };
             depth += 1;
-            if depth > self.layers.len() || layer.surface_partition.is_some() {
+            if depth > self.layers.len() || layer.partitioned {
                 return false;
             }
             if isolates(&layer.kind) {
@@ -956,7 +956,7 @@ impl LayerTree {
             ancestor = layer.parent;
         }
         // A partition below the slot would be lifted out of its markers.
-        !self.partitioned.iter().any(|&partition| {
+        !self.partitioned.iter().any(|&(partition, _)| {
             let mut ancestor = self.layers.get(partition.0).map(|_| partition);
             let mut depth = 0;
             while let Some(current) = ancestor {

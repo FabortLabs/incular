@@ -649,7 +649,9 @@ pub struct FollowerLayer {
 struct Layer {
     kind: LayerKind,
     children: Vec<LayerId>,
-    surface_partition: Option<SurfacePartitionId>,
+    /// Whether [`LayerTree::partitioned`] holds a surface partition for
+    /// this layer. Few layers of a scene ever carry one.
+    partitioned: bool,
     generation: u64,
     /// Owned fallback-path cache for clip layers. `LayerKind` describes
     /// requested behavior only; resolved state lives here so removal
@@ -976,9 +978,9 @@ pub struct LayerTree {
     #[cfg(debug_assertions)]
     debug_disable_clip_layers: bool,
     recording_layer_image: bool,
-    /// Live layers carrying a surface partition; clearing them is free
-    /// while there are none.
-    partitioned: Vec<LayerId>,
+    /// Live layers carrying a surface partition, with it; clearing them is
+    /// free while there are none.
+    partitioned: Vec<(LayerId, SurfacePartitionId)>,
     /// The partition markers the last [`Self::flatten`] recorded, ordered
     /// by layer. Hosts clear and reapply their markers every frame; only a
     /// set that differs from this one changes the scene.
@@ -1947,7 +1949,7 @@ impl LayerTree {
         let id = LayerId(self.layers.insert(Layer {
             kind,
             children: Vec::new(),
-            surface_partition: None,
+            partitioned: false,
             generation,
             clip_cache: None,
             color_filter_source_bounded: false,
@@ -2031,8 +2033,8 @@ impl LayerTree {
                 }
             }
             self.diagnostics.layers -= 1;
-            if layer.surface_partition.is_some() {
-                self.partitioned.retain(|layer| *layer != id);
+            if layer.partitioned {
+                self.partitioned.retain(|(layer, _)| *layer != id);
                 self.partitions_touched = true;
             }
             if let Some(parent) = layer.parent {
@@ -2163,20 +2165,35 @@ impl LayerTree {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return;
         };
-        if layer.surface_partition == partition {
-            return;
-        }
-        let had_partition = layer.surface_partition.is_some();
-        layer.surface_partition = partition;
-        self.partitions_touched = true;
-        if had_partition != partition.is_some() {
-            if had_partition {
-                self.partitioned.retain(|layer| *layer != id);
-            } else {
-                self.partitioned.push(id);
+        let had_partition = std::mem::replace(&mut layer.partitioned, partition.is_some());
+        let current = had_partition
+            .then(|| self.partitioned.iter().position(|(layer, _)| *layer == id))
+            .flatten();
+        match (current, partition) {
+            (None, None) => return,
+            (Some(index), Some(partition)) => {
+                let current = &mut self.partitioned[index].1;
+                if *current == partition {
+                    return;
+                }
+                *current = partition;
             }
-            self.reset_cull_bounds(id);
+            (Some(index), None) => {
+                self.partitioned.remove(index);
+                self.reset_cull_bounds(id);
+            }
+            (None, Some(partition)) => {
+                self.partitioned.push((id, partition));
+                self.reset_cull_bounds(id);
+            }
         }
+        self.partitions_touched = true;
+    }
+
+    fn surface_partition(&self, id: LayerId) -> Option<SurfacePartitionId> {
+        self.partitioned
+            .iter()
+            .find_map(|&(layer, partition)| (layer == id).then_some(partition))
     }
 
     /// Whether any layer carries a surface partition, and so whether a
@@ -2192,14 +2209,14 @@ impl LayerTree {
         if self.partitioned.is_empty() {
             return;
         }
-        let mut ids = std::mem::take(&mut self.partitioned);
-        for id in ids.drain(..) {
-            self.set_surface_partition(id, None);
-        }
         // Keep the list's storage for the markers the host sets next.
-        if self.partitioned.is_empty() {
-            self.partitioned = ids;
+        while let Some((id, _)) = self.partitioned.pop() {
+            if let Some(layer) = self.layers.get_mut(id.0) {
+                layer.partitioned = false;
+            }
+            self.reset_cull_bounds(id);
         }
+        self.partitions_touched = true;
     }
     pub fn update_picture(&mut self, id: LayerId, display_list: DisplayList, bounds: Rect) {
         self.replace_picture(id, display_list, bounds);
@@ -3252,7 +3269,7 @@ impl LayerTree {
             markers.extend(
                 self.partitioned
                     .iter()
-                    .filter_map(|id| Some((id.raw(), self.layers.get(id.0)?.surface_partition?))),
+                    .map(|&(layer, partition)| (layer.raw(), partition)),
             );
             markers.sort_unstable_by_key(|(layer, _)| *layer);
             if markers != self.flattened_partitions {
@@ -3714,7 +3731,7 @@ impl LayerTree {
             self.layers.get_mut(id.0).expect("live culling layer").cull = Some(summary);
             return summary;
         }
-        let own_cullable = layer.surface_partition.is_none()
+        let own_cullable = !layer.partitioned
             && !matches!(
                 layer.kind,
                 LayerKind::Follower(_)
@@ -3783,7 +3800,7 @@ impl LayerTree {
         // an extra transform in the drawing walk. Sampling and partitions
         // are observable even when the transform itself is identity.
         let mut elided = 0;
-        while layer.surface_partition.is_none()
+        while !layer.partitioned
             && !self.slots.is_slot(id)
             && matches!(layer.kind,
                 LayerKind::Transform { transform, sampling: None }
@@ -3830,7 +3847,10 @@ impl LayerTree {
         let Some(layer) = self.layers.get(id.0) else {
             return;
         };
-        let partition = layer.surface_partition;
+        let partition = layer
+            .partitioned
+            .then(|| self.surface_partition(id))
+            .flatten();
         // A surface partition (an open popup) is lifted out of its ancestors'
         // paint context after flattening, so ancestor clips never apply to it
         // or its descendants. Ancestor clipping restarts at the partition.
