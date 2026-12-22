@@ -840,13 +840,11 @@ impl WidgetTree {
         {
             if let Some(restoration) = &state.descendant_restoration {
                 let kind = TypeId::of::<crate::navigation::RestorationEnvironment>();
-                build = build.provide_erased(kind, restoration.clone());
-                render = render.provide_erased(kind, restoration.clone());
+                super::context::provide_to_both(&mut build, &mut render, kind, restoration.clone());
             }
             if let Some(positions) = &state.scrollable_scope {
                 let kind = TypeId::of::<crate::TwoDimensionalScrollableState>();
-                build = build.provide_erased(kind, positions.clone());
-                render = render.provide_erased(kind, positions.clone());
+                super::context::provide_to_both(&mut build, &mut render, kind, positions.clone());
             }
         }
         // Indexed selection is inherited by the direct child and its
@@ -862,8 +860,7 @@ impl WidgetTree {
             .map(|stack| {
                 let value = Rc::new(VisibilityObservation(stack_visible));
                 let kind = TypeId::of::<VisibilityObservation>();
-                build = build.provide_erased(kind, value.clone());
-                render = render.provide_erased(kind, value);
+                super::context::provide_to_both(&mut build, &mut render, kind, value);
                 Box::new(IndexedVisibilityBinding {
                     stack,
                     build: build.clone(),
@@ -884,17 +881,18 @@ impl WidgetTree {
             // descendants must not attach to that same controller.
             let kind = TypeId::of::<crate::environment::PrimaryScrollScope>();
             let masked = Rc::new(crate::environment::PrimaryScrollScope::default());
-            build = build.provide_erased(kind, masked.clone());
-            render = render.provide_erased(kind, masked);
+            super::context::provide_to_both(&mut build, &mut render, kind, masked);
         }
         if let Some(scope) = scope {
-            build = build.provide_erased(scope.value_type(), scope.value.clone());
-            render = render.provide_erased(scope.value_type(), scope.value.clone());
-            super::context::install_scope_aspects(
-                [&build, &render],
-                scope,
-                &self.media_query_aspects,
+            super::context::provide_to_both(
+                &mut build,
+                &mut render,
+                scope.value_type(),
+                scope.value.clone(),
             );
+            for context in super::context::distinct_scopes(&build, &render) {
+                super::context::install_scope_aspects(context, scope, &self.media_query_aspects);
+            }
         }
         (build, render, indexed_visibility)
     }
@@ -2367,12 +2365,15 @@ impl WidgetTree {
             let notify = old_override
                 .as_ref()
                 .is_none_or(|previous| scope.notifies_from(previous));
+            let contexts = super::context::distinct_scopes(&build_context, &render_context);
             if notify && let Some(previous) = old_override.as_ref() {
-                super::context::update_scope_aspects(&build_context, previous, &scope);
-                super::context::update_scope_aspects(&render_context, previous, &scope);
+                for context in contexts.clone() {
+                    super::context::update_scope_aspects(context, previous, &scope);
+                }
             }
-            build_context.replace_erased(scope.value_type(), scope.value.clone(), notify);
-            render_context.replace_erased(scope.value_type(), scope.value, notify);
+            for context in contexts {
+                context.replace_erased(scope.value_type(), scope.value.clone(), notify);
+            }
             self.apply_inherited_invalidations();
         }
         let preserve_layout_build = matches!(
@@ -2645,8 +2646,9 @@ impl WidgetTree {
         binding.visible = visible;
         let value = Rc::new(VisibilityObservation(visible));
         let kind = TypeId::of::<VisibilityObservation>();
-        binding.build.set_erased(kind, value.clone());
-        binding.render.set_erased(kind, value);
+        for context in super::context::distinct_scopes(&binding.build, &binding.render) {
+            context.set_erased(kind, value.clone());
+        }
         true
     }
 

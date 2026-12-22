@@ -303,31 +303,53 @@ impl MediaQueryAspectCache {
     }
 }
 
+/// Provides `value` below an element's build and render consumers. They look
+/// inherited values up in the same scopes unless something above provided to
+/// only one of them, and then one new scope serves both.
+pub(super) fn provide_to_both(
+    build: &mut DependencyContext,
+    render: &mut DependencyContext,
+    kind: TypeId,
+    value: Rc<dyn Any>,
+) {
+    if build.shares_environment_with(render) {
+        *build = build.provide_erased(kind, value);
+        *render = render.moved_to(build);
+    } else {
+        *build = build.provide_erased(kind, value.clone());
+        *render = render.provide_erased(kind, value);
+    }
+}
+
+/// The contexts to write to so that a value reaches the scopes of both
+/// consumers of an element once.
+pub(super) fn distinct_scopes<'a>(
+    build: &'a DependencyContext,
+    render: &'a DependencyContext,
+) -> impl Iterator<Item = &'a DependencyContext> + Clone {
+    std::iter::once(build).chain((!build.shares_environment_with(render)).then_some(render))
+}
+
 /// Installs separately observed fields of a runtime or Visibility scope into
 /// the fresh build and render environments of the scope's element.
 pub(super) fn install_scope_aspects(
-    contexts: [&DependencyContext; 2],
+    context: &DependencyContext,
     scope: &InheritedScopeValue,
     cache: &MediaQueryAspectCache,
 ) {
     if let Some(environment) = scope.value.downcast_ref::<RuntimeEnvironment>() {
-        let values = cache.values_for(environment);
-        for context in contexts {
-            context.set_erased_all(&values);
-        }
+        context.set_erased_all(&cache.values_for(environment));
     } else if let Some(scope) = scope.value.downcast_ref::<VisibilityScope>() {
-        for context in contexts {
-            context.set_erased(
-                TypeId::of::<VisibilityObservation>(),
-                Rc::new(VisibilityObservation(scope.visible)),
-            );
-            context.set_erased(
-                TypeId::of::<crate::environment::TickerModeScope>(),
-                Rc::new(crate::environment::TickerModeScope::visibility(
-                    scope.ticks_enabled,
-                )),
-            );
-        }
+        context.set_erased(
+            TypeId::of::<VisibilityObservation>(),
+            Rc::new(VisibilityObservation(scope.visible)),
+        );
+        context.set_erased(
+            TypeId::of::<crate::environment::TickerModeScope>(),
+            Rc::new(crate::environment::TickerModeScope::visibility(
+                scope.ticks_enabled,
+            )),
+        );
     }
 }
 
