@@ -376,10 +376,10 @@ fn radial_and_sweep_mesh_shaders_match_in_texture_space() {
     const STRIDE: usize = 16 * 16 * 4;
     let mut differences = Vec::new();
     for (i, (mesh, shader)) in [
-        (&local, Brush::RadialGradient(radial)),
-        (&texture, Brush::RadialGradient(mirrored)),
-        (&local, Brush::SweepGradient(sweep)),
-        (&texture, Brush::SweepGradient(sector)),
+        (&local, Brush::from(radial)),
+        (&texture, Brush::from(mirrored)),
+        (&local, Brush::from(sweep)),
+        (&texture, Brush::from(sector)),
     ]
     .into_iter()
     .enumerate()

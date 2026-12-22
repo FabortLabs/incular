@@ -167,7 +167,7 @@ fn actual_box_decoration_paints_interpolated_shader_in_both_directions() {
         assert_eq!(shader.tile_mode, TileMode::Mirror);
         assert_eq!(shader.stops.as_slice()[1].color, gray(0x55));
         assert_eq!(
-            *shader,
+            **shader,
             decoration
                 .aligned_gradient
                 .as_ref()

@@ -73,7 +73,7 @@ fn gradient_filter_uses_the_interpolated_sample_and_not_the_stops() {
         return;
     };
     let stops = GradientStops::even(&[Color::BLACK, Color::WHITE]);
-    let gradient = Brush::LinearGradient(LinearGradient::new(
+    let gradient = Brush::from(LinearGradient::new(
         Offset::new(10., 0.),
         Offset::new(31., 0.),
         stops,
@@ -134,7 +134,7 @@ fn a_shader_filter_that_adds_alpha_does_not_paint_its_bounding_box() {
         return;
     };
     let stops = GradientStops::even(&[Color::rgba(255, 0, 0, 0), Color::rgba(0, 0, 255, 0)]);
-    let gradient = Brush::LinearGradient(LinearGradient::new(
+    let gradient = Brush::from(LinearGradient::new(
         Offset::new(8., 0.),
         Offset::new(24., 0.),
         stops,

@@ -27,20 +27,8 @@ impl BackdropClipScope {
                 self.depth = self.depth.saturating_sub(1);
             }
             PaintCommand::PushBackdropFilter {
-                blur,
-                enabled,
-                matrix,
-                image_filter,
-                ..
-            } => {
-                return self.first_finite.is_none()
-                    && incular_painting::backdrop_stage_is_active(
-                        *blur,
-                        *enabled,
-                        matrix.as_deref().copied(),
-                        image_filter.as_deref(),
-                    );
-            }
+                effect, enabled, ..
+            } => return self.first_finite.is_none() && effect.is_active(*enabled),
             _ => {}
         }
         false
@@ -123,21 +111,14 @@ pub(crate) fn opacity_folds_into_content(commands: &[PaintCommand]) -> bool {
         match command {
             PaintCommand::Image { .. } | PaintCommand::TintedAtlasSprite { .. } => sources += 1,
             PaintCommand::PushBackdropFilter {
+                effect,
                 enabled,
                 blend_mode,
-                blur,
-                matrix,
-                image_filter,
                 ..
             } if !backdrop_open
                 && *blend_mode != BlendMode::SrcOver
                 && crate::diagnostics::supports_backdrop_blend(*blend_mode)
-                && incular_painting::backdrop_stage_is_active(
-                    *blur,
-                    *enabled,
-                    matrix.as_deref().copied(),
-                    image_filter.as_deref(),
-                ) =>
+                && effect.is_active(*enabled) =>
             {
                 // Its child and the filtered backdrop already form a single
                 // isolated result. Opacity belongs to that restore, not an
@@ -247,17 +228,8 @@ pub(crate) fn commands_have_destination_blend(commands: &[PaintCommand]) -> bool
         }
         PaintCommand::CanvasShader { blend_mode, .. } => *blend_mode != BlendMode::SrcOver,
         PaintCommand::PushBackdropFilter {
-            blur,
-            enabled,
-            matrix,
-            image_filter,
-            ..
-        } => incular_painting::backdrop_stage_is_active(
-            *blur,
-            *enabled,
-            matrix.as_deref().copied(),
-            image_filter.as_deref(),
-        ),
+            effect, enabled, ..
+        } => effect.is_active(*enabled),
         _ => false,
     })
 }
@@ -392,7 +364,8 @@ impl SceneClip {
                 clip_transform,
                 ..
             } => clip_transform
-                .map_or(transform, |clip| transform.then(clip))
+                .as_deref()
+                .map_or(transform, |clip| transform.then(*clip))
                 .try_transform_rect_bbox(*rect),
             PaintCommand::PushClipPath { path, .. } => path
                 .bounds()
@@ -559,7 +532,7 @@ fn composition_bounds(
                 bounds: rect,
                 ..
             } => {
-                let bounds_in_grid = filter.visual_bounds(*rect, *stage);
+                let bounds_in_grid = filter.visual_bounds(*rect, **stage);
                 let candidate = projection
                     .as_ref()
                     .and_then(|p| p.try_transform_rect_bbox(bounds_in_grid))
@@ -588,25 +561,17 @@ fn composition_bounds(
             }
             PaintCommand::PushMatrixFilter {
                 filtered_bounds, ..
-            } => add_composition_bounds(&mut bounds, *filtered_bounds),
+            } => add_composition_bounds(&mut bounds, **filtered_bounds),
             PaintCommand::PushProjectiveTransform {
                 projected_bounds, ..
             } => add_composition_bounds(&mut bounds, *projected_bounds),
             PaintCommand::PushBackdropFilter {
                 bounds: rect,
-                blur,
+                effect,
                 enabled,
-                matrix,
-                image_filter,
                 ..
             } => {
-                let rect = if track_backdrop_clips
-                    && incular_painting::backdrop_stage_is_active(
-                        *blur,
-                        *enabled,
-                        matrix.as_deref().copied(),
-                        image_filter.as_deref(),
-                    ) {
+                let rect = if track_backdrop_clips && effect.is_active(*enabled) {
                     // A filter can write the whole receiving clip even where
                     // it has no child picture or previous opaque paint.
                     match clips.last().copied().unwrap_or(SceneClip::Open) {
@@ -618,9 +583,10 @@ fn composition_bounds(
                     *rect
                 };
                 let candidate = if *enabled {
-                    let (sigma_x, sigma_y) = image_filter
-                        .as_deref()
-                        .map_or((blur.sigma_x, blur.sigma_y), backdrop_filter_blur_reach);
+                    let (sigma_x, sigma_y) = effect.image_filter.as_deref().map_or(
+                        (effect.blur.sigma_x, effect.blur.sigma_y),
+                        backdrop_filter_blur_reach,
+                    );
                     blur_bounds(rect, sigma_x, sigma_y)
                 } else {
                     rect

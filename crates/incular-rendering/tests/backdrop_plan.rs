@@ -177,7 +177,7 @@ fn the_flattened_list_keeps_only_active_stages() {
         .commands()
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::PushBackdropFilter { blur, .. } => Some(blur.sigma_x),
+            PaintCommand::PushBackdropFilter { effect, .. } => Some(effect.blur.sigma_x),
             _ => None,
         })
         .collect();
@@ -189,7 +189,7 @@ fn general_backdrop_filters_include_composed_morphology() {
     // paint-001: a composed or colour backdrop filter reaches the paint
     // command whole and is active at sigma 0, including morphology.
     use incular_rendering::{
-        ColorFilter, ImageFilter, backdrop_image_filter_executable, backdrop_stage_is_active,
+        BackdropEffect, ColorFilter, ImageFilter, backdrop_image_filter_executable,
     };
     let composed = ImageFilter::compose(
         ImageFilter::color(ColorFilter::matrix([
@@ -207,13 +207,12 @@ fn general_backdrop_filters_include_composed_morphology() {
         .is_ok()
     );
     let none = GaussianBlur::uniform(0.);
-    assert!(backdrop_stage_is_active(none, true, None, Some(&composed)));
-    assert!(!backdrop_stage_is_active(
-        none,
-        false,
-        None,
-        Some(&composed)
-    ));
+    let effect = BackdropEffect {
+        image_filter: Some(composed.clone().into()),
+        ..none.into()
+    };
+    assert!(effect.is_active(true));
+    assert!(!effect.is_active(false));
 
     let mut tree = LayerTree::new();
     let stage = tree.create_backdrop_filter(none, BlendMode::SrcOver, true);
@@ -230,8 +229,8 @@ fn general_backdrop_filters_include_composed_morphology() {
         .commands()
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::PushBackdropFilter { image_filter, .. } => {
-                Some(image_filter.as_deref().cloned())
+            PaintCommand::PushBackdropFilter { effect, .. } => {
+                Some(effect.image_filter.as_deref().cloned())
             }
             _ => None,
         })
@@ -273,7 +272,7 @@ fn a_sampled_transform_flattens_to_a_matrix_filter_over_the_untransformed_child(
     else {
         unreachable!();
     };
-    assert_eq!(*matrix, Transform::scale(4.));
+    assert_eq!(**matrix, Transform::scale(4.));
     assert_eq!(**stage, Transform::translation(Offset::new(5., 0.)));
     assert_eq!(*sampling, ImageSampling::Nearest);
     assert_eq!(
@@ -281,7 +280,7 @@ fn a_sampled_transform_flattens_to_a_matrix_filter_over_the_untransformed_child(
         Rect::from_origin_size(Offset::new(5., 0.), Size::new(10., 10.))
     );
     assert_eq!(
-        *filtered_bounds,
+        **filtered_bounds,
         Rect::from_origin_size(Offset::new(5., 0.), Size::new(40., 40.))
     );
     // The child paints through the stage transform only.

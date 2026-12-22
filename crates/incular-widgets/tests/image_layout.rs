@@ -412,7 +412,7 @@ fn raw_image_tint_uses_a_color_matrix_layer() {
             .commands()
             .iter()
             .find_map(|command| match command {
-                PaintCommand::PushImageColorFilter { filter } => Some(*filter),
+                PaintCommand::PushImageColorFilter { filter } => Some(**filter),
                 _ => None,
             })
             .expect("tint filter for every source");
@@ -1224,7 +1224,7 @@ fn raw_image_keeps_the_configured_color_blend_mode_without_an_image_or_tint() {
     tree.layout(bounds).unwrap();
     assert!(tree.paint().expanded().commands().iter().any(|command| {
         matches!(command, PaintCommand::PushImageColorFilter { filter }
-            if *filter == ColorFilter::blend(color, BlendMode::Color))
+            if **filter == ColorFilter::blend(color, BlendMode::Color))
     }));
     assert_eq!(configured(&tree), Some(BlendMode::Color));
 

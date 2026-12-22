@@ -39,7 +39,7 @@ fn sample_center(commands: &[PaintCommand]) -> [u8; 4] {
     let mut rgb = None;
     for command in commands {
         match command {
-            PaintCommand::PushImageColorFilter { filter } => scopes.push((*filter, 1.0)),
+            PaintCommand::PushImageColorFilter { filter } => scopes.push((**filter, 1.0)),
             PaintCommand::PushOpacity { alpha, .. } => {
                 scopes.push((ColorFilter::identity(), *alpha))
             }

@@ -179,7 +179,7 @@ fn check_stages(commands: &[PaintCommand], matrix: Option<Transform>, color: boo
     let matrices: Vec<_> = commands
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::PushMatrixFilter { matrix, .. } => Some(*matrix),
+            PaintCommand::PushMatrixFilter { matrix, .. } => Some(**matrix),
             _ => None,
         })
         .collect();

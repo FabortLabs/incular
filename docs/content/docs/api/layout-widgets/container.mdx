@@ -231,7 +231,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Directionality::new(
             TextDirection::Ltr,
             Container::new()
-                .background(Brush::LinearGradient(LinearGradient {
+                .background(Brush::from(LinearGradient {
                     start: Offset::new(0.0, 0.0),
                     end: Offset::new(200.0, 0.0),
                     stops: GradientStops::new(vec![

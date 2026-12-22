@@ -544,9 +544,11 @@ pub fn two_point_conical_gradient_t(
 #[derive(Clone, Debug, PartialEq)]
 pub enum Brush {
     Solid(Color),
-    LinearGradient(LinearGradient),
-    RadialGradient(RadialGradient),
-    SweepGradient(SweepGradient),
+    // Shared, so that a solid color and every command that draws with one do
+    // not carry the space a gradient needs.
+    LinearGradient(Arc<LinearGradient>),
+    RadialGradient(Arc<RadialGradient>),
+    SweepGradient(Arc<SweepGradient>),
 }
 
 /// A renderer-neutral shader value.
@@ -602,17 +604,23 @@ impl Brush {
     /// Expresses shader positions relative to a new coordinate origin.
     #[must_use]
     pub fn relative_to(mut self, origin: Offset) -> Self {
+        if origin == Offset::ZERO {
+            return self;
+        }
         match &mut self {
             Self::Solid(_) => {}
             Self::LinearGradient(gradient) => {
+                let gradient = Arc::make_mut(gradient);
                 gradient.start = gradient.start - origin;
                 gradient.end = gradient.end - origin;
             }
             Self::RadialGradient(gradient) => {
+                let gradient = Arc::make_mut(gradient);
                 gradient.center = gradient.center - origin;
                 gradient.focal = gradient.focal.map(|focal| focal - origin);
             }
             Self::SweepGradient(gradient) => {
+                let gradient = Arc::make_mut(gradient);
                 gradient.center = gradient.center - origin;
             }
         }
@@ -638,25 +646,21 @@ impl Brush {
         let tile = |a, b| if t < 0.5 { a } else { b };
         Some(match (self, other) {
             (Self::Solid(a), Self::Solid(b)) => Self::Solid(a.lerp(b, t)),
-            (Self::LinearGradient(a), Self::LinearGradient(b)) => {
-                Self::LinearGradient(LinearGradient {
-                    start: point(a.start, b.start),
-                    end: point(a.end, b.end),
-                    stops: a.stops.interpolate(&b.stops, t),
-                    tile_mode: tile(a.tile_mode, b.tile_mode),
-                })
-            }
-            (Self::RadialGradient(a), Self::RadialGradient(b)) => {
-                Self::RadialGradient(RadialGradient {
-                    center: point(a.center, b.center),
-                    radius: mix(a.radius, b.radius).max(0.),
-                    stops: a.stops.interpolate(&b.stops, t),
-                    tile_mode: tile(a.tile_mode, b.tile_mode),
-                    focal: (a.focal.is_some() || b.focal.is_some())
-                        .then(|| point(a.focal.unwrap_or(a.center), b.focal.unwrap_or(b.center))),
-                    focal_radius: mix(a.focal_radius, b.focal_radius).max(0.),
-                })
-            }
+            (Self::LinearGradient(a), Self::LinearGradient(b)) => Self::from(LinearGradient {
+                start: point(a.start, b.start),
+                end: point(a.end, b.end),
+                stops: a.stops.interpolate(&b.stops, t),
+                tile_mode: tile(a.tile_mode, b.tile_mode),
+            }),
+            (Self::RadialGradient(a), Self::RadialGradient(b)) => Self::from(RadialGradient {
+                center: point(a.center, b.center),
+                radius: mix(a.radius, b.radius).max(0.),
+                stops: a.stops.interpolate(&b.stops, t),
+                tile_mode: tile(a.tile_mode, b.tile_mode),
+                focal: (a.focal.is_some() || b.focal.is_some())
+                    .then(|| point(a.focal.unwrap_or(a.center), b.focal.unwrap_or(b.center))),
+                focal_radius: mix(a.focal_radius, b.focal_radius).max(0.),
+            }),
             (Self::SweepGradient(a), Self::SweepGradient(b)) => {
                 let (start_angle, end_angle, rotation) = match (a.end_angle, b.end_angle) {
                     (None, None) => (mix(a.start_angle, b.start_angle), None, 0.),
@@ -686,7 +690,7 @@ impl Brush {
                         )
                     }
                 };
-                Self::SweepGradient(SweepGradient {
+                Self::from(SweepGradient {
                     center: point(a.center, b.center),
                     start_angle,
                     end_angle,
@@ -725,25 +729,25 @@ impl Brush {
         };
         match self {
             Self::Solid(color) => Self::Solid(*color),
-            Self::LinearGradient(gradient) => Self::LinearGradient(LinearGradient {
+            Self::LinearGradient(gradient) => Self::from(LinearGradient {
                 start: rotate(gradient.start),
                 end: rotate(gradient.end),
-                ..gradient.clone()
+                ..(**gradient).clone()
             }),
-            Self::RadialGradient(gradient) => Self::RadialGradient(RadialGradient {
+            Self::RadialGradient(gradient) => Self::from(RadialGradient {
                 center: rotate(gradient.center),
                 focal: gradient.focal.map(rotate),
-                ..gradient.clone()
+                ..(**gradient).clone()
             }),
             Self::SweepGradient(gradient) => {
-                let mut rotated = gradient.clone();
+                let mut rotated = (**gradient).clone();
                 rotated.center = rotate(gradient.center);
                 if gradient.end_angle.is_some() {
                     rotated.rotation += radians;
                 } else {
                     rotated.start_angle += radians;
                 }
-                Self::SweepGradient(rotated)
+                Self::from(rotated)
             }
         }
     }
@@ -755,17 +759,17 @@ impl From<Color> for Brush {
 }
 impl From<LinearGradient> for Brush {
     fn from(gradient: LinearGradient) -> Self {
-        Self::LinearGradient(gradient)
+        Self::LinearGradient(Arc::new(gradient))
     }
 }
 impl From<RadialGradient> for Brush {
     fn from(gradient: RadialGradient) -> Self {
-        Self::RadialGradient(gradient)
+        Self::RadialGradient(Arc::new(gradient))
     }
 }
 impl From<SweepGradient> for Brush {
     fn from(gradient: SweepGradient) -> Self {
-        Self::SweepGradient(gradient)
+        Self::SweepGradient(Arc::new(gradient))
     }
 }
 #[must_use]

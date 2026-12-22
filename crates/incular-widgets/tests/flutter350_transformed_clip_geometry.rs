@@ -199,7 +199,7 @@ fn a_rotated_oval_does_not_show_the_square_child_at_its_corners() {
                 coverage: ClipCoverage::AntiAlias,
                 clip_transform: Some(transform),
                 isolation: None,
-            } => Some((*rect, *transform)),
+            } => Some((*rect, **transform)),
             _ => None,
         })
         .expect("retain the affine oval for per-draw analytic antialiasing");
@@ -365,7 +365,7 @@ fn a_rotated_oval_retains_its_hard_or_isolated_coverage_mode() {
                     coverage: actual,
                     clip_transform: Some(transform),
                     isolation,
-                } if *actual == coverage => Some((*rect, *transform, *isolation)),
+                } if *actual == coverage => Some((*rect, **transform, *isolation)),
                 _ => None,
             })
             .expect("retain the transformed oval and its requested coverage");

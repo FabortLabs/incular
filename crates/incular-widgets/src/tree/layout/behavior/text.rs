@@ -850,11 +850,7 @@ fn paragraph_overflow_mask(
         GradientStops::from_colors(&[Color::WHITE, Color::rgba(255, 255, 255, 0)], None)
             .expect("two valid fade colors")
     });
-    Some(Brush::LinearGradient(LinearGradient::new(
-        start,
-        end,
-        stops.clone(),
-    )))
+    Some(Brush::from(LinearGradient::new(start, end, stops.clone())))
 }
 
 pub(in crate::tree::layout) fn shape_render_paragraph(

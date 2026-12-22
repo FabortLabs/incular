@@ -35,7 +35,7 @@ static OUTLINE: LazyLock<Brush> = LazyLock::new(|| {
         ]),
     );
     gradient.tile_mode = TileMode::Repeated;
-    Brush::LinearGradient(gradient)
+    Brush::from(gradient)
 });
 
 enum LabelPlacement {

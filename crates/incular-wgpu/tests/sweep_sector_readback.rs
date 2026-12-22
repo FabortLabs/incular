@@ -79,9 +79,9 @@ fn sweep_sector_readback_matches_pinned_axis_samples() {
         GradientStops::even(&[Color::rgba(255, 0, 0, 255), Color::rgba(0, 0, 255, 255)]),
     )
     .with_end_angle(3. * FRAC_PI_4);
-    let clamp = Brush::SweepGradient(sector.clone());
+    let clamp = Brush::from(sector.clone());
     sector.tile_mode = TileMode::Decal;
-    let decal = Brush::SweepGradient(sector);
+    let decal = Brush::from(sector);
     let rotated = decal.rotated(FRAC_PI_2, rect);
     for shape in [Shape::Rectangle, Shape::Rounded, Shape::Path] {
         for (brush, expected) in [

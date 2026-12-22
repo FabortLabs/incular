@@ -110,7 +110,7 @@ fn compact_gradient_keeps_the_shader_in_original_box_coordinates() {
         ]),
     );
     let decorate = BoxDecoration::new()
-        .gradient(Brush::LinearGradient(gradient.clone()))
+        .gradient(Brush::from(gradient.clone()))
         .border_radius(BorderRadius::all(Radius::circular(75.)))
         .border(Border::all(BorderSide::new(
             Color::WHITE,
@@ -141,5 +141,5 @@ fn compact_gradient_keeps_the_shader_in_original_box_coordinates() {
         fill.rect,
         Rect::from_origin_size(Offset::new(25., 25.), Size::new(200., 200.))
     );
-    assert_eq!(shader, &gradient);
+    assert_eq!(**shader, gradient);
 }

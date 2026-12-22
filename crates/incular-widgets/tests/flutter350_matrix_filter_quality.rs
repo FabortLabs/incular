@@ -38,7 +38,7 @@ fn both_default_and_explicit_image_matrix_qualities_reach_the_retained_stage() {
         tree.mount(mask.into()).unwrap();
         assert!(paint(&mut tree).commands().iter().any(|command| matches!(
             command,
-            PaintCommand::PushMatrixFilter { matrix: sampled, sampling, .. } if *sampled == matrix && *sampling == expected
+            PaintCommand::PushMatrixFilter { matrix: sampled, sampling, .. } if **sampled == matrix && *sampling == expected
         )));
     }
 }
@@ -61,11 +61,11 @@ fn backdrop_quality_changes_invalidate_the_same_layer_without_losing_composition
             .find_map(|command| match command {
                 PaintCommand::PushBackdropFilter {
                     layer,
-                    image_filter: Some(filter),
+                    effect,
                     generation,
                     ..
                 } => {
-                    let stages = filter.stages();
+                    let stages = effect.image_filter.as_ref()?.stages();
                     assert_eq!(stages.len(), 2);
                     assert!(matches!(stages[1], ImageFilter::Color(_)));
                     Some((*layer, *generation, stages[0].matrix_parts().unwrap()))

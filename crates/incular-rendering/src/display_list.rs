@@ -1,6 +1,7 @@
+use crate::backdrop::BackdropEffect;
 use crate::compositor::LayerId;
 use crate::effects::{
-    BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, ImageFilter, Morphology,
+    BlendMode, BlurProfile, ColorFilter, DropShadowEffect, GaussianBlur, Morphology,
 };
 use crate::geometry::{RRect, RSuperellipse, RSuperellipsePrimitive};
 use crate::glyphs::GlyphRun;
@@ -10,21 +11,21 @@ use crate::paths::Path;
 use incular_config::Axis;
 use incular_core::{Color, IdGenerator, Matrix4, Offset, Rect, Size, Transform};
 use incular_image::ImageHandle;
-use std::{borrow::Cow, sync::Arc};
+use std::{borrow::Cow, num::NonZeroU64, sync::Arc};
 
 /// Flutter's `BackdropKey`: backdrop filters sharing a key in one frame
 /// sample the backdrop once, as it is when the first of them is reached,
 /// instead of each sampling what the filters before it drew. A backend may
 /// reuse that one capture for all of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct BackdropKey(u64);
+pub struct BackdropKey(NonZeroU64);
 
 impl BackdropKey {
     /// A key no other call returns.
     #[must_use]
     pub fn new() -> Self {
         static NEXT: IdGenerator = IdGenerator::new();
-        Self(NEXT.next())
+        Self(NonZeroU64::new(NEXT.next()).expect("identities start at one"))
     }
 }
 
@@ -264,7 +265,7 @@ pub enum PaintCommand {
         isolation: Option<ClipIsolation>,
         /// Transforms only the oval, not the paints inside the clip scope.
         /// None means the rectangle uses the current paint coordinates.
-        clip_transform: Option<Transform>,
+        clip_transform: Option<Arc<Transform>>,
     },
     PushClipPath {
         path: Arc<Path>,
@@ -309,7 +310,7 @@ pub enum PaintCommand {
     /// Ends at PopEffect, independently of retained layer generation.
     PushCanvasLayer {
         bounds: Option<Rect>,
-        paint: CanvasLayerPaint,
+        paint: Arc<CanvasLayerPaint>,
     },
     /// Begins an isolated retained opacity group. The compositor renders the
     /// enclosed commands into a transparent target and applies `alpha` once
@@ -328,7 +329,7 @@ pub enum PaintCommand {
         blur: GaussianBlur,
         profile: BlurProfile,
         tile_mode: crate::TileMode,
-        sample_bounds: Option<BlurSampleBounds>,
+        sample_bounds: Option<Arc<BlurSampleBounds>>,
         /// Local Gaussian axes for a directionally placed unbounded blur.
         /// Otherwise `blur` is already in the target's logical axes.
         placement: Option<Arc<Transform>>,
@@ -340,7 +341,7 @@ pub enum PaintCommand {
         layer: LayerId,
         filter: Morphology,
         /// Maps filter-local units into the isolated source's raster grid.
-        stage: Transform,
+        stage: Arc<Transform>,
         /// None when the raster grid already shares the parent orientation.
         projection: Option<Arc<Transform>>,
         generation: u64,
@@ -368,14 +369,14 @@ pub enum PaintCommand {
     /// Begins an isolated straight-RGBA color-matrix stage.
     PushColorFilter {
         layer: LayerId,
-        filter: ColorFilter,
+        filter: Arc<ColorFilter>,
         generation: u64,
         bounds: Rect,
     },
     /// Applies a paint color filter to each enclosed image sample before
     /// geometric coverage. Non-image commands are not filtered.
     PushImageColorFilter {
-        filter: ColorFilter,
+        filter: Arc<ColorFilter>,
     },
     /// Multiplies each enclosed image's source alpha before its paint
     /// filter and geometric coverage. Closes with PopEffect.
@@ -394,7 +395,7 @@ pub enum PaintCommand {
     /// mask's logical coordinate space and blended over the child source.
     PushShaderMask {
         layer: LayerId,
-        shader: Brush,
+        shader: Arc<Brush>,
         blend_mode: BlendMode,
         mask_size: Size,
         mask_transform: Arc<Transform>,
@@ -406,19 +407,12 @@ pub enum PaintCommand {
     /// pixels before the child source is painted.
     PushBackdropFilter {
         layer: LayerId,
-        blur: GaussianBlur,
+        effect: Arc<BackdropEffect>,
         blend_mode: BlendMode,
         enabled: bool,
         /// Filter-local to scene transform, if the compositor already
         /// flattened its ancestors into absolute child coordinates.
         stage: Option<Arc<Transform>>,
-        /// Flutter's `ImageFilter.matrix`: when set, the backdrop is
-        /// transformed by it, in the stage's coordinates, instead of blurred.
-        matrix: Option<Arc<Transform>>,
-        /// A general filter (Flutter's `ImageFilter`, such as a colour
-        /// filter or a composition). When set, it is the whole filter and
-        /// `blur` and `matrix` are ignored.
-        image_filter: Option<Arc<ImageFilter>>,
         /// The backdrop this stage shares with others, if any.
         backdrop_key: Option<BackdropKey>,
         generation: u64,
@@ -432,13 +426,14 @@ pub enum PaintCommand {
     /// covers the result.
     PushMatrixFilter {
         layer: LayerId,
-        matrix: Transform,
+        matrix: Arc<Transform>,
         /// Maps the stage's coordinates to the target's logical ones.
         stage: Arc<Transform>,
         sampling: ImageSampling,
         generation: u64,
         bounds: Rect,
-        filtered_bounds: Rect,
+        /// Shared only to keep every command small.
+        filtered_bounds: Arc<Rect>,
     },
     /// Rasterizes an isolated subtree, then composites its local z=0
     /// plane with perspective-correct sampling. The projection and
@@ -2415,8 +2410,9 @@ impl Canvas {
 
     fn with_image_filter(&mut self, filter: Option<ColorFilter>, draw: impl FnOnce(&mut Self)) {
         if let Some(filter) = filter.filter(|filter| !filter.is_identity()) {
-            self.list
-                .push(PaintCommand::PushImageColorFilter { filter });
+            self.list.push(PaintCommand::PushImageColorFilter {
+                filter: Arc::new(filter),
+            });
             draw(self);
             self.list.push(PaintCommand::PopEffect);
         } else {
@@ -2818,8 +2814,10 @@ impl Canvas {
     pub fn save_layer(&mut self, bounds: Option<Rect>, mut paint: CanvasLayerPaint) {
         paint.opacity = crate::flutter_layer_opacity(paint.opacity);
         self.push_canvas_state(SaveKind::Layer, true);
-        self.list
-            .push(PaintCommand::PushCanvasLayer { bounds, paint });
+        self.list.push(PaintCommand::PushCanvasLayer {
+            bounds,
+            paint: Arc::new(paint),
+        });
     }
     /// Number of saves that still need a matching restore.
     #[must_use]

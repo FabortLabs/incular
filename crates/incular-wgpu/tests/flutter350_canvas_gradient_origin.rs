@@ -51,20 +51,16 @@ fn analytic_canvas_shapes_use_canvas_space_shader_coordinates() {
         Err(error) => panic!("Required wgpu renderer unavailable: {error}"),
     };
     let stops = GradientStops::even(&[Color::BLACK, Color::WHITE]);
-    let linear = Brush::LinearGradient(LinearGradient::new(
+    let linear = Brush::from(LinearGradient::new(
         Offset::new(10., 0.),
         Offset::new(31., 0.),
         stops.clone(),
     ));
     let mut radial = RadialGradient::new(Offset::new(20.5, 20.), 12., stops.clone());
     radial.focal = Some(Offset::new(14., 17.));
-    let sweep = Brush::SweepGradient(SweepGradient::new(Offset::new(20.5, 20.), 0., stops));
+    let sweep = Brush::from(SweepGradient::new(Offset::new(20.5, 20.), 0., stops));
     for offset in [Offset::ZERO, Offset::new(3., 2.)] {
-        for brush in [
-            linear.clone(),
-            Brush::RadialGradient(radial.clone()),
-            sweep.clone(),
-        ] {
+        for brush in [linear.clone(), Brush::from(radial.clone()), sweep.clone()] {
             let path = read(&mut renderer, 0, brush.clone(), offset);
             let rect = read(&mut renderer, 1, brush.clone(), offset);
             let round = read(&mut renderer, 2, brush.clone(), offset);

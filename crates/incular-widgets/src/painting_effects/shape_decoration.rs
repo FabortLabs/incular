@@ -580,17 +580,17 @@ fn blend_shape_gradient(
         }
         Brush::LinearGradient(gradient) => {
             let mut gradient = gradient.clone();
-            gradient.stops = stops(&gradient.stops);
+            Arc::make_mut(&mut gradient).stops = stops(&gradient.stops);
             Brush::LinearGradient(gradient)
         }
         Brush::RadialGradient(gradient) => {
             let mut gradient = gradient.clone();
-            gradient.stops = stops(&gradient.stops);
+            Arc::make_mut(&mut gradient).stops = stops(&gradient.stops);
             Brush::RadialGradient(gradient)
         }
         Brush::SweepGradient(gradient) => {
             let mut gradient = gradient.clone();
-            gradient.stops = stops(&gradient.stops);
+            Arc::make_mut(&mut gradient).stops = stops(&gradient.stops);
             Brush::SweepGradient(gradient)
         }
     }

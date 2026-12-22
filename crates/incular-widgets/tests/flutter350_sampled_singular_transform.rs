@@ -63,7 +63,7 @@ fn singular_sampling_records_a_balanced_filter_stage_with_no_output_area() {
                     filtered_bounds,
                     sampling,
                     ..
-                } => Some((*matrix, *bounds, *filtered_bounds, *sampling)),
+                } => Some((**matrix, *bounds, **filtered_bounds, *sampling)),
                 _ => None,
             });
             if quality.is_some() {

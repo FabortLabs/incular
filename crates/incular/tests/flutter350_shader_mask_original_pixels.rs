@@ -34,7 +34,7 @@ fn the_original_mirrored_shader_mask_follows_its_local_aligned_box() {
         gradient.tile_mode = TileMode::Mirror;
         move |bounds| {
             requests.borrow_mut().push(bounds);
-            Brush::RadialGradient(gradient.create_shader(bounds, None).unwrap())
+            Brush::from(gradient.create_shader(bounds, None).unwrap())
         }
     });
     let scene = |alignment| {

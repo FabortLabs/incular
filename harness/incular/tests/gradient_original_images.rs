@@ -140,9 +140,9 @@ fn mounted_gradient_transform_originals_use_the_wgpu_color_and_geometry_pipeline
             .create_shader(rect, None)
             .unwrap();
         for (name, brush) in [
-            ("linear", Brush::LinearGradient(linear)),
-            ("radial", Brush::RadialGradient(radial)),
-            ("sweep", Brush::SweepGradient(sweep)),
+            ("linear", Brush::from(linear)),
+            ("radial", Brush::from(radial)),
+            ("sweep", Brush::from(sweep)),
         ] {
             let actual = capture(&mut renderer, size, brush.clone(), Geometry::Square);
             let filename = format!("{name}_gradient_{degrees}.0.png");

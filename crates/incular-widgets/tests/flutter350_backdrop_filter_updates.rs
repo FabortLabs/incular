@@ -60,12 +60,12 @@ fn switching_filter_forms_preserves_retained_geometry_key_and_stage_order() {
     let display = tree.paint();
     let ordered = display.commands().iter().find_map(|command| match command {
         PaintCommand::PushBackdropFilter {
-            image_filter: Some(filter),
+            effect,
             backdrop_key,
             ..
         } => {
             assert_eq!(*backdrop_key, Some(key));
-            Some(filter.stages())
+            effect.image_filter.as_ref().map(|filter| filter.stages())
         }
         _ => None,
     });
@@ -82,12 +82,12 @@ fn switching_filter_forms_preserves_retained_geometry_key_and_stage_order() {
     let display = tree.paint();
     let sampled = display.commands().iter().find_map(|command| match command {
         PaintCommand::PushBackdropFilter {
-            image_filter,
+            effect,
             backdrop_key,
             ..
         } => {
             assert_eq!(*backdrop_key, Some(key));
-            image_filter.as_deref()
+            effect.image_filter.as_deref()
         }
         _ => None,
     });
@@ -110,8 +110,10 @@ fn switching_filter_forms_preserves_retained_geometry_key_and_stage_order() {
     tree.layout(bounds).unwrap();
     assert!(tree.paint().commands().iter().any(|command| matches!(
         command,
-        PaintCommand::PushBackdropFilter { blur, image_filter: None, backdrop_key: Some(current), .. }
-            if *current == key && *blur == GaussianBlur::uniform(4.)
+        PaintCommand::PushBackdropFilter { effect, backdrop_key: Some(current), .. }
+            if *current == key
+                && effect.image_filter.is_none()
+                && effect.blur == GaussianBlur::uniform(4.)
     )));
     assert_eq!(tree.render_id(root), Some(render));
     assert_eq!(tree.retained_root_layer(), Some(root_layer));

@@ -126,9 +126,7 @@ fn explicit_sweep_sector_keeps_before_and_after_distinct_under_rotation() {
     assert!(span.parameter(Offset::new(12., 32.)) > 1.);
     assert!(span.parameter(Offset::new(32., 12.)) > 1.);
     let bounds = Rect::from_origin_size(Offset::ZERO, Size::new(64., 64.));
-    let Brush::SweepGradient(rotated) =
-        Brush::SweepGradient(span.clone()).rotated(FRAC_PI_2, bounds)
-    else {
+    let Brush::SweepGradient(rotated) = Brush::from(span.clone()).rotated(FRAC_PI_2, bounds) else {
         panic!("same brush kind")
     };
     assert_eq!(rotated.end_angle, span.end_angle);

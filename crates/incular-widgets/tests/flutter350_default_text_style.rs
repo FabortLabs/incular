@@ -477,11 +477,13 @@ fn original_text_overflow_fixtures_clip_only_the_expected_paragraphs() {
             .iter()
             .filter_map(|op| match op {
                 PaintCommand::PushShaderMask {
-                    shader: Brush::LinearGradient(gradient),
+                    shader,
                     blend_mode,
                     mask_size,
                     ..
-                } => Some((gradient, *blend_mode, *mask_size)),
+                } if let Brush::LinearGradient(gradient) = &**shader => {
+                    Some((gradient, *blend_mode, *mask_size))
+                }
                 _ => None,
             })
             .collect();

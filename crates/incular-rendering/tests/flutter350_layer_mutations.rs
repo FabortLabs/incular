@@ -166,8 +166,8 @@ fn backdrop_filter_sigma_change_reissues_the_scene() {
     let changed = scene
         .mutate(|tree, stage| tree.update_backdrop_filter(stage, blur, BlendMode::SrcOver, true));
     assert!(changed.commands().iter().any(|op| matches!(op,
-        PaintCommand::PushBackdropFilter { layer, blur: sigma, blend_mode: BlendMode::SrcOver, enabled: true, .. }
-            if *layer == scene.layer && *sigma == blur
+        PaintCommand::PushBackdropFilter { layer, effect, blend_mode: BlendMode::SrcOver, enabled: true, .. }
+            if *layer == scene.layer && effect.blur == blur
     )));
 }
 
@@ -203,7 +203,7 @@ fn changing_a_color_filter_reissues_its_mode_and_color() {
     let changed = scene.mutate(|tree, stage| tree.update_color_filter(stage, green));
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushColorFilter { layer, filter, bounds, .. }
-            if *layer == scene.layer && *filter == green && *bounds == unit()
+            if *layer == scene.layer && **filter == green && *bounds == unit()
     )));
 }
 
@@ -221,8 +221,8 @@ fn shader_mask_bounds_blend_and_shader_each_reissue_the_scene() {
             color: Color::rgba(0, 0, 1, 0),
         },
     ]);
-    let old_shader = Brush::RadialGradient(RadialGradient::new(Offset::ZERO, 0., stops.clone()));
-    let shader = Brush::RadialGradient(RadialGradient::new(Offset::new(0.5, 0.5), 0.5, stops));
+    let old_shader = Brush::from(RadialGradient::new(Offset::ZERO, 0., stops.clone()));
+    let shader = Brush::from(RadialGradient::new(Offset::new(0.5, 0.5), 0.5, stops));
     let mut scene = Scene::new(|tree| {
         tree.create_shader_mask(
             old_shader.clone(),
@@ -242,14 +242,14 @@ fn shader_mask_bounds_blend_and_shader_each_reissue_the_scene() {
     });
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushShaderMask { layer, shader, blend_mode: BlendMode::Clear, mask_size, mask_transform, .. }
-            if *layer == scene.layer && shader == &old_shader && *mask_size == unit().size
+            if *layer == scene.layer && **shader == old_shader && *mask_size == unit().size
                 && **mask_transform == Transform::IDENTITY
     )));
     let changed =
         scene.mutate(|tree, stage| tree.update_shader_mask_blend(stage, BlendMode::Color));
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushShaderMask { shader, blend_mode: BlendMode::Color, mask_size, .. }
-            if shader == &old_shader && *mask_size == unit().size
+            if **shader == old_shader && *mask_size == unit().size
     )));
     let changed = scene.mutate(|tree, stage| {
         tree.update_shader_mask(
@@ -262,7 +262,7 @@ fn shader_mask_bounds_blend_and_shader_each_reissue_the_scene() {
     });
     assert!(changed.commands().iter().any(|op| matches!(op,
         PaintCommand::PushShaderMask { shader: emitted, blend_mode: BlendMode::Color, mask_size, .. }
-            if emitted == &shader && *mask_size == unit().size
+            if **emitted == shader && *mask_size == unit().size
     )));
 }
 
@@ -344,8 +344,8 @@ fn backdrop_diagnostics_report_the_active_sampled_filter_and_actual_blend_mode()
         PaintCommand::PushBackdropFilter {
             layer,
             blend_mode: BlendMode::Clear,
-            image_filter: Some(filter),
+            effect,
             ..
-        } if *layer == scene.layer && **filter == repeated
+        } if *layer == scene.layer && effect.image_filter.as_deref() == Some(&repeated)
     )));
 }

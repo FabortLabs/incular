@@ -856,11 +856,13 @@ fn no_wrap_paragraph_fades_toward_the_physical_trailing_edge() {
             .iter()
             .filter_map(|command| match command {
                 PaintCommand::PushShaderMask {
-                    shader: Brush::LinearGradient(brush),
+                    shader,
                     blend_mode,
                     mask_size,
                     ..
-                } => Some((brush, *blend_mode, *mask_size)),
+                } if let Brush::LinearGradient(brush) = &**shader => {
+                    Some((brush, *blend_mode, *mask_size))
+                }
                 _ => None,
             })
             .collect();
@@ -923,11 +925,11 @@ fn paragraph_fade_keeps_selection_outside_and_paints_inline_widgets_inside() {
     let mask = commands
         .iter()
         .position(|command| {
-            matches!(
-                command,
-                PaintCommand::PushShaderMask { shader: Brush::LinearGradient(brush), .. }
-                    if brush.start == Offset::new(0., 25.) && brush.end == Offset::new(0., 30.)
-            )
+            let PaintCommand::PushShaderMask { shader, .. } = command else {
+                return false;
+            };
+            matches!(&**shader, Brush::LinearGradient(brush)
+                if brush.start == Offset::new(0., 25.) && brush.end == Offset::new(0., 30.))
         })
         .expect("three 10px lines fade over half an ellipsis line");
     let pop = mask

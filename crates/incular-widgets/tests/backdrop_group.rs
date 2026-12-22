@@ -146,7 +146,7 @@ fn configured_blur_resolves_local_bounds_again_on_resize() {
         tree.layout(Constraints::tight(size)).unwrap();
         let painted = tree.paint();
         let filter = painted.commands().iter().find_map(|command| match command {
-            PaintCommand::PushBackdropFilter { image_filter, .. } => image_filter.as_deref(),
+            PaintCommand::PushBackdropFilter { effect, .. } => effect.image_filter.as_deref(),
             _ => None,
         });
         let Some(ImageFilter::SampledBlur(blur)) = filter else {

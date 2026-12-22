@@ -535,7 +535,7 @@ fn color_filter_and_mip_barriers_keep_overlapping_images_in_painter_order() {
             }
             if i == 2 {
                 list.push(PaintCommand::PushImageColorFilter {
-                    filter: ColorFilter::linear_to_srgb_gamma(),
+                    filter: ColorFilter::linear_to_srgb_gamma().into(),
                 });
             }
             let size = if i == 5 { 5. } else { 26. };

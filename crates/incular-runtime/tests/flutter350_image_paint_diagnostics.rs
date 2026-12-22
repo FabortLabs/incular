@@ -126,7 +126,7 @@ fn oversized_image_warns_and_flips_vertically_only_while_debug_enabled() {
                     ..
                 } => {
                     assert!(expected);
-                    assert_eq!(*filter, ColorFilter::invert(1.));
+                    assert_eq!(**filter, ColorFilter::invert(1.));
                     assert_eq!(*painted, bounds);
                 }
                 PaintCommand::Image { destination, .. } => {

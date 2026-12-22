@@ -17,7 +17,7 @@ fn gradient(bounds: Rect) -> Shader {
             color: Color::WHITE,
         },
     ]);
-    Brush::LinearGradient(
+    Brush::from(
         BoxLinearGradient::new(Alignment::TOP_CENTER, Alignment::BOTTOM_CENTER, stops)
             .create_shader(bounds, None)
             .unwrap(),
@@ -100,7 +100,7 @@ fn tightly_sized_centered_mask_passes_local_not_world_bounds() {
         panic!("expected one mask stage, got {stages:?}");
     };
     let origin = Offset::new(200., 100.);
-    assert_eq!(**shader, gradient(local));
+    assert_eq!(***shader, gradient(local));
     assert_eq!(**blend_mode, BlendMode::Modulate);
     assert_eq!(**mask_size, local.size);
     assert_eq!(transform.translation_offset(), origin);

@@ -51,13 +51,13 @@ impl Geometry {
             },
         ]);
         match self {
-            Self::Linear => Brush::LinearGradient(LinearGradient::new(
+            Self::Linear => Brush::from(LinearGradient::new(
                 Offset::new(8.5, 32.5),
                 Offset::new(56.5, 32.5),
                 stops,
             )),
-            Self::Radial => Brush::RadialGradient(RadialGradient::new(CENTER, 16., stops)),
-            Self::Sweep => Brush::SweepGradient(SweepGradient::new(CENTER, 0., stops)),
+            Self::Radial => Brush::from(RadialGradient::new(CENTER, 16., stops)),
+            Self::Sweep => Brush::from(SweepGradient::new(CENTER, 0., stops)),
         }
     }
 }

@@ -42,7 +42,7 @@ fn close(a: Offset, b: Offset) -> bool {
 
 #[test]
 fn linear_rotation_turns_endpoints_about_the_bounds_centre() {
-    let brush = Brush::LinearGradient(LinearGradient::new(
+    let brush = Brush::from(LinearGradient::new(
         Offset::new(10., 50.),
         Offset::new(110., 50.),
         stops(),
@@ -61,8 +61,7 @@ fn radial_rotation_moves_centre_and_focal_and_keeps_values() {
     let mut gradient = RadialGradient::new(Offset::new(30., 40.), 25., stops());
     gradient.focal = Some(Offset::new(35., 45.));
     gradient.focal_radius = 2.;
-    let Brush::RadialGradient(rotated) =
-        Brush::RadialGradient(gradient.clone()).rotated(FRAC_PI_2, bounds())
+    let Brush::RadialGradient(rotated) = Brush::from(gradient.clone()).rotated(FRAC_PI_2, bounds())
     else {
         panic!("rotation keeps the brush kind");
     };
@@ -96,8 +95,7 @@ fn radial_rotation_moves_centre_and_focal_and_keeps_values() {
 #[test]
 fn sweep_rotation_advances_the_start_angle() {
     let gradient = SweepGradient::new(Offset::new(40., 30.), 0.3, stops());
-    let Brush::SweepGradient(rotated) =
-        Brush::SweepGradient(gradient.clone()).rotated(FRAC_PI_2, bounds())
+    let Brush::SweepGradient(rotated) = Brush::from(gradient.clone()).rotated(FRAC_PI_2, bounds())
     else {
         panic!("rotation keeps the brush kind");
     };
@@ -114,7 +112,7 @@ fn sweep_rotation_advances_the_start_angle() {
 fn solid_and_zero_rotations_are_unchanged() {
     let solid = Brush::Solid(Color::WHITE);
     assert_eq!(solid.rotated(1., bounds()), solid);
-    let linear = Brush::LinearGradient(LinearGradient::new(
+    let linear = Brush::from(LinearGradient::new(
         Offset::ZERO,
         Offset::new(1., 0.),
         stops(),

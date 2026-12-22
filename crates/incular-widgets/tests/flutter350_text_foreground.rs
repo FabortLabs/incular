@@ -226,7 +226,7 @@ fn brush_foreground_preserves_paint_precedence_and_uses_one_paragraph_coordinate
     let display = tree.try_paint().unwrap();
     assert!(display.expanded().commands().iter().any(|cmd| matches!(cmd,
         PaintCommand::StrokePath { path, brush: Brush::LinearGradient(actual), stroke }
-            if *actual == gradient && stroke.width == 2. && path.bounds().unwrap().size.width > 20.
+            if **actual == gradient && stroke.width == 2. && path.bounds().unwrap().size.width > 20.
     )));
     assert!(display.expanded().commands().iter().any(|cmd| matches!(cmd,
         PaintCommand::GlyphRun { color, .. } if *color == BLUE

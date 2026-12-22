@@ -59,7 +59,7 @@ impl Proxy {
                 |bounds: Rect| {
                     let center = bounds.origin
                         + Offset::new(bounds.size.width * 0.5, bounds.size.height * 0.5);
-                    Brush::RadialGradient(RadialGradient::new(
+                    Brush::from(RadialGradient::new(
                         center,
                         bounds.size.width.min(bounds.size.height) * 0.5,
                         GradientStops::even(&[Color::BLACK, Color::WHITE]),

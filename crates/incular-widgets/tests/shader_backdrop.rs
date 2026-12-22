@@ -89,7 +89,7 @@ fn mask_stages(list: &DisplayList) -> Vec<MaskStage> {
                 bounds,
                 ..
             } => out.push(MaskStage {
-                shader: shader.clone(),
+                shader: (**shader).clone(),
                 blend_mode: *blend_mode,
                 mask_size: *mask_size,
                 mask_origin: mask_transform.translation_offset(),
@@ -115,13 +115,13 @@ fn backdrop_stages(list: &DisplayList) -> Vec<BackdropStage> {
         .iter()
         .filter_map(|command| match command {
             PaintCommand::PushBackdropFilter {
-                blur,
+                effect,
                 blend_mode,
                 enabled,
                 bounds,
                 ..
             } => Some(BackdropStage {
-                sigma: (blur.sigma_x, blur.sigma_y),
+                sigma: (effect.blur.sigma_x, effect.blur.sigma_y),
                 blend_mode: *blend_mode,
                 enabled: *enabled,
                 bounds: *bounds,

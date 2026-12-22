@@ -25,8 +25,8 @@ pub use vertices::{VertexMode, Vertices, VerticesError};
 
 pub use atlas::{AtlasSprite, RSTransform, RawAtlasError};
 pub use backdrop::{
-    BackdropCaptures, BackdropSample, backdrop_filter_is_active, backdrop_image_filter_executable,
-    backdrop_matrix_sampling, backdrop_stage_is_active,
+    BackdropCaptures, BackdropEffect, BackdropSample, backdrop_filter_is_active,
+    backdrop_image_filter_executable, backdrop_matrix_sampling,
 };
 pub use color_space::{premultiplied_working_rgba, working_rgba};
 pub use composition_callbacks::{

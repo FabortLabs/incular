@@ -3,7 +3,7 @@
 //! capture (Flutter's `BackdropKey`), and where `ImageFilter.matrix`
 //! samples the backdrop in device pixels.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use incular_core::Transform;
 
@@ -21,19 +21,39 @@ pub fn backdrop_filter_is_active(
     enabled && (matrix.is_some() || blur.sigma_x > f32::EPSILON || blur.sigma_y > f32::EPSILON)
 }
 
-/// [`backdrop_filter_is_active`] for a stage that may also carry a general
-/// filter: an enabled stage with one is always active.
-#[must_use]
-pub fn backdrop_stage_is_active(
-    blur: GaussianBlur,
-    enabled: bool,
-    matrix: Option<Transform>,
-    image_filter: Option<&ImageFilter>,
-) -> bool {
-    if image_filter.is_some() {
-        return enabled;
+/// What a backdrop-filter stage does to the pixels behind it. The layer and
+/// the commands that draw it share one value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BackdropEffect {
+    pub blur: GaussianBlur,
+    /// Flutter's `ImageFilter.matrix`: when set, the backdrop is transformed
+    /// by it, in the stage's coordinates, instead of blurred.
+    pub matrix: Option<Transform>,
+    /// A general filter (Flutter `ImageFilter`); when set it is the whole
+    /// filter and `blur` and `matrix` are ignored.
+    pub image_filter: Option<Arc<ImageFilter>>,
+}
+
+impl BackdropEffect {
+    /// Whether a stage with this effect changes anything:
+    /// [`backdrop_filter_is_active`], where a general filter always does.
+    #[must_use]
+    pub fn is_active(&self, enabled: bool) -> bool {
+        if self.image_filter.is_some() {
+            return enabled;
+        }
+        backdrop_filter_is_active(self.blur, enabled, self.matrix)
     }
-    backdrop_filter_is_active(blur, enabled, matrix)
+}
+
+impl From<GaussianBlur> for BackdropEffect {
+    fn from(blur: GaussianBlur) -> Self {
+        Self {
+            blur,
+            matrix: None,
+            image_filter: None,
+        }
+    }
 }
 
 /// All current image filter stages have a backdrop implementation.

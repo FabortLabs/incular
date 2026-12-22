@@ -40,7 +40,7 @@ fn scene(n: usize, selected: Option<usize>, shift: u8, image: &ImageHandle) -> D
                     brush: if kind == 1 {
                         Brush::Solid(color)
                     } else {
-                        Brush::LinearGradient(LinearGradient::new(
+                        Brush::from(LinearGradient::new(
                             Offset::ZERO,
                             Offset::new(256., 128.),
                             GradientStops::even(&[Color::WHITE, Color::rgba(90, 22, 45, 172)]),

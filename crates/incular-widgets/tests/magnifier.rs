@@ -89,13 +89,14 @@ fn raw_magnifier_draws_its_backdrop_through_the_matrix() {
         .position(|command| matches!(command, PaintCommand::PushBackdropFilter { .. }))
         .expect("backdrop filter");
     let PaintCommand::PushBackdropFilter {
-        image_filter: Some(filter),
+        effect,
         enabled: true,
         ..
     } = &commands[backdrop]
     else {
         panic!("a matrix backdrop: {:?}", commands[backdrop]);
     };
+    let filter = effect.image_filter.as_ref().expect("a general filter");
     let (matrix, quality) = filter.matrix_parts().unwrap();
     assert_eq!(quality, FilterQuality::High);
     assert_eq!(

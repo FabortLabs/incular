@@ -118,13 +118,13 @@ fn scene() -> DisplayList {
             });
         }
         for brush in [
-            Brush::LinearGradient(LinearGradient::new(
+            Brush::from(LinearGradient::new(
                 Offset::ZERO,
                 Offset::new(CELL, CELL),
                 stops(),
             )),
-            Brush::RadialGradient(RadialGradient::new(Offset::new(12., 12.), 14., stops())),
-            Brush::SweepGradient(SweepGradient::new(Offset::new(13., 11.), 0.4, stops())),
+            Brush::from(RadialGradient::new(Offset::new(12., 12.), 14., stops())),
+            Brush::from(SweepGradient::new(Offset::new(13., 11.), 0.4, stops())),
         ] {
             let rect = next();
             list.push(PaintCommand::PushTransform {
@@ -210,7 +210,7 @@ fn a_solid_rounded_rect_uploads_no_gradient_lanes() {
 #[test]
 fn a_gradient_rounded_rect_uploads_its_compact_instance() {
     let gradient = |_| {
-        Brush::LinearGradient(LinearGradient::new(
+        Brush::from(LinearGradient::new(
             Offset::ZERO,
             Offset::new(16., 16.),
             GradientStops::even(&[
@@ -315,14 +315,14 @@ fn gradient_tiles() -> DisplayList {
     let mut focal = RadialGradient::new(center, 7., smooth.clone());
     focal.focal = Some(Offset::new(4., 5.));
     let brushes = [
-        Brush::LinearGradient(LinearGradient::new(
+        Brush::from(LinearGradient::new(
             Offset::ZERO,
             Offset::new(14., 0.),
             steps,
         )),
-        Brush::RadialGradient(focal),
-        Brush::SweepGradient(SweepGradient::new(center, 0., smooth.clone()).with_end_angle(5.)),
-        Brush::LinearGradient(LinearGradient::new(
+        Brush::from(focal),
+        Brush::from(SweepGradient::new(center, 0., smooth.clone()).with_end_angle(5.)),
+        Brush::from(LinearGradient::new(
             Offset::ZERO,
             Offset::new(10., 14.),
             smooth,

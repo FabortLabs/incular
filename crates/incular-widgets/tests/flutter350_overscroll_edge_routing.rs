@@ -1900,7 +1900,7 @@ fn automatic_matrix_stretch_routes_tap_at_the_painted_target_not_its_resting_poi
                 PaintCommand::PushMatrixFilter { matrix, stage, .. } => {
                     // Matrix filters resample in viewport coordinates;
                     // their source picture commands still paint in world space.
-                    let world_matrix = stage.then(*matrix).then(stage.inverse().unwrap());
+                    let world_matrix = stage.then(**matrix).then(stage.inverse().unwrap());
                     transform.push(transform.last().unwrap().then(world_matrix));
                 }
                 PaintCommand::PopTransform | PaintCommand::PopEffect => {

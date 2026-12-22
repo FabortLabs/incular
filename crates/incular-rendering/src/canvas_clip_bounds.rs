@@ -132,7 +132,9 @@ pub(crate) fn inspect(commands: &[PaintCommand], initial: Rect) -> (Rect, Transf
                 clip_transform,
                 ..
             } => {
-                let placement = clip_transform.map_or(transform, |local| transform.then(local));
+                let placement = clip_transform
+                    .as_deref()
+                    .map_or(transform, |local| transform.then(*local));
                 project(placement, *rect, antialiased(*coverage))
             }
             PaintCommand::PushClipPath { path, coverage, .. } => {

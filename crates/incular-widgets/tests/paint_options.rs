@@ -246,7 +246,7 @@ fn raw_image_color_blend_mode_uses_the_mode_filter() {
     assert!(
         commands.iter().any(|command| matches!(
             command,
-            PaintCommand::PushImageColorFilter { filter } if *filter == expected
+            PaintCommand::PushImageColorFilter { filter } if **filter == expected
         )),
         "{commands:#?}"
     );
@@ -355,7 +355,7 @@ fn image_filtered_executes_composed_filters_in_application_order() {
                 bounds,
                 filtered_bounds,
                 ..
-            } => Some((*matrix, *sampling, *bounds, *filtered_bounds)),
+            } => Some((**matrix, *sampling, *bounds, **filtered_bounds)),
             _ => None,
         })
         .expect("matrix resamples the child raster");
@@ -438,8 +438,8 @@ fn backdrop_filter_accepts_executable_filters() {
         .commands()
         .iter()
         .filter_map(|command| match command {
-            PaintCommand::PushBackdropFilter { image_filter, .. } => {
-                Some(image_filter.as_deref().cloned())
+            PaintCommand::PushBackdropFilter { effect, .. } => {
+                Some(effect.image_filter.as_deref().cloned())
             }
             _ => None,
         })
@@ -463,7 +463,7 @@ fn flutter350_color_filtered_reuses_layer_when_the_color_changes() {
             .commands()
             .iter()
             .find_map(|cmd| match cmd {
-                PaintCommand::PushColorFilter { layer, filter, .. } => Some((*layer, *filter)),
+                PaintCommand::PushColorFilter { layer, filter, .. } => Some((*layer, **filter)),
                 _ => None,
             })
             .expect("non-identity color filter layer")
@@ -539,7 +539,7 @@ fn pushes_filter(commands: &[PaintCommand], expected: ColorFilter) -> bool {
     commands.iter().any(|command| {
         matches!(
             command,
-            PaintCommand::PushImageColorFilter { filter } if *filter == expected
+            PaintCommand::PushImageColorFilter { filter } if **filter == expected
         )
     })
 }
@@ -741,7 +741,7 @@ fn raw_image_destination_blend_follows_tint_and_opacity_and_skips_absent_image()
                 Some("opacity")
             }
             PaintCommand::PushImageColorFilter { filter }
-                if *filter == ColorFilter::blend(tint, BlendMode::Screen) =>
+                if **filter == ColorFilter::blend(tint, BlendMode::Screen) =>
             {
                 Some("tint")
             }
@@ -849,7 +849,7 @@ fn raw_image_inverts_tinted_pixels_in_a_single_retained_filter() {
         let [filter] = commands
             .iter()
             .filter_map(|command| match command {
-                PaintCommand::PushImageColorFilter { filter } => Some(*filter),
+                PaintCommand::PushImageColorFilter { filter } => Some(**filter),
                 _ => None,
             })
             .collect::<Vec<_>>()[..]
@@ -1253,7 +1253,7 @@ fn raw_image_updates_loaded_configuration_on_the_original_render() {
         .commands()
         .iter()
         .find_map(|command| match command {
-            PaintCommand::PushImageColorFilter { filter } => Some(*filter),
+            PaintCommand::PushImageColorFilter { filter } => Some(**filter),
             _ => None,
         })
         .expect("retained source filter");

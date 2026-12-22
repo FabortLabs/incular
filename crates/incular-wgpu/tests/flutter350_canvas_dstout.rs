@@ -110,7 +110,7 @@ fn destination_out_uses_filtered_source_alpha_and_never_erases_bounds_corners() 
         assert_eq!(pixel(&rect, 2, 2), [40, 96, 152, 255]);
     }
 
-    let fade = Brush::LinearGradient(LinearGradient::new(
+    let fade = Brush::from(LinearGradient::new(
         Offset::new(8., 0.),
         Offset::new(25., 0.),
         GradientStops::even(&[Color::TRANSPARENT, Color::WHITE]),

@@ -1,3 +1,4 @@
+use crate::backdrop::BackdropEffect;
 use crate::composition_callbacks::{
     CompositionCallbackSubscription, CompositionObservers, FlutterCompositionCallbackRemover,
 };
@@ -598,29 +599,24 @@ pub enum LayerKind {
     DropShadow {
         shadow: DropShadowEffect,
     },
-    // Rare large payloads are boxed so every layer slot stays small.
+    // Rare large payloads are shared with the commands that draw them, so
+    // every layer slot stays small and a walk does not copy them.
     ColorFilter {
-        filter: Box<ColorFilter>,
+        filter: Arc<ColorFilter>,
     },
     Blend {
         mode: BlendMode,
     },
     ShaderMask {
-        shader: Box<Brush>,
+        shader: Arc<Brush>,
         blend_mode: BlendMode,
         mask_size: Size,
         mask_transform: Arc<Transform>,
     },
     BackdropFilter {
-        blur: GaussianBlur,
+        effect: Arc<BackdropEffect>,
         blend_mode: BlendMode,
         enabled: bool,
-        /// Flutter's `ImageFilter.matrix`: when set, the backdrop is
-        /// transformed by it instead of blurred.
-        matrix: Option<Arc<Transform>>,
-        /// A general filter (Flutter `ImageFilter`); when set it is the whole
-        /// filter and `blur` and `matrix` are ignored.
-        image_filter: Option<Arc<ImageFilter>>,
         /// Flutter's `BackdropKey`: the backdrop shared with other stages.
         backdrop_key: Option<BackdropKey>,
     },
@@ -1749,7 +1745,7 @@ impl LayerTree {
     /// updates and deliberately do not change the source generation.
     pub fn create_color_filter(&mut self, filter: ColorFilter) -> LayerId {
         self.insert(LayerKind::ColorFilter {
-            filter: Box::new(filter),
+            filter: Arc::new(filter),
         })
     }
     /// A source-bounded filter runs on each image draw before geometric
@@ -1783,7 +1779,7 @@ impl LayerTree {
         mask_transform: Transform,
     ) -> LayerId {
         self.insert(LayerKind::ShaderMask {
-            shader: Box::new(shader),
+            shader: Arc::new(shader),
             blend_mode,
             mask_size,
             mask_transform: Arc::new(mask_transform),
@@ -1799,11 +1795,9 @@ impl LayerTree {
         enabled: bool,
     ) -> LayerId {
         self.insert(LayerKind::BackdropFilter {
-            blur: GaussianBlur::new(blur.sigma_x, blur.sigma_y),
+            effect: Arc::new(GaussianBlur::new(blur.sigma_x, blur.sigma_y).into()),
             blend_mode,
             enabled,
-            matrix: None,
-            image_filter: None,
             backdrop_key: None,
         })
     }
@@ -1813,16 +1807,13 @@ impl LayerTree {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };
-        let LayerKind::BackdropFilter {
-            matrix: current, ..
-        } = &mut layer.kind
-        else {
+        let LayerKind::BackdropFilter { effect, .. } = &mut layer.kind else {
             return false;
         };
-        if current.as_deref().copied() == matrix {
+        if effect.matrix == matrix {
             return false;
         }
-        *current = matrix.map(Arc::new);
+        Arc::make_mut(effect).matrix = matrix;
         layer.generation = next_generation(&mut self.next_generation);
         self.visual_changed(id);
         true
@@ -1855,17 +1846,13 @@ impl LayerTree {
         let Some(layer) = self.layers.get_mut(id.0) else {
             return false;
         };
-        let LayerKind::BackdropFilter {
-            image_filter: current,
-            ..
-        } = &mut layer.kind
-        else {
+        let LayerKind::BackdropFilter { effect, .. } = &mut layer.kind else {
             return false;
         };
-        if current.as_deref() == filter.as_ref().map(std::borrow::Borrow::borrow) {
+        if effect.image_filter.as_deref() == filter.as_ref().map(std::borrow::Borrow::borrow) {
             return false;
         }
-        *current = filter.map(Into::into);
+        Arc::make_mut(effect).image_filter = filter.map(Into::into);
         layer.generation = next_generation(&mut self.next_generation);
         self.visual_changed(id);
         true
@@ -2816,7 +2803,7 @@ impl LayerTree {
         if **current == filter {
             return false;
         }
-        **current = filter;
+        *current = Arc::new(filter);
         self.visual_changed(id);
         true
     }
@@ -2875,7 +2862,7 @@ impl LayerTree {
         {
             return false;
         }
-        **current_shader = shader;
+        *current_shader = Arc::new(shader);
         *current_mode = blend_mode;
         *current_size = mask_size;
         *current_transform = Arc::new(mask_transform);
@@ -2913,7 +2900,7 @@ impl LayerTree {
             return false;
         };
         let LayerKind::BackdropFilter {
-            blur: current_blur,
+            effect,
             blend_mode: current_mode,
             enabled: current_enabled,
             ..
@@ -2922,10 +2909,12 @@ impl LayerTree {
             return false;
         };
         let blur = GaussianBlur::new(blur.sigma_x, blur.sigma_y);
-        if *current_blur == blur && *current_mode == blend_mode && *current_enabled == enabled {
+        if effect.blur == blur && *current_mode == blend_mode && *current_enabled == enabled {
             return false;
         }
-        *current_blur = blur;
+        if effect.blur != blur {
+            Arc::make_mut(effect).blur = blur;
+        }
         *current_mode = blend_mode;
         *current_enabled = enabled;
         layer.generation = next_generation(&mut self.next_generation);
@@ -3444,7 +3433,7 @@ impl LayerTree {
                     rect: *rect,
                     coverage: *coverage,
                     isolation: self.clip_isolation(id, *coverage),
-                    clip_transform: Some(world),
+                    clip_transform: Some(Arc::new(world)),
                 },
             },
             LayerKind::ClipRSuperellipse { path, coverage, .. } => PaintCommand::PushClipPath {
@@ -4149,12 +4138,12 @@ impl LayerTree {
                 let filtered_bounds = self.subtree_bounds(id, world_transform).unwrap_or_default();
                 out.push(PaintCommand::PushMatrixFilter {
                     layer: id,
-                    matrix: local,
+                    matrix: Arc::new(local),
                     stage: self.matrix_stage(id, world_transform),
                     sampling,
                     generation: self.subtree_generation(id),
                     bounds,
-                    filtered_bounds,
+                    filtered_bounds: Arc::new(filtered_bounds),
                 });
                 self.visit_children(id, false, |tree, child| {
                     tree.flatten_layer(child, world_transform, None, out)
@@ -4404,9 +4393,11 @@ impl LayerTree {
                 let bounds = self
                     .effect_source_bounds(id, world_transform)
                     .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
-                let sample_bounds = sample_bounds.map(|rect| crate::BlurSampleBounds {
-                    rect,
-                    stage: self.matrix_stage(id, world_transform),
+                let sample_bounds = sample_bounds.map(|rect| {
+                    Arc::new(crate::BlurSampleBounds {
+                        rect,
+                        stage: self.matrix_stage(id, world_transform),
+                    })
                 });
                 // The analytic rectangle is certified only for translated
                 // masks. A transformed box may no longer be axis-aligned.
@@ -4505,7 +4496,7 @@ impl LayerTree {
                     out.push(PaintCommand::PushMorphology {
                         layer: id,
                         filter,
-                        stage,
+                        stage: Arc::new(stage),
                         projection,
                         generation,
                         bounds,
@@ -4543,14 +4534,14 @@ impl LayerTree {
             }
             LayerKind::ColorFilter { filter } => {
                 if layer.color_filter_source_bounded {
-                    out.push(PaintCommand::PushImageColorFilter { filter: *filter });
+                    out.push(PaintCommand::PushImageColorFilter { filter });
                 } else {
                     let bounds = self
                         .effect_source_bounds(id, world_transform)
                         .unwrap_or_else(|| Rect::from_origin_size(Offset::ZERO, Size::ZERO));
                     out.push(PaintCommand::PushColorFilter {
                         layer: id,
-                        filter: *filter,
+                        filter,
                         generation: self.subtree_generation(id),
                         bounds,
                     });
@@ -4598,7 +4589,7 @@ impl LayerTree {
                 };
                 out.push(PaintCommand::PushShaderMask {
                     layer: id,
-                    shader: *shader,
+                    shader,
                     blend_mode,
                     mask_size,
                     mask_transform,
@@ -4611,19 +4602,12 @@ impl LayerTree {
                 out.push(PaintCommand::PopEffect);
             }
             LayerKind::BackdropFilter {
-                blur,
+                effect,
                 blend_mode,
                 enabled,
-                matrix,
-                image_filter,
                 backdrop_key,
             } => {
-                if !crate::backdrop_stage_is_active(
-                    blur,
-                    enabled,
-                    matrix.as_deref().copied(),
-                    image_filter.as_deref(),
-                ) {
+                if !effect.is_active(enabled) {
                     self.visit_children(id, false, |tree, child| {
                         tree.flatten_layer(child, world_transform, clip, out)
                     });
@@ -4635,18 +4619,17 @@ impl LayerTree {
                 // A Gaussian needs the linear placement even when it takes
                 // the optimized blur-only path. Pure offsets do not change
                 // its kernel; matrix and configured filters can use them.
-                let uses_placement =
-                    !world_transform.is_translation() || matrix.is_some() || image_filter.is_some();
+                let uses_placement = !world_transform.is_translation()
+                    || effect.matrix.is_some()
+                    || effect.image_filter.is_some();
                 let stage = (uses_placement && world_transform != Transform::IDENTITY)
                     .then(|| self.matrix_stage(id, world_transform));
                 out.push(PaintCommand::PushBackdropFilter {
                     layer: id,
-                    blur,
+                    effect,
                     blend_mode,
                     enabled,
                     stage,
-                    matrix,
-                    image_filter,
                     backdrop_key,
                     generation: self.subtree_generation(id),
                     bounds,
@@ -5167,20 +5150,23 @@ impl LayerTree {
                             ^ transform_generation(**mask_transform);
                     }
                     LayerKind::BackdropFilter {
-                        blur,
+                        effect,
                         blend_mode,
                         enabled,
-                        matrix,
-                        image_filter,
                         backdrop_key: _,
                     } => {
+                        let BackdropEffect {
+                            blur,
+                            matrix,
+                            image_filter,
+                        } = &**effect;
                         value = value.rotate_left(13)
                             ^ u64::from(blur.sigma_x.to_bits())
                             ^ u64::from(blur.sigma_y.to_bits()).rotate_left(7)
                             ^ u64::from(blend_mode.code())
                             ^ u64::from(*enabled as u8);
                         if let Some(matrix) = matrix {
-                            value ^= transform_generation(**matrix).rotate_left(21);
+                            value ^= transform_generation(*matrix).rotate_left(21);
                         }
                         if let Some(filter) = image_filter {
                             value ^= image_filter_generation(filter).rotate_left(27);
@@ -5386,18 +5372,8 @@ impl LayerTree {
             }
             LayerKind::Opacity { alpha } if opacity_is_transparent(*alpha) => None,
             LayerKind::BackdropFilter {
-                blur,
-                enabled,
-                matrix,
-                image_filter,
-                ..
-            } if crate::backdrop_stage_is_active(
-                *blur,
-                *enabled,
-                matrix.as_deref().copied(),
-                image_filter.as_deref(),
-            ) =>
-            {
+                effect, enabled, ..
+            } if effect.is_active(*enabled) => {
                 // Backdrops paint the receiving clip even when they have no
                 // child draw there. Child picture bounds alone are too small.
                 clip.or_else(|| child_bounds(world_transform))
@@ -5599,18 +5575,21 @@ impl LayerTree {
                 self.subtree_generation(id)
             ),
             LayerKind::BackdropFilter {
-                blur,
+                effect,
                 blend_mode,
                 enabled,
-                matrix,
-                image_filter,
                 backdrop_key,
             } => format!(
                 "BackdropFilter({}{}, blend_mode={blend_mode:?}, enabled={enabled}, bounds={:?}, generation={})",
-                match (image_filter, matrix) {
+                match (&effect.image_filter, effect.matrix) {
                     (Some(filter), _) => format!("filter={filter:?}"),
                     (None, Some(matrix)) => format!("matrix={matrix:?}"),
-                    (None, None) => format!("sigma=({:.3},{:.3})", blur.sigma_x, blur.sigma_y),
+                    (None, None) => {
+                        format!(
+                            "sigma=({:.3},{:.3})",
+                            effect.blur.sigma_x, effect.blur.sigma_y
+                        )
+                    }
                 },
                 backdrop_key.map_or_else(String::new, |key| format!(", key={key:?}")),
                 self.subtree_bounds(id, world_transform),

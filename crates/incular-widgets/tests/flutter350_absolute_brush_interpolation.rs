@@ -40,12 +40,12 @@ fn close(a: f32, b: f32) {
 
 #[test]
 fn raw_linear_geometry_and_stop_union_reach_box_and_shape_paint() {
-    let a = Brush::LinearGradient(LinearGradient::new(
+    let a = Brush::from(LinearGradient::new(
         Offset::new(0., 20.),
         Offset::new(100., 20.),
         stops(&[Color::BLACK, Color::WHITE]),
     ));
-    let b = Brush::LinearGradient(LinearGradient {
+    let b = Brush::from(LinearGradient {
         start: Offset::new(50., 0.),
         end: Offset::new(50., 40.),
         stops: stops(&[Color::BLACK, Color::BLACK, Color::WHITE]),
@@ -79,7 +79,7 @@ fn raw_linear_geometry_and_stop_union_reach_box_and_shape_paint() {
 
 #[test]
 fn absolute_radial_and_sweep_geometry_interpolate_without_changing_class() {
-    let radial_a = Brush::RadialGradient(RadialGradient {
+    let radial_a = Brush::from(RadialGradient {
         center: Offset::ZERO,
         radius: 10.,
         focal: Some(Offset::new(0., 40.)),
@@ -87,7 +87,7 @@ fn absolute_radial_and_sweep_geometry_interpolate_without_changing_class() {
         stops: stops(&[Color::BLACK, Color::WHITE]),
         tile_mode: TileMode::Clamp,
     });
-    let radial_b = Brush::RadialGradient(RadialGradient {
+    let radial_b = Brush::from(RadialGradient {
         center: Offset::new(100., 40.),
         radius: 30.,
         focal: Some(Offset::new(100., 0.)),
@@ -106,7 +106,7 @@ fn absolute_radial_and_sweep_geometry_interpolate_without_changing_class() {
     assert_eq!(radial.focal, Some(Offset::new(25., 30.)));
     assert_eq!((radial.radius, radial.focal_radius), (15., 3.75));
 
-    let sweep_a = Brush::SweepGradient(
+    let sweep_a = Brush::from(
         SweepGradient::new(
             Offset::new(50., 20.),
             0.,
@@ -114,7 +114,7 @@ fn absolute_radial_and_sweep_geometry_interpolate_without_changing_class() {
         )
         .with_end_angle(PI),
     );
-    let sweep_b = Brush::SweepGradient(
+    let sweep_b = Brush::from(
         SweepGradient::new(
             Offset::new(100., 40.),
             FRAC_PI_2,
@@ -150,8 +150,8 @@ fn different_raw_classes_fade_to_transparency_and_null_scales_the_existing_famil
         let g = box_paint(linear.lerp(&radial, fraction));
         assert_eq!(matches!(g, Brush::RadialGradient(_)), uses_radial);
         let stops = match g {
-            Brush::LinearGradient(g) => g.stops,
-            Brush::RadialGradient(g) => g.stops,
+            Brush::LinearGradient(g) => g.stops.clone(),
+            Brush::RadialGradient(g) => g.stops.clone(),
             _ => panic!("crossfade must keep a gradient"),
         };
         assert!(
@@ -180,8 +180,8 @@ fn mixing_an_implicit_full_turn_and_an_explicit_sweep_preserves_the_branch_at_ea
         stops(&[Color::WHITE, Color::BLACK]),
     )
     .with_end_angle(PI);
-    let before = Brush::SweepGradient(a.clone());
-    let after = Brush::SweepGradient(b.clone());
+    let before = Brush::from(a.clone());
+    let after = Brush::from(b.clone());
     let sample = Offset::new(-1., 0.5);
     for (fraction, endpoint) in [(0.00001, a), (0.99999, b)] {
         let Brush::SweepGradient(gradient) =

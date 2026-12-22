@@ -892,7 +892,7 @@ fn shimmer(child: Widget, color: incular_core::Color, angle: f32, t: f32) -> Wid
                     color: incular_core::Color::WHITE,
                 },
             ]);
-            Brush::LinearGradient(LinearGradient::new(start, end, stops))
+            Brush::from(LinearGradient::new(start, end, stops))
         },
         child,
     )

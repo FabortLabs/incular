@@ -507,12 +507,15 @@ impl From<Icon> for Widget {
                         color.alpha = (f32::from(color.alpha) * opacity).round() as u8;
                     }
                     Brush::LinearGradient(gradient) => {
+                        let gradient = Arc::make_mut(gradient);
                         gradient.stops = gradient.stops.scale_opacity(opacity);
                     }
                     Brush::RadialGradient(gradient) => {
+                        let gradient = Arc::make_mut(gradient);
                         gradient.stops = gradient.stops.scale_opacity(opacity);
                     }
                     Brush::SweepGradient(gradient) => {
+                        let gradient = Arc::make_mut(gradient);
                         gradient.stops = gradient.stops.scale_opacity(opacity);
                     }
                 }

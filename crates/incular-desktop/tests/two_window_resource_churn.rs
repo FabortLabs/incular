@@ -79,7 +79,7 @@ fn solid_image(seed: u8) -> ImageHandle {
 
 fn epoch_gradient(epoch: u64, index: u64) -> Brush {
     let shift = (epoch.wrapping_mul(24).wrapping_add(index) % 200) as f32 / 200.0;
-    Brush::LinearGradient(LinearGradient {
+    Brush::from(LinearGradient {
         start: Offset::new(0., 0.),
         end: Offset::new(CELL, 0.),
         stops: GradientStops::new(vec![
@@ -344,7 +344,7 @@ fn two_window_resource_churn() {
     // The shared gradient is constructed once: both windows clone this
     // identity, so one shared upload must serve both (previous revisions
     // rebuilt it per window and never actually shared it).
-    let shared_gradient = Brush::LinearGradient(LinearGradient {
+    let shared_gradient = Brush::from(LinearGradient {
         start: Offset::new(0., 0.),
         end: Offset::new(64., 0.),
         stops: GradientStops::new(vec![

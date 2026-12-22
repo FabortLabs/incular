@@ -41,7 +41,7 @@ fn scene(alpha: f32) -> Widget {
                         GradientStops::even(&[red, green]),
                     );
                     shader.tile_mode = TileMode::Mirror;
-                    Brush::RadialGradient(shader)
+                    Brush::from(shader)
                 },
                 placeholder(),
             ))

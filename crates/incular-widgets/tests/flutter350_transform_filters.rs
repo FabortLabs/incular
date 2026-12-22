@@ -27,7 +27,7 @@ fn matrix_stages(list: &DisplayList) -> Vec<([f64; 6], ImageSampling)> {
                 ..
             } => Some((
                 stage
-                    .then(*matrix)
+                    .then(**matrix)
                     .then(stage.inverse().unwrap())
                     .to_kurbo()
                     .as_coeffs(),

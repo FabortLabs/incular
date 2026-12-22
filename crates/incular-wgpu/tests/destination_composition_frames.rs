@@ -8,8 +8,8 @@ use std::sync::Arc;
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_platform::PhysicalSize;
 use incular_rendering::{
-    BlendMode, ClipCoverage, ColorFilter, DisplayList, GaussianBlur, ImageFilter, LayerId,
-    LayerTree, PaintCommand, RRect,
+    BackdropEffect, BlendMode, ClipCoverage, ColorFilter, DisplayList, GaussianBlur, ImageFilter,
+    LayerId, LayerTree, PaintCommand, RRect,
 };
 use incular_wgpu::{CapturedFrame, FrameOutcome, WgpuRenderer};
 
@@ -56,14 +56,15 @@ fn fill(rect: Rect, color: Color) -> PaintCommand {
 fn backdrop(enabled: bool, color: Color, bounds: Rect) -> PaintCommand {
     PaintCommand::PushBackdropFilter {
         layer: LayerId::canvas_group(0),
-        blur: GaussianBlur::uniform(0.),
+        effect: Arc::new(BackdropEffect {
+            image_filter: Some(Arc::new(ImageFilter::color(
+                ColorFilter::mode(color, BlendMode::Src).unwrap(),
+            ))),
+            ..GaussianBlur::uniform(0.).into()
+        }),
         blend_mode: BlendMode::Src,
         enabled,
         stage: None,
-        matrix: None,
-        image_filter: Some(Arc::new(ImageFilter::color(
-            ColorFilter::mode(color, BlendMode::Src).unwrap(),
-        ))),
         backdrop_key: None,
         generation: 0,
         bounds,
@@ -204,7 +205,7 @@ fn backdrop_receiving_bounds_intersect_transformed_clips_and_unwind() {
             rect: rect(0., 0., 10., 7.),
             coverage: ClipCoverage::AntiAlias,
             isolation: None,
-            clip_transform: Some(Transform::translation(Offset::new(2., -2.))),
+            clip_transform: Some(Transform::translation(Offset::new(2., -2.)).into()),
         },
         // The hole lands at (8, 7)-(10, 9).
         PaintCommand::PushClipRectDifference {
@@ -620,12 +621,10 @@ fn blur_panels(out: &mut DisplayList, base: u32, right: f32) {
         out.push(PaintCommand::PushClip { rect: bounds });
         out.push(PaintCommand::PushBackdropFilter {
             layer: LayerId::canvas_group(base + id),
-            blur: GaussianBlur::uniform(3.),
+            effect: Arc::new(GaussianBlur::uniform(3.).into()),
             blend_mode: BlendMode::SrcOver,
             enabled: true,
             stage: None,
-            matrix: None,
-            image_filter: None,
             backdrop_key: None,
             generation: 0,
             bounds,
@@ -807,12 +806,10 @@ fn backdrop_dependencies_propagate_and_unbounded_meshes_stay_conservative() {
 fn glass(id: u32, key: Option<incular_rendering::BackdropKey>, sigma: f32) -> PaintCommand {
     PaintCommand::PushBackdropFilter {
         layer: LayerId::canvas_group(id),
-        blur: GaussianBlur::uniform(sigma),
+        effect: Arc::new(GaussianBlur::uniform(sigma).into()),
         blend_mode: BlendMode::SrcOver,
         enabled: true,
         stage: None,
-        matrix: None,
-        image_filter: None,
         backdrop_key: key,
         generation: 0,
         bounds: rect(0., 0., 64., 32.),
@@ -1362,7 +1359,7 @@ fn foreground_filters_patch_only_compatible_sources() {
         } else {
             PaintCommand::PushColorFilter {
                 layer,
-                filter: ColorFilter::mode(tint, BlendMode::SrcIn).unwrap(),
+                filter: ColorFilter::mode(tint, BlendMode::SrcIn).unwrap().into(),
                 generation,
                 bounds,
             }

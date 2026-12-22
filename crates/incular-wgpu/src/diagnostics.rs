@@ -586,22 +586,12 @@ pub(crate) const fn supports_backdrop_blend(mode: BlendMode) -> bool {
 pub fn unsupported_effect(command: &PaintCommand) -> Option<RendererError> {
     match command {
         PaintCommand::PushBackdropFilter {
-            blur,
+            effect,
             blend_mode,
             enabled,
-            matrix,
-            image_filter,
             ..
-        } => {
-            let active = incular_painting::backdrop_stage_is_active(
-                *blur,
-                *enabled,
-                matrix.as_deref().copied(),
-                image_filter.as_deref(),
-            );
-            (active && !supports_backdrop_blend(*blend_mode))
-                .then_some(RendererError::UnsupportedBackdropFilter)
-        }
+        } => (effect.is_active(*enabled) && !supports_backdrop_blend(*blend_mode))
+            .then_some(RendererError::UnsupportedBackdropFilter),
         _ => None,
     }
 }

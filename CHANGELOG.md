@@ -24,6 +24,19 @@ a version and date when publishing.
   with `with_source`, and read `end()` and `is_rtl()` instead of the `end`
   and `rtl` fields.
 
+- **Breaking (`incular-rendering`):** a `PaintCommand` takes 64 bytes instead
+  of 128 and a `Brush` 16 instead of 72, because the rare large values are
+  now shared. To migrate:
+  - build a gradient brush with `Brush::from(gradient)`; the gradient
+    variants hold an `Arc`;
+  - `PushClipOval::clip_transform`, `PushMorphology::stage`,
+    `PushMatrixFilter::{matrix, filtered_bounds}`, `PushBlur::sample_bounds`,
+    `PushColorFilter::filter`, `PushImageColorFilter::filter`,
+    `PushCanvasLayer::paint` and `PushShaderMask::shader` hold an `Arc`;
+  - `PushBackdropFilter` and `LayerKind::BackdropFilter` keep their `blur`,
+    `matrix` and `image_filter` in one `effect: Arc<BackdropEffect>`, and
+    `effect.is_active(enabled)` replaces `backdrop_stage_is_active`.
+
 - Repainting a label or other picture in a window that also holds a scrolled
   list or a moving layer now updates only that picture instead of walking the
   scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.
@@ -43,7 +56,7 @@ a version and date when publishing.
 - Frames that repaint or move an anchored popup among thousands of siblings
   take 20 to 25% less time.
 
-- Widget trees use less memory: about 26% less per list row while assistive
+- Widget trees use less memory: about 32% less per list row while assistive
   technology listens, and about 15% less otherwise. Mounting makes about 17%
   fewer allocations. Laying out many distinct labels makes 22% fewer.
 

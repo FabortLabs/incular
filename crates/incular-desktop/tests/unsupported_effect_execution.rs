@@ -124,7 +124,7 @@ fn unsupported_effect_execution() {
                 // right, modulating a white box.
                 Phase::Mask => ShaderMask::new(
                     |bounds: Rect| {
-                        Brush::LinearGradient(LinearGradient::new(
+                        Brush::from(LinearGradient::new(
                             bounds.origin,
                             Offset::new(bounds.origin.x + bounds.size.width, bounds.origin.y),
                             GradientStops::new(vec![

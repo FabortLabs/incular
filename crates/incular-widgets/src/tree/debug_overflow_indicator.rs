@@ -113,7 +113,7 @@ fn stripe_brush(phase: f32, marker: Rect) -> Brush {
     let origin = Offset::new(offset, offset);
     gradient.start = gradient.start - origin;
     gradient.end = gradient.end - origin;
-    Brush::LinearGradient(gradient)
+    Brush::from(gradient)
 }
 
 impl WidgetTree {

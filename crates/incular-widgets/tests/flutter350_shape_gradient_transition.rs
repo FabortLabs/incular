@@ -31,7 +31,7 @@ fn solid_and_linear_fills_interpolate_without_holding_two_fills_or_jumping() {
     assert_eq!(start.color, Some(RED));
     assert!(start.gradient.is_none());
     assert!(std::rc::Rc::ptr_eq(&start.shape, &circle.shape));
-    assert_eq!(end.gradient, Some(Brush::LinearGradient(gradient.clone())));
+    assert_eq!(end.gradient, Some(Brush::from(gradient.clone())));
     assert!(std::rc::Rc::ptr_eq(&end.shape, &round.shape));
 
     for t in [0.1_f32, 0.25, 0.49, 0.5, 0.51, 0.75, 0.9] {
@@ -97,8 +97,7 @@ fn radial_and_sweep_templates_keep_their_geometry_during_the_color_transition() 
     let sweep = SweepGradient::new(center, 0.2, stops).with_end_angle(4.);
     let from_brush =
         |brush| Decoration::from(ShapeDecoration::new(CircleBorder::default()).gradient(brush));
-    let radial_blend =
-        shape_value(base.lerp(&from_brush(Brush::RadialGradient(radial.clone())), 0.25));
+    let radial_blend = shape_value(base.lerp(&from_brush(Brush::from(radial.clone())), 0.25));
     let Some(Brush::RadialGradient(result)) = radial_blend.gradient else {
         panic!()
     };
@@ -108,8 +107,7 @@ fn radial_and_sweep_templates_keep_their_geometry_during_the_color_transition() 
     );
     assert_eq!(result.stops.as_slice()[1].color, RED.lerp(&GREEN, 0.25));
 
-    let sweep_blend =
-        shape_value(base.lerp(&from_brush(Brush::SweepGradient(sweep.clone())), 0.25));
+    let sweep_blend = shape_value(base.lerp(&from_brush(Brush::from(sweep.clone())), 0.25));
     let Some(Brush::SweepGradient(result)) = sweep_blend.gradient else {
         panic!()
     };

@@ -73,7 +73,7 @@ fn pressure_releases_shared_and_window_caches_but_preserves_in_flight_images() {
         .close();
     list.push(PaintCommand::FillPath {
         path: Arc::new(path.build()),
-        brush: Brush::LinearGradient(LinearGradient::new(
+        brush: Brush::from(LinearGradient::new(
             Offset::ZERO,
             Offset::new(110., 0.),
             GradientStops::even(&[Color::WHITE, Color::BLACK]),

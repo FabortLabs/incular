@@ -2069,7 +2069,7 @@ impl WgpuRenderer {
                         blur,
                         *profile,
                         *tile_mode,
-                        sample_bounds.as_ref(),
+                        sample_bounds.as_deref(),
                         placement.as_deref().copied(),
                     )? {
                         batches.push(batch);
@@ -2116,7 +2116,7 @@ impl WgpuRenderer {
                     let end = find_effect_end(commands, command_index)?;
                     let start = command_index + 1;
                     command_index = end.saturating_add(1);
-                    let radii = filter.mapped_radii(*stage);
+                    let radii = filter.mapped_radii(**stage);
                     let radii = [
                         (radii.x * scale).round() as u32,
                         (radii.y * scale).round() as u32,
@@ -2189,7 +2189,7 @@ impl WgpuRenderer {
                         clip,
                         scale,
                         *bounds,
-                        *paint,
+                        **paint,
                     )? {
                         batches.push(batch);
                     }
@@ -2216,7 +2216,7 @@ impl WgpuRenderer {
                     let end = find_effect_end(commands, command_index)?;
                     let filter = self
                         .image_paint_filter
-                        .map_or(*filter, |outer| filter.then(outer));
+                        .map_or(**filter, |outer| filter.then(outer));
                     let previous = self.image_paint_filter.replace(filter);
                     let result = self.lower_commands_into(
                         &commands[command_index + 1..end],
@@ -2257,7 +2257,7 @@ impl WgpuRenderer {
                         }) = inner_commands.first()
                         && let Ok(inner_end) = find_effect_end(inner_commands, 0)
                         && inner_end + 1 == inner_commands.len()
-                        && let Some(combined) = inner_filter.try_then(*filter)
+                        && let Some(combined) = inner_filter.try_then(**filter)
                     {
                         // Nested color matrices are adjacent single-input
                         // stages.  Remove the inner boundary and compose
@@ -2295,7 +2295,7 @@ impl WgpuRenderer {
                             parent_clip,
                             translation,
                         },
-                        *filter,
+                        **filter,
                     )? {
                         batches.push(batch);
                     }
@@ -2351,12 +2351,10 @@ impl WgpuRenderer {
                 }
                 command @ PaintCommand::PushBackdropFilter {
                     layer,
-                    blur,
+                    effect,
                     blend_mode,
                     enabled,
                     stage,
-                    matrix,
-                    image_filter,
                     backdrop_key,
                     ..
                 } => {
@@ -2371,17 +2369,12 @@ impl WgpuRenderer {
                     if let Some(error) = crate::diagnostics::unsupported_effect(command) {
                         return Err(error);
                     }
-                    if incular_painting::backdrop_stage_is_active(
-                        *blur,
-                        *enabled,
-                        matrix.as_deref().copied(),
-                        image_filter.as_deref(),
-                    ) {
+                    if effect.is_active(*enabled) {
                         let mut stage = self.lower_backdrop(
                             *layer,
-                            *blur,
-                            matrix.as_deref().copied(),
-                            image_filter.as_deref(),
+                            effect.blur,
+                            effect.matrix,
+                            effect.image_filter.as_deref(),
                             *backdrop_key,
                             stage
                                 .as_deref()
@@ -2493,10 +2486,10 @@ impl WgpuRenderer {
                             translation,
                         },
                         MatrixFilterStage {
-                            matrix: *matrix,
+                            matrix: **matrix,
                             stage: **stage,
                             sampling: *sampling,
-                            filtered_bounds: *filtered_bounds,
+                            filtered_bounds: **filtered_bounds,
                         },
                     )? {
                         batches.push(batch);
@@ -2779,7 +2772,9 @@ impl WgpuRenderer {
                 } => {
                     let parent = *clips.last().expect("clip stack");
                     let child_transform = transform;
-                    let transform = clip_transform.map_or(transform, |clip| transform.then(clip));
+                    let transform = clip_transform
+                        .as_deref()
+                        .map_or(transform, |clip| transform.then(*clip));
                     #[cfg(not(incular_d3d11))]
                     let [_, b, c, _, _, _] = transform.to_kurbo().as_coeffs();
                     #[cfg(not(incular_d3d11))]

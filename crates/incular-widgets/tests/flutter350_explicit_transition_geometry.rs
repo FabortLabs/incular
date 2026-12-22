@@ -466,7 +466,7 @@ fn matrix_scale_and_rotation_filters_exist_only_on_intermediate_animation_sample
                         matrix,
                         sampling,
                         ..
-                    } => Some((*layer, *matrix, *sampling)),
+                    } => Some((*layer, **matrix, *sampling)),
                     _ => None,
                 })
                 .collect();

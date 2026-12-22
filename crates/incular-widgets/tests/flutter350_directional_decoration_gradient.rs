@@ -27,7 +27,7 @@ fn gradient(list: &DisplayList) -> (&LinearGradient, RRect) {
         PaintCommand::RRect {
             rrect,
             brush: Brush::LinearGradient(brush),
-        } => Some((brush, *rrect)),
+        } => Some((&**brush, *rrect)),
         _ => None,
     });
     let result = fills.next().expect("one aligned gradient fill");

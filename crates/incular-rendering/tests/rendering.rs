@@ -1529,7 +1529,7 @@ fn oval_under_rotation_keeps_the_conic_and_its_transform() {
         panic!("rotated oval must keep its conic clip, got {command:?}");
     };
     assert_eq!(local, rect);
-    assert_eq!(clip_transform, Some(world));
+    assert_eq!(clip_transform.as_deref(), Some(&world));
 }
 
 #[test]

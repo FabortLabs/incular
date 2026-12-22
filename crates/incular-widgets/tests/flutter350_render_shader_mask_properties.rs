@@ -39,8 +39,8 @@ fn shader_callback_and_blend_mode_updates_are_visible_without_eager_shader_work(
     assert_eq!((calls[0].get(), calls[1].get()), (0, 0));
     assert!(tree.paint().commands().iter().any(|op| matches!(
         op,
-        PaintCommand::PushShaderMask { shader: Brush::Solid(color), blend_mode: BlendMode::Modulate, .. }
-            if *color == red
+        PaintCommand::PushShaderMask { shader, blend_mode: BlendMode::Modulate, .. }
+            if **shader == Brush::Solid(red)
     )));
     assert_eq!((calls[0].get(), calls[1].get()), (1, 0));
 
@@ -50,8 +50,8 @@ fn shader_callback_and_blend_mode_updates_are_visible_without_eager_shader_work(
     assert_eq!((calls[0].get(), calls[1].get()), (1, 0));
     assert!(tree.paint().commands().iter().any(|op| matches!(
         op,
-        PaintCommand::PushShaderMask { shader: Brush::Solid(color), blend_mode: BlendMode::ColorBurn, .. }
-            if *color == blue
+        PaintCommand::PushShaderMask { shader, blend_mode: BlendMode::ColorBurn, .. }
+            if **shader == Brush::Solid(blue)
     )));
     assert_eq!((calls[0].get(), calls[1].get()), (1, 1));
 }

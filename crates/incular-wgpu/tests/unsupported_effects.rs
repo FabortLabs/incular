@@ -9,10 +9,12 @@
 //! so predicate and renderer cannot disagree. CPU-deterministic, no
 //! device needed.
 
+use std::sync::Arc;
+
 use incular_core::{Color, Offset, Rect, Size, Transform};
 use incular_rendering::{
-    BlendMode, Brush, DisplayList, GaussianBlur, GradientStop, GradientStops, LayerTree,
-    LinearGradient, PaintCommand, RadialGradient, SweepGradient,
+    BackdropEffect, BlendMode, Brush, DisplayList, GaussianBlur, GradientStop, GradientStops,
+    LayerTree, LinearGradient, PaintCommand, RadialGradient, SweepGradient,
 };
 use incular_wgpu::{RendererError, unsupported_effect};
 
@@ -24,7 +26,7 @@ fn mask_command(shader: Brush) -> PaintCommand {
     );
     PaintCommand::PushShaderMask {
         layer,
-        shader,
+        shader: shader.into(),
         blend_mode: BlendMode::Modulate,
         mask_size: Size::new(40., 40.),
         mask_transform: Transform::IDENTITY.into(),
@@ -50,12 +52,13 @@ fn backdrop_with(
     );
     PaintCommand::PushBackdropFilter {
         layer,
-        blur,
+        effect: Arc::new(BackdropEffect {
+            matrix,
+            ..blur.into()
+        }),
         blend_mode,
         enabled,
         stage: None,
-        matrix: matrix.map(std::sync::Arc::new),
-        image_filter: None,
         backdrop_key: None,
         generation: 1,
         bounds: Rect::from_origin_size(Offset::ZERO, Size::new(40., 40.)),
@@ -80,18 +83,18 @@ fn shader_masks_execute_for_every_brush_shader() {
     focal.focal = Some(Offset::new(10., 20.));
     for shader in [
         Brush::Solid(Color::WHITE),
-        Brush::LinearGradient(LinearGradient::new(
+        Brush::from(LinearGradient::new(
             Offset::ZERO,
             Offset::new(40., 0.),
             stops.clone(),
         )),
-        Brush::RadialGradient(RadialGradient::new(
+        Brush::from(RadialGradient::new(
             Offset::new(20., 20.),
             20.,
             stops.clone(),
         )),
-        Brush::RadialGradient(focal),
-        Brush::SweepGradient(SweepGradient::new(Offset::new(20., 20.), 0., stops)),
+        Brush::from(focal),
+        Brush::from(SweepGradient::new(Offset::new(20., 20.), 0., stops)),
     ] {
         assert!(
             unsupported_effect(&mask_command(shader.clone())).is_none(),
@@ -180,32 +183,12 @@ fn composed_backdrop_filters_accept_morphology_stages() {
     // morphology passes, without falling back to a different filter.
     use incular_rendering::{ColorFilter, ImageFilter};
     let with_filter = |filter: ImageFilter| {
-        let PaintCommand::PushBackdropFilter {
-            layer,
-            blur,
-            blend_mode,
-            enabled,
-            matrix,
-            backdrop_key,
-            generation,
-            bounds,
-            ..
-        } = backdrop_command(0., true, BlendMode::SrcOver)
-        else {
+        let mut command = backdrop_command(0., true, BlendMode::SrcOver);
+        let PaintCommand::PushBackdropFilter { effect, .. } = &mut command else {
             unreachable!();
         };
-        PaintCommand::PushBackdropFilter {
-            layer,
-            blur,
-            blend_mode,
-            enabled,
-            stage: None,
-            matrix,
-            image_filter: Some(filter.into()),
-            backdrop_key,
-            generation,
-            bounds,
-        }
+        Arc::make_mut(effect).image_filter = Some(filter.into());
+        command
     };
     let composed = ImageFilter::compose(
         ImageFilter::color(ColorFilter::linear_to_srgb_gamma()),
@@ -241,11 +224,11 @@ fn sampled_backdrops_accept_bounded_and_unbounded_filters() {
     ] {
         for bounded in [false, true] {
             let mut command = backdrop_command(0., true, BlendMode::SrcOver);
-            let PaintCommand::PushBackdropFilter { image_filter, .. } = &mut command else {
+            let PaintCommand::PushBackdropFilter { effect, .. } = &mut command else {
                 unreachable!();
             };
             let filter = ImageFilterConfig::blur_with_sampling(4., 2., mode, bounded);
-            *image_filter = Some(filter.resolve(context).into());
+            Arc::make_mut(effect).image_filter = Some(filter.resolve(context).into());
             let result = unsupported_effect(&command);
             assert!(result.is_none(), "{mode:?}, bounded={bounded}: {result:?}");
         }

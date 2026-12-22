@@ -1132,17 +1132,17 @@ pub(super) fn faded_brush(brush: &Brush, factor: f32) -> Brush {
         }
         Brush::LinearGradient(gradient) => {
             let mut gradient = gradient.clone();
-            gradient.stops = gradient.stops.scale_opacity(factor);
+            Arc::make_mut(&mut gradient).stops = gradient.stops.scale_opacity(factor);
             Brush::LinearGradient(gradient)
         }
         Brush::RadialGradient(gradient) => {
             let mut gradient = gradient.clone();
-            gradient.stops = gradient.stops.scale_opacity(factor);
+            Arc::make_mut(&mut gradient).stops = gradient.stops.scale_opacity(factor);
             Brush::RadialGradient(gradient)
         }
         Brush::SweepGradient(gradient) => {
             let mut gradient = gradient.clone();
-            gradient.stops = gradient.stops.scale_opacity(factor);
+            Arc::make_mut(&mut gradient).stops = gradient.stops.scale_opacity(factor);
             Brush::SweepGradient(gradient)
         }
     }
@@ -1348,12 +1348,11 @@ impl BoxLinearGradient {
             tile_mode: self.tile_mode,
         };
         if let Some(rotation) = self.rotation {
-            let Brush::LinearGradient(rotated) =
-                Brush::LinearGradient(gradient).rotated(rotation, rect)
+            let Brush::LinearGradient(rotated) = Brush::from(gradient).rotated(rotation, rect)
             else {
                 unreachable!("rotation preserves the gradient kind")
             };
-            rotated
+            Arc::unwrap_or_clone(rotated)
         } else {
             gradient
         }
@@ -1531,12 +1530,11 @@ impl BoxRadialGradient {
             tile_mode: self.tile_mode,
         };
         if let Some(rotation) = self.rotation {
-            let Brush::RadialGradient(rotated) =
-                Brush::RadialGradient(gradient).rotated(rotation, rect)
+            let Brush::RadialGradient(rotated) = Brush::from(gradient).rotated(rotation, rect)
             else {
                 unreachable!("rotation preserves the gradient kind");
             };
-            rotated
+            Arc::unwrap_or_clone(rotated)
         } else {
             gradient
         }
@@ -1693,12 +1691,11 @@ impl BoxSweepGradient {
             .with_end_angle(self.end_angle);
         gradient.tile_mode = self.tile_mode;
         if let Some(rotation) = self.rotation {
-            let Brush::SweepGradient(rotated) =
-                Brush::SweepGradient(gradient).rotated(rotation, rect)
+            let Brush::SweepGradient(rotated) = Brush::from(gradient).rotated(rotation, rect)
             else {
                 unreachable!("rotation preserves the gradient kind");
             };
-            rotated
+            Arc::unwrap_or_clone(rotated)
         } else {
             gradient
         }
@@ -2094,14 +2091,14 @@ impl BoxDecoration {
         direction: TextDirection,
     ) -> Option<Brush> {
         if let Some(gradient) = &self.aligned_gradient {
-            return Some(Brush::LinearGradient(gradient.resolve(rect, direction)));
+            return Some(Brush::from(gradient.resolve(rect, direction)));
         }
         if let Some(gradient) = &self.aligned_radial_gradient {
-            return Some(Brush::RadialGradient(gradient.resolve(rect, direction)));
+            return Some(Brush::from(gradient.resolve(rect, direction)));
         }
         self.aligned_sweep_gradient
             .as_ref()
-            .map(|gradient| Brush::SweepGradient(gradient.resolve(rect, direction)))
+            .map(|gradient| Brush::from(gradient.resolve(rect, direction)))
     }
 
     #[must_use]

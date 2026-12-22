@@ -86,7 +86,7 @@ fn gradients_interpolate_transparent_stop_hue_before_compositing() {
         let cases = [
             (
                 "linear",
-                Brush::LinearGradient(LinearGradient::new(
+                Brush::from(LinearGradient::new(
                     Offset::new(8.5, 32.5),
                     Offset::new(56.5, 32.5),
                     stops.clone(),
@@ -95,12 +95,12 @@ fn gradients_interpolate_transparent_stop_hue_before_compositing() {
             ),
             (
                 "radial",
-                Brush::RadialGradient(RadialGradient::new(center, 16., stops.clone())),
+                Brush::from(RadialGradient::new(center, 16., stops.clone())),
                 [(36, 32), (40, 32), (44, 32)],
             ),
             (
                 "sweep",
-                Brush::SweepGradient(SweepGradient::new(center, 0., stops.clone())),
+                Brush::from(SweepGradient::new(center, 0., stops.clone())),
                 [(32, 48), (16, 32), (32, 16)],
             ),
         ];

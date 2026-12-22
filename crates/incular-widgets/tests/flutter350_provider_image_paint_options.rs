@@ -77,7 +77,7 @@ fn format_independent_color_and_clear_mode_reach_the_retained_image_filter() {
     let output = frame(&mut tree);
     assert!(output.expanded().commands().iter().any(|command| matches!(
         command, PaintCommand::PushImageColorFilter { filter }
-            if *filter == ColorFilter::blend(GREEN, BlendMode::Clear)
+            if **filter == ColorFilter::blend(GREEN, BlendMode::Clear)
     )));
     assert_eq!(
         tree.element_layout_size(find_image(&tree, root)),

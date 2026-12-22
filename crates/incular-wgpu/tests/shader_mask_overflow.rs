@@ -99,7 +99,7 @@ fn ramp(renderer: &mut WgpuRenderer, transform: Transform) -> CapturedFrame {
         rect,
         color: Color::WHITE,
     });
-    let shader = Brush::LinearGradient(LinearGradient::new(
+    let shader = Brush::from(LinearGradient::new(
         Offset::ZERO,
         Offset::new(16., 0.),
         GradientStops::even(&[Color::rgba(255, 0, 0, 255), Color::rgba(0, 0, 255, 255)]),

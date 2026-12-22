@@ -60,8 +60,9 @@ fn world_clips(list: &DisplayList) -> Vec<WorldClip> {
                 ..
             } => {
                 let paint_transform = *transforms.last().unwrap();
-                let oval_transform =
-                    clip_transform.map_or(paint_transform, |clip| paint_transform.then(clip));
+                let oval_transform = clip_transform
+                    .as_deref()
+                    .map_or(paint_transform, |clip| paint_transform.then(*clip));
                 out.push(WorldClip::Oval(oval_transform.transform_rect_bbox(*rect)));
             }
             PaintCommand::PushClipPath { .. } => out.push(WorldClip::Path),
