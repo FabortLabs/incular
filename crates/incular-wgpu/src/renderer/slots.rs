@@ -12,6 +12,7 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::pipelines::{GpuSlot, SLOT_TABLE_SLOTS};
+use incular_core::fast_hash::FastHashMap;
 use incular_core::time::{Duration, Instant};
 use incular_painting::{SceneRevision, SlotCurve, SlotEntry, SlotRevision, SlotTable};
 
@@ -165,7 +166,7 @@ pub(super) struct SlotFrame {
     affines: Vec<Option<Transform>>,
     /// One entry per scene slot, then extra local coordinate systems.
     placements: Vec<Option<Placement>>,
-    aliases: HashMap<(u32, [u64; 6]), usize>,
+    aliases: FastHashMap<(u32, [u64; 6]), usize>,
     /// What each slot's draws allow, by slot.
     pub(super) reach: Vec<SlotReach>,
     /// The table as the GPU holds it.
@@ -179,7 +180,7 @@ pub(super) struct SlotFrame {
     /// Swept ranges are valid only while replaying the same immutable
     /// batches with the same animation endpoints and scissor.
     replay_revision: Option<SlotRevision>,
-    replay_ranges: HashMap<usize, ([u32; 4], std::ops::Range<u32>)>,
+    replay_ranges: FastHashMap<usize, ([u32; 4], std::ops::Range<u32>)>,
     /// Origin of the animation times the table holds, while one runs.
     epoch: Option<Instant>,
     /// Lowering bakes every slot where the table has it, and stamps no

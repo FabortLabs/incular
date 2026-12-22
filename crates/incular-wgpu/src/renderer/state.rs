@@ -2,6 +2,7 @@ use super::*;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::resources::NativeGpuSurface;
+use incular_core::fast_hash::FastHashMap;
 use std::collections::HashSet;
 #[cfg(feature = "gpu-profiling")]
 use std::collections::VecDeque;
@@ -57,7 +58,7 @@ pub struct WgpuRenderer {
     #[cfg(not(incular_d3d11))]
     pub(super) tiles: super::tile_raster::TileRaster,
     pub(super) table_pipeline: Option<crate::image_tables::TablePipeline>,
-    pub(super) image_tables: HashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
+    pub(super) image_tables: FastHashMap<crate::image_tables::ImageTable, wgpu::BindGroup>,
     pub(super) image_pipeline: DeferredPipeline,
     pub(super) filtered_image_pipeline: DeferredPipeline,
     pub(super) rounded_rect_pipeline: DeferredPipeline,
@@ -528,7 +529,7 @@ impl WgpuRenderer {
             snapped_text_pipeline: pipelines.snapped_text_pipeline.clone(),
             snapped_clear_text_pipeline: pipelines.snapped_clear_text_pipeline.clone(),
             table_pipeline: pipelines.table_pipeline.clone(),
-            image_tables: HashMap::new(),
+            image_tables: FastHashMap::default(),
             image_pipeline: pipelines.image_pipeline.clone(),
             filtered_image_pipeline: pipelines.filtered_image_pipeline.clone(),
             rounded_rect_pipeline: pipelines.rounded_rect_pipeline.clone(),

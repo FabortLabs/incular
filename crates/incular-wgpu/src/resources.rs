@@ -4,6 +4,7 @@ use crate::cache_budget::AdaptiveBudget;
 #[cfg(incular_d3d11)]
 use crate::d3d11 as wgpu;
 use crate::glyphs::GlyphInstanceMap;
+use incular_core::fast_hash::FastHashMap;
 use std::collections::BTreeMap;
 use std::hash::Hash;
 mod governor;
@@ -231,7 +232,7 @@ pub struct SharedTextureCache<K> {
     /// The last budget evictions, with the frame each happened in.
     recent: [(Option<K>, u64); TEXTURE_RECENT_EVICTIONS],
     next_recent: usize,
-    entries: HashMap<K, CachedTexture>,
+    entries: FastHashMap<K, CachedTexture>,
     /// Least-recently-used order, keyed by each entry's `last_use` tick; the
     /// smallest tick is evicted first. Length always equals entries length,
     /// so metadata scales with retained entries — themselves capped by the
@@ -270,7 +271,7 @@ impl<K> SharedTextureCache<K> {
             frame: 0,
             recent: std::array::from_fn(|_| (None, 0)),
             next_recent: 0,
-            entries: HashMap::new(),
+            entries: FastHashMap::default(),
             lru: BTreeMap::new(),
             tick: 0,
             retained_bytes: 0,
@@ -523,7 +524,7 @@ impl<K: Copy + Eq + Hash> SharedTextureCache<K> {
             .evicted_bytes
             .saturating_add(self.retained_bytes);
         self.retained_bytes = 0;
-        self.entries = HashMap::new();
+        self.entries = FastHashMap::default();
         self.lru.clear();
         self.scale.reset();
         self.rescale();
@@ -608,7 +609,7 @@ pub struct RendererImageEntry<R> {
 /// lock per frame no matter how many draws referenced the textures.
 #[derive(Clone, Debug)]
 pub struct RendererImageCache<K, R> {
-    entries: HashMap<K, (RendererImageEntry<R>, LocalImageUse)>,
+    entries: FastHashMap<K, (RendererImageEntry<R>, LocalImageUse)>,
     /// The shared owner and eviction revision of the last generation prune,
     /// cleared by anything that could add a stale entry. While it matches,
     /// no shared entry was dropped or replaced since (every removal bumps
@@ -631,7 +632,7 @@ struct LocalImageUse {
 impl<K, R> Default for RendererImageCache<K, R> {
     fn default() -> Self {
         Self {
-            entries: HashMap::new(),
+            entries: FastHashMap::default(),
             pruned_at: None,
             used: Vec::new(),
         }
