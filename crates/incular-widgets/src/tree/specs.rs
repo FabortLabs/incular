@@ -333,7 +333,7 @@ pub(crate) struct SemanticProperties {
     pub(super) navigation_prebuild_slot: Option<usize>,
     pub(super) text_input_type: Option<TextInputTypeHint>,
     pub(super) text_input_action: Option<TextInputActionHint>,
-    pub(super) callbacks: SemanticCallbacks,
+    pub(super) callbacks: SemanticCallbackSlot,
     /// Parent-data request from a `KeepAlive` wrapper: the sliver that
     /// materializes this child keeps it retained outside the cache window.
     pub(super) keep_alive: bool,
@@ -392,7 +392,7 @@ impl SemanticProperties {
         navigation_prebuild_slot: None,
         text_input_type: None,
         text_input_action: None,
-        callbacks: SemanticCallbacks::NONE,
+        callbacks: SemanticCallbackSlot(None),
         keep_alive: false,
         focus_keep_alive: false,
         automatic_keep_alive: false,
@@ -478,8 +478,36 @@ pub(super) struct SemanticCallbacks {
     pub(super) dismiss: Option<Rc<dyn Fn() + 'static>>,
 }
 
+/// The callbacks of a widget's semantic properties. They are a third of the
+/// record and most widgets that carry one bind none, so they are allocated by
+/// the first write; until then they read as empty.
+#[derive(Clone, Debug, Default)]
+pub(super) struct SemanticCallbackSlot(Option<Box<SemanticCallbacks>>);
+
+/// An allocated record that binds nothing equals an absent one.
+impl PartialEq for SemanticCallbackSlot {
+    fn eq(&self, other: &Self) -> bool {
+        (self.0.is_none() && other.0.is_none()) || **self == **other
+    }
+}
+
+impl std::ops::Deref for SemanticCallbackSlot {
+    type Target = SemanticCallbacks;
+
+    fn deref(&self) -> &SemanticCallbacks {
+        self.0.as_deref().unwrap_or(SemanticCallbacks::NONE)
+    }
+}
+
+impl std::ops::DerefMut for SemanticCallbackSlot {
+    fn deref_mut(&mut self) -> &mut SemanticCallbacks {
+        self.0
+            .get_or_insert_with(|| Box::new(SemanticCallbacks::NONE.clone()))
+    }
+}
+
 impl SemanticCallbacks {
-    const NONE: Self = Self {
+    const NONE: &'static Self = &Self {
         gesture_policy: None,
         custom: Vec::new(),
         bound: Vec::new(),
@@ -523,12 +551,6 @@ impl SemanticCallbacks {
             .into_iter()
             .all(Option::is_none)
             && directional_scroll.is_none()
-    }
-}
-
-impl Default for SemanticCallbacks {
-    fn default() -> Self {
-        Self::NONE
     }
 }
 

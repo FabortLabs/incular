@@ -623,7 +623,7 @@ impl Widget {
         action: SemanticActionKind,
         callback: Rc<dyn Fn() + 'static>,
     ) -> Self {
-        let callbacks = &mut self.semantic_properties_mut().callbacks;
+        let callbacks = &mut *self.semantic_properties_mut().callbacks;
         match action {
             SemanticActionKind::Activate => callbacks.activate = Some(callback),
             SemanticActionKind::Increment => callbacks.increment = Some(callback),
