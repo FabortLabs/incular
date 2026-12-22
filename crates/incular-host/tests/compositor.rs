@@ -706,40 +706,58 @@ mod autonomous {
                 &mut surface.renderer(),
                 &timed(fade, SlotTiming::linear(Instant::now(), TIMEOUT)),
             );
-            let before = frames(&surface);
-            let start = Instant::now() + Duration::from_millis(650);
-            let timing = SlotTiming::linear(start, Duration::ZERO);
-            let scene = timed(fade, timing);
-            let slots = scene.slot_table().unwrap();
-            assert_eq!(
-                slots.next_animation_tick(Instant::now(), Duration::from_millis(10)),
-                Some(start)
-            );
-            assert_eq!(
-                slots.next_animation_tick(start, Duration::from_millis(10)),
-                None
-            );
-            let _ = surface.present(&mut app, scene.clone());
-            wakes.recv_timeout(TIMEOUT).unwrap();
+            let mut delay = Duration::from_millis(650);
+            let (scene, before, first) = loop {
+                let before = frames(&surface);
+                let start = Instant::now() + delay;
+                let scene = timed(fade, SlotTiming::linear(start, Duration::ZERO));
+                let slots = scene.slot_table().unwrap();
+                assert_eq!(
+                    slots.next_animation_tick(Instant::now(), Duration::from_millis(10)),
+                    Some(start)
+                );
+                assert_eq!(
+                    slots.next_animation_tick(start, Duration::from_millis(10)),
+                    None
+                );
+                let _ = surface.present(&mut app, scene.clone());
+                // Wait for the completion itself. Its wake can stay behind
+                // when polling already found the completion, and would end
+                // the next wait before that frame was drawn.
+                let first = next_completion(&mut worker, &wakes);
+                let mut gpu = surface.renderer();
+                // The worker needs this lock to draw, so the count tells
+                // whether the endpoint is still to come.
+                if gpu.window_gpu_state().presentation().presented_frames == before + 1 {
+                    let shared = gpu.shared_context();
+                    assert!(shared.trim_memory_pressure([&mut *gpu]));
+                    // Tap the next actual worker draw, not a newly submitted
+                    // UI capture. It must be the sole delayed endpoint.
+                    gpu.request_capture();
+                    break (scene, before, first);
+                }
+                drop(gpu);
+                // The host took longer than the delay to get here.
+                let _ = surface.settle(&mut app, first);
+                delay *= 4;
+                assert!(delay < TIMEOUT, "the first frame never beats its endpoint");
+            };
             // An application screenshot requested now must survive the
             // intervening autonomous tick and force the next UI frame.
             surface.request_capture();
-            {
-                let mut gpu = surface.renderer();
-                let shared = gpu.shared_context();
-                assert!(shared.trim_memory_pressure([&mut *gpu]));
-                // Tap the next actual worker draw, not a newly submitted UI
-                // capture. It must be the sole delayed endpoint.
-                gpu.request_capture();
+            let armed = Instant::now();
+            while frames(&surface) - before < 2 {
+                assert!(armed.elapsed() < TIMEOUT, "the endpoint was never drawn");
+                std::thread::sleep(Duration::from_millis(5));
             }
-            wait_until(start + Duration::from_millis(80));
+            std::thread::sleep(Duration::from_millis(80));
             assert_eq!(frames(&surface) - before, 2);
             let pixels = surface.renderer().take_capture().unwrap().unwrap().rgba8;
             let expected = capture(&mut surface.renderer(), &scene);
             assert_eq!(pixels, expected);
             assert_ne!(&pixels[..4], &pixels[12..16], "a visible half-window");
             assert!(matches!(
-                surface.settle(&mut app, worker.take_completion().unwrap()),
+                surface.settle(&mut app, first),
                 PresentOutcome::Presented { .. }
             ));
             assert!(worker.take_completion().is_none());
