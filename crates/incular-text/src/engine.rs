@@ -580,6 +580,11 @@ impl TextLayoutOptions {
         self
     }
 
+    /// The width soft breaks keep lines within, if they are taken.
+    fn wrap_width(&self) -> Option<f32> {
+        self.max_width.filter(|_| self.soft_wrap)
+    }
+
     #[must_use]
     pub const fn max_lines(mut self, max_lines: Option<usize>) -> Self {
         self.max_lines = max_lines;
@@ -2286,20 +2291,7 @@ impl TextEngine {
         } else {
             options
         };
-        let wrap_width = options.soft_wrap.then_some(options.max_width).flatten();
-        let layout = self.shape_raw(
-            text,
-            style,
-            wrap_width,
-            options.max_width,
-            options.align,
-            options.text_direction,
-            options.height_behavior,
-            options.strut,
-            runs,
-            None,
-            retain_shaping,
-        );
+        let layout = self.shape_raw(text, style, options, runs, retain_shaping);
         let first_overwide = options
             .max_width
             .filter(|_| unlimited_ellipsis)
@@ -2355,28 +2347,13 @@ impl TextEngine {
         retain_shaping: bool,
     ) -> TextLayout {
         if limit == 0 {
-            let empty = clipped_layout(
-                self.shape_raw(
-                    "",
-                    style,
-                    None,
-                    options.max_width,
-                    options.align,
-                    options.text_direction,
-                    options.height_behavior,
-                    options.strut,
-                    &[],
-                    None,
-                    retain_shaping,
-                ),
-                0,
-            );
+            let options = options.soft_wrap(false);
+            let empty = clipped_layout(self.shape_raw("", style, options, &[], retain_shaping), 0);
             return TextLayout {
                 natural_width: initial.natural_width,
                 ..empty
             };
         }
-        let wrap_width = options.soft_wrap.then_some(options.max_width).flatten();
         let last_line = initial.lines.get(limit - 1);
         let start = last_line.map_or(0, |line| line.start);
         let mut end = last_line.map_or(start, |line| line.caret_end.min(text.len()));
@@ -2405,31 +2382,28 @@ impl TextEngine {
             // renderer glyph or a byte-truncated source suffix.
             let clipped_runs = clip_runs(runs, end, candidate.len());
             self.diagnostics.ellipsis_candidates_shaped += 1;
-            let shaped = self.shape_raw(
+            let mut shaped = self.shape_paragraph(
                 &candidate,
                 style,
-                wrap_width,
-                options.max_width,
-                options.align,
+                options.wrap_width(),
                 options.text_direction,
-                options.height_behavior,
-                options.strut,
                 &clipped_runs,
                 (end != 0).then_some(end),
-                retain_shaping,
             );
+            self.break_and_align(&mut shaped, options);
+            // Most labels reject a candidate or two before one fits. Parley's
+            // lines tell which, so only the kept one becomes a layout.
             let fits_width = options.max_width.is_none_or(|width| {
                 shaped
-                    .lines
-                    .iter()
-                    .all(|line| line.width <= width + f32::EPSILON)
+                    .lines()
+                    .all(|line| line.metrics().advance <= width + f32::EPSILON)
             });
-            if shaped.lines.len() <= limit && fits_width {
+            if shaped.len() <= limit && fits_width {
                 return TextLayout {
                     overflowed: true,
                     retained_source_end: end,
                     natural_width: initial.natural_width,
-                    ..shaped
+                    ..self.finish_layout(&shaped, &candidate, style, options, &clipped_runs)
                 };
             }
         }
@@ -2444,14 +2418,8 @@ impl TextEngine {
             ..self.shape_raw(
                 &text[..start],
                 style,
-                wrap_width,
-                options.max_width,
-                options.align,
-                options.text_direction,
-                options.height_behavior,
-                options.strut,
+                options,
                 &clipped_runs,
-                None,
                 retain_shaping,
             )
         }
@@ -2557,50 +2525,40 @@ impl TextEngine {
         builder.build(text)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "shape_raw mirrors the TextLayoutOptions fields it forwards to Parley; bundling them would copy them again per call"
-    )]
+    /// Shapes, breaks and translates `text`, ignoring the line limit and the
+    /// overflow policy.
     fn shape_raw(
         &mut self,
         text: &str,
         style: &TextStyle,
-        max_width: Option<f32>,
-        align_width: Option<f32>,
-        align: TextAlign,
-        text_direction: Option<TextDirection>,
-        height_behavior: TextHeightBehavior,
-        strut: Option<TextStrut>,
+        options: TextLayoutOptions,
         runs: &[StyledTextRun],
-        shaping_boundary: Option<usize>,
         retain_shaping: bool,
     ) -> TextLayout {
+        let wrap_width = options.wrap_width();
         // Shaping does not depend on the wrap width; only line breaking and
         // alignment do. A wrapping paragraph keeps its shaped layout so a new
         // width re-breaks it instead of shaping it again.
         // Do not even construct a key for transient or styled input.
         // The key owns text and should never receive an ephemeral character.
-        let mut shaping_key = (retain_shaping
-            && runs.is_empty()
-            && self.placeholders.is_empty()
-            && shaping_boundary.is_none())
-        .then(|| {
-            LayoutKey::new(
-                text,
-                style,
-                TextLayoutOptions {
-                    max_width: max_width.map(|_| 1.),
-                    align: TextAlign::Start,
-                    text_direction,
-                    soft_wrap: true,
-                    max_lines: None,
-                    overflow: TextOverflow::Visible,
-                    height_behavior: TextHeightBehavior::default(),
-                    strut: None,
-                },
-                self.generation,
-            )
-        });
+        let mut shaping_key = (retain_shaping && runs.is_empty() && self.placeholders.is_empty())
+            .then(|| {
+                LayoutKey::new(
+                    text,
+                    style,
+                    TextLayoutOptions {
+                        max_width: wrap_width.map(|_| 1.),
+                        align: TextAlign::Start,
+                        text_direction: options.text_direction,
+                        soft_wrap: true,
+                        max_lines: None,
+                        overflow: TextOverflow::Visible,
+                        height_behavior: TextHeightBehavior::default(),
+                        strut: None,
+                    },
+                    self.generation,
+                )
+            });
         let reused = shaping_key.as_mut().and_then(|key| self.shaped.take(key));
         let (mut layout, natural_width) = match reused {
             Some(shaped) => {
@@ -2608,24 +2566,53 @@ impl TextEngine {
                 (shaped.layout, Some(shaped.natural_width))
             }
             None => (
-                self.shape_paragraph(
-                    text,
-                    style,
-                    max_width,
-                    text_direction,
-                    runs,
-                    shaping_boundary,
-                ),
+                self.shape_paragraph(text, style, wrap_width, options.text_direction, runs, None),
                 None,
             ),
         };
+        self.break_and_align(&mut layout, options);
+        let mut translated = self.finish_layout(&layout, text, style, options, runs);
+        // Only soft breaks separate these lines from the natural ones, so
+        // breaking the shaped paragraph once more without a width measures
+        // what shaping it again unwrapped would.
+        translated.natural_width = if wrap_width.is_some() && layout.len() > 1 {
+            natural_width.unwrap_or_else(|| {
+                layout.break_all_lines(None);
+                layout
+                    .lines()
+                    .map(|line| line.metrics().advance)
+                    .fold(0., f32::max)
+            })
+        } else {
+            translated
+                .lines
+                .iter()
+                .map(|line| line.width)
+                .fold(0., f32::max)
+        };
+        if let Some(key) = shaping_key
+            && layout.len() > 1
+        {
+            self.shaped.put(
+                key,
+                ShapedParagraph {
+                    layout,
+                    natural_width: translated.natural_width,
+                },
+            );
+        }
+        translated
+    }
+
+    /// Breaks a shaped paragraph into the lines `options` ask for.
+    fn break_and_align(&self, layout: &mut Layout<()>, options: TextLayoutOptions) {
         // Alignment resolves against the measured width even when the text
         // does not wrap: single-line content otherwise ignores alignment
         // because the wrap width is empty.
         let break_and_align = |layout: &mut Layout<()>| {
-            layout.break_all_lines(align_width.or(max_width));
+            layout.break_all_lines(options.max_width);
             layout.align(
-                match align {
+                match options.align {
                     TextAlign::Start => Alignment::Start,
                     TextAlign::Center => Alignment::Center,
                     TextAlign::End => Alignment::End,
@@ -2636,19 +2623,36 @@ impl TextEngine {
                 AlignmentOptions::default(),
             );
         };
-        break_and_align(&mut layout);
+        break_and_align(layout);
         // A middle placeholder is centred on its font's metrics, which are
         // known only once the paragraph is shaped.
-        if !self.placeholders.is_empty() && center_middle_boxes(&mut layout, &self.placeholders) {
-            break_and_align(&mut layout);
+        if !self.placeholders.is_empty() && center_middle_boxes(layout, &self.placeholders) {
+            break_and_align(layout);
         }
+    }
 
-        let mut translated = self.translate_layout(&layout, text);
+    /// Translates a broken paragraph and applies its line box policies. The
+    /// caller sets its natural width.
+    fn finish_layout(
+        &mut self,
+        layout: &Layout<()>,
+        text: &str,
+        style: &TextStyle,
+        options: TextLayoutOptions,
+        runs: &[StyledTextRun],
+    ) -> TextLayout {
+        let TextLayoutOptions {
+            align,
+            height_behavior,
+            strut,
+            ..
+        } = options;
+        let mut translated = self.translate_layout(layout, text);
         translated.selection_strut = strut;
         translated.selection_run_heights =
             selection_run_heights(text, style, runs, height_behavior);
         translated.color_runs = color_runs(runs);
-        let mut boxes = line_boxes(&layout);
+        let mut boxes = line_boxes(layout);
         if strut.is_some() && translated.placeholders.is_empty() {
             translated.strut_content_metrics = Some(
                 boxes
@@ -2663,13 +2667,13 @@ impl TextEngine {
         ) {
             apply_height_behavior(
                 &mut boxes,
-                &layout,
+                layout,
                 height_behavior,
                 style.leading_distribution,
             );
         }
         if !translated.placeholders.is_empty() {
-            fit_bottom_aligned_placeholder_lines(&layout, text, &self.placeholders, &mut boxes);
+            fit_bottom_aligned_placeholder_lines(layout, text, &self.placeholders, &mut boxes);
         }
         if let Some(strut) = strut {
             apply_strut(&mut boxes, strut);
@@ -2683,13 +2687,13 @@ impl TextEngine {
         }
         if !text.is_empty() {
             translated.backgrounds =
-                text_backgrounds(&layout, &translated.lines, style, runs, height_behavior);
+                text_backgrounds(layout, &translated.lines, style, runs, height_behavior);
         }
         if text.is_empty() {
             // Parley uses an internal space to obtain empty-paragraph font
             // metrics. That space must not become a visible advance or move
             // the editor's caret away from the empty aligned paragraph edge.
-            let width = align_width.unwrap_or(0.0).max(0.0);
+            let width = options.max_width.unwrap_or(0.0).max(0.0);
             let offset = match (align, layout.is_rtl()) {
                 (TextAlign::Right, _)
                 | (TextAlign::Start | TextAlign::Justify, true)
@@ -2706,35 +2710,6 @@ impl TextEngine {
                 line.offset = offset;
             }
             translated.metrics.size.width = 0.0;
-        }
-        // Only soft breaks separate these lines from the natural ones, so
-        // breaking the shaped paragraph once more without a width measures
-        // what shaping it again unwrapped would.
-        translated.natural_width = if max_width.is_some() && layout.len() > 1 {
-            natural_width.unwrap_or_else(|| {
-                layout.break_all_lines(None);
-                layout
-                    .lines()
-                    .map(|line| line.metrics().advance)
-                    .fold(0., f32::max)
-            })
-        } else {
-            translated
-                .lines
-                .iter()
-                .map(|line| line.width)
-                .fold(0., f32::max)
-        };
-        if let Some(key) = shaping_key
-            && translated.lines.len() > 1
-        {
-            self.shaped.put(
-                key,
-                ShapedParagraph {
-                    layout,
-                    natural_width: translated.natural_width,
-                },
-            );
         }
         translated
     }
