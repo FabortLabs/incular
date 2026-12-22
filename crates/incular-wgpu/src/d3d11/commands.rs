@@ -220,6 +220,7 @@ impl CommandEncoder {
         Pass {
             context: &self.context,
             pipeline: None,
+            bindings: None,
             vertices: Default::default(),
             reference: 0,
         }
@@ -228,26 +229,40 @@ impl CommandEncoder {
 pub struct Pass<'a> {
     context: &'a ID3D11DeviceContext1,
     pipeline: Option<Arc<super::pipeline::Pipeline>>,
+    /// The group set last, while binding it again would change nothing.
+    bindings: Option<BindGroup>,
     reference: u32,
     vertices: [Option<(ID3D11Buffer, u32)>; 2],
 }
 impl Pass<'_> {
     pub fn set_pipeline(&mut self, p: &RenderPipeline) {
         let p = &p.0;
+        let previous = self.pipeline.replace(p.clone());
+        let previous = previous.as_deref();
+        if previous.is_some_and(|old| std::ptr::eq(old, &**p)) {
+            return;
+        }
+        // Direct3D records every call, repeated or not. It also hands out one
+        // object for equal state descriptions, so pipelines that differ only
+        // in their shaders share the rest.
         // SAFETY: all pipeline handles belong to the pass's device and are retained by the command list.
         unsafe {
             self.context.VSSetShader(&p.vs, None);
             self.context.PSSetShader(&p.ps, None);
             self.context.IASetInputLayout(&p.input);
-            self.context.OMSetBlendState(&p.blend, None, u32::MAX);
-            self.context
-                .OMSetDepthStencilState(&p.depth, self.reference);
-            self.context.RSSetState(&p.raster);
+            if previous.is_none_or(|old| old.blend != p.blend) {
+                self.context.OMSetBlendState(&p.blend, None, u32::MAX);
+            }
+            if previous.is_none_or(|old| old.depth != p.depth) {
+                self.context
+                    .OMSetDepthStencilState(&p.depth, self.reference);
+            }
+            if previous.is_none_or(|old| old.raster != p.raster) {
+                self.context.RSSetState(&p.raster);
+            }
         }
-        let previous = self.pipeline.as_ref().map(|pipeline| pipeline.strides);
-        self.pipeline = Some(p.clone());
         for slot in 0..self.vertices.len() {
-            if previous.is_none_or(|strides| strides[slot] != p.strides[slot]) {
+            if previous.is_none_or(|old| old.strides[slot] != p.strides[slot]) {
                 self.bind_vertex(slot);
             }
         }
@@ -297,6 +312,19 @@ impl Pass<'_> {
         }
     }
     pub fn set_bind_group(&mut self, _: u32, g: &BindGroup, offsets: &[u32]) {
+        // Groups never change once made, but a dynamic offset can.
+        if offsets.is_empty() {
+            if self
+                .bindings
+                .as_ref()
+                .is_some_and(|bound| Arc::ptr_eq(&bound.0, &g.0))
+            {
+                return;
+            }
+            self.bindings = Some(g.clone());
+        } else {
+            self.bindings = None;
+        }
         // SAFETY: bindings reference retained resources; buffer offsets are in 16-byte units in D3D11.1.
         unsafe {
             for (slot, resource) in g.0.iter() {
