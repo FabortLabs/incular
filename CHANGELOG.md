@@ -63,8 +63,8 @@ a version and date when publishing.
   of merging and keeping a copy each.
 
 - Rebuilding a component no longer goes through the bookkeeping of a lazy
-  list, and mounting makes a quarter fewer allocations. Inherited scopes keep
-  their values in place and one environment instead of two.
+  list. Inherited scopes keep their values in place and one environment
+  instead of two.
 
 - Widgets that blend with what is below them copy only the area they cover
   before drawing, not the whole window.
@@ -101,9 +101,9 @@ a version and date when publishing.
 - Frames that repaint or move an anchored popup among thousands of siblings
   take 20 to 25% less time.
 
-- Widget trees use less memory: about 32% less per list row while assistive
-  technology listens, and about 15% less otherwise. Mounting makes about 17%
-  fewer allocations. Laying out many distinct labels makes 22% fewer.
+- Widget trees use less memory: about 37% less per list row while assistive
+  technology listens, and about 30% less otherwise. Mounting makes about 40%
+  fewer allocations. Laying out many distinct labels makes 58% fewer.
 
 - Windows: apps built with native D3D11 are about 450 KB smaller. They embed
   their shaders compressed and no longer load `d3dcompiler_47.dll` at
