@@ -295,13 +295,8 @@ impl MobileAccessibilityProjection {
         } else {
             self.synced_revision.unwrap_or(0)
         };
-        // A Cow<SemanticNode> reserves room for a whole node even when
-        // borrowing. Sort compact pointers by unique native ID instead.
-        // Assign every ID before resolving forward child references.
-        enum Pending<'a> {
-            Source(&'a SemanticNode),
-            Filtered(Box<SemanticNode>),
-        }
+        // Sort by unique native ID, and assign every ID before resolving
+        // forward child references.
         let mut changed = Vec::with_capacity(if full { tree.len() } else { 0 });
         if full {
             reserve_native_ids(
@@ -310,26 +305,13 @@ impl MobileAccessibilityProjection {
                 &mut self.native_to_semantic,
             );
         }
-        for (id, node) in tree.changed_since(since) {
+        for (id, node) in tree.exported_since(since) {
             let Some(native_id) = self.ensure_native_id(id) else {
                 self.active = false;
                 self.force_full_update = true;
                 return None;
             };
-            let pending = if !full && let Some(old) = self.previous.get(&id) {
-                let semantic = platform_semantic_node(node);
-                if old == semantic.as_ref() {
-                    continue;
-                }
-                // Reuse any tag-stripped snapshot for the retained copy.
-                match semantic {
-                    Cow::Borrowed(source) => Pending::Source(source),
-                    Cow::Owned(filtered) => Pending::Filtered(Box::new(filtered)),
-                }
-            } else {
-                Pending::Source(node)
-            };
-            changed.push((native_id, pending));
+            changed.push((native_id, node));
         }
         changed.sort_unstable_by_key(|&(native_id, _)| native_id);
         let removed = removed_nodes(
@@ -338,12 +320,6 @@ impl MobileAccessibilityProjection {
             (!regressed && !full).then_some(self.synced_removals),
         );
         let roots_changed = self.previous_roots != tree.roots();
-        if !full && changed.is_empty() && removed.is_empty() && !roots_changed {
-            self.synced_revision = Some(revision);
-            self.synced_removals = tree.diagnostics().nodes_removed;
-            return None;
-        }
-
         let mut nodes = Vec::with_capacity(changed.len());
         // Full publication emits one ContentChanged event per node.
         let mut events = Vec::with_capacity(if full { changed.len() } else { 0 });
@@ -357,22 +333,10 @@ impl MobileAccessibilityProjection {
                 self.previous.remove(id);
             }
         }
-        for (native_id, pending) in changed {
-            let semantic = match pending {
-                Pending::Source(node) => platform_semantic_node(node),
-                Pending::Filtered(node) => Cow::Owned(*node),
-            };
+        for (native_id, node) in changed {
+            let semantic = platform_semantic_node(node);
             let id = semantic.id;
-            let children = semantic
-                .children
-                .iter()
-                .filter_map(|child| self.semantic_to_native.get(child).copied())
-                .collect();
-            nodes.push(MobileAccessibilityNode {
-                native_id,
-                semantic: mobile_semantic_node(&semantic),
-                children,
-            });
+            let events_before = events.len();
             if let Some(old) = self.previous.get(&id) {
                 if old.state.focused != semantic.state.focused {
                     events.push(MobileAccessibilityEvent {
@@ -424,7 +388,37 @@ impl MobileAccessibilityProjection {
                     kind: MobileAccessibilityEventKind::ContentChanged,
                 });
             }
-            self.previous.insert(id, semantic.into_owned());
+            if events.len() == events_before {
+                // Changed and changed back since the last sync.
+                continue;
+            }
+            let children = semantic
+                .children
+                .iter()
+                .filter_map(|child| self.semantic_to_native.get(child).copied())
+                .collect();
+            let only_moved = matches!(
+                &events[events_before..],
+                [MobileAccessibilityEvent {
+                    kind: MobileAccessibilityEventKind::BoundsChanged,
+                    ..
+                }]
+            );
+            if only_moved && let Some(old) = self.previous.get_mut(&id) {
+                old.bounds = semantic.bounds;
+            } else {
+                self.previous.insert(id, semantic.as_ref().clone());
+            }
+            nodes.push(MobileAccessibilityNode {
+                native_id,
+                semantic: mobile_semantic_node(semantic),
+                children,
+            });
+        }
+        if !full && nodes.is_empty() && removed.is_empty() && !roots_changed {
+            self.synced_revision = Some(revision);
+            self.synced_removals = tree.diagnostics().nodes_removed;
+            return None;
         }
         let mut removed_native = removed
             .iter()
@@ -537,7 +531,7 @@ impl MobileAccessibilityProjection {
             };
             nodes.push(MobileAccessibilityNode {
                 native_id,
-                semantic: mobile_semantic_node(semantic),
+                semantic: mobile_semantic_node(Cow::Borrowed(semantic)),
                 children: semantic
                     .children
                     .iter()
@@ -602,8 +596,8 @@ fn platform_semantic_node(node: &SemanticNode) -> Cow<'_, SemanticNode> {
 
 /// Keeps clear-text password values inside the retained runtime while making
 /// the mobile projection safe to hand to a native accessibility tree.
-fn mobile_semantic_node(node: &SemanticNode) -> SemanticNode {
-    let mut node = node.clone();
+fn mobile_semantic_node(node: Cow<'_, SemanticNode>) -> SemanticNode {
+    let mut node = node.into_owned();
     if node.state.obscured {
         node.value = None;
     }
