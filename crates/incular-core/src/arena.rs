@@ -196,6 +196,12 @@ impl<T> Arena<T> {
         self.len == 0
     }
 
+    /// Slots ever used, free ones included: every id's index is below it.
+    #[must_use]
+    pub const fn slot_count(&self) -> usize {
+        self.slot_count
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (ArenaId, &T)> {
         self.iter_slots(0..self.slot_count)
     }

@@ -195,7 +195,9 @@ impl FlattenReuse {
         }
     }
 
-    fn extend_spans(&mut self, index: usize) -> &mut Option<Span> {
+    /// The entry of layer `index`, past the dense prefix of a tree with
+    /// `layers` layer slots.
+    fn extend_spans(&mut self, index: usize, layers: usize) -> &mut Option<Span> {
         let page = index / MEMO_PAGE_SLOTS;
         // Crossing a gap smaller than a page cannot skip a whole page.
         // Check just the destination to keep the prefix disjoint from
@@ -203,17 +205,12 @@ impl FlattenReuse {
         if index - self.spans.len() < MEMO_PAGE_SLOTS
             && self.sparse.get(page).is_none_or(Option::is_none)
         {
-            // A formerly sparse scene can become dense again. When
-            // doubling would overshoot the recorded extent, grow to
-            // that extent plus one page instead. Beyond it go back to
-            // geometric growth, not a reallocation for each new page.
+            // Doubling can leave half of a large scene's entries unused.
+            // No layer lies past the tree's last slot, so stop a little
+            // beyond it, with room for a scene that keeps growing.
             let capacity = self.spans.capacity();
-            let extent = (self.sparse.len() + 1) * MEMO_PAGE_SLOTS;
-            if !self.sparse.is_empty()
-                && index >= capacity
-                && index < extent
-                && extent < capacity * 2
-            {
+            let extent = layers + layers / 8 + MEMO_PAGE_SLOTS;
+            if index >= capacity && index < extent && extent < capacity * 2 {
                 self.spans.reserve_exact(extent - self.spans.len());
             }
             self.spans.resize(index + 1, None);
@@ -621,7 +618,8 @@ impl LayerTree {
         if let Some(slot) = self.reuse.spans.get_mut(index) {
             *slot = Some(span);
         } else {
-            *self.reuse.extend_spans(index) = Some(span);
+            let layers = self.layers.slot_count();
+            *self.reuse.extend_spans(index, layers) = Some(span);
         }
     }
 }
