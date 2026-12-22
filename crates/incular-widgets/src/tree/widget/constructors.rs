@@ -126,67 +126,21 @@ impl Widget {
         Rc::ptr_eq(&self.node, &other.node)
     }
 
-    /// Whether an update can retain this descriptor without walking below
-    /// its immediate declarative children.
-    ///
-    /// Full structural equality is safe here only after every child pair is
-    /// known to share its allocation: `Widget::eq` then stops at those child
-    /// edges. This admits a fresh wrapper around cached children without
-    /// recursively comparing a rebuilt deep tree at every ancestor.
+    /// Whether this is a fresh wrapper around the same child handles as
+    /// `other`, equal but for its allocation. Looks no deeper than that.
     #[must_use]
     pub(in crate::tree) fn can_skip_update(&self, other: &Self) -> bool {
         if self.ptr_eq(other) {
             return true;
         }
-        let current = self.node();
-        let incoming = other.node();
-        if current.key != incoming.key
-            || self.is_container_descriptor() != other.is_container_descriptor()
-            || self.is_raw_keyboard_listener() != other.is_raw_keyboard_listener()
-        {
-            return false;
-        }
-
-        // Eager wheel delegates contain Widget values behind a dynamic child
-        // protocol, so children_refs() cannot guard their structural equality.
-        // Sharing the immutable config proves equality without visiting those
-        // values. Distinct configs take the ordinary reconciliation path.
-        match (&current.kind, &incoming.kind) {
-            (
-                WidgetKind::ListWheelScrollView { config: left },
-                WidgetKind::ListWheelScrollView { config: right },
-            )
-            | (
-                WidgetKind::ListWheelViewport { config: left },
-                WidgetKind::ListWheelViewport { config: right },
-            ) => {
-                return Rc::ptr_eq(left, right) && self.same_semantic_properties(other);
-            }
-            (
-                WidgetKind::LayoutBuilder {
-                    retained: Some(left),
-                    ..
-                },
-                WidgetKind::LayoutBuilder {
-                    retained: Some(right),
-                    ..
-                },
-            ) if left.same_mount_template(right) => {
-                return self.same_semantic_properties(other);
-            }
-            _ => {}
-        }
-
-        let children = current.kind.structure().children;
-        let other_children = incoming.kind.structure().children;
+        let children = self.kind().structure().children;
+        let other_children = other.kind().structure().children;
         children.len() == other_children.len()
-            && (children.is_empty()
-                || children
-                    .into_iter()
-                    .zip(other_children)
-                    .all(|(child, other_child)| child.ptr_eq(other_child)))
-            && current.kind == incoming.kind
-            && self.same_semantic_properties(other)
+            && children
+                .into_iter()
+                .zip(other_children)
+                .all(|(child, other_child)| child.ptr_eq(other_child))
+            && self.describes_same(other)
     }
 
     /// Returns the framework-internal descriptor kind by borrow.

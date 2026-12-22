@@ -5,7 +5,7 @@ use super::*;
 use super::context::VisibilityObservation;
 use super::focus::{instantiate_owned_focus_node, owned_focus_permission};
 use super::rendering::{carry_replaced_transition, render_kind};
-use super::widget::WidgetChildren;
+use super::widget::{ChangedWidget, WidgetChildren};
 use crate::advanced_slivers::ImplicitAutomaticKeepAlive;
 use crate::overscroll_indicator::ScrollOverscrollIndicator;
 use crate::scroll_behavior::OverscrollStyle;
@@ -1086,6 +1086,7 @@ impl WidgetTree {
         // remain best-effort partial as before — just a single upfront
         // pass over what reconciliation would check level by level anyway.
         self.validate_widget_subtree(&widget, self.parent(id))?;
+        self.describe_apart(id);
         let previous = &self.element_live(id, "updated child").widget;
         let old_request = previous.explicit_keep_alive_request();
         // The implicit scope belongs to the delegate slot, not the local
@@ -1464,6 +1465,7 @@ impl WidgetTree {
             environment_override: environment_override.map(Box::new),
             environment_boundary,
             did_autofocus: false,
+            described_apart: false,
             tracked: 0,
             #[cfg(feature = "devtools")]
             dev: ElementDevData::default(),
@@ -1760,9 +1762,15 @@ impl WidgetTree {
         // cannot make a different widget equal, since it hands out new action
         // ids. A platform menu is compared once it has its retained binding.
         let retains_menu = self.platform_menu_marker(id).is_some();
-        if !retains_menu && self.skip_unchanged_update(id, widget)? {
-            return Ok(false);
-        }
+        // Held while the children update, which look up what it found.
+        let _changed = if retains_menu {
+            None
+        } else {
+            match self.changed_description(id, widget)? {
+                Some(changed) => Some(changed),
+                None => return Ok(false),
+            }
+        };
         let mut widget = widget.clone();
         let platform_menu_reconciliation = if retains_menu {
             self.prepare_platform_menu_reconciliation(id, &mut widget)
@@ -1781,7 +1789,7 @@ impl WidgetTree {
             if retains_menu {
                 self.update_existing_inner(id, &widget)
             } else {
-                self.apply_changed_update(id, &widget)
+                self.update_changed(id, &widget)
             }
         });
         if result.is_ok()
@@ -1832,27 +1840,43 @@ impl WidgetTree {
         id: ElementId,
         widget: &Widget,
     ) -> Result<bool, TreeError> {
-        if self.skip_unchanged_update(id, widget)? {
+        let Some(_changed) = self.changed_description(id, widget)? else {
             return Ok(false);
+        };
+        self.update_changed(id, widget)
+    }
+
+    fn update_changed(&mut self, id: ElementId, widget: &Widget) -> Result<bool, TreeError> {
+        let result = self.apply_changed_update(id, widget);
+        if result.is_err() {
+            // The element may hold the new description while its children
+            // still show the old one. The next update has to visit them.
+            if let Some(element) = self.elements.get_mut(id.0) {
+                element.described_apart = true;
+            }
+            self.describe_apart(id);
         }
-        self.apply_changed_update(id, widget)
+        result
     }
 
     /// Retains the element and everything below it if `widget` describes what
-    /// it already shows, and returns whether it does.
-    ///
-    /// Compares only this descriptor and shared immediate child handles.
-    /// Structural equality of independently rebuilt descendants can recurse
-    /// through thousands of nodes and repeat that work at every ancestor.
-    /// A fresh wrapper around cached children can still skip its whole
-    /// subtree without entering those descendants.
-    fn skip_unchanged_update(&mut self, id: ElementId, widget: &Widget) -> Result<bool, TreeError> {
+    /// it already shows, and returns `None`. Otherwise returns what the
+    /// comparison found out about the subtree, to hold while it updates.
+    fn changed_description(
+        &mut self,
+        id: ElementId,
+        widget: &Widget,
+    ) -> Result<Option<ChangedWidget>, TreeError> {
         let element = self
             .elements
             .get_mut(id.0)
             .ok_or(TreeError::MissingElement(id))?;
-        if !element.widget.can_skip_update(widget) {
-            return Ok(false);
+        if element.described_apart {
+            if !element.widget.can_skip_update(widget) {
+                return Ok(Some(ChangedWidget::uncompared()));
+            }
+        } else if let Some(changed) = element.widget.changed_by(widget) {
+            return Ok(Some(changed));
         }
         // This update satisfies only this element's build request. Dirty
         // descendants and independently scheduled layout work remain live.
@@ -1863,7 +1887,20 @@ impl WidgetTree {
         );
         element.dirty.remove(DirtyFlags::BUILD);
         self.diagnostics.identical_child_bailouts += 1;
-        Ok(true)
+        Ok(None)
+    }
+
+    /// Notes that `id` is about to show another description than the one its
+    /// ancestors hold for it. They cannot be skipped by comparing those.
+    pub(super) fn describe_apart(&mut self, id: ElementId) {
+        let mut ancestor = self.parent(id);
+        while let Some(id) = ancestor
+            && let Some(element) = self.elements.get_mut(id.0)
+            && !element.described_apart
+        {
+            element.described_apart = true;
+            ancestor = element.parent;
+        }
     }
 
     /// Updates an element whose new descriptor differs from its current one.

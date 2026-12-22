@@ -4087,6 +4087,7 @@ impl WidgetTree {
         if !changed {
             return DevEdit::Unchanged;
         }
+        self.describe_apart(id);
         if matches!(candidate.kind(), WidgetKind::Opacity { .. }) {
             return if self.devtools_apply_opacity(id, candidate) {
                 DevEdit::Applied

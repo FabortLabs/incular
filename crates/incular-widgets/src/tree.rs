@@ -503,6 +503,9 @@ pub struct Element {
     environment_boundary: bool,
     /// A retained Focus attempts autofocus once per attachment.
     did_autofocus: bool,
+    /// Whether an element below was updated on its own, or did not finish an
+    /// update: the description held here no longer says what it shows.
+    described_apart: bool,
     /// Which [`TrackedElements`] indexes hold this element, one bit each.
     tracked: u32,
     /// DevTools-only instrumentation. Zero cost in production builds.

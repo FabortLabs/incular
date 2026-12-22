@@ -6,10 +6,12 @@ use std::mem::ManuallyDrop;
 
 use super::*;
 
+mod comparison;
 mod constructors;
 mod geometry;
 mod structure;
 
+pub(in crate::tree) use comparison::ChangedWidget;
 pub(in crate::tree) use geometry::{
     aligned_child_offset, enforced_constraints, fractional_constraints, physical_scroll_offset,
     scroll_constraints, scroll_delta_for_axis, scroll_size, scroll_translation,
@@ -146,11 +148,16 @@ impl std::fmt::Debug for Widget {
 }
 impl PartialEq for Widget {
     fn eq(&self, other: &Self) -> bool {
-        self.ptr_eq(other)
-            || (self.is_container_descriptor() == other.is_container_descriptor()
-                && self.is_raw_keyboard_listener() == other.is_raw_keyboard_listener()
-                && self.key() == other.key()
-                && self.kind() == other.kind()
-                && self.same_semantic_properties(other))
+        if self.ptr_eq(other) {
+            return true;
+        }
+        if let Some(unchanged) = self.compare_nested(other) {
+            return unchanged;
+        }
+        self.is_container_descriptor() == other.is_container_descriptor()
+            && self.is_raw_keyboard_listener() == other.is_raw_keyboard_listener()
+            && self.key() == other.key()
+            && self.kind() == other.kind()
+            && self.same_semantic_properties(other)
     }
 }

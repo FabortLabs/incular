@@ -112,6 +112,8 @@ mod element_memory;
 mod ensure_visible;
 #[path = "environment.rs"]
 mod environment;
+#[path = "equal_subtrees.rs"]
+mod equal_subtrees;
 #[path = "explicit_transitions.rs"]
 mod explicit_transitions;
 #[path = "external_drop.rs"]

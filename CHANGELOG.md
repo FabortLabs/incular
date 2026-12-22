@@ -62,6 +62,13 @@ a version and date when publishing.
 - Labels that state no style of their own share the one they inherit instead
   of merging and keeping a copy each.
 
+- A rebuild skips every part of the tree that it describes again as it was,
+  not only single widgets and shared children. Rebuilding a page of 30 rows
+  of nested widgets in which one text changed takes half the time (121 µs
+  instead of 242 µs), and its other rows no longer collect their semantics
+  again. Widgets with new closures still update, so share a callback to have
+  its widgets skipped.
+
 - Rebuilding a parent whose children did not change takes about 9% less time:
   each child is compared before anything is prepared for its update, and
   children keyed by rising numbers need no hash set to rule out duplicates.

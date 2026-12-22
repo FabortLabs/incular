@@ -426,6 +426,12 @@ impl WidgetTree {
     ) -> Result<(), TreeError> {
         self.element_live_mut(id, "retaken element must remain live")
             .parent = Some(parent);
+        if self
+            .element_live(id, "moved element must remain live")
+            .described_apart
+        {
+            self.describe_apart(id);
+        }
         self.tracked.notification_subscriptions_dirty = true;
         #[cfg(debug_assertions)]
         self.build_invalidation.set_parent(id, Some(parent));
