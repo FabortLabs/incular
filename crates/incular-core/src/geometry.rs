@@ -771,7 +771,7 @@ impl Transform {
 bitflags::bitflags! {
     /// Multi-dimensional damage invalidation representation across independent retained runtime phases.
     #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-    pub struct Invalidation: u16 {
+    pub struct Invalidation: u8 {
         /// No invalidation required.
         const NONE = 0;
         /// Subtree widget build / structural reconciliation required.

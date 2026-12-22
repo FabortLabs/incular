@@ -18,6 +18,9 @@ a version and date when publishing.
   that an optional id fits in 8 bytes. Use `ArenaId::try_from_parts` for
   parts read from outside the process.
 
+- **Breaking (`incular-core`):** `Invalidation` (`DirtyFlags`) is stored in a
+  `u8` instead of a `u16`. Only code that uses its raw `bits` changes.
+
 - **Breaking (`incular-text`):** `TextClusterSpan` takes 16 bytes instead of
   20, which every character of a document or code editor saves. Build one
   with `TextClusterSpan::new(start..end, left, right, rtl)`, change its bytes

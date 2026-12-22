@@ -20,7 +20,7 @@ fn ordinary_elements_keep_cold_state_out_of_common_record() {
     assert_eq!(tree.element_count(), 1_001);
     let size = size_of::<Element>();
     #[cfg(all(target_pointer_width = "64", not(feature = "devtools")))]
-    assert!(size <= 160, "common Element record is {size} bytes");
+    assert!(size <= 120, "common Element record is {size} bytes");
     eprintln!(
         "element_size={size} common_element_bytes={}",
         tree.element_count() * size
