@@ -117,7 +117,7 @@ impl WidgetTree {
             .iter()
             .filter_map(|id| {
                 let node = self.renders.get(id.0)?;
-                let clips = node.parent_sliver_layers.as_ref()?;
+                let clips = node.parent_sliver_layers.as_deref()?;
                 (!node.parked).then(|| (node.object.layers.root, (clips.clone(), node.offset)))
             })
             .collect::<HashMap<_, _>>();

@@ -3133,7 +3133,7 @@ impl WidgetTree {
                 .render;
             let node = self.render_live_mut(render, "materialized sliver child render");
             let placement = placements.as_ref().and_then(|p| p[index].clone());
-            let layer_changed = node.parent_sliver_layers != placement;
+            let layer_changed = node.parent_sliver_layers.as_deref() != placement.as_ref();
             let hit_clip_changed = layer_changed
                 && node
                     .parent_sliver_layers
@@ -3146,7 +3146,10 @@ impl WidgetTree {
                         .filter_map(|scope| scope.hit_clip()));
             let reveals_sliver_paint = if layer_changed {
                 let was_hidden = node.sliver_scope_hides_paint();
-                node.parent_sliver_layers = placement;
+                match (&mut node.parent_sliver_layers, placement) {
+                    (Some(layers), Some(placement)) => **layers = placement,
+                    (layers, placement) => *layers = placement.map(Box::new),
+                }
                 was_hidden && !node.sliver_scope_hides_paint()
             } else {
                 false

@@ -837,8 +837,9 @@ pub(crate) struct RenderNode {
     pub(crate) parked: bool,
     /// A sliver cache child keeps layout and semantics without a paint layer.
     pub(crate) sliver_cache_only: bool,
+    /// Boxed: only children of clipped or faded slivers have them.
     pub(crate) parent_sliver_layers:
-        Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
+        Option<Box<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>>,
     /// Whether this node or a descendant still has [`DirtyFlags::PAINT`].
     /// Derived from `dirty`: paint invalidation sets it on the node and its
     /// ancestors, and the paint pass clears it once the subtree is clean, so
