@@ -419,6 +419,37 @@ impl Collected {
         }
     }
 
+    /// Moves the build out. A node that only moved is a few words in a slot
+    /// sized for a whole one, so it is copied by field.
+    fn take(&mut self) -> Self {
+        let (element, bounds, reveal_bounds, hidden, order_stands) = match self {
+            Self::Bounds {
+                element,
+                bounds,
+                reveal_bounds,
+                hidden,
+                order_stands,
+            } => (*element, *bounds, *reveal_bounds, *hidden, *order_stands),
+            Self::Full(build) => {
+                let taken = Self::Bounds {
+                    element: build.element,
+                    bounds: build.bounds,
+                    reveal_bounds: None,
+                    hidden: None,
+                    order_stands: false,
+                };
+                return std::mem::replace(self, taken);
+            }
+        };
+        Self::Bounds {
+            element,
+            bounds,
+            reveal_bounds,
+            hidden,
+            order_stands,
+        }
+    }
+
     fn element(&self) -> ElementId {
         match self {
             Self::Full(build) => build.element,
@@ -479,6 +510,41 @@ impl SyntheticSemanticChanges {
     }
 }
 
+/// How a node's child list is made from the children collected for it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChildAssembly {
+    /// Exactly the collected children.
+    Collected,
+    Grid,
+    Table,
+    Viewport,
+    TextFragments,
+}
+
+/// Every semantic node with a parent edge (or top-level slot) this pass. Only
+/// a changed child list asks, so they are sorted for the first lookup.
+#[derive(Default)]
+struct AttachedNodes {
+    ids: Vec<SemanticNodeId>,
+    sorted: bool,
+}
+
+impl AttachedNodes {
+    fn reset(&mut self, ids: &[SemanticNodeId]) {
+        self.ids.clear();
+        self.ids.extend_from_slice(ids);
+        self.sorted = false;
+    }
+
+    fn contains(&mut self, id: SemanticNodeId) -> bool {
+        if !self.sorted {
+            self.ids.sort_unstable_by_key(|id| id.0);
+            self.sorted = true;
+        }
+        contains_sorted(&self.ids, id)
+    }
+}
+
 /// Buffers the semantics pass reuses, so a pass that collects a few nodes
 /// allocates only for those nodes.
 #[derive(Default)]
@@ -492,9 +558,11 @@ pub(super) struct SemanticsScratch {
     traversal_items: Vec<TraversalItem>,
     /// Elements still to search inside a clean subtree.
     retained: Vec<ElementId>,
-    /// Every semantic node with a parent edge (or top-level slot) this pass,
-    /// sorted for lookup.
-    attached: Vec<SemanticNodeId>,
+    /// The semantic node of each build.
+    build_ids: Vec<SemanticNodeId>,
+    /// The semantic node of each edge's child.
+    edge_ids: Vec<SemanticNodeId>,
+    attached: AttachedNodes,
     /// Synthetic nodes created by tables and rich paragraph ranges.
     synthetic_changes: SyntheticSemanticChanges,
     /// Pane-relevant state changes from the current collection pass.
@@ -1320,6 +1388,8 @@ impl WidgetTree {
             child_ids,
             edges,
             traversal_items,
+            build_ids,
+            edge_ids,
             attached,
             synthetic_changes,
             changed_viewport_children,
@@ -1339,12 +1409,14 @@ impl WidgetTree {
         // Snapshot their pane-relevant metadata from this frame's builds.
         let exclude_tag = crate::Viewport::exclude_from_scrolling_tag();
         changed_viewport_children.clear();
+        build_ids.clear();
         #[cfg(feature = "devtools")]
         let mut inserted = HashSet::new();
         for build in builds.iter() {
             if let Some(&id) = self.semantic_ids.get(&build.element())
                 && let Some(old) = self.semantics.node(id)
             {
+                build_ids.push(id);
                 let before = viewport::PaneChild::from_state(&old.state, exclude_tag);
                 let now = match build {
                     Collected::Full(build) => {
@@ -1365,7 +1437,7 @@ impl WidgetTree {
                 continue;
             }
             let Collected::Full(build) = build else {
-                continue;
+                unreachable!("only a retained node keeps its properties");
             };
             let node = SemanticNode {
                 id: SemanticNodeId(ArenaId::from_parts(0, 0)),
@@ -1385,13 +1457,10 @@ impl WidgetTree {
                 self.semantics.insert(node)
             };
             self.semantic_ids.insert(build.element, id);
+            build_ids.push(id);
             #[cfg(feature = "devtools")]
             inserted.insert(build.element);
         }
-        let semantic_id = |ids: &FastHashMap<ElementId, SemanticNodeId>, element: &ElementId| {
-            *ids.get(element)
-                .expect("semantic id allocated before edges are wired")
-        };
         // Edges were recorded in visit order, so sorting by parent keeps
         // each child list in logical order. Top-level edges sort last.
         edges.sort_unstable_by_key(|&(parent, sequence, _)| (parent, sequence));
@@ -1406,23 +1475,24 @@ impl WidgetTree {
             sibling_orders,
             reordered,
         );
-        attached.clear();
-        attached.extend(
-            edges
-                .iter()
-                .map(|(_, _, child)| semantic_id(&self.semantic_ids, child)),
-        );
-        attached.sort_unstable_by_key(|id| id.0);
+        edge_ids.clear();
+        edge_ids.extend(edges.iter().map(|(_, _, child)| {
+            *self
+                .semantic_ids
+                .get(child)
+                .expect("semantic id allocated before edges are wired")
+        }));
+        attached.reset(edge_ids);
         synthetic_changes.clear();
         detached.clear();
         detached.append(named_traversal_detached);
         let mut cursor = 0;
         // Collection builds fresh values each pass, so moving them into the
         // retained graph avoids a second copy of every label and action list.
-        for (index, build) in builds.drain(..).enumerate() {
+        for (index, (build, &id)) in builds.iter_mut().zip(&*build_ids).enumerate() {
+            let build = build.take();
             let element = build.element();
             self.diagnostics.semantics_nodes_assembled += 1;
-            let id = semantic_id(&self.semantic_ids, &element);
             if let Some(bounds) = build.reveal_bounds() {
                 self.semantic_reveal_bounds.insert(element, bounds);
             } else if !self.semantic_reveal_bounds.is_empty() {
@@ -1433,11 +1503,7 @@ impl WidgetTree {
                 cursor += 1;
             }
             child_ids.clear();
-            child_ids.extend(
-                edges[start..cursor]
-                    .iter()
-                    .map(|(_, _, child)| semantic_id(&self.semantic_ids, child)),
-            );
+            child_ids.extend_from_slice(&edge_ids[start..cursor]);
             // Every child of an unchanged list is attached again; most
             // re-collected parents keep their list.
             if let Some(old) = self.semantics.node(id)
@@ -1447,31 +1513,39 @@ impl WidgetTree {
                 detached.extend(
                     old.children
                         .iter()
-                        .filter(|child| Some(*child) != pane && !is_attached(attached, **child)),
+                        .filter(|child| Some(*child) != pane && !attached.contains(**child)),
                 );
             }
-            if matches!(
-                self.element_live(element, "semantic grid remains live")
-                    .widget
-                    .kind(),
-                WidgetKind::TwoDimensionalScrollView { .. }
-            ) {
+            let children = match self
+                .element_live(element, "semantic element remains live")
+                .widget
+                .kind()
+            {
+                WidgetKind::TwoDimensionalScrollView { .. } => ChildAssembly::Grid,
+                WidgetKind::Table { .. } => ChildAssembly::Table,
+                WidgetKind::SliverViewport { .. } | WidgetKind::Scroll { .. } => {
+                    ChildAssembly::Viewport
+                }
+                WidgetKind::Text { .. } => ChildAssembly::TextFragments,
+                WidgetKind::TextField(spec)
+                    if spec.literal_spans.is_some()
+                        || self.paragraph_semantic_nodes.contains_key(&element) =>
+                {
+                    ChildAssembly::TextFragments
+                }
+                _ => ChildAssembly::Collected,
+            };
+            if children == ChildAssembly::Grid {
                 self.assemble_grid_semantic_pane(element, id, &build, child_ids, detached);
             }
-            let is_table = match &build {
-                Collected::Full(build) => build.role == SemanticRole::Table,
-                Collected::Bounds { .. } => self
-                    .semantics
-                    .node(id)
-                    .is_some_and(|node| node.role == SemanticRole::Table),
-            };
-            let table_widget = matches!(
-                self.element_live(element, "semantic element remains live")
-                    .widget
-                    .kind(),
-                WidgetKind::Table { .. }
-            );
-            if table_widget {
+            if children == ChildAssembly::Table {
+                let is_table = match &build {
+                    Collected::Full(build) => build.role == SemanticRole::Table,
+                    Collected::Bounds { .. } => self
+                        .semantics
+                        .node(id)
+                        .is_some_and(|node| node.role == SemanticRole::Table),
+                };
                 if is_table {
                     self.assemble_semantic_table(
                         element,
@@ -1487,19 +1561,7 @@ impl WidgetTree {
                 }
             }
 
-            let has_text_fragments = match self
-                .element_live(element, "semantic element remains live")
-                .widget
-                .kind()
-            {
-                WidgetKind::Text { .. } => true,
-                WidgetKind::TextField(spec) => {
-                    spec.literal_spans.is_some()
-                        || self.paragraph_semantic_nodes.contains_key(&element)
-                }
-                _ => false,
-            };
-            if has_text_fragments {
+            if children == ChildAssembly::TextFragments {
                 self.assemble_paragraph_semantics(
                     element,
                     id,
@@ -1511,12 +1573,7 @@ impl WidgetTree {
 
             #[cfg(feature = "devtools")]
             let semantic_revision_before = self.semantics.revision();
-            if matches!(
-                self.element_live(element, "semantic element remains live")
-                    .widget
-                    .kind(),
-                WidgetKind::SliverViewport { .. } | WidgetKind::Scroll { .. }
-            ) {
+            if children == ChildAssembly::Viewport {
                 self.assemble_viewport_semantic_panes(
                     element,
                     id,
@@ -1566,15 +1623,19 @@ impl WidgetTree {
         // Keep the IDs they reused out of the detached-subtree sweep.
         if !synthetic_changes.dropped.is_empty() {
             synthetic_changes.dropped.sort_unstable_by_key(|id| id.0);
-            attached.retain(|id| !is_attached(&synthetic_changes.dropped, *id));
+            attached
+                .ids
+                .retain(|id| !contains_sorted(&synthetic_changes.dropped, *id));
             detached.append(&mut synthetic_changes.dropped);
         }
         if !synthetic_changes.kept.is_empty() {
-            attached.append(&mut synthetic_changes.kept);
-            attached.sort_unstable_by_key(|id| id.0);
+            attached.ids.append(&mut synthetic_changes.kept);
+            attached.sorted = false;
         }
         detached.append(&mut synthetic_changes.detached);
+        builds.clear();
         let top_level = &edges[cursor..];
+        let top_level_ids = &edge_ids[cursor..];
         if *top_level_retained {
             debug_assert!(
                 top_level.is_empty(),
@@ -1585,24 +1646,14 @@ impl WidgetTree {
             // semantic node, so the graph is a forest whenever one has several
             // semantic children. Publishing only the first would leave the rest
             // unreachable from the native window.
-            let roots_unchanged = top_level.len() == self.semantics.roots().len()
-                && top_level
-                    .iter()
-                    .zip(self.semantics.roots())
-                    .all(|((_, _, child), root)| semantic_id(&self.semantic_ids, child) == *root);
-            if !roots_unchanged {
+            if *top_level_ids != *self.semantics.roots() {
                 detached.extend(
                     self.semantics
                         .roots()
                         .iter()
-                        .filter(|root| !is_attached(attached, **root)),
+                        .filter(|root| !attached.contains(**root)),
                 );
-                let semantic_ids = &self.semantic_ids;
-                self.semantics.set_roots(
-                    top_level
-                        .iter()
-                        .map(|(_, _, child)| semantic_id(semantic_ids, child)),
-                );
+                self.semantics.set_roots(top_level_ids.iter().copied());
             }
             self.remember_semantic_point_order(None, top_level);
         }
@@ -1611,7 +1662,7 @@ impl WidgetTree {
         // can reserve its identity without retaining any exported actions.
         let mut removed_any = false;
         while let Some(id) = detached.pop() {
-            if is_attached(attached, id) {
+            if attached.contains(id) {
                 continue;
             }
             let node = if let Some(&element) = self.semantic_parking_candidates.get(&id) {
@@ -5998,8 +6049,8 @@ fn overlay_semantic_state(base: &mut SemanticState, overlay: &SemanticState) {
     }
 }
 
-fn is_attached(attached: &[SemanticNodeId], id: SemanticNodeId) -> bool {
-    attached.binary_search_by_key(&id.0, |node| node.0).is_ok()
+fn contains_sorted(ids: &[SemanticNodeId], id: SemanticNodeId) -> bool {
+    ids.binary_search_by_key(&id.0, |node| node.0).is_ok()
 }
 
 /// Whether `entry` and its subtree are excluded from semantics.
