@@ -3579,18 +3579,15 @@ impl LayerTree {
             content.children.clear();
             content
         });
+        // The walk below only goes down, so it cannot miss the list it is
+        // lent from; reading the list through the arena for every child
+        // would cost as much as reading the child.
+        let children = std::mem::take(&mut layer.children);
         let mut bounds = None;
         let mut cullable = true;
         let mut fixed_affine = false;
         let mut every_child_bounded = true;
-        for index in 0.. {
-            let Some(child) = self
-                .layers
-                .get(id.0)
-                .and_then(|layer| layer.children.get(index).copied())
-            else {
-                break;
-            };
+        for &child in &children {
             let child = self.cull_bounds(child);
             cullable &= child.cullable;
             fixed_affine |= child.fixed_affine;
@@ -3608,6 +3605,8 @@ impl LayerTree {
                 None => cullable = false,
             }
         }
+        let layer = self.layers.get_mut(id.0).expect("live culling layer");
+        layer.children = children;
         let summary = CullBounds::new(bounds, cullable, fixed_affine);
         if let Some(mut content) = content {
             let order = if cullable && every_child_bounded {
@@ -3624,9 +3623,7 @@ impl LayerTree {
             }
             content.summary = summary;
             content.valid = true;
-            if let Some(layer) = self.layers.get_mut(id.0) {
-                layer.content = Some(content);
-            }
+            layer.content = Some(content);
         }
         summary
     }
