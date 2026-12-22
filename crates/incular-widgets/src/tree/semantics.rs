@@ -493,6 +493,28 @@ pub(super) struct SemanticsScratch {
     sibling_orders: FastHashMap<ElementId, SiblingOrder>,
     /// One sibling group while it is reordered.
     reordered: Vec<(u32, u32, ElementId)>,
+    /// Nodes the last pass collected.
+    collected: usize,
+}
+
+impl SemanticsScratch {
+    /// Capacity either large buffer keeps whatever a pass collects.
+    const KEPT: usize = 256;
+
+    /// Shrinks the large buffers once a pass has collected `collected`
+    /// nodes. Mounting or enabling semantics collects the whole tree once;
+    /// the passes after it collect what changed. Keep a size only when the
+    /// pass before needed it as well.
+    fn release_excess(&mut self, collected: usize) {
+        let before = std::mem::replace(&mut self.collected, collected);
+        let keep = Self::KEPT.max(collected.min(before) * 2);
+        if self.builds.capacity() > keep * 2 {
+            self.builds.shrink_to(keep);
+        }
+        if self.visits.capacity() > keep * 2 {
+            self.visits.shrink_to(keep);
+        }
+    }
 }
 
 /// Groups with fewer siblings are sorted every pass.
@@ -832,7 +854,9 @@ impl WidgetTree {
             &mut scratch.named_traversal_detached,
             &mut scratch.invalid_traversal_parent,
         );
+        let collected = scratch.builds.len();
         self.apply_semantics(&mut scratch);
+        scratch.release_excess(collected);
         self.apply_grafted_hit_orders(hit_orders);
         self.feedback_targets
             .refresh(|element| self.feedback_semantic_nodes(element));
