@@ -466,11 +466,12 @@ impl WgpuRenderer {
         #[cfg(not(incular_d3d11))]
         let slot_page = super::slots::page(&device, 0);
         // Direct3D 11 binds a constant buffer only once it holds data.
+        // An array here would embed 64 KiB of zeros in every app.
         #[cfg(incular_d3d11)]
         queue.write_buffer(
             &slot_buffer,
             0,
-            &[0; crate::pipelines::SLOT_TABLE_BYTES as usize],
+            &vec![0; crate::pipelines::SLOT_TABLE_BYTES as usize],
         );
         let effect_param_stride = effect_param_stride(&device);
         let blur_params = create_effect_params(&device, effect_param_stride * EFFECT_PARAM_SLOTS);
