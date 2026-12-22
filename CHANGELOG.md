@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Inserting more than 256 rows into the middle of a measured extent index
+  (`MeasuredExtentIndex::insert`) no longer moves the measured rows that
+  followed the insertion point ahead of some of the new rows, which gave
+  variable-height lists wrong offsets after a large insertion.
+
 - Headless WGPU renderers now compile pipelines on demand or during explicit
   warm-up. Opening a native window still precompiles common pipelines.
 
