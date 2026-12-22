@@ -1,3 +1,4 @@
+use crate::settings_listener::{SettingsChange, SettingsListener};
 use incular_config::InputCapabilities;
 use incular_platform::{
     PlatformLifecycle, SystemEnvironmentPreferences, canonicalize_system_locales,
@@ -15,8 +16,7 @@ use windows_sys::Win32::UI::{
         NID_EXTERNAL_TOUCH, NID_INTEGRATED_PEN, NID_INTEGRATED_TOUCH, PBT_APMRESUMEAUTOMATIC,
         PBT_APMRESUMECRITICAL, PBT_APMRESUMESTANDBY, PBT_APMRESUMESUSPEND, PBT_APMSUSPEND,
         SM_DIGITIZER, SM_MOUSEPRESENT, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-        SystemParametersInfoW, WM_ACTIVATEAPP, WM_DEVICECHANGE, WM_POWERBROADCAST,
-        WM_SETTINGCHANGE,
+        SystemParametersInfoW, WM_ACTIVATEAPP, WM_POWERBROADCAST,
     },
 };
 
@@ -27,10 +27,12 @@ pub(crate) struct WindowsEnvironmentState {
 
 struct Inner {
     settings_dirty: AtomicBool,
+    displays_dirty: AtomicBool,
     active: AtomicBool,
     suspended: AtomicBool,
     lifecycle: Mutex<VecDeque<PlatformLifecycle>>,
     text_scale_watch: Mutex<Option<TextScaleWatch>>,
+    settings_listener: Mutex<Option<SettingsListener>>,
 }
 
 struct TextScaleWatch {
@@ -53,10 +55,12 @@ impl Default for WindowsEnvironmentState {
         Self {
             inner: Arc::new(Inner {
                 settings_dirty: AtomicBool::new(false),
+                displays_dirty: AtomicBool::new(true),
                 active: AtomicBool::new(active),
                 suspended: AtomicBool::new(false),
                 lifecycle: Mutex::new(VecDeque::new()),
                 text_scale_watch: Mutex::new(None),
+                settings_listener: Mutex::new(None),
             }),
         }
     }
@@ -83,6 +87,19 @@ impl WindowsEnvironmentState {
         self.inner.settings_dirty.swap(false, Ordering::AcqRel)
     }
 
+    /// Whether the displays may have changed since the last call. Always
+    /// true while nothing listens for such changes.
+    pub(crate) fn take_display_change(&self) -> bool {
+        let changed = self.inner.displays_dirty.swap(false, Ordering::AcqRel);
+        changed
+            || self
+                .inner
+                .settings_listener
+                .lock()
+                .expect("Windows settings listener mutex")
+                .is_none()
+    }
+
     pub(crate) fn take_lifecycle_events(&self) -> Vec<PlatformLifecycle> {
         self.inner
             .lifecycle
@@ -92,7 +109,9 @@ impl WindowsEnvironmentState {
             .collect()
     }
 
+    /// Must be called on the thread running the event loop.
     pub(crate) fn start_watch(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        self.listen_for_settings(wake.clone());
         let mut installed = self
             .inner
             .text_scale_watch
@@ -121,6 +140,29 @@ impl WindowsEnvironmentState {
         *installed = Some(TextScaleWatch { settings, token });
     }
 
+    fn listen_for_settings(&self, wake: Arc<dyn Fn() + Send + Sync>) {
+        let mut installed = self
+            .inner
+            .settings_listener
+            .lock()
+            .expect("Windows settings listener mutex");
+        if installed.is_some() {
+            return;
+        }
+        let weak = Arc::downgrade(&self.inner);
+        *installed = SettingsListener::new(move |change| {
+            if let Some(inner) = weak.upgrade() {
+                // The work area is a setting, so a settings change may move
+                // a taskbar as well.
+                inner.displays_dirty.store(true, Ordering::Release);
+                if change == SettingsChange::Preferences {
+                    inner.settings_dirty.store(true, Ordering::Release);
+                }
+                wake();
+            }
+        });
+    }
+
     pub(crate) fn message_hook(&self) -> Box<dyn FnMut(*const std::ffi::c_void) -> bool + 'static> {
         let inner = self.inner.clone();
         Box::new(move |message| {
@@ -131,9 +173,6 @@ impl WindowsEnvironmentState {
             // borrowed Win32 `MSG` pointer for the duration of this callback.
             let message = unsafe { &*message.cast::<MSG>() };
             match message.message {
-                WM_SETTINGCHANGE | WM_DEVICECHANGE => {
-                    inner.settings_dirty.store(true, Ordering::Release);
-                }
                 WM_ACTIVATEAPP => {
                     let active = message.wParam != 0;
                     if inner.active.swap(active, Ordering::AcqRel) != active {
@@ -252,3 +291,7 @@ fn query_input_capabilities() -> InputCapabilities {
         trackpad: false,
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/environment.rs"]
+mod tests;

@@ -18,6 +18,12 @@ Windows adapter for Incular's shared desktop shell. `incular-desktop` owns the
 common Winit/WGPU/AccessKit runner; this crate owns Windows-specific lifecycle
 hooks and native services.
 
+Display, preference and input-device changes arrive through a hidden top-level
+window. Windows sends those broadcasts to window procedures directly, so a
+message hook on the event loop never sees them. The shared shell reads the
+displays again when one arrives, and otherwise every two seconds while its
+loop is turning.
+
 Retained transient surfaces are created as owned Win32 top-level windows. They
 are initially hidden, then shown with `SW_SHOWNOACTIVATE`; the native adapter
 applies and verifies `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW` after Winit's first

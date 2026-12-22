@@ -21,4 +21,4 @@ RUST_TEST_THREADS = "1"
 [alias]
 # One shared integration suite plus the owners of private unit tests.
 # Narrow a run with a filter: `cargo test-all -E 'test(/^incular_widgets::/)'`.
-test-all = "nextest run -p incular-tests -p incular-host -p incular-runtime -p incular-text -p incular-wgpu -p incular-issue-tracker-example"
+test-all = "nextest run -p incular-tests -p incular-host -p incular-runtime -p incular-text -p incular-wgpu -p incular-windows -p incular-issue-tracker-example"

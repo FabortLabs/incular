@@ -9,6 +9,8 @@ mod environment;
 mod platform_menus;
 #[cfg(target_os = "windows")]
 mod pointer;
+#[cfg(target_os = "windows")]
+mod settings_listener;
 
 pub use incular_desktop::RunError;
 
@@ -93,6 +95,10 @@ impl incular_desktop::DesktopPlatformServices for WindowsDesktopPlatformServices
 
     fn take_system_environment_change(&self) -> bool {
         self.environment.take_settings_change()
+    }
+
+    fn take_display_change(&self) -> bool {
+        self.environment.take_display_change()
     }
 
     fn take_application_lifecycle_events(&self) -> Vec<incular_platform::PlatformLifecycle> {

@@ -75,6 +75,14 @@ pub trait DesktopPlatformServices {
         false
     }
 
+    /// Whether the displays, their work areas or their scale may have changed
+    /// since the last call. A backend told about such changes returns false
+    /// between them, which spares the shell asking the system for every
+    /// display each time the event loop turns.
+    fn take_display_change(&self) -> bool {
+        true
+    }
+
     /// Drains genuine application lifecycle/activity transitions captured by
     /// the OS facade. Per-window focus is intentionally not accepted here.
     fn take_application_lifecycle_events(&self) -> Vec<PlatformLifecycle> {

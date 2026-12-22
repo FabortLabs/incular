@@ -5,6 +5,11 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Windows: changes to displays, the work area, high contrast, animation
+  preferences and input devices are now noticed as they happen. The event
+  loop's message hook never received those broadcasts. The displays are no
+  longer enumerated on every turn of the event loop.
+
 - An unchanged frame showing a retained layer image, as a snapshot widget
   draws, is no longer rendered and presented again.
 

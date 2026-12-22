@@ -484,6 +484,7 @@ pub fn run_application_with_services(
         frame_timestamp: Instant::now(),
         event_proxy: proxy,
         displays: DesktopDisplayRegistry::default(),
+        displays_read: None,
         pointer_devices: PointerDeviceRegistry::default(),
         platform_services: Box::new(platform_services),
         platform_menu_delegate,
@@ -542,6 +543,8 @@ struct DesktopHost {
     frame_timestamp: Instant,
     event_proxy: winit::event_loop::EventLoopProxy<RuntimeWakeEvent>,
     displays: DesktopDisplayRegistry,
+    /// When the displays were last read from the system.
+    displays_read: Option<Instant>,
     pointer_devices: PointerDeviceRegistry,
     platform_services: Box<dyn DesktopPlatformServices>,
     platform_menu_delegate: Rc<dyn PlatformMenuDelegate>,
@@ -745,10 +748,23 @@ impl DesktopHost {
         }
     }
 
+    /// Refreshes the displays when the backend reports a change, or when
+    /// they were last read a while ago, in case it missed one.
+    fn poll_displays(&mut self, target: &ActiveEventLoop) {
+        const RECHECK: std::time::Duration = std::time::Duration::from_secs(2);
+        let stale = self
+            .displays_read
+            .is_none_or(|read| self.frame_timestamp.saturating_duration_since(read) >= RECHECK);
+        if self.platform_services.take_display_change() || stale {
+            self.refresh_displays(target);
+        }
+    }
+
     fn refresh_displays(&mut self, target: &ActiveEventLoop) {
         let Some(system) = self.window_system else {
             return;
         };
+        self.displays_read = Some(self.frame_timestamp);
         let monitors = target.available_monitors().collect::<Vec<_>>();
         let sync = self.displays.synchronize(
             &monitors,
@@ -2657,7 +2673,7 @@ impl ApplicationHandler<RuntimeWakeEvent> for DesktopHost {
         self.frame_timestamp = Instant::now();
         self.platform_services.flush_platform_menu_events();
         self.sync_platform_menus();
-        self.refresh_displays(target);
+        self.poll_displays(target);
         self.refresh_system_environment(false);
         self.drain_application_lifecycle();
         self.drain_platform_text_input();

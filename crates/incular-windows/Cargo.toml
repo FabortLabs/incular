@@ -50,6 +50,9 @@ hot-reload = ["incular-desktop/hot-reload"]
 [dev-dependencies]
 incular-core = { workspace = true }
 
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Threading"] }
+
 [package.metadata.docs.rs]
 all-features = true
 default-target = "x86_64-pc-windows-msvc"
