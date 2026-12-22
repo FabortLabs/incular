@@ -464,8 +464,7 @@ fn edits_of_non_uniform_chunks_match_a_vector_of_rows() {
         match step % 4 {
             0 => {
                 let at = next(len + 1);
-                // At most one chunk at a time.
-                let count = 1 + next(256);
+                let count = 1 + next(700);
                 index.insert(at, count);
                 rows.splice(at..at, std::iter::repeat_n(None, count));
             }
@@ -485,5 +484,32 @@ fn edits_of_non_uniform_chunks_match_a_vector_of_rows() {
             }
         }
         check(&rows);
+    }
+}
+
+#[test]
+fn inserting_more_than_a_chunk_inside_one_keeps_the_rows_after_it_in_order() {
+    for (at, count) in [(5, 300), (100, 257), (250, 1_000), (0, 513)] {
+        let index = MeasuredExtentIndex::new(600, 20.);
+        let mut rows: Vec<Option<f32>> = vec![None; 600];
+        for i in [4, 5, 10, 100, 255, 256, 300, 599] {
+            let exact = 1. + i as f32;
+            assert!(index.set_measured_extent(i, exact));
+            rows[i] = Some(exact);
+        }
+        index.insert(at, count);
+        rows.splice(at..at, std::iter::repeat_n(None, count));
+        assert_eq!(index.len(), rows.len());
+        let mut edge = 0.;
+        for (i, &value) in rows.iter().enumerate() {
+            assert_eq!(
+                index.measured_extent(i),
+                value,
+                "row {i} after inserting {count} at {at}"
+            );
+            assert_eq!(index.offset_for_index(i), edge, "row {i}");
+            edge += value.unwrap_or(20.);
+        }
+        assert_eq!(index.total_extent(), edge);
     }
 }

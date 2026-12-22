@@ -420,9 +420,9 @@ impl MeasuredExtentState {
     }
 
     /// Removes rows `start..end` (non-empty, in range) from the chunks they
-    /// fall in, dropping chunks left empty. Other chunks are untouched, so a
-    /// removal costs the rows it covers, not the whole index. The caller
-    /// rebuilds the trees.
+    /// fall in, dropping chunks left empty and joining small neighbours. Other
+    /// chunks are untouched, so a removal costs the rows it covers, not the
+    /// whole index. The caller rebuilds the trees.
     fn remove_from_chunks(&mut self, start: usize, end: usize) {
         let (mut chunk, mut local) = self.locate_in_range(start);
         let mut left = end - start;
@@ -439,6 +439,25 @@ impl MeasuredExtentState {
             }
             local = 0;
         }
+        // `chunk` now follows the edit: join what is left on either side.
+        self.join_with_previous(chunk);
+        self.join_with_previous(chunk.saturating_sub(1));
+    }
+
+    /// Joins `chunk` onto the one before it when both fit in one, so
+    /// scattered removals cannot leave a long list in ever smaller chunks.
+    fn join_with_previous(&mut self, chunk: usize) {
+        if chunk == 0
+            || chunk >= self.chunks.len()
+            || self.chunks[chunk - 1].values.len() + self.chunks[chunk].values.len()
+                > EXTENT_CHUNK_SIZE
+        {
+            return;
+        }
+        let next = self.chunks.remove(chunk);
+        let previous = &mut self.chunks[chunk - 1];
+        previous.values.extend_from_slice(&next.values);
+        previous.rebuild();
     }
 
     /// Chunk and slot of row `index`, counting chunk lengths directly, for
@@ -1004,14 +1023,20 @@ impl MeasuredExtentIndex {
         }
         let (chunk_index, local) = state.locate(index).unwrap_or((state.chunks.len(), 0));
         let mut remaining = count;
+        // Rows after the insertion point in its chunk, when they must follow
+        // more new rows than fit in that chunk.
+        let mut displaced = None;
         if let Some(chunk) = state.chunks.get_mut(chunk_index) {
             let take = remaining.min(EXTENT_CHUNK_SIZE);
             chunk.values.splice(
                 local..local,
                 std::iter::repeat_n(ExtentSample::UNMEASURED, take),
             );
-            chunk.rebuild();
             remaining -= take;
+            if remaining > 0 {
+                displaced = Some(chunk.values.split_off(local + take));
+            }
+            chunk.rebuild();
         }
         let mut insert_at = if chunk_index < state.chunks.len() {
             chunk_index + 1
@@ -1025,6 +1050,15 @@ impl MeasuredExtentIndex {
                 .insert(insert_at, ExtentChunk::unmeasured(take));
             insert_at += 1;
             remaining -= take;
+        }
+        if let Some(values) = displaced.filter(|values| !values.is_empty()) {
+            let mut chunk = ExtentChunk {
+                values,
+                measured_sum: 0.,
+                measured: 0,
+            };
+            chunk.rebuild();
+            state.chunks.insert(insert_at, chunk);
         }
         // Split only touched/oversize chunks; all other chunk work remains bounded.
         let mut cursor = chunk_index.saturating_sub(1);
