@@ -2,7 +2,7 @@
 
 use super::{CoreTransform, ElementId, Offset, Size, TextDirection};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct TraversalItem {
     pub(super) edge: (u32, u32, ElementId),
     leading: Offset,
@@ -33,6 +33,30 @@ impl TraversalItem {
             top_left,
             center,
         })
+    }
+}
+
+/// Where an earlier sort of the same parent's children, in visit order, found
+/// the edge at an index of `edges`.
+///
+/// The list is a window that slides along the children, so the two line up
+/// from the first child they share.
+pub(super) fn known_places(
+    places: &[TraversalItem],
+    edges: &[(u32, u32, ElementId)],
+) -> impl Fn(usize) -> Option<TraversalItem> {
+    let added = places
+        .first()
+        .and_then(|place| edges.iter().position(|edge| edge.2 == place.edge.2));
+    let removed = edges
+        .first()
+        .and_then(|edge| places.iter().position(|place| place.edge.2 == edge.2));
+    let offset = added.unwrap_or(0);
+    let skipped = removed.unwrap_or(0);
+    move |index| {
+        let place = places.get(index.checked_sub(offset)? + skipped)?;
+        let edge = edges[index];
+        (place.edge.2 == edge.2).then_some(TraversalItem { edge, ..*place })
     }
 }
 

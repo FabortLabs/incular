@@ -665,6 +665,10 @@ struct SiblingOrder {
     inputs_epoch: u64,
     /// For each reading position, the child's index in visit order.
     order: Vec<u32>,
+    /// Where each child is, in visit order, or nothing when that depends on
+    /// more than the content the children are in. A viewport's list gains and
+    /// loses rows as it scrolls while the rows it keeps stay where they are.
+    places: Vec<TraversalItem>,
 }
 
 impl WidgetTree {
@@ -3095,8 +3099,10 @@ impl WidgetTree {
     /// order), and an unkeyed run keeps its place.
     ///
     /// A large group whose inputs did not change since the last pass, or that
-    /// moved as a whole when its viewport scrolled, takes its previous order: one changed child re-collects its parent's whole
-    /// child list, and sorting it costs a relative transform per sibling.
+    /// moved as a whole when its viewport scrolled, takes its previous order:
+    /// one changed child re-collects its parent's whole child list, and
+    /// sorting it costs a relative transform per sibling. When only the list
+    /// changed, the children that stay in it keep their transforms.
     fn sort_sibling_groups(
         &self,
         edges: &mut [(u32, u32, ElementId)],
@@ -3138,11 +3144,17 @@ impl WidgetTree {
                 let direction = parent.and_then(|parent| self.semantic_reading_direction(parent));
                 let cached = parent.filter(|_| end - start >= SIBLING_ORDER_CACHE_MIN);
                 let group = &mut edges[start..end];
-                if let Some(order) = cached.and_then(|parent| orders.get_mut(&parent))
+                let mut previous = cached.and_then(|parent| orders.get_mut(&parent));
+                if let Some(order) = &mut previous
+                    && order.geometry_epoch != epochs.0
+                    && !build.is_some_and(Collected::order_stands)
+                {
+                    order.children.clear();
+                    order.places.clear();
+                }
+                if let Some(order) = &mut previous
                     && order.direction == direction
                     && order.inputs_epoch == epochs.1
-                    && (order.geometry_epoch == epochs.0
-                        || build.is_some_and(Collected::order_stands))
                     && order.children.len() == group.len()
                     && order
                         .children
@@ -3158,7 +3170,15 @@ impl WidgetTree {
                     // Edges arrive in visit order, by ascending sequence.
                     reordered.clear();
                     reordered.extend_from_slice(group);
-                    self.sort_sibling_group_fully(parent, direction, group, traversal_items);
+                    let mut places =
+                        previous.map_or_else(Vec::new, |order| std::mem::take(&mut order.places));
+                    self.sort_sibling_group_fully(
+                        parent,
+                        direction,
+                        group,
+                        traversal_items,
+                        &mut places,
+                    );
                     if let Some(parent) = cached {
                         if orders.len() >= SIBLING_ORDER_CACHE_CAPACITY
                             && !orders.contains_key(&parent)
@@ -3177,6 +3197,7 @@ impl WidgetTree {
                                 .expect("a reordered edge comes from its group");
                             u32::try_from(index).expect("a group has fewer than 2^32 children")
                         }));
+                        order.places = places;
                         order.direction = direction;
                         (order.geometry_epoch, order.inputs_epoch) = epochs;
                     }
@@ -3211,6 +3232,7 @@ impl WidgetTree {
         direction: Option<TextDirection>,
         group: &mut [(u32, u32, ElementId)],
         traversal_items: &mut Vec<TraversalItem>,
+        places: &mut Vec<TraversalItem>,
     ) {
         if let Some(parent) = parent
             && let Some(direction) = direction
@@ -3221,7 +3243,7 @@ impl WidgetTree {
                     .preserves_semantic_child_order
             })
         {
-            self.sort_by_reading_order(parent, direction, group, traversal_items);
+            self.sort_by_reading_order(parent, direction, group, traversal_items, places);
         }
         self.sort_sibling_group(group);
         // A modal's labeled dismissal follows its content for
@@ -3265,31 +3287,61 @@ impl WidgetTree {
             .or_else(|| self.semantic_reading_direction(element))
     }
 
+    /// `places` holds what an earlier sort of this parent's children found,
+    /// as far as it still holds, and receives what a later one may use.
     fn sort_by_reading_order(
         &self,
         parent: ElementId,
         direction: TextDirection,
         edges: &mut [(u32, u32, ElementId)],
         items: &mut Vec<TraversalItem>,
+        places: &mut Vec<TraversalItem>,
     ) {
-        let Some(parent_render) = self.render_id(parent) else {
+        items.clear();
+        let known = std::mem::take(places);
+        let Some(parent) = self.render_id(parent) else {
             return;
         };
-        items.clear();
-        for &edge in edges.iter() {
-            let Some(render) = self.render_id(edge.2) else {
-                return;
+        // Scrolling moves all children alike, which cannot reorder them.
+        // Without that shift their places outlast it.
+        let content = self.child_content_transform(parent);
+        let shifts = content.is_translation();
+        let mut lasting = shifts;
+        let known_place = traversal::known_places(&known, edges);
+        for (index, &edge) in edges.iter().enumerate() {
+            let place = || {
+                let render = self.render_id(edge.2)?;
+                let size = self.renders.get(render.0)?.size;
+                let (mut transform, descends) =
+                    self.semantic_traversal_transform(render, parent)?;
+                if !descends && shifts {
+                    transform = content.inverse()?.then(transform);
+                } else if descends && !shifts {
+                    transform = content.then(transform);
+                }
+                Some((TraversalItem::new(edge, transform, size)?, descends))
             };
-            let Some(node) = self.renders.get(render.0) else {
-                return;
-            };
-            let Some(transform) = self.semantic_traversal_transform(render, parent_render) else {
-                return;
-            };
-            let Some(item) = TraversalItem::new(edge, transform, node.size) else {
-                return;
+            let item = if let Some(item) = known_place(index) {
+                debug_assert_eq!(
+                    place(),
+                    Some((item, true)),
+                    "a kept sibling moved without a mark"
+                );
+                item
+            } else {
+                let Some((item, descends)) = place() else {
+                    return;
+                };
+                lasting &= descends;
+                item
             };
             items.push(item);
+        }
+        drop(known_place);
+        if lasting && items.len() >= SIBLING_ORDER_CACHE_MIN {
+            *places = known;
+            places.clear();
+            places.extend_from_slice(items);
         }
         traversal::order(items, direction);
         for (edge, item) in edges.iter_mut().zip(items.iter()) {
@@ -3297,13 +3349,17 @@ impl WidgetTree {
         }
     }
 
+    /// Where `child` is below `parent`, and whether it descends from it: then
+    /// the transform is relative to the parent's content, otherwise to the
+    /// parent itself.
+    ///
     /// Ordinary semantic ancestry follows render ancestry, so accumulate the
     /// relative transform without allocating a world path per sibling.
     fn semantic_traversal_transform(
         &self,
         child: RenderObjectId,
         parent: RenderObjectId,
-    ) -> Option<CoreTransform> {
+    ) -> Option<(CoreTransform, bool)> {
         let node = self.renders.get(child.0)?;
         let content = if self.content_transform(child).is_some()
             || matches!(node.object.kind(), RenderKind::Follower { .. })
@@ -3315,22 +3371,22 @@ impl WidgetTree {
         let mut relative = self.render_placement(child, node).then(content);
         let mut cursor = node.parent;
         while let Some(ancestor) = cursor {
+            if ancestor == parent {
+                return Some((relative, true));
+            }
             let node = self.renders.get(ancestor.0)?;
             relative = self.child_content_transform(ancestor).then(relative);
-            if ancestor == parent {
-                return Some(relative);
-            }
             relative = self.render_placement(ancestor, node).then(relative);
             cursor = node.parent;
         }
         // Traversal-grafted nodes, e.g. an overlay portal, may not descend
         // from their semantic parent in the render tree.
-        Some(
-            self.render_world_transform(parent)
-                .inverse()?
-                .then(self.render_world_transform(child))
-                .then(content),
-        )
+        let relative = self
+            .render_world_transform(parent)
+            .inverse()?
+            .then(self.render_world_transform(child))
+            .then(content);
+        Some((relative, false))
     }
 
     /// The sort key the element's explicit semantics declares, if any.
