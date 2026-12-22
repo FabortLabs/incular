@@ -25,7 +25,7 @@ use std::hash::{Hash, Hasher};
 
 use super::*;
 use crate::render_passes::EffectFootprint;
-use incular_core::fast_hash::FastHasher;
+use incular_core::fast_hash::{FastHashSet, FastHasher};
 
 /// Device pixels added around a draw's computed bounds: the analytic edge
 /// ramp of a rounded rectangle and float rounding both stay inside it.
@@ -97,6 +97,9 @@ impl WgpuRenderer {
         let mut signatures = HashMap::new();
         let mut captures = HashMap::new();
         let mut plans = Vec::new();
+        // One buffer for every stage: most stages keep their result and need
+        // no footprint of their own.
+        let mut draws = Vec::new();
         for (index, batch) in batches.iter().enumerate() {
             let DrawBatch::Backdrop {
                 layer,
@@ -158,7 +161,7 @@ impl WgpuRenderer {
                 signatures: &signatures,
                 glyph_generations: &glyph_generations,
             };
-            let footprint = self.collect_footprint(&mut hasher, &batches[..end], &source);
+            let space = self.collect_footprint(&mut hasher, &batches[..end], &source, &mut draws);
             let signature = hasher.finish();
             // Isolated backdrop groups repaint their texture during execution.
             // A later reader must not reuse a signature computed from its
@@ -175,7 +178,10 @@ impl WgpuRenderer {
             signatures.insert(*layer, signature);
             plans.push(BackdropPlan {
                 signature,
-                footprint: if reads_source_group { None } else { footprint },
+                // Only a stage that renders hands its footprint on.
+                footprint: space
+                    .filter(|_| !reuse && !reads_source_group)
+                    .map(|space| EffectFootprint::new(space, &draws)),
                 reuse,
                 capture: false,
                 release: false,
@@ -260,35 +266,36 @@ impl WgpuRenderer {
             signatures: &HashMap::new(),
             glyph_generations: &self.glyph_page_generations(batches),
         };
-        self.collect_footprint(&mut hash, batches, &source)
+        let mut draws = Vec::new();
+        self.collect_footprint(&mut hash, batches, &source, &mut draws)
+            .map(|space| EffectFootprint::new(space, &draws))
     }
 
+    /// Hashes every draw `source` reads into `hash` and leaves their stamps
+    /// in `draws`. Returns the space they lie in, or `None` for a picture
+    /// with too many draws to keep apart.
     fn collect_footprint(
         &self,
         hash: &mut FastHasher,
         batches: &[DrawBatch],
         source: &BackdropSource<'_>,
-    ) -> Option<EffectFootprint> {
+        draws: &mut Vec<(u64, PixelRect)>,
+    ) -> Option<u64> {
         let space = hash.finish();
-        let mut draws = Some(Vec::new());
+        draws.clear();
+        let mut fits = true;
         for batch in batches {
             self.hash_backdrop_source(batch, source, |signature, bounds| {
                 signature.hash(hash);
                 // Stop retaining individual stamps for very large pictures.
                 // Their complete signature still drives whole-panel reuse.
-                if let Some(items) = &mut draws {
-                    if items.len() == 4096 {
-                        draws = None;
-                    } else {
-                        items.push((signature, bounds));
-                    }
+                fits &= draws.len() < 4096;
+                if fits {
+                    draws.push((signature, bounds));
                 }
             });
         }
-        draws.map(|items| EffectFootprint {
-            space,
-            draws: items.into(),
-        })
+        fits.then_some(space)
     }
 
     fn hash_backdrop_source(
@@ -787,6 +794,13 @@ pub(super) fn intersect(a: PixelRect, b: PixelRect) -> Option<PixelRect> {
 }
 
 impl EffectFootprint {
+    fn new(space: u64, draws: &[(u64, PixelRect)]) -> Self {
+        Self {
+            space,
+            draws: draws.into(),
+        }
+    }
+
     /// Compare the last successfully filtered input, not the last scene
     /// submitted by the UI. Include old pixels for moves and removals.
     pub(super) fn damage(&self, previous: &Self) -> Option<PixelRect> {
@@ -799,7 +813,7 @@ impl EffectFootprint {
             // Avoid treating a reordered run as independent replacements.
             let mut changed = a.iter().zip(b).filter(|(a, b)| a != b);
             if changed.nth(1).is_some() {
-                let old: std::collections::HashSet<_> = a
+                let old: FastHashSet<_> = a
                     .iter()
                     .zip(b)
                     .filter(|(a, b)| a != b)
