@@ -215,6 +215,30 @@ fn natural_width_is_the_unwrapped_width_of_wrapped_and_capped_text() {
 }
 
 #[test]
+fn a_line_cap_leaves_the_shown_lines_as_they_are() {
+    let style = TextStyle::default().line_height_multiplier(1.5);
+    let text = "words that wrap over several lines, some of them beyond the cap";
+    let mut engine = TextEngine::new();
+    let options = TextLayoutOptions::new(Some(90.), TextAlign::Center);
+    let whole = engine.layout_with_options(text, &style, options.overflow(TextOverflow::Visible));
+    assert!(whole.lines.len() > 3);
+    for limit in 1..=3 {
+        let capped = engine.layout_with_options(text, &style, options.max_lines(Some(limit)));
+        assert!(capped.overflowed);
+        assert_eq!(capped.lines.len(), limit);
+        assert_eq!(capped.metrics.baseline, whole.metrics.baseline);
+        let last = &whole.lines[limit - 1];
+        assert_eq!(capped.metrics.size.height, last.top + last.height);
+        assert_eq!(capped.retained_source_end(), last.end);
+        for (shown, line) in capped.lines.iter().zip(whole.lines.iter()) {
+            assert_eq!((shown.start, shown.end), (line.start, line.end));
+            assert_eq!((shown.top, shown.offset), (line.top, line.offset));
+            assert_eq!(shown.glyphs.as_ref(), line.glyphs.as_ref());
+        }
+    }
+}
+
+#[test]
 fn a_layout_reuses_the_shape_its_intrinsic_widths_were_measured_from() {
     let style = TextStyle::default();
     let direction = TextDirection::Ltr;

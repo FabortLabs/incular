@@ -587,6 +587,18 @@ impl TextLayoutOptions {
         self.max_width.filter(|_| self.soft_wrap)
     }
 
+    /// The line count beyond which lines are measured but never shown. The
+    /// first line always counts as shown: it gives the layout its metrics.
+    /// So does every line when the last one alone drops its leading.
+    fn hidden_beyond(&self) -> Option<usize> {
+        self.max_lines
+            .filter(|_| {
+                self.overflow != TextOverflow::Visible
+                    && self.height_behavior.apply_height_to_last_descent
+            })
+            .map(|limit| limit.max(1))
+    }
+
     #[must_use]
     pub const fn max_lines(mut self, max_lines: Option<usize>) -> Self {
         self.max_lines = max_lines;
@@ -2361,7 +2373,8 @@ impl TextEngine {
                 .map(|index| index + 1)
                 .or_else(|| horizontal_overflow.then_some(1))
         });
-        let line_overflow = line_limit.is_some_and(|limit| layout.lines.len() > limit);
+        let line_overflow =
+            layout.overflowed || line_limit.is_some_and(|limit| layout.lines.len() > limit);
         if (!horizontal_overflow && !line_overflow) || options.overflow == TextOverflow::Visible {
             return layout;
         }
@@ -2457,7 +2470,8 @@ impl TextEngine {
                     .all(|line| line.metrics().advance <= width + f32::EPSILON)
             });
             if shaped.len() <= limit && fits_width {
-                let layout = self.finish_layout(&shaped, &candidate, style, options, &clipped_runs);
+                let layout =
+                    self.finish_layout(&shaped, &candidate, style, options, &clipped_runs, limit);
                 if retain_shaping {
                     self.recycle_shape(shaped, &candidate);
                 }
@@ -2604,8 +2618,9 @@ impl TextEngine {
         builder.build_into(layout, text);
     }
 
-    /// Shapes, breaks and translates `text`, ignoring the line limit and the
-    /// overflow policy.
+    /// Shapes, breaks and translates `text`. Lines beyond the line limit may
+    /// be left out, which marks the layout as overflowed; the caller applies
+    /// the limit and the overflow policy.
     fn shape_raw(
         &mut self,
         text: &str,
@@ -2645,30 +2660,33 @@ impl TextEngine {
             (layout, None)
         };
         self.break_and_align(&mut layout, options);
-        let mut translated = self.finish_layout(&layout, text, style, options, runs);
-        // Only soft breaks separate these lines from the natural ones, so
-        // breaking the shaped paragraph once more without a width measures
-        // what shaping it again unwrapped would.
-        translated.natural_width = if wrap_width.is_some() && layout.len() > 1 {
-            natural_width.unwrap_or_else(|| {
-                layout.break_all_lines(None);
+        let line_limit = options.hidden_beyond().unwrap_or(usize::MAX);
+        let mut translated = self.finish_layout(&layout, text, style, options, runs, line_limit);
+        translated.overflowed = layout.len() > line_limit;
+        let several = layout.len() > 1;
+        let wraps = wrap_width.is_some() && several;
+        translated.natural_width = match natural_width {
+            Some(width) if wraps => width,
+            // Shaping measures the empty paragraph's font with a space.
+            _ if text.is_empty() => 0.,
+            _ => {
+                // Only soft breaks separate these lines from the natural
+                // ones, so breaking the shaped paragraph once more without a
+                // width measures what shaping it again unwrapped would.
+                if wraps {
+                    layout.break_all_lines(None);
+                }
                 layout
                     .lines()
                     .map(|line| line.metrics().advance)
                     .fold(0., f32::max)
-            })
-        } else {
-            translated
-                .lines
-                .iter()
-                .map(|line| line.width)
-                .fold(0., f32::max)
+            }
         };
         let retained = |layout| ShapedParagraph {
             layout,
             natural_width: Some(translated.natural_width),
         };
-        match shaping_key.filter(|_| layout.len() > 1) {
+        match shaping_key.filter(|_| several) {
             Some(key) if !fresh => self.shaped.put(key, retained(layout)),
             key => {
                 if let Some(key) = key {
@@ -2735,8 +2753,8 @@ impl TextEngine {
         }
     }
 
-    /// Translates a broken paragraph and applies its line box policies. The
-    /// caller sets its natural width.
+    /// Translates the first `line_limit` lines of a broken paragraph and
+    /// applies its line box policies. The caller sets its natural width.
     fn finish_layout(
         &mut self,
         layout: &Layout<()>,
@@ -2744,6 +2762,7 @@ impl TextEngine {
         style: &TextStyle,
         options: TextLayoutOptions,
         runs: &[StyledTextRun],
+        line_limit: usize,
     ) -> TextLayout {
         let TextLayoutOptions {
             align,
@@ -2751,12 +2770,13 @@ impl TextEngine {
             strut,
             ..
         } = options;
-        let mut translated = self.translate_layout(layout, text);
+        let mut translated = self.translate_layout(layout, text, line_limit);
         translated.selection_strut = strut;
         translated.selection_run_heights =
             selection_run_heights(text, style, runs, height_behavior);
         translated.color_runs = color_runs(runs);
         let mut boxes = line_boxes(layout);
+        boxes.truncate(translated.lines.len());
         if strut.is_some() && translated.placeholders.is_empty() {
             translated.strut_content_metrics = Some(
                 boxes
@@ -2822,11 +2842,17 @@ impl TextEngine {
         font_handle(self, font)
     }
 
-    fn translate_layout(&mut self, layout: &Layout<()>, text: &str) -> TextLayout {
+    fn translate_layout(
+        &mut self,
+        layout: &Layout<()>,
+        text: &str,
+        line_limit: usize,
+    ) -> TextLayout {
         // Most layouts are one line in one font. Collect the pieces that are
         // copied into shared slices inline, so such a label allocates only
         // what it retains.
-        let mut lines = smallvec::SmallVec::<[TextLine; 1]>::with_capacity(layout.len());
+        let mut lines =
+            smallvec::SmallVec::<[TextLine; 1]>::with_capacity(layout.len().min(line_limit));
         let mut font_runs = smallvec::SmallVec::<[FontRunDebug; 2]>::new();
         let mut runs = smallvec::SmallVec::<[Arc<GlyphRun>; 4]>::new();
         // A line rarely falls back to more than a few fonts: a short list
@@ -2849,7 +2875,7 @@ impl TextEngine {
         // Only the immutable glyph slice escapes into the retained layout.
         let mut positions = smallvec::SmallVec::<[GlyphPosition; 16]>::new();
         let mut clusters = LineClusters::default();
-        for (line_index, line) in layout.lines().enumerate() {
+        for (line_index, line) in layout.lines().take(line_limit).enumerate() {
             let metrics = line.metrics();
             let range = line.text_range();
             // Separators with fractional advances can round up the full
