@@ -886,13 +886,14 @@ pub struct TextDiagnostics {
     pub ellipsis_candidates_shaped: u64,
 }
 
-/// Identity of a retained layout. Lookups borrow the text, so a hit copies
-/// nothing; only a pool insert takes an owned copy (`into_owned`).
-#[derive(Clone, Hash, PartialEq, Eq)]
+/// Identity of a retained layout. Lookups borrow the text and font names, so
+/// a hit copies nothing; only a pool insert takes an owned copy
+/// (`into_owned`).
+#[derive(Clone, PartialEq, Eq)]
 struct LayoutKey<'a> {
     text: Cow<'a, str>,
-    family: FontFamily,
-    fallbacks: Arc<[FontFamily]>,
+    family: Cow<'a, FontFamily>,
+    fallbacks: Cow<'a, Arc<[FontFamily]>>,
     size: u32,
     weight: u16,
     style: FontStyle,
@@ -915,12 +916,55 @@ struct LayoutKey<'a> {
     generation: u64,
 }
 
+/// Hashes everything but the width, which the pools mix in: a request looks
+/// in one pool without its width and in another with it, and reads its text
+/// once for both.
+impl Hash for LayoutKey<'_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        let Self {
+            text,
+            family,
+            fallbacks,
+            size,
+            weight,
+            style,
+            language,
+            line_height,
+            letter_spacing,
+            word_spacing,
+            font_variations,
+            font_features,
+            has_background,
+            width: _,
+            align,
+            text_direction,
+            soft_wrap,
+            max_lines,
+            overflow,
+            height_behavior,
+            leading_distribution,
+            strut,
+            generation,
+        } = self;
+        (text, family, fallbacks, size, weight, style, language).hash(state);
+        (line_height, letter_spacing, word_spacing).hash(state);
+        (font_variations, font_features, has_background, align).hash(state);
+        (text_direction, soft_wrap, max_lines, overflow).hash(state);
+        (height_behavior, leading_distribution, strut, generation).hash(state);
+    }
+}
+
 impl<'a> LayoutKey<'a> {
-    fn new(text: &'a str, style: &TextStyle, options: TextLayoutOptions, generation: u64) -> Self {
+    fn new(
+        text: &'a str,
+        style: &'a TextStyle,
+        options: TextLayoutOptions,
+        generation: u64,
+    ) -> Self {
         Self {
             text: Cow::Borrowed(text),
-            family: style.family.clone(),
-            fallbacks: style.fallback_families.clone(),
+            family: Cow::Borrowed(&style.family),
+            fallbacks: Cow::Borrowed(&style.fallback_families),
             size: style.size.to_bits(),
             weight: style.weight.0,
             style: style.style,
@@ -951,8 +995,8 @@ impl<'a> LayoutKey<'a> {
     fn into_owned(self) -> LayoutKey<'static> {
         LayoutKey {
             text: Cow::Owned(self.text.into_owned()),
-            family: self.family,
-            fallbacks: self.fallbacks,
+            family: Cow::Owned(self.family.into_owned()),
+            fallbacks: Cow::Owned(self.fallbacks.into_owned()),
             size: self.size,
             weight: self.weight,
             style: self.style,
@@ -1725,7 +1769,7 @@ impl TextEngine {
             if self.strut_font_metrics.len() == STRUT_FONTS_RETAINED {
                 self.strut_font_metrics.remove(0);
             }
-            self.strut_font_metrics.push((key, metrics));
+            self.strut_font_metrics.push((key.into_owned(), metrics));
         }
         metrics
     }
@@ -1811,9 +1855,10 @@ impl TextEngine {
         };
         let mut key = LayoutKey::new(text, style, options, self.generation);
         let width = key.width;
+        let digest = pool::digest(&key);
         if may_be_width_independent(options) {
             key.width = None;
-            let retained = self.unwrapped.get_with(&key, |retained| {
+            let retained = self.unwrapped.get_with(&key, digest, |retained| {
                 fits(&retained.layout).then(|| {
                     let same = std::mem::replace(&mut retained.width, width) == width;
                     (retained.layout.clone(), same)
@@ -1830,7 +1875,7 @@ impl TextEngine {
             }
             key.width = width;
         }
-        if let Some(layout) = self.cache.get(&key) {
+        if let Some(layout) = self.cache.get(&key, digest) {
             self.diagnostics.cache_hits += 1;
             return (layout, true);
         }
@@ -2124,7 +2169,7 @@ impl TextEngine {
         self.documents.insert(
             0,
             ComposedDocument {
-                policy,
+                policy: policy.into_owned(),
                 overflow: options.overflow,
                 text: text.to_owned(),
                 lines,

@@ -168,22 +168,25 @@ impl<V: RetainedBytes> LayoutPool<V> {
         }
     }
 
-    pub(super) fn get(&mut self, key: &LayoutKey<'_>) -> Option<V>
+    /// Clones the entry; see [`Self::get_with`].
+    pub(super) fn get(&mut self, key: &LayoutKey<'_>, digest: u64) -> Option<V>
     where
         V: Clone,
     {
-        self.get_with(key, |value| value.clone())
+        self.get_with(key, digest, |value| value.clone())
     }
 
-    /// Reads the entry in place, marking it most recently used.
+    /// Reads the entry in place, marking it most recently used. `digest` is
+    /// the key's [`digest`], which a caller asking several pools has already.
     pub(super) fn get_with<R>(
         &mut self,
         key: &LayoutKey<'_>,
+        digest: u64,
         read: impl FnOnce(&mut V) -> R,
     ) -> Option<R> {
         self.window_lookups = self.window_lookups.saturating_add(1);
         let entries = self.entries.as_mut()?;
-        let hash = key_hash(key);
+        let hash = place(digest, key.width);
         if let Some(entry) = entries.get_mut(&hash)
             && entry.key == *key
         {
@@ -421,10 +424,22 @@ fn growing_lru<V>(capacity: NonZeroUsize) -> LruCache<u64, V, KeyHashes> {
     entries
 }
 
-/// Hashes a key for the pool's index. A document layout hashes every
-/// paragraph on each edit, so this uses the fast hasher: SipHash took about
-/// a twelfth of an edit in a 5,000-line text area.
 fn key_hash(key: &LayoutKey<'_>) -> u64 {
+    place(digest(key), key.width)
+}
+
+/// A key's place in the pool's index. The digest is well mixed already, and
+/// the index hashes the result once more, so spreading the width is enough.
+fn place(digest: u64, width: Option<u32>) -> u64 {
+    const SPREAD: u64 = 0x9e37_79b9_7f4a_7c15;
+    let width = width.map_or(0, |width| u64::from(width) + 1);
+    digest ^ width.wrapping_mul(SPREAD)
+}
+
+/// Hashes everything in a key but its width. A document layout hashes every paragraph on each edit, so this uses the
+/// fast hasher: SipHash took about a twelfth of an edit in a 5,000-line text
+/// area.
+pub(super) fn digest(key: &LayoutKey<'_>) -> u64 {
     let mut hasher = FastHasher::default();
     key.hash(&mut hasher);
     hasher.finish()

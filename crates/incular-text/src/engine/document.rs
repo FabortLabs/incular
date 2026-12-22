@@ -367,7 +367,7 @@ impl TextEngine {
         self.retained_documents.insert(
             0,
             RetainedDocument {
-                policy,
+                policy: policy.into_owned(),
                 text: snapshot,
                 layout: layout.clone(),
             },

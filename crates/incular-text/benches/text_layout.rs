@@ -81,6 +81,23 @@ fn bench(c: &mut Criterion) {
             },
         );
     }
+
+    // Labels and wrapped paragraphs are retained in separate pools, and an
+    // application fills both.
+    group.bench_function("warm_cache_hit/paragraph_beside_label", |b| {
+        let sample = paragraph();
+        let mut engine = TextEngine::new();
+        engine.layout("OK", &style, Some(400.), TextAlign::Start);
+        engine.layout(&sample, &style, Some(400.), TextAlign::Start);
+        b.iter(|| {
+            engine.layout(
+                std::hint::black_box(&sample),
+                &style,
+                Some(400.),
+                TextAlign::Start,
+            )
+        });
+    });
     group.finish();
 }
 
