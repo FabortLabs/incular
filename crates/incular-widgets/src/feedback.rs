@@ -55,6 +55,9 @@ impl FeedbackTargets {
     }
 
     pub(crate) fn unmount(&self, element: ElementId) {
+        if self.0.borrow().is_empty() {
+            return;
+        }
         if let Some(target) = self
             .0
             .borrow_mut()

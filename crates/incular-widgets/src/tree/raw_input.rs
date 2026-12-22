@@ -1878,7 +1878,7 @@ impl WidgetTree {
         self.input
             .deferred_single_taps
             .retain(|tap| tap.owner != element && tap.double_tap_owner != element);
-        self.input.tap_memories.remove(&element);
+        remove_rare(&mut self.input.tap_memories, &element);
         self.cancel_raw_streams_for_element(element);
         // An empty captured route still marks a pressed contact. A later
         // buttonless move on that stream is not an independent hover.
@@ -1905,8 +1905,8 @@ impl WidgetTree {
         if detached_span {
             self.input.hover_hit_revision = self.input.hover_hit_revision.wrapping_add(1);
         }
-        self.input.layout_gesture_factories.remove(&element);
-        if let Some(mut recognizers) = self.input.raw_recognizers.remove(&element) {
+        remove_rare(&mut self.input.layout_gesture_factories, &element);
+        if let Some(mut recognizers) = remove_rare(&mut self.input.raw_recognizers, &element) {
             for recognizer in recognizers.values_mut() {
                 recognizer.dispose();
             }

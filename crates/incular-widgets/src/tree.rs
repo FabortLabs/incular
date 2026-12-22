@@ -1865,6 +1865,16 @@ struct ActiveExternalDrop {
     last_event: incular_platform::ExternalDragEvent,
 }
 
+/// Removes `key` from a table of rare per-element state. Most of these are
+/// empty, and an empty table still hashes and probes for the key.
+fn remove_rare<K: Eq + std::hash::Hash, V>(table: &mut FastHashMap<K, V>, key: &K) -> Option<V> {
+    if table.is_empty() {
+        None
+    } else {
+        table.remove(key)
+    }
+}
+
 fn disposition_for(
     entries: &[GestureArenaEntry],
     member: GestureArenaMember,

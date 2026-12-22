@@ -86,7 +86,7 @@ impl WidgetTree {
     }
 
     fn release_live_snapshot_picture(&mut self, id: RenderObjectId) -> bool {
-        if let Some(layer) = self.snapshot_live_pictures.remove(&id) {
+        if let Some(layer) = remove_rare(&mut self.snapshot_live_pictures, &id) {
             self.compositor.remove(layer);
             return true;
         }
@@ -94,7 +94,7 @@ impl WidgetTree {
     }
 
     pub(in crate::tree) fn release_frozen_snapshot(&mut self, id: RenderObjectId) -> bool {
-        if let Some(old) = self.frozen_snapshots.remove(&id) {
+        if let Some(old) = remove_rare(&mut self.frozen_snapshots, &id) {
             self.compositor.remove(old.picture);
             return true;
         }

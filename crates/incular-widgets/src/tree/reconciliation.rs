@@ -5548,10 +5548,10 @@ impl WidgetTree {
                         self.departures.active.remove(&id);
                     }
                     self.external_drop_target_unmounted(id);
-                    self.input.mounted_tap_contacts.remove(&id);
-                    self.scroll_storage.remove(&id);
-                    self.overlay_portal_leases.remove(&id);
-                    if let Some(leases) = self.scroll_attachments.remove(&id) {
+                    remove_rare(&mut self.input.mounted_tap_contacts, &id);
+                    remove_rare(&mut self.scroll_storage, &id);
+                    remove_rare(&mut self.overlay_portal_leases, &id);
+                    if let Some(leases) = remove_rare(&mut self.scroll_attachments, &id) {
                         detached.extend(leases);
                     }
                     let Some(mut element) = self.elements.remove(id.0) else {
@@ -5622,20 +5622,21 @@ impl WidgetTree {
                     if !self.semantic_bounds_insets.is_empty() {
                         self.semantic_bounds_insets.remove(&render);
                     }
-                    if let Some(semantic) = self.parked_mounted_semantic_ids.remove(&id) {
+                    if let Some(semantic) = remove_rare(&mut self.parked_mounted_semantic_ids, &id)
+                    {
                         let _ = self.semantics.remove(semantic);
                     }
-                    if let Some(semantic) = self.semantic_ids.remove(&id) {
+                    if let Some(semantic) = remove_rare(&mut self.semantic_ids, &id) {
                         self.semantic_parking_candidates.remove(&semantic);
                         self.semantic_reveal_bounds.remove(&id);
                         let _ = self.semantics.remove(semantic);
                         self.semantic_point_order.remove(&Some(semantic));
                     }
-                    if let Some(pane) = self.viewport_semantic_panes.remove(&id) {
+                    if let Some(pane) = remove_rare(&mut self.viewport_semantic_panes, &id) {
                         let _ = self.semantics.remove(pane);
                         self.semantic_point_order.remove(&Some(pane));
                     }
-                    if let Some(wrappers) = self.table_semantic_wrappers.remove(&id) {
+                    if let Some(wrappers) = remove_rare(&mut self.table_semantic_wrappers, &id) {
                         for node in wrappers.into_ids() {
                             let _ = self.semantics.remove(node);
                         }
@@ -5649,7 +5650,7 @@ impl WidgetTree {
                     ) {
                         self.forget_paragraph_gestures(id);
                     }
-                    if let Some(parts) = self.paragraph_semantic_nodes.remove(&id) {
+                    if let Some(parts) = remove_rare(&mut self.paragraph_semantic_nodes, &id) {
                         for part in parts {
                             self.paragraph_semantic_targets.remove(&part);
                             let _ = self.semantics.remove(part);
@@ -5668,7 +5669,7 @@ impl WidgetTree {
                         self.inherited_consumers
                             .remove(&effect.context.consumer_id());
                     }
-                    self.selection_keep_alives.remove(&id);
+                    remove_rare(&mut self.selection_keep_alives, &id);
                     if !self.paragraph_word_origins.is_empty() {
                         self.paragraph_word_origins.remove(&id);
                     }
@@ -5727,7 +5728,7 @@ impl WidgetTree {
                     self.input
                         .pointer_captures
                         .retain(|_, target| *target != id);
-                    self.input.scale_gestures.remove(&id);
+                    remove_rare(&mut self.input.scale_gestures, &id);
 
                     work.push(UnmountWork::Exit(id, render, completion));
                     work.extend(
@@ -5750,7 +5751,7 @@ impl WidgetTree {
                     #[cfg(debug_assertions)]
                     self.forget_flex_overflow(render_id);
                     self.forget_explicit_scrollbar(render_id);
-                    self.layout_checks.remove(&render_id);
+                    remove_rare(&mut self.layout_checks, &render_id);
                     self.render_measurements.get_mut().remove(&render_id);
                     if !self.precise_sliver_placements.is_empty() {
                         self.precise_sliver_placements.remove(&render_id);
@@ -5772,7 +5773,7 @@ impl WidgetTree {
                     // Leases leave with their viewport in Enter above; a
                     // handle stranded here (never in practice) tears
                     // itself down silently on drop.
-                    drop(self.scroll_attachments.remove(&id));
+                    drop(remove_rare(&mut self.scroll_attachments, &id));
                     // An in-flight thumb drag dies with its scrollbar:
                     // close the press-time token like a normal detach so
                     // no flag strands — stale tokens stay silent instead
