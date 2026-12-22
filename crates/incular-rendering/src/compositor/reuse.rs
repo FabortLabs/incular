@@ -59,6 +59,30 @@ struct Span {
     elided: u32,
 }
 
+/// The part of a [`Span`] that copying it reads.
+#[derive(Clone, Copy, Debug)]
+struct SpanOutput {
+    /// Lengths of the commands and of the placements.
+    commands: u32,
+    pictures: u32,
+    slots: u32,
+    culled: u32,
+    elided: u32,
+}
+
+impl Span {
+    #[inline(always)]
+    fn output(&self) -> SpanOutput {
+        SpanOutput {
+            commands: self.commands.1,
+            pictures: self.pictures.1,
+            slots: self.slots,
+            culled: self.culled,
+            elided: self.elided,
+        }
+    }
+}
+
 /// [`Span::slots`]: the walk of the span began a slot, so it is never
 /// copied; its commands name the slot by table index.
 const BEGAN_SLOT: u32 = 1;
@@ -179,6 +203,19 @@ impl FlattenReuse {
         }
         let page = self.sparse.get(index / MEMO_PAGE_SLOTS)?.as_deref()?;
         page[index % MEMO_PAGE_SLOTS].as_ref()
+    }
+
+    #[inline(always)]
+    fn span_mut(&mut self, id: LayerId) -> Option<&mut Span> {
+        let index = id.0.index() as usize;
+        if let Some(slot) = self.spans.get_mut(index) {
+            return slot.as_mut();
+        }
+        let page = self
+            .sparse
+            .get_mut(index / MEMO_PAGE_SLOTS)?
+            .as_deref_mut()?;
+        page[index % MEMO_PAGE_SLOTS].as_mut()
     }
 
     pub(super) fn remove(&mut self, id: LayerId) {
@@ -480,6 +517,7 @@ impl LayerTree {
         }
         let outer = self.reuse.outer;
         let located = self.locate(id, outer);
+        let previous = located.map(|(_, at)| at);
         let context = self.slots.context();
         if let Some((span, at)) = located
             && ((span.slots == 0 && context == 0)
@@ -488,7 +526,7 @@ impl LayerTree {
             && self.layers.get(id.0).is_some_and(|layer| {
                 layer.changed_at < self.reuse.flattens && span.world == world && span.clip == clip
             })
-            && self.copy_span(span, at, out)
+            && self.copy_span(id, span.output(), at, out)
         {
             return SpanStart::Copied;
         }
@@ -498,7 +536,7 @@ impl LayerTree {
             layer: Some(id),
             commands: len_u32(out.len()),
             pictures: len_u32(self.flattened_pictures.len()),
-            previous: located.map(|(_, at)| at),
+            previous,
         };
         SpanStart::Walk(Some(SpanWalk {
             outer,
@@ -558,9 +596,9 @@ impl LayerTree {
 
     /// `id`'s span in the last output, when it was placed in the span the
     /// walk is inside.
-    fn locate(&self, id: LayerId, outer: Outer) -> Option<(Span, Located)> {
+    fn locate(&self, id: LayerId, outer: Outer) -> Option<(&Span, Located)> {
         let previous = outer.previous?;
-        let span = *self.reuse.span(id)?;
+        let span = self.reuse.span(id)?;
         (span.layer == id && span.parent_block == previous.block).then_some((
             span,
             Located {
@@ -571,10 +609,19 @@ impl LayerTree {
         ))
     }
 
+    /// Copies what the span of `id` holds, and moves the span to where the
+    /// copy lands. The rest of the span still describes the copy, so only
+    /// its place is written.
     #[inline(always)]
-    fn copy_span(&mut self, span: Span, at: Located, out: &mut DisplayList) -> bool {
-        let commands = at.commands as usize..(at.commands + span.commands.1) as usize;
-        let pictures = at.pictures as usize..(at.pictures + span.pictures.1) as usize;
+    fn copy_span(
+        &mut self,
+        id: LayerId,
+        span: SpanOutput,
+        at: Located,
+        out: &mut DisplayList,
+    ) -> bool {
+        let commands = at.commands as usize..(at.commands + span.commands) as usize;
+        let pictures = at.pictures as usize..(at.pictures + span.pictures) as usize;
         let Some(placements) = self.reuse.previous_pictures.get(pictures.clone()) else {
             debug_assert!(false, "a located span lies inside the last output");
             return false;
@@ -603,13 +650,11 @@ impl LayerTree {
         self.diagnostics.layers_culled += u64::from(span.culled);
         self.diagnostics.identity_placements_elided += u64::from(span.elided);
         self.diagnostics.layers_reused += 1;
-        self.store_span(Span {
-            parent_block: outer.block,
-            parent_layer: outer.layer,
-            commands: (commands_start - outer.commands, span.commands.1),
-            pictures: (pictures_start - outer.pictures, span.pictures.1),
-            ..span
-        });
+        let moved = self.reuse.span_mut(id).expect("a located span is stored");
+        moved.parent_block = outer.block;
+        moved.parent_layer = outer.layer;
+        moved.commands.0 = commands_start - outer.commands;
+        moved.pictures.0 = pictures_start - outer.pictures;
         true
     }
 
