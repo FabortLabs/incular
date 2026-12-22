@@ -423,7 +423,8 @@ pub struct TextLayout {
     pub lines: Arc<[TextLine]>,
     pub metrics: TextMetrics,
     pub font_runs: Arc<[FontRunDebug]>,
-    font_run_index: OnceLock<FontRunIndex>,
+    /// Only a layout of several runs asks for one.
+    font_run_index: OnceLock<Box<FontRunIndex>>,
     retained_source_end: usize,
     natural_width: f32,
     /// Caret stops of every line, usually derived on first use. Layouts
@@ -453,8 +454,11 @@ pub struct TextLayout {
     /// Line ascent/descent before strut expands or replaces the layout box.
     /// Only strut paragraphs need to retain a separate metrics projection.
     pub(crate) strut_content_metrics: Option<Arc<[(f32, f32)]>>,
-    pub(crate) selection_run_heights: Option<Arc<[SelectionRunHeight]>>,
+    pub(crate) selection_run_heights: SelectionRunHeights,
 }
+
+/// The explicit line heights of a text's runs. Plain text has at most one.
+type SelectionRunHeights = smallvec::SmallVec<[SelectionRunHeight; 1]>;
 
 #[derive(Clone, Debug)]
 pub(crate) struct SelectionRunHeight {
@@ -468,7 +472,7 @@ fn selection_run_heights(
     style: &TextStyle,
     runs: &[StyledTextRun],
     behavior: TextHeightBehavior,
-) -> Option<Arc<[SelectionRunHeight]>> {
+) -> SelectionRunHeights {
     let run_height = |range, style: &TextStyle| {
         let height = match style.line_height? {
             LineHeight::Normal => return None,
@@ -484,13 +488,11 @@ fn selection_run_heights(
         })
     };
     if runs.is_empty() {
-        run_height(0..text.len(), style).map(|height| Arc::from([height]))
+        run_height(0..text.len(), style).into_iter().collect()
     } else {
-        let mut heights = runs
-            .iter()
-            .filter_map(|run| run_height(run.range.clone(), &run.style));
-        let first = heights.next()?;
-        Some(std::iter::once(first).chain(heights).collect())
+        runs.iter()
+            .filter_map(|run| run_height(run.range.clone(), &run.style))
+            .collect()
     }
 }
 
@@ -733,10 +735,10 @@ impl TextLayout {
         let indexed = self.font_run_index.get_or_init(|| {
             let mut indexes: Vec<_> = (0..self.font_runs.len()).collect();
             indexes.sort_unstable_by_key(|&index| self.font_runs[index].range.start);
-            FontRunIndex {
+            Box::new(FontRunIndex {
                 source: self.font_runs.clone(),
                 indexes: indexes.into(),
-            }
+            })
         });
         // Public debug records may be replaced by consumers. Stay correct
         // even if they substitute a different array after the first lookup.
@@ -3196,7 +3198,7 @@ impl TextEngine {
             discretionary_advances: None,
             selection_strut: None,
             strut_content_metrics: None,
-            selection_run_heights: None,
+            selection_run_heights: SelectionRunHeights::new(),
         };
         if has_join_controls(text) {
             // Carets keep Parley's complete grapheme boundaries. Selection

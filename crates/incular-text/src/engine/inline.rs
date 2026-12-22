@@ -458,10 +458,8 @@ impl TextLayout {
         for run in Arc::make_mut(&mut self.color_runs) {
             run.range = map(run.range.start)..map(run.range.end);
         }
-        if let Some(heights) = &mut self.selection_run_heights {
-            for height in Arc::make_mut(heights) {
-                height.range = map(height.range.start)..map(height.range.end);
-            }
+        for height in &mut self.selection_run_heights {
+            height.range = map(height.range.start)..map(height.range.end);
         }
         for placeholder in Arc::make_mut(&mut self.placeholders) {
             placeholder.index = map(placeholder.index);

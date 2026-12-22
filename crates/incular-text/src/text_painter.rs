@@ -276,7 +276,7 @@ impl TextLayout {
                 && range.end == self.retained_source_end();
             let line_bounds =
                 self.selection_line_bounds(index, height_style, first_line, last_line);
-            let run_heights = self.selection_run_heights.as_deref().unwrap_or(&[]);
+            let run_heights = self.selection_run_heights.as_slice();
             let first_box = result.len();
             let count = placeholders.partition_point(|child| child.line == index);
             let (children, tail) = placeholders.split_at(count);
