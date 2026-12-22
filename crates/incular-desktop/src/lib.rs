@@ -1053,6 +1053,7 @@ impl DesktopHost {
             native_id,
             NativeWindowState {
                 presentation_visible: options.visible,
+                transient_bounds_published: false,
                 surface,
                 window,
                 input: WindowInputState::default(),
@@ -1541,7 +1542,9 @@ impl DesktopHost {
         {
             state.surface.request_capture();
         }
-        self.transient_context().publish_native_transient_bounds(id);
+        if !self.windows[&native_id].transient_bounds_published {
+            self.transient_context().publish_native_transient_bounds(id);
+        }
         #[cfg(feature = "devtools")]
         self.devtools_state
             .begin_deep_frame(&mut self.application, id);

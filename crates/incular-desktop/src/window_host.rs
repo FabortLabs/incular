@@ -49,6 +49,10 @@ impl ServiceAccessibility {
 pub(crate) struct NativeWindowState {
     /// Requested visibility, even on platforms without a visibility query.
     pub(crate) presentation_visible: bool,
+    /// Whether the runtime knows how far popups may reach from this window.
+    /// Asking the system takes several calls, so after the first frame only
+    /// a move, a resize or a change of the displays asks again.
+    pub(crate) transient_bounds_published: bool,
     pub(crate) surface: HostSurface,
     pub(crate) input: WindowInputState,
     pub(crate) native_cursor: NativeCursorCoordinator,

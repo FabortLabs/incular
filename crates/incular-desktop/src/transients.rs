@@ -113,6 +113,13 @@ impl TransientContext<'_> {
     pub(super) fn publish_native_transient_bounds(&mut self, owner: IncularWindowId) {
         let bounds = self.native_transient_available_rect(owner);
         let _ = self.application.set_native_transient_bounds(owner, bounds);
+        if let Some(state) = self
+            .native_ids
+            .get(&owner)
+            .and_then(|native_id| self.windows.get_mut(native_id))
+        {
+            state.transient_bounds_published = true;
+        }
     }
 
     fn native_transient_available_rect(
