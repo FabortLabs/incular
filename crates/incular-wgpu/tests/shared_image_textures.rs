@@ -816,3 +816,77 @@ fn synced_clients_prune_again_after_any_eviction_or_stale_admission() {
     assert_eq!(first.eviction_revision(), second.eviction_revision());
     assert_eq!(moved.reclaim_stale(&second).len(), 1);
 }
+
+#[test]
+fn frame_use_follows_the_current_entry_after_eviction_and_readmission() {
+    let mut shared = SharedTextureCache::with_limits(SharedTextureBudget::new(8, u64::MAX));
+    let mut client = RendererImageCache::new();
+    let (a, b, c) = (image_id(141), image_id(142), image_id(143));
+    for (id, generation) in [(a, 1), (b, 2), (c, 3)] {
+        shared.admit(id, 100, generation, &DEAD);
+        client.insert(
+            id,
+            test_texture(),
+            LocalImageRetention::Shared { generation },
+            1,
+        );
+    }
+    let (touched, _) = client.sync_with_shared(&mut shared);
+    assert_eq!(touched, 3, "insertion counts as use");
+
+    // Repeated draws flush once; untouched entries stay unflagged.
+    assert!(client.record_use(a, 2));
+    assert!(client.record_use(a, 2));
+    assert!(client.record_use(b, 2));
+    let drained = client.drain_frame_use();
+    assert_eq!(drained.len(), 2, "each drawn id is reported once");
+    for pair in [
+        (a, LocalImageRetention::Shared { generation: 1 }),
+        (b, LocalImageRetention::Shared { generation: 2 }),
+    ] {
+        assert!(drained.contains(&pair));
+    }
+    assert!(client.drain_frame_use().is_empty());
+
+    // A drawn entry dropped by age eviction is not reported, and one
+    // readmitted under a new generation in the same frame is reported once,
+    // with its new retention.
+    assert!(client.record_use(a, 3));
+    assert!(client.record_use(c, 3));
+    assert_eq!(client.evict_unused(100, 0), 3);
+    assert!(!client.record_use(a, 100));
+    shared.admit(c, 100, 4, &DEAD);
+    client.insert(
+        c,
+        test_texture(),
+        LocalImageRetention::Shared { generation: 4 },
+        100,
+    );
+    assert!(client.record_use(c, 100));
+    assert_eq!(
+        client.drain_frame_use(),
+        vec![(c, LocalImageRetention::Shared { generation: 4 })]
+    );
+
+    // Churn with no sync in between keeps reporting each id once.
+    assert_eq!(client.evict_unused(101, 0), 1);
+    for frame in 101..400 {
+        client.insert(
+            a,
+            test_texture(),
+            LocalImageRetention::Shared { generation: 1 },
+            frame,
+        );
+        assert_eq!(client.evict_unused(frame + 2, 0), 1);
+    }
+    client.insert(
+        a,
+        test_texture(),
+        LocalImageRetention::Shared { generation: 1 },
+        400,
+    );
+    assert_eq!(
+        client.drain_frame_use(),
+        vec![(a, LocalImageRetention::Shared { generation: 1 })]
+    );
+}
