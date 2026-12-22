@@ -136,6 +136,12 @@ pub(crate) struct RenderSelectableTextState {
     pub(crate) focused: bool,
 }
 
+/// The children of a flow or slotted layout in the order they paint.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RenderPaintOrder {
+    pub(crate) children: Vec<RenderObjectId>,
+}
+
 /// A text field's laid-out text, read through its line geometry.
 #[derive(Clone, Debug)]
 pub(crate) enum FieldLayout {
@@ -537,8 +543,10 @@ pub(crate) struct RenderTableBorderState {
 /// `Any` property bag; the payload constructor derives the state from kind.
 pub(crate) enum RenderFeatureState {
     None,
+    // The only state of three words. The tag fits in its padding as long as
+    // every other state takes at most two.
     Text(RenderTextState),
-    SelectableText(RenderSelectableTextState),
+    SelectableText(Box<RenderSelectableTextState>),
     // Boxed: text fields are rare and their state is the largest.
     TextField(Box<RenderTextFieldState>),
     Button(RenderButtonState),
@@ -549,8 +557,8 @@ pub(crate) enum RenderFeatureState {
     DraggableSheet(RenderDraggableSheetState),
     TwoDimensional(Box<RenderTwoDimensionalState>),
     TableBorder(Box<RenderTableBorderState>),
-    Flow(Vec<RenderObjectId>),
-    Slotted(Vec<RenderObjectId>),
+    Flow(Box<RenderPaintOrder>),
+    Slotted(Box<RenderPaintOrder>),
     /// The alphabetic metric is in `RenderNode::baseline`; `None` here
     /// means the ideographic metric is absent, not an alphabetic fallback.
     BaselineMetrics(Option<f32>),
@@ -695,9 +703,7 @@ impl RenderFeatureState {
             _ => match Self::class_for(kind) {
                 FeatureClass::None => Self::None,
                 FeatureClass::Text => Self::Text(RenderTextState::default()),
-                FeatureClass::SelectableText => {
-                    Self::SelectableText(RenderSelectableTextState::default())
-                }
+                FeatureClass::SelectableText => Self::SelectableText(Box::default()),
                 FeatureClass::TextField => Self::TextField(Box::default()),
                 FeatureClass::Button => Self::Button(RenderButtonState::default()),
                 FeatureClass::RawScrollbar => Self::RawScrollbar(Box::default()),
@@ -708,8 +714,8 @@ impl RenderFeatureState {
                 }
                 FeatureClass::TwoDimensional => Self::TwoDimensional(Box::default()),
                 FeatureClass::TableBorder => Self::TableBorder(Box::default()),
-                FeatureClass::Flow => Self::Flow(Vec::new()),
-                FeatureClass::Slotted => Self::Slotted(Vec::new()),
+                FeatureClass::Flow => Self::Flow(Box::default()),
+                FeatureClass::Slotted => Self::Slotted(Box::default()),
                 FeatureClass::BaselineMetrics => Self::BaselineMetrics(None),
             },
         }
@@ -1007,14 +1013,16 @@ impl RenderNode {
 
     pub(crate) fn flow_paint_order(&self) -> Option<&[RenderObjectId]> {
         match &self.object.feature {
-            RenderFeatureState::Flow(order) => Some(order),
+            RenderFeatureState::Flow(order) => Some(&order.children),
             _ => None,
         }
     }
 
     pub(crate) fn ordered_paint_children(&self) -> Option<&[RenderObjectId]> {
         match &self.object.feature {
-            RenderFeatureState::Flow(order) | RenderFeatureState::Slotted(order) => Some(order),
+            RenderFeatureState::Flow(order) | RenderFeatureState::Slotted(order) => {
+                Some(&order.children)
+            }
             _ => None,
         }
     }
@@ -1246,5 +1254,5 @@ impl RenderNode {
 #[cfg(target_pointer_width = "64")]
 const _: () = {
     assert!(std::mem::size_of::<RenderNode>() <= 576);
-    assert!(std::mem::size_of::<RenderFeatureState>() <= 48);
+    assert!(std::mem::size_of::<RenderFeatureState>() <= 24);
 };

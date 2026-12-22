@@ -6088,7 +6088,7 @@ impl WidgetTree {
                 if let crate::render_object::RenderFeatureState::Flow(order) =
                     &mut node.object.feature
                 {
-                    order.clear();
+                    order.children.clear();
                 }
                 node.dirty.insert(DirtyFlags::LAYOUT | DirtyFlags::PAINT);
             }
@@ -6104,15 +6104,15 @@ impl WidgetTree {
                     crate::render_object::RenderFeatureState::Slotted(order),
                 ) = (&*kind, &mut node.object.feature)
                 {
-                    order.clear();
+                    order.children.clear();
                     if let Some(slots) = slotted.paint_order() {
-                        order.extend(
+                        order.children.extend(
                             slots
                                 .iter()
                                 .filter_map(|&index| render_children.get(index).copied()),
                         );
                     } else {
-                        order.extend_from_slice(&render_children);
+                        order.children.extend_from_slice(&render_children);
                     }
                 }
             }

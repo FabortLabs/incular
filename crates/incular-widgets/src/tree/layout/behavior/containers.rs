@@ -1244,7 +1244,7 @@ impl WidgetTree {
             .object
             .feature
         {
-            *order = next;
+            order.children = next;
         }
         surface.set_render_children(&mut self.compositor, &kind, layers, None);
         self.mark_render_semantics(id, SemanticsDirty::Subtree);
