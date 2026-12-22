@@ -73,6 +73,10 @@ impl ObservedSources {
             }
             if known.is_some() || read < Self::MAX_FEW {
                 let index = known.unwrap_or_else(|| {
+                    // A text reads eleven: grow to 6 and 12, not to 4, 8 and 16.
+                    if entries.len() == entries.capacity() {
+                        entries.reserve_exact(entries.len().max(4));
+                    }
                     entries.push(observer.register(source));
                     entries.len() - 1
                 });
