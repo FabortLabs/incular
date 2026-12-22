@@ -13,6 +13,11 @@ a version and date when publishing.
   use `context.moved_to(&place)`. `BuildContext::for_consumer` is gone; use
   `BuildContext::new`.
 
+- **Breaking (`incular-core`):** `ArenaId::from_parts` panics for a
+  generation above `ArenaId::MAX_GENERATION`, which no arena hands out, so
+  that an optional id fits in 8 bytes. Use `ArenaId::try_from_parts` for
+  parts read from outside the process.
+
 - **Breaking (`incular-text`):** `TextClusterSpan` takes 16 bytes instead of
   20, which every character of a document or code editor saves. Build one
   with `TextClusterSpan::new(start..end, left, right, rtl)`, change its bytes
@@ -27,11 +32,20 @@ a version and date when publishing.
   their layers on every frame. 100 settled nodes take 2.6 µs instead of
   7.6 µs.
 
-- Scrolling a list takes about 6% less CPU time per frame.
+- Frames that animate a few items among many with `.motion(...)` no longer
+  search the ancestors of every item. Moving one of 1,000 deeply nested
+  items takes 0.41 ms instead of 0.84 ms, and moving all of them 38% less.
 
-- Widget trees use less memory: about 19% less per list row while assistive
-  technology listens, and about 5% less otherwise. Mounting makes about 8%
-  fewer allocations.
+- Scrolling a list takes about 9% less CPU time per frame, and rebuilding
+  widgets 2 to 7% less. Changing every text in a list of 10,000 takes 20%
+  less.
+
+- Frames that repaint or move an anchored popup among thousands of siblings
+  take 20 to 25% less time.
+
+- Widget trees use less memory: about 26% less per list row while assistive
+  technology listens, and about 15% less otherwise. Mounting makes about 17%
+  fewer allocations. Laying out many distinct labels makes 22% fewer.
 
 - Windows: apps built with native D3D11 are about 450 KB smaller. They embed
   their shaders compressed and no longer load `d3dcompiler_47.dll` at
