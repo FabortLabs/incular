@@ -222,6 +222,7 @@ impl CommandEncoder {
             pipeline: None,
             bindings: None,
             vertices: Default::default(),
+            stale_vertices: [false; 2],
             reference: 0,
         }
     }
@@ -232,7 +233,9 @@ pub struct Pass<'a> {
     /// The group set last, while binding it again would change nothing.
     bindings: Option<BindGroup>,
     reference: u32,
-    vertices: [Option<(ID3D11Buffer, u32)>; 2],
+    vertices: [(Option<ID3D11Buffer>, u32); 2],
+    /// Streams whose buffer, offset or stride changed since the last draw.
+    stale_vertices: [bool; 2],
 }
 impl Pass<'_> {
     pub fn set_pipeline(&mut self, p: &RenderPipeline) {
@@ -261,10 +264,8 @@ impl Pass<'_> {
                 self.context.RSSetState(&p.raster);
             }
         }
-        for slot in 0..self.vertices.len() {
-            if previous.is_none_or(|old| old.strides[slot] != p.strides[slot]) {
-                self.bind_vertex(slot);
-            }
+        for (slot, stale) in self.stale_vertices.iter_mut().enumerate() {
+            *stale |= previous.is_none_or(|old| old.strides[slot] != p.strides[slot]);
         }
     }
     pub fn set_scissor_rect(&mut self, x: u32, y: u32, w: u32, h: u32) {
@@ -287,17 +288,27 @@ impl Pass<'_> {
     }
     pub fn set_vertex_buffer(&mut self, slot: u32, b: BufferSlice<'_>) {
         let slot = slot as usize;
-        self.vertices[slot] = b.buffer.raw.clone().map(|buffer| (buffer, b.offset));
-        self.bind_vertex(slot);
+        self.vertices[slot] = (b.buffer.raw.clone(), b.offset);
+        self.stale_vertices[slot] = true;
     }
-    fn bind_vertex(&self, slot: usize) {
-        if let (Some((buffer, offset)), Some(pipeline)) = (&self.vertices[slot], &self.pipeline) {
+    /// Binds the streams the next draw reads. Direct3D takes the stride with
+    /// the buffer, and a batch usually changes both its pipeline and its
+    /// instances: waiting for the draw binds a stream once for the two.
+    fn bind_vertices(&mut self) {
+        let Some(pipeline) = &self.pipeline else {
+            return;
+        };
+        for (slot, stale) in self.stale_vertices.iter_mut().enumerate() {
+            let (buffer, offset) = &self.vertices[slot];
+            if !std::mem::take(stale) || buffer.is_none() {
+                continue;
+            }
             // SAFETY: the one-element buffer, stride and offset arrays are live for this call.
             unsafe {
                 self.context.IASetVertexBuffers(
                     slot as u32,
                     1,
-                    Some(&Some(buffer.clone())),
+                    Some(buffer),
                     Some(&pipeline.strides[slot]),
                     Some(offset),
                 )
@@ -361,6 +372,7 @@ impl Pass<'_> {
         }
     }
     pub fn draw(&mut self, vertices: Range<u32>, instances: Range<u32>) {
+        self.bind_vertices();
         // SAFETY: All vertex streams and the pipeline were bound on this deferred context.
         unsafe {
             self.context.DrawInstanced(
@@ -372,6 +384,7 @@ impl Pass<'_> {
         }
     }
     pub fn draw_indexed(&mut self, indices: Range<u32>, base: i32, instances: Range<u32>) {
+        self.bind_vertices();
         // SAFETY: The retained path mesh supplies the bound index and vertex ranges.
         unsafe {
             self.context.DrawIndexedInstanced(
