@@ -885,45 +885,20 @@ pub(in crate::tree::layout) fn shape_render_paragraph(
     let strut = strut
         .as_ref()
         .map(|strut| engine.resolve_strut(strut, style));
-    let options = |width| {
-        TextLayoutOptions::new(width, *align)
-            .text_direction(*text_direction)
-            .soft_wrap(width_policy.soft_wrap() || *overflow == TextOverflow::Ellipsis)
-            .max_lines(*max_lines)
-            .overflow(*overflow)
-            .height_behavior(*height_behavior)
-            .strut(strut)
-    };
-    let mut shape = |width, intrinsic| {
-        let mut options = options(width);
-        if intrinsic {
-            options = options.max_lines(None).overflow(TextOverflow::Visible);
-        }
-        match spans {
-            Some(runs) => engine.layout_rich_with_options(text, runs, placeholders, options),
-            None => engine.layout_with_options(text, style, options),
-        }
-    };
-    let mut layout = shape(width, false);
-    let natural = |layout: &incular_text::TextLayout| {
-        layout
-            .lines
-            .iter()
-            .map(|line| line.width)
-            .fold(0., f32::max)
+    let options = TextLayoutOptions::new(width, *align)
+        .text_direction(*text_direction)
+        .soft_wrap(width_policy.soft_wrap() || *overflow == TextOverflow::Ellipsis)
+        .max_lines(*max_lines)
+        .overflow(*overflow)
+        .height_behavior(*height_behavior)
+        .strut(strut);
+    let mut layout = match spans {
+        Some(runs) => engine.layout_rich_with_options(text, runs, placeholders, options),
+        None => engine.layout_with_options(text, style, options),
     };
     let measured_width = match width_policy.basis() {
-        incular_text::TextWidthBasis::Parent => {
-            // A single untruncated line already reveals its intrinsic width.
-            // Wrapped or capped text needs the unbounded, uncapped widths.
-            if (width.is_some() && layout.lines.len() > 1)
-                || layout.retained_source_end() < text.len()
-            {
-                natural(&shape(None, true))
-            } else {
-                natural(&layout)
-            }
-        }
+        // The unbounded, uncapped width, also of wrapped or capped text.
+        incular_text::TextWidthBasis::Parent => layout.natural_width(),
         incular_text::TextWidthBasis::LongestLine => layout
             .lines
             .iter()

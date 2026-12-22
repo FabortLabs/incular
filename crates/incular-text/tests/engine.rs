@@ -175,6 +175,45 @@ fn rewrapping_a_shaped_paragraph_matches_a_fresh_layout() {
 }
 
 #[test]
+fn natural_width_is_the_unwrapped_width_of_wrapped_and_capped_text() {
+    let style = TextStyle::default();
+    let mut engine = TextEngine::new();
+    for text in [
+        "a label",
+        "words that wrap over several lines, with a trailing space ",
+        "a short line\nthen a longer one that wraps over several lines\n",
+        "\u{5d0}\u{5d1}\u{5d2} mixed with words that wrap over several lines",
+        "",
+    ] {
+        let unwrapped = TextEngine::new().layout(text, &style, None, TextAlign::Start);
+        let expected = unwrapped
+            .lines
+            .iter()
+            .map(|line| line.width)
+            .fold(0., f32::max);
+        for width in [120., 200., 120.] {
+            for overflow in [
+                TextOverflow::Visible,
+                TextOverflow::Clip,
+                TextOverflow::Ellipsis,
+            ] {
+                for max_lines in [None, Some(0), Some(1), Some(2)] {
+                    let options = TextLayoutOptions::new(Some(width), TextAlign::Center)
+                        .overflow(overflow)
+                        .max_lines(max_lines);
+                    let layout = engine.layout_with_options(text, &style, options);
+                    assert_eq!(
+                        layout.natural_width(),
+                        expected,
+                        "{text:?} {width} {overflow:?} {max_lines:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn width_dependent_layouts_are_not_reused_across_widths() {
     let mut engine = TextEngine::new();
     let style = TextStyle::default();

@@ -1114,18 +1114,11 @@ impl TextPainter {
             _ => 1.,
         };
         let (intrinsic, mut shaped, shaping_width) = if max_width.is_finite() {
-            let intrinsic = reusable.map_or_else(
-                || longest(&measure(engine, None, None)),
-                |last| last.max_intrinsic_width,
-            );
-            (
-                intrinsic,
-                measure(engine, Some(max_width), self.max_lines),
-                max_width,
-            )
+            let shaped = measure(engine, Some(max_width), self.max_lines);
+            (shaped.natural_width(), shaped, max_width)
         } else {
             let unbounded = measure(engine, None, None);
-            let intrinsic = longest(&unbounded);
+            let intrinsic = unbounded.natural_width();
             let shaped = if fraction != 0. && min_width.is_finite() && intrinsic > 0. {
                 // An unbounded measurement has no finite alignment target.
                 // Use its natural width for the actual paragraph positions,
@@ -1775,12 +1768,4 @@ impl TextEngine {
             None
         }
     }
-}
-
-fn longest(layout: &TextLayout) -> f32 {
-    layout
-        .lines
-        .iter()
-        .map(|line| line.width)
-        .fold(0., f32::max)
 }
