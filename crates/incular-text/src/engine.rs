@@ -2137,7 +2137,15 @@ impl TextEngine {
             .max_by_key(|(_, carried)| *carried)
     }
 
-    fn font_stack(style: &TextStyle) -> parley::FontFamily<'static> {
+    fn font_stack(style: &TextStyle) -> parley::FontFamily<'_> {
+        // Every shape resolves its families, and most styles name just one.
+        // Pass it as it is instead of writing a CSS list for Parley to parse
+        // back. A quote in a name keeps the list, which reads it its own way.
+        if style.fallback_families.is_empty()
+            && let Some(family) = parley_family(&style.family)
+        {
+            return parley::FontFamily::Single(family);
+        }
         let mut stack = String::new();
         push_family_name(&mut stack, &style.family);
         for family in style.fallback_families.iter() {
@@ -3027,7 +3035,7 @@ fn shaping_language(style: &TextStyle) -> Option<parley::style::Language> {
 
 /// The shaping properties of one style, applied to the whole paragraph or to
 /// one styled byte range.
-fn for_each_style_property(style: &TextStyle, mut push: impl FnMut(StyleProperty<'static, ()>)) {
+fn for_each_style_property<'a>(style: &'a TextStyle, mut push: impl FnMut(StyleProperty<'a, ()>)) {
     push(StyleProperty::FontFamily(TextEngine::font_stack(style)));
     push(StyleProperty::FontSize(style.size.max(0.0)));
     push(StyleProperty::FontWeight(ParleyFontWeight::new(
@@ -3045,12 +3053,12 @@ fn for_each_style_property(style: &TextStyle, mut push: impl FnMut(StyleProperty
     push(StyleProperty::WordSpacing(effective_word_spacing(style)));
     if let Some(settings) = &style.font_variations {
         push(StyleProperty::FontVariations(
-            parley::FontVariations::Source(Cow::Owned(settings.to_string())),
+            parley::FontVariations::Source(Cow::Borrowed(settings)),
         ));
     }
     if let Some(settings) = &style.font_features {
         push(StyleProperty::FontFeatures(parley::FontFeatures::Source(
-            Cow::Owned(settings.to_string()),
+            Cow::Borrowed(settings),
         )));
     }
     if let Some(line_height) = style.line_height
@@ -3324,6 +3332,21 @@ fn fitting_source_end(line: &TextLine, max_width: f32) -> usize {
     let mut logical = line.clusters.iter().collect::<Vec<_>>();
     logical.sort_unstable_by_key(|cluster| cluster.start);
     fit(logical, line.start, max_width)
+}
+
+/// The family as Parley reads it from [`push_family_name`]'s list entry, or
+/// `None` for a name whose quote would end that entry early.
+fn parley_family(family: &FontFamily) -> Option<parley::FontFamilyName<'_>> {
+    use parley::{FontFamilyName, GenericFamily};
+    Some(match family {
+        FontFamily::SansSerif => FontFamilyName::Generic(GenericFamily::SansSerif),
+        FontFamily::Serif => FontFamilyName::Generic(GenericFamily::Serif),
+        FontFamily::Monospace => FontFamilyName::Generic(GenericFamily::Monospace),
+        FontFamily::Cursive => FontFamilyName::Generic(GenericFamily::Cursive),
+        FontFamily::SystemUi => FontFamilyName::Generic(GenericFamily::SystemUi),
+        FontFamily::Named(name) if name.contains('\'') => return None,
+        FontFamily::Named(name) => FontFamilyName::named(name),
+    })
 }
 
 fn push_family_name(out: &mut String, family: &FontFamily) {
