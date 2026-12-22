@@ -2,6 +2,8 @@
 //!
 //! Public authoring should normally enter through concrete descriptors; crate-private constructors here are the lowering boundary into `WidgetKind`.
 
+use std::mem::ManuallyDrop;
+
 use super::super::*;
 use super::{Widget, WidgetAllocation, WidgetChildren, WidgetNode};
 use crate::tree::specs::{
@@ -11,7 +13,7 @@ use crate::tree::specs::{
 impl Widget {
     fn from_node(node: WidgetNode) -> Self {
         Self {
-            node: Some(Rc::new(WidgetAllocation {
+            node: ManuallyDrop::new(Rc::new(WidgetAllocation {
                 node,
                 validation: Cell::new(0),
                 widget_type: Cell::new(None),
@@ -59,14 +61,12 @@ impl Widget {
 
     #[cfg(feature = "devtools")]
     pub(crate) fn inspector_source(&self) -> Option<&'static std::panic::Location<'static>> {
-        self.node.as_ref()?.inspector_source
+        self.node.inspector_source
     }
 
     #[cfg(feature = "devtools")]
     pub(crate) fn inspector_source_is_framework(&self) -> bool {
-        self.node
-            .as_ref()
-            .is_some_and(|node| node.inspector_source_is_framework)
+        self.node.inspector_source_is_framework
     }
 
     #[cfg(feature = "devtools")]
@@ -77,7 +77,7 @@ impl Widget {
     ) {
         if self.inspector_source() != location || self.inspector_source_is_framework() != framework
         {
-            let node = Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"));
+            let node = Rc::make_mut(&mut self.node);
             node.inspector_source = location;
             node.inspector_source_is_framework = framework;
         }
@@ -86,16 +86,12 @@ impl Widget {
     /// Returns the immutable descriptor node backing this handle.
     #[must_use]
     pub(crate) fn node(&self) -> &WidgetNode {
-        &self
-            .node
-            .as_deref()
-            .expect("live widget descriptor handle")
-            .node
+        &self.node.node
     }
 
     #[must_use]
     pub(crate) fn node_mut(&mut self) -> &mut WidgetNode {
-        let allocation = Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"));
+        let allocation = Rc::make_mut(&mut self.node);
         // This also covers mutation while uniquely owned: Rc::make_mut need
         // not clone, but changing keys, kind or children invalidates validation.
         allocation.validation.set(0);
@@ -108,21 +104,13 @@ impl Widget {
     /// Ambient direction only relaxes checks, so success without one also
     /// covers validation beneath a scope.
     pub(in crate::tree) fn validation_cached(&self, has_direction: bool) -> bool {
-        let validation = &self
-            .node
-            .as_ref()
-            .expect("live widget descriptor handle")
-            .validation;
+        let validation = &self.node.validation;
         let accepted = if has_direction { 0b11 } else { 0b01 };
         validation.get() & accepted != 0
     }
 
     pub(in crate::tree) fn cache_validation(&self, has_direction: bool) {
-        let validation = &self
-            .node
-            .as_ref()
-            .expect("live widget descriptor handle")
-            .validation;
+        let validation = &self.node.validation;
         validation.set(validation.get() | (1 << u8::from(has_direction)));
     }
 
@@ -134,7 +122,7 @@ impl Widget {
     /// and widget type compatibility.
     #[must_use]
     pub(crate) fn ptr_eq(&self, other: &Self) -> bool {
-        crate::util::same_rc(&self.node, &other.node)
+        Rc::ptr_eq(&self.node, &other.node)
     }
 
     /// Whether an update can retain this descriptor without walking below
@@ -249,9 +237,6 @@ impl Widget {
         mut self,
         quality: Option<incular_rendering::FilterQuality>,
     ) -> Self {
-        if self.node.is_none() {
-            return self;
-        }
         match self.kind_mut() {
             WidgetKind::Transform { filter_quality, .. }
             | WidgetKind::Scale { filter_quality, .. }
@@ -268,7 +253,6 @@ impl Widget {
         enabled: bool,
     ) -> Self {
         if (pivot.is_some() || !enabled)
-            && self.node.is_some()
             && let WidgetKind::Transform {
                 alignment,
                 transform_hit_tests,
@@ -2752,29 +2736,21 @@ impl Widget {
         self.type_().name()
     }
     pub(crate) fn with_container_diagnostic_identity(mut self) -> Self {
-        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle")).is_container =
-            true;
+        Rc::make_mut(&mut self.node).is_container = true;
         self
     }
 
     pub(super) fn is_container_descriptor(&self) -> bool {
-        self.node
-            .as_ref()
-            .expect("live widget descriptor handle")
-            .is_container
+        self.node.is_container
     }
 
     pub(crate) fn with_raw_keyboard_listener(mut self) -> Self {
-        Rc::make_mut(self.node.as_mut().expect("live widget descriptor handle"))
-            .is_raw_keyboard_listener = true;
+        Rc::make_mut(&mut self.node).is_raw_keyboard_listener = true;
         self
     }
 
     pub(in crate::tree) fn is_raw_keyboard_listener(&self) -> bool {
-        self.node
-            .as_ref()
-            .expect("live widget descriptor handle")
-            .is_raw_keyboard_listener
+        self.node.is_raw_keyboard_listener
     }
 
     /// Name of the public descriptor used in ancestor-query diagnostics.
@@ -2810,11 +2786,7 @@ impl Widget {
                 || self.autofill_action().is_some() == other.autofill_action().is_some())
     }
     pub(in crate::tree) fn type_(&self) -> WidgetType {
-        let cache = &self
-            .node
-            .as_ref()
-            .expect("live widget descriptor handle")
-            .widget_type;
+        let cache = &self.node.widget_type;
         cache.get().unwrap_or_else(|| {
             let widget_type = self.kind().structure().widget_type;
             cache.set(Some(widget_type));

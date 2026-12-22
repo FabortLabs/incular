@@ -2,6 +2,8 @@
 //!
 //! This module owns the immutable widget description consumed by the retained tree.
 
+use std::mem::ManuallyDrop;
+
 use super::*;
 
 mod constructors;
@@ -61,7 +63,9 @@ struct WidgetAllocation {
 /// distinct descriptors structurally. Clones therefore compare equal even if
 /// a configuration value is non-reflexive (for example, a floating-point NaN).
 pub struct Widget {
-    node: Option<Rc<WidgetAllocation>>,
+    /// Always live until the handle drops. An `Option` here would take the
+    /// null pointer, which lets `Option<Widget>` stay one word.
+    node: ManuallyDrop<Rc<WidgetAllocation>>,
 }
 
 impl Clone for Widget {
@@ -89,10 +93,10 @@ thread_local! {
 impl Drop for Widget {
     #[inline]
     fn drop(&mut self) {
+        // SAFETY: the handle is dropping, so nothing reads its node again.
+        let node = unsafe { ManuallyDrop::take(&mut self.node) };
         // Most handles are clones, and dropping one only lowers the count.
-        if let Some(node) = self.node.take()
-            && Rc::strong_count(&node) == 1
-        {
+        if Rc::strong_count(&node) == 1 {
             release(node);
         }
     }
