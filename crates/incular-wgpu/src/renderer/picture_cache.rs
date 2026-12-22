@@ -57,8 +57,6 @@ pub(super) struct PictureCapture {
 #[derive(Default)]
 pub(super) struct PictureBatches {
     kept: incular_core::fast_hash::FastHashMap<PictureKey, KeptPicture>,
-    /// Batches of the picture being lowered, reused across lowerings.
-    scratch: Vec<DrawBatch>,
     pub(super) capture: Option<PictureCapture>,
     swept: u64,
     bytes: u64,
@@ -107,7 +105,6 @@ impl PictureBatches {
     pub(super) fn trim(&mut self, last: u64) {
         self.kept.retain(|_, kept| kept.used >= last);
         self.bytes = self.kept.values().map(KeptPicture::bytes).sum();
-        self.scratch = Vec::new();
     }
 }
 
@@ -376,33 +373,42 @@ impl WgpuRenderer {
         if !worth_keeping(picture.commands()) {
             return Ok(false);
         }
-        let mut scratch = std::mem::take(&mut self.picture_batches.scratch);
-        scratch.clear();
+        let mut lowered_batches = crate::batch_vecs::batch_list();
         let skipped = self.counters.glyphs_skipped;
         self.picture_batches.capture = Some(PictureCapture::default());
-        let lowered =
-            self.lower_commands_into(picture.commands(), scale, transform, clip, &mut scratch);
+        let lowered = self.lower_commands_into(
+            picture.commands(),
+            scale,
+            transform,
+            clip,
+            &mut lowered_batches,
+        );
         let capture = self
             .picture_batches
             .capture
             .take()
             .expect("picture capture");
         if let Err(error) = lowered {
-            self.picture_batches.scratch = scratch;
+            crate::batch_vecs::recycle(lowered_batches);
             return Err(error);
         }
-        replay(batches, &scratch, scale, self.table_pipeline.is_some());
+        replay(
+            batches,
+            &lowered_batches,
+            scale,
+            self.table_pipeline.is_some(),
+        );
         // A glyph the full atlas could not place is missing from these
         // batches; lowering again next frame may place it.
-        let pages = (replayable(&scratch) && self.counters.glyphs_skipped == skipped)
-            .then(|| self.glyph_pages(&scratch))
+        let pages = (replayable(&lowered_batches) && self.counters.glyphs_skipped == skipped)
+            .then(|| self.glyph_pages(&lowered_batches))
             .flatten();
         if let Some(pages) = pages
             && self.picture_batches.kept.len() < MAX_PICTURES
         {
             let kept = KeptPicture {
                 _picture: picture.clone(),
-                batches: scratch.clone(),
+                batches: lowered_batches.clone(),
                 pages,
                 images: capture.images,
                 reach: capture.reach,
@@ -416,7 +422,9 @@ impl WgpuRenderer {
             self.picture_batches.kept.clear();
             self.picture_batches.bytes = 0;
         }
-        self.picture_batches.scratch = scratch;
+        // The kept copy owns exact-size vectors; the frame's next batches
+        // take these back instead of allocating their own.
+        crate::batch_vecs::recycle(lowered_batches);
         Ok(true)
     }
 
