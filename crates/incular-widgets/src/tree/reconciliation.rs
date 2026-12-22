@@ -787,21 +787,17 @@ impl WidgetTree {
         DependencyContext,
         Option<Box<IndexedVisibilityBinding>>,
     ) {
-        self.inherited_contexts_for_consumers(
-            parent,
-            boundary,
-            scope,
-            (ConsumerId::new(), ConsumerId::new()),
-            false,
-        )
+        self.inherited_contexts_for_consumers(parent, boundary, scope, None, false)
     }
 
+    /// `current` are the element's own contexts if it has them already.
+    /// Their consumers then move to the new place.
     fn inherited_contexts_for_consumers(
         &self,
         parent: Option<ElementId>,
         boundary: bool,
         scope: Option<&InheritedScopeValue>,
-        (build_consumer, render_consumer): (ConsumerId, ConsumerId),
+        current: Option<(&DependencyContext, &DependencyContext)>,
         stack_visible: bool,
     ) -> (
         DependencyContext,
@@ -818,20 +814,21 @@ impl WidgetTree {
                     )
                 },
             );
-        let mut build = if boundary {
-            let context = parent_build.boundary_for_consumer(build_consumer);
+        let place = |parent: &DependencyContext, current: Option<&DependencyContext>| match (
+            boundary, current,
+        ) {
+            (true, None) => parent.boundary_for_consumer(),
+            (true, Some(current)) => current.moved_to(&parent.boundary_for_consumer()),
+            (false, None) => parent.for_related_consumer(),
+            (false, Some(current)) => current.moved_to(parent),
+        };
+        let mut build = place(&parent_build, current.map(|(build, _)| build));
+        let mut render = place(&parent_render, current.map(|(_, render)| render));
+        if boundary {
             // Framework parent-data work stays local to this retained tree
             // even if the application resets its inherited values here.
-            context.insert(self.automatic_keep_alives.clone());
-            context
-        } else {
-            parent_build.for_related_consumer(build_consumer)
-        };
-        let mut render = if boundary {
-            parent_render.boundary_for_consumer(render_consumer)
-        } else {
-            parent_render.for_related_consumer(render_consumer)
-        };
+            build.insert(self.automatic_keep_alives.clone());
+        }
         // Positions bind to the grid's scope, and descendants inherit that
         // same scope. A disabled grid shadows the ambient restoration bucket
         // without needing an extra element or render wrapper in each cell.
@@ -930,8 +927,6 @@ impl WidgetTree {
             let parent = element.parent;
             let boundary = element.environment_boundary;
             let scope = element.environment_override.as_deref().cloned();
-            let build_consumer = element.build_context.consumer_id();
-            let render_consumer = element.render_context.consumer_id();
             let old_build = element.build_context.clone();
             let old_render = element.render_context.clone();
             let had_inherited_build_dependencies = old_build.dependency_count() != 0;
@@ -958,7 +953,7 @@ impl WidgetTree {
                     parent,
                     boundary,
                     scope.as_ref(),
-                    (build_consumer, render_consumer),
+                    Some((&old_build, &old_render)),
                     indexed_visible,
                 );
             let old_implicit = element
@@ -967,7 +962,10 @@ impl WidgetTree {
                 .and_then(|aux| aux.implicit_keep_alive.as_ref());
             let wants_implicit = widget.has_implicit_keep_alive_scope();
             let new_implicit = (wants_implicit && old_implicit.is_none()).then(|| {
-                ImplicitAutomaticKeepAlive::new(&self.automatic_keep_alives, build_consumer)
+                ImplicitAutomaticKeepAlive::new(
+                    &self.automatic_keep_alives,
+                    old_build.consumer_id(),
+                )
             });
             if wants_implicit && let Some(scope) = old_implicit.or(new_implicit.as_ref()) {
                 build_context = scope.inherit(&build_context);
@@ -993,8 +991,7 @@ impl WidgetTree {
                     effect.pending |= effect.context.dependency_count() != 0;
                     dependency_effect_pending = effect.pending;
                     effect.context.clear_dependencies();
-                    effect.context =
-                        build_context.for_related_consumer(effect.context.consumer_id());
+                    effect.context = effect.context.moved_to(&build_context);
                 }
                 element.build_context = build_context;
                 element.render_context = render_context;
@@ -1216,8 +1213,7 @@ impl WidgetTree {
 
     pub(super) fn apply_automatic_keep_alive_changes(&mut self) {
         for (consumer, keep_alive) in self.automatic_keep_alives.take() {
-            let Some(&(id, InheritedDependencyKind::Build)) =
-                self.inherited_consumers.get(&consumer)
+            let Some((id, InheritedDependencyKind::Build)) = self.inherited_consumer(consumer)
             else {
                 continue;
             };
@@ -1491,14 +1487,10 @@ impl WidgetTree {
         self.register_global_key(id, &widget);
         self.retrack(id);
         self.sync_custom_painter_repaint(RenderObjectId(render));
-        self.inherited_consumers.insert(
-            build_context.consumer_id(),
-            (id, InheritedDependencyKind::Build),
-        );
-        self.inherited_consumers.insert(
-            render_context.consumer_id(),
-            (id, InheritedDependencyKind::Render),
-        );
+        self.inherited_consumers
+            .insert(build_context.consumer_id(), id);
+        self.inherited_consumers
+            .insert(render_context.consumer_id(), id);
         if let WidgetKind::SelectionListener { notifier, .. } = widget.kind() {
             notifier.register();
         }
@@ -1598,9 +1590,7 @@ impl WidgetTree {
         let dirty = self.dependency_root.take_dirty_consumers_where(|consumer| {
             self.inherited_consumers
                 .get(&consumer)
-                .is_some_and(|&(target, _)| {
-                    target != owner && self.is_inclusive_ancestor(owner, target)
-                })
+                .is_some_and(|&target| target != owner && self.is_inclusive_ancestor(owner, target))
         });
         self.apply_dirty_consumers(dirty);
     }
@@ -1612,8 +1602,7 @@ impl WidgetTree {
             return;
         }
         let dirty = self.dependency_root.take_dirty_consumers_where(|consumer| {
-            let Some(&(id, InheritedDependencyKind::Render)) =
-                self.inherited_consumers.get(&consumer)
+            let Some((id, InheritedDependencyKind::Render)) = self.inherited_consumer(consumer)
             else {
                 return false;
             };
@@ -1632,9 +1621,26 @@ impl WidgetTree {
         self.apply_dirty_consumers(dirty);
     }
 
+    /// The live element `consumer` reads for, and which of its consumers it is.
+    fn inherited_consumer(
+        &self,
+        consumer: ConsumerId,
+    ) -> Option<(ElementId, InheritedDependencyKind)> {
+        let id = *self.inherited_consumers.get(&consumer)?;
+        let element = self.elements.get(id.0)?;
+        let kind = if consumer == element.build_context.consumer_id() {
+            InheritedDependencyKind::Build
+        } else if consumer == element.render_context.consumer_id() {
+            InheritedDependencyKind::Render
+        } else {
+            InheritedDependencyKind::Effect
+        };
+        Some((id, kind))
+    }
+
     fn apply_dirty_consumers(&mut self, dirty: Vec<ConsumerId>) {
         for consumer in dirty {
-            let Some(&(id, kind)) = self.inherited_consumers.get(&consumer) else {
+            let Some((id, kind)) = self.inherited_consumer(consumer) else {
                 continue;
             };
             let Some(element) = self.elements.get(id.0) else {
@@ -4134,11 +4140,10 @@ impl WidgetTree {
             .auxiliary_state_mut()
             .dependency_effect
             .get_or_insert_with(|| {
-                let consumer = ConsumerId::new();
-                self.inherited_consumers
-                    .insert(consumer, (id, InheritedDependencyKind::Effect));
+                let context = build.for_related_consumer();
+                self.inherited_consumers.insert(context.consumer_id(), id);
                 Box::new(DependencyEffectState {
-                    context: build.for_related_consumer(consumer),
+                    context,
                     pending: true,
                 })
             });

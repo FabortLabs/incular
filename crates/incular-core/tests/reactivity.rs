@@ -159,7 +159,7 @@ fn inherited_chain_stops_at_first_rejection_but_retains_providers_already_seen()
     struct Visible(bool);
     let outer = BuildContext::new().provide(Visible(true));
     let inner = outer.provide(Visible(false));
-    let reader = inner.for_related_consumer(incular_core::ConsumerId::new());
+    let reader = inner.for_related_consumer();
     let read = || reader.build(|context| context.all_retained_inherited::<Visible>(|v| v.0));
 
     assert!(!read());
@@ -188,9 +188,7 @@ fn inherited_chain_stops_at_first_rejection_but_retains_providers_already_seen()
 fn default_inherited_read_tracks_a_provider_appearing_at_the_root() {
     struct Visible(bool);
     let root = BuildContext::new();
-    let child = root
-        .child()
-        .for_related_consumer(incular_core::ConsumerId::new());
+    let child = root.child().for_related_consumer();
     let read = || child.build(|context| context.all_retained_inherited::<Visible>(|flag| flag.0));
 
     assert!(read(), "no provider is the neutral default");
@@ -213,7 +211,7 @@ fn inherited_projection_ignores_gate_handoffs_and_clears_all_subscriptions() {
     struct Enabled(bool);
     let outer = BuildContext::new().provide(Enabled(true));
     let inner = outer.provide(Enabled(false));
-    let reader = inner.for_related_consumer(incular_core::ConsumerId::new());
+    let reader = inner.for_related_consumer();
     let read = || reader.build(|ctx| ctx.all_inherited_filtered::<Enabled, _>(|g| g.0));
 
     assert!(!read());
@@ -258,7 +256,7 @@ fn retained_inherited_source_stays_subscribed_across_build_and_detaches_on_clear
 #[test]
 fn a_scoped_dirty_drain_leaves_other_consumers_queued() {
     let root = BuildContext::new();
-    let matching = root.for_related_consumer(incular_core::ConsumerId::new());
+    let matching = root.for_related_consumer();
     let source = DependencySource::default();
     root.build(|_| source.track());
     matching.build(|_| source.track());
@@ -298,10 +296,8 @@ fn untracked_reads_skip_the_enclosing_collector_until_the_guard_drops() {
 
 #[test]
 fn active_guard_keeps_only_its_consumer_alive_after_context_drop() {
-    use incular_core::ConsumerId;
-
     let build = BuildContext::new();
-    let render = build.for_related_consumer(ConsumerId::new());
+    let render = build.for_related_consumer();
     let build_input = DependencySource::default();
     let render_input = DependencySource::default();
     render.build(|_| render_input.track());

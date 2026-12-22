@@ -162,20 +162,14 @@ pub(crate) struct TrackerInner {
     source_keys: RefCell<FastHashMap<u64, DependencyKey>>,
     dirty: RefCell<FastHashSet<ConsumerId>>,
     on_first_dirty: OnceCell<Box<dyn Fn()>>,
-    owners: RefCell<FastHashMap<ConsumerId, Weak<ConsumerOwner>>>,
 }
 impl TrackerInner {
-    fn owner(self: &Rc<Self>, consumer: ConsumerId) -> Rc<ConsumerOwner> {
-        let mut owners = self.owners.borrow_mut();
-        if let Some(owner) = owners.get(&consumer).and_then(Weak::upgrade) {
-            return owner;
-        }
-        let owner = Rc::new(ConsumerOwner {
+    /// Creates a consumer that lives as long as a context for it.
+    fn new_consumer(self: &Rc<Self>) -> Rc<ConsumerOwner> {
+        Rc::new(ConsumerOwner {
             tracker: Rc::downgrade(self),
-            consumer,
-        });
-        owners.insert(consumer, Rc::downgrade(&owner));
-        owner
+            id: ConsumerId::new(),
+        })
     }
 
     fn environment_source(&self, dependency: DependencyKey) -> DependencySource {
@@ -512,15 +506,16 @@ impl TrackerInner {
     }
 }
 
+/// One consumer, shared by every context for it. Dropping the last of them
+/// ends its subscriptions.
 struct ConsumerOwner {
     tracker: Weak<TrackerInner>,
-    consumer: ConsumerId,
+    id: ConsumerId,
 }
 impl Drop for ConsumerOwner {
     fn drop(&mut self) {
         if let Some(tracker) = self.tracker.upgrade() {
-            tracker.clear(self.consumer);
-            tracker.owners.borrow_mut().remove(&self.consumer);
+            tracker.clear(self.id);
         }
     }
 }
@@ -623,18 +618,17 @@ thread_local! {
 }
 
 /// A scoped build context. Cloning a context keeps the same consumer identity;
-/// [`BuildContext::for_consumer`] creates a distinct dependency owner.
+/// [`BuildContext::for_related_consumer`] creates a distinct one.
 #[derive(Clone)]
 pub struct BuildContext {
-    _owner: Rc<ConsumerOwner>,
+    consumer: Rc<ConsumerOwner>,
     environment: Rc<Environment>,
-    consumer: ConsumerId,
 }
 
 impl fmt::Debug for BuildContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BuildContext")
-            .field("consumer", &self.consumer)
+            .field("consumer", &self.consumer.id)
             .field("dependency_count", &self.dependency_count())
             .field("dirty", &self.is_dirty())
             .finish()
@@ -655,28 +649,35 @@ impl BuildContext {
     /// Creates an empty root context with a fresh dependency consumer.
     #[must_use]
     pub fn new() -> Self {
-        Self::for_consumer(ConsumerId::new())
-    }
-
-    /// Creates an empty root context for a caller-owned consumer identity.
-    #[must_use]
-    pub fn for_consumer(consumer: ConsumerId) -> Self {
         let tracker = Rc::new(TrackerInner::default());
         Self {
-            _owner: tracker.owner(consumer),
+            consumer: tracker.new_consumer(),
             environment: Environment::root(tracker),
-            consumer,
         }
     }
 
-    /// Creates another dependency owner that observes the same retained
+    /// Creates another dependency consumer that observes the same retained
     /// inherited environment and shares this context's dependency tracker.
     #[must_use]
-    pub fn for_related_consumer(&self, consumer: ConsumerId) -> Self {
+    pub fn for_related_consumer(&self) -> Self {
         Self {
-            _owner: self.tracker().owner(consumer),
+            consumer: self.tracker().new_consumer(),
             environment: self.environment.clone(),
-            consumer,
+        }
+    }
+
+    /// Keeps this context's consumer and its subscriptions, but looks up
+    /// inherited values where `place` does. Both contexts must come from the
+    /// same root.
+    #[must_use]
+    pub fn moved_to(&self, place: &Self) -> Self {
+        debug_assert!(
+            Rc::ptr_eq(self.tracker(), place.tracker()),
+            "a consumer stays with its dependency tracker"
+        );
+        Self {
+            consumer: self.consumer.clone(),
+            environment: place.environment.clone(),
         }
     }
 
@@ -691,18 +692,17 @@ impl BuildContext {
     /// Values above this point are not visible, while dependency invalidation
     /// remains in the same retained-tree tracker.
     #[must_use]
-    pub fn boundary_for_consumer(&self, consumer: ConsumerId) -> Self {
+    pub fn boundary_for_consumer(&self) -> Self {
         Self {
-            _owner: self.tracker().owner(consumer),
+            consumer: self.tracker().new_consumer(),
             environment: Environment::root(self.tracker().clone()),
-            consumer,
         }
     }
 
     /// Returns the identity used for dependency invalidation.
     #[must_use]
-    pub const fn consumer_id(&self) -> ConsumerId {
-        self.consumer
+    pub fn consumer_id(&self) -> ConsumerId {
+        self.consumer.id
     }
 
     /// Creates a child environment. Values in the child shadow values in its
@@ -710,9 +710,8 @@ impl BuildContext {
     #[must_use]
     pub fn child(&self) -> Self {
         Self {
-            _owner: self._owner.clone(),
+            consumer: self.consumer.clone(),
             environment: Environment::child(&self.environment),
-            consumer: self.consumer,
         }
     }
 
@@ -931,7 +930,7 @@ impl BuildContext {
             type_id,
         };
         with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
-            .unwrap_or_else(|| self.tracker().record(self.consumer, key));
+            .unwrap_or_else(|| self.tracker().record(self.consumer.id, key));
     }
 
     /// Tests a subscription to one exact, typed environment provider without
@@ -944,7 +943,7 @@ impl BuildContext {
             type_id: TypeId::of::<T>(),
         };
         with_active_scope(|scope| scope.tracker.observes_environment(scope.consumer, key))
-            .unwrap_or_else(|| self.tracker().observes_environment(self.consumer, key))
+            .unwrap_or_else(|| self.tracker().observes_environment(self.consumer.id, key))
     }
 
     /// Inspects one retained consumer's subscription to a provider's local
@@ -954,7 +953,7 @@ impl BuildContext {
     pub fn observes_local_provider(&self, provider: &Self, type_id: TypeId) -> bool {
         Rc::ptr_eq(self.tracker(), provider.tracker())
             && self.tracker().observes_environment(
-                self.consumer,
+                self.consumer.id,
                 DependencyKey::Environment {
                     environment: provider.environment.id,
                     type_id,
@@ -1009,7 +1008,7 @@ impl BuildContext {
                         type_id,
                     };
                     with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
-                        .unwrap_or_else(|| self.tracker().record(self.consumer, key));
+                        .unwrap_or_else(|| self.tracker().record(self.consumer.id, key));
                 };
                 if !visit(&value, &track) {
                     return;
@@ -1023,7 +1022,7 @@ impl BuildContext {
     #[doc(hidden)]
     #[must_use]
     pub fn inherited_dependency_consumer(&self) -> ConsumerId {
-        with_active_scope(|scope| scope.consumer).unwrap_or(self.consumer)
+        with_active_scope(|scope| scope.consumer).unwrap_or(self.consumer.id)
     }
 
     /// Observes a provider-owned dependency until this consumer leaves its
@@ -1033,7 +1032,7 @@ impl BuildContext {
         with_active_scope(|scope| {
             scope.tracker.pin_source(scope.consumer, source);
         })
-        .unwrap_or_else(|| self.tracker().pin_source(self.consumer, source));
+        .unwrap_or_else(|| self.tracker().pin_source(self.consumer.id, source));
     }
 
     /// Observes inherited values from nearest to farthest until the predicate
@@ -1053,7 +1052,7 @@ impl BuildContext {
                 type_id,
             };
             with_active_scope(|scope| scope.tracker.retain_inherited(scope.consumer, key))
-                .unwrap_or_else(|| self.tracker().retain_inherited(self.consumer, key));
+                .unwrap_or_else(|| self.tracker().retain_inherited(self.consumer.id, key));
         };
         while let Some(environment) = current {
             outermost = environment;
@@ -1131,7 +1130,7 @@ impl BuildContext {
             )
         };
         with_active_scope(|scope| observe(&scope.tracker, scope.consumer))
-            .unwrap_or_else(|| observe(self.tracker(), self.consumer));
+            .unwrap_or_else(|| observe(self.tracker(), self.consumer.id));
         initial
     }
 
@@ -1148,14 +1147,14 @@ impl BuildContext {
         ACTIVE_SCOPES.with(|scopes| {
             scopes.borrow_mut().push(ActiveScope {
                 tracker: self.tracker().clone(),
-                consumer: self.consumer,
+                consumer: self.consumer.id,
             });
         });
         ContextGuard {
             active: true,
-            _owner: self._owner.clone(),
+            _consumer: self.consumer.clone(),
             _read_only: crate::reactivity::ReadOnlyGuard::enter(),
-            _tracking: TrackingGuard::enter_context(self.tracker().clone(), self.consumer),
+            _tracking: TrackingGuard::enter_context(self.tracker().clone(), self.consumer.id),
         }
     }
 
@@ -1168,7 +1167,7 @@ impl BuildContext {
     /// Clears old dependencies, enters the build scope, and invokes the
     /// callback. This is the normal runtime integration point.
     pub fn build<R>(&self, callback: impl FnOnce(&BuildContext) -> R) -> R {
-        let _collection = self.tracker().recollect(self.consumer);
+        let _collection = self.tracker().recollect(self.consumer.id);
         let _guard = self.enter();
         callback(self)
     }
@@ -1176,7 +1175,7 @@ impl BuildContext {
     /// Runs a closure in a fresh dependency collection. Use [`BuildContext::build`]
     /// when the callback needs the context as an argument.
     pub fn run<R>(&self, callback: impl FnOnce() -> R) -> R {
-        let _collection = self.tracker().recollect(self.consumer);
+        let _collection = self.tracker().recollect(self.consumer.id);
         let _guard = self.enter();
         callback()
     }
@@ -1187,22 +1186,22 @@ impl BuildContext {
     }
 
     pub fn clear_dependencies(&self) {
-        self.tracker().clear(self.consumer);
+        self.tracker().clear(self.consumer.id);
     }
 
     #[must_use]
     pub fn dependency_count(&self) -> usize {
-        self.tracker().dependency_count(self.consumer)
+        self.tracker().dependency_count(self.consumer.id)
     }
 
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.tracker().is_dirty(self.consumer)
+        self.tracker().is_dirty(self.consumer.id)
     }
 
     /// Takes and clears this consumer's invalidation bit.
     pub fn take_dirty(&self) -> bool {
-        self.tracker().take_dirty(self.consumer)
+        self.tracker().take_dirty(self.consumer.id)
     }
 
     /// Registers the retained host's optional notification before mounting
@@ -1259,7 +1258,7 @@ impl BuildContext {
 /// Restores the previous active build scope when dropped.
 pub struct ContextGuard {
     active: bool,
-    _owner: Rc<ConsumerOwner>,
+    _consumer: Rc<ConsumerOwner>,
     _tracking: TrackingGuard,
     _read_only: crate::reactivity::ReadOnlyGuard,
 }

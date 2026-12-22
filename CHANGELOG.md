@@ -5,6 +5,14 @@ a version and date when publishing.
 
 ## Unreleased
 
+- **Breaking (`incular-core`):** a dependency consumer now lives in its
+  `BuildContext` instead of a registry, which saves memory for every
+  element. `BuildContext::for_related_consumer` and
+  `boundary_for_consumer` no longer take a `ConsumerId` and always create a
+  new consumer. To move an existing consumer to another place in the tree,
+  use `context.moved_to(&place)`. `BuildContext::for_consumer` is gone; use
+  `BuildContext::new`.
+
 - Repainting a label or other picture in a window that also holds a scrolled
   list or a moving layer now updates only that picture instead of walking the
   scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.

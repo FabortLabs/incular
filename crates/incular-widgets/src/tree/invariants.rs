@@ -926,7 +926,7 @@ impl WidgetTree {
                 }
             }
         }
-        for (element, _) in self.inherited_consumers.values() {
+        for element in self.inherited_consumers.values() {
             if !live(element) {
                 return Err(Self::invariant_error(
                     InvariantCategory::Interaction,
