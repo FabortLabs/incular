@@ -5896,7 +5896,7 @@ impl WidgetTree {
         &self,
         parent: Option<ElementId>,
         descriptor: Option<&Widget>,
-        widgets: impl IntoIterator<Item = &'a Widget>,
+        widgets: impl IntoIterator<Item = &'a Widget, IntoIter: Clone>,
     ) -> Result<(), TreeError> {
         let Some(key) = super::global_keys::first_duplicate_widget_key(widgets) else {
             return Ok(());

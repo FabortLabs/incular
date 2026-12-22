@@ -649,9 +649,21 @@ pub(super) fn sibling_parent_description(parent: &Widget) -> Box<str> {
     description.into_boxed_str()
 }
 
+/// Whether the siblings that have keys number them in rising order, as a list
+/// keyed by index or by database id does. No key can repeat then.
+fn keys_rise<'a>(widgets: impl Iterator<Item = &'a Widget>) -> bool {
+    let mut last = None;
+    widgets.filter_map(Widget::key).all(|key| {
+        let Key::Value(value) = key else {
+            return false;
+        };
+        last.replace(*value).is_none_or(|last| last < *value)
+    })
+}
+
 /// Finds the first duplicate non-null key in one sibling list.
 pub(super) fn first_duplicate_widget_key<'a>(
-    widgets: impl IntoIterator<Item = &'a Widget>,
+    widgets: impl IntoIterator<Item = &'a Widget, IntoIter: Clone>,
 ) -> Option<&'a Key> {
     // Small child lists compare keys from an inline buffer; only larger
     // lists pay for a hash set. Every rebuild of a keyed list runs this, so
@@ -661,7 +673,7 @@ pub(super) fn first_duplicate_widget_key<'a>(
     const INLINE: usize = 8;
     let widgets = widgets.into_iter();
     let (siblings, most) = widgets.size_hint();
-    if most.is_some_and(|most| most < 2) {
+    if most.is_some_and(|most| most < 2) || keys_rise(widgets.clone()) {
         return None;
     }
     let mut inline: [Option<&Key>; INLINE] = [None; INLINE];
@@ -703,9 +715,11 @@ pub fn debug_children_have_duplicate_keys<'a>(
     children: impl IntoIterator<Item = &'a Widget>,
     message: Option<&str>,
 ) -> Result<bool, incular_core::FlutterError> {
-    if cfg!(debug_assertions)
-        && let Some(key) = first_duplicate_widget_key(children)
-    {
+    if !cfg!(debug_assertions) {
+        return Ok(false);
+    }
+    let children: Vec<&Widget> = children.into_iter().collect();
+    if let Some(key) = first_duplicate_widget_key(children.iter().copied()) {
         let parent = sibling_parent_description(parent);
         let message = match message {
             Some(message) => format!(
@@ -727,9 +741,11 @@ pub fn debug_children_have_duplicate_keys<'a>(
 pub fn debug_items_have_duplicate_keys<'a>(
     items: impl IntoIterator<Item = &'a Widget>,
 ) -> Result<bool, incular_core::FlutterError> {
-    if cfg!(debug_assertions)
-        && let Some(key) = first_duplicate_widget_key(items)
-    {
+    if !cfg!(debug_assertions) {
+        return Ok(false);
+    }
+    let items: Vec<&Widget> = items.into_iter().collect();
+    if let Some(key) = first_duplicate_widget_key(items.iter().copied()) {
         return Err(incular_core::FlutterError::new(format!(
             "Duplicate key found: {}.",
             key_description(key)

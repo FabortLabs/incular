@@ -82,3 +82,28 @@ fn duplicate_items_ignore_unkeyed_widgets_and_keep_the_first_duplicate_in_iterat
     tree.layout(Constraints::tight(Size::new(20., 20.)))
         .unwrap();
 }
+
+#[test]
+fn numeric_keys_are_checked_whatever_their_order() {
+    // Long enough that the check also leaves its inline buffer.
+    let list = |keys: &[u64]| -> Vec<Widget> {
+        keys.iter()
+            .flat_map(|key| [box_(None), box_(None).with_key(*key)])
+            .collect()
+    };
+    let rising: Vec<u64> = (0..20).map(|key| key * 3).collect();
+    let falling: Vec<u64> = rising.iter().rev().copied().collect();
+    for keys in [&rising, &falling] {
+        assert!(!debug_items_have_duplicate_keys(&list(keys)).unwrap());
+        for (at, repeated) in [(19, 18), (19, 0), (1, 0), (10, 4)] {
+            let mut keys = keys.clone();
+            keys[at] = keys[repeated];
+            assert_eq!(
+                debug_items_have_duplicate_keys(&list(&keys))
+                    .unwrap_err()
+                    .to_string(),
+                format!("Duplicate key found: [<{}>].", keys[at]),
+            );
+        }
+    }
+}

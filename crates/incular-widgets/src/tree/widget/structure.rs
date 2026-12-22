@@ -2706,6 +2706,7 @@ impl WidgetChildren<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(crate) enum WidgetChildrenIter<'a> {
     None,
     One(Option<&'a Widget>),
