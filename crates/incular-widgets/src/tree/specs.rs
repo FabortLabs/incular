@@ -283,7 +283,7 @@ impl PartialEq for OwnedFocusCreation {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct SemanticProperties {
     pub(super) label: Option<String>,
     /// Pronunciation for an implicit text label, not its explicit replacement.
@@ -356,6 +356,63 @@ pub(crate) struct SemanticProperties {
         Option<Rc<[crate::scrolling::sliver_layer::SliverLayerPlacement]>>,
 }
 
+impl SemanticProperties {
+    /// Shared by every descriptor that never set semantic or focus metadata.
+    pub(super) const EMPTY: &'static Self = &Self {
+        label: None,
+        implicit_text_attributes: None,
+        merge_inline_paragraph: false,
+        paragraph_parts: None,
+        description: None,
+        hidden: false,
+        explicit: None,
+        bounds_insets: None,
+        merge_descendants: false,
+        tag_for_children: None,
+        child_configurations_delegate: None,
+        locale_for_subtree: None,
+        traversal_parent: None,
+        traversal_child: None,
+        always_include_semantics: false,
+        block_previous_siblings: false,
+        navigation_barrier_after_content: false,
+        block_user_actions: false,
+        focus_traversal_policy: None,
+        owns_focus_group: false,
+        custom_focus_policy: None,
+        custom_focus_request: None,
+        owned_focus_creation: None,
+        exclude_focus: false,
+        exclude_focus_traversal: false,
+        undo_history_max_entries: None,
+        undo_action_controller: None,
+        autofill_group: None,
+        wraps_focus_scope: false,
+        focus_scope_autofocus: crate::focus_keyboard::ScopeAutofocus::Off,
+        navigation_scope_autofocus: false,
+        navigation_prebuild_slot: None,
+        text_input_type: None,
+        text_input_action: None,
+        callbacks: SemanticCallbacks::NONE,
+        keep_alive: false,
+        focus_keep_alive: false,
+        automatic_keep_alive: false,
+        automatic_keep_alive_scope: false,
+        implicit_keep_alive_scope: false,
+        ensures_sliver_semantics: false,
+        sliver_scroll_excluded: false,
+        sliver_collection_index_excluded: false,
+        preserves_semantic_child_order: false,
+        sliver_layer_placements: None,
+    };
+}
+
+impl Default for SemanticProperties {
+    fn default() -> Self {
+        Self::EMPTY.clone()
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct GestureSemanticPolicy {
     allowed: u8,
@@ -408,7 +465,7 @@ impl GestureSemanticPolicy {
 
 type SemanticActionCallback = Rc<dyn Fn() + 'static>;
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct SemanticCallbacks {
     pub(super) gesture_policy: Option<GestureSemanticPolicy>,
     pub(super) custom: Vec<crate::semantics::CustomActionBinding>,
@@ -421,6 +478,28 @@ pub(super) struct SemanticCallbacks {
     directional_scroll: Option<Box<[Option<SemanticActionCallback>; 4]>>,
     pub(super) long_press: Option<Rc<dyn Fn() + 'static>>,
     pub(super) dismiss: Option<Rc<dyn Fn() + 'static>>,
+}
+
+impl SemanticCallbacks {
+    const NONE: Self = Self {
+        gesture_policy: None,
+        custom: Vec::new(),
+        bound: Vec::new(),
+        activate: None,
+        increment: None,
+        decrement: None,
+        scroll_forward: None,
+        scroll_backward: None,
+        directional_scroll: None,
+        long_press: None,
+        dismiss: None,
+    };
+}
+
+impl Default for SemanticCallbacks {
+    fn default() -> Self {
+        Self::NONE
+    }
 }
 
 impl std::fmt::Debug for SemanticCallbacks {

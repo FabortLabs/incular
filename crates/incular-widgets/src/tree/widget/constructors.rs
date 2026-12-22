@@ -281,15 +281,10 @@ impl Widget {
 
     #[must_use]
     pub(crate) fn semantic_properties(&self) -> &SemanticProperties {
-        thread_local! {
-            // One shared default for every descriptor that never set semantic
-            // or focus metadata, instead of building it on each read.
-            static DEFAULT: &'static SemanticProperties = Box::leak(Box::default());
-        }
         self.node()
             .semantics
             .as_deref()
-            .unwrap_or_else(|| DEFAULT.with(|default| *default))
+            .unwrap_or(SemanticProperties::EMPTY)
     }
 
     /// Whether both descriptors carry equal semantic and focus metadata.
