@@ -454,6 +454,22 @@ fn grayscale_sources_convert_to_sized_rgba8() {
     assert_eq!((image.decoded().width(), image.decoded().height()), (4, 4));
     assert_eq!(image.decoded().byte_len(), 64);
     assert_eq!(cache.resident_bytes(), encoded.len() + 64);
+    let expected: Vec<u8> = gray.iter().flat_map(|&l| [l, l, l, 255]).collect();
+    assert_eq!(image.decoded().pixels().as_ref(), expected);
+
+    // The same bytes as 2x4 pixels of luminance and alpha.
+    let mut encoded = Vec::new();
+    PngEncoder::new(&mut encoded)
+        .write_image(&gray, 2, 4, ExtendedColorType::La8)
+        .expect("encode gray and alpha test png");
+    let image = cache.load_bytes(&encoded).unwrap();
+    let expected: Vec<u8> = gray
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .flat_map(|&[l, a]| [l, l, l, a])
+        .collect();
+    assert_eq!(image.decoded().pixels().as_ref(), expected);
 }
 
 #[test]

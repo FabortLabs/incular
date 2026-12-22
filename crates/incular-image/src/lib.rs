@@ -1013,21 +1013,32 @@ impl ImageHandle {
         height: u32,
         rgb: Vec<u8>,
     ) -> Result<Self, ImageError> {
-        let len = rgb.len();
-        let rgba_len = (len / 3)
+        Self::from_native(source, width, height, rgb, |[r, g, b]| [r, g, b, u8::MAX])
+    }
+
+    /// Widens pixels of `N` bytes each to RGBA in the storage they are
+    /// published in.
+    fn from_native<const N: usize>(
+        source: ImageSource,
+        width: u32,
+        height: u32,
+        native: Vec<u8>,
+        widen: impl Fn([u8; N]) -> [u8; 4],
+    ) -> Result<Self, ImageError> {
+        let rgba_len = (native.len() / N)
             .checked_mul(4)
             .ok_or(ImageError::DecodeTooLarge { width, height })?;
         let mut pixels: Arc<[u8]> = std::iter::repeat_n(0, rgba_len).collect();
-        for (out, pixel) in Arc::get_mut(&mut pixels)
+        for (out, &pixel) in Arc::get_mut(&mut pixels)
             .expect("new pixel buffer is unique")
             .as_chunks_mut::<4>()
             .0
             .iter_mut()
-            .zip(rgb.as_chunks::<3>().0)
+            .zip(native.as_chunks::<N>().0)
         {
-            *out = [pixel[0], pixel[1], pixel[2], u8::MAX];
+            *out = widen(pixel);
         }
-        drop(rgb);
+        drop(native);
         Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?)
     }
 
@@ -1112,17 +1123,29 @@ impl ImageHandle {
                 .map_err(|error| Self::map_decode_error(error, width, height))?;
             return Self::ready(source, DecodedImage::from_rgba8(width, height, pixels)?);
         }
-        if decoder.color_type() == image::ColorType::Rgb8 {
-            // JPEG photos and opaque PNGs. Widen the native rows straight
-            // into shared storage instead of through an intermediate RGBA
-            // buffer that is then copied again.
+        let color_type = decoder.color_type();
+        if matches!(
+            color_type,
+            image::ColorType::Rgb8 | image::ColorType::L8 | image::ColorType::La8
+        ) {
+            // JPEG photos, opaque PNGs and grayscale images. Widen the native
+            // rows straight into shared storage instead of through an
+            // intermediate RGBA buffer that is then copied again.
             let len = usize::try_from(native_bytes)
                 .map_err(|_| ImageError::DecodeTooLarge { width, height })?;
-            let mut rgb = vec![0; len];
+            let mut native = vec![0; len];
             decoder
-                .read_image(&mut rgb)
+                .read_image(&mut native)
                 .map_err(|error| Self::map_decode_error(error, width, height))?;
-            return Self::from_rgb(source, width, height, rgb);
+            return match color_type {
+                image::ColorType::L8 => {
+                    Self::from_native(source, width, height, native, |[l]| [l, l, l, u8::MAX])
+                }
+                image::ColorType::La8 => {
+                    Self::from_native(source, width, height, native, |[l, a]| [l, l, l, a])
+                }
+                _ => Self::from_rgb(source, width, height, native),
+            };
         }
         let decoded = image::DynamicImage::from_decoder(decoder)
             .map_err(|error| Self::map_decode_error(error, width, height))?;
