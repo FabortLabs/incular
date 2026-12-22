@@ -164,6 +164,9 @@ pub(crate) struct TrackerInner {
     on_first_dirty: OnceCell<Box<dyn Fn()>>,
 }
 impl TrackerInner {
+    /// Free places in a consumer's list worth a reallocation to give back.
+    const SPARE_SOURCES: usize = 4;
+
     /// Creates a consumer that lives as long as a context for it.
     fn new_consumer(self: &Rc<Self>) -> Rc<ConsumerOwner> {
         Rc::new(ConsumerOwner {
@@ -359,7 +362,9 @@ impl TrackerInner {
                 read = entries.len();
                 if read == 0 {
                     dependencies.remove(&consumer);
-                } else if entries.spilled() && entries.capacity() / 4 > read {
+                } else if entries.spilled() && entries.capacity() - read >= Self::SPARE_SOURCES {
+                    // The list outlives this build, and the next one usually
+                    // reads as much.
                     entries.shrink_to_fit();
                 }
             }
