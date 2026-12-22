@@ -96,18 +96,21 @@ impl<const N: usize> From<[u8; N]> for FontBytes {
 /// Trailing zero coordinates are implicit. An empty location is the default
 /// instance and needs no allocation.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-pub struct FontLocation(Option<Arc<[i16]>>);
+pub struct FontLocation(Option<Arc<Box<[i16]>>>);
 
 impl FontLocation {
     #[must_use]
     pub fn from_normalized_coordinates(coordinates: &[i16]) -> Self {
         let end = coordinates.iter().rposition(|&value| value != 0);
-        Self(end.map(|end| Arc::from(&coordinates[..=end])))
+        Self(end.map(|end| Arc::new(Box::from(&coordinates[..=end]))))
     }
 
     #[must_use]
     pub fn coordinates(&self) -> &[i16] {
-        self.0.as_deref().unwrap_or_default()
+        self.0
+            .as_deref()
+            .map(|location| &**location)
+            .unwrap_or_default()
     }
 
     #[must_use]
@@ -119,13 +122,22 @@ impl FontLocation {
 /// Font bytes and their stable identity. Paths are deliberately not part of
 /// the public identity: system discovery and bundled assets both produce this
 /// same handle.
+///
+/// Every shaped glyph run stores one, so a handle is three words: what the
+/// runs of a face have in common is shared.
 #[derive(Clone, PartialEq, Eq)]
 pub struct FontHandle {
     id: FontId,
-    bytes: FontBytes,
-    face_index: u32,
+    face: Arc<FontFace>,
     location: FontLocation,
 }
+
+#[derive(PartialEq, Eq)]
+struct FontFace {
+    bytes: FontBytes,
+    index: u32,
+}
+
 impl FontHandle {
     #[must_use]
     pub fn new(id: FontId, bytes: impl Into<FontBytes>) -> Self {
@@ -137,8 +149,10 @@ impl FontHandle {
     pub fn with_face_index(id: FontId, bytes: impl Into<FontBytes>, face_index: u32) -> Self {
         Self {
             id,
-            bytes: bytes.into(),
-            face_index,
+            face: Arc::new(FontFace {
+                bytes: bytes.into(),
+                index: face_index,
+            }),
             location: FontLocation::default(),
         }
     }
@@ -159,18 +173,18 @@ impl FontHandle {
     }
     #[must_use]
     pub fn bytes(&self) -> &FontBytes {
-        &self.bytes
+        &self.face.bytes
     }
     #[must_use]
-    pub const fn face_index(&self) -> u32 {
-        self.face_index
+    pub fn face_index(&self) -> u32 {
+        self.face.index
     }
 }
 impl fmt::Debug for FontHandle {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("FontHandle")
             .field("id", &self.id)
-            .field("face_index", &self.face_index)
+            .field("face_index", &self.face.index)
             .field("location", &self.location)
             .finish_non_exhaustive()
     }

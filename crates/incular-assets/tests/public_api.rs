@@ -8,6 +8,12 @@ fn collection_face_identity_is_retained() {
     assert_eq!(&**font.bytes(), &[1, 2, 3]);
 }
 
+/// Every glyph run a layout retains holds a handle.
+#[test]
+fn a_font_handle_is_three_words() {
+    assert_eq!(size_of::<FontHandle>(), 24);
+}
+
 #[test]
 fn normalized_location_uses_face_order_and_preserves_font_identity() {
     use incular_assets::FontLocation;
