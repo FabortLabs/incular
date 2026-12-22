@@ -86,7 +86,8 @@ impl RuntimeSpawner {
     }
 }
 
-#[expect(
+// Not `expect`: without the decoder features both variants are small.
+#[allow(
     clippy::large_enum_variant,
     reason = "each playback owns exactly one decoder"
 )]
