@@ -2745,11 +2745,11 @@ struct TrackedElements {
 }
 
 impl TrackedElements {
-    /// `scroll_views` and `notification_listeners` slots in `track` below.
+    /// The `scroll_views` and `notification_listeners` bits of `membership`.
     const NOTIFICATION_INPUTS: u16 = (1 << 3) | (1 << 8);
-    /// The `compositor_nodes` slot in `track` below.
+    /// The `compositor_nodes` bit of `membership`.
     const COMPOSITOR_NODE: u16 = 1;
-    /// The `stateful_layout_builders` slot in `track` below.
+    /// The `stateful_layout_builders` bit of `membership`.
     const STATEFUL_LAYOUT_BUILDER: u16 = 1 << 6;
 
     /// Files `id` in the indexes its widget and render object belong to and
@@ -2757,7 +2757,6 @@ impl TrackedElements {
     /// membership differs from `element.tracked` are touched, so mounting or
     /// updating an ordinary element costs no index operation at all.
     fn track(&mut self, id: ElementId, element: &Element, render: &RenderKind) -> u16 {
-        let kind = element.widget.kind();
         if element
             .widget
             .environment_value::<incular_config::ContentSensitivity>()
@@ -2810,156 +2809,14 @@ impl TrackedElements {
         } else if !self.child_semantics_delegates.is_empty() {
             self.child_semantics_delegates.remove(&id);
         }
-        let membership = [
-            (
-                &mut self.compositor_nodes,
-                matches!(
-                    render,
-                    RenderKind::Scroll { .. }
-                        | RenderKind::SliverViewport { .. }
-                        | RenderKind::PersistentHeader { .. }
-                        | RenderKind::AnimationTicker { .. }
-                        | RenderKind::Translate { .. }
-                        | RenderKind::Transform { .. }
-                        | RenderKind::Scale { .. }
-                        | RenderKind::Affine { .. }
-                        | RenderKind::Rotation { .. }
-                        | RenderKind::FittedBox { .. }
-                        | RenderKind::Opacity { .. }
-                        | RenderKind::Blur { .. }
-                        | RenderKind::DropShadow { .. }
-                        | RenderKind::ColorFiltered { .. }
-                        | RenderKind::Blend { .. }
-                        | RenderKind::ShaderMask { .. }
-                        | RenderKind::BackdropFilter { .. }
-                ) || matches!(
-                    render,
-                    RenderKind::TwoDimensionalScrollView { config }
-                        if config.overscroll_styles.iter().any(|style| *style != crate::scroll_behavior::OverscrollStyle::None)
-                ) || matches!(
-                    render,
-                    RenderKind::CustomLayout {
-                        delegate: crate::custom_layout::CustomLayoutDelegate::Flow(delegate),
-                    } if !delegate.controllers().is_empty()
-                ),
-            ),
-            (
-                &mut self.followers,
-                matches!(render, RenderKind::Follower { .. }),
-            ),
-            (
-                &mut self.text_fields,
-                matches!(kind, WidgetKind::TextField(_)),
-            ),
-            (
-                // Bit 3 participates in NOTIFICATION_INPUTS.
-                &mut self.scroll_views,
-                matches!(
-                    render,
-                    RenderKind::Scroll { .. }
-                        | RenderKind::SliverViewport { .. }
-                        | RenderKind::TwoDimensionalScrollView { .. }
-                ),
-            ),
-            (
-                &mut self.sliver_viewports,
-                matches!(kind, WidgetKind::SliverViewport { .. }),
-            ),
-            (
-                &mut self.advanced_scrollers,
-                matches!(
-                    kind,
-                    WidgetKind::ListWheelScrollView { .. }
-                        | WidgetKind::ListWheelViewport { .. }
-                        | WidgetKind::DraggableScrollableSheet { .. }
-                        | WidgetKind::TwoDimensionalScrollView { .. }
-                        | WidgetKind::TwoDimensionalViewport { .. }
-                ),
-            ),
-            (
-                &mut self.stateful_layout_builders,
-                matches!(
-                    kind,
-                    WidgetKind::LayoutBuilder {
-                        revision: Some(_),
-                        ..
-                    }
-                ),
-            ),
-            (
-                &mut self.selection_boundaries,
-                matches!(
-                    kind,
-                    WidgetKind::SelectionArea { .. }
-                        | WidgetKind::SelectionContainer { .. }
-                        | WidgetKind::SelectionListener { .. }
-                ),
-            ),
-            (
-                // Bit 8 participates in NOTIFICATION_INPUTS.
-                &mut self.notification_listeners,
-                matches!(
-                    kind,
-                    WidgetKind::NotificationListener {
-                        callback: Some(_),
-                        ..
-                    }
-                ),
-            ),
-            (
-                &mut self.semantics_debuggers,
-                matches!(kind, WidgetKind::SemanticsDebugger { .. }),
-            ),
-            (
-                &mut self.transient_portals,
-                element
-                    .environment_override
-                    .as_deref()
-                    .is_some_and(|scope| {
-                        scope.value.is::<crate::transient::TransientPortalMarker>()
-                    }),
-            ),
-            (
-                &mut self.sibling_blockers,
-                element.widget.semantic_properties().block_previous_siblings,
-            ),
-            (
-                &mut self.platform_views,
-                matches!(kind, WidgetKind::RawInput { kind, .. } if matches!(
-                    &**kind,
-                    RawInputKind::MetaData { data, .. }
-                        if data.is::<crate::platform_view::PlatformViewMarker>()
-                )),
-            ),
-            (
-                &mut self.action_owners,
-                matches!(kind, WidgetKind::Button(spec) if spec.action.0 != 0
-                    || spec.hover_action.0 != 0 || spec.exit_action.0 != 0),
-            ),
-            (
-                &mut self.tap_region_surfaces,
-                matches!(kind, WidgetKind::RawInput { kind, .. }
-                    if matches!(&**kind, RawInputKind::TapRegionSurface)),
-            ),
-            (
-                &mut self.tap_regions,
-                matches!(kind, WidgetKind::RawInput { kind, .. } if matches!(
-                    &**kind,
-                    RawInputKind::TapRegion { enabled: true, .. }
-                        | RawInputKind::TextFieldTapRegion { enabled: true, .. }
-                )),
-            ),
-        ];
-        let mut tracked = 0_u16;
-        for (bit, (set, member)) in membership.into_iter().enumerate() {
-            let flag = 1 << bit;
-            if member {
-                tracked |= flag;
-            }
-            if member == (element.tracked & flag != 0) {
-                continue;
-            }
-            if member {
+        let tracked = Self::membership(element, render);
+        // Hardly any update changes one, so keep the sets out of the way.
+        let mut changed = tracked ^ element.tracked;
+        while changed != 0 {
+            let bit = changed.trailing_zeros();
+            changed &= changed - 1;
+            let set = self.index_mut(bit);
+            if tracked & (1 << bit) != 0 {
                 set.insert(id);
             } else {
                 set.remove(&id);
@@ -2984,6 +2841,110 @@ impl TrackedElements {
             self.stateful_revisions_stale = true;
         }
         tracked
+    }
+
+    /// The index each membership bit stands for.
+    fn index_mut(&mut self, bit: u32) -> &mut BTreeSet<ElementId> {
+        match bit {
+            0 => &mut self.compositor_nodes,
+            1 => &mut self.followers,
+            2 => &mut self.text_fields,
+            3 => &mut self.scroll_views,
+            4 => &mut self.sliver_viewports,
+            5 => &mut self.advanced_scrollers,
+            6 => &mut self.stateful_layout_builders,
+            7 => &mut self.selection_boundaries,
+            8 => &mut self.notification_listeners,
+            9 => &mut self.semantics_debuggers,
+            10 => &mut self.transient_portals,
+            11 => &mut self.sibling_blockers,
+            12 => &mut self.platform_views,
+            13 => &mut self.action_owners,
+            14 => &mut self.tap_region_surfaces,
+            15 => &mut self.tap_regions,
+            _ => unreachable!("membership has sixteen bits"),
+        }
+    }
+
+    /// The indexes an element belongs to, one bit each as in
+    /// [`Self::index_mut`].
+    fn membership(element: &Element, render: &RenderKind) -> u16 {
+        let by_render = match render {
+            RenderKind::Scroll { .. } | RenderKind::SliverViewport { .. } => {
+                Self::COMPOSITOR_NODE | 1 << 3
+            }
+            RenderKind::PersistentHeader { .. }
+            | RenderKind::AnimationTicker { .. }
+            | RenderKind::Translate { .. }
+            | RenderKind::Transform { .. }
+            | RenderKind::Scale { .. }
+            | RenderKind::Affine { .. }
+            | RenderKind::Rotation { .. }
+            | RenderKind::FittedBox { .. }
+            | RenderKind::Opacity { .. }
+            | RenderKind::Blur { .. }
+            | RenderKind::DropShadow { .. }
+            | RenderKind::ColorFiltered { .. }
+            | RenderKind::Blend { .. }
+            | RenderKind::ShaderMask { .. }
+            | RenderKind::BackdropFilter { .. } => Self::COMPOSITOR_NODE,
+            RenderKind::TwoDimensionalScrollView { config } => {
+                let mut styles = config.overscroll_styles.iter();
+                let stretches =
+                    styles.any(|style| *style != crate::scroll_behavior::OverscrollStyle::None);
+                if stretches {
+                    Self::COMPOSITOR_NODE | 1 << 3
+                } else {
+                    1 << 3
+                }
+            }
+            RenderKind::CustomLayout {
+                delegate: crate::custom_layout::CustomLayoutDelegate::Flow(delegate),
+            } if !delegate.controllers().is_empty() => Self::COMPOSITOR_NODE,
+            RenderKind::Follower { .. } => 1 << 1,
+            _ => 0,
+        };
+        let by_widget = match element.widget.kind() {
+            WidgetKind::TextField(_) => 1 << 2,
+            WidgetKind::SliverViewport { .. } => 1 << 4,
+            WidgetKind::ListWheelScrollView { .. }
+            | WidgetKind::ListWheelViewport { .. }
+            | WidgetKind::DraggableScrollableSheet { .. }
+            | WidgetKind::TwoDimensionalScrollView { .. }
+            | WidgetKind::TwoDimensionalViewport { .. } => 1 << 5,
+            WidgetKind::LayoutBuilder {
+                revision: Some(_), ..
+            } => Self::STATEFUL_LAYOUT_BUILDER,
+            WidgetKind::SelectionArea { .. }
+            | WidgetKind::SelectionContainer { .. }
+            | WidgetKind::SelectionListener { .. } => 1 << 7,
+            WidgetKind::NotificationListener {
+                callback: Some(_), ..
+            } => 1 << 8,
+            WidgetKind::SemanticsDebugger { .. } => 1 << 9,
+            WidgetKind::RawInput { kind, .. } => match &**kind {
+                RawInputKind::MetaData { data, .. }
+                    if data.is::<crate::platform_view::PlatformViewMarker>() =>
+                {
+                    1 << 12
+                }
+                RawInputKind::TapRegionSurface => 1 << 14,
+                RawInputKind::TapRegion { enabled: true, .. }
+                | RawInputKind::TextFieldTapRegion { enabled: true, .. } => 1 << 15,
+                _ => 0,
+            },
+            WidgetKind::Button(spec)
+                if spec.action.0 != 0 || spec.hover_action.0 != 0 || spec.exit_action.0 != 0 =>
+            {
+                1 << 13
+            }
+            _ => 0,
+        };
+        let scope = element.environment_override.as_deref();
+        let portal =
+            scope.is_some_and(|scope| scope.value.is::<crate::transient::TransientPortalMarker>());
+        let blocks = element.widget.semantic_properties().block_previous_siblings;
+        by_render | by_widget | u16::from(portal) << 10 | u16::from(blocks) << 11
     }
 
     /// Whether a compositor node can tick an animation of its own. The kinds
@@ -3043,25 +3004,10 @@ impl TrackedElements {
             // for other indexed removals too; ordinary leaves are covered by
             // the retained child-list change in `sync_render_children`.
             self.notification_subscriptions_dirty = true;
-            for set in [
-                &mut self.compositor_nodes,
-                &mut self.followers,
-                &mut self.text_fields,
-                &mut self.scroll_views,
-                &mut self.sliver_viewports,
-                &mut self.advanced_scrollers,
-                &mut self.stateful_layout_builders,
-                &mut self.selection_boundaries,
-                &mut self.notification_listeners,
-                &mut self.transient_portals,
-                &mut self.semantics_debuggers,
-                &mut self.sibling_blockers,
-                &mut self.platform_views,
-                &mut self.action_owners,
-                &mut self.tap_region_surfaces,
-                &mut self.tap_regions,
-            ] {
-                set.remove(&id);
+            let mut left = tracked;
+            while left != 0 {
+                self.index_mut(left.trailing_zeros()).remove(&id);
+                left &= left - 1;
             }
         }
         self.pending_static_scope_updates.remove(&id);
