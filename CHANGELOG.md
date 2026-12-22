@@ -5,6 +5,24 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Repainting a label or other picture in a window that also holds a scrolled
+  list or a moving layer now updates only that picture instead of walking the
+  scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.
+
+- Animations, transforms and opacities that have settled no longer rewrite
+  their layers on every frame. 100 settled nodes take 2.6 µs instead of
+  7.6 µs.
+
+- Scrolling a list takes about 6% less CPU time per frame.
+
+- Widget trees use less memory: about 19% less per list row while assistive
+  technology listens, and about 5% less otherwise. Mounting makes about 8%
+  fewer allocations.
+
+- Windows: apps built with native D3D11 are about 450 KB smaller. They embed
+  their shaders compressed and no longer load `d3dcompiler_47.dll` at
+  startup, unless the build machine has no FXC.
+
 - Windows: changes to displays, the work area, high contrast, animation
   preferences and input devices are now noticed as they happen. The event
   loop's message hook never received those broadcasts. The displays are no
@@ -15,7 +33,7 @@ a version and date when publishing.
 
 - Frames in which several labels or other pictures repaint in place, up to
   256 of them, now update just those in the retained scene. Two repaints
-  among 10,000 siblings took 1.4 ms and now take under 1 Âµs.
+  among 10,000 siblings took 1.4 ms and now take under 1 µs.
 
 - A window showing an anchored popup, tooltip or menu no longer walks its
   whole scene on every frame. Unchanged frames reuse the last scene, and
