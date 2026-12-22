@@ -345,7 +345,7 @@ impl Pass<'_> {
                         .PSSetShaderResources(*slot, Some(std::slice::from_ref(&v.srv))),
                     Binding::Sampler(s) => self
                         .context
-                        .PSSetSamplers(*slot, Some(&[Some(s.0.clone())])),
+                        .PSSetSamplers(*slot, Some(std::slice::from_ref(&s.0))),
                     Binding::Uniform(b, offset, size, dyn_index) => {
                         let address = offset + dyn_index.map_or(0, |i| offsets[i]);
                         debug_assert!(address + size <= b.size);
@@ -355,17 +355,13 @@ impl Pass<'_> {
                             .expect("uniform binding")
                             .lock()
                             .expect("effect uniforms");
-                        let constant = Some(
-                            uniforms
-                                .get(&address)
-                                .expect("effect slot uploaded before drawing")
-                                .1
-                                .clone(),
-                        );
+                        let (_, constant) = uniforms
+                            .get(&address)
+                            .expect("effect slot uploaded before drawing");
                         self.context
-                            .PSSetConstantBuffers(*slot, Some(std::slice::from_ref(&constant)));
+                            .PSSetConstantBuffers(*slot, Some(std::slice::from_ref(constant)));
                         self.context
-                            .VSSetConstantBuffers(*slot, Some(std::slice::from_ref(&constant)));
+                            .VSSetConstantBuffers(*slot, Some(std::slice::from_ref(constant)));
                     }
                 }
             }

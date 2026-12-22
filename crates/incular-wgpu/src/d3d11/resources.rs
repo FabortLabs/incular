@@ -88,7 +88,9 @@ pub struct TextureView {
     pub(super) rtv: Option<ID3D11RenderTargetView>,
     pub(super) dsv: Option<ID3D11DepthStencilView>,
 }
-type UniformSlots = std::collections::BTreeMap<u32, (usize, ID3D11Buffer)>;
+/// Constant buffers by offset, always `Some` for the same reason as
+/// [`Sampler`]'s handle.
+type UniformSlots = std::collections::BTreeMap<u32, (usize, Option<ID3D11Buffer>)>;
 #[derive(Clone, Debug)]
 pub struct Buffer {
     pub(super) raw: Option<ID3D11Buffer>,
@@ -130,8 +132,10 @@ pub struct BufferSlice<'a> {
     pub(super) buffer: &'a Buffer,
     pub(super) offset: u32,
 }
+/// Always `Some`: Direct3D binds a slice of optional handles, so a bind can
+/// borrow the stored one instead of taking a reference of its own.
 #[derive(Clone, Debug)]
-pub struct Sampler(pub(super) ID3D11SamplerState);
+pub struct Sampler(pub(super) Option<ID3D11SamplerState>);
 #[derive(Clone, Debug)]
 pub struct BindGroupLayout(Vec<u32>);
 pub struct BufferBinding<'a> {
@@ -278,9 +282,14 @@ impl Device {
                 assert_eq!(*length, data.len(), "uniform slot size changed");
                 // SAFETY: each slot holds one fixed-size effect parameter block.
                 unsafe {
-                    self.0
-                        .immediate
-                        .UpdateSubresource(raw, 0, None, data.as_ptr().cast(), 0, 0)
+                    self.0.immediate.UpdateSubresource(
+                        raw.as_ref().expect("created effect uniform"),
+                        0,
+                        None,
+                        data.as_ptr().cast(),
+                        0,
+                        0,
+                    )
                 };
             } else {
                 assert_eq!(data.len() % 16, 0);
@@ -298,7 +307,8 @@ impl Device {
                 // SAFETY: init points to the full parameter block specified by ByteWidth.
                 unsafe { self.0.raw.CreateBuffer(&desc, Some(&init), Some(&mut raw)) }
                     .expect("create effect uniform");
-                uniforms.insert(start, (data.len(), raw.expect("created effect uniform")));
+                assert!(raw.is_some(), "created effect uniform");
+                uniforms.insert(start, (data.len(), raw));
             }
             return;
         }
@@ -393,6 +403,7 @@ impl Device {
         };
         // SAFETY: descriptor has valid filters, address modes and lifetime.
         unsafe { self.0.raw.CreateSamplerState(&desc, Some(&mut raw)) }.expect("create sampler");
-        Sampler(raw.expect("created sampler"))
+        assert!(raw.is_some(), "created sampler");
+        Sampler(raw)
     }
 }
