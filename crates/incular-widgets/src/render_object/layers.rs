@@ -591,7 +591,8 @@ pub(crate) struct RenderLayers {
     /// thumb at the origin, above the view's own picture. Scrolling then
     /// moves a layer instead of repainting the view, so the scene can keep
     /// its recording and move both through slots.
-    scrollbar_thumb: Option<ScrollbarThumbLayers>,
+    /// Boxed: only scroll views have one.
+    scrollbar_thumb: Option<Box<ScrollbarThumbLayers>>,
     /// Retained even through Clip::None so clipping-only updates do not
     /// need to remeasure the positioned children.
     layout_overflow: Cell<bool>,
@@ -1341,11 +1342,11 @@ impl RenderLayers {
                     .map_or(children.len(), |index| index + 1);
                 children.insert(index, transform);
                 compositor.set_children(self.root, children);
-                self.scrollbar_thumb.insert(ScrollbarThumbLayers {
+                self.scrollbar_thumb.insert(Box::new(ScrollbarThumbLayers {
                     transform,
                     picture,
                     drawn: None,
-                })
+                }))
             }
         };
         compositor.update_transform(
@@ -2224,7 +2225,7 @@ impl RenderLayers {
                 self.root,
                 std::iter::once(stage)
                     .chain(self.picture)
-                    .chain(self.scrollbar_thumb.map(|thumb| thumb.transform))
+                    .chain(self.scrollbar_thumb.as_ref().map(|thumb| thumb.transform))
                     .chain(self.debug_foreground_picture)
                     .collect(),
             );
@@ -2635,7 +2636,7 @@ impl RenderLayers {
                 self.root,
                 std::iter::once(stage)
                     .chain(self.picture)
-                    .chain(self.scrollbar_thumb.map(|thumb| thumb.transform))
+                    .chain(self.scrollbar_thumb.as_ref().map(|thumb| thumb.transform))
                     .chain(self.debug_foreground_picture())
                     .collect(),
             );
