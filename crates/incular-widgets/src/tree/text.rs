@@ -6437,11 +6437,26 @@ pub(super) fn line_boundary(
     })
 }
 
+/// The first line that ends at `byte` or beyond, or the last line.
 pub(super) fn line_for_byte(layout: &dyn TextGeometry, byte: usize) -> usize {
-    layout
-        .lines()
-        .position(|line| byte <= line.end())
-        .unwrap_or_else(|| layout.line_count().saturating_sub(1))
+    first_line(layout, |line| byte <= line.end()).min(layout.line_count().saturating_sub(1))
+}
+/// The first line that is `past` a source position, or the line count. Lines
+/// follow the source, so once one is past the position the rest are too.
+fn first_line(
+    layout: &dyn TextGeometry,
+    past: impl Fn(incular_text::TextLineRef<'_>) -> bool,
+) -> usize {
+    let (mut first, mut limit) = (0, layout.line_count());
+    while first < limit {
+        let mid = first + (limit - first) / 2;
+        if past(layout.line(mid)) {
+            limit = mid;
+        } else {
+            first = mid + 1;
+        }
+    }
+    first
 }
 pub(super) fn line_for_caret(
     layout: &dyn TextGeometry,
@@ -6655,19 +6670,9 @@ fn selection_box_on_line(
 
 fn composing_text_bounds(layout: &dyn TextGeometry, range: TextRange, text: &str) -> Option<Rect> {
     // Find the first potentially intersecting line without traversing
-    // all earlier paragraphs in a large document.
-    let mut first = 0;
-    let mut limit = layout.line_count();
-    while first < limit {
-        let mid = first + (limit - first) / 2;
-        let line = layout.line(mid);
-        // An explicit line break at the caret end can have a zero-width box.
-        if line.caret_end() < range.start {
-            first = mid + 1;
-        } else {
-            limit = mid;
-        }
-    }
+    // all earlier paragraphs in a large document. An explicit line break at
+    // the caret end can have a zero-width box.
+    let first = first_line(layout, |line| range.start <= line.caret_end());
 
     let mut left = f32::INFINITY;
     let mut right = f32::NEG_INFINITY;
@@ -6736,7 +6741,12 @@ pub(super) fn selection_rects<'a>(
     scroll_y: f32,
     top: f32,
 ) -> impl Iterator<Item = Rect> + 'a {
-    layout.lines().enumerate().flat_map(move |(index, line)| {
+    // Only the lines the selection meets have boxes, and it often covers a
+    // few lines of a long document.
+    let first = first_line(layout, |line| selection.start < line.end());
+    let end = first_line(layout, |line| selection.end <= line.start());
+    (first..end).flat_map(move |index| {
+        let line = layout.line(index);
         let start = selection.start.max(line.start());
         let end = selection.end.min(line.end());
         // Direction geometry lives in Text: project the stored
