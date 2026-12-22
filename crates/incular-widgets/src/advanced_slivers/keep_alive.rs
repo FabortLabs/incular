@@ -475,10 +475,12 @@ impl ImplicitAutomaticKeepAlive {
         Self(ListenerState::with_handler(handler))
     }
 
+    /// Joins the listeners above `context` and returns what to provide below
+    /// it, with its type.
     pub(crate) fn inherit(
         &self,
         context: &incular_core::BuildContext,
-    ) -> incular_core::BuildContext {
+    ) -> (std::any::TypeId, Rc<dyn std::any::Any>) {
         self.0.inherit(context)
     }
 }

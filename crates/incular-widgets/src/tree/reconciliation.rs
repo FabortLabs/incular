@@ -947,7 +947,7 @@ impl WidgetTree {
                 .as_ref()
                 .and_then(|aux| aux.indexed_visibility.as_ref())
                 .is_some_and(|binding| Some(binding.stack) == parent && binding.visible);
-            let (mut build_context, render_context, indexed_visibility) = self
+            let (mut build_context, mut render_context, indexed_visibility) = self
                 .inherited_contexts_for_consumers(
                     parent,
                     boundary,
@@ -967,7 +967,13 @@ impl WidgetTree {
                 )
             });
             if wants_implicit && let Some(scope) = old_implicit.or(new_implicit.as_ref()) {
-                build_context = scope.inherit(&build_context);
+                let (kind, value) = scope.inherit(&build_context);
+                super::context::provide_to_both(
+                    &mut build_context,
+                    &mut render_context,
+                    kind,
+                    value,
+                );
             }
             let (new_kind, insets) =
                 render_context.build(|context| render_configuration(&widget, context));
@@ -1373,11 +1379,8 @@ impl WidgetTree {
                     .downcast_ref::<crate::platform_widgets::PlatformMenuRetainedMarker>()
             })
             .map(|marker| marker.binding.clone());
-        let (mut build_context, render_context, indexed_visibility) = self.inherited_contexts_for(
-            parent,
-            environment_boundary,
-            environment_override.as_ref(),
-        );
+        let (mut build_context, mut render_context, indexed_visibility) = self
+            .inherited_contexts_for(parent, environment_boundary, environment_override.as_ref());
         let implicit_keep_alive = widget.has_implicit_keep_alive_scope().then(|| {
             ImplicitAutomaticKeepAlive::new(
                 &self.automatic_keep_alives,
@@ -1385,7 +1388,11 @@ impl WidgetTree {
             )
         });
         if let Some(scope) = &implicit_keep_alive {
-            build_context = scope.inherit(&build_context);
+            // Only builds look for listeners. The render consumer gets the
+            // value too so that both keep one scope: everything provided
+            // below the row is then stored once, not once for each.
+            let (kind, value) = scope.inherit(&build_context);
+            super::context::provide_to_both(&mut build_context, &mut render_context, kind, value);
         }
         let auxiliary_state =
             (indexed_visibility.is_some() || implicit_keep_alive.is_some()).then(|| {

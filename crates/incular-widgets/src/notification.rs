@@ -255,12 +255,11 @@ impl ListenerState {
     /// A listener which is parent data on an existing element has no
     /// declarative wrapper. Keep its BuildContext chain just like a widget
     /// listener, including when the element is moved under a new parent.
-    pub(crate) fn inherit(
-        &self,
-        context: &incular_core::BuildContext,
-    ) -> incular_core::BuildContext {
+    ///
+    /// Returns the value to provide below `context`, with its type.
+    pub(crate) fn inherit(&self, context: &incular_core::BuildContext) -> (TypeId, Rc<dyn Any>) {
         self.0.parent.replace(context.read_shared::<ListenerNode>());
-        context.provide_erased(TypeId::of::<ListenerNode>(), self.0.clone())
+        (TypeId::of::<ListenerNode>(), self.0.clone())
     }
 
     pub(crate) fn detach(&self) {
