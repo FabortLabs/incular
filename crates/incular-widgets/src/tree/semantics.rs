@@ -15,7 +15,7 @@ use incular_semantics::{
     CustomSemanticsActionId, SemanticAction, SemanticAnnotationFlag, SemanticAnnotationFlags,
     SemanticValidationResult, SemanticsHitTestBehavior, SemanticsInputType, StringAttribute,
 };
-use std::{borrow::Cow, rc::Rc};
+use std::{borrow::Cow, collections::hash_map::Entry, rc::Rc};
 
 pub(super) mod child_configurations;
 mod graft;
@@ -406,6 +406,8 @@ pub(super) enum Collected {
         bounds: Rect,
         reveal_bounds: Option<Rect>,
         hidden: Option<bool>,
+        /// See [`SemanticBuild::order_stands`].
+        order_stands: bool,
     },
 }
 
@@ -421,6 +423,13 @@ impl Collected {
         match self {
             Self::Full(build) => build.element,
             Self::Bounds { element, .. } => *element,
+        }
+    }
+
+    fn order_stands(&self) -> bool {
+        match self {
+            Self::Full(build) => build.order_stands,
+            Self::Bounds { order_stands, .. } => *order_stands,
         }
     }
 }
@@ -495,6 +504,8 @@ pub(super) struct SemanticsScratch {
     /// Scroll nodes re-collected after a scroll offset change.
     scrolls: Vec<ElementId>,
     traversal_links_last_pass: bool,
+    /// The sort inputs besides geometry that the last pass ordered by.
+    order_inputs_epoch: u64,
     /// The top-level node list was not collected this pass and stands, the
     /// way a retained node's child list does under `RETAINED_LIST`.
     top_level_retained: bool,
@@ -1055,6 +1066,8 @@ impl WidgetTree {
                 own_bounds: visit.force_bounds || dirty.own_bounds(),
                 bounds_below: visit.force_bounds || dirty.bounds_below(),
                 descendant_bounds: dirty.has_descendant_bounds(),
+                moved: dirty.bounds_below(),
+                clean_below: !dirty.has_descendant_bounds() && !dirty.has_descendant_content(),
             };
             self.collect_semantics_inner(visit, scope, builds, edges, visits, &mut inconsistent);
         }
@@ -1315,6 +1328,7 @@ impl WidgetTree {
             top_level_retained,
             sibling_orders,
             reordered,
+            order_inputs_epoch,
             ..
         } = scratch;
         // Allocate stable IDs for every new node before wiring any edges, so
@@ -1381,7 +1395,17 @@ impl WidgetTree {
         // Edges were recorded in visit order, so sorting by parent keeps
         // each child list in logical order. Top-level edges sort last.
         edges.sort_unstable_by_key(|&(parent, sequence, _)| (parent, sequence));
-        self.sort_sibling_groups(edges, builds, traversal_items, sibling_orders, reordered);
+        let same_order_inputs =
+            std::mem::replace(order_inputs_epoch, self.tracked.semantic_order_epoch)
+                == self.tracked.semantic_order_epoch;
+        self.sort_sibling_groups(
+            edges,
+            builds,
+            same_order_inputs,
+            traversal_items,
+            sibling_orders,
+            reordered,
+        );
         attached.clear();
         attached.extend(
             edges
@@ -2055,6 +2079,14 @@ impl WidgetTree {
             );
         };
         let retained = retained_id.is_some();
+        // Being placed or scrolled anew carries the children along, but a new
+        // transform of theirs, or a turning wheel, can put one before another.
+        let order_stands = scope.clean_below
+            && !scope.subtree_content
+            && (!scope.moved
+                || self.content_transform(render_id).is_none()
+                    && render.wheel_state().is_none()
+                    && !matches!(render.object.kind(), RenderKind::Follower { .. }));
         if !scope.content && retained && !outside_semantic_scope {
             let next_tag_scope = ChildTagScope::for_children(None, entry, true);
             // Nothing but geometry changed here or below, so the retained
@@ -2107,6 +2139,7 @@ impl WidgetTree {
                         .is_some_and(|explicit| explicit.state.hidden)
                         || !semantic_clip_overlaps(clip, bounds)
                 }),
+                order_stands,
             });
             visit_children(
                 work,
@@ -2929,6 +2962,7 @@ impl WidgetTree {
                 reveal_bounds,
                 state,
                 actions,
+                order_stands,
             }));
             (out.len() - 1) as u32
         } else {
@@ -2966,13 +3000,14 @@ impl WidgetTree {
     /// compatible sort keys, a keyed run is ordered by key (ties keep widget
     /// order), and an unkeyed run keeps its place.
     ///
-    /// A large group whose inputs did not change since the last pass takes
-    /// its previous order: one changed child re-collects its parent's whole
+    /// A large group whose inputs did not change since the last pass, or that
+    /// moved as a whole when its viewport scrolled, takes its previous order: one changed child re-collects its parent's whole
     /// child list, and sorting it costs a relative transform per sibling.
     fn sort_sibling_groups(
         &self,
         edges: &mut [(u32, u32, ElementId)],
         builds: &[Collected],
+        same_order_inputs: bool,
         traversal_items: &mut Vec<TraversalItem>,
         orders: &mut FastHashMap<ElementId, SiblingOrder>,
         reordered: &mut Vec<(u32, u32, ElementId)>,
@@ -2981,6 +3016,17 @@ impl WidgetTree {
             self.semantic_geometry_epoch,
             self.tracked.semantic_order_epoch,
         );
+        if !orders.is_empty() {
+            // A child may be out of its viewport's reach while it moves, and
+            // so out of the group that would replace the order.
+            for build in builds.iter().filter(|build| !build.order_stands()) {
+                if let Entry::Occupied(order) = orders.entry(build.element())
+                    && order.get().geometry_epoch != epochs.0
+                {
+                    order.remove();
+                }
+            }
+        }
         let mut start = 0;
         while start < edges.len() {
             let parent = edges[start].0;
@@ -2989,14 +3035,20 @@ impl WidgetTree {
                     .iter()
                     .take_while(|(group, _, _)| *group == parent)
                     .count();
-            if end - start > 1 {
-                let parent = builds.get(parent as usize).map(Collected::element);
+            let build = builds.get(parent as usize);
+            if end - start > 1
+                && !(same_order_inputs
+                    && build.is_some_and(|build| self.keeps_child_order(build, &edges[start..end])))
+            {
+                let parent = build.map(Collected::element);
                 let direction = parent.and_then(|parent| self.semantic_reading_direction(parent));
                 let cached = parent.filter(|_| end - start >= SIBLING_ORDER_CACHE_MIN);
                 let group = &mut edges[start..end];
-                if let Some(order) = cached.and_then(|parent| orders.get(&parent))
+                if let Some(order) = cached.and_then(|parent| orders.get_mut(&parent))
                     && order.direction == direction
-                    && (order.geometry_epoch, order.inputs_epoch) == epochs
+                    && order.inputs_epoch == epochs.1
+                    && (order.geometry_epoch == epochs.0
+                        || build.is_some_and(Collected::order_stands))
                     && order.children.len() == group.len()
                     && order
                         .children
@@ -3007,6 +3059,7 @@ impl WidgetTree {
                     reordered.clear();
                     reordered.extend(order.order.iter().map(|&index| group[index as usize]));
                     group.copy_from_slice(reordered);
+                    order.geometry_epoch = epochs.0;
                 } else {
                     // Edges arrive in visit order, by ascending sequence.
                     reordered.clear();
@@ -3037,6 +3090,25 @@ impl WidgetTree {
             }
             start = end;
         }
+    }
+
+    /// Whether the published children of `build` are those of `group`, in
+    /// that order, and nothing moved among them. Scrolling moves whole
+    /// subtrees, where this holds for every node.
+    fn keeps_child_order(&self, build: &Collected, group: &[(u32, u32, ElementId)]) -> bool {
+        build.order_stands()
+            && self
+                .semantic_ids
+                .get(&build.element())
+                .and_then(|id| self.semantics.node(*id))
+                .is_some_and(|node| {
+                    node.children.len() == group.len()
+                        && node
+                            .children
+                            .iter()
+                            .zip(group)
+                            .all(|(id, (_, _, child))| self.semantic_ids.get(child) == Some(id))
+                })
     }
 
     fn sort_sibling_group_fully(
@@ -5168,6 +5240,10 @@ struct VisitScope {
     bounds_below: bool,
     /// A retained child list may need new spatial traversal ordering.
     descendant_bounds: bool,
+    /// The element itself was placed or transformed anew.
+    moved: bool,
+    /// Nothing below the element was marked.
+    clean_below: bool,
 }
 
 /// Scroll actions for the current offset: forward only before the maximum,

@@ -1686,6 +1686,9 @@ struct SemanticBuild {
     reveal_bounds: Option<Rect>,
     state: SemanticState,
     actions: Vec<SemanticActionKind>,
+    /// Its children did not move among themselves, so the ones it still has
+    /// keep their reading order.
+    order_stands: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
