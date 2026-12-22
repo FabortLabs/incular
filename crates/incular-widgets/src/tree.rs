@@ -2710,6 +2710,9 @@ struct TrackedElements {
     /// static rebuild; children found inside layout still build in place.
     batch_static_scope_updates: bool,
     sensitive_content_scopes: BTreeSet<ElementId>,
+    /// Elements installing a `PlatformMenuBar`, which desktop hosts look up
+    /// on every event-loop turn. Ordered like the element arena.
+    platform_menus: BTreeSet<ElementId>,
     selection_boundaries: BTreeSet<ElementId>,
     notification_listeners: BTreeSet<ElementId>,
     transient_portals: BTreeSet<ElementId>,
@@ -2756,6 +2759,19 @@ impl TrackedElements {
             self.sensitive_content_scopes.insert(id);
         } else if !self.sensitive_content_scopes.is_empty() {
             self.sensitive_content_scopes.remove(&id);
+        }
+        if element
+            .environment_override
+            .as_deref()
+            .is_some_and(|scope| {
+                scope
+                    .value
+                    .is::<crate::platform_widgets::PlatformMenuRetainedMarker>()
+            })
+        {
+            self.platform_menus.insert(id);
+        } else if !self.platform_menus.is_empty() {
+            self.platform_menus.remove(&id);
         }
         if matches!(render, RenderKind::RawScrollbar { .. }) {
             if self.raw_scrollbars.insert(id) && cfg!(debug_assertions) {
@@ -2963,6 +2979,9 @@ impl TrackedElements {
         }
         if !self.sensitive_content_scopes.is_empty() {
             self.sensitive_content_scopes.remove(&id);
+        }
+        if !self.platform_menus.is_empty() {
+            self.platform_menus.remove(&id);
         }
         if !self.raw_scrollbars.is_empty()
             && self.raw_scrollbars.remove(&id)
