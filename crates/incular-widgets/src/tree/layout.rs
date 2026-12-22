@@ -3512,7 +3512,6 @@ impl WidgetTree {
         {
             return Ok(());
         }
-        let child_count = node.children.len();
         let Some(&child) = self
             .render_live(id, "preview layout boundary")
             .children
@@ -3545,7 +3544,7 @@ impl WidgetTree {
             size,
             color: incular_core::Color::TRANSPARENT,
         });
-        self.replace_layout_builder_child(element, placeholder, child_count)?;
+        self.replace_layout_builder_child(element, placeholder)?;
         let node = self.element_live_mut(element, "preview layout boundary");
         node.auxiliary_state_mut().preview_layout_failure =
             Some(crate::widget_previews::PreviewLayoutFailure {

@@ -3949,7 +3949,6 @@ impl WidgetTree {
             build_context,
             revision_value,
             previous_revision,
-            previous_child_count,
             flush_dependencies,
             failure,
             sensitivity,
@@ -3996,7 +3995,6 @@ impl WidgetTree {
                 element.build_context.clone(),
                 revision_value,
                 previous_revision,
-                element.children.len(),
                 retained
                     .as_ref()
                     .is_some_and(|slot| slot.flush_dependencies_after_build()),
@@ -4109,7 +4107,7 @@ impl WidgetTree {
         {
             return Err(error.to_tree_error());
         }
-        self.replace_layout_builder_child(element_id, child, previous_child_count)?;
+        self.replace_layout_builder_child(element_id, child)?;
         if let Some(replacement) = pending_gesture_replacement.into_inner() {
             self.apply_layout_gesture_replacement(replacement);
         }
@@ -4183,28 +4181,57 @@ impl WidgetTree {
         });
     }
 
+    /// Makes `child` the only child of a builder: what
+    /// [`Self::reconcile_dynamic_children`] does for one generated child,
+    /// without its working sets. Every rebuild of a component ends here.
     pub(super) fn replace_layout_builder_child(
         &mut self,
-        element_id: ElementId,
+        owner: ElementId,
         child: Widget,
-        previous_child_count: usize,
     ) -> Result<(), TreeError> {
-        let old_keys = vec![(); previous_child_count];
-        let reconciled = self.reconcile_dynamic_children(
-            element_id,
-            &old_keys,
-            vec![DesiredDynamicChild {
-                key: (),
-                widget: child,
-            }],
-            false,
-            |_| GeneratedChildIdentity::LayoutBuilder,
-        )?;
-        let element = self.element_live_mut(element_id, "layout-builder element must remain live");
-        element.children = reconciled.children;
-        self.sync_render_children(element_id);
-        Ok(())
+        let invalid = |source| TreeError::InvalidGeneratedChild {
+            owner,
+            child: GeneratedChildIdentity::LayoutBuilder,
+            source: Box::new(source),
+        };
+        self.with_global_key_transaction(|tree| {
+            tree.validate_widget_subtree_with_global_keys(
+                &child,
+                Some(owner),
+                &mut HashMap::new(),
+                Some(owner),
+            )
+            .map_err(invalid)?;
+            // A build that failed halfway can leave a second child behind.
+            let previous = smallvec::SmallVec::<[ElementId; 1]>::from_slice(
+                &tree
+                    .element_live(owner, "layout-builder element must remain live")
+                    .children,
+            );
+            let retained = previous
+                .last()
+                .copied()
+                .filter(|&id| tree.compatible(id, &child));
+            let next = if let Some(id) = retained {
+                tree.update_existing(id, &child).map_err(invalid)?;
+                id
+            } else {
+                tree.mount_element(Some(owner), child).map_err(invalid)?
+            };
+            for &id in previous.iter().filter(|&&id| id != next) {
+                tree.retire_element(id, owner);
+            }
+            let children = &mut tree
+                .element_live_mut(owner, "layout-builder element must remain live")
+                .children;
+            if previous.as_slice() != [next] || children.as_slice() != [next] {
+                *children = vec![next];
+                tree.sync_render_children(owner);
+            }
+            Ok(())
+        })
     }
+
     /// Returns whether the current retained sliver children still cover the
     /// viewport's requested cache window. A small scroll can therefore stay a
     /// compositor-only transform; layout is needed only when a cache boundary
