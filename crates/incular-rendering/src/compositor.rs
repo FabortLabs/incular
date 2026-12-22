@@ -653,10 +653,6 @@ struct Layer {
     /// this layer. Few layers of a scene ever carry one.
     partitioned: bool,
     generation: u64,
-    /// Owned fallback-path cache for clip layers. `LayerKind` describes
-    /// requested behavior only; resolved state lives here so removal
-    /// releases it and geometry updates invalidate it in one place.
-    clip_cache: Option<Box<ResolvedClipPath>>,
     /// Color filters used by image paints cannot extend past their source.
     color_filter_source_bounded: bool,
     /// The container listing this layer, so a change can reset the cull
@@ -1014,6 +1010,10 @@ pub struct LayerTree {
     /// flattened with, reused so an unchanged transform does not allocate.
     /// Only those rare layers have an entry; removal drops it.
     matrix_stages: FastHashMap<LayerId, Arc<Transform>>,
+    /// The path each clip layer that needs one last resolved to. `LayerKind`
+    /// describes requested behavior only; geometry updates and removal drop
+    /// the resolved path. Clips a shape command can express have no entry.
+    clip_paths: FastHashMap<LayerId, ResolvedClipPath>,
     /// Inside a rotated filter, recording uses its raster axes. Published
     /// leader links stay in world space, independently of that paint pass.
     raster_to_world: Option<Transform>,
@@ -1078,6 +1078,7 @@ impl LayerTree {
             flatten_published: DisplayList::new(),
             flatten_len_hint: 0,
             matrix_stages: FastHashMap::default(),
+            clip_paths: FastHashMap::default(),
             raster_to_world: None,
             recent_pictures: [None; 4],
             slots: slots::Slots::default(),
@@ -1951,7 +1952,6 @@ impl LayerTree {
             children: Vec::new(),
             partitioned: false,
             generation,
-            clip_cache: None,
             color_filter_source_bounded: false,
             parent: None,
             repeated_in_parent: false,
@@ -1986,6 +1986,7 @@ impl LayerTree {
             #[cfg(debug_assertions)]
             self.debug_creators.remove(&id);
             self.matrix_stages.remove(&id);
+            self.clip_paths.remove(&id);
             self.annotation_options.remove(&id);
             self.slots.remove(id);
             self.invalidate_scene();
@@ -2412,7 +2413,7 @@ impl LayerTree {
             return false;
         }
         *current = rect;
-        layer.clip_cache = None;
+        self.clip_paths.remove(&id);
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
         self.diagnostics.clip_updates += 1;
@@ -2449,7 +2450,7 @@ impl LayerTree {
             return false;
         }
         *current = rrect;
-        layer.clip_cache = None;
+        self.clip_paths.remove(&id);
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
         self.diagnostics.clip_updates += 1;
@@ -2536,7 +2537,7 @@ impl LayerTree {
                     coverage,
                 },
             };
-            layer.clip_cache = None;
+            self.clip_paths.remove(&id);
         }
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
@@ -2587,7 +2588,7 @@ impl LayerTree {
             return false;
         }
         *current = rect;
-        layer.clip_cache = None;
+        self.clip_paths.remove(&id);
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
         self.diagnostics.clip_updates += 1;
@@ -2610,7 +2611,7 @@ impl LayerTree {
         }
         *current_path = path;
         *current_rule = fill_rule;
-        layer.clip_cache = None;
+        self.clip_paths.remove(&id);
         layer.generation = next_generation(&mut self.next_generation);
         self.changed(id);
         self.diagnostics.clip_updates += 1;
@@ -3501,18 +3502,15 @@ impl LayerTree {
         build: impl FnOnce() -> Path,
         world: Transform,
     ) -> Arc<Path> {
-        if let Some(layer) = self.layers.get(id.0)
-            && let Some(memo) = layer.clip_cache.as_ref()
+        if let Some(memo) = self.clip_paths.get(&id)
             && memo.world == world
         {
             return memo.path.clone();
         }
         let resolved = Arc::new(build().transformed(world));
-        if let Some(layer) = self.layers.get_mut(id.0) {
-            layer.clip_cache = Some(Box::new(ResolvedClipPath {
-                world,
-                path: resolved.clone(),
-            }));
+        if self.layers.contains(id.0) {
+            let path = Arc::clone(&resolved);
+            self.clip_paths.insert(id, ResolvedClipPath { world, path });
         }
         resolved
     }
