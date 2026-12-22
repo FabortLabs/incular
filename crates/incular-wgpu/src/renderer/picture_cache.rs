@@ -19,6 +19,12 @@ use incular_painting::PictureRef;
 
 /// Lowered frames a kept picture survives without being drawn.
 const UNUSED_FRAMES: u64 = 64;
+/// The same while pictures miss faster than they age: a picture that moves or
+/// a window being resized makes new keys every frame that are never drawn again.
+const CROWDED_UNUSED_FRAMES: u64 = 4;
+/// Pictures kept beyond twice the last sweep's survivors before the cache
+/// counts as crowded.
+const CROWD_SLACK: usize = 16;
 /// Kept pictures beyond which the cache starts over.
 const MAX_PICTURES: usize = 4096;
 
@@ -59,6 +65,8 @@ pub(super) struct PictureBatches {
     kept: incular_core::fast_hash::FastHashMap<PictureKey, KeptPicture>,
     pub(super) capture: Option<PictureCapture>,
     swept: u64,
+    /// Pictures the last sweep left.
+    survivors: usize,
     bytes: u64,
 }
 
@@ -89,14 +97,24 @@ impl PictureBatches {
         self.bytes
     }
 
+    pub(super) fn count(&self) -> usize {
+        self.kept.len()
+    }
+
     /// Drops pictures no recent frame drew. `frame` counts lowered frames.
     pub(super) fn end_frame(&mut self, frame: u64) {
-        if frame.saturating_sub(self.swept) < UNUSED_FRAMES {
+        // Doubling before each early sweep keeps its cost per insert constant.
+        let unused = if self.kept.len() > 2 * self.survivors + CROWD_SLACK {
+            CROWDED_UNUSED_FRAMES
+        } else if frame.saturating_sub(self.swept) >= UNUSED_FRAMES {
+            UNUSED_FRAMES
+        } else {
             return;
-        }
+        };
         self.swept = frame;
         self.kept
-            .retain(|_, kept| frame.saturating_sub(kept.used) < UNUSED_FRAMES);
+            .retain(|_, kept| frame.saturating_sub(kept.used) < unused);
+        self.survivors = self.kept.len();
         self.bytes = self.kept.values().map(KeptPicture::bytes).sum();
     }
 
@@ -104,6 +122,7 @@ impl PictureBatches {
     /// stopped rendering.
     pub(super) fn trim(&mut self, last: u64) {
         self.kept.retain(|_, kept| kept.used >= last);
+        self.survivors = self.kept.len();
         self.bytes = self.kept.values().map(KeptPicture::bytes).sum();
     }
 }

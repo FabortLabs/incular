@@ -152,6 +152,11 @@ impl WgpuRenderer {
             self.instance_uploaded.len() as u64,
         );
         push(
+            "Kept picture batches (CPU)",
+            self.picture_batches.bytes(),
+            self.picture_batches.count() as u64,
+        );
+        push(
             "Batch spares (CPU)",
             self.batch_scratch.as_ref().map_or(0, |s| s.bytes()) as u64,
             1,

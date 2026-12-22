@@ -229,3 +229,40 @@ fn repainting_one_row_in_place_matches_fresh_lowering() {
         previous = actual;
     }
 }
+
+#[test]
+fn a_resize_does_not_pile_up_the_batches_of_every_size() {
+    use incular_platform::PhysicalSize;
+    let Some(mut gpu) = renderer("resized pictures") else {
+        return;
+    };
+    let runs = runs();
+    let mut rows = Rows::new(&runs);
+    let scene = rows.tree.flatten();
+    let render = |gpu: &mut WgpuRenderer, width: u32| {
+        gpu.resize(PhysicalSize::new(width, (ROW * ROWS as f32) as u32));
+        // A capture draws even a scene the surface already shows.
+        gpu.request_capture();
+        let before = gpu.counters().pictures_reused;
+        gpu.render(&scene, 1.).unwrap();
+        gpu.take_capture().unwrap().unwrap();
+        gpu.counters().pictures_reused - before
+    };
+    let kept = |gpu: &WgpuRenderer| {
+        gpu.memory_usage()
+            .iter()
+            .find(|entry| entry.name == "Kept picture batches (CPU)")
+            .map_or(0, |entry| entry.count)
+    };
+    // Every width lowers every row under a key no later frame uses.
+    for width in 0..40 {
+        assert_eq!(render(&mut gpu, WIDTH as u32 + width), 0);
+        assert!(
+            kept(&gpu) <= 12 * ROWS as u64,
+            "{} pictures kept at width step {width}",
+            kept(&gpu)
+        );
+    }
+    // The size it settles at is reused as before.
+    assert_eq!(render(&mut gpu, WIDTH as u32 + 39), ROWS as u64);
+}
