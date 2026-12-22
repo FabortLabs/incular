@@ -1019,27 +1019,20 @@ impl WidgetTree {
                 }
                 continue;
             }
-            let block = effective_focus_block(entry, visit.subtree_focus_blocked);
-            let can_own_hints = can_own_hint_value(entry, block);
-            let merges_inline = entry.widget.semantic_properties().merge_inline_paragraph;
-            let merges_nested_text = !entry.children.is_empty() && is_simple_semantic_text(entry);
-            let can_own_controls = can_own_control_relations(entry);
-            let can_own_sliver_labels =
-                self.sliver_label_annotation_candidate(visit.element, entry);
-            let can_own_validation = can_own_validation_labels(entry);
-            let can_own_button_labels = can_own_button_labels(entry);
-            let owns_index = matches!(entry.widget.kind(), WidgetKind::IndexedSemantics { .. });
-            let merges_child_fragments = merges_inline
-                || absorbs_descendant_semantics(entry)
-                || merges_nested_text
-                || can_own_hints
-                || can_own_controls
-                || can_own_sliver_labels
-                || can_own_validation
-                || can_own_button_labels
-                || can_own_blocked_labels(entry, block)
-                || super::focus::annotated_focus_node(entry.widget.kind()).is_some();
             let render = entry.render;
+            // Only changed content below asks who shares it, so a pass over
+            // moved elements never does.
+            let shares_content = !visit.force_content
+                && self
+                    .render_live(render, "semantic render must remain live")
+                    .semantics_dirty
+                    .has_descendant_content()
+                && self.shares_descendant_content(
+                    visit.element,
+                    entry,
+                    visit.subtree_focus_blocked,
+                );
+            let merges_inline = entry.widget.semantic_properties().merge_inline_paragraph;
             let node = self.render_live_mut(render, "semantic render must remain live");
             let dirty = node.semantics_dirty;
             node.semantics_dirty = SemanticsDirty::Clean;
@@ -1049,20 +1042,8 @@ impl WidgetTree {
                 // may have appeared or disappeared, rebuilds fully.
                 content: visit.force_content
                     || dirty.any_content()
-                    || merges_inline && (dirty.own_bounds() || dirty.has_descendant_bounds())
-                    || merges_child_fragments && dirty.has_descendant_content(),
-                subtree_content: visit.force_content
-                    || dirty.subtree_content()
-                    // A value becoming conflicting affects clean siblings as well.
-                    || (merges_inline
-                        || merges_nested_text
-                        || can_own_hints
-                        || can_own_sliver_labels
-                        || can_own_controls
-                        || can_own_validation
-                        || can_own_button_labels
-                        || owns_index)
-                        && dirty.has_descendant_content(),
+                    || merges_inline && (dirty.own_bounds() || dirty.has_descendant_bounds()),
+                subtree_content: visit.force_content || dirty.subtree_content() || shares_content,
                 own_bounds: visit.force_bounds || dirty.own_bounds(),
                 bounds_below: visit.force_bounds || dirty.bounds_below(),
                 descendant_bounds: dirty.has_descendant_bounds(),
@@ -1078,6 +1059,25 @@ impl WidgetTree {
             );
             self.collect_semantics(root, true, scratch);
         }
+    }
+
+    /// Whether changed content below `entry` can change what its clean
+    /// descendants publish: a value that became conflicting, for example, no
+    /// longer merges into the node that took the others.
+    fn shares_descendant_content(
+        &self,
+        element: ElementId,
+        entry: &Element,
+        subtree_focus_blocked: bool,
+    ) -> bool {
+        matches!(entry.widget.kind(), WidgetKind::IndexedSemantics { .. })
+            || entry.widget.semantic_properties().merge_inline_paragraph
+            || !entry.children.is_empty() && is_simple_semantic_text(entry)
+            || can_own_hint_value(entry, effective_focus_block(entry, subtree_focus_blocked))
+            || can_own_control_relations(entry)
+            || self.sliver_label_annotation_candidate(element, entry)
+            || can_own_validation_labels(entry)
+            || can_own_button_labels(entry)
     }
 
     /// Lends the top-level semantic nodes of a clean subtree to `parent`.
@@ -1693,7 +1693,7 @@ impl WidgetTree {
                 || properties.label.is_some()
                 || properties.merge_descendants
                 || widget.excludes_semantics_subtree()
-                || properties.callbacks != SemanticCallbacks::default()
+                || !properties.callbacks.is_none()
             {
                 return false;
             }
@@ -1840,10 +1840,14 @@ impl WidgetTree {
         .then(|| self.semantic_bounds(render_id, world, child_world, needs_projection));
         let mut outside_semantic_scope = false;
         if let Some(mut window) = sliver_window {
-            let layout_box =
-                project_semantic_rect(world, Rect::from_origin_size(Offset::ZERO, render.size));
-            let in_window = semantic_clip_overlaps(window.cache, layout_box);
-            if !in_window && entry.widget.semantic_properties().ensures_sliver_semantics {
+            // Only a direct sliver, or an ensured one, answers for its box.
+            let ensured = entry.widget.semantic_properties().ensures_sliver_semantics;
+            let in_window = !(ensured || direct_sliver.is_some())
+                || semantic_clip_overlaps(
+                    window.cache,
+                    project_semantic_rect(world, Rect::from_origin_size(Offset::ZERO, render.size)),
+                );
+            if !in_window && ensured {
                 // An explicitly ensured off-cache sliver must keep its
                 // descendants, not just its direct wrapper.
                 sliver_window = None;
@@ -3876,7 +3880,7 @@ impl WidgetTree {
             || (!routed_up && properties.tag_for_children.is_some())
             || properties.locale_for_subtree.is_some()
             || properties.description.is_some()
-            || properties.callbacks != SemanticCallbacks::default()
+            || !properties.callbacks.is_none()
             || matches!(entry.widget.kind(), WidgetKind::IndexedSemantics { .. })
         {
             return false;
@@ -6101,7 +6105,7 @@ fn can_own_validation_labels(entry: &Element) -> bool {
         && explicit.description.is_none()
         && explicit.actions.is_empty()
         && !properties.merge_descendants
-        && properties.callbacks == SemanticCallbacks::default()
+        && properties.callbacks.is_none()
         && state.effective_validation_result() != SemanticValidationResult::None
         && *state
             == (SemanticState {
@@ -6247,7 +6251,7 @@ fn is_simple_semantic_text_fragment(entry: &Element, delegated: bool) -> bool {
         && properties.locale_for_subtree.is_none()
         && properties.description.is_none()
         && properties.label.is_none()
-        && properties.callbacks == SemanticCallbacks::default()
+        && properties.callbacks.is_none()
         && properties.explicit.as_ref().is_some_and(|explicit| {
             explicit.role == SemanticRole::GenericContainer
                 && (explicit.label.is_some()
@@ -6283,7 +6287,7 @@ fn can_own_button_labels(entry: &Element) -> bool {
 /// contribute implicitly unless explicitChildNodes says otherwise.
 fn can_own_implicit_container_labels(entry: &Element) -> bool {
     let properties = entry.widget.semantic_properties();
-    properties.callbacks == SemanticCallbacks::default()
+    properties.callbacks.is_none()
         && properties.explicit.as_ref().is_some_and(|node| {
             let state = &node.state;
             state.container

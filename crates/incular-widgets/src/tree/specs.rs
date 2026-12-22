@@ -494,6 +494,38 @@ impl SemanticCallbacks {
         long_press: None,
         dismiss: None,
     };
+
+    /// Whether nothing is bound and no policy is set.
+    pub(super) fn is_none(&self) -> bool {
+        let Self {
+            gesture_policy,
+            custom,
+            bound,
+            activate,
+            increment,
+            decrement,
+            scroll_forward,
+            scroll_backward,
+            directional_scroll,
+            long_press,
+            dismiss,
+        } = self;
+        gesture_policy.is_none()
+            && custom.is_empty()
+            && bound.is_empty()
+            && [
+                activate,
+                increment,
+                decrement,
+                scroll_forward,
+                scroll_backward,
+                long_press,
+                dismiss,
+            ]
+            .into_iter()
+            .all(Option::is_none)
+            && directional_scroll.is_none()
+    }
 }
 
 impl Default for SemanticCallbacks {
