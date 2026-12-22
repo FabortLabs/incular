@@ -1173,6 +1173,8 @@ pub struct TextEngine {
     /// Their blobs share storage with the font collection.
     registered_fonts: Vec<ApplicationFont>,
     layout_context: LayoutContext<()>,
+    /// The buffers of the last shaped paragraph; see `recycle_shape`.
+    shape_buffers: Layout<()>,
     generation: u64,
     /// Count of thread application fonts already registered here.
     application_fonts: usize,
@@ -1199,6 +1201,10 @@ pub struct TextEngine {
     /// `layout_rich_with_options`; empty otherwise.
     placeholders: Vec<TextPlaceholder>,
 }
+
+/// The longest text whose shaping buffers an engine keeps for the next
+/// paragraph.
+const RECYCLED_SHAPE_BYTES: usize = 4096;
 
 /// Compositions retained for carrying paragraphs into the next edit: a few
 /// fields or editor groups can be edited alternately.
@@ -1320,6 +1326,7 @@ impl TextEngine {
             system_font_revision: SYSTEM_FONT_REVISION.get(),
             registered_fonts: Vec::new(),
             layout_context: LayoutContext::new(),
+            shape_buffers: Layout::new(),
             generation: 1,
             application_fonts: 0,
             cache: LayoutPool::new(finished_share(DEFAULT_CACHE_BYTE_BUDGET)),
@@ -1383,6 +1390,7 @@ impl TextEngine {
         self.unwrapped.set_byte_budget(finished_share(bytes));
         self.shaped.set_byte_budget(shaped_share(bytes));
         if bytes == 0 {
+            self.shape_buffers = Layout::new();
             self.strut_font_metrics.clear();
         }
     }
@@ -1561,6 +1569,7 @@ impl TextEngine {
         self.cache.clear();
         self.unwrapped.clear();
         self.shaped.clear();
+        self.shape_buffers = Layout::new();
         self.strut_font_metrics.clear();
         self.documents.clear();
         self.retained_documents.clear();
@@ -1600,26 +1609,39 @@ impl TextEngine {
         // the other axis or a later pass measures it again.
         let mut key = (runs.is_empty() && placeholders.is_empty())
             .then(|| self.shaping_key(text, style, true, Some(direction)));
-        let shaped = match key.as_mut().and_then(|key| self.shaped.take(key)) {
-            Some(shaped) => {
-                self.diagnostics.shapes_reused += 1;
-                shaped
+        let widths = if let Some(shaped) = key.as_mut().and_then(|key| self.shaped.take(key)) {
+            self.diagnostics.shapes_reused += 1;
+            let widths = shaped.layout.calculate_content_widths();
+            if let Some(key) = key {
+                self.shaped.put(key, shaped);
             }
-            None => {
-                self.placeholders.extend_from_slice(placeholders);
-                let layout =
-                    self.shape_paragraph(text, style, Some(0.), Some(direction), runs, None);
-                self.placeholders.clear();
-                ShapedParagraph {
-                    layout,
-                    natural_width: None,
-                }
+            widths
+        } else {
+            self.placeholders.extend_from_slice(placeholders);
+            let mut layout = std::mem::take(&mut self.shape_buffers);
+            self.shape_paragraph(
+                &mut layout,
+                text,
+                style,
+                Some(0.),
+                Some(direction),
+                runs,
+                None,
+            );
+            self.placeholders.clear();
+            if let Some(key) = key {
+                self.shaped.put(
+                    key,
+                    ShapedParagraph {
+                        layout: layout.clone(),
+                        natural_width: None,
+                    },
+                );
             }
+            let widths = layout.calculate_content_widths();
+            self.recycle_shape(layout, text);
+            widths
         };
-        let widths = shaped.layout.calculate_content_widths();
-        if let Some(key) = key {
-            self.shaped.put(key, shaped);
-        }
         TextIntrinsicWidths {
             min: widths.min,
             max: widths.max,
@@ -1795,7 +1817,8 @@ impl TextEngine {
         }
 
         self.diagnostics.strut_font_shapes += 1;
-        let mut layout = self.shape_paragraph("M", style, None, None, &[], None);
+        let mut layout = std::mem::take(&mut self.shape_buffers);
+        self.shape_paragraph(&mut layout, "M", style, None, None, &[], None);
         layout.break_all_lines(None);
         let metrics = layout
             .lines()
@@ -1803,6 +1826,7 @@ impl TextEngine {
             .map_or((style.size, 0., 0.), |metrics| {
                 (metrics.ascent, metrics.descent, metrics.leading)
             });
+        self.shape_buffers = layout;
         if let Some(key) = key {
             if self.strut_font_metrics.len() == STRUT_FONTS_RETAINED {
                 self.strut_font_metrics.remove(0);
@@ -2392,6 +2416,11 @@ impl TextEngine {
             .filter(|&boundary| boundary >= start)
             .collect();
         let mut candidate = String::with_capacity(end + marker.len());
+        let mut shaped = if retain_shaping {
+            std::mem::take(&mut self.shape_buffers)
+        } else {
+            Layout::new()
+        };
 
         for end in boundaries.into_iter().rev() {
             candidate.clear();
@@ -2402,7 +2431,8 @@ impl TextEngine {
             // renderer glyph or a byte-truncated source suffix.
             let clipped_runs = clip_runs(runs, end, candidate.len());
             self.diagnostics.ellipsis_candidates_shaped += 1;
-            let mut shaped = self.shape_paragraph(
+            self.shape_paragraph(
+                &mut shaped,
                 &candidate,
                 style,
                 options.wrap_width(),
@@ -2419,11 +2449,15 @@ impl TextEngine {
                     .all(|line| line.metrics().advance <= width + f32::EPSILON)
             });
             if shaped.len() <= limit && fits_width {
+                let layout = self.finish_layout(&shaped, &candidate, style, options, &clipped_runs);
+                if retain_shaping {
+                    self.recycle_shape(shaped, &candidate);
+                }
                 return TextLayout {
                     overflowed: true,
                     retained_source_end: end,
                     natural_width: initial.natural_width,
-                    ..self.finish_layout(&shaped, &candidate, style, options, &clipped_runs)
+                    ..layout
                 };
             }
         }
@@ -2445,16 +2479,33 @@ impl TextEngine {
         }
     }
 
-    /// Shapes `text` into an unbroken Parley layout.
+    /// Keeps a shaped paragraph's buffers for the next one. A label is shaped
+    /// only to be translated, and Parley fills about a dozen vectors on the
+    /// way. A retained shape is a copy of them, without their spare capacity.
+    ///
+    /// The buffers still hold the glyphs of `text`, so a transient secret
+    /// must not end up here.
+    fn recycle_shape(&mut self, layout: Layout<()>, text: &str) {
+        if text.len() <= RECYCLED_SHAPE_BYTES {
+            self.shape_buffers = layout;
+        }
+    }
+
+    /// Shapes `text` into an unbroken Parley layout, replacing `layout`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the source, its style and the shaping policy, with the buffers to fill"
+    )]
     fn shape_paragraph(
         &mut self,
+        layout: &mut Layout<()>,
         text: &str,
         style: &TextStyle,
         max_width: Option<f32>,
         text_direction: Option<TextDirection>,
         runs: &[StyledTextRun],
         shaping_boundary: Option<usize>,
-    ) -> Layout<()> {
+    ) {
         // Unquantized: Parley's quantization rounds ascent and descent
         // separately, which moves the baseline off the font's exact ascent.
         // `snap_line_boxes` rounds each line box height afterwards, as
@@ -2542,7 +2593,7 @@ impl TextEngine {
             });
         }
 
-        builder.build(text)
+        builder.build_into(layout, text);
     }
 
     /// Shapes, breaks and translates `text`, ignoring the line limit and the
@@ -2564,15 +2615,26 @@ impl TextEngine {
         let mut shaping_key = (retain_shaping && runs.is_empty() && self.placeholders.is_empty())
             .then(|| self.shaping_key(text, style, wrap_width.is_some(), options.text_direction));
         let reused = shaping_key.as_mut().and_then(|key| self.shaped.take(key));
-        let (mut layout, natural_width) = match reused {
-            Some(shaped) => {
-                self.diagnostics.shapes_reused += 1;
-                (shaped.layout, shaped.natural_width)
-            }
-            None => (
-                self.shape_paragraph(text, style, wrap_width, options.text_direction, runs, None),
+        let fresh = reused.is_none();
+        let (mut layout, natural_width) = if let Some(shaped) = reused {
+            self.diagnostics.shapes_reused += 1;
+            (shaped.layout, shaped.natural_width)
+        } else {
+            let mut layout = if retain_shaping {
+                std::mem::take(&mut self.shape_buffers)
+            } else {
+                Layout::new()
+            };
+            self.shape_paragraph(
+                &mut layout,
+                text,
+                style,
+                wrap_width,
+                options.text_direction,
+                runs,
                 None,
-            ),
+            );
+            (layout, None)
         };
         self.break_and_align(&mut layout, options);
         let mut translated = self.finish_layout(&layout, text, style, options, runs);
@@ -2594,16 +2656,20 @@ impl TextEngine {
                 .map(|line| line.width)
                 .fold(0., f32::max)
         };
-        if let Some(key) = shaping_key
-            && layout.len() > 1
-        {
-            self.shaped.put(
-                key,
-                ShapedParagraph {
-                    layout,
-                    natural_width: Some(translated.natural_width),
-                },
-            );
+        let retained = |layout| ShapedParagraph {
+            layout,
+            natural_width: Some(translated.natural_width),
+        };
+        match shaping_key.filter(|_| layout.len() > 1) {
+            Some(key) if !fresh => self.shaped.put(key, retained(layout)),
+            key => {
+                if let Some(key) = key {
+                    self.shaped.put(key, retained(layout.clone()));
+                }
+                if fresh && retain_shaping {
+                    self.recycle_shape(layout, text);
+                }
+            }
         }
         translated
     }
