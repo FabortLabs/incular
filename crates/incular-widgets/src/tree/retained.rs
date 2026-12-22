@@ -4215,10 +4215,10 @@ impl WidgetTree {
     }
     pub fn release_edit_subscriptions(&mut self) {
         for (_, element) in self.elements.iter_mut() {
-            if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-                auxiliary.edit_transform_subscription = None;
-                auxiliary.edit_changed_subscription = None;
-                auxiliary.spell_check_subscription = None;
+            if let Some(editor) = element.existing_editor_state_mut() {
+                editor.edit_transform_subscription = None;
+                editor.edit_changed_subscription = None;
+                editor.spell_check_subscription = None;
             }
         }
     }

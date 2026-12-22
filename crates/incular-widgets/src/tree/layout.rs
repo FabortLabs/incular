@@ -1291,9 +1291,8 @@ impl WidgetTree {
                 // `renderEditable.text` when results arrive).
                 let spell_changed = field.misspelled_text_style.is_some()
                     && element
-                        .auxiliary_state
-                        .as_ref()
-                        .and_then(|auxiliary| auxiliary.spell_check_session.as_ref())
+                        .editor_state()
+                        .and_then(|editor| editor.spell_check_session.as_ref())
                         .map_or(0, |session| session.revision())
                         != state.spell_revision;
                 let layout_changed =
@@ -3547,10 +3546,10 @@ impl WidgetTree {
         self.replace_layout_builder_child(element, placeholder)?;
         let node = self.element_live_mut(element, "preview layout boundary");
         node.auxiliary_state_mut().preview_layout_failure =
-            Some(crate::widget_previews::PreviewLayoutFailure {
+            Some(Box::new(crate::widget_previews::PreviewLayoutFailure {
                 error: report.clone(),
                 size,
-            });
+            }));
         self.preview_layout_reports.push(report);
         self.pending_preview_error_cards.push(element);
         Ok(())

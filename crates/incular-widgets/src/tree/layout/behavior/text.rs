@@ -983,8 +983,7 @@ impl WidgetTree {
         let element = self.element_for_render(id)?;
         self.elements
             .get(element.0)?
-            .auxiliary_state
-            .as_ref()?
+            .editor_state()?
             .spell_check_session
             .clone()
     }
@@ -1129,8 +1128,8 @@ impl WidgetTree {
     pub fn text_field_spell_check_enabled(&self, id: ElementId) -> bool {
         self.elements
             .get(id.0)
-            .and_then(|element| element.auxiliary_state.as_ref())
-            .is_some_and(|auxiliary| auxiliary.spell_check_session.is_some())
+            .and_then(Element::editor_state)
+            .is_some_and(|editor| editor.spell_check_session.is_some())
     }
 
     /// Flutter's `findSuggestionSpanAtCursorIndex` for this mounted editor.
@@ -1143,8 +1142,7 @@ impl WidgetTree {
     ) -> Option<incular_platform::SuggestionSpan> {
         self.elements
             .get(element.0)?
-            .auxiliary_state
-            .as_ref()?
+            .editor_state()?
             .spell_check_session
             .as_ref()?
             .received()?
@@ -1163,8 +1161,7 @@ impl WidgetTree {
     ) -> Option<incular_platform::SpellCheckResults> {
         self.elements
             .get(element.0)?
-            .auxiliary_state
-            .as_ref()?
+            .editor_state()?
             .spell_check_session
             .as_ref()?
             .results()

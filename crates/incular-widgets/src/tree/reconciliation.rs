@@ -573,9 +573,9 @@ impl WidgetTree {
     fn sync_edit_callbacks(&mut self, id: ElementId) {
         let errors = self.text_editing_callback_errors.clone();
         let element = self.element_live_mut(id, "editing owner must remain live");
-        if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-            auxiliary.edit_transform_subscription = None;
-            auxiliary.edit_changed_subscription = None;
+        if let Some(editor) = element.existing_editor_state_mut() {
+            editor.edit_transform_subscription = None;
+            editor.edit_changed_subscription = None;
         }
         let WidgetKind::TextField(spec) = element.widget.kind() else {
             return;
@@ -585,10 +585,7 @@ impl WidgetTree {
         let changed = spec.edit_changed.clone();
         if let Some(transform) = transform {
             let errors = Rc::clone(&errors);
-            element
-                .auxiliary_state
-                .get_or_insert_with(|| Box::new(ElementAuxiliaryState::default()))
-                .edit_transform_subscription =
+            element.editor_state_mut().edit_transform_subscription =
                 Some(controller.register_edit_transform(move |old, next| {
                     super::text::call_editing_callback(
                         TextEditingCallback::InputFormatter,
@@ -600,16 +597,14 @@ impl WidgetTree {
         }
         if let Some(changed) = changed {
             let errors = Rc::clone(&errors);
-            element
-                .auxiliary_state
-                .get_or_insert_with(|| Box::new(ElementAuxiliaryState::default()))
-                .edit_changed_subscription = Some(controller.observe_user_edits(move |value| {
-                super::text::call_editing_callback(
-                    TextEditingCallback::Changed,
-                    || changed(&value.text),
-                    &mut |error| errors.borrow_mut().push(error),
-                );
-            }));
+            element.editor_state_mut().edit_changed_subscription =
+                Some(controller.observe_user_edits(move |value| {
+                    super::text::call_editing_callback(
+                        TextEditingCallback::Changed,
+                        || changed(&value.text),
+                        &mut |error| errors.borrow_mut().push(error),
+                    );
+                }));
         }
         self.sync_spell_check(id);
     }
@@ -641,9 +636,9 @@ impl WidgetTree {
             .collect();
         for id in affected {
             let element = self.element_live_mut(id, "mounted editor must remain live");
-            if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-                auxiliary.native_spell_checker = None;
-                auxiliary.spell_check_session = None;
+            if let Some(editor) = element.existing_editor_state_mut() {
+                editor.native_spell_checker = None;
+                editor.spell_check_session = None;
             }
             if let WidgetKind::TextField(spec) = element.widget.kind()
                 && let Some(menu) = &spec.context_menu
@@ -664,8 +659,8 @@ impl WidgetTree {
             .elements
             .get_mut(id.0)
             .expect("editing owner must remain live");
-        if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-            auxiliary.spell_check_subscription = None;
+        if let Some(editor) = element.existing_editor_state_mut() {
+            editor.spell_check_subscription = None;
         }
         let WidgetKind::TextField(spec) = element.widget.kind() else {
             return;
@@ -677,14 +672,14 @@ impl WidgetTree {
             menu.hide();
         }
         if spec.spell_check_suppressed && spec.spell_check.is_some() {
-            let auxiliary = element.auxiliary_state_mut();
-            auxiliary.spell_check_refresh_on_enable = true;
+            let editor = element.editor_state_mut();
+            editor.spell_check_refresh_on_enable = true;
             #[cfg(debug_assertions)]
             {
-                auxiliary.unavailable_spell_check_notice = None;
+                editor.unavailable_spell_check_notice = None;
             }
-            auxiliary.spell_check_session = None;
-            auxiliary.native_spell_checker = None;
+            editor.spell_check_session = None;
+            editor.native_spell_checker = None;
             return;
         }
         let configuration = spec
@@ -705,8 +700,8 @@ impl WidgetTree {
             }
             #[cfg(debug_assertions)]
             if configuration.is_some() {
-                let auxiliary = element.auxiliary_state_mut();
-                auxiliary.unavailable_spell_check_notice.get_or_insert_with(|| {
+                let editor = element.editor_state_mut();
+                editor.unavailable_spell_check_notice.get_or_insert_with(|| {
                     let active = Rc::new(());
                     let alive = Rc::downgrade(&active);
                     incular_animation::scheduler::add_post_frame_callback(move |_| {
@@ -719,12 +714,12 @@ impl WidgetTree {
                     });
                     active
                 });
-            } else if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-                auxiliary.unavailable_spell_check_notice = None;
+            } else if let Some(editor) = element.existing_editor_state_mut() {
+                editor.unavailable_spell_check_notice = None;
             }
-            if let Some(auxiliary) = element.auxiliary_state.as_mut() {
-                auxiliary.native_spell_checker = None;
-                auxiliary.spell_check_session = None;
+            if let Some(editor) = element.existing_editor_state_mut() {
+                editor.native_spell_checker = None;
+                editor.spell_check_session = None;
             }
             return;
         }
@@ -742,29 +737,29 @@ impl WidgetTree {
                 .or_else(|| context.locales().into_iter().next())
                 .unwrap_or(incular_config::Locale::UNKNOWN)
         };
-        let auxiliary = element.auxiliary_state_mut();
+        let editor = element.editor_state_mut();
         #[cfg(debug_assertions)]
         {
-            auxiliary.unavailable_spell_check_notice = None;
+            editor.unavailable_spell_check_notice = None;
         }
         let service = if let Some(custom) = custom {
-            auxiliary.native_spell_checker = None;
+            editor.native_spell_checker = None;
             custom
         } else {
             let provider = native.expect("the active configuration has a native provider");
-            auxiliary
+            editor
                 .native_spell_checker
                 .get_or_insert_with(|| provider())
                 .clone()
         };
-        let refresh = std::mem::take(&mut auxiliary.spell_check_refresh_on_enable);
-        let session = auxiliary
+        let refresh = std::mem::take(&mut editor.spell_check_refresh_on_enable);
+        let session = editor
             .spell_check_session
             .get_or_insert_with(Rc::default)
             .clone();
         let (on_edit_session, on_edit_service, on_edit_locale) =
             (session.clone(), service.clone(), locale.clone());
-        auxiliary.spell_check_subscription = Some(controller.observe_user_edits(move |value| {
+        editor.spell_check_subscription = Some(controller.observe_user_edits(move |value| {
             if !value.text.is_empty() {
                 on_edit_session.request(&on_edit_service, &on_edit_locale(), &value.text);
             }
@@ -4000,7 +3995,7 @@ impl WidgetTree {
                 element
                     .auxiliary_state
                     .as_ref()
-                    .and_then(|state| state.preview_layout_failure.clone()),
+                    .and_then(|state| state.preview_layout_failure.as_deref().cloned()),
                 sensitivity,
                 sensitivity.is_none_or(|desired| self.sensitive_child_ready(element, desired)),
                 self.preview_layout_active && *constraint_dependent,

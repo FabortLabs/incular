@@ -626,6 +626,21 @@ struct ElementAuxiliaryState {
     /// Horizontal then vertical. Desktop and undecorated grids allocate no pair.
     grid_overscroll_indicators: Option<Box<[Option<OverscrollIndicatorRegistration>; 2]>>,
     action_listener_registrations: Option<incular_gestures::ActionListenerRegistrations>,
+    /// Boxed, like the failure below: every row of a lazy list has auxiliary
+    /// state, and almost none is an editor or a failed preview.
+    editor: Option<Box<EditorState>>,
+    dependency_effect: Option<Box<DependencyEffectState>>,
+    preview_layout_failure: Option<Box<crate::widget_previews::PreviewLayoutFailure>>,
+    indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
+    implicit_keep_alive: Option<crate::advanced_slivers::ImplicitAutomaticKeepAlive>,
+    /// Tracked only while debug allocation observers exist at mount time.
+    #[cfg(debug_assertions)]
+    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
+}
+
+/// What a text field subscribed to and learned about its text.
+#[derive(Default)]
+struct EditorState {
     edit_transform_subscription: Option<incular_core::reactivity::Subscription>,
     edit_changed_subscription: Option<incular_text::TextEditingSubscription>,
     /// Spell checks of user edits (Flutter `_performSpellCheck`).
@@ -637,13 +652,6 @@ struct ElementAuxiliaryState {
     spell_check_refresh_on_enable: bool,
     #[cfg(debug_assertions)]
     unavailable_spell_check_notice: Option<Rc<()>>,
-    dependency_effect: Option<Box<DependencyEffectState>>,
-    preview_layout_failure: Option<crate::widget_previews::PreviewLayoutFailure>,
-    indexed_visibility: Option<Box<IndexedVisibilityBinding>>,
-    implicit_keep_alive: Option<crate::advanced_slivers::ImplicitAutomaticKeepAlive>,
-    /// Tracked only while debug allocation observers exist at mount time.
-    #[cfg(debug_assertions)]
-    allocation: Option<incular_core::memory::allocations::ObjectLifetime>,
 }
 
 /// What the current child of a layout builder was built from.
@@ -667,6 +675,21 @@ impl Element {
     fn auxiliary_state_mut(&mut self) -> &mut ElementAuxiliaryState {
         self.auxiliary_state
             .get_or_insert_with(|| Box::new(ElementAuxiliaryState::default()))
+    }
+
+    fn editor_state(&self) -> Option<&EditorState> {
+        self.auxiliary_state.as_ref()?.editor.as_deref()
+    }
+
+    /// The editor state if there is any; [`Self::editor_state_mut`] creates it.
+    fn existing_editor_state_mut(&mut self) -> Option<&mut EditorState> {
+        self.auxiliary_state.as_mut()?.editor.as_deref_mut()
+    }
+
+    fn editor_state_mut(&mut self) -> &mut EditorState {
+        self.auxiliary_state_mut()
+            .editor
+            .get_or_insert_with(Box::default)
     }
 
     /// Whether an overscroll indicator of this scroll view is animating.
