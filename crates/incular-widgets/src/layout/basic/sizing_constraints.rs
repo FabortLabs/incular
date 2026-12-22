@@ -596,7 +596,7 @@ impl From<LayoutBuilder> for Widget {
     fn from(value: LayoutBuilder) -> Self {
         Widget::from_kind(WidgetKind::LayoutBuilder {
             preview_layout: Default::default(),
-            rebuild_key: value.rebuild_key,
+            rebuild_key: value.rebuild_key.map(Box::new),
             builder: value.builder,
             environment: None,
             environment_boundary: false,

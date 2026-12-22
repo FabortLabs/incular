@@ -365,7 +365,17 @@ impl ClipRRect {
     }
 }
 
-widget_from_kind!(ClipRRect => ClipRRect { radius, directional_radius, clip_behavior, clipper, child });
+impl From<ClipRRect> for Widget {
+    fn from(value: ClipRRect) -> Self {
+        Self::from_kind(WidgetKind::ClipRRect {
+            radius: value.radius,
+            directional_radius: value.directional_radius.map(Box::new),
+            clip_behavior: value.clip_behavior,
+            clipper: value.clipper,
+            child: value.child,
+        })
+    }
+}
 
 /// Clips its child using an elliptical / oval boundary.
 ///

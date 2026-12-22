@@ -1008,7 +1008,7 @@ impl Widget {
                 hyphens: paragraph.hyphens,
                 text_direction,
                 text_height_behavior,
-                text_scaler,
+                text_scaler: text_scaler.map(Box::new),
                 spans,
                 pointer_spans: None,
                 inline,

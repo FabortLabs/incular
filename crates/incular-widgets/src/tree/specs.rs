@@ -1035,7 +1035,7 @@ pub(crate) enum WidgetKind {
         selection_color: Option<Color>,
         /// Scales the font size, Flutter `Text.textScaler`; `None` follows the
         /// environment text scale (`MediaQuery.textScalerOf`).
-        text_scaler: Option<TextScaler>,
+        text_scaler: Option<Box<TextScaler>>,
         /// Per-span styles of a rich paragraph; `text` is their flattened text.
         spans: Option<Arc<[StyledTextRun]>>,
         /// Mouse annotations indexed by shaped UTF-8 source ranges.
@@ -1311,7 +1311,9 @@ pub(crate) enum WidgetKind {
     },
     ClipRRect {
         radius: crate::BorderRadius,
-        directional_radius: Option<crate::BorderRadiusDirectional>,
+        /// Boxed, like the other rare parts below: the largest variant decides
+        /// the size of every widget.
+        directional_radius: Option<Box<crate::BorderRadiusDirectional>>,
         clip_behavior: Clip,
         clipper: Option<crate::layout::ClipDelegate>,
         child: Option<Widget>,
@@ -1329,7 +1331,7 @@ pub(crate) enum WidgetKind {
     },
     LayoutBuilder {
         preview_layout: PreviewLayoutPolicy,
-        rebuild_key: Option<Key>,
+        rebuild_key: Option<Box<Key>>,
         builder: Rc<LayoutBuilderCallback>,
         environment: Option<InheritedScopeValue>,
         environment_boundary: bool,

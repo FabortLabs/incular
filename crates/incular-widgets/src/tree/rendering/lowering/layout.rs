@@ -316,8 +316,10 @@ pub(super) fn lower_layout(widget: &Widget, context: &DependencyContext) -> Rend
             clipper,
             ..
         } => {
-            let text_direction = directional_radius.and_then(|_| context.depend::<TextDirection>());
-            let radius = directional_radius.map_or(*radius, |value| {
+            let text_direction = directional_radius
+                .as_ref()
+                .and_then(|_| context.depend::<TextDirection>());
+            let radius = directional_radius.as_ref().map_or(*radius, |value| {
                 value.resolve(text_direction.unwrap_or(TextDirection::Ltr))
             });
             RenderKind::ClipRRect {

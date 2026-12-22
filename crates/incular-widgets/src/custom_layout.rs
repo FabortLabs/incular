@@ -343,7 +343,8 @@ impl FlowRenderDelegate {
 pub enum CustomLayoutDelegate {
     Single(DelegateCell<dyn SingleChildLayoutDelegate>),
     Multi(DelegateCell<dyn MultiChildLayoutDelegate>),
-    Flow(FlowRenderDelegate),
+    /// Boxed: twice the size of the others, and rare.
+    Flow(Box<FlowRenderDelegate>),
     Slotted(crate::slotted_layout::SlottedLayout),
     /// A single child laid out first under the box's constraints; the box
     /// then takes its size and the child's offset from the child's size.
@@ -440,7 +441,7 @@ impl CustomLayoutDelegate {
         match self {
             Self::Single(delegate) => Self::Single(delegate.tracked()),
             Self::Multi(delegate) => Self::Multi(delegate.tracked()),
-            Self::Flow(delegate) => Self::Flow(delegate.tracked()),
+            Self::Flow(delegate) => Self::Flow(Box::new(delegate.tracked())),
             _ => self.clone(),
         }
     }
@@ -1028,7 +1029,7 @@ impl From<Flow> for Widget {
                     slots.push(FlowSlot::new());
                 }
                 Widget::from_kind(WidgetKind::CustomLayout {
-                    delegate: CustomLayoutDelegate::Flow(value.delegate.clone()),
+                    delegate: CustomLayoutDelegate::Flow(Box::new(value.delegate.clone())),
                     children: value
                         .children
                         .iter()

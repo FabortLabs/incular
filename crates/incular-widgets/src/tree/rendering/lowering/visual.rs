@@ -135,7 +135,10 @@ pub(super) fn lower_visual(widget: &Widget, context: &DependencyContext) -> Rend
         } => {
             // Unstated paragraph options inherit the nearest DefaultTextStyle.
             // Flutter: `textScaler ?? MediaQuery.textScalerOf(context)`.
-            let scaler = text_scaler.unwrap_or_else(|| environment_text_scaler(context));
+            let scaler = text_scaler
+                .as_deref()
+                .copied()
+                .unwrap_or_else(|| environment_text_scaler(context));
             let uses_ambient = *style_source == crate::tree::specs::TextStyleSource::Inherited;
             let (defaults, mut resolved_style) = if uses_ambient {
                 (
