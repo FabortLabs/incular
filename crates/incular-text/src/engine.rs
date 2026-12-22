@@ -2296,6 +2296,12 @@ impl TextEngine {
         {
             return parley::FontFamily::Single(family);
         }
+        // Name a longer stack one by one too. Only a name Parley could not
+        // read back from a quoted list entry needs the list.
+        let families = std::iter::once(&style.family).chain(style.fallback_families.iter());
+        if let Some(names) = families.map(parley_family).collect::<Option<Vec<_>>>() {
+            return parley::FontFamily::List(names.into());
+        }
         let mut stack = String::new();
         push_family_name(&mut stack, &style.family);
         for family in style.fallback_families.iter() {
