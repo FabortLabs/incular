@@ -4318,7 +4318,7 @@ impl WidgetTree {
 
     /// Replaces the contents of an existing set with current bound action IDs.
     #[doc(hidden)]
-    pub fn collect_action_ids(&self, active: &mut HashSet<ActionId>) {
+    pub fn collect_action_ids<S: std::hash::BuildHasher>(&self, active: &mut HashSet<ActionId, S>) {
         active.clear();
         // A local rebuild may prune callbacks without changing any other
         // subtree. Only action owners participate, not every mounted element.

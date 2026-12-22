@@ -25,7 +25,7 @@ use crate::window_commands::{WindowHandle, WindowOpener};
 use crate::window_state::WindowManager;
 use incular_config::{Constraints, RuntimeEnvironment, TargetPlatform, ViewConfiguration};
 use incular_core::IdGenerator;
-use incular_core::fast_hash::FastHashMap;
+use incular_core::fast_hash::{FastHashMap, FastHashSet};
 use incular_core::time::Instant;
 use incular_core::{
     Code, HardwareKeyOrigin, ImeEvent, InputEvent, KeyboardEvent, Offset, PRIMARY_POINTER_BUTTON,
@@ -59,7 +59,7 @@ use incular_widgets::{
 use std::{
     any::Any,
     cell::{Cell, RefCell},
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashMap, VecDeque},
     rc::{Rc, Weak},
     time::Duration,
 };
@@ -393,11 +393,11 @@ pub struct Runtime {
     pub(crate) order: VecDeque<ElementId>,
     pub(crate) reactive: Rc<RefCell<ReactiveQueue>>,
     pub(crate) builders: FastHashMap<ElementId, Box<dyn FnMut() -> Widget>>,
-    pub(crate) handlers: HashMap<ActionId, Rc<dyn Fn()>>,
+    pub(crate) handlers: FastHashMap<ActionId, Rc<dyn Fn()>>,
     /// Set when handlers were bound or elements unmounted, so the next
     /// prune scans the tree for live actions; otherwise none can be stale.
     handlers_stale: bool,
-    live_action_scratch: HashSet<ActionId>,
+    live_action_scratch: FastHashSet<ActionId>,
     pub(crate) legacy_action_handler: Option<Box<dyn FnMut(ActionId)>>,
     pub(crate) hovered_button: Option<ElementId>,
     pub(crate) pressed_button: Option<ElementId>,
@@ -787,7 +787,7 @@ impl Runtime {
         #[cfg(not(target_arch = "wasm32"))]
         let _file_image_scope = file_image_worker.enter();
         tree.enable_hosted_focus();
-        let mut handlers = HashMap::new();
+        let mut handlers = FastHashMap::default();
         root.bind_callbacks(&mut |callback| {
             let action = tree.allocate_action();
             handlers.insert(action, callback);
@@ -815,7 +815,7 @@ impl Runtime {
             builders: FastHashMap::default(),
             handlers,
             handlers_stale: false,
-            live_action_scratch: HashSet::new(),
+            live_action_scratch: FastHashSet::default(),
             legacy_action_handler: None,
             hovered_button: None,
             pressed_button: None,
@@ -8283,7 +8283,7 @@ impl Runtime {
     }
 
     fn prune_handlers(&mut self) {
-        if !std::mem::take(&mut self.handlers_stale) {
+        if !std::mem::take(&mut self.handlers_stale) || self.handlers.is_empty() {
             return;
         }
         let active = &mut self.live_action_scratch;
