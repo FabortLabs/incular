@@ -240,6 +240,78 @@ fn other_changes_record_the_scene_with_the_slot_at_rest() {
 }
 
 #[test]
+fn a_repaint_beside_a_moving_slot_replaces_only_its_picture() {
+    fn labelled() -> (List, LayerId) {
+        let mut list = List::new();
+        let label = row_picture(&mut list.tree, 0);
+        let root = list.tree.root().expect("root");
+        list.tree.set_children(root, vec![list.clip, label]);
+        let _ = list.tree.flatten();
+        list.scroll_to(10.);
+        list.scroll_to(20.);
+        (list, label)
+    }
+    fn painted(shade: u8) -> DisplayList {
+        let mut picture = DisplayList::new();
+        picture.push(PaintCommand::Rect {
+            rect: rect(0., 0., 100., ROW),
+            color: Color::rgba(shade, 0, 0, 255),
+        });
+        picture
+    }
+    fn bounds(tree: &LayerTree) -> Vec<Rect> {
+        tree.flattened_pictures()
+            .iter()
+            .map(|picture| picture.world_bounds)
+            .collect()
+    }
+    let area = rect(0., 0., 100., ROW);
+    let (mut list, label) = labelled();
+    // Moves alike, without the repaints.
+    let (mut moved, moved_label) = labelled();
+    let buffer = list.tree.flatten().commands().as_ptr();
+    for shade in 1..6 {
+        let y = 20. + f32::from(shade);
+        list.tree.update_transform(list.scroll, scrolled(y));
+        list.tree.update_picture(label, painted(shade), area);
+        let patched = list.tree.flatten();
+        assert_eq!(patched.commands().as_ptr(), buffer, "replaced in place");
+
+        let expected = moved.scroll_to(y);
+        assert_eq!(
+            patched.slot_table().expect("table").entry(1),
+            expected.slot_table().expect("table").entry(1)
+        );
+        assert_eq!(bounds(&list.tree), bounds(&moved.tree));
+        let mut expected = expected.expanded().commands().to_vec();
+        let rect = expected
+            .iter_mut()
+            .rfind(|command| matches!(command, PaintCommand::Rect { .. }))
+            .expect("the label is drawn last");
+        *rect = painted(shade).commands()[0].clone();
+        assert_eq!(patched.expanded().commands(), expected, "frame {shade}");
+    }
+    // The next full walk still sees that the slot moved.
+    moved.tree.update_picture(moved_label, painted(5), area);
+    let walk = |list: &mut List| {
+        list.tree.update_clip(list.clip, rect(0., 0., 100., 80.));
+        list.tree.flatten()
+    };
+    let (patched, expected) = (walk(&mut list), walk(&mut moved));
+    assert_eq!(patched.expanded(), expected.expanded());
+    assert_eq!(
+        patched.slot_table().expect("table").entry(1),
+        SlotEntry::IDENTITY
+    );
+    // At rest, repaints walk the scene until the slot is demoted.
+    for shade in 10..14 {
+        list.tree.update_picture(label, painted(shade), area);
+        let _ = list.tree.flatten();
+    }
+    assert_eq!(slot_markers(&list.tree.flatten()), 0);
+}
+
+#[test]
 fn a_slot_that_sits_still_is_demoted() {
     let mut list = List::new();
     let _ = list.tree.flatten();

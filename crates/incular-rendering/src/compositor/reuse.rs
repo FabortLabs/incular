@@ -332,7 +332,9 @@ impl LayerTree {
 
     /// Visible, same-bounds repaints leave placements, culling and every
     /// span offset intact, so when nothing else changed the published scene
-    /// only needs their new pictures. Replaces all of them or none.
+    /// only needs their new pictures. Replaces all of them or none: a
+    /// culled picture has no commands to replace, so repainting one walks
+    /// the scene and hands out a new prefetch set.
     pub(super) fn patch_published_pictures(&mut self) -> bool {
         if self.reuse.repaints.is_empty() {
             return false;
@@ -343,10 +345,11 @@ impl LayerTree {
             repaints.sort_unstable_by_key(|id| id.raw());
             repaints.dedup();
         }
-        let patched = self.flatten_published.is_unshared()
-            && self.slots.is_empty()
+        // A slot at rest is demoted by the structural flattens it sits
+        // through, so only skip one while a slot moves.
+        let patched = (self.slots.is_empty() || self.slots.is_dirty())
+            && self.flatten_published.is_unshared()
             && self.flatten_published.retired_opacity_sources().is_empty()
-            && self.flatten_published.prefetch_pictures().is_empty()
             && repaints.iter().all(|&id| {
                 self.patchable_commands(id)
                     .map(|range| ranges.push((range, id)))
@@ -365,8 +368,12 @@ impl LayerTree {
         if patched {
             // The same spans are now current. Advance the epoch so later
             // edits still mark every ancestor, including those shared with
-            // these paths.
-            self.reuse.flattens += 1;
+            // these paths. A slot that moved must stay marked until its
+            // content is walked at the new placement, so slots keep the
+            // epoch; the repainted paths are then walked again with it.
+            if self.slots.is_empty() {
+                self.reuse.flattens += 1;
+            }
             self.diagnostics.layers_culled += self.reuse.culled;
             self.diagnostics.identity_placements_elided += self.reuse.elided;
         }

@@ -36,11 +36,13 @@ struct List {
     tree: LayerTree,
     scroll: LayerId,
     rows: Vec<LayerId>,
+    pictures: Vec<LayerId>,
 }
 
 impl List {
     fn new(nested: bool) -> Self {
         let mut tree = LayerTree::new();
+        let mut pictures = Vec::new();
         let rows: Vec<_> = (0..ROWS)
             .map(|index| {
                 let mut list = DisplayList::new();
@@ -49,6 +51,7 @@ impl List {
                     color: Color::rgba(index as u8, 0, 0, 255),
                 });
                 let picture = tree.create_picture(list, row_bounds());
+                pictures.push(picture);
                 let at = Offset::new(INSET.x, index as f32 * ROW + INSET.y);
                 if nested {
                     let row = tree.create_transform(Transform::translation(Offset::new(
@@ -71,7 +74,12 @@ impl List {
         let clip = tree.create_clip_rect(viewport());
         tree.set_children(clip, vec![scroll]);
         tree.set_root(clip);
-        Self { tree, scroll, rows }
+        Self {
+            tree,
+            scroll,
+            rows,
+            pictures,
+        }
     }
 
     fn scroll_to(&mut self, y: f32) {
@@ -239,6 +247,46 @@ fn nothing_is_handed_out_without_a_clip() {
     tree.set_children(far, vec![picture]);
     tree.set_root(far);
     assert!(tree.flatten().prefetch_pictures().is_empty());
+}
+
+#[test]
+fn only_a_culled_repaint_changes_the_set() {
+    let mut list = List::new(false);
+    let culled = expected(0.)[0];
+    let pictures = [0, culled].map(|row| list.pictures[row]);
+    let mut repaint = |picture: LayerId, shade: u8| {
+        let mut content = DisplayList::new();
+        content.push(PaintCommand::Rect {
+            rect: row_bounds(),
+            color: Color::rgba(shade, 0, 0, 255),
+        });
+        list.tree.update_picture(picture, content, row_bounds());
+        list.tree.flatten()
+    };
+    let buffer = repaint(pictures[0], 200).commands().as_ptr();
+    let shades = |scene: &DisplayList| -> Vec<u8> {
+        scene
+            .prefetch_pictures()
+            .iter()
+            .map(|prefetch| match prefetch.picture().commands() {
+                [PaintCommand::Rect { color, .. }] => color.red,
+                commands => panic!("unexpected commands {commands:?}"),
+            })
+            .collect()
+    };
+
+    let visible = repaint(pictures[0], 201);
+    assert_eq!(visible.commands().as_ptr(), buffer, "replaced in place");
+    let before = shades(&visible);
+    assert!(before.contains(&(culled as u8)) && !before.contains(&201));
+    drop(visible);
+
+    let after = shades(&repaint(pictures[1], 202));
+    let expected: Vec<_> = before
+        .iter()
+        .map(|&shade| if shade == culled as u8 { 202 } else { shade })
+        .collect();
+    assert_eq!(after, expected);
 }
 
 fn first_color(scene: &DisplayList) -> u8 {

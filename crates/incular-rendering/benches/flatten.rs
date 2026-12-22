@@ -228,6 +228,23 @@ fn repaints(c: &mut Criterion) {
                 });
             }
         }
+        // A counter ticks while a neighbour slides.
+        let knob = tree.create_picture(picture(1), row_rect());
+        let slide = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(slide, vec![knob]);
+        let scene = tree.create_transform(Transform::IDENTITY);
+        tree.set_children(scene, vec![root, slide]);
+        tree.set_root(scene);
+        group.bench_function(format!("1_beside_slot_of_{count}"), |b| {
+            b.iter(|| {
+                shade = shade.wrapping_add(1);
+                let offset = Offset::new(f32::from(shade), 0.);
+                tree.update_transform(slide, Transform::translation(offset));
+                tree.update_picture(labels[count / 2], picture(shade), row_rect());
+                std::hint::black_box(tree.flatten());
+            });
+        });
+        assert_eq!(tree.flatten().slot_table().unwrap().entries().len(), 2);
     }
     group.finish();
 }

@@ -221,7 +221,9 @@ fn scrolled_rows_that_did_not_change_are_copied() {
     }
     // A row repaints while the list scrolls a few pixels: the slot keeps
     // where it was recorded, so the rows around it are copied.
+    // Marking the root keeps the repaint from being replaced in place.
     list.apply(Op::ScrollRepaint(7., 3, 200));
+    list.tree.mark_layer_needs_composition(list.root);
     let before = list.tree.diagnostics().layers_reused;
     let scene = list.tree.flatten();
     assert!(
@@ -230,6 +232,40 @@ fn scrolled_rows_that_did_not_change_are_copied() {
     );
     let table = scene.slot_table().expect("still a slot");
     assert_eq!(table.entry(1).offset, Offset::new(0., -3.));
+}
+
+#[test]
+fn a_row_repainted_while_scrolling_is_replaced_in_place() {
+    let mut list = List::new();
+    let mut twin = List::new();
+    let _ = (list.tree.flatten(), twin.tree.flatten());
+    for op in PROMOTE {
+        list.apply(op);
+        twin.apply(op);
+        let _ = (list.tree.flatten(), twin.tree.flatten());
+    }
+    for (y, row, shade) in [(7., 3, 200), (9., 4, 201), (5., 1, 202)] {
+        let op = Op::ScrollRepaint(y, row, shade);
+        list.apply(op);
+        twin.apply(op);
+        twin.tree.mark_layer_needs_composition(twin.root);
+        twin.tree.forget_flatten_reuse();
+        let before = list.tree.diagnostics().layers_reused;
+        let scene = list.tree.flatten();
+        assert_eq!(list.tree.diagnostics().layers_reused, before, "no walk");
+        let expected = twin.tree.flatten();
+        assert!(scene.commands() == expected.commands(), "{op:?}");
+        assert_eq!(
+            scene.slot_table().map(SlotTable::entries),
+            expected.slot_table().map(SlotTable::entries),
+            "{op:?}"
+        );
+        assert_eq!(
+            list.tree.flattened_pictures(),
+            twin.tree.flattened_pictures(),
+            "{op:?}"
+        );
+    }
 }
 
 #[test]
