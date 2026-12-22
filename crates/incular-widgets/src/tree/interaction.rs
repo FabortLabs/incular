@@ -5820,6 +5820,24 @@ impl WidgetTree {
             RenderKind::Transform { .. }
             | RenderKind::Affine { .. }
             | RenderKind::FittedBox { .. } => false,
+            RenderKind::AnimationTicker {
+                frame: Some(ref frame),
+                ..
+            } => return !frame.is_active() && !frame.wants_geometry(),
+            // A running, repeating or not yet started ticker has work, and one
+            // with a ticker of its own follows the mode around it.
+            RenderKind::AnimationTicker {
+                ref controller,
+                auto_start,
+                repeat,
+                ..
+            } => {
+                return repeat.is_none()
+                    && !controller.is_active()
+                    && !controller.has_vsync()
+                    && !(auto_start
+                        && controller.status() == incular_animation::AnimationStatus::Dismissed);
+            }
             RenderKind::Opacity {
                 alpha,
                 ref controller,
