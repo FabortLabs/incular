@@ -1817,8 +1817,8 @@ impl WidgetTree {
     }
 
     /// Collects the semantic node, if any, of `element`, which was just taken
-    /// from `work`, and queues its
-    /// semantic children in reverse so they pop in logical order.
+    /// from `work`, and queues its semantic children in reverse so they pop in
+    /// logical order.
     fn collect_semantics_inner(
         &self,
         element: ElementId,

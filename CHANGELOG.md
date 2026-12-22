@@ -37,6 +37,11 @@ a version and date when publishing.
     `matrix` and `image_filter` in one `effect: Arc<BackdropEffect>`, and
     `effect.is_active(enabled)` replaces `backdrop_stage_is_active`.
 
+- **Breaking (`incular-accessibility`):** `MobileAccessibilityNode::semantic`
+  is an `Arc<SemanticNode>`, shared with the adapter's own copy of the tree.
+  Reading its fields works as before; clone the node with
+  `SemanticNode::clone(&node.semantic)` to own or change it.
+
 - Repainting a label or other picture in a window that also holds a scrolled
   list or a moving layer now updates only that picture instead of walking the
   scene. With 10,000 sibling layers it takes 0.5 µs instead of 1.8 ms.
