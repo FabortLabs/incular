@@ -84,40 +84,45 @@ thread_local! {
 }
 
 impl Drop for Widget {
+    #[inline]
     fn drop(&mut self) {
-        let Some(node) = self.node.take() else {
-            return;
-        };
-        WIDGET_DROP_QUEUE.with(|queue| {
-            {
-                let mut queue = queue.borrow_mut();
-                queue.pending.push(node);
-                if queue.active {
-                    return;
-                }
-                queue.active = true;
-            }
-
-            struct ResetDropQueue<'a>(&'a RefCell<WidgetDropQueue>);
-            impl Drop for ResetDropQueue<'_> {
-                fn drop(&mut self) {
-                    self.0.borrow_mut().active = false;
-                }
-            }
-            let _reset = ResetDropQueue(queue);
-
-            loop {
-                let next = queue.borrow_mut().pending.pop();
-                let Some(node) = next else {
-                    break;
-                };
-                // Dropping the Rc releases the allocation when it is unique, and
-                // the child Widget drops then enqueue into this active queue
-                // instead of recursing.
-                drop(node);
-            }
-        });
+        // Most handles are clones, and dropping one only lowers the count.
+        if let Some(node) = self.node.take()
+            && Rc::strong_count(&node) == 1
+        {
+            release(node);
+        }
     }
+}
+
+/// Frees a descriptor nothing else holds. Child handles it held last queue
+/// here instead of recursing, so a deep description cannot overflow the
+/// stack.
+#[inline(never)]
+fn release(node: Rc<WidgetAllocation>) {
+    struct ResetDropQueue<'a>(&'a RefCell<WidgetDropQueue>);
+    impl Drop for ResetDropQueue<'_> {
+        fn drop(&mut self) {
+            self.0.borrow_mut().active = false;
+        }
+    }
+
+    WIDGET_DROP_QUEUE.with(|queue| {
+        {
+            let mut queue = queue.borrow_mut();
+            if queue.active {
+                queue.pending.push(node);
+                return;
+            }
+            queue.active = true;
+        }
+        let _reset = ResetDropQueue(queue);
+        let mut next = Some(node);
+        while let Some(node) = next {
+            drop(node);
+            next = queue.borrow_mut().pending.pop();
+        }
+    });
 }
 
 impl std::fmt::Debug for Widget {
