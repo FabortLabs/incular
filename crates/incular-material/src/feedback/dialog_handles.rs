@@ -105,15 +105,12 @@ impl DialogHandle {
         let child = child.into();
         let handle = self.clone();
         Widget::stateful_builder(self.revision.clone(), move |context| {
-            let base = OverlayPortal::new(child.clone())
-                .overlay_child(handle.build_overlay(context))
-                .show(handle.is_open());
-            let presented: Widget = base.into();
-            if handle.is_open() {
-                presented.block_semantics()
-            } else {
-                presented
+            let portal = OverlayPortal::new(child.clone());
+            if !handle.is_open() {
+                return portal.show(false).into();
             }
+            let overlay = handle.build_overlay(context);
+            Widget::from(portal.overlay_child(overlay).show(true)).block_semantics()
         })
     }
 

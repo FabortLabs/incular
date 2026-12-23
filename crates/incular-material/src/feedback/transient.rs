@@ -648,9 +648,35 @@ impl Tooltip {
             Semantics::new(anchor).tooltip(self.message.clone()).into()
         };
 
+        let placement = TransientPlacement::default()
+            .alignment(TransientAlignment::Center)
+            .side(if self.prefer_below {
+                TransientSide::Bottom
+            } else {
+                TransientSide::Top
+            })
+            .side_offset(self.vertical_offset);
+        let anchor = if self.trigger_mode == TooltipTriggerMode::Focus {
+            Focus::new(anchor).node(self.focus_node.clone()).into()
+        } else {
+            anchor
+        };
+        let dismiss = self.controller.clone();
+        let visible = self.enabled && self.controller.is_visible();
+        let mut portal = OverlayPortal::new(anchor)
+            .role(incular_widgets::TransientRole::Tooltip)
+            .placement(placement)
+            .on_dismiss(move |_| dismiss.hide())
+            .show(visible);
+        if visible {
+            portal = portal.overlay_child(self.popup(theme, platform.is_desktop()));
+        }
+        portal.into()
+    }
+
+    fn popup(&self, theme: &ControlTheme, desktop: bool) -> Widget {
         // Flutter's `_getDefaultTooltipHeight`, `_getDefaultPadding` and
         // `_getDefaultFontSize`, and its 4 px corners.
-        let desktop = platform.is_desktop();
         let (min_height, default_padding, font_size) = if desktop {
             (24.0, EdgeInsets::symmetric(8.0, 4.0), 12.0)
         } else {
@@ -683,33 +709,13 @@ impl Tooltip {
                 .border_radius(BorderRadius::circular(4.0)),
         )
         .into();
-        let popup = Widget::from(incular_widgets::internal::DropShadow::new(
+        incular_widgets::internal::DropShadow::new(
             Offset::new(0.0, 2.0),
             3.0,
             Color::rgba(0, 0, 0, 70),
             popup,
-        ));
-        let placement = TransientPlacement::default()
-            .alignment(TransientAlignment::Center)
-            .side(if self.prefer_below {
-                TransientSide::Bottom
-            } else {
-                TransientSide::Top
-            })
-            .side_offset(self.vertical_offset);
-        let anchor = if self.trigger_mode == TooltipTriggerMode::Focus {
-            Focus::new(anchor).node(self.focus_node.clone()).into()
-        } else {
-            anchor
-        };
-        let dismiss = self.controller.clone();
-        OverlayPortal::new(anchor)
-            .overlay_child(popup)
-            .role(incular_widgets::TransientRole::Tooltip)
-            .placement(placement)
-            .on_dismiss(move |_| dismiss.hide())
-            .show(self.enabled && self.controller.is_visible())
-            .into()
+        )
+        .into()
     }
 }
 

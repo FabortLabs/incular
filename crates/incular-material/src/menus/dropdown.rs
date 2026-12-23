@@ -4,13 +4,13 @@ use std::rc::Rc;
 use super::{
     controls::MenuItemButton,
     popup::{PopupMenuButton, PopupMenuItem, menu_panel},
-    style::MenuStyle,
+    style::{DropdownMenuThemeData, MenuStyle},
 };
 use crate::inputs::{InputDecoration, InputDecorationThemeData};
 use crate::material_theme::MenuComponentThemes;
 use crate::{DropdownMenuCloseBehavior, TextField};
 use incular_config::{Alignment, CrossAxisAlignment, EdgeInsets};
-use incular_controls::{ButtonStyle, ControlIcon, current_control_theme};
+use incular_controls::{ButtonStyle, ControlIcon, ControlTheme, current_control_theme};
 use incular_core::{Color, Size};
 use incular_text::TextEditingController;
 use incular_widgets::internal::ActionSurface;
@@ -767,13 +767,13 @@ impl<T: Clone + PartialEq + 'static> From<DropdownMenu<T>> for Widget {
 }
 
 impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
-    fn build(&self, context: &incular_widgets::BuildContext<'_>) -> Widget {
-        let theme = current_control_theme(context);
-        let menus = context.depend_on_shared::<MenuComponentThemes>();
-        let dropdown_theme = menus
-            .as_ref()
-            .map(|menus| menus.dropdown_menu_theme.clone())
-            .unwrap_or_default();
+    /// The open menu with an item for each entry that matches the text.
+    fn panel(
+        &self,
+        theme: &ControlTheme,
+        menus: Option<&MenuComponentThemes>,
+        dropdown_theme: &DropdownMenuThemeData,
+    ) -> Widget {
         let query = self.controller.text().to_lowercase();
         let open = self.open.clone();
         let revision = self.revision.clone();
@@ -834,10 +834,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         if let Some(inherited) = dropdown_theme.menu_style.as_ref() {
             style = style.merge(inherited);
         }
-        if let Some(generic) = menus
-            .as_ref()
-            .and_then(|menus| menus.menu_theme.style.as_ref())
-        {
+        if let Some(generic) = menus.and_then(|menus| menus.menu_theme.style.as_ref()) {
             style = style.merge(generic);
         }
         if let Some(width) = self.width {
@@ -846,9 +843,18 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
         if let Some(height) = self.menu_height {
             style = style.maximum_size(Size::new(f32::INFINITY, height));
         }
-        let (panel, panel_height) = menu_panel(item_widgets, &style, &theme);
-        let panel: Widget = SizedBox::new().height(panel_height).child(panel).into();
+        let (panel, panel_height) = menu_panel(item_widgets, &style, theme);
+        SizedBox::new().height(panel_height).child(panel).into()
+    }
 
+    fn build(&self, context: &incular_widgets::BuildContext<'_>) -> Widget {
+        let theme = current_control_theme(context);
+        let menus = context.depend_on_shared::<MenuComponentThemes>();
+        let dropdown_theme = menus
+            .as_ref()
+            .map(|menus| menus.dropdown_menu_theme.clone())
+            .unwrap_or_default();
+        let open = self.open.clone();
         let mut decoration = InputDecoration::new();
         if let Some(label) = self.label.clone() {
             decoration = decoration.label(label);
@@ -928,7 +934,7 @@ impl<T: Clone + PartialEq + 'static> DropdownMenu<T> {
             let dismiss_open = self.open.clone();
             let dismiss_revision = self.revision.clone();
             incular_widgets::OverlayPortal::new(anchor)
-                .overlay_child(panel)
+                .overlay_child(self.panel(&theme, menus.as_deref(), &dropdown_theme))
                 .role(incular_widgets::TransientRole::ComboBox)
                 .placement(TransientPlacement::default())
                 .on_dismiss(move |_| {
