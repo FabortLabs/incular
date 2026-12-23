@@ -5798,8 +5798,7 @@ impl WidgetTree {
                         }
                     }
                     let build_consumer = element.build_context.consumer_id();
-                    element.build_context.retire();
-                    element.render_context.retire();
+                    DependencyContext::retire_pair(element.build_context, element.render_context);
                     self.inherited_consumers.remove(&build_consumer);
                     if let Some(effect) = element
                         .auxiliary_state

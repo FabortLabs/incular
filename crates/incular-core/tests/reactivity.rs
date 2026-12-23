@@ -321,6 +321,55 @@ fn active_guard_keeps_only_its_consumer_alive_after_context_drop() {
     assert!(tracker_alive.upgrade().is_none());
 }
 
+/// The build and render consumers of an element, each observing a source.
+fn observing_pair() -> (BuildContext, BuildContext, [DependencySource; 2]) {
+    let build = BuildContext::new().for_related_consumer();
+    let render = build.for_paired_consumer(&build);
+    let sources = [DependencySource::default(), DependencySource::default()];
+    build.build(|_| sources[0].track());
+    render.build(|_| sources[1].track());
+    (build, render, sources)
+}
+
+#[test]
+fn paired_consumers_observe_apart_and_end_with_the_last_context() {
+    let (build, render, [build_input, render_input]) = observing_pair();
+    assert_ne!(build.consumer_id(), render.consumer_id());
+    assert_eq!(
+        render.consumer_id().first_of_pair(),
+        build.consumer_id(),
+        "one entry finds both"
+    );
+
+    render_input.notify();
+    assert!(render.is_dirty());
+    assert!(!build.is_dirty(), "the other consumer read something else");
+
+    build.clear_dependencies();
+    assert_eq!(build_input.subscriber_count(), 0);
+    assert_eq!(render_input.subscriber_count(), 1);
+
+    drop(build);
+    assert_eq!(render_input.subscriber_count(), 1);
+    drop(render);
+    assert_eq!(render_input.subscriber_count(), 0);
+}
+
+#[test]
+fn retiring_a_pair_ends_both_consumers_despite_a_surviving_clone() {
+    let (build, render, [build_input, render_input]) = observing_pair();
+    let survivor = render.clone();
+    BuildContext::retire_pair(build, render);
+    assert_eq!(build_input.subscriber_count(), 0);
+    assert_eq!(render_input.subscriber_count(), 0);
+    assert!(!survivor.is_dirty());
+
+    let (build, render, [build_input, render_input]) = observing_pair();
+    BuildContext::retire_pair(build, render);
+    assert_eq!(build_input.subscriber_count(), 0);
+    assert_eq!(render_input.subscriber_count(), 0);
+}
+
 #[test]
 fn environment_values_drop_before_dirty_notifier_captures() {
     struct Capture {

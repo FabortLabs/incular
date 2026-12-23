@@ -173,13 +173,10 @@ impl TrackerInner {
 
     /// Creates a consumer that lives as long as a context for it.
     fn new_consumer(self: &Rc<Self>) -> Rc<ConsumerOwner> {
-        self.own_consumer(ConsumerId::new())
-    }
-
-    fn own_consumer(self: &Rc<Self>, id: ConsumerId) -> Rc<ConsumerOwner> {
         Rc::new(ConsumerOwner {
             tracker: Rc::downgrade(self),
-            id,
+            first: ConsumerId::new(),
+            paired: Cell::new(false),
         })
     }
 
@@ -519,16 +516,26 @@ impl TrackerInner {
     }
 }
 
-/// One consumer, shared by every context for it. Dropping the last of them
-/// ends its subscriptions.
+/// One consumer or a pair of them, shared by every context for them.
+/// Dropping the last of these contexts ends the subscriptions.
 struct ConsumerOwner {
     tracker: Weak<TrackerInner>,
-    id: ConsumerId,
+    first: ConsumerId,
+    /// Whether the second consumer of the pair is in use too.
+    paired: Cell<bool>,
+}
+impl ConsumerOwner {
+    fn clear(&self, tracker: &TrackerInner) {
+        tracker.clear(self.first);
+        if self.paired.get() {
+            tracker.clear(self.first.second_of_pair());
+        }
+    }
 }
 impl Drop for ConsumerOwner {
     fn drop(&mut self) {
         if let Some(tracker) = self.tracker.upgrade() {
-            tracker.clear(self.id);
+            self.clear(&tracker);
         }
     }
 }
@@ -666,6 +673,10 @@ impl ConsumerId {
         Self(self.0 & !1)
     }
 
+    const fn second_of_pair(self) -> Self {
+        Self(self.0 | 1)
+    }
+
     #[must_use]
     pub const fn from_raw(value: u64) -> Self {
         Self(value)
@@ -722,12 +733,14 @@ thread_local! {
 pub struct BuildContext {
     consumer: Rc<ConsumerOwner>,
     environment: Rc<Environment>,
+    /// Whether this context is for the second consumer of a pair.
+    second: bool,
 }
 
 impl fmt::Debug for BuildContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("BuildContext")
-            .field("consumer", &self.consumer.id)
+            .field("consumer", &self.consumer_id())
             .field("dependency_count", &self.dependency_count())
             .field("dirty", &self.is_dirty())
             .finish()
@@ -752,6 +765,7 @@ impl BuildContext {
         Self {
             consumer: tracker.new_consumer(),
             environment: Environment::root(tracker),
+            second: false,
         }
     }
 
@@ -762,20 +776,28 @@ impl BuildContext {
         Self {
             consumer: self.tracker().new_consumer(),
             environment: self.environment.clone(),
+            second: false,
         }
     }
 
     /// Like [`Self::for_related_consumer`], with an identity whose
     /// [`ConsumerId::first_of_pair`] is the consumer of `first`. A consumer
-    /// is paired at most once.
+    /// is paired at most once. The subscriptions of both end with the last
+    /// context for either.
     #[doc(hidden)]
     #[must_use]
     pub fn for_paired_consumer(&self, first: &Self) -> Self {
-        let first = first.consumer.id;
-        debug_assert_eq!(first, first.first_of_pair(), "pairs do not nest");
+        debug_assert!(!first.second, "pairs do not nest");
+        debug_assert!(
+            Rc::ptr_eq(self.tracker(), first.tracker()),
+            "a pair shares its dependency tracker"
+        );
+        let already_paired = first.consumer.paired.replace(true);
+        debug_assert!(!already_paired, "a consumer is paired at most once");
         Self {
-            consumer: self.tracker().own_consumer(ConsumerId(first.0 | 1)),
+            consumer: first.consumer.clone(),
             environment: self.environment.clone(),
+            second: true,
         }
     }
 
@@ -791,6 +813,7 @@ impl BuildContext {
         Self {
             consumer: self.consumer.clone(),
             environment: place.environment.clone(),
+            second: self.second,
         }
     }
 
@@ -809,13 +832,18 @@ impl BuildContext {
         Self {
             consumer: self.tracker().new_consumer(),
             environment: Environment::root(self.tracker().clone()),
+            second: false,
         }
     }
 
     /// Returns the identity used for dependency invalidation.
     #[must_use]
     pub fn consumer_id(&self) -> ConsumerId {
-        self.consumer.id
+        if self.second {
+            self.consumer.first.second_of_pair()
+        } else {
+            self.consumer.first
+        }
     }
 
     /// Creates a child environment. Values in the child shadow values in its
@@ -825,6 +853,7 @@ impl BuildContext {
         Self {
             consumer: self.consumer.clone(),
             environment: Environment::child(&self.environment),
+            second: self.second,
         }
     }
 
@@ -1045,7 +1074,7 @@ impl BuildContext {
             type_id,
         };
         with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
-            .unwrap_or_else(|| self.tracker().record(self.consumer.id, key));
+            .unwrap_or_else(|| self.tracker().record(self.consumer_id(), key));
     }
 
     /// Tests a subscription to one exact, typed environment provider without
@@ -1058,7 +1087,7 @@ impl BuildContext {
             type_id: TypeId::of::<T>(),
         };
         with_active_scope(|scope| scope.tracker.observes_environment(scope.consumer, key))
-            .unwrap_or_else(|| self.tracker().observes_environment(self.consumer.id, key))
+            .unwrap_or_else(|| self.tracker().observes_environment(self.consumer_id(), key))
     }
 
     /// Inspects one retained consumer's subscription to a provider's local
@@ -1068,7 +1097,7 @@ impl BuildContext {
     pub fn observes_local_provider(&self, provider: &Self, type_id: TypeId) -> bool {
         Rc::ptr_eq(self.tracker(), provider.tracker())
             && self.tracker().observes_environment(
-                self.consumer.id,
+                self.consumer_id(),
                 DependencyKey::Environment {
                     environment: provider.environment.id,
                     type_id,
@@ -1127,7 +1156,7 @@ impl BuildContext {
                         type_id,
                     };
                     with_active_scope(|scope| scope.tracker.record(scope.consumer, key))
-                        .unwrap_or_else(|| self.tracker().record(self.consumer.id, key));
+                        .unwrap_or_else(|| self.tracker().record(self.consumer_id(), key));
                 };
                 if !visit(&value, &track) {
                     return;
@@ -1141,7 +1170,7 @@ impl BuildContext {
     #[doc(hidden)]
     #[must_use]
     pub fn inherited_dependency_consumer(&self) -> ConsumerId {
-        with_active_scope(|scope| scope.consumer).unwrap_or(self.consumer.id)
+        with_active_scope(|scope| scope.consumer).unwrap_or(self.consumer_id())
     }
 
     /// Observes a provider-owned dependency until this consumer leaves its
@@ -1151,7 +1180,7 @@ impl BuildContext {
         with_active_scope(|scope| {
             scope.tracker.pin_source(scope.consumer, source);
         })
-        .unwrap_or_else(|| self.tracker().pin_source(self.consumer.id, source));
+        .unwrap_or_else(|| self.tracker().pin_source(self.consumer_id(), source));
     }
 
     /// Observes inherited values from nearest to farthest until the predicate
@@ -1171,7 +1200,7 @@ impl BuildContext {
                 type_id,
             };
             with_active_scope(|scope| scope.tracker.retain_inherited(scope.consumer, key))
-                .unwrap_or_else(|| self.tracker().retain_inherited(self.consumer.id, key));
+                .unwrap_or_else(|| self.tracker().retain_inherited(self.consumer_id(), key));
         };
         while let Some(environment) = current {
             outermost = environment;
@@ -1249,7 +1278,7 @@ impl BuildContext {
             )
         };
         with_active_scope(|scope| observe(&scope.tracker, scope.consumer))
-            .unwrap_or_else(|| observe(self.tracker(), self.consumer.id));
+            .unwrap_or_else(|| observe(self.tracker(), self.consumer_id()));
         initial
     }
 
@@ -1266,14 +1295,14 @@ impl BuildContext {
         ACTIVE_SCOPES.with(|scopes| {
             scopes.borrow_mut().push(ActiveScope {
                 tracker: self.tracker().clone(),
-                consumer: self.consumer.id,
+                consumer: self.consumer_id(),
             });
         });
         ContextGuard {
             active: true,
             _consumer: self.consumer.clone(),
             _read_only: crate::reactivity::ReadOnlyGuard::enter(),
-            _tracking: TrackingGuard::enter_context(self.tracker().clone(), self.consumer.id),
+            _tracking: TrackingGuard::enter_context(self.tracker().clone(), self.consumer_id()),
         }
     }
 
@@ -1286,7 +1315,7 @@ impl BuildContext {
     /// Clears old dependencies, enters the build scope, and invokes the
     /// callback. This is the normal runtime integration point.
     pub fn build<R>(&self, callback: impl FnOnce(&BuildContext) -> R) -> R {
-        let _collection = self.tracker().recollect(self.consumer.id);
+        let _collection = self.tracker().recollect(self.consumer_id());
         let _guard = self.enter();
         callback(self)
     }
@@ -1294,7 +1323,7 @@ impl BuildContext {
     /// Runs a closure in a fresh dependency collection. Use [`BuildContext::build`]
     /// when the callback needs the context as an argument.
     pub fn run<R>(&self, callback: impl FnOnce() -> R) -> R {
-        let _collection = self.tracker().recollect(self.consumer.id);
+        let _collection = self.tracker().recollect(self.consumer_id());
         let _guard = self.enter();
         callback()
     }
@@ -1305,32 +1334,33 @@ impl BuildContext {
     }
 
     pub fn clear_dependencies(&self) {
-        self.tracker().clear(self.consumer.id);
+        self.tracker().clear(self.consumer_id());
     }
 
-    /// Ends the dependencies of a consumer whose owner is going away, even
-    /// if a clone of this context outlives it. The last context for a
-    /// consumer ends them by itself when dropped.
+    /// Ends the dependencies of a pair of consumers whose owner is going
+    /// away, even if a clone of one of these contexts outlives it. The last
+    /// context for a pair ends them by itself when dropped.
     #[doc(hidden)]
-    pub fn retire(self) {
-        if Rc::strong_count(&self.consumer) > 1 {
-            self.clear_dependencies();
+    pub fn retire_pair(first: Self, second: Self) {
+        debug_assert!(Rc::ptr_eq(&first.consumer, &second.consumer));
+        if Rc::strong_count(&first.consumer) > 2 {
+            first.consumer.clear(first.tracker());
         }
     }
 
     #[must_use]
     pub fn dependency_count(&self) -> usize {
-        self.tracker().dependency_count(self.consumer.id)
+        self.tracker().dependency_count(self.consumer_id())
     }
 
     #[must_use]
     pub fn is_dirty(&self) -> bool {
-        self.tracker().is_dirty(self.consumer.id)
+        self.tracker().is_dirty(self.consumer_id())
     }
 
     /// Takes and clears this consumer's invalidation bit.
     pub fn take_dirty(&self) -> bool {
-        self.tracker().take_dirty(self.consumer.id)
+        self.tracker().take_dirty(self.consumer_id())
     }
 
     /// Registers the retained host's optional notification before mounting
