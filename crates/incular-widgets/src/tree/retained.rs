@@ -965,6 +965,7 @@ impl WidgetTree {
                 id,
                 RetainedTransientPlacement {
                     desired_size: viewport_size,
+                    measured: None,
                     result: crate::TransientPlacementResult {
                         rect: viewport_in_view,
                         side: crate::TransientSide::Bottom,
@@ -996,19 +997,37 @@ impl WidgetTree {
         // toolbar can host a much larger native popup without growing the
         // top-level window, and a scrolling menu body still has a bounded
         // cross axis.
-        self.layout_render(
-            popup_render,
-            Constraints::new(
-                0.0,
-                available_rect.size.width.max(0.0),
-                0.0,
-                available_rect.size.height.max(0.0),
-            ),
-        )?;
-        let desired_size = self
-            .renders
-            .get(popup_render.0)
-            .map_or(Size::ZERO, |node| node.size);
+        // An unchanged popup keeps its measurement: laying it out for the
+        // space and then for its own size again would do both every frame.
+        let known = self
+            .transient_placements
+            .get(&id)
+            .filter(|placement| {
+                self.pending_layout_boundaries.is_empty()
+                    && self.renders.get(popup_render.0).is_some_and(|node| {
+                        !node.dirty.contains(DirtyFlags::LAYOUT)
+                            && node.constraints.is_some_and(|constraints| {
+                                placement.measured == Some((available_rect.size, constraints))
+                            })
+                    })
+            })
+            .map(|placement| placement.desired_size);
+        let desired_size = if let Some(size) = known {
+            size
+        } else {
+            self.layout_render(
+                popup_render,
+                Constraints::new(
+                    0.0,
+                    available_rect.size.width.max(0.0),
+                    0.0,
+                    available_rect.size.height.max(0.0),
+                ),
+            )?;
+            self.renders
+                .get(popup_render.0)
+                .map_or(Size::ZERO, |node| node.size)
+        };
         let input = TransientPlacementInput {
             anchor_rect,
             desired_size,
@@ -1018,10 +1037,8 @@ impl WidgetTree {
             placement: marker.placement,
         };
         let first = place_transient(input);
-        self.layout_render(
-            popup_render,
-            Constraints::new(0.0, first.rect.size.width, 0.0, first.rect.size.height),
-        )?;
+        let fitted = Constraints::new(0.0, first.rect.size.width, 0.0, first.rect.size.height);
+        self.layout_render(popup_render, fitted)?;
         let actual_size = self
             .renders
             .get(popup_render.0)
@@ -1054,6 +1071,7 @@ impl WidgetTree {
             id,
             RetainedTransientPlacement {
                 desired_size,
+                measured: Some((available_rect.size, fitted)),
                 result,
             },
         );
@@ -1686,6 +1704,7 @@ impl WidgetTree {
                     .copied()
                     .unwrap_or_else(|| RetainedTransientPlacement {
                         desired_size: content_rect.size,
+                        measured: None,
                         result: place_transient(TransientPlacementInput {
                             anchor_rect,
                             desired_size: content_rect.size,

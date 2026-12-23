@@ -677,5 +677,9 @@ impl TransientPortalMarker {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct RetainedTransientPlacement {
     pub desired_size: Size,
+    /// The space `desired_size` was measured in and the constraints the popup
+    /// was then laid out with: while both hold and nothing inside changed,
+    /// it need not be measured again. `None` when it fills its overlay.
+    pub measured: Option<(Size, incular_config::Constraints)>,
     pub result: TransientPlacementResult,
 }

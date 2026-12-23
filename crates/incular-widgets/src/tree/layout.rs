@@ -774,9 +774,10 @@ impl WidgetTree {
                 // An ancestor's layout already reached this boundary.
                 continue;
             }
-            if let Some(popup) = self.deferred_popup_ancestor(id) {
-                // A tight viewport inside an overlay still waits for the
-                // anchor and its new geometry. Let placement reach it.
+            if let Some(popup) = self.popup_ancestor(id) {
+                // A tight viewport inside a popup still waits for the anchor
+                // and its new geometry, and what changed may resize the
+                // popup. Let placement reach it.
                 self.retain_boundary_layout_dirty(id, Some(popup));
                 continue;
             }
@@ -859,7 +860,8 @@ impl WidgetTree {
         }
     }
 
-    fn deferred_popup_ancestor(&self, mut id: RenderObjectId) -> Option<RenderObjectId> {
+    /// The open popup `id` is in, if any.
+    fn popup_ancestor(&self, mut id: RenderObjectId) -> Option<RenderObjectId> {
         if self.tracked.transient_portals.is_empty() {
             return None;
         }
@@ -868,7 +870,9 @@ impl WidgetTree {
             if node.parked {
                 return None;
             }
-            if self.is_deferred_popup(id) {
+            if matches!(node.object.kind(), RenderKind::Positioned { .. })
+                && self.transient_popup_marker(id).is_some()
+            {
                 return Some(id);
             }
             id = node.parent?;

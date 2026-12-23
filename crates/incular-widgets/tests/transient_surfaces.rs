@@ -390,3 +390,64 @@ fn toggling_a_portal_keeps_its_anchor_element() {
         assert_eq!(anchor(&tree), hidden, "show {show}: the anchor is kept");
     }
 }
+
+fn popup_content(height: f32) -> Widget {
+    Widget::box_(Size::new(50.0, height), Color::BLACK).with_key("popup content")
+}
+
+#[test]
+fn an_open_popup_is_measured_again_only_when_it_changes() {
+    let builds = Rc::new(Cell::new(0));
+    // At least 40 tall: once the popup is laid out at that size, the column
+    // has a fixed one, so a change inside does not reach the popup by itself.
+    let popup = SizedBox::from_dimensions(Some(50.0), None, None::<Widget>).child(
+        incular_widgets::ConstrainedBox::new(
+            Constraints::new(0.0, f32::INFINITY, 40.0, f32::INFINITY),
+            Column::new([
+                Widget::from(incular_widgets::LayoutBuilder::new({
+                    let builds = builds.clone();
+                    move |_, _| {
+                        builds.set(builds.get() + 1);
+                        Widget::box_(Size::new(50.0, 4.0), Color::WHITE)
+                    }
+                })),
+                popup_content(6.0),
+            ])
+            .main_axis_size(incular_widgets::MainAxisSize::Min),
+        ),
+    );
+    let page = OverlayPortal::new(Widget::box_(Size::new(20.0, 10.0), Color::WHITE))
+        .overlay_child(popup)
+        .role(TransientRole::Menu)
+        .show(true);
+    let view = Constraints::loose(Size::new(300.0, 200.0));
+    let mut tree = WidgetTree::new();
+    tree.mount(page.into()).unwrap();
+    tree.layout(view).unwrap();
+    let height = |tree: &WidgetTree| tree.transient_surfaces()[0].content_size().height;
+    assert_eq!(height(&tree), 40.0);
+
+    // Frames that only repaint, as beside a running animation.
+    let first = builds.get();
+    for _ in 0..3 {
+        tree.layout(view).unwrap();
+    }
+    assert_eq!(builds.get(), first, "an unchanged popup is not laid out");
+
+    let resize = |tree: &mut WidgetTree, content: f32| {
+        let id = tree.element_with_key(&"popup content".into()).unwrap();
+        tree.update(id, popup_content(content)).unwrap();
+        tree.layout(view).unwrap();
+        height(tree)
+    };
+    assert_eq!(resize(&mut tree, 86.0), 90.0);
+    assert_eq!(resize(&mut tree, 16.0), 40.0);
+    assert_eq!(resize(&mut tree, 86.0), 90.0);
+
+    // Less room than it was measured in, then as much as before.
+    tree.layout(Constraints::loose(Size::new(300.0, 60.0)))
+        .unwrap();
+    assert!(height(&tree) <= 60.0);
+    tree.layout(view).unwrap();
+    assert_eq!(height(&tree), 90.0);
+}
