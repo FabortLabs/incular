@@ -894,9 +894,15 @@ impl WgpuRenderer {
             && commands_have_destination_blend(list.commands());
         let (target_origin, target_width, target_height) =
             if promote_destination && self.background_color.alpha == 0 {
-                destination_composition_scope(list, scale, self.config.width, self.config.height)
+                destination_composition_scope(
+                    list,
+                    scale,
+                    self.scene_origin,
+                    self.config.width,
+                    self.config.height,
+                )
             } else {
-                (Offset::ZERO, self.config.width, self.config.height)
+                (self.scene_origin, self.config.width, self.config.height)
             };
         self.target_width = target_width;
         self.target_height = target_height;
@@ -1055,7 +1061,7 @@ impl WgpuRenderer {
         // and no pass to present it.
         let composes_in_place = has_destination_blend
             && !reads_destination_in_blend
-            && target_origin == Offset::ZERO
+            && target_origin == self.scene_origin
             && target_width == self.config.width
             && target_height == self.config.height
             && (presentation_target.is_some()
@@ -1121,7 +1127,7 @@ impl WgpuRenderer {
             let present_draw = self.present_composition_target(
                 &final_target,
                 &scene_view,
-                target_origin,
+                target_origin - self.scene_origin,
                 target_width,
                 target_height,
                 self.config.width,

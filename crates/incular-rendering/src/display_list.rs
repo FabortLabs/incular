@@ -1434,6 +1434,10 @@ impl DisplayList {
 
     /// Wraps this list in one logical translation without mutating retained
     /// command geometry.
+    ///
+    /// The effect layers of a flattened scene record their bounds in scene
+    /// coordinates, which this does not move. To show such a scene from
+    /// another point on, move the surface's scene origin instead.
     #[must_use]
     pub fn translated(&self, offset: incular_core::Offset) -> Self {
         if self.is_empty() || offset == incular_core::Offset::ZERO {
@@ -1453,14 +1457,16 @@ impl DisplayList {
     }
 
     /// Conservatively proves that the first visual operation covers the entire
-    /// target with an opaque axis-aligned rectangle.
+    /// `surface`, a rectangle in this list's coordinates, with an opaque
+    /// axis-aligned rectangle.
     ///
     /// This is intentionally stricter than a general coverage analysis. A
     /// backend may use it before presenting through an opaque native surface;
     /// returning `false` means "not proven" and must never be interpreted as
     /// transparency being unnecessary.
     #[must_use]
-    pub fn begins_with_opaque_surface_rect(&self, surface_size: Size) -> bool {
+    pub fn begins_with_opaque_surface_rect(&self, surface: Rect) -> bool {
+        let (start, surface_size) = (surface.origin, surface.size);
         if !surface_size.width.is_finite()
             || !surface_size.height.is_finite()
             || surface_size.width <= 0.0
@@ -1500,10 +1506,12 @@ impl DisplayList {
                         .expect("root transform")
                         .transform_rect_bbox(*rect);
                     const EPSILON: f32 = 0.01;
-                    return world.origin.x <= EPSILON
-                        && world.origin.y <= EPSILON
-                        && world.origin.x + world.size.width >= surface_size.width - EPSILON
-                        && world.origin.y + world.size.height >= surface_size.height - EPSILON;
+                    let left = world.origin.x - start.x;
+                    let top = world.origin.y - start.y;
+                    return left <= EPSILON
+                        && top <= EPSILON
+                        && left + world.size.width >= surface_size.width - EPSILON
+                        && top + world.size.height >= surface_size.height - EPSILON;
                 }
                 // Any clip, effect, or visual primitive before a full opaque
                 // rectangle makes complete pixel coverage impossible to prove

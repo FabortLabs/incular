@@ -212,3 +212,85 @@ fn withdrawn_opacity_sources_leave_the_live_window_cache_on_the_next_render() {
     frame(&mut renderer, &empty);
     assert_eq!(renderer.counters().offscreen_texture_evictions, evictions);
 }
+
+/// A popup window shows one part of its owner's scene. Effect layers record
+/// their bounds in scene coordinates, so moving the scene inside the window
+/// must move them as well.
+#[test]
+fn a_window_onto_part_of_a_scene_shows_the_same_pixels_as_the_whole_scene() {
+    use incular_rendering::{BlendMode, ColorFilter, DropShadowEffect, GaussianBlur};
+    let (Some(mut whole), Some(mut part)) = (renderer(64, 64), renderer(40, 32)) else {
+        return;
+    };
+    let corner = Offset::new(10., 24.);
+    part.set_scene_origin(corner);
+    let red = Color::rgba(200, 40, 30, 255);
+    let blue = Color::rgba(20, 60, 220, 180);
+    type Effect = fn(&mut LayerTree) -> incular_rendering::LayerId;
+    let effects: [(&str, Effect); 9] = [
+        ("none", |tree| tree.create_transform(Transform::IDENTITY)),
+        ("opacity", |tree| tree.create_opacity(0.5)),
+        ("blur", |tree| tree.create_blur(GaussianBlur::uniform(1.5))),
+        ("shadow", |tree| {
+            tree.create_drop_shadow(DropShadowEffect::asymmetric(
+                Offset::new(0., 1.),
+                1.5,
+                1.5,
+                Color::BLACK,
+            ))
+        }),
+        ("morphology", |tree| {
+            tree.create_morphology(Morphology::new(MorphologyOp::Dilate, 2., 1.))
+        }),
+        ("color filter", |tree| {
+            tree.create_color_filter(ColorFilter::invert(1.))
+        }),
+        ("blend", |tree| tree.create_blend(BlendMode::Difference)),
+        ("backdrop", |tree| {
+            tree.create_backdrop_filter(GaussianBlur::uniform(1.5), BlendMode::SrcOver, true)
+        }),
+        ("rounded clip", |tree| {
+            tree.create_clip_rrect(incular_rendering::RRect::uniform(
+                rect(24., 34., 14., 9.),
+                4.,
+            ))
+        }),
+    ];
+    for (name, effect) in effects {
+        let mut tree = LayerTree::new();
+        let root = tree.create_transform(Transform::IDENTITY);
+        let base = picture(&mut tree, rect(18., 32., 16., 8.), red);
+        let effect = effect(&mut tree);
+        let placed = tree.create_transform(Transform::translation(Offset::new(4., 2.)));
+        let content = picture(&mut tree, rect(18., 32., 18., 10.), blue);
+        tree.set_children(placed, vec![content]);
+        tree.set_children(effect, vec![placed]);
+        tree.set_children(root, vec![base, effect]);
+        tree.set_root(root);
+        let list = tree.flatten();
+        let scene = frame(&mut whole, &list);
+        let window = frame(&mut part, &list);
+        assert_ne!(pixel(&window, 20, 12), [0; 4], "{name}: nothing drawn");
+        for y in 0..32 {
+            for x in 0..40 {
+                let (shown, wanted) = (pixel(&window, x, y), pixel(&scene, x + 10, y + 24));
+                assert!(
+                    shown.iter().zip(wanted).all(|(a, b)| a.abs_diff(b) <= 1),
+                    "{name} at ({x}, {y}): {shown:?}, in the whole scene {wanted:?}"
+                );
+            }
+        }
+    }
+
+    // The same scene from another corner is a new frame, not an unchanged one.
+    let mut tree = LayerTree::new();
+    let only = picture(&mut tree, rect(18., 32., 16., 8.), red);
+    tree.set_root(only);
+    let list = tree.flatten();
+    assert_eq!(pixel(&frame(&mut part, &list), 8, 8), [200, 40, 30, 255]);
+    part.set_scene_origin(Offset::ZERO);
+    assert!(matches!(
+        part.render(&list, 1.).unwrap(),
+        FrameOutcome::Presented(_)
+    ));
+}

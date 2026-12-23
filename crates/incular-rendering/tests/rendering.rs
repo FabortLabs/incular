@@ -113,6 +113,7 @@ fn unselected_outer_partition_stays_in_parent_while_selected_nested_partition_de
 #[test]
 fn opaque_surface_base_detection_is_conservative_under_translation_and_clipping() {
     let surface = Size::new(80.0, 120.0);
+    let window = Rect::from_origin_size(Offset::ZERO, surface);
     let mut opaque = DisplayList::new();
     opaque.push(PaintCommand::PushTransform {
         transform: Transform::translation(Offset::new(-10.0, -20.0)),
@@ -122,7 +123,17 @@ fn opaque_surface_base_detection_is_conservative_under_translation_and_clipping(
         color: Color::WHITE,
     });
     opaque.push(PaintCommand::PopTransform);
-    assert!(opaque.begins_with_opaque_surface_rect(surface));
+    assert!(opaque.begins_with_opaque_surface_rect(window));
+
+    // A window onto another part of the scene is covered only from there on.
+    let mut placed = DisplayList::new();
+    placed.push(PaintCommand::Rect {
+        rect: Rect::from_origin_size(Offset::new(10.0, 20.0), surface),
+        color: Color::WHITE,
+    });
+    let popup = Rect::from_origin_size(Offset::new(10.0, 20.0), surface);
+    assert!(placed.begins_with_opaque_surface_rect(popup));
+    assert!(!placed.begins_with_opaque_surface_rect(window));
 
     let mut translucent = DisplayList::new();
     translucent.push(PaintCommand::PushTransform {
@@ -133,7 +144,7 @@ fn opaque_surface_base_detection_is_conservative_under_translation_and_clipping(
         color: Color::rgba(255, 255, 255, 254),
     });
     translucent.push(PaintCommand::PopTransform);
-    assert!(!translucent.begins_with_opaque_surface_rect(surface));
+    assert!(!translucent.begins_with_opaque_surface_rect(window));
 
     let mut clipped = DisplayList::new();
     clipped.push(PaintCommand::PushClip {
@@ -143,7 +154,7 @@ fn opaque_surface_base_detection_is_conservative_under_translation_and_clipping(
         rect: Rect::from_origin_size(Offset::ZERO, surface),
         color: Color::WHITE,
     });
-    assert!(!clipped.begins_with_opaque_surface_rect(surface));
+    assert!(!clipped.begins_with_opaque_surface_rect(window));
 }
 
 #[test]

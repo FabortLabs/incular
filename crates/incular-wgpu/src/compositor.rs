@@ -637,11 +637,12 @@ fn composition_bounds(
 pub(crate) fn destination_composition_scope(
     list: &DisplayList,
     scale: f32,
+    surface_origin: Offset,
     surface_width: u32,
     surface_height: u32,
 ) -> (Offset, u32, u32) {
     let full = Rect::from_origin_size(
-        Offset::ZERO,
+        surface_origin,
         Size::new(surface_width as f32 / scale, surface_height as f32 / scale),
     );
     // Destination passes lower anew; size their scratch target using
@@ -650,7 +651,7 @@ pub(crate) fn destination_composition_scope(
         .slot_table()
         .is_some_and(|table| table.animations_end().is_some())
     {
-        return (Offset::ZERO, surface_width, surface_height);
+        return (surface_origin, surface_width, surface_height);
     }
     let expanded = list.slot_table().map(|_| list.expanded());
     let commands = expanded.as_ref().unwrap_or(list).commands();
@@ -660,19 +661,20 @@ pub(crate) fn destination_composition_scope(
     let scope = composition_bounds(commands, scale, track_backdrop_clips)
         .and_then(|bounds| intersect_rect(bounds, full))
         .unwrap_or(full);
-    let left = (scope.origin.x * scale).floor().max(0.) as u32;
-    let top = (scope.origin.y * scale).floor().max(0.) as u32;
-    let right = ((scope.origin.x + scope.size.width) * scale)
+    let start = scope.origin - surface_origin;
+    let left = (start.x * scale).floor().max(0.) as u32;
+    let top = (start.y * scale).floor().max(0.) as u32;
+    let right = ((start.x + scope.size.width) * scale)
         .ceil()
         .min(surface_width as f32) as u32;
-    let bottom = ((scope.origin.y + scope.size.height) * scale)
+    let bottom = ((start.y + scope.size.height) * scale)
         .ceil()
         .min(surface_height as f32) as u32;
     if right <= left || bottom <= top {
-        return (Offset::ZERO, surface_width.max(1), surface_height.max(1));
+        return (surface_origin, surface_width.max(1), surface_height.max(1));
     }
     (
-        Offset::new(left as f32 / scale, top as f32 / scale),
+        surface_origin + Offset::new(left as f32 / scale, top as f32 / scale),
         right - left,
         bottom - top,
     )

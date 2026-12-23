@@ -5,6 +5,17 @@ a version and date when publishing.
 
 ## Unreleased
 
+- Popups in windows of their own (menus, dropdowns, dialogs with a shadow)
+  draw their content in place. It was shifted by the popup's position in its
+  owner, so a dropdown lost its first entries. A window that shows part of a
+  scene uses the new `WgpuRenderer::set_scene_origin`.
+
+- **Breaking (`incular-rendering`):**
+  `DisplayList::begins_with_opaque_surface_rect` takes the surface as a
+  `Rect` in the list's coordinates instead of a `Size`. Pass
+  `Rect::from_origin_size(Offset::ZERO, size)` for a surface that starts at
+  the list's origin.
+
 - **Breaking (`incular-core`):** a dependency consumer now lives in its
   `BuildContext` instead of a registry, which saves memory for every
   element. `BuildContext::for_related_consumer` and

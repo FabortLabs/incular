@@ -176,6 +176,9 @@ pub struct WgpuRenderer {
     pub(super) target_width: u32,
     pub(super) target_height: u32,
     pub(super) target_origin: Offset,
+    /// The scene point at the surface's top left corner; see
+    /// [`Self::set_scene_origin`].
+    pub(super) scene_origin: Offset,
     pub(super) offscreen_nesting_depth: u64,
     /// Opacity of the folded layers enclosing the commands being lowered:
     /// applied to the one image such layers contain. 1 outside them.
@@ -634,6 +637,7 @@ impl WgpuRenderer {
             target_width,
             target_height,
             target_origin: Offset::ZERO,
+            scene_origin: Offset::ZERO,
             offscreen_nesting_depth: 0,
             content_opacity: 1.,
             image_paint_filter: None,
@@ -945,6 +949,21 @@ impl WgpuRenderer {
             .is_some_and(super::native_animation::Composition::active);
         #[cfg(not(all(windows, feature = "dx12")))]
         false
+    }
+
+    /// Shows the scene from `origin` on: that point, in the scene's logical
+    /// coordinates, lands on the surface's top left corner. Zero by default.
+    ///
+    /// A window that shows one part of a larger scene, such as an open popup,
+    /// draws that part's commands as they are. Wrapping them in a transform
+    /// instead would misplace their effects, whose bounds are recorded in
+    /// scene coordinates.
+    pub fn set_scene_origin(&mut self, origin: Offset) {
+        if self.scene_origin != origin {
+            self.scene_origin = origin;
+            self.presented_scene = None;
+            self.slots.key = None;
+        }
     }
 
     pub fn resize(&mut self, size: PhysicalSize) {

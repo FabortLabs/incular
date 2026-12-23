@@ -208,7 +208,10 @@ impl WgpuRenderer {
         list: &DisplayList,
         scale_factor: f64,
     ) -> Result<FrameOutcome, RendererError> {
-        if self.composition().is_none() || !self.window_gpu.presentation.configured {
+        if self.composition().is_none()
+            || !self.window_gpu.presentation.configured
+            || self.scene_origin != incular_core::Offset::ZERO
+        {
             return self.render_composited(list, scale_factor, None);
         }
         let scale = normalized_scale(scale_factor);

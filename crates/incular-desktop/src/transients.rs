@@ -590,14 +590,16 @@ impl TransientContext<'_> {
         let Some(state) = self.transient_windows.get_mut(&native_id) else {
             return Err(TransientFallbackReason::NativeHostUnavailable);
         };
-        state.display_list = list.translated(Offset::new(
-            -state.snapshot.content_offset().x,
-            -state.snapshot.content_offset().y,
-        ));
+        // The partition keeps its scene coordinates; the window shows the
+        // scene from the popup's corner on.
+        state.display_list = list.clone();
+        state
+            .renderer
+            .set_scene_origin(state.snapshot.content_offset());
         if state.requires_opaque_surface_base
             && !state
                 .display_list
-                .begins_with_opaque_surface_rect(state.snapshot.content_size())
+                .begins_with_opaque_surface_rect(state.snapshot.content_rect)
         {
             eprintln!(
                 "Incular transient requires compositor alpha but this GPU surface is opaque; falling back to in-view overlay"
@@ -668,7 +670,7 @@ impl TransientContext<'_> {
             if state.requires_opaque_surface_base
                 && !state
                     .display_list
-                    .begins_with_opaque_surface_rect(state.snapshot.content_size())
+                    .begins_with_opaque_surface_rect(state.snapshot.content_rect)
             {
                 failed = Some((
                     state.key,

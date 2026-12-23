@@ -861,7 +861,7 @@ impl WgpuRenderer {
             None
         };
         let integer_crop = self.offscreen_nesting_depth == 0
-            && self.target_origin == Offset::ZERO
+            && self.target_origin == self.scene_origin
             && (soft_rect_bounds.is_some()
                 || match parent {
                     ClipState::Unbounded => true,
