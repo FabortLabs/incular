@@ -542,6 +542,22 @@ impl SliverScopedMediaRows {
     }
 }
 
+/// What a mount still has to do, kept between mounts for its storage.
+#[derive(Default)]
+pub(super) struct MountScratch {
+    work: Vec<MountWork>,
+    /// The children of the widget being mounted, on their way to `work`.
+    children: Vec<Widget>,
+}
+
+enum MountWork {
+    Create {
+        parent: Option<ElementId>,
+        widget: Widget,
+    },
+    Finish(ElementId),
+}
+
 impl WidgetTree {
     // A detector has static children, but its focus permission depends on
     // inherited navigation. Apply that permission without introducing a lazy
@@ -1293,22 +1309,26 @@ impl WidgetTree {
         parent: Option<ElementId>,
         widget: Widget,
     ) -> Result<ElementId, TreeError> {
+        // Taken, so a mount inside this one starts its own; a failed mount
+        // drops what it had queued.
+        let mut scratch = std::mem::take(&mut self.mount_scratch);
+        let root = self.mount_queued(parent, widget, &mut scratch)?;
+        self.mount_scratch = scratch;
+        Ok(root)
+    }
+
+    fn mount_queued(
+        &mut self,
+        parent: Option<ElementId>,
+        widget: Widget,
+        MountScratch { work, children }: &mut MountScratch,
+    ) -> Result<ElementId, TreeError> {
         // Mount is intentionally transactional for application-authored
         // configuration errors. Validate the complete immutable description
         // before allocating any retained elements, render nodes, layers, or
         // subscriptions.
         self.validate_widget_subtree(&widget, parent)?;
-        enum MountWork {
-            Create {
-                parent: Option<ElementId>,
-                widget: Widget,
-            },
-            Finish(ElementId),
-        }
-
-        let mut work = vec![MountWork::Create { parent, widget }];
-        // The children of the widget being mounted, on their way to `work`.
-        let mut children = Vec::new();
+        work.push(MountWork::Create { parent, widget });
         let mut root = None;
         while let Some(next) = work.pop() {
             match next {

@@ -175,6 +175,7 @@ impl WidgetTree {
             spare_sliver_child_ids: Vec::new(),
             spare_hit_index: Cell::new(None),
             spare_child_layers: Vec::new(),
+            mount_scratch: Default::default(),
             proxy_repaint_regions: FastHashSet::default(),
             composited_layer_updates: FastHashSet::default(),
             compositor_scratch: Vec::new(),
