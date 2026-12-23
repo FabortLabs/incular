@@ -29,6 +29,11 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-latest, macos-latest]
         rust: [stable, '1.99.0']
+        exclude:
+          # macOS runners are scarce, and a push that asks for many of them
+          # has some never start. Linux and Windows cover the MSRV.
+          - os: macos-latest
+            rust: '1.99.0'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     steps:
@@ -64,6 +69,15 @@ jobs:
           rustup target add wasm32-unknown-unknown
           cargo clippy -p incular --lib --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
           cargo clippy -p 'incular-*-example' --bins --locked --target wasm32-unknown-unknown --no-default-features --features web,controls,material -- -D warnings
+      - name: Lint the iOS device target
+        # The simulator bundles of every example are built (and run) by the
+        # iOS simulator job in screenshots.yml. Nothing else builds the
+        # device target.
+        if: runner.os == 'macOS' && matrix.rust == 'stable'
+        run: |
+          rustup target add aarch64-apple-ios
+          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
+          cargo clippy -p 'incular-*-example' --bins --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
       - name: Test incular-cli
         # The tool's tests are plain functions over its config and generated
         # files: no window, GPU or device, so they run on every platform here.
@@ -151,27 +165,6 @@ jobs:
               sort | while read -r file; do echo "| \`${file#target/}\` | $(stat -c %s "$file") |"; done
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-  ios:
-    # The simulator bundles of every example are built (and run) by the iOS
-    # simulator job in screenshots.yml, with the same release profile and
-    # features; building them here too spent a macOS runner on duplicate
-    # work. This job lints the device target, which nothing else builds.
-    name: iOS device lint
-    runs-on: macos-15
-    timeout-minutes: 240
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Install Rust target
-        run: rustup target add aarch64-apple-ios
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          key: ios-device
-      - name: Lint the iOS device target
-        run: |
-          cargo clippy -p incular --lib --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
-          cargo clippy -p 'incular-*-example' --bins --locked --target aarch64-apple-ios --no-default-features --features mobile,controls,material -- -D warnings
-
+# Native windows are checked by windowing.yml.
 # Native GUI scenarios run locally before release.
 # Benchmarks run in benchmarks.yml.

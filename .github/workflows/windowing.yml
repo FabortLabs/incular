@@ -1,0 +1,78 @@
+name: Windowing
+
+# Opens real native windows of every kind on macOS, Linux and Windows and
+# checks where they go and how they behave. Separate from the build and
+# screenshot workflows because it answers in minutes, and only runs when
+# something windows depend on changed. Run it by hand on one system with
+# `gh workflow run windowing.yml -f os=macos-latest`.
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'crates/incular-desktop/**'
+      - 'crates/incular-host/**'
+      - 'crates/incular-linux/**'
+      - 'crates/incular-macos/**'
+      - 'crates/incular-windows/**'
+      - 'crates/incular-platform/**'
+      - 'crates/incular-runtime/src/application.rs'
+      - 'crates/incular-runtime/src/auxiliary_view_host.rs'
+      - 'crates/incular-runtime/src/window_*.rs'
+      - 'harness/windows/**'
+      - '.github/workflows/windowing.yml'
+  workflow_dispatch:
+    inputs:
+      os:
+        description: Runner to use (empty for all)
+        required: false
+        default: ''
+        type: choice
+        options: ['', ubuntu-24.04, macos-latest, windows-latest]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windowing-${{ github.ref }}-${{ inputs.os }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  windows:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os && format('["{0}"]', inputs.os) || '["ubuntu-24.04","macos-latest","windows-latest"]') }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Native dependencies, Xvfb and a window manager
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libudev-dev libdbus-1-dev xvfb openbox mesa-vulkan-drivers
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: windowing
+      - name: Build the harness
+        run: cargo build -p incular-window-harness --locked
+      - name: Check native windows under X11
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          Xvfb :99 -screen 0 1600x1000x24 &
+          export DISPLAY=:99
+          sleep 1
+          openbox &
+          sleep 1
+          target/debug/window-harness
+      - name: Check native windows
+        if: runner.os != 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: target/debug/window-harness
