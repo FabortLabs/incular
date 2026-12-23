@@ -74,6 +74,10 @@ a version and date when publishing.
   still works; an array or a borrowed list saves its allocation. Name the
   type of a list that you `collect()` for it.
 
+- **Breaking (`incular-widgets`):** `RawTooltip::layer_link_ref` is gone. To
+  let something else follow a tooltip's anchor, create the `LayerLink`
+  yourself and pass it to `RawTooltip::layer_link`.
+
 - **Breaking (`incular-accessibility`):** `MobileAccessibilityNode::semantic`
   is an `Arc<SemanticNode>`, shared with the adapter's own copy of the tree.
   Reading its fields works as before; clone the node with
@@ -135,6 +139,16 @@ a version and date when publishing.
 
 - Closed tooltips, menus and text field popups no longer cost time in every
   frame. Typing into one of 30 text fields takes 16% less time per frame.
+
+- A text field mounts five elements fewer: its context menu and selection
+  handles exist only while they show. A ghost, primary or danger button with
+  just a label mounts one fewer.
+
+- A tooltip on a page no longer makes every fade and move on that page record
+  the whole scene again.
+
+- Closed tooltips, dropdown menus and dialog handles no longer build their
+  content on every rebuild. A dropdown menu used to build every entry.
 
 - Rebuilding a component no longer goes through the bookkeeping of a lazy
   list. Inherited scopes keep their values in place and one environment
