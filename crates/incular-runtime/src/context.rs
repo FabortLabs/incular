@@ -99,6 +99,12 @@ impl BuildContext {
     pub fn dispatch(&self, callback: impl FnOnce(&mut Runtime) + Send + 'static) {
         self.spawner.dispatcher().dispatch(callback);
     }
+    /// A handle other threads can keep to run callbacks on this window's UI
+    /// thread, as [`Self::dispatch`] does.
+    #[must_use]
+    pub fn dispatcher(&self) -> crate::UiDispatcher {
+        self.spawner.dispatcher()
+    }
     pub fn spawn_blocking<T>(
         &self,
         work: impl FnOnce() -> T + Send + 'static,

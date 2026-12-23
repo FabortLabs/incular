@@ -26,6 +26,30 @@ fn main() {
 }
 ```
 
+Callbacks reach the clipboard through the application builder's dispatcher,
+which runs a callback on the UI thread after the current event:
+
+```rust
+use incular::prelude::*;
+
+fn copy_button(context: &BuildContext) -> Widget {
+    let ui = context.dispatcher();
+    GestureDetector::new(Text::new("Copy link"))
+        .on_tap(move || {
+            ui.dispatch(|runtime| runtime.set_clipboard_text("https://example.com"));
+        })
+        .into()
+}
+
+fn main() {
+    let app = Application::new(|context| {
+        Directionality::new(TextDirection::Ltr, copy_button(context)).into()
+    })
+    .expect("valid application");
+    incular::run(app).expect("run application");
+}
+```
+
 [`TransferDataError`](/docs/api/platform/clipboard): bad media types/dimensions/lengths, duplicate formats,
 type mismatches, provider failures. [`ClipboardError`](/docs/api/platform/clipboard): unavailable,
 unsupported format/combination, transfer, backend. [`ClipboardWriteReport`](/docs/api/platform/clipboard)
