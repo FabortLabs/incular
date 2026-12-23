@@ -4,20 +4,18 @@ description: Animated arbitrary affine transform matrix.
 icon: Rotate3d
 ---
 
-`MatrixTransition { transform: CoreTransform, child: Widget }` transitions an
-arbitrary affine matrix (both fields required).
+`MatrixTransition` paints its child through a matrix computed from an
+animation's value, about the child's center.
 
 ```rust
 use incular::prelude::*;
 
 fn main() {
-    let app = Application::new(|_cx| {
+    let controller = AnimationController::new(ms(600));
+    let app = Application::new(move |_cx| {
         Directionality::new(
             TextDirection::Ltr,
-            MatrixTransition::new(
-                AffineTransform::rotation(0.5),
-                Text::new("Hi"),
-            ),
+            MatrixTransition::new(controller.clone(), AffineTransform::rotation, Text::new("Hi")),
         )
         .into()
     })
@@ -25,6 +23,8 @@ fn main() {
     incular::run(app).expect("run application");
 }
 ```
+
+`MatrixTransition::from_matrix4` takes a function that returns a `Matrix4`.
 
 Related: [`Transform`](/docs/api/values/transform),
 [`Transform Widget`](/docs/api/painting/transform-widget).

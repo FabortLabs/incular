@@ -4,20 +4,30 @@ description: Animated relative positioned rect.
 icon: Frame
 ---
 
-[`RelativePositionedTransition`](/docs/api/transitions/relative-positioned-transition) animates a relative positioned rect around its
-child (currently a [`Positioned`](/docs/api/layout-widgets/positioned) passthrough as the animation plumbing lands).
+[`RelativePositionedTransition`](/docs/api/transitions/relative-positioned-transition) places a `Stack` child at an animated
+rectangle inside a box of the given size. The insets scale with the stack.
 
 ```rust
 use incular::prelude::*;
 
 fn main() {
     let app = Application::new(|_cx| {
-        Directionality::new(TextDirection::Ltr, RelativePositionedTransition::new(Text::new("Hi"))).into()
+        Directionality::new(
+            TextDirection::Ltr,
+            Stack::new([RelativePositionedTransition::new(
+                Rect::from_origin_size(Offset::new(20.0, 20.0), Size::new(80.0, 40.0)),
+                Size::new(300.0, 300.0),
+                Text::new("Hi"),
+            )]),
+        )
+        .into()
     })
     .expect("valid application");
     incular::run(app).expect("run application");
 }
 ```
+
+Pass a `RectTween` driven by a controller to move the child.
 
 Related: [`PositionedTransition`](/docs/api/transitions/positioned-transition),
 [`Positioned`](/docs/api/layout-widgets/positioned).

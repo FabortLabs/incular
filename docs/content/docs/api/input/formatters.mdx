@@ -78,6 +78,7 @@ A static formatter can be borrowed by multiple editable fields:
 
 ```rust
 use incular::prelude::*;
+use incular::widgets::{LengthLimitingTextInputFormatter, MaxLengthEnforcement};
 
 static SHORT: LengthLimitingTextInputFormatter =
     LengthLimitingTextInputFormatter::with_enforcement(2, MaxLengthEnforcement::Enforced);

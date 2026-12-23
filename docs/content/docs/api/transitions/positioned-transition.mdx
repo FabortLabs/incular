@@ -4,23 +4,26 @@ description: Animated Positioned child inside a Stack.
 icon: Move
 ---
 
-[`PositionedTransition`](/docs/api/transitions/positioned-transition) animates a [`Positioned`](/docs/api/layout-widgets/positioned)
-child's edges (all default `None`, like [`Positioned`](/docs/api/layout-widgets/positioned)).
+[`PositionedTransition`](/docs/api/transitions/positioned-transition) is a [`Positioned`](/docs/api/layout-widgets/positioned)
+child of a `Stack` whose insets follow an animation.
 
 ```rust
 use incular::prelude::*;
+use incular::widgets::{RelativeRect, RelativeRectTween};
 
 fn main() {
-    let app = Application::new(|_cx| {
+    let controller = AnimationController::new(ms(600));
+    let app = Application::new(move |_cx| {
+        let insets = RelativeRectTween::new(
+            RelativeRect::from_ltrb(8.0, 8.0, 200.0, 200.0),
+            RelativeRect::from_ltrb(200.0, 200.0, 8.0, 8.0),
+        );
         Directionality::new(
             TextDirection::Ltr,
-            Stack::builder()
-                    .children(Vec::<Widget>::from([PositionedTransition::new(Text::new("Hi"))
-                            .left(8.0)
-                            .top(8.0)
-                            .right(8.0)
-                            .bottom(8.0).into()]))
-                    .build(),
+            Stack::new([PositionedTransition::new(
+                insets.animate(controller.clone()),
+                Text::new("Hi"),
+            )]),
         )
         .into()
     })
@@ -29,8 +32,8 @@ fn main() {
 }
 ```
 
-Setters: `left`, `top`, `right`, `bottom` (explicit impl setters); `width` and
-`height` exist as builder fields via `TypedBuilder`.
+Start it with `controller.forward()`. A plain `RelativeRect` in place of the
+tween keeps the child still.
 
 Related: [`Positioned`](/docs/api/layout-widgets/positioned),
 [`RelativePositionedTransition`](/docs/api/transitions/relative-positioned-transition).
