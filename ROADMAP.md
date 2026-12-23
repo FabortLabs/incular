@@ -16,6 +16,8 @@ ownership boundaries are defined in the architecture contract, not Flutter parit
   [vendor/skrifa](vendor/skrifa/INCULAR.md). Commit `a2df3187d` has the
   renderer selector and the original `FlutterTest` pixel assertions.
 - Improve platform-specific native, accessibility and screen-reader coverage.
+- Improve on Flutter where its users struggle:
+  [suggestions, in order](system-design/FLUTTER_PAIN_POINTS.md).
 - Expand tutorials and examples based on early adopter feedback.
 - Track allocation, GPU residency and frame-time regressions on documented hardware.
 - Add long-running input/protocol fuzzing and portable Miri coverage where supported.
