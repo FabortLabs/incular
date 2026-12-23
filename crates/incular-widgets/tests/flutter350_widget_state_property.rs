@@ -270,3 +270,21 @@ fn direct_mapper_returns_null_or_reports_an_unmatched_rule() {
         .is_err()
     );
 }
+
+#[test]
+fn the_ready_made_cursors_fall_back_to_the_arrow_while_disabled() {
+    for (cursor, enabled) in [
+        (WidgetStateMouseCursor::clickable(), MouseCursor::Click),
+        (
+            WidgetStateMouseCursor::adaptive_clickable(),
+            MouseCursor::Basic,
+        ),
+        (WidgetStateMouseCursor::textable(), MouseCursor::Text),
+    ] {
+        assert_eq!(cursor.resolve(states([State::Hovered])), enabled);
+        assert_eq!(
+            cursor.resolve(states([State::Hovered, State::Disabled])),
+            MouseCursor::Basic
+        );
+    }
+}

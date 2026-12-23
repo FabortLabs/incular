@@ -540,6 +540,40 @@ impl WidgetStateDiagnostic for Color {
 
 pub type WidgetStateColor = WidgetStateProperty<Color>;
 pub type WidgetStateMouseCursor = WidgetStateProperty<MouseCursor>;
+
+impl WidgetStateProperty<MouseCursor> {
+    /// The pointing hand, or the arrow while disabled.
+    #[must_use]
+    pub fn clickable() -> Self {
+        Self::resolve_with(|states| cursor_unless_disabled(states, MouseCursor::Click))
+    }
+
+    /// The pointing hand in a browser and the arrow elsewhere, as native
+    /// buttons do, or the arrow while disabled.
+    #[must_use]
+    pub fn adaptive_clickable() -> Self {
+        if cfg!(target_family = "wasm") {
+            Self::clickable()
+        } else {
+            Self::all(MouseCursor::Basic)
+        }
+    }
+
+    /// The text cursor, or the arrow while disabled.
+    #[must_use]
+    pub fn textable() -> Self {
+        Self::resolve_with(|states| cursor_unless_disabled(states, MouseCursor::Text))
+    }
+}
+
+fn cursor_unless_disabled(states: WidgetStates, cursor: MouseCursor) -> MouseCursor {
+    if states.contains(WidgetState::Disabled) {
+        MouseCursor::Basic
+    } else {
+        cursor
+    }
+}
+
 pub type WidgetStateOutlinedBorder<T = RoundedRectangleBorder> = WidgetStateProperty<T>;
 pub type WidgetStateTextStyle = WidgetStateProperty<incular_text::TextStyle>;
 
