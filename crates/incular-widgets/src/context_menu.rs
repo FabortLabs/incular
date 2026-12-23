@@ -10,7 +10,7 @@
 //! [`EditableText`]: crate::EditableText
 
 use crate::{
-    BuildContext, OverlayPortal, Positioned, SingleChildLayoutDelegate, SizedBox, Stack, StackFit,
+    BuildContext, OverlayPortal, SingleChildLayoutDelegate, SizedBox, Stack, StackFit,
     TransientRole, Widget, tree::RetainedState,
 };
 use incular_config::Constraints;
@@ -816,8 +816,8 @@ impl TextContextMenuState {
     }
 }
 
-/// Lays `child` out unchanged and keeps a zero-size portal beside it that
-/// presents the builder's menu while `state` shows one. The child's position
+/// Lays `child` out unchanged. A zero-size portal beside it presents the
+/// builder's menu while `state` shows one. The child's position
 /// in the tree never depends on whether the menu is open, so an editor keeps
 /// its element (focus, scroll offset, composition) when the menu toggles.
 pub(crate) fn with_text_context_menu(
@@ -837,20 +837,11 @@ pub(crate) fn with_editable_toolbars(
         move |state, _, _| {
             let portal =
                 editable_toolbar_portal(state, context_builder.as_ref(), spell_builder.as_ref());
-            Stack::new([
-                child(state.clone()),
-                Positioned::builder()
-                    .left(0.0)
-                    .top(0.0)
-                    .width(0.0)
-                    .height(0.0)
-                    .child(portal)
-                    .build()
-                    .into(),
-            ])
-            .fit(StackFit::Passthrough)
-            .clip_behavior(incular_config::Clip::None)
-            .into()
+            let child = std::iter::once(child(state.clone()));
+            Stack::new(child.chain(portal.zero_sized_while_shown()))
+                .fit(StackFit::Passthrough)
+                .clip_behavior(incular_config::Clip::None)
+                .into()
         },
         false,
     )

@@ -502,6 +502,20 @@ impl OverlayPortal {
         self.show_overlay = show;
         self
     }
+
+    /// This portal as a zero-sized stack child, or nothing while it shows
+    /// nothing. For portals without an anchor child to keep mounted.
+    pub(crate) fn zero_sized_while_shown(self) -> Option<Widget> {
+        debug_assert!(self.controller.is_none(), "a controller needs its portal");
+        self.show_overlay.then(|| {
+            crate::Positioned::new(self)
+                .left(0.)
+                .top(0.)
+                .width(0.)
+                .height(0.)
+                .into()
+        })
+    }
 }
 
 /// The key of an `OverlayPortal`'s anchor inside its stack, which keeps the

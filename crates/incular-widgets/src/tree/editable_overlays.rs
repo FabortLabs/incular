@@ -136,41 +136,30 @@ fn configure(spec: &mut TextFieldSpec, previous: Option<&TextFieldSpec>) {
     spec.selection_handles = handles.clone();
     spec.text_magnifier = magnifier.clone();
     let child = Widget::stateful_builder(revision.clone(), move |_| {
-        let position = |portal| -> Widget {
-            Positioned::new(portal)
-                .left(0.)
-                .top(0.)
-                .width(0.)
-                .height(0.)
-                .into()
+        // Most editors on a page show no accessory. Each change of one
+        // renews this builder, so a hidden one needs no elements.
+        let menu = menu.as_ref().and_then(|menu| {
+            editable_toolbar_portal(menu, config.menu.as_ref(), config.spell.as_ref())
+                .zero_sized_while_shown()
+                .map(|portal| portal.with_key(0_u64))
+        });
+        let handles = if let (Some(handles), Some(builder)) = (&handles, &config.handles) {
+            editable_handles_portal(
+                handles,
+                builder,
+                config.collapsed_layout(),
+                &config.magnifier,
+            )
+            .zero_sized_while_shown()
+            .map(|portal| portal.with_key(1_u64))
+        } else {
+            magnifier.as_ref().and_then(|magnifier| {
+                editable_magnifier_portal(magnifier, &config.magnifier)
+                    .zero_sized_while_shown()
+                    .map(|portal| portal.with_key(2_u64))
+            })
         };
-        let mut children = Vec::with_capacity(2);
-        if let Some(menu) = &menu {
-            children.push(
-                position(editable_toolbar_portal(
-                    menu,
-                    config.menu.as_ref(),
-                    config.spell.as_ref(),
-                ))
-                .with_key(0_u64),
-            );
-        }
-        if let (Some(handles), Some(builder)) = (&handles, &config.handles) {
-            children.push(
-                position(editable_handles_portal(
-                    handles,
-                    builder,
-                    config.collapsed_layout(),
-                    &config.magnifier,
-                ))
-                .with_key(1_u64),
-            );
-        } else if let Some(magnifier) = &magnifier {
-            children.push(
-                position(editable_magnifier_portal(magnifier, &config.magnifier)).with_key(2_u64),
-            );
-        }
-        Stack::new(children)
+        Stack::new(menu.into_iter().chain(handles))
             .fit(StackFit::Passthrough)
             .clip_behavior(incular_config::Clip::None)
             .into()
@@ -249,14 +238,6 @@ pub(super) fn with_region_accessories(
             }
         },
         move |state, _| {
-            let position = |portal: Widget| {
-                Positioned::new(portal)
-                    .left(0.)
-                    .top(0.)
-                    .width(0.)
-                    .height(0.)
-                    .into()
-            };
             let menu = state.configured_menu(menu_builder.is_some());
             let mut slot = Widget::stateful_builder(state.revision.clone(), {
                 let handles = state.handles.clone();
@@ -265,18 +246,17 @@ pub(super) fn with_region_accessories(
                 let menu_builder = menu_builder.clone();
                 let magnifier = magnifier.clone();
                 move |_| {
-                    let handles = position(
+                    let handles =
                         editable_handles_portal(&handles, &handle_builder, collapsed, &magnifier)
-                            .into(),
-                    );
-                    let portals = if let (Some(menu), Some(builder)) = (&menu, &menu_builder) {
-                        let menu =
-                            position(editable_toolbar_portal(menu, Some(builder), None).into());
-                        Stack::new([handles, menu])
-                    } else {
-                        Stack::new([handles])
-                    };
-                    portals
+                            .zero_sized_while_shown()
+                            .map(|portal| portal.with_key(0_u64));
+                    let menu = menu.as_ref().zip(menu_builder.as_ref());
+                    let menu = menu.and_then(|(menu, builder)| {
+                        editable_toolbar_portal(menu, Some(builder), None)
+                            .zero_sized_while_shown()
+                            .map(|portal| portal.with_key(1_u64))
+                    });
+                    Stack::new(handles.into_iter().chain(menu))
                         .fit(StackFit::Passthrough)
                         .clip_behavior(incular_config::Clip::None)
                         .into()
@@ -286,7 +266,8 @@ pub(super) fn with_region_accessories(
                 unreachable!("a selection accessory slot is a stateful layout builder");
             };
             *environment = Some(InheritedScopeValue::new(RegionAccessorySlot));
-            Stack::new([child(menu, state.handles.clone()), position(slot)])
+            let slot = Positioned::new(slot).left(0.).top(0.).width(0.).height(0.);
+            Stack::new([child(menu, state.handles.clone()), slot.into()])
                 .fit(StackFit::Passthrough)
                 .clip_behavior(incular_config::Clip::None)
                 .into()
