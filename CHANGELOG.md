@@ -69,6 +69,10 @@ a version and date when publishing.
   - `PushBackdropFilter` and `LayerKind::BackdropFilter` keep their `blur`,
     `matrix` and `image_filter` in one `effect: Arc<BackdropEffect>`, and
     `effect.is_active(enabled)` replaces `backdrop_stage_is_active`.
+- **Breaking (`incular-rendering`):** `LayerTree::set_children` takes
+  anything that can be read as `&[LayerId]` and returns nothing. `vec![…]`
+  still works; an array or a borrowed list saves its allocation. Name the
+  type of a list that you `collect()` for it.
 
 - **Breaking (`incular-accessibility`):** `MobileAccessibilityNode::semantic`
   is an `Arc<SemanticNode>`, shared with the adapter's own copy of the tree.
@@ -125,6 +129,12 @@ a version and date when publishing.
 - Rebuilding a parent whose children did not change takes about 9% less time:
   each child is compared before anything is prepared for its update, and
   children keyed by rising numbers need no hash set to rule out duplicates.
+
+- Buttons, checkboxes and text fields mount with about 40% fewer allocations.
+  Opening a page of them takes about 9% less time.
+
+- Closed tooltips, menus and text field popups no longer cost time in every
+  frame. Typing into one of 30 text fields takes 16% less time per frame.
 
 - Rebuilding a component no longer goes through the bookkeeping of a lazy
   list. Inherited scopes keep their values in place and one environment
